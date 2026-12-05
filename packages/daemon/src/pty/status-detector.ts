@@ -42,6 +42,10 @@ export class StatusDetector {
   private timer: NodeJS.Timeout | null = null;
   private last: DetectedStatus | null = null;
   private limitFired = false;
+  /** Characters ever appended to the tail, so offsets survive its rolling slice. */
+  private consumed = 0;
+  /** Absolute offset before which limit text is already spent. */
+  private limitFloor = 0;
   private readonly busy: RegExp[];
   private readonly waiting: RegExp[];
 
@@ -63,15 +67,22 @@ export class StatusDetector {
   feed(chunk: string): void {
     if (this.disposed) return;
     this.revision++;
-    this.tail = (this.tail + stripAnsi(chunk)).slice(-2000);
+    const text = stripAnsi(chunk);
+    this.consumed += text.length;
+    this.tail = (this.tail + text).slice(-2000);
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
     this.emit('running');
-    if (!this.limitFired && this.patterns.limitReached?.some((re) => re.test(this.tail)) === true) {
-      this.limitFired = true;
-      this.callbacks.onLimitReached?.();
+    if (!this.limitFired && this.patterns.limitReached) {
+      const fresh = this.tail.slice(
+        Math.max(0, this.limitFloor - (this.consumed - this.tail.length)),
+      );
+      if (this.patterns.limitReached.some((re) => re.test(fresh))) {
+        this.limitFired = true;
+        this.callbacks.onLimitReached?.();
+      }
     }
     // Position-based: an input-box match only counts if it appears AFTER the
     // last busy marker — TUIs leave stale "esc to interrupt" text in the
@@ -111,6 +122,16 @@ export class StatusDetector {
         this.timer = setTimeout(() => void this.inspectScreen(), this.quietMs);
       }
     }
+  }
+
+  /**
+   * Lets limitReached fire again, but only for text that arrives after this
+   * call. The text that fired last time may still sit in the rolling tail.
+   * Without a call it fires at most once per detector.
+   */
+  rearmLimit(): void {
+    this.limitFired = false;
+    this.limitFloor = this.consumed;
   }
 
   dispose(): void {

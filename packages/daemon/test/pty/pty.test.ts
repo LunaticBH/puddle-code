@@ -151,6 +151,40 @@ describe('StatusDetector', () => {
     expect(limits).toHaveLength(1);
     d.dispose();
   });
+
+  it('fires limitReached again only for new text after it is rearmed', () => {
+    const limits: number[] = [];
+    const d = new StatusDetector(
+      { waitingInput: [/never/], limitReached: [/usage limit reached/i] },
+      { onStatus: () => undefined, onLimitReached: () => limits.push(1) },
+    );
+    d.feed('Usage limit reached — try later');
+    d.rearmLimit();
+    // The old text is still in the rolling tail, so it must not fire again.
+    d.feed(' working again');
+    expect(limits).toHaveLength(1);
+    d.feed('Usage limit');
+    d.feed(' reached a second time');
+    expect(limits).toHaveLength(2);
+    d.feed('usage limit reached once more');
+    expect(limits).toHaveLength(2);
+    d.dispose();
+  });
+
+  it('keeps rearming correct once the old text has scrolled out of the tail', () => {
+    const limits: number[] = [];
+    const d = new StatusDetector(
+      { waitingInput: [/never/], limitReached: [/usage limit reached/i] },
+      { onStatus: () => undefined, onLimitReached: () => limits.push(1) },
+    );
+    d.feed('usage limit reached');
+    d.rearmLimit();
+    d.feed('x'.repeat(5000));
+    expect(limits).toHaveLength(1);
+    d.feed('usage limit reached');
+    expect(limits).toHaveLength(2);
+    d.dispose();
+  });
 });
 
 describe('PtyManager', () => {
