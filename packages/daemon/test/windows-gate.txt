@@ -115,6 +115,7 @@ packages/daemon/test/runtime/execution/signals/allowance.test.ts
 packages/daemon/test/runtime/execution/signals/body.test.ts
 packages/daemon/test/runtime/execution/turns.test.ts
 packages/daemon/test/runtime/lifecycle/spawn-admission.test.ts
+packages/daemon/test/runtime/lifecycle/windows-huddles.test.ts
 packages/daemon/test/runtime/ownership/store.test.ts
 packages/daemon/test/runtime/resources/allowance.test.ts
 packages/daemon/test/runtime/resources/budget.test.ts
@@ -122,9 +123,11 @@ packages/daemon/test/runtime/resources/limits.test.ts
 packages/daemon/test/runtime/resources/native-probe.test.ts
 packages/daemon/test/runtime/state/observations.test.ts
 packages/daemon/test/runtime/state/titles.test.ts
+packages/daemon/test/runtime/transport/client-proof.test.ts
 packages/daemon/test/runtime/transport/decoding.test.ts
 packages/daemon/test/runtime/transport/encoding.test.ts
 packages/daemon/test/runtime/transport/framing.test.ts
+packages/daemon/test/runtime/transport/launch-authority.test.ts
 packages/daemon/test/runtime/transport/launch-connections.test.ts
 packages/daemon/test/runtime/transport/requests.test.ts
 packages/daemon/test/security/connection-authority.test.ts

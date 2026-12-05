@@ -360,3 +360,34 @@ figures above are the measure each package is compared with.
   modules on every OS (the Windows sweep is loaded after the file); and the gate list is checked in.
 - Not verified: the Linux run of this package (the full daemon suite before and after, expected
   unchanged) is recorded with the package that follows it.
+
+### S2-2 Runtime protocol 1.3: proof before secret, authenticated shutdown, endpoint checks
+
+- Built: runtime protocol 1.3 with the `challenge` and `shutdown` requests and the `proven`
+  response. On Windows the daemon's runtime client sends a challenge as the first frame and sends
+  `hello` with the launch secret only after the owner proves it can read the home (otherwise it
+  closes and throws `RuntimeServerUnproven`). POSIX clients still send `hello` first, and a POSIX
+  owner answers `challenge` with `invalid_request` without creating `ipc-key`. Any holder of the
+  launch secret can stop an owner with `shutdown` (`RuntimeClient.requestShutdown`), which runs the
+  same stop path as SIGTERM in `puddler`. The owner-side checks live in
+  `runtime/transport/launch-authority.ts`, which `RuntimeHost` delegates to. Huddle launch and
+  recovery are refused on Windows with `huddle_runtime_unavailable` before anything is dispatched or
+  connected to. Every `privatePath(ipcPath(...))` client now calls `checkIpcEndpoint`, which is the
+  same check on POSIX. `rotateIpcNonce` probes each served runtime pipe with the new
+  `proveRuntimePipe` instead of reading the process table, which closes stage 1's `TODO(stage 2)`.
+  The runtime fixture gains `fixtureCommand` and `stopFixtureProcess`, and on Windows the test
+  daemon also stops on a `stop` line on its stdin.
+- Run on Windows: the new daemon files `runtime/transport/client-proof.test.ts` (real named pipes,
+  including the POSIX invariance case, where an injected POSIX client sends `hello` first byte for
+  byte, and the one-account squatter R4: a server on the runtime pipe name answering without a valid
+  proof receives the challenge and nothing else), `runtime/transport/launch-authority.test.ts` and
+  `runtime/lifecycle/windows-huddles.test.ts` pass and joined the gate (162 files). The shared tests
+  (53 files, 425 tests, including `proveRuntimePipe` and `rotateIpcNonce` against proving,
+  squatting, silent and closing servers), typecheck, lint and the whole daemon gate in three shards
+  (162 files, 1,075 tests passed and 6 skipped) pass.
+- Not verified: the cases added to `runtime/host.test.ts` (a real POSIX owner refusing
+  `challenge`, stopping on `shutdown` with its controller attached, refusing a wrong secret, and an
+  in-process owner with the Windows handshake injected) run only on Linux and macOS, so they wait for
+  the Linux re-check. No `RuntimeHost` starts on Windows yet: the runtime protocol's host paths
+  accept only `/`-rooted paths, so a Windows `launch.json` does not parse (recorded in the plan's
+  deviations). The second-account squatter test stays manual.
