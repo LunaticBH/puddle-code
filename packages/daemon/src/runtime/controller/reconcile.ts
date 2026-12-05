@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import {
   RUNTIME_LIMITS,
@@ -24,6 +24,8 @@ import type { SessionStore } from '../../db/stores/sessions.js';
 import type { ConversationStore } from '../../db/stores/conversations.js';
 import type { EventStore } from '../../db/stores/events.js';
 import { isDeniedEnvName } from '../../pty/shell-hooks.js';
+import { reapOwnerConsoles, type ConsoleReapResult } from '../../pty/console-reap.js';
+import { ptyRootsFile } from '../../pty/pty-roots.js';
 import type { SessionSwitchEvent, StatusEvent } from '../../sessions/service.js';
 import type { RuntimeClient } from '../transport/client.js';
 import { readRuntimeJson, runtimeDirectory } from '../ownership/storage.js';
@@ -43,6 +45,10 @@ interface ReconcileDeps {
   events: EventStore;
   captureEnabled?: (profileId: string) => boolean;
   theme?: () => RuntimeTheme | null;
+  /** The host's platform (tests); `process.platform` by default. */
+  platform?: NodeJS.Platform;
+  /** Windows only: ends what a dead owner left on its consoles (pty/console-reap.ts). */
+  reapConsoles?: (rootsFile: string) => Promise<ConsoleReapResult>;
 }
 interface Attachment {
   client: RuntimeClient;
@@ -69,6 +75,9 @@ export class RuntimeReconciler extends EventEmitter {
   private paused = false;
   private readonly admission = new HostAdmission();
   private readonly resumableLosses = new Set<string>();
+  /** Windows console reaps in flight, by runtime id, and those maintenance has asked for. */
+  private readonly consoleReaps = new Map<string, Promise<void>>();
+  private readonly consoleReapsAsked = new Set<string>();
 
   constructor(private readonly deps: ReconcileDeps) {
     super();
@@ -391,6 +400,15 @@ export class RuntimeReconciler extends EventEmitter {
     if (entry && !entry.disconnected) return false;
     await entry?.active;
     if (this.closed || this.paused) return false;
+    if (this.windows) {
+      // A dead Windows owner leaves no hang-up behind: end what it left on
+      // its consoles before retiring it (S2-7), then read again what this
+      // await may have changed.
+      await this.reapConsoles(id);
+      const again = this.attached.get(id);
+      if (this.closed || this.paused || again !== entry || (again && !again.disconnected))
+        return false;
+    }
     const binding = this.current(id);
     const retired = retireMissingRuntime(
       this.deps.home,
@@ -418,6 +436,16 @@ export class RuntimeReconciler extends EventEmitter {
         .get(id)
     )
       return false;
+    if (this.windows) {
+      // Reap a dead owner's consoles first (S2-7); maintenance asks again.
+      if (this.consoleReaps.has(id)) return true;
+      const record = ptyRootsFile(runtimeDirectory(this.deps.home, id));
+      if (!this.consoleReapsAsked.has(id) && existsSync(record)) {
+        this.consoleReapsAsked.add(id);
+        void this.reapConsoles(id);
+        return true;
+      }
+    }
     retireMissingRuntime(this.deps.home, runtimeBindingIdentity(binding), (state, journal) => {
       this.deps.db.transaction(() => {
         const current = this.deps.runtimes.get(id);
@@ -443,6 +471,31 @@ export class RuntimeReconciler extends EventEmitter {
     return !!this.deps.db
       .prepare('SELECT 1 FROM runtime_result_usage WHERE runtime_id = ? AND pending_cleanup = 1')
       .get(id);
+  }
+
+  private get windows(): boolean {
+    return (this.deps.platform ?? process.platform) === 'win32';
+  }
+
+  /**
+   * Ends what a dead Windows owner left attached to its consoles, from its
+   * `pty-roots.json` (pty/console-reap.ts), which acts only once the recorded
+   * owner no longer runs and is idempotent. One reap per runtime at a time;
+   * never rejects: a failed reap leaves the record for a later one and does
+   * not hold the runtime's retirement.
+   */
+  private reapConsoles(id: string): Promise<void> {
+    let pending = this.consoleReaps.get(id);
+    if (pending) return pending;
+    const reap = this.deps.reapConsoles ?? ((file: string) => reapOwnerConsoles(file));
+    pending = reap(ptyRootsFile(runtimeDirectory(this.deps.home, id)))
+      .then(
+        () => {},
+        (error: unknown) => console.warn(`runtime ${id}: console reap failed`, error),
+      )
+      .finally(() => this.consoleReaps.delete(id));
+    this.consoleReaps.set(id, pending);
+    return pending;
   }
 
   private commitFinal(

@@ -246,7 +246,15 @@ SSH/logout/reaper acceptance remains required; a separate runtime-holding SSH
 channel is an investigation, not shipped functionality or a required continuity
 promise for the limited fallback. New launch records retain the kernel boot UUID
 when available; detached launches require it, and an owner refuses a recorded UUID from another/unverified
-boot before consuming intent. Runtime protocol compatibility covers both live IPC
+boot before consuming intent. The native Windows port (in development, outside the
+v1 host platforms) derives that UUID from the installation's `MachineGuid` and the
+memory manager's `BootId`, replaces the process-group check of a host-session owner
+with a refusal of any job that kills on close or that the ConPTY helper cannot read,
+and, before retiring a dead Windows owner, ends what is still attached to the
+consoles in its private `pty-roots.json` (never a GUI programme, a `Start-Process`
+child or a detached process), only once its recorded pid and creation time no longer
+run. Runtime storage records the supervision kind `windows` for owners the Windows
+supervisor will parent; nothing dispatches it yet. Runtime protocol compatibility covers both live IPC
 and retained state, with supported majors advertised by each candidate daemon.
 Host archives carry `HOST_CAPABILITIES.json`, generated through the built daemon's
 passive `--host-capabilities` command. Update preflight reads bounded metadata from

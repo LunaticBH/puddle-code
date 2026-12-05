@@ -104,6 +104,8 @@ packages/daemon/test/pty/conpty-helper-exe.test.ts
 packages/daemon/test/pty/conpty-helper.test.ts
 packages/daemon/test/pty/conpty-lifecycle-records.test.ts
 packages/daemon/test/pty/conpty-teardown.test.ts
+packages/daemon/test/pty/console-reap-windows.test.ts
+packages/daemon/test/pty/console-reap.test.ts
 packages/daemon/test/pty/device-replies.test.ts
 packages/daemon/test/pty/env-osc-host-paths.test.ts
 packages/daemon/test/pty/foreground-process.test.ts
@@ -134,6 +136,7 @@ packages/daemon/test/pty/windows-foreground.test.ts
 packages/daemon/test/pty/windows-pty.test.ts
 packages/daemon/test/pty/ws-compression.test.ts
 packages/daemon/test/pty/ws-gateway-output.test.ts
+packages/daemon/test/runtime/controller/console-reap.test.ts
 packages/daemon/test/runtime/controller/controls.test.ts
 packages/daemon/test/runtime/controller/launch-readiness.test.ts
 packages/daemon/test/runtime/controller/notification-delivery.test.ts
