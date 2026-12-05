@@ -76,7 +76,8 @@ describe.skipIf(process.platform !== 'win32')('the console reap on Windows', () 
     (entry.commandLine ?? '').split(':').pop()!.replace(/"/g, '').trim();
 
   async function startOwner() {
-    const dir = mkdtempSync(join(tmpdir(), 'puddle-reap-owner-'));
+    // A space and an apostrophe, as a user profile's temporary directory may hold.
+    const dir = mkdtempSync(join(tmpdir(), "puddle reap o'wner-"));
     markers.push(dir);
     const child = spawn(process.execPath, [owner, dir, conptyHelperPath(), await guiProgram()], {
       stdio: ['ignore', 'pipe', 'pipe'],

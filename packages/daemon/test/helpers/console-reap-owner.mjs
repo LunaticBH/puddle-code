@@ -10,6 +10,7 @@
 // on Windows). Each names `<dir>` and its role on its command line. It
 // prints `ready` once its record names the console host, then waits to be
 // killed: the test ends it with `taskkill /F`, as a crash would.
+import { Buffer } from 'node:buffer';
 import { join } from 'node:path';
 
 const dist = (path) => new URL(`../../dist/${path}`, import.meta.url).href;
@@ -58,12 +59,24 @@ const powershell = join(
   'v1.0',
   'powershell.exe',
 );
-// (Windows PowerShell's -ArgumentList joins its arguments unquoted: no spaces.)
+// The directory may hold spaces or apostrophes (a user profile's temporary
+// directory): the script goes as -EncodedCommand, past cmd's quoting, its
+// literals double their apostrophes, and since Windows PowerShell's
+// -ArgumentList joins its items unquoted, each item carries its own quotes.
+const literal = (text) => `'${text.replace(/'/g, "''")}'`;
+const script = `Start-Process -WindowStyle Hidden -FilePath ${literal(node)} -ArgumentList ${[
+  '-e',
+  keep,
+  `"${dir}:start-process"`,
+]
+  .map(literal)
+  .join(',')}`;
+const encoded = Buffer.from(script, 'utf16le').toString('base64');
 ptys.write('owner', 'agent', `start "" "${gui}" 120 "${dir}:gui"\r`);
 ptys.write(
   'owner',
   'agent',
-  `"${powershell}" -NoLogo -NoProfile -NonInteractive -Command "Start-Process -WindowStyle Hidden '${node}' -ArgumentList '-e','${keep}','${dir}:start-process'"\r`,
+  `"${powershell}" -NoLogo -NoProfile -NonInteractive -EncodedCommand ${encoded}\r`,
 );
 ptys.write(
   'owner',
