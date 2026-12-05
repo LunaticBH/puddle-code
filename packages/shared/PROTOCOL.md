@@ -10,6 +10,16 @@ With `detached_fresh_chats: 1` a supporting owner can instead report a
 exact originating placement and opens the fresh tab with the existing clear event.
 The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
 
+Unversioned, on runtime 1.2: an owner that detects usage limits sets `limit_events: 1`
+in its agent state and reports one current condition as the optional `limit` field of
+its state, `{id, segment_id, observed_at, source}` with `source` one of `screen`,
+`status_row` or `hook`, or null when it knows of no limit. It announces each change with
+a `limit-state` event that is not journaled, like `attention-state`. A source this
+parser does not know reads as `screen`, which never drives an automatic switch. An older
+daemon strips the field and ignores the event, and a newer daemon reads an owner that
+omits the field as reporting no limit. No runtime protocol bump, following the
+detached forks entry above.
+
 Unversioned, on 28.40: `POST /api/sessions`, `POST /api/sessions/:id/resume`,
 `POST /api/sessions/:id/runtime/restart` and `POST /api/sessions/:id/migrate` can
 answer 409 `retention_unconfirmed` for an agent session when the daemon cannot

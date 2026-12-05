@@ -31,6 +31,7 @@ import { readRuntimeJson, runtimeDirectory } from '../ownership/storage.js';
 import { retireMissingRuntime } from '../ownership/discovery.js';
 import { runtimeBindingIdentity } from '../transport/connections.js';
 import { RuntimeAttentionStore } from '../../db/stores/runtime-attention.js';
+import { RuntimeLimitStore } from '../../db/stores/runtime-limits.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { HuddleReconciler } from '../huddle/controller/reconcile.js';
 import type { HuddleOwnerClient } from '../huddle/transport/client.js';
@@ -66,6 +67,7 @@ export class RuntimeReconciler extends EventEmitter {
   readonly huddles: HuddleReconciler;
   readonly observations: RuntimeObservationStore;
   readonly attention: RuntimeAttentionStore;
+  readonly limits: RuntimeLimitStore;
   private readonly attached = new Map<string, Attachment>();
   private closed = false;
   private paused = false;
@@ -80,6 +82,7 @@ export class RuntimeReconciler extends EventEmitter {
     this.huddles.on('owner-lost', (id: string) => this.emit('huddle-owner-lost', id));
     this.observations = new RuntimeObservationStore(deps.db);
     this.attention = new RuntimeAttentionStore(deps.db);
+    this.limits = new RuntimeLimitStore(deps.db);
   }
 
   async attach(id: string, client: RuntimeClient): Promise<void> {
@@ -798,6 +801,15 @@ export class RuntimeReconciler extends EventEmitter {
         )
           throw new Error('Runtime attention does not match its observed placement');
         this.attention.observe(id, state.event_cursor, binding.active_session_id, state.attention);
+      }
+      // An owner without limit events omits the field: nothing is known, nothing changes.
+      if (state.limit !== undefined) {
+        if (
+          state.limit &&
+          (binding.agent_type === null || state.limit.segment_id !== binding.active_segment_id)
+        )
+          throw new Error('Runtime limit does not match its observed placement');
+        this.limits.observe(id, binding.active_session_id, state.limit);
       }
     })();
   }

@@ -210,6 +210,10 @@ export class RuntimeAgent {
       ...(this.resource?.control?.nativeTurnEvents && !this.lifecycleUnavailable
         ? { native_turn_events: 1 }
         : {}),
+      ...(this.adapter.statusPatterns.limitReached?.length ||
+      this.adapter.statusPatterns.limitFailure?.length
+        ? { limit_events: 1 }
+        : {}),
       native_sync: this.nativeSync,
       status: this.status,
       agent_session_ref: this.ref,

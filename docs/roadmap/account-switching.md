@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b and P9a built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a and P9b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -645,3 +645,13 @@ Taken 2026-12-05.
 
 - A `working` status signal cleared the condition, but Claude sends one on every `PreToolUse`, and its `Usage limit reached · wrapping up` turn keeps calling tools. One limit therefore flapped between `screen` and none, with a new id on every repaint, which P9b would have recorded as many limits. With turn control, only an accepted turn start for the current conversation now clears it. A status signal clears it only when the adapter has no turn control. A turn the control starts itself (the headless control, and the Claude jobs control on attach) still counts as new work. The jobs attach is not strictly new work, but a limit there is not handled in P9a.
 - The P9a note said the host wiring could not be reached from an out-of-process owner test. That was wrong. The provider-owner fixture already runs `RuntimeHost.start`, and it now writes `limitCondition()` to a private JSON file after every change. `runtime/execution/limit-owner.test.ts` covers the segment tag, the clear on a native switch, on killing the agent terminal and on a stop, and that a natural exit keeps the condition. The host's own clear on a segment change is not separately visible, because `RuntimeAgent` clears first when its conversation changes.
+
+2026-12-05, P9b:
+
+- The owner also needs a `limit-state` event, not only the state field. The reconciler inspects only after an event, and a screen limit while the agent keeps running changes nothing else. The event is not journaled, like `attention-state`, and an older daemon ignores the unknown type. It is recorded in the same unversioned `PROTOCOL.md` entry as the field. No runtime protocol bump.
+- `source` is parsed with a fallback: a value this build does not know reads as `screen`. Without it, a later owner adding a source would make a daemon from this release refuse that owner's whole state. `screen` never drives an automatic switch, so the fallback fails closed.
+- `limit_events: 1` is set only when the adapter has `limitReached` or `limitFailure` patterns. The daemon does not need the capability to observe the field: it observes `limit` whenever present, and an absent field changes nothing. The capability is there for later packages to tell "no limit" from "cannot detect limits".
+- The table has two columns the design did not list. `cleared_at` marks the row the owner no longer reports, since P10 needs the current condition and not only a history. A cleared row is never reopened, so a stale observation cannot bring a condition back. Rows are bounded: the open row and 16 cleared rows per runtime. `session_id` cascades on session deletion, so the rows never block account or profile removal.
+- A limit naming another segment than the binding's active one, or coming from a terminal placement, rejects the whole state observation, the same rule attention follows. In a consistent owner this cannot happen, because the owner tags the limit with its current segment and clears it on every switch.
+- A lost owner keeps its row open, and so does a natural exit. Consumers must check the runtime binding before acting on a row.
+- `runtime/state/limit.ts` now takes its types from `@puddle/shared`. `limitCondition()` stays for the owner test fixture.

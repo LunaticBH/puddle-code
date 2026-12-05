@@ -114,6 +114,22 @@ export const runtimeAttentionSchema = z.object({
 });
 export type RuntimeAttention = z.infer<typeof runtimeAttentionSchema>;
 
+/**
+ * One current usage-limit condition for the owner's current segment, never a
+ * history. A `screen` match can come from model output that prints the phrase,
+ * so only `hook` and `status_row` may ever drive an automatic switch. A source a
+ * later owner adds reads as `screen`, the weakest, so it fails closed instead of
+ * breaking this parser.
+ */
+export const runtimeLimitSchema = z.object({
+  id,
+  segment_id: id,
+  observed_at: z.iso.datetime().max(32),
+  source: z.enum(['screen', 'status_row', 'hook']).catch('screen'),
+});
+export type RuntimeLimit = z.infer<typeof runtimeLimitSchema>;
+export type RuntimeLimitSource = RuntimeLimit['source'];
+
 export const runtimeSegmentSchema = z.object({
   id,
   start_cursor: sequence,
@@ -230,6 +246,8 @@ export type RuntimeLifecycle = z.infer<typeof runtimeLifecycleSchema>;
 
 export const runtimeAgentStateSchema = z.object({
   native_turn_events: z.literal(1).optional(),
+  /** The owner reports usage limits in `limit`. Older owners omit both. */
+  limit_events: z.literal(1).optional(),
   provider: z.string().min(1).max(64),
   native_sync: z.enum(['full', 'fallback']),
   status: z.enum(['starting', 'running', 'waiting_input', 'exited']),
@@ -364,6 +382,8 @@ export const runtimeStateSchema = z.object({
   /** Omitted by older experimental owners; null means no frontend report yet. */
   theme: runtimeThemeSchema.nullable().optional(),
   attention: runtimeAttentionSchema.nullable().optional(),
+  /** Omitted by owners without `limit_events`; null means no limit known. */
+  limit: runtimeLimitSchema.nullable().optional(),
   /** Transient foreground hint for a terminal placement; never a native binding. */
   terminal_agent: z.string().min(1).max(64).nullable().optional(),
   binding: runtimePlacementBindingSchema.nullable(),
@@ -554,6 +574,12 @@ export const runtimeEventSchema = z.discriminatedUnion('t', [
     t: z.literal('attention-state'),
     cursor: sequence,
     attention: runtimeAttentionSchema.nullable(),
+  }),
+  /** Not journaled, like attention. An older daemon ignores the unknown type. */
+  z.object({
+    t: z.literal('limit-state'),
+    cursor: sequence,
+    limit: runtimeLimitSchema.nullable(),
   }),
   z.object({ t: z.literal('agent-state'), cursor: sequence, agent: runtimeAgentStateSchema }),
   z.object({

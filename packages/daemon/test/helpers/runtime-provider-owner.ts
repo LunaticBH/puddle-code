@@ -14,8 +14,8 @@ import {
 import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
 
 const args = process.argv.slice(2);
-// The limit condition is owner-internal until the daemon observes it, so the
-// fixture records host.limitCondition() after every change for tests to read.
+// The fixture records host.limitCondition() after every change, so tests can
+// read the condition even after the owner process has exited.
 let started: RuntimeHost | null = null;
 for (const method of ['reached', 'clear'] as const) {
   const original = RuntimeLimitState.prototype[method] as (

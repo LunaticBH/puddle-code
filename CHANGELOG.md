@@ -28,6 +28,7 @@ Past releases: see docs/changelogs/.
 - Merge `profiles/<id>/shared/claude-code/settings.json` into every Claude account's `settings.json` by top-level key while shared agent config is on. A value changed in one account is left alone, a key dropped from the overlay is removed only where Puddle wrote it and nobody changed it since, and Puddle's own hooks and status line are never touched. The apply route refuses an overlay that sets `hooks`, `statusLine` or `cleanupPeriodDays`, or a value Claude is known to reject, with 400 `invalid_shared_config` and writes nothing.
 - Raise the transcript retention floor and apply the profile's shared agent config to the launching account before every agent create, resume, runtime restart and migrate. A launch whose floor cannot be confirmed is refused with 409 `retention_unconfirmed` before anything changes, and a failed shared config apply starts the session anyway with a warning notice.
 - Give every Claude account of a profile one auto memory per repository while shared agent config is on: each launch and resume passes a per-launch settings file whose `autoMemoryDirectory` points at `profiles/<id>/shared/claude-code/memory/<key>`, where `<key>` is Claude's name for the main repository root. The first use copies the repository's existing memory from the conversation store, never moving or overwriting a file, and the settings overlay may no longer set `autoMemoryDirectory`. The file also carries `cleanupPeriodDays`, never lower than the floor or a value the account or project already sets. Startup removes the file of a session that was deleted, archived or moved to another account. Confirming that Claude honours the file needs a signed-in account.
+- Record each usage limit a runtime owner reports in a new `runtime_limits` table (migration 053), with its session, segment and source, and mark it cleared when the owner drops it. Nothing reads it yet: the sidebar badge and auto-continue come later.
 
 #### Fixed
 
@@ -46,7 +47,7 @@ Past releases: see docs/changelogs/.
 #### Added
 
 - Pass the per-launch Claude settings file the daemon wrote for a session with `--settings`, so owners launched from this release use the shared per-repository memory folder.
-- Detect a usage limit inside the runtime owner, from limit text in the agent's output or from a Claude `StopFailure` turn failure classified as a rate limit, and keep it as one condition that clears on the next turn, a conversation switch or a stop. A second limit in the same session is detected again. Nothing reports it to the daemon yet.
+- Detect a usage limit inside the runtime owner, from limit text in the agent's output or from a Claude `StopFailure` turn failure classified as a rate limit, and keep it as one condition that clears on the next turn, a conversation switch or a stop. A second limit in the same session is detected again. The owner reports the condition in its state with the `limit_events: 1` capability and announces each change, without a runtime protocol bump.
 - Recognise Claude Code's `You've hit your session limit`, `weekly limit`, `Opus limit` and `Sonnet limit` messages as usage limits, read from the 2.1.303 binary.
 
 #### Fixed

@@ -1,7 +1,20 @@
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import type { RuntimeEventPage, RuntimeRetainedEvent, RuntimeTerminal } from '@puddle/shared';
+import {
+  RUNTIME_PROTOCOL_VERSION,
+  type RuntimeEventPage,
+  type RuntimeLimit,
+  type RuntimeRetainedEvent,
+  type RuntimeState,
+  type RuntimeTerminal,
+} from '@puddle/shared';
+import { RuntimeClient } from '../../../src/runtime/transport/client.js';
+import { readRuntimeJson } from '../../../src/runtime/ownership/storage.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
+import { clients, launchOwner, waitForOwner } from '../../helpers/runtime-fixture.js';
+import { placement } from '../../helpers/runtime-placement.js';
 
 const terminal = (): RuntimeTerminal => ({
   term: 'agent',
@@ -399,3 +412,236 @@ it.each(['fork', 'fresh'] as const)(
     }
   },
 );
+
+const ownerAgent = {
+  provider: 'runtime-test',
+  native_sync: 'full' as const,
+  status: 'waiting_input' as const,
+  agent_session_ref: null,
+  control_ready: true,
+  sidecar_pids: [],
+  hidden_ports: [],
+};
+
+/** A scripted owner: one retained terminal, then whatever state the test supplies. */
+function scriptedOwner(
+  f: ReturnType<typeof runtimeDatabase>,
+  override: (segment: string) => Partial<RuntimeState>,
+) {
+  const main = terminal();
+  const replay = page([{ t: 'terminal-created', cursor: 1, terminal: main }]);
+  const request = vi.fn(async (message: { t: string }) => {
+    if (message.t === 'events') return { t: 'events', id: randomUUID(), page: replay };
+    if (message.t === 'inspect') {
+      const segment = f.runtimes.get(f.binding.runtime_id)!.active_segment_id!;
+      const state: RuntimeState = {
+        identity: f.launch.identity,
+        build: 'runtime-test',
+        protocol: RUNTIME_PROTOCOL_VERSION,
+        state: 'running',
+        terminals: [main],
+        event_cursor: 1,
+        command_cursor: 0,
+        persistence_pending: false,
+        journal: replay.journal,
+        agent: ownerAgent,
+        turn: null,
+        environment: {
+          enabled: true,
+          count: Object.keys(f.sessions.getEnv(f.session.id)).length,
+        },
+        binding: null,
+        history: {
+          current: { id: segment, start_cursor: 0, agent_session_ref: null },
+          pending_checkpoints: 0,
+          gap: false,
+        },
+        ...override(segment),
+      };
+      return { t: 'state', id: randomUUID(), state };
+    }
+    return { t: 'ok', id: randomUUID() };
+  });
+  return Object.assign(new EventEmitter(), { request }) as unknown as RuntimeClient;
+}
+const limitOn = (segment: string, source: RuntimeLimit['source'] = 'hook'): RuntimeLimit => ({
+  id: randomUUID(),
+  segment_id: segment,
+  observed_at: new Date().toISOString(),
+  source,
+});
+
+it('observes the owner limit into runtime_limits and records its clearing', async () => {
+  const f = runtimeDatabase('interactive');
+  try {
+    const segment = f.binding.active_segment_id!;
+    let current: RuntimeLimit | null = null;
+    const owner = scriptedOwner(f, () => ({
+      agent: { ...ownerAgent, limit_events: 1 },
+      limit: current,
+    }));
+    await f.reconciler.attach(f.binding.runtime_id, owner);
+    expect(f.reconciler.settled(f.binding.runtime_id)).toBe(true);
+    expect(f.reconciler.limits.current(f.binding.runtime_id)).toBeNull();
+    const first = limitOn(segment);
+    current = first;
+    await f.reconciler.refresh(f.binding.runtime_id);
+    expect(f.reconciler.limits.current(f.binding.runtime_id)).toEqual({
+      runtimeId: f.binding.runtime_id,
+      limitId: first.id,
+      sessionId: f.session.id,
+      segmentId: segment,
+      source: 'hook',
+      observedAt: first.observed_at,
+      clearedAt: null,
+    });
+    // Observing the same condition again changes nothing.
+    await f.reconciler.refresh(f.binding.runtime_id);
+    expect(f.reconciler.limits.history(f.binding.runtime_id)).toHaveLength(1);
+    current = null;
+    await f.reconciler.refresh(f.binding.runtime_id);
+    expect(f.reconciler.limits.current(f.binding.runtime_id)).toBeNull();
+    expect(f.reconciler.limits.history(f.binding.runtime_id)).toEqual([
+      expect.objectContaining({ limitId: first.id, clearedAt: expect.any(String) }),
+    ]);
+    // A second limit in the same owner is a new row, and a stronger one replaces it.
+    const screen = limitOn(segment, 'screen');
+    current = screen;
+    await f.reconciler.refresh(f.binding.runtime_id);
+    const hook = limitOn(segment, 'hook');
+    current = hook;
+    await f.reconciler.refresh(f.binding.runtime_id);
+    expect(f.reconciler.limits.current(f.binding.runtime_id)).toMatchObject({
+      limitId: hook.id,
+      source: 'hook',
+    });
+    const history = f.reconciler.limits.history(f.binding.runtime_id);
+    expect(history.map((row) => row.limitId)).toEqual([hook.id, screen.id, first.id]);
+    expect(history.filter((row) => row.clearedAt === null).map((row) => row.limitId)).toEqual([
+      hook.id,
+    ]);
+    // A cleared condition never comes back from a stale observation.
+    current = first;
+    await f.reconciler.refresh(f.binding.runtime_id);
+    expect(f.reconciler.limits.current(f.binding.runtime_id)).toBeNull();
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
+it('refuses a limit that names a segment other than the active one', async () => {
+  const f = runtimeDatabase('interactive');
+  try {
+    const owner = scriptedOwner(f, () => ({ limit: limitOn(randomUUID()) }));
+    await f.reconciler.attach(f.binding.runtime_id, owner);
+    expect(f.reconciler.settled(f.binding.runtime_id)).toBe(false);
+    expect(f.reconciler.limits.history(f.binding.runtime_id)).toEqual([]);
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
+it('reads an older owner that omits the limit as reporting none', async () => {
+  const f = runtimeDatabase('interactive');
+  try {
+    await f.reconciler.attach(
+      f.binding.runtime_id,
+      scriptedOwner(f, () => ({})),
+    );
+    expect(f.reconciler.settled(f.binding.runtime_id)).toBe(true);
+    expect(f.sessions.get(f.session.id).status).toBe('waiting_input');
+    expect(f.reconciler.limits.current(f.binding.runtime_id)).toBeNull();
+    expect(f.reconciler.limits.history(f.binding.runtime_id)).toEqual([]);
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
+it('bounds the cleared limit history kept per owner', async () => {
+  const f = runtimeDatabase('interactive');
+  try {
+    const segment = f.binding.active_segment_id!;
+    let latest = limitOn(segment);
+    for (let index = 0; index < 40; index++) {
+      latest = limitOn(segment, index % 2 ? 'hook' : 'screen');
+      f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, latest);
+    }
+    const kept = f.reconciler.limits.history(f.binding.runtime_id);
+    expect(kept).toHaveLength(17);
+    expect(kept[0]).toMatchObject({ limitId: latest.id, clearedAt: null });
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
+it('observes a limit the real owner sees on its screen into the session placement', async () => {
+  const f = runtimeDatabase('interactive');
+  try {
+    const owner = launchOwner(f.home, f.binding.runtime_id, 'provider-owner.mjs');
+    await waitForOwner(owner, f.directory);
+    const client = await RuntimeClient.open(f.home, f.launch, f.controller.record);
+    clients.push(client);
+    await f.reconciler.attach(f.binding.runtime_id, client);
+    const hook = readRuntimeJson(join(f.home, `${f.session.id}.signals.json`)) as {
+      url: string;
+      nonce: string;
+    };
+    const native = async (ref: string, source: string) => {
+      const response = await fetch(hook.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          nonce: hook.nonce,
+          event: 'session_start',
+          agent_session_ref: ref,
+          cwd: f.home,
+          source,
+        }),
+      });
+      expect(response.status).toBe(204);
+      await response.arrayBuffer();
+    };
+    await native('first', 'startup');
+    await vi.waitFor(() => expect(f.sessions.get(f.session.id).agent_session_ref).toBe('first'));
+    await vi.waitFor(() => expect(f.reconciler.settled(f.binding.runtime_id)).toBe(true));
+    const main = client.state!.terminals.find((term) => term.term === 'agent')!;
+    // The shell echoes the command without the token, then prints it.
+    await client.request({
+      placement: placement(client),
+      t: 'input',
+      term: 'agent',
+      generation: main.generation,
+      source: 'human',
+      data: "printf 'RUNTIME_LIMIT_%s\\n' REACHED\n",
+    });
+    await vi.waitFor(
+      () =>
+        expect(f.reconciler.limits.current(f.binding.runtime_id)).toMatchObject({
+          sessionId: f.session.id,
+          segmentId: f.runtimes.get(f.binding.runtime_id)!.active_segment_id,
+          source: 'screen',
+        }),
+      { timeout: 10_000 },
+    );
+    const limit = f.reconciler.limits.current(f.binding.runtime_id)!;
+    // A native switch opens a new segment and placement, and the owner drops its limit.
+    await native('second', 'clear');
+    await vi.waitFor(
+      () => {
+        expect(f.runtimes.get(f.binding.runtime_id)!.active_session_id).not.toBe(f.session.id);
+        expect(f.reconciler.limits.current(f.binding.runtime_id)).toBeNull();
+      },
+      { timeout: 10_000 },
+    );
+    expect(f.reconciler.limits.history(f.binding.runtime_id)).toEqual([
+      { ...limit, clearedAt: expect.any(String) },
+    ]);
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});

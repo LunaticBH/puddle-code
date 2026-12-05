@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { RuntimeEvent } from '@puddle/shared';
 import { readRuntimeJson } from '../../../src/runtime/ownership/storage.js';
 import type { RuntimeLimit } from '../../../src/runtime/state/limit.js';
 import type { RuntimeClient } from '../../../src/runtime/transport/client.js';
@@ -60,6 +61,31 @@ async function printLimit(client: RuntimeClient) {
 }
 
 describe('runtime owner limit condition', () => {
+  it('reports the condition in owner state and announces every change', async () => {
+    const { client } = await setup('interactive');
+    const announced: Array<RuntimeLimit | null> = [];
+    client.on('event', (event: RuntimeEvent) => {
+      if (event.t === 'limit-state') announced.push(event.limit);
+    });
+    await client.request({ t: 'inspect' });
+    expect(client.state!.agent?.limit_events).toBe(1);
+    expect(client.state!.limit).toBeNull();
+    await printLimit(client);
+    await vi.waitFor(() => expect(announced).toHaveLength(1));
+    await client.request({ t: 'inspect' });
+    expect(client.state!.limit).toEqual(announced[0]);
+    expect(announced[0]).toMatchObject({ source: 'screen' });
+    await client.request({
+      placement: placement(client),
+      t: 'kill-terminal',
+      term: 'agent',
+      generation: terminal(client.state).generation,
+    });
+    await vi.waitFor(() => expect(announced).toEqual([expect.anything(), null]));
+    await client.request({ t: 'inspect' });
+    expect(client.state!.limit).toBeNull();
+  });
+
   it('tags the current segment and clears on a native conversation switch', async () => {
     const { home, launch, client } = await setup('interactive');
     await signal(home, launch.identity.session_id, 'native-first');

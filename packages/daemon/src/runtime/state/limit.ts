@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { RuntimeLimit, RuntimeLimitSource } from '@puddle/shared';
 
 /**
  * Where the owner saw a usage limit. A `screen` match can come from model
@@ -6,15 +7,7 @@ import { randomUUID } from 'node:crypto';
  * failure) and `status_row` may ever drive an automatic switch. Nothing
  * produces `status_row` yet.
  */
-export type RuntimeLimitSource = 'screen' | 'status_row' | 'hook';
-
-/** Owner-internal until the daemon observes it (account switching P9b). */
-export interface RuntimeLimit {
-  id: string;
-  segment_id: string;
-  observed_at: string;
-  source: RuntimeLimitSource;
-}
+export type { RuntimeLimit, RuntimeLimitSource };
 
 const STRENGTH: Record<RuntimeLimitSource, number> = { screen: 0, status_row: 1, hook: 2 };
 

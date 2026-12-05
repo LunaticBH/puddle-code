@@ -83,11 +83,13 @@ export class RuntimeHost {
     this.event({ t: 'attention-state', cursor: ++this.eventCursor, attention }),
   );
   /**
-   * Usage-limit evidence for the current segment. Owner-internal: nothing
-   * leaves the process until the daemon observes it (account switching P9b).
-   * A deliberate stop clears it, a natural exit keeps it.
+   * Usage-limit evidence for the current segment, reported in `state().limit`
+   * and announced like attention so the daemon inspects again. A deliberate
+   * stop clears it, a natural exit keeps it.
    */
-  private readonly limits = new RuntimeLimitState(() => undefined);
+  private readonly limits = new RuntimeLimitState((limit) =>
+    this.event({ t: 'limit-state', cursor: ++this.eventCursor, limit }),
+  );
   private expectedExit = false;
   private terminalAgents: TerminalAgentMonitor | null = null;
   private terminalProcesses: TerminalProcessReader | null = null;
@@ -305,7 +307,7 @@ export class RuntimeHost {
     }
   }
 
-  /** The owner's usage-limit condition, kept out of `state()` until the wire carries it. */
+  /** The owner's usage-limit condition, the same value `state().limit` carries. */
   limitCondition(): RuntimeLimit | null {
     return this.limits.get();
   }
@@ -328,6 +330,7 @@ export class RuntimeHost {
       environment: this.observations.state(),
       theme: this.theme.colours(),
       attention: this.attention.get(),
+      limit: this.limits.get(),
       terminal_agent:
         this.terminalAgents?.get(
           this.launch.identity.runtime_id,
@@ -518,6 +521,7 @@ export class RuntimeHost {
       event.t !== 'output' &&
       event.t !== 'agent-state' &&
       event.t !== 'attention-state' &&
+      event.t !== 'limit-state' &&
       event.t !== 'terminal-agent-state'
     ) {
       if (reservation) reservation.append(event);

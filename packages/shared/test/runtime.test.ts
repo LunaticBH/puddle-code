@@ -12,6 +12,8 @@ import {
   runtimeEnvDeltaSchema,
   runtimeRetainedEventSchema,
   runtimeAttentionSchema,
+  runtimeLimitSchema,
+  runtimeStateSchema,
 } from '../src/index.js';
 
 const placement = { segment_id: randomUUID(), session_id: randomUUID() };
@@ -41,6 +43,81 @@ describe('private runtime protocol', () => {
     );
     expect(runtimeRequestSchema.safeParse({ ...request, attention_id: 'any' }).success).toBe(false);
   });
+  it('carries an optional usage limit that older owners simply omit', () => {
+    const limit = {
+      id: randomUUID(),
+      segment_id: randomUUID(),
+      observed_at: new Date().toISOString(),
+      source: 'hook',
+    };
+    expect(runtimeLimitSchema.parse(limit)).toEqual(limit);
+    expect(runtimeLimitSchema.safeParse({ ...limit, observed_at: 'yesterday' }).success).toBe(
+      false,
+    );
+    expect(runtimeLimitSchema.safeParse({ ...limit, id: 'any' }).success).toBe(false);
+    // A source a later owner adds reads as the weakest, which never drives a switch.
+    expect(runtimeLimitSchema.parse({ ...limit, source: 'future_source' }).source).toBe('screen');
+    const runtime = randomUUID();
+    const older = {
+      identity: {
+        runtime_id: runtime,
+        incarnation: randomUUID(),
+        launch_id: randomUUID(),
+        profile_id: 'a1b2c3d4e5',
+        project_id: 'f6a7b8c9d0',
+        session_id: randomUUID(),
+        canonical_worktree_path: '/srv/project',
+      },
+      build: 'older-owner',
+      protocol: { major: 1, minor: 2 },
+      state: 'running',
+      terminals: [],
+      event_cursor: 4,
+      command_cursor: 1,
+      persistence_pending: false,
+      journal: { cursor: 4, acknowledged: 4, lost_through: 0, persistence_pending: false },
+      agent: {
+        provider: 'claude-code',
+        native_sync: 'full',
+        status: 'waiting_input',
+        agent_session_ref: null,
+        control_ready: true,
+        sidecar_pids: [],
+        hidden_ports: [],
+      },
+      turn: null,
+      environment: { enabled: true, count: 0 },
+      attention: null,
+      binding: null,
+      history: {
+        current: { id: runtime, start_cursor: 0, agent_session_ref: null },
+        pending_checkpoints: 0,
+        gap: false,
+      },
+    };
+    // An owner from before limit events parses exactly as it did.
+    expect(runtimeStateSchema.parse(older)).toEqual(older);
+    const newer = {
+      ...older,
+      agent: { ...older.agent, limit_events: 1 },
+      limit: { ...limit, segment_id: runtime },
+    };
+    expect(runtimeStateSchema.parse(newer)).toEqual(newer);
+    expect(runtimeStateSchema.parse({ ...newer, limit: null }).limit).toBeNull();
+    expect(
+      runtimeStateSchema.safeParse({ ...newer, agent: { ...newer.agent, limit_events: 2 } })
+        .success,
+    ).toBe(false);
+    expect(parseRuntimeMessage({ t: 'limit-state', cursor: 5, limit })).toEqual({
+      t: 'limit-state',
+      cursor: 5,
+      limit,
+    });
+    expect(parseRuntimeMessage({ t: 'limit-state', cursor: 6, limit: null })).toMatchObject({
+      limit: null,
+    });
+  });
+
   it('bounds colour reports and requires the exact placement for changes', () => {
     const request = {
       t: 'theme',

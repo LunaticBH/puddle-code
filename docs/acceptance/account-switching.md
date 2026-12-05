@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b and P9a built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a and P9b built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -18,8 +18,8 @@ This document records what actually shipped and how it was verified. Each work p
 | P7 settings overlay | done | unit and route tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-keys.ts`, `claude-code/shared-settings.ts`, `claude-code/shared-config.ts`, `agents/accounts/shared-config.ts` (`checkProfile`), `http/routes/profiles.ts` (apply) |
 | P8 pre-launch apply | done | unit tests in WSL (Linux), see Automated coverage | `sessions/pre-launch.ts`, `sessions/service.ts` (create, resume, migrate), `sessions/migration/service.ts`, `agents/accounts/shared-config.ts` (`SharedApplyContext`), `daemon.ts` |
 | P8b per-repository shared memory | done, needs a real signed-in account to confirm | unit and owner tests in WSL (Linux), see Automated coverage. Nothing run on the binary | `claude-code/launch-settings.ts`, `claude-code/index.ts` and `headless.ts` (`--settings`), `claude-code/settings-rules.ts`, `claude-code/shared-settings.ts`, `agents/accounts/shared-config.ts` (`prepareLaunch`), `sessions/pre-launch.ts`, `sessions/service.ts`, `runtime/execution/agent.ts` |
-| P9a limit detection in the runtime owner | done, owner-internal until P9b. Patterns need a real limit screen to confirm | unit, in-process and owner-process tests in WSL (Linux), see Automated coverage. Patterns read from the strings of the 2.1.303 binary, nothing run | `pty/status-detector.ts` (`rearmLimit`), `runtime/execution/agent.ts`, `runtime/state/limit.ts`, `runtime/host.ts` (`limitCondition`), `agents/adapter.ts` (`limitFailure`), `claude-code/index.ts` |
-| P9b limit observation in the daemon | not started | | |
+| P9a limit detection in the runtime owner | done, reported to the daemon since P9b. Patterns need a real limit screen to confirm | unit, in-process and owner-process tests in WSL (Linux), see Automated coverage. Patterns read from the strings of the 2.1.303 binary, nothing run | `pty/status-detector.ts` (`rearmLimit`), `runtime/execution/agent.ts`, `runtime/state/limit.ts`, `runtime/host.ts` (`limitCondition`), `agents/adapter.ts` (`limitFailure`), `claude-code/index.ts` |
+| P9b limit observation in the daemon | done. Nothing reads the rows yet (P10, P14b) | schema, unit, scripted-owner and owner-process tests in WSL (Linux), see Automated coverage | `shared/src/runtime/protocol.ts` (`runtimeLimitSchema`, `limit`, `limit_events`, `limit-state`), `runtime/host.ts`, `runtime/execution/agent.ts`, `db/migrations/053-runtime-limits.ts`, `db/stores/runtime-limits.ts`, `runtime/controller/reconcile.ts` |
 | P10 session limit badge and notification | not started | | |
 | P11a preflight in the daemon | not started | | |
 | P11b preflight dialog | not started | | |
@@ -233,6 +233,15 @@ Each package adds its test files, the harness and the result here.
 - After review: `runtime/execution/limit-owner.test.ts` (4 tests, new) runs the provider-owner fixture as a separate owner process. The fixture writes `host.limitCondition()` to a private file after every change, and the runtime test adapter gained a fixed `limitReached` token the shell prints. Limit text gives a `screen` condition tagged with the current segment (the first segment, and a later one after a native switch and a fresh binding). A further native switch, killing the agent terminal and a `stop` each clear it. Typing `exit` in the agent shell keeps it after the owner exits. These tests passed at once, since they cover code that already worked. Mutating the host showed they catch regressions: tagging a fixed segment failed the first test, and dropping the clears on stop and kill failed those two.
 - After review, neighbours: `runtime/execution/`, `runtime/state/`, `runtime/host.test.ts`, `pty/` and `sessions/terminal-agent-monitor.test.ts` passed (50 files, 345 tests, 8 skipped). `test/agents/`: 46 files passed, 4 skipped and 1 failed, the baseline `claude-code/transcript-io.test.ts`. `runtime/controller/`, `runtime/lifecycle/`, `runtime/daemon-adoption.test.ts` and `huddle/triggers/completions/execution.test.ts` had one failure per batched run, a different file each time (`agent-launch.test.ts` timing out, `terminal-launch.test.ts` on `runtime_memory_unavailable`). The same batch without these changes also failed `agent-launch.test.ts`, and both files pass alone with them, so these are recorded as contention flakes. `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P9b (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/shared/test/runtime.test.ts`, 1 new test: `runtimeLimitSchema` bounds the id, segment and time, and a source it does not know reads as `screen`. A runtime state from an older owner, with no `limit` and no `limit_events`, parses to exactly the same object. A newer state keeps both, `limit: null` stays null, `limit_events: 2` is refused, and `limit-state` events parse, including with a null limit.
+- `packages/daemon/test/runtime/execution/limit-owner.test.ts`, 1 new test with the provider-owner fixture in its own process: the agent state carries `limit_events: 1`, the state's `limit` is null, limit text gives one `limit-state` event whose condition equals the inspected `limit`, and killing the agent terminal gives a second event with null and a null `limit`.
+- `packages/daemon/test/runtime/controller/reconcile.test.ts`, 5 new tests. Four drive the real reconciler with a scripted owner client. A reported limit becomes one `runtime_limits` row with its session, segment, source and time. Observing it again adds nothing. A null limit sets `cleared_at`. A later screen limit and then a hook limit give two more rows with only the newest open. A stale observation of a cleared condition never reopens it. A limit naming another segment leaves the owner unsettled and writes nothing. An older owner without the field settles, its status is observed and no row appears. Forty successive limits keep the open one and 16 cleared rows. The fifth attaches the reconciler to the provider-owner fixture in its own process: limit text printed in the agent shell reaches `runtime_limits` for the session's placement and active segment, and a native conversation switch moves the runtime to a new placement and clears that row.
+- Seen failing first: the schema test on the missing `runtimeLimitSchema`, the owner test on the missing `limit_events` (undefined), and the reconcile tests on the missing `limits` store (the segment test because the owner settled). All passed once the code was in.
+- Neighbours: `runtime/controller/`, `db/` and `sessions/terminal-agent-monitor.test.ts` (27 files, 189 tests). `runtime/execution/`, `runtime/state/` and `test/agents/` (73 files passed and 4 skipped, 621 tests passed and 9 skipped, `transcript-io.test.ts` included and passing in this run). `runtime/host.test.ts`, `runtime/daemon-adoption.test.ts`, `runtime/daemon-ownership.test.ts`, `runtime/transport/`, `runtime/lifecycle/release.test.ts`, `host/startup/daemon.test.ts`, `host/removal/controller.test.ts`, `host/installation/collection/runtimes.test.ts`, `updates/checkpoints/` and `huddle/triggers/completions/reader.test.ts` (15 files passed and 1 skipped, 127 tests passed and 1 skipped). The whole `@puddle/shared` project (42 files, 225 tests).
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ### Browser check of Settings → Sessions (2026-12-05, UI-only preview)
 
 - Run with `vite --mode ui-preview` from the Linux clone, sample data and no daemon, in a 1280 by 800 window, dark and light.
@@ -268,6 +277,14 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P9b
+
+- An older daemon talking to a new owner. The schema strips the unknown field and the event type is ignored by `parseRuntimeMessage`, which the existing future-event test covers, but no daemon built from an older release was run against this owner.
+- A new daemon adopting a live owner from an older release over a real upgrade. The scripted owner stands in for it.
+- Retirement: the final state an owner persists is applied through the same code, so a clean exit after a deliberate stop should clear the row and a natural exit should keep it open. No test retires an owner with a limit.
+- A lost owner leaves its row open. That is deliberate, but P10 and P14b must check the runtime binding before acting on a row.
+- Anything on the binary, for the same reasons as P9a.
 
 ### P9a
 
