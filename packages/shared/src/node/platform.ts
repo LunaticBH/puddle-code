@@ -21,6 +21,20 @@ export {
   windowsExtensions,
   type FindExecutableOptions,
 } from './executables.js';
+export {
+  childProcessTree,
+  imageSubsystem,
+  isPidAlive,
+  killProcessTree,
+  stopWindowsProcessTree,
+  type ChildProcessTree,
+  type KillProcessTreeOptions,
+  type SpawnedChild,
+  type StopWindowsProcessTreeOptions,
+  type WindowsProcessSource,
+  type WindowsSubsystemSource,
+} from './processes.js';
+export { isGuiSubsystem, peSubsystem, readPeSubsystem } from './windows-subsystem.js';
 export { renameWithRetry, renameWithRetrySync } from './rename.js';
 export {
   isWindowsArch,
@@ -40,6 +54,16 @@ export {
   type ResolvedSpawn,
   type ResolveSpawnOptions,
 } from './windows-spawn.js';
+export {
+  listWindowsProcesses,
+  windowsDescendantsOf,
+  windowsProcessTree,
+  WindowsProcessTable,
+  type ProcessTreeRoot,
+  type WindowsProcess,
+  type WindowsProcessListOptions,
+  type WindowsProcessTableOptions,
+} from './windows-process-table.js';
 export {
   createWindowsProcess,
   registerWindowsTask,
