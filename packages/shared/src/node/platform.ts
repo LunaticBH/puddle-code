@@ -57,6 +57,7 @@ export {
 export {
   listWindowsProcesses,
   windowsDescendantsOf,
+  windowsProcessOwnerSid,
   windowsProcessTree,
   WindowsProcessTable,
   type ProcessTreeRoot,

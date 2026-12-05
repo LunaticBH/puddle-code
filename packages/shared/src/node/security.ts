@@ -24,6 +24,7 @@ import { dirname, join, resolve, win32 } from 'node:path';
 import { CONTROL_MAX_BYTES } from '../api/connection/connection-auth.js';
 import { normaliseHostPath } from '../host-path.js';
 import { runtimeIdentitySchema } from '../runtime/protocol.js';
+import type { WindowsProcessSource } from './processes.js';
 import { renameWithRetrySync } from './rename.js';
 import {
   currentWindowsUserSid,
@@ -33,6 +34,7 @@ import {
   trustedOwners,
   windowsAclProblem,
 } from './windows-acl.js';
+import { listWindowsProcesses, windowsProcessOwnerSid } from './windows-process-table.js';
 
 export const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 export const secret = (prefix = ''): string => prefix + randomBytes(32).toString('hex');
@@ -420,17 +422,36 @@ function windowsServedScopes(home: string, scopes: readonly string[]): string[] 
   );
 }
 
+export interface RotateIpcNonceOptions {
+  /** Windows: the process table; the shared worker's (listWindowsProcesses) by default. */
+  processes?: WindowsProcessSource;
+  /** Windows: the SID a process runs as, null when Windows will not say; windowsProcessOwnerSid by default. */
+  processOwner?: (pid: number) => Promise<string | null>;
+}
+
 /**
  * Give every Windows pipe of the home a new name. Only for a name that a
  * server which cannot read the home holds: the installer does this under its
  * lock, before it starts a daemon, so the squatted name is never used again.
  * A runtime owner outlives the daemon and keeps serving the name it started
  * with, so while one serves its pipe the nonce stays: renaming would leave
- * the daemon unable to reach it.
+ * the daemon unable to reach it. When it cannot tell, it keeps the nonce too.
  */
-export function rotateIpcNonce(home: string): void {
+export async function rotateIpcNonce(
+  home: string,
+  options: RotateIpcNonceOptions = {},
+): Promise<void> {
   if (process.platform === 'win32') {
-    const owners = windowsServedScopes(home, windowsRuntimeScopes(home));
+    let owners: string[];
+    try {
+      owners = await liveWindowsRuntimeOwners(home, options);
+    } catch (err) {
+      throw new Error(
+        `Puddle cannot tell whether a runtime owner serves this home's pipes ` +
+          `(${(err as Error).message}), so it keeps their names: ${home}`,
+        { cause: err },
+      );
+    }
     if (owners.length > 0) {
       throw new Error(
         `Puddle cannot rename this home's pipes while ${owners.length} runtime ` +
@@ -439,6 +460,46 @@ export function rotateIpcNonce(home: string): void {
     }
   }
   replaceHomeSecret(join(home, 'ipc-nonce'), 16);
+}
+
+/**
+ * The runtimes of the home whose pipe a live owner serves now. Any local
+ * user can list pipe names and create one it saw once its server stops, and
+ * a stopped runtime keeps its `<home>\runtimes\<id>` directory, so a served
+ * name proves nothing alone: it counts only while a process running as the
+ * current user carries that runtime's `--runtime <id>` on its command line,
+ * as `puddler --home <home> --runtime <id>` does. Another account can
+ * neither run a process as this user nor, unless elevated, read this user's
+ * command lines.
+ *
+ * TODO(stage 2): once runtime owners answer a challenge on `runtime:<id>`
+ * with `ipcProof` (runtime protocol 1.3, roadmap section 3), count a runtime
+ * pipe as served only when it answers with a valid proof, and drop this
+ * process-table check.
+ */
+async function liveWindowsRuntimeOwners(
+  home: string,
+  options: RotateIpcNonceOptions,
+): Promise<string[]> {
+  const served = windowsServedScopes(home, windowsRuntimeScopes(home)).map((scope) =>
+    scope.slice('runtime:'.length),
+  );
+  if (served.length === 0) return [];
+  const table = await (options.processes ?? listWindowsProcesses)();
+  const ownerOf = options.processOwner ?? windowsProcessOwnerSid;
+  windowsUserSid ??= currentWindowsUserSid();
+  const live: string[] = [];
+  for (const id of served) {
+    const argument = new RegExp(`(?:^|\\s)--runtime\\s+"?${id}"?(?:\\s|$)`, 'i');
+    for (const entry of table) {
+      if (entry.commandLine === null || !argument.test(entry.commandLine)) continue;
+      if ((await ownerOf(entry.pid)) === windowsUserSid) {
+        live.push(id);
+        break;
+      }
+    }
+  }
+  return live;
 }
 
 /** Write a new random value over a home secret, atomically. */

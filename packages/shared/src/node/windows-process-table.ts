@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { win32 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -180,6 +180,44 @@ export function listWindowsProcesses(
   }
   shared ??= new WindowsProcessTable();
   return shared.list(options);
+}
+
+/** Prints the SID the process `PUDDLE_PID` runs as, or nothing when Windows will not say. */
+const OWNER = [
+  "$ErrorActionPreference = 'Stop'",
+  '$p = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId = " + [uint32]$env:PUDDLE_PID)',
+  'if ($p) {',
+  '  $o = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid',
+  '  if ($o.ReturnValue -eq 0) { [Console]::Out.Write($o.Sid) }',
+  '}',
+].join('\n');
+
+/**
+ * The SID a Windows process runs as, through `Win32_Process.GetOwnerSid`:
+ * null when no such process runs or Windows withholds its owner (a protected
+ * process). Rejects when PowerShell fails.
+ */
+export function windowsProcessOwnerSid(pid: number): Promise<string | null> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) {
+    return Promise.reject(new RangeError(`Invalid process id: ${pid}`));
+  }
+  return new Promise((resolve, reject) => {
+    execFile(
+      system32Path(win32.join('WindowsPowerShell', 'v1.0', 'powershell.exe')),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', OWNER],
+      {
+        env: { ...process.env, PUDDLE_PID: String(pid) },
+        windowsHide: true,
+        timeout: 30_000,
+        encoding: 'utf8',
+      },
+      (error, stdout) => {
+        if (error) return reject(error);
+        const sid = stdout.trim();
+        resolve(/^S-1-\d+(?:-\d+)+$/.test(sid) ? sid : null);
+      },
+    );
+  });
 }
 
 /**

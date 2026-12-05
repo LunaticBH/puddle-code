@@ -21,6 +21,10 @@ import {
   rotateIpcNonce,
 } from '../../src/node/security.js';
 import { currentWindowsUserSid, restrictWindowsDirectory } from '../../src/node/windows-acl.js';
+import {
+  windowsProcessOwnerSid,
+  type WindowsProcess,
+} from '../../src/node/windows-process-table.js';
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -209,31 +213,102 @@ describe.skipIf(process.platform !== 'win32')('Windows Puddle home', () => {
     expect(ipcPath(`${home}\\`, 'host')).toBe(host);
   });
 
-  it('renames every pipe of the home once its nonce is rotated', () => {
+  it('renames every pipe of the home once its nonce is rotated', async () => {
     const { home } = fixture();
     const host = ipcPath(home, 'host');
     const install = ipcPath(home, 'install');
-    rotateIpcNonce(home);
+    await rotateIpcNonce(home);
     expect(ipcPath(home, 'host')).not.toBe(host);
     expect(ipcPath(home, 'install')).not.toBe(install);
     expect(readFileSync(join(home, 'ipc-nonce'), 'utf8')).toMatch(/^[0-9a-f]{32}$/);
     expect(readdirSync(home).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
-  it('keeps the nonce while a runtime owner serves its pipe, which it could not follow', async () => {
-    const { home } = fixture();
+  describe('beside a runtime pipe that is served', () => {
     const runtime = '0b7d5f3e-2a4c-4e6b-9d1f-3c5a7e9b1d2f';
-    mkdirSync(join(home, 'runtimes', runtime), { recursive: true });
-    const served = ipcPath(home, `runtime:${runtime}`);
-    const owner = await listenPrivate(served, (socket) => socket.end());
-    try {
-      expect(() => rotateIpcNonce(home)).toThrow('1 runtime owner serves its pipe');
-      expect(ipcPath(home, `runtime:${runtime}`)).toBe(served);
-    } finally {
-      await new Promise<void>((resolve) => owner.close(() => resolve()));
-    }
-    rotateIpcNonce(home);
-    expect(ipcPath(home, `runtime:${runtime}`)).not.toBe(served);
+    const OTHER = 'S-1-5-21-2084319783-4192790293-3383329085-1002';
+    const owner = (pid: number, commandLine: string | null): WindowsProcess => ({
+      pid,
+      ppid: 1,
+      name: 'node.exe',
+      command: 'node',
+      commandLine,
+      createdAtMs: 1000,
+    });
+    /** A home with a stopped or running runtime whose pipe name something now serves. */
+    const serving = async (run: (home: string, served: string) => Promise<void>) => {
+      const { home } = fixture();
+      mkdirSync(join(home, 'runtimes', runtime), { recursive: true });
+      const served = ipcPath(home, `runtime:${runtime}`);
+      const server = await listenPrivate(served, (socket) => socket.end());
+      try {
+        await run(home, served);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    };
+    const puddler = (home: string) =>
+      `"C:\\node.exe" "C:\\puddler.mjs" --home "${home}" --runtime ${runtime}`;
+
+    it('renames the pipes away from a squatter on a stopped runtime’s name', async () => {
+      await serving(async (home, served) => {
+        // No process of this user runs the runtime: whoever serves the name is a squatter.
+        await rotateIpcNonce(home, {
+          processes: async () => [owner(4242, `node.exe other.mjs --runtime ${runtime}x`)],
+          processOwner: async () => currentWindowsUserSid(),
+        });
+        expect(ipcPath(home, `runtime:${runtime}`)).not.toBe(served);
+      });
+    });
+
+    it('keeps the nonce while the runtime’s owner runs as this user, which it could not follow', async () => {
+      const user = currentWindowsUserSid();
+      await serving(async (home, served) => {
+        const asked: number[] = [];
+        await expect(
+          rotateIpcNonce(home, {
+            processes: async () => [owner(17, null), owner(4242, puddler(home))],
+            processOwner: async (pid) => {
+              asked.push(pid);
+              return pid === 4242 ? user : null;
+            },
+          }),
+        ).rejects.toThrow('1 runtime owner serves its pipe');
+        expect(asked).toEqual([4242]);
+        expect(ipcPath(home, `runtime:${runtime}`)).toBe(served);
+      });
+    });
+
+    it('does not take a process running as another account for the owner', async () => {
+      await serving(async (home, served) => {
+        await rotateIpcNonce(home, {
+          processes: async () => [owner(4242, puddler(home))],
+          processOwner: async () => OTHER,
+        });
+        expect(ipcPath(home, `runtime:${runtime}`)).not.toBe(served);
+      });
+    });
+
+    it('keeps the nonce when it cannot tell who runs', async () => {
+      await serving(async (home, served) => {
+        await expect(
+          rotateIpcNonce(home, {
+            processes: () => Promise.reject(new Error('CIM is unavailable')),
+          }),
+        ).rejects.toThrow('cannot tell whether a runtime owner serves');
+        await expect(
+          rotateIpcNonce(home, {
+            processes: async () => [owner(4242, puddler(home))],
+            processOwner: () => Promise.reject(new Error('PowerShell failed')),
+          }),
+        ).rejects.toThrow('PowerShell failed');
+        expect(ipcPath(home, `runtime:${runtime}`)).toBe(served);
+      });
+    });
+  });
+
+  it('reads the SID this process runs as', { timeout: 60_000 }, async () => {
+    expect(await windowsProcessOwnerSid(process.pid)).toBe(currentWindowsUserSid());
   });
 
   it.each(['', '\\'])('refuses a junction as the home (suffix %j)', (suffix) => {

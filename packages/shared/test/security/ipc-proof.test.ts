@@ -53,10 +53,10 @@ describe('IPC server proofs', () => {
     expect(() => ipcProof(a, 'host', ipcChallenge())).toThrow('must be a regular file');
   });
 
-  it('replaces the nonce atomically', () => {
+  it('replaces the nonce atomically', async () => {
     const a = home();
     writeFileSync(join(a, 'ipc-nonce'), '0'.repeat(32));
-    rotateIpcNonce(a);
+    await rotateIpcNonce(a);
     const rotated = readFileSync(join(a, 'ipc-nonce'), 'utf8');
     expect(rotated).toMatch(/^[0-9a-f]{32}$/);
     expect(rotated).not.toBe('0'.repeat(32));
