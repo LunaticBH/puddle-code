@@ -182,7 +182,7 @@ export class ProfileSharedConfig {
     if (!hooks || !this.enabled(account.profile_id)) return null;
     return this.deps.mutex.run(this.key(account.agent_type, account.profile_id), async () => {
       assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
-      return hooks.inspect(account, this.sharedDir(account.profile_id, account.agent_type, false));
+      return hooks.compare(account, this.sharedDir(account.profile_id, account.agent_type, false));
     });
   }
 

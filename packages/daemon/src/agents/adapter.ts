@@ -217,8 +217,12 @@ export interface SharedConfigHooks {
    * changed in the account is left alone and reported, never overwritten.
    */
   apply(account: Pick<Account, 'config_dir'>, sharedDir: string): SharedConfigReport;
-  /** The same comparison as `apply`, writing nothing. */
-  inspect(account: Pick<Account, 'config_dir'>, sharedDir: string): SharedConfigReport;
+  /**
+   * The same comparison as `apply`, writing nothing. Never name a hook
+   * `inspect`: test and assertion formatters call a method of that name on any
+   * object they print, with their own arguments.
+   */
+  compare(account: Pick<Account, 'config_dir'>, sharedDir: string): SharedConfigReport;
   /**
    * "Make this the shared version": copies the account's item into the shared
    * folder and records it in that account's ledger. Null when the adapter has

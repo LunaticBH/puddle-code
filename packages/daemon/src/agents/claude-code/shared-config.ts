@@ -102,7 +102,7 @@ export const claudeSharedConfig: SharedConfigHooks = {
     createMissingFolders(sharedDir);
     return sync(account.config_dir, sharedDir, true);
   },
-  inspect(account, sharedDir) {
+  compare(account, sharedDir) {
     return sync(account.config_dir, sharedDir, false);
   },
   adopt(account, sharedDir, category, name, expected) {

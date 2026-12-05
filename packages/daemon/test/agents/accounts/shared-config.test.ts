@@ -108,6 +108,16 @@ describe('standing rules seed', () => {
   });
 });
 
+describe('shared config hook names', () => {
+  it('has no hook named inspect, which formatters call on any object they print', () => {
+    // Vitest prints an adapter in `it.each` titles and failed assertions. A
+    // method named `inspect` would then run with the formatter's arguments.
+    expect(claudeCode.sharedConfig).toBeDefined();
+    expect(Object.keys(claudeCode.sharedConfig ?? {})).not.toContain('inspect');
+    expect(typeof claudeCode.sharedConfig?.compare).toBe('function');
+  });
+});
+
 describe('profile shared folder', () => {
   it('sits under the profile tree, one folder per agent', () => {
     expect(paths.profileSharedDir('abc', 'claude-code')).toBe(
