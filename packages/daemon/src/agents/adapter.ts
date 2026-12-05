@@ -204,6 +204,16 @@ export interface SharedItemExpectation {
   shared?: string | null;
 }
 
+/** What the core knows about the account when it asks for an apply. */
+export interface SharedApplyContext {
+  /**
+   * True only when the pre-launch step confirmed that no other session on the
+   * account is live. Every other apply passes false. An adapter defers a
+   * write that a running agent could race until an apply where this is true.
+   */
+  accountIdle: boolean;
+}
+
 /**
  * Shared profile config hooks. The core owns when they run, the mutex and the
  * owned-directory checks. The adapter owns which files make up its config.
@@ -216,7 +226,11 @@ export interface SharedConfigHooks {
    * Brings the account's copies up to date with the shared folder. A copy
    * changed in the account is left alone and reported, never overwritten.
    */
-  apply(account: Pick<Account, 'config_dir'>, sharedDir: string): SharedConfigReport;
+  apply(
+    account: Pick<Account, 'config_dir'>,
+    sharedDir: string,
+    context?: SharedApplyContext,
+  ): SharedConfigReport;
   /**
    * The same comparison as `apply`, writing nothing. Never name a hook
    * `inspect`: test and assertion formatters call a method of that name on any

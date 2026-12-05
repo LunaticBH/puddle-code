@@ -10,6 +10,13 @@ With `detached_fresh_chats: 1` a supporting owner can instead report a
 exact originating placement and opens the fresh tab with the existing clear event.
 The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
 
+Unversioned, on 28.40: `POST /api/sessions`, `POST /api/sessions/:id/resume` and
+`POST /api/sessions/:id/migrate` can answer 409 `retention_unconfirmed` for an agent
+session when the daemon cannot confirm the transcript retention floor in the
+launching account's settings. Nothing changes: no worktree or placement is created,
+and a migrating session keeps running on its source account. No request or reply
+schema changes. An older daemon launches without the check.
+
 Unversioned, on 28.40: `POST /api/profiles/:id/shared-config/apply` can answer
 400 `invalid_shared_config` when the shared folder holds a settings overlay the
 daemon refuses. No request or reply schema changes. The error body is the usual

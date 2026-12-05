@@ -15,6 +15,7 @@ import type { Account } from '@puddle/shared';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { AdapterRegistry } from '../../src/agents/registry.js';
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
+import { AccountPreLaunch } from '../../src/sessions/pre-launch.js';
 import { openDatabase } from '../../src/db/db.js';
 import { AccountStore } from '../../src/db/stores/accounts.js';
 import { EventStore } from '../../src/db/stores/events.js';
@@ -205,6 +206,7 @@ export interface Fixture {
     repos: RepoStore;
     projects: ProjectStore;
     sessions: SessionStore;
+    runtimes: RuntimeStore;
     conversations: ConversationStore;
     events: EventStore;
     removals: RemovalStore;
@@ -303,8 +305,22 @@ export function fixture(
     mutex: new KeyedMutex(),
     events: stores.events,
   });
+  const sharedConfig = new ProfileSharedConfig({
+    accounts: stores.accounts,
+    adapters,
+    profiles: stores.profiles,
+    paths,
+    mutex: new KeyedMutex(),
+  });
   const service = new SessionService({
     ...stores,
+    preLaunch: new AccountPreLaunch({
+      paths,
+      profiles: stores.profiles,
+      sessions: stores.sessions,
+      runtimes: stores.runtimes,
+      sharedConfig,
+    }),
     runtimeLauncher: opts.runtimeLauncher,
     storage: opts.storage,
     storagePaths: [paths.home, paths.logsDir, paths.worktreesDir],
@@ -365,13 +381,7 @@ export function fixture(
     worktrees,
     service,
     share,
-    sharedConfig: new ProfileSharedConfig({
-      accounts: stores.accounts,
-      adapters,
-      profiles: stores.profiles,
-      paths,
-      mutex: new KeyedMutex(),
-    }),
+    sharedConfig,
     adapters,
     onboarding,
     repoPath,

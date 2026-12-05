@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6 and P7 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7 and P8 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -16,7 +16,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P5 agents and output-styles copies | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-files.ts` (`listManagedFolder`, removal), `claude-code/shared-config.ts` |
 | P6 skill links | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/link-dir.ts`, `agents/accounts/shared-links.ts`, `agents/accounts/shared-files.ts` (ledger `links`), `claude-code/shared-config.ts` |
 | P7 settings overlay | done | unit and route tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-keys.ts`, `claude-code/shared-settings.ts`, `claude-code/shared-config.ts`, `agents/accounts/shared-config.ts` (`checkProfile`), `http/routes/profiles.ts` (apply) |
-| P8 pre-launch apply | not started | | |
+| P8 pre-launch apply | done | unit tests in WSL (Linux), see Automated coverage | `sessions/pre-launch.ts`, `sessions/service.ts` (create, resume, migrate), `sessions/migration/service.ts`, `agents/accounts/shared-config.ts` (`SharedApplyContext`), `daemon.ts` |
 | P8b per-repository shared memory | not started | needs a real signed-in account to confirm | |
 | P9a limit detection in the runtime owner | not started | | |
 | P9b limit observation in the daemon | not started | | |
@@ -188,6 +188,14 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `agents/accounts/` (all files), `http/shared-config-routes.test.ts`, `http/profile-settings-routes.test.ts`, `http/accounts-routes.test.ts`, `agents/claude-code.test.ts`, `agents/claude-hooks.test.ts`, `agents/claude-statusline.test.ts`, `agents/claude-retention.test.ts`, 15 files, 251 tests, with the new ones. Every adapter iteration: `test/agents/` and `test/sessions/terminal-agent-monitor.test.ts`, 45 files passed and 4 skipped, 483 tests passed and 9 skipped.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P8 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/sessions/pre-launch.test.ts` (14 tests, new). Ten use the daemon fixture with a fake independent launcher that records each dispatch, and a fake agent whose floor and shared config hooks record when they run. Create, resume and migrate each raise the floor (with the profile's value) and apply shared config to the launching account before the launch is dispatched, and migrate does it for the target account. With the setting off only the floor runs. A shared config apply that throws still launches and raises one warning notice naming the error for that session. A floor that throws refuses create with 409 `retention_unconfirmed` before any placement or launch, refuses resume and leaves the session `exited`, and refuses migrate with the session still on its source account and no `migrated` event. The apply is told the account is idle for the first session, busy for a second live session on the same account, idle for a session on another account, and busy when a runtime owner is bound to the account although its row says `exited`. An account outside the profiles tree is refused before the adapter is called. Three use the real Claude adapter and manager through `AccountPreLaunch` directly: the profile's floor and an edited shared `CLAUDE.md` reach a fresh account, a corrupt `settings.json` is refused and keeps its bytes, and a corrupt ledger is returned as an error without its content while the launch is not refused.
+- `packages/daemon/test/sessions/migration/service.test.ts`, 2 new tests: the pre-launch step runs for the target before the source owner is stopped, and a refusal leaves the owner `running`, the account unchanged and nothing copied or resumed.
+- Seen failing first: the ten fixture tests failed by assertion with the service not yet calling the step (the step ran nowhere, or create resolved instead of refusing). With only the migration call switched off, the two migrate tests here and the two in `migration/service.test.ts` failed, then passed with it restored. The three Claude adapter tests and the outside-tree test were written after the code and passed at once.
+- Neighbours run green: `sessions/session-service.test.ts`, `sessions/creation/`, `sessions/migration/`, `sessions/runtime/`, `sessions/shared-sessions.test.ts`, `sessions/handoff.test.ts`, `sessions/terminal-agent-monitor.test.ts`, `agents/accounts/`, `http/shared-config-routes.test.ts`, `http/accounts-routes.test.ts`, `http/profile-settings-routes.test.ts`, 21 files, 338 tests. Then `test/agents/`, `integration/e2e.test.ts`, `sessions/native-creation.test.ts` and `sessions/terminal-sessions.test.ts`, 48 files passed and 4 skipped, 502 tests passed and 9 skipped.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -207,6 +215,16 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P8
+
+- A real runtime owner. The tests dispatch to a fake launcher, so the order against the owner's own turn hook writer (`installClaudeTurnHooks`, which runs after dispatch) is reasoned from the code, not run. Another session's owner launching on the same account during this apply can still drop a key the daemon just merged, as the design says.
+- A real `claude` reading the files the step wrote. Nothing was run on the binary.
+- The legacy in-process backend runs the same step, since it sits before the backend choice, but no test drives it through that backend.
+- Queued MCP changes. Nothing is queued yet, because MCP sync is P16. Only the `accountIdle` flag the queue will need is tested, with a fake adapter.
+- The idle check reads session rows and runtime bindings at the moment of the step. A session that starts on the same account between the step and the dispatch is not seen. Create is not serialised with resume and migrate, so this gap is real.
+- The notice in a browser. It uses the existing `notice` event, which the client shows as a toast, and that was not checked in the preview.
+- Windows, as for P1: the floor's atomic rename over a `settings.json` a live Claude holds open.
 
 ### P7
 
@@ -251,7 +269,7 @@ Each package lists here what it could not verify and why.
 - Claude editing the account's `CLAUDE.md` while Puddle copies it. The write rechecks the target right before the rename and drops the copy when it changed, but the check and the rename are not one atomic step.
 - The Settings → Sessions toggle was not checked in the preview or a browser, in either theme. Only its sync entry has a test.
 - Windows. The copy renames over the account file and opens with `O_NOFOLLOW`, which does not exist there (the `lstat` check stands in). A rename over a `CLAUDE.md` that a live Claude holds open can fail with EPERM or EBUSY. Left to the `integration` branch.
-- The pre-launch apply is P8. The apply route now exists (P4b), but until P8 an owner edit of the shared file reaches the accounts only through that route, at the next startup, when an account is created or when the setting is turned on. A launch does not wait for it.
+- The pre-launch apply was P8 and is now built: an owner edit of the shared file also reaches an account before each launch on it.
 
 ### P1
 
@@ -264,7 +282,7 @@ Each package lists here what it could not verify and why.
 ### P2
 
 - Claude actually keeping transcripts for the written `cleanupPeriodDays`. No sweep was run. The accepted range comes from the native Windows build (fact 15 is still open for the Linux build).
-- The pre-launch check that refuses a launch when the floor cannot be confirmed belongs to P8 and is not built. Until then a session started before the startup reconcile reaches its account, or on an account whose floor failed, launches with whatever value the account has. The failure is logged.
+- The pre-launch check that refuses a launch when the floor cannot be confirmed was P8 and is now built. A `claude` started outside Puddle still runs with whatever value the account holds.
 - A `claude` started outside Puddle against an account folder, and headless or interactive launches, rely on the value on disk only. P8b adds the per-launch copy.
 - The Settings → Sessions row was not checked in the preview or a browser, in either theme. There is no web test for the row itself, only for its sync entry.
 - Lowering the setting never lowers an account's value, by design. There is no way in Puddle to shorten retention again. An owner who wants that edits the account's `settings.json` by hand.

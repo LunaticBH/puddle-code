@@ -53,6 +53,7 @@ import {
   buildInterruptedResumeNote,
   buildOnboardingPreamble,
 } from './onboarding.js';
+import type { AccountPreLaunch } from './pre-launch.js';
 import { providerResumeGuard } from './runtime/provider.js';
 import { SessionRuntimeService } from './runtime/service.js';
 import { attachNativeBackground, type NativeBackgroundFork } from './native-background.js';
@@ -85,6 +86,8 @@ export interface SessionServiceDeps {
   onboarding: MarkerFileSync;
   /** Shared conversation store (Workstream S); absent → no adoption. */
   share?: ConversationShare;
+  /** Retention floor and shared config before each agent launch (SPEC §5); absent → none. */
+  preLaunch?: Pick<AccountPreLaunch, 'prepare'>;
   /** Session shell hooks (SPEC §4); absent → no cwd hook, history still isolated via env. */
   shellHooks?: ShellHooks;
   /** waiting_input quiet window; overridable for tests. */
@@ -508,6 +511,8 @@ export class SessionService extends EventEmitter {
     const separateBranch = input.separate_branch !== false;
     const separateWorktree = input.separate_worktree !== false; // agents: own dir by default
     const sessionId = randomUUID();
+    // Before the worktree and the placement exist, so a refused floor leaves nothing behind.
+    await this.prepareLaunch(sessionId, account, adapter);
     const worktree = await this.resolveSessionWorktree({
       repo,
       profile,
@@ -941,6 +946,7 @@ export class SessionService extends EventEmitter {
     }
     assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(account, adapter);
+    await this.prepareLaunch(id, account, adapter);
     // A live native creation identified both conversations. Legacy repair can
     // select a sibling born in the same worktree and is only for manual resume.
     let ref = exactRef;
@@ -1062,6 +1068,7 @@ export class SessionService extends EventEmitter {
       this.lifecycleMutex.run('native-conversation-switch', () =>
         migrateSessionAccount(this.deps, id, targetAccountId, authorised, {
           checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
+          prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
           kill: (sessionId, check) => this.kill(sessionId, check),
           resume: (session, account, adapter, profile, ref, beforeLaunch) =>
             this.resumeSpawn(session, account, adapter, profile, ref, {
@@ -1329,6 +1336,27 @@ export class SessionService extends EventEmitter {
         `account '${account.label}' is not logged in — log in via Settings → Accounts first`,
       );
     }
+  }
+
+  /**
+   * The pre-launch step for the account that is about to launch (SPEC §5,
+   * "Pre-launch apply"). Throws 409 `retention_unconfirmed` when the floor
+   * cannot be confirmed. A failed shared config apply only raises a notice.
+   */
+  private async prepareLaunch(
+    sessionId: string,
+    account: Account,
+    adapter: AgentAdapter,
+  ): Promise<void> {
+    if (!this.deps.preLaunch) return;
+    const { sharedConfigError } = await this.deps.preLaunch.prepare(sessionId, account, adapter);
+    if (sharedConfigError === null) return;
+    this.emit('notice', {
+      level: 'warning',
+      title: 'Shared agent config not applied',
+      detail: `The session starts with account '${account.label}' as it is: ${sharedConfigError}`,
+      session: sessionId,
+    } satisfies NoticeEvent);
   }
 
   /** requested ∧ profile gate ∧ account opt-in ∧ adapter capability (SPEC §11). */

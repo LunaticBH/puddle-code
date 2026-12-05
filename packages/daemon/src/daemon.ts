@@ -62,6 +62,7 @@ import { ensureToken } from './security/token.js';
 import { ConversationShare } from './sessions/conversation-share.js';
 import { ConversationCatalogue } from './sessions/conversation-catalogue.js';
 import { MarkerFileSync } from './sessions/onboarding.js';
+import { AccountPreLaunch } from './sessions/pre-launch.js';
 import { reconcilePass } from './sessions/reconcile.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
 import { SessionService, type SessionSwitchEvent } from './sessions/service.js';
@@ -430,6 +431,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       logs,
       onboarding,
       share,
+      preLaunch: new AccountPreLaunch({ paths, profiles, sessions, runtimes, sharedConfig }),
       shellHooks,
       statusQuietMs: opts.statusQuietMs,
     });

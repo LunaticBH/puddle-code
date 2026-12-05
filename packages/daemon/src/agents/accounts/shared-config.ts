@@ -10,7 +10,12 @@ import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { KeyedMutex } from '../../git/mutex.js';
 import type { PuddlePaths } from '../../paths.js';
-import type { SharedConfigHooks, SharedConfigReport, SharedItemExpectation } from '../adapter.js';
+import type {
+  SharedApplyContext,
+  SharedConfigHooks,
+  SharedConfigReport,
+  SharedItemExpectation,
+} from '../adapter.js';
 import type { AdapterRegistry } from '../registry.js';
 import { ForeignPathError, assertPuddleOwnedConfigDir } from './owned-dir.js';
 
@@ -169,15 +174,19 @@ export class ProfileSharedConfig {
   /**
    * Brings one account up to date. Null when the setting is off or the agent
    * has no shared config. Throws when a directory is not Puddle's, the ledger
-   * is corrupt or a write fails.
+   * is corrupt or a write fails. Only the pre-launch step passes a context
+   * with `accountIdle` true.
    */
-  async applyAccount(account: Account): Promise<SharedConfigReport | null> {
+  async applyAccount(
+    account: Account,
+    context: SharedApplyContext = { accountIdle: false },
+  ): Promise<SharedConfigReport | null> {
     const hooks = this.hooksFor(account.agent_type);
     if (!hooks || !this.enabled(account.profile_id)) return null;
     return this.deps.mutex.run(this.key(account.agent_type, account.profile_id), async () => {
       assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
       const shared = this.ensureSharedDir(account.profile_id, account.agent_type, hooks);
-      return hooks.apply(account, shared.dir);
+      return hooks.apply(account, shared.dir, context);
     });
   }
 

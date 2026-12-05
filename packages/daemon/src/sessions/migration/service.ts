@@ -21,6 +21,8 @@ type Dependencies = Pick<
 >;
 interface Operations {
   checkLoggedIn(account: Account, adapter: AgentAdapter): Promise<void>;
+  /** The pre-launch step for the target, run before the source is stopped. */
+  prepareLaunch?(account: Account, adapter: AgentAdapter): Promise<void>;
   kill(id: string, authorised: () => boolean): Promise<Session>;
   resume(
     session: Session,
@@ -137,6 +139,11 @@ export async function migrateSessionAccount(
   await operations.checkLoggedIn(target, adapter);
   const verifiedTarget = deps.accounts.get(target.id);
   check();
+  // A refused retention floor must leave the source running and the account unchanged.
+  if (operations.prepareLaunch) {
+    await operations.prepareLaunch(verifiedTarget, adapter);
+    check();
+  }
   if (owner) {
     if (!deps.runtimeControls) throw changed();
     await deps.runtimeControls.stop(id, authorised, (state) => {

@@ -1,0 +1,331 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AgentAdapter, SharedApplyContext } from '../../src/agents/adapter.js';
+import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
+import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { AdapterRegistry } from '../../src/agents/registry.js';
+import { KeyedMutex } from '../../src/git/mutex.js';
+import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
+import { AccountPreLaunch } from '../../src/sessions/pre-launch.js';
+import type { NoticeEvent } from '../../src/sessions/service.js';
+import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
+
+type Step = ['floor', string, number] | ['apply', string, boolean] | ['launch', string];
+
+const fixtures: ReturnType<typeof fixture>[] = [];
+afterEach(() => {
+  for (const f of fixtures.splice(0)) {
+    f.service.beginShutdown();
+    f.onboarding.dispose();
+  }
+});
+
+/**
+ * The fake agent with a retention floor and shared config hooks that record
+ * when they run, launched through a fake independent launcher that records
+ * each dispatch. `floor` and `apply` replace the hooks' bodies.
+ */
+function setup(
+  hooks: {
+    floor?: (configDir: string) => void;
+    apply?: (configDir: string) => void;
+  } = {},
+) {
+  const steps: Step[] = [];
+  const launch = vi.fn<RuntimeLauncher['launch']>(async (sessionId) => {
+    steps.push(['launch', sessionId]);
+  });
+  const adapter: AgentAdapter = {
+    ...fakeAdapter(),
+    migrateSession: async () => {},
+    applyTranscriptRetention: (account, days) => {
+      hooks.floor?.(account.config_dir);
+      steps.push(['floor', account.config_dir, days]);
+    },
+    sharedConfig: {
+      seed: () => {},
+      apply: (account, _sharedDir, context?: SharedApplyContext) => {
+        hooks.apply?.(account.config_dir);
+        steps.push(['apply', account.config_dir, context?.accountIdle === true]);
+        return { items: [] };
+      },
+      compare: () => ({ items: [] }),
+      adopt: () => null,
+      reset: () => null,
+    },
+  };
+  const f = fixture({ adapter, runtimeLauncher: { launch } as unknown as RuntimeLauncher });
+  fixtures.push(f);
+  f.stores.profiles.patchSettings(f.ids.profile, {
+    sharedAgentConfig: true,
+    transcriptRetentionDays: 4000,
+  });
+  const notices: NoticeEvent[] = [];
+  f.service.on('notice', (notice: NoticeEvent) => notices.push(notice));
+  const account = f.stores.accounts.get(f.ids.account);
+  const addAccount = (label: string) => {
+    const dir = f.paths.accountConfigDir(f.ids.profile, 'fake', label);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'creds.json'), '{}');
+    return f.stores.accounts.create({
+      profile_id: f.ids.profile,
+      agent_type: 'fake',
+      label,
+      config_dir: dir,
+      skip_permissions_default: false,
+    });
+  };
+  const create = (accountId = account.id, title = 'work') =>
+    f.service.create({
+      project_id: f.ids.project,
+      account_id: accountId,
+      title,
+      separate_branch: false,
+      separate_worktree: false,
+    });
+  /** A session that is not live any more, ready to resume or migrate. */
+  const exited = async () => {
+    const session = await create();
+    f.stores.sessions.setStatus(session.id, 'exited');
+    steps.length = 0;
+    launch.mockClear();
+    return session;
+  };
+  return { f, steps, launch, notices, account, addAccount, create, exited };
+}
+
+describe('pre-launch apply', () => {
+  it('raises the floor and applies shared config before create dispatches the launch', async () => {
+    const { steps, account, create } = setup();
+    const session = await create();
+    expect(steps).toEqual([
+      ['floor', account.config_dir, 4000],
+      ['apply', account.config_dir, true],
+      ['launch', session.id],
+    ]);
+  });
+
+  it('applies before resume dispatches the launch', async () => {
+    const { f, steps, account, exited } = setup();
+    const session = await exited();
+    await f.service.resume(session.id);
+    expect(steps).toEqual([
+      ['floor', account.config_dir, 4000],
+      ['apply', account.config_dir, true],
+      ['launch', session.id],
+    ]);
+  });
+
+  it('applies to the target account before migrate dispatches the launch', async () => {
+    const { f, steps, addAccount, exited } = setup();
+    const target = addAccount('work');
+    const session = await exited();
+    await f.service.migrate(session.id, target.id);
+    expect(f.service.get(session.id).account_id).toBe(target.id);
+    expect(steps).toEqual([
+      ['floor', target.config_dir, 4000],
+      ['apply', target.config_dir, true],
+      ['launch', session.id],
+    ]);
+  });
+
+  it('skips the shared config apply while the setting is off and still raises the floor', async () => {
+    const { f, steps, account, create } = setup();
+    f.stores.profiles.patchSettings(f.ids.profile, { sharedAgentConfig: false });
+    const session = await create();
+    expect(steps).toEqual([
+      ['floor', account.config_dir, 4000],
+      ['launch', session.id],
+    ]);
+  });
+
+  it('launches after a failed shared config apply and raises one notice', async () => {
+    const { steps, launch, notices, create } = setup({
+      apply: () => {
+        throw new Error('/somewhere/puddle-shared.json: corrupt');
+      },
+    });
+    const session = await create();
+    expect(launch).toHaveBeenCalledOnce();
+    expect(steps.map(([step]) => step)).toEqual(['floor', 'launch']);
+    expect(notices).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        title: 'Shared agent config not applied',
+        session: session.id,
+        detail: expect.stringContaining('corrupt'),
+      }),
+    ]);
+  });
+
+  it('refuses create when the floor cannot be confirmed, before any placement or launch', async () => {
+    const { f, steps, launch, create } = setup({
+      floor: () => {
+        throw new Error('settings.json: corrupt');
+      },
+    });
+    const before = f.stores.sessions.list();
+    await expect(create()).rejects.toMatchObject({ status: 409, code: 'retention_unconfirmed' });
+    expect(launch).not.toHaveBeenCalled();
+    expect(steps).toEqual([]);
+    expect(f.stores.sessions.list()).toEqual(before);
+  });
+
+  it('refuses resume when the floor cannot be confirmed and leaves the session as it was', async () => {
+    let broken = false;
+    const { f, launch, exited } = setup({
+      floor: () => {
+        if (broken) throw new Error('settings.json: corrupt');
+      },
+    });
+    const session = await exited();
+    broken = true;
+    await expect(f.service.resume(session.id)).rejects.toMatchObject({
+      status: 409,
+      code: 'retention_unconfirmed',
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(f.service.get(session.id).status).toBe('exited');
+  });
+
+  it('refuses migrate before anything changes when the target floor cannot be confirmed', async () => {
+    const { f, launch, account, addAccount, exited } = setup({
+      floor: (dir) => {
+        if (dir.endsWith('work')) throw new Error('settings.json: corrupt');
+      },
+    });
+    const target = addAccount('work');
+    const session = await exited();
+    await expect(f.service.migrate(session.id, target.id)).rejects.toMatchObject({
+      status: 409,
+      code: 'retention_unconfirmed',
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(f.service.get(session.id).account_id).toBe(account.id);
+    expect(f.stores.events.list(session.id).map(({ type }) => type)).not.toContain('migrated');
+  });
+
+  it('marks the account idle only when no other session on it is live', async () => {
+    const { steps, addAccount, create } = setup();
+    const other = addAccount('other');
+    await create(undefined, 'first');
+    await create(undefined, 'second');
+    await create(other.id, 'third');
+    expect(steps.filter(([step]) => step === 'apply').map((step) => step[2])).toEqual([
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it('never calls the adapter for an account outside the profiles tree', async () => {
+    const { f, steps } = setup();
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-foreign-'));
+    const account = { ...f.stores.accounts.get(f.ids.account), config_dir: outside };
+    const preLaunch = new AccountPreLaunch({
+      paths: f.paths,
+      profiles: f.stores.profiles,
+      sessions: f.stores.sessions,
+      sharedConfig: f.sharedConfig,
+    });
+    await expect(
+      preLaunch.prepare('session', account, f.adapters.get('fake')),
+    ).rejects.toMatchObject({ status: 409, code: 'retention_unconfirmed' });
+    expect(steps).toEqual([]);
+  });
+
+  it('counts a live runtime owner on the account as a live session', async () => {
+    const { f, steps, exited } = setup();
+    const session = await exited();
+    const live = await f.service.create({
+      project_id: f.ids.project,
+      account_id: f.ids.account,
+      title: 'owner',
+      separate_branch: false,
+      separate_worktree: false,
+    });
+    // A row whose status lags behind its live owner still keeps the account busy.
+    f.stores.sessions.setStatus(live.id, 'exited');
+    vi.spyOn(f.stores.runtimes, 'live').mockReturnValue([
+      { account_id: f.ids.account, active_session_id: live.id } as never,
+    ]);
+    steps.length = 0;
+    await f.service.resume(session.id);
+    expect(steps.find(([step]) => step === 'apply')?.[2]).toBe(false);
+  });
+});
+
+describe('pre-launch apply with the Claude adapter', () => {
+  /** A Claude account in the fixture's profile, with the real shared config manager. */
+  function claude() {
+    const f = fixture();
+    fixtures.push(f);
+    const dir = f.paths.accountConfigDir(f.ids.profile, 'claude-code', 'main');
+    mkdirSync(dir, { recursive: true });
+    const account = f.stores.accounts.create({
+      profile_id: f.ids.profile,
+      agent_type: 'claude-code',
+      label: 'main',
+      config_dir: dir,
+      skip_permissions_default: false,
+    });
+    const adapters = new AdapterRegistry([claudeCode]);
+    const sharedConfig = new ProfileSharedConfig({
+      accounts: f.stores.accounts,
+      adapters,
+      profiles: f.stores.profiles,
+      paths: f.paths,
+      mutex: new KeyedMutex(),
+    });
+    const preLaunch = new AccountPreLaunch({
+      paths: f.paths,
+      profiles: f.stores.profiles,
+      sessions: f.stores.sessions,
+      runtimes: f.stores.runtimes,
+      sharedConfig,
+    });
+    return { f, dir, account, sharedConfig, preLaunch };
+  }
+
+  it('writes the floor and the shared CLAUDE.md into the account', async () => {
+    const { f, dir, account, sharedConfig, preLaunch } = claude();
+    f.stores.profiles.patchSettings(f.ids.profile, {
+      transcriptRetentionDays: 5000,
+      sharedAgentConfig: true,
+    });
+    await sharedConfig.enable(f.ids.profile);
+    const shared = join(f.paths.profileSharedDir(f.ids.profile, 'claude-code'), 'CLAUDE.md');
+    writeFileSync(shared, '# rules edited after the last apply\n');
+    const outcome = await preLaunch.prepare('session', account, claudeCode);
+    expect(outcome).toEqual({ sharedConfigError: null });
+    const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as {
+      cleanupPeriodDays: number;
+    };
+    expect(settings.cleanupPeriodDays).toBe(5000);
+    expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe(
+      '# rules edited after the last apply\n',
+    );
+  });
+
+  it('refuses a corrupt settings.json and leaves it as it was', async () => {
+    const { dir, account, preLaunch } = claude();
+    writeFileSync(join(dir, 'settings.json'), '{ not json');
+    await expect(preLaunch.prepare('session', account, claudeCode)).rejects.toMatchObject({
+      status: 409,
+      code: 'retention_unconfirmed',
+    });
+    expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe('{ not json');
+  });
+
+  it('reports a corrupt ledger without refusing the launch', async () => {
+    const { f, dir, account, preLaunch } = claude();
+    f.stores.profiles.patchSettings(f.ids.profile, { sharedAgentConfig: true });
+    writeFileSync(join(dir, 'puddle-shared.json'), '{ not json');
+    const outcome = await preLaunch.prepare('session', account, claudeCode);
+    expect(outcome.sharedConfigError).toEqual(expect.any(String));
+    expect(outcome.sharedConfigError).not.toContain('not json');
+    expect(readFileSync(join(dir, 'puddle-shared.json'), 'utf8')).toBe('{ not json');
+  });
+});

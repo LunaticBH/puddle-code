@@ -56,6 +56,7 @@ function fixture() {
   );
   const operations = {
     checkLoggedIn: vi.fn(async () => {}),
+    prepareLaunch: vi.fn(async () => {}),
     kill: vi.fn(async () => {
       f.sessions.setStatus(f.session.id, 'exited');
       return f.sessions.get(f.session.id);
@@ -145,6 +146,38 @@ it.each([
     expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('running');
     expect(f.copied).not.toHaveBeenCalled();
     expect(f.operations.resume).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+it('runs the pre-launch step for the target before the source owner stops', async () => {
+  const f = fixture();
+  try {
+    f.operations.prepareLaunch.mockImplementation(async () => {
+      expect(f.stop).not.toHaveBeenCalled();
+    });
+    await f.migrate();
+    expect(f.operations.prepareLaunch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: f.target.id }),
+      expect.anything(),
+    );
+    expect(f.stop).toHaveBeenCalledTimes(1);
+  } finally {
+    await f.close();
+  }
+});
+
+it('leaves the source owner running when the pre-launch step refuses', async () => {
+  const f = fixture();
+  try {
+    f.operations.prepareLaunch.mockRejectedValue(new Error('retention unconfirmed'));
+    await expect(f.migrate()).rejects.toThrow('retention unconfirmed');
+    expect(f.stop).not.toHaveBeenCalled();
+    expect(f.copied).not.toHaveBeenCalled();
+    expect(f.operations.resume).not.toHaveBeenCalled();
+    expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+    expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('running');
   } finally {
     await f.close();
   }
