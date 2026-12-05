@@ -81,3 +81,4 @@ export {
   type WindowsTaskStart,
   type WindowsTaskState,
 } from './windows-tasks.js';
+export { currentWindowsUserSid, readCurrentWindowsUserSid } from './windows-acl.js';

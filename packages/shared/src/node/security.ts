@@ -1,24 +1,39 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
   constants,
+  existsSync,
   fchmodSync,
   fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   readSync,
   realpathSync,
-  renameSync,
   rmSync,
   writeFileSync,
+  type Stats,
 } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
-import { dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join, resolve, win32 } from 'node:path';
 import { CONTROL_MAX_BYTES } from '../api/connection/connection-auth.js';
+import { profileId } from '../api/common.js';
+import { normaliseHostPath } from '../host-path.js';
+import { runtimeIdentitySchema } from '../runtime/protocol.js';
+import { renameWithRetrySync } from './rename.js';
+import {
+  currentWindowsUserSid,
+  foreignPrincipals,
+  inspectWindowsDirectory,
+  restrictWindowsDirectory,
+  trustedOwners,
+  windowsAclProblem,
+} from './windows-acl.js';
 
 export const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 export const secret = (prefix = ''): string => prefix + randomBytes(32).toString('hex');
@@ -36,6 +51,18 @@ export function privatePath(path: string, directory = false): void {
   }
 }
 
+/**
+ * Check an `ipcPath` endpoint before connecting to it. A Unix socket is
+ * checked like any private file. A Windows named pipe has no filesystem
+ * metadata to check, and a stat would open it as a client: its privacy comes
+ * from the nonce in its name, which only readers of the home can know. A
+ * missing pipe surfaces as ENOENT from the connect itself.
+ */
+export function checkIpcEndpoint(path: string, platform: NodeJS.Platform = process.platform): void {
+  if (platform === 'win32') return;
+  privatePath(path);
+}
+
 export function privateDirectory(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   privatePath(path, true);
@@ -48,11 +75,8 @@ export function privateDirectory(path: string): void {
  */
 export function initialisePrivateHome(home: string): void {
   const path = resolve(home);
+  if (process.platform === 'win32') return initialiseWindowsHome(path);
   mkdirSync(path, { recursive: true, mode: 0o700 });
-  if (process.platform === 'win32') {
-    privatePath(path, true);
-    return;
-  }
   // Operate on the verified directory itself, without following a symlink or
   // chmodding a replacement path. Never adopt state another user could write.
   const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
@@ -69,6 +93,156 @@ export function initialisePrivateHome(home: string): void {
   }
   privatePath(path, true);
 }
+
+/**
+ * Windows has no mode bits. A home this call creates receives a protected
+ * DACL for the owner, SYSTEM and Administrators (docs/windows.md, decision
+ * 2; best effort, warned on failure). Inside the user's profile, whose
+ * inherited ACL is owner-only, no other account can have created or opened
+ * an existing home. Anywhere else (a `PUDDLE_HOME` such as `D:\puddle`) the
+ * home is checked once per process, as the POSIX branch checks one: see
+ * assertPrivateWindowsHome. Reparse points are refused as the POSIX symlink
+ * rule refuses symlinks; Node reports junctions as symbolic links.
+ */
+function initialiseWindowsHome(path: string): void {
+  let existing: Stats | null = null;
+  try {
+    existing = lstatSync(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  if (existing?.isSymbolicLink()) {
+    throw new Error(`Puddle home must not be a symbolic link or junction: ${path}`);
+  }
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  privatePath(path, true);
+  if (!existing) restrictNewWindowsHome(path);
+  // ipcPath runs this for every pipe name: PowerShell runs once per home.
+  const identity = realpathSync.native(path).toLowerCase();
+  if (verifiedWindowsHomes.has(identity)) return;
+  if (!insideWindowsProfile(identity)) assertPrivateWindowsHome(path, existing === null);
+  verifiedWindowsHomes.add(identity);
+}
+
+const verifiedWindowsHomes = new Set<string>();
+let windowsUserSid: string | undefined;
+let windowsAclWarned = false;
+
+/** Best effort: a failure is reported once as a process warning and never thrown. */
+function restrictNewWindowsHome(path: string): void {
+  try {
+    windowsUserSid ??= currentWindowsUserSid();
+    restrictWindowsDirectory(path, windowsUserSid);
+  } catch (err) {
+    if (windowsAclWarned) return;
+    windowsAclWarned = true;
+    process.emitWarning(
+      `Could not restrict the new Puddle home to its owner, so it keeps its inherited ` +
+        `permissions (${(err as Error).message}): ${path}`,
+      { code: 'PUDDLE_HOME_ACL' },
+    );
+  }
+}
+
+/** `home` is the lower-cased real path. */
+function insideWindowsProfile(home: string): boolean {
+  let profile: string;
+  try {
+    profile = realpathSync.native(homedir()).toLowerCase();
+  } catch {
+    return false;
+  }
+  const relative = win32.relative(profile, home);
+  return relative !== '' && !relative.startsWith('..') && !win32.isAbsolute(relative);
+}
+
+/**
+ * Never adopt a home another account owns, can open, or could have put
+ * anything in. Another account's home is refused. One shared with other
+ * principals, typically through a drive root's inherited ACL, receives the
+ * protected DACL, or is refused when it cannot.
+ *
+ * That DACL does not reach entries others own, so a home this call created
+ * or repaired is adopted only once every entry in it is the user's (or
+ * SYSTEM's or Administrators') and none is a link: anything else may have
+ * been planted while it was open, an `ipc-key` an impostor chose or a
+ * runtime under `bin\versions` among them. `<home>\unverified` keeps that
+ * check, and the refusal, for every later process until it passes. The IPC
+ * key and nonce of a repaired home were readable meanwhile, so they are
+ * then replaced; while one of its pipes is served that would orphan the
+ * daemon, so such a home is refused until that daemon stops. PowerShell
+ * must be able to run.
+ */
+function assertPrivateWindowsHome(path: string, created: boolean): void {
+  const refuse = (reason: string) => new Error(`${reason}: ${path}`);
+  const marker = join(path, UNVERIFIED);
+  let inspection: ReturnType<typeof inspectWindowsDirectory>;
+  let problem: ReturnType<typeof windowsAclProblem>;
+  let rekey: boolean;
+  let served = false;
+  try {
+    windowsUserSid ??= currentWindowsUserSid();
+    const owners = trustedOwners(windowsUserSid);
+    let pending = existsSync(marker);
+    rekey = pending && readFileSync(marker, 'utf8') === 'shared';
+    if (created) {
+      writeFileSync(marker, 'new');
+      pending = true;
+    }
+    inspection = inspectWindowsDirectory(path, pending ? owners : undefined);
+    problem = windowsAclProblem(inspection.acl, windowsUserSid);
+    if (problem === 'shared') {
+      served = windowsHomePipesServed(path);
+      if (!served) {
+        const foreign = foreignPrincipals(inspection.acl, windowsUserSid);
+        restrictWindowsDirectory(path, windowsUserSid, foreign);
+        // Rewritten once the DACL keeps others out, so they cannot remove it.
+        writeFileSync(marker, 'shared');
+        rekey = true;
+        inspection = inspectWindowsDirectory(path, owners);
+        problem = windowsAclProblem(inspection.acl, windowsUserSid);
+      }
+    }
+    if (rekey && !served && problem === null && inspection.untrusted === undefined) {
+      served = windowsHomePipesServed(path);
+    }
+  } catch (err) {
+    throw new Error(
+      `Could not check the permissions of the Puddle home (${(err as Error).message}); ` +
+        `a home inside your user profile needs no check: ${path}`,
+      { cause: err },
+    );
+  }
+  if (served) {
+    throw refuse(
+      'Puddle is running from this home, whose keys other users could read and must be replaced: ' +
+        'end node.exe running its supervisor.mjs, puddled.mjs and connector.mjs in Task Manager, ' +
+        'then run Puddle again',
+    );
+  }
+  if (problem !== null) {
+    throw refuse('Puddle home must be owned by the current user and not shared with other users');
+  }
+  const planted = inspection.untrusted;
+  if (planted !== undefined) {
+    const what = planted.kind === 'link' ? 'is a link' : 'another account owns';
+    throw refuse(
+      `Puddle home holds ${planted.path}, which ${what} and other users could have put there ` +
+        'while they could open the home: move the home aside and let Puddle create it again',
+    );
+  }
+  if (!existsSync(marker)) return;
+  if (rekey) {
+    for (const [name, bytes] of IPC_SECRETS) {
+      const file = join(path, name);
+      if (existsSync(file)) replaceHomeSecret(file, bytes);
+    }
+  }
+  rmSync(marker, { force: true });
+}
+
+/** Present while a home outside the profile awaits its entry-by-entry check. */
+const UNVERIFIED = 'unverified';
 
 export function atomicPrivateJson(
   path: string,
@@ -95,7 +269,8 @@ export function atomicPrivateJson(
       }
     }
     if (!failure) {
-      renameSync(tmp, path);
+      // One plain rename on POSIX; Windows retries while a reader holds the target.
+      renameWithRetrySync(tmp, path);
       temporary = false;
       if (options.syncDirectory) syncPrivateDirectory(dirname(path));
     }
@@ -152,14 +327,216 @@ export function readPrivateJson(path: string, maxBytes?: number): unknown {
   return JSON.parse(readFileSync(path, 'utf8')) as unknown;
 }
 
-/** Short paths also fit macOS's 104-byte sockaddr_un limit. */
+/**
+ * Short paths also fit macOS's 104-byte sockaddr_un limit. Named pipes live
+ * in one machine-wide namespace that any local user can list, and a name
+ * seen while it was served can be created by another user once it is not:
+ * Windows clients therefore check that the server can read the home
+ * (`ipcProof`), and the installer renames the home's pipes away from a
+ * squatter (`rotateIpcNonce`). Each name is an HMAC under the home's
+ * private `ipc-key` of its scope and the current nonce, so one visible name
+ * reveals neither another scope's nor the next one.
+ *
+ * Every spelling of a Windows home names the same pipes: the HMAC covers the
+ * home's on-disk path (`realpath.native`, upper-case drive letter, decision
+ * 11), which the daemon's canonical home and a client's `d:\puddle` or 8.3
+ * spelling share.
+ */
 export function ipcPath(home: string, scope: string): string {
   initialisePrivateHome(home);
+  if (process.platform === 'win32') {
+    return `${PIPES}${windowsPipeName(home, scope, ipcKey(home), ipcNonce(home))}`;
+  }
   const key = digest(`${realpathSync(home)}\0${scope}`).slice(0, 24);
-  if (process.platform === 'win32') return `\\\\.\\pipe\\puddle-${key}`;
   const dir = join('/tmp', `puddle-${process.getuid!()}-${key}`);
   privateDirectory(dir);
   return join(dir, 'control.sock');
+}
+
+const PIPES = '\\\\.\\pipe\\';
+
+function windowsPipeName(home: string, scope: string, key: string, nonce: string): string {
+  const identity = normaliseHostPath(realpathSync.native(home));
+  const name = createHmac('sha256', key)
+    .update(`puddle-ipc-name\0${identity}\0${scope}\0${nonce}`)
+    .digest('hex');
+  return `puddle-${name.slice(0, 48)}`;
+}
+
+/** `<home>\ipc-key`: 64 random hex characters, keying pipe names and server proofs. */
+const ipcKey = (home: string) => homeSecret(join(home, 'ipc-key'), 32, 'IPC key');
+/** `<home>\ipc-nonce`: 32 random hex characters, replaced to rename every pipe. */
+const ipcNonce = (home: string) => homeSecret(join(home, 'ipc-nonce'), 16, 'IPC nonce');
+/** Both, by file name and size in bytes. */
+const IPC_SECRETS = [
+  ['ipc-key', 32],
+  ['ipc-nonce', 16],
+] as const;
+
+/**
+ * Every scope the home's long-lived servers name, as far as the home records
+ * them: the daemon (`host`), installer and supervisor, the connector's
+ * manager lock (`remote`), each registered profile's connector and write lock
+ * (`remote-<profile>`, `remote-write-<profile>`, one directory under
+ * `<home>\remote\profiles` each) and each runtime owner (`runtime:<id>`, one
+ * directory under `<home>\runtimes` each). A frontend's `launcher:<identity>`
+ * pipe is named by an identity the home does not record; a frontend that
+ * loses its pipe is simply started again.
+ */
+function windowsHomeScopes(home: string): string[] {
+  const entries = (directory: string, valid: (name: string) => boolean) => {
+    try {
+      return readdirSync(directory).filter(valid);
+    } catch {
+      return [];
+    }
+  };
+  const profiles = entries(
+    join(home, 'remote', 'profiles'),
+    (id) => profileId.safeParse(id).success,
+  );
+  return [
+    'host',
+    'install',
+    'supervisor',
+    'remote',
+    ...profiles.flatMap((profile) => [`remote-${profile}`, `remote-write-${profile}`]),
+    ...windowsRuntimeScopes(home),
+  ];
+}
+
+function windowsRuntimeScopes(home: string): string[] {
+  try {
+    return readdirSync(join(home, 'runtimes'))
+      .filter((id) => runtimeIdentitySchema.shape.runtime_id.safeParse(id).success)
+      .map((id) => `runtime:${id}`);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Which of `scopes` a home's pipes are served now, from the pipe namespace:
+ * nothing connects, and neither secret is created.
+ */
+function windowsServedScopes(home: string, scopes: readonly string[]): string[] {
+  const [key, nonce] = IPC_SECRETS.map(([name, bytes]) => {
+    try {
+      const value = readFileSync(join(home, name), 'utf8');
+      return new RegExp(`^[0-9a-f]{${bytes * 2}}$`).test(value) ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  // Without both, the home has never named a pipe.
+  if (key === undefined || nonce === undefined) return [];
+  const served = new Set(readdirSync(PIPES).map((name) => name.toLowerCase()));
+  return scopes.filter((scope) =>
+    served.has(windowsPipeName(home, scope, key, nonce).toLowerCase()),
+  );
+}
+
+/** Whether any pipe of the home's daemon, supervisor, connector or runtime owners is served now. */
+function windowsHomePipesServed(home: string): boolean {
+  return windowsServedScopes(home, windowsHomeScopes(home)).length > 0;
+}
+
+/**
+ * Give every Windows pipe of the home a new name. Only for a name that a
+ * server which cannot read the home holds: the installer does this under its
+ * lock, before it starts a daemon, so the squatted name is never used again.
+ * A runtime owner outlives the daemon and keeps serving the name it started
+ * with, so while one serves its pipe the nonce stays: renaming would leave
+ * the daemon unable to reach it.
+ */
+export function rotateIpcNonce(home: string): void {
+  if (process.platform === 'win32') {
+    const owners = windowsServedScopes(home, windowsRuntimeScopes(home));
+    if (owners.length > 0) {
+      throw new Error(
+        `Puddle cannot rename this home's pipes while ${owners.length} runtime ` +
+          `owner${owners.length === 1 ? ' serves its pipe' : 's serve their pipes'}: ${home}`,
+      );
+    }
+  }
+  replaceHomeSecret(join(home, 'ipc-nonce'), 16);
+}
+
+/** Write a new random value over a home secret, atomically. */
+function replaceHomeSecret(path: string, bytes: number): void {
+  const tmp = `${path}.${secret()}.tmp`;
+  const fd = openSync(tmp, 'wx', 0o600);
+  try {
+    writeFileSync(fd, randomBytes(bytes).toString('hex'));
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    renameWithRetrySync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+/** A fresh challenge for a pipe server to answer with `ipcProof`. */
+export function ipcChallenge(): string {
+  return randomBytes(32).toString('hex');
+}
+
+/**
+ * The answer to `challenge` from a server of `scope`, keyed by the home's
+ * `ipc-key`. That key never leaves the home (a pipe name is a one-way HMAC
+ * under it), so only a process that can read the home can answer: a
+ * Windows client accepts no reply from a pipe server until it has checked
+ * one.
+ */
+export function ipcProof(home: string, scope: string, challenge: string): string {
+  return createHmac('sha256', ipcKey(home))
+    .update(`puddle-ipc-proof\0${scope}\0${challenge}`)
+    .digest('hex');
+}
+
+export function checkIpcProof(
+  home: string,
+  scope: string,
+  challenge: string,
+  proof: string | undefined,
+): boolean {
+  if (proof === undefined || !/^[0-9a-f]{64}$/.test(proof)) return false;
+  return timingSafeEqual(
+    Buffer.from(proof, 'hex'),
+    Buffer.from(ipcProof(home, scope, challenge), 'hex'),
+  );
+}
+
+/** Random hex in the home, created exclusively by whichever process needs it first. */
+function homeSecret(path: string, bytes: number, name: string): string {
+  const created = randomBytes(bytes).toString('hex');
+  try {
+    const fd = openSync(path, 'wx', 0o600);
+    try {
+      writeFileSync(fd, created);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    return created;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+  }
+  const pattern = new RegExp(`^[0-9a-f]{${bytes * 2}}$`);
+  for (let attempt = 0; ; attempt++) {
+    const st = lstatSync(path);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new Error(`Puddle ${name} must be a regular file: ${path}`);
+    }
+    const value = readFileSync(path, 'utf8');
+    if (pattern.test(value)) return value;
+    // A concurrent creator may not have written it yet.
+    if (value !== '' || attempt >= 50) throw new Error(`Puddle ${name} is malformed: ${path}`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
 }
 
 export async function listenPrivate(
@@ -192,9 +569,17 @@ export async function listenPrivate(
   }
   const server = createServer(onConnection);
   await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
+    // A served pipe cannot be probed and removed like a stale socket: its
+    // listener already owns the name.
+    const fail = (err: NodeJS.ErrnoException) =>
+      reject(
+        process.platform === 'win32' && err.code === 'EADDRINUSE'
+          ? new Error('Puddle control socket is already active', { cause: err })
+          : err,
+      );
+    server.once('error', fail);
     server.listen(path, () => {
-      server.off('error', reject);
+      server.off('error', fail);
       resolve();
     });
   });
