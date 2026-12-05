@@ -169,7 +169,7 @@ export interface ConsoleInspector {
  * otherwise (an executable built from an older source) is refused, as one
  * that cannot start is (conpty-helper.cs, `Greeting`).
  */
-export const CONPTY_HELPER_GREETING = 'ready 1';
+export const CONPTY_HELPER_GREETING = 'ready 2';
 
 /** Windows paths compare without case, whichever separator they use. */
 const windowsPath = (path: string) =>
@@ -197,21 +197,34 @@ export function isConptyHelper(
 
 /** The job a process was started in, as the helper reads it (`inheritedJob`). */
 export interface InheritedJob {
-  /** It is in a job (its immediate one when jobs are nested). */
+  /** It is in a job. */
   inJob: boolean;
-  /** Closing that job's last handle ends every process in it. */
+  /**
+   * Closing a job it is in ends it: the helper's own job, which is the
+   * caller's or one above it. A kill-on-close job above the one read is not
+   * seen, so false never proves that no job up the chain kills on close.
+   */
   killOnClose: boolean;
-  /** A process in it may start children outside it. */
+  /** A process in the job read may start children outside it. */
   breakawayAllowed: boolean;
 }
 
 /**
- * The job this process was started in, or null when the helper could not
- * start or answer within `answerMs` (5 s by default): whoever asks must then
- * treat the answer as unknown, never as "no job". The helper is started
- * detached, so that libuv puts it in no job of its own and it inherits the
- * caller's; its immediate job is described, so a caller that is itself a
- * non-detached libuv child sees libuv's job. Windows only.
+ * The job this process was started in, or null when that is unknown: the
+ * helper could not start or answer within `answerMs` (5 s by default), or
+ * could not show that what it read is this process's job. Whoever asks must
+ * treat null as unknown, never as "no job".
+ *
+ * The helper is started detached, so that libuv puts it in no job of its
+ * own, and is told this process's pid. It lands in this process's job only
+ * when that job keeps its children: libuv's own job (that of any
+ * non-detached libuv child) and any job with silent breakaway let them
+ * leave, and the helper then sits in a job further up, or in none. So it
+ * answers only what it can show (conpty-helper.cs, `Job`): no job when this
+ * process is in none; a kill-on-close job when its own job kills on close
+ * (closing it ends this process too); this process's own job when its job
+ * allows breakaway openly; otherwise unknown. Only one job is read, so a
+ * kill-on-close job further up the chain is missed. Windows only.
  */
 export function inheritedJob(
   options: { worker?: { file: string; args: readonly string[] }; answerMs?: number } = {},
@@ -250,7 +263,7 @@ export function inheritedJob(
     lines.on('line', (line) => {
       if (!greeted) {
         greeted = line === CONPTY_HELPER_GREETING;
-        if (greeted) child.stdin!.write('1 job\n');
+        if (greeted) child.stdin!.write(`1 job ${process.pid}\n`);
         else finish(null);
         return;
       }

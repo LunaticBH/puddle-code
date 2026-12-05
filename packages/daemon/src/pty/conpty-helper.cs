@@ -119,7 +119,7 @@ public static class PuddleConsoles
     static readonly int self = System.Diagnostics.Process.GetCurrentProcess().Id;
     // The first line the helper writes: a client refuses any other, so an
     // executable built from an older source is never spoken to.
-    public const string Greeting = "ready 1";
+    public const string Greeting = "ready 2";
     static CtrlHandler ignore;
     static StreamWriter output;
 
@@ -166,7 +166,7 @@ public static class PuddleConsoles
         if (f.Length == 3 && f[1] == "release") return Release(f[2]);
         if (f.Length == 8 && f[1] == "adopt") return Adopt(f[2], int.Parse(f[3]), long.Parse(f[4]), int.Parse(f[5]), int.Parse(f[6]), long.Parse(f[7]));
         if (f.Length >= 3 && f[1] == "classify") return Classify(f[2], f, 3);
-        if (f.Length == 2 && f[1] == "job") return Job();
+        if (f.Length == 3 && f[1] == "job") return Job(int.Parse(f[2]));
         if (f.Length == 7 && f[1] == "own") return Own(f[2], int.Parse(f[3]), long.Parse(f[4]), long.Parse(f[5]), int.Parse(f[6]));
         return "error usage";
     }
@@ -870,22 +870,44 @@ public static class PuddleConsoles
         return reply.ToString();
     }
 
-    // The job this process is in, as `ok <in a job> <kill on close>
-    // <breakaway allowed>` (1 or 0 each): its immediate job when nested.
-    // Started detached, so that it inherits its caller's job and no job of
-    // libuv's, the helper describes the job its caller was started in (the
-    // runtime owner's lifetime check). A job that will not say counts as
-    // one that kills on close.
-    static string Job()
+    // The job the caller (this process's parent, `pid`) was started in, as
+    // `ok <in a job> <kill on close> <breakaway allowed>` (1 or 0 each), or
+    // `unknown` when that cannot be shown. Started detached, the helper is in
+    // its caller's job, unless that job lets children leave silently (as
+    // libuv's own job does): the helper then falls through to the first job
+    // up the chain that forbids breaking away, or to none, and its own job
+    // says nothing of the caller's. So the answer fails closed:
+    //  - a caller in no job is in none (`ok 0 0 0`);
+    //  - a helper in no job under a caller in one shows nothing (`unknown`);
+    //  - a helper's job that kills on close is the caller's or one above it,
+    //    and either ends the caller when it closes (`ok 1 1 b`);
+    //  - a helper's job that allows breakaway, not silently, is not one a
+    //    child falls through to, so it is the caller's own (`ok 1 0 1`);
+    //  - any other job may be one above the caller's (`unknown`).
+    // Only the helper's immediate job is read: a job above it that kills on
+    // close is not seen. The helper's job is taken as inherited from the
+    // caller's chain: one it was put in after it started (as libuv does to a
+    // non-detached child, or test/helpers/job-host.cs) is read as if it were.
+    // A job that will not say counts as one that kills on close.
+    static string Job(int pid)
     {
+        if (pid <= 4 || ParentOf(self, Table()) != pid) return "unknown";
+        IntPtr caller = OpenProcess(QUERY_LIMITED, false, pid);
+        if (caller == IntPtr.Zero) return "unknown";
+        bool callerInJob;
+        bool read = IsProcessInJob(caller, IntPtr.Zero, out callerInJob);
+        CloseHandle(caller);
+        if (!read) return "unknown";
+        if (!callerInJob) return "ok 0 0 0";
         bool inJob;
-        if (!IsProcessInJob(GetCurrentProcess(), IntPtr.Zero, out inJob)) return "error job";
-        if (!inJob) return "ok 0 0 0";
+        if (!IsProcessInJob(GetCurrentProcess(), IntPtr.Zero, out inJob) || !inJob) return "unknown";
         BasicLimits limits;
         if (!QueryInformationJobObject(IntPtr.Zero, JOB_BASIC_LIMITS, out limits, Marshal.SizeOf(typeof(BasicLimits)), IntPtr.Zero))
             return "ok 1 1 0";
-        return "ok 1 " + ((limits.LimitFlags & KILL_ON_JOB_CLOSE) != 0 ? 1 : 0) + " " +
-            ((limits.LimitFlags & (BREAKAWAY_OK | SILENT_BREAKAWAY_OK)) != 0 ? 1 : 0);
+        bool breakaway = (limits.LimitFlags & (BREAKAWAY_OK | SILENT_BREAKAWAY_OK)) != 0;
+        if ((limits.LimitFlags & KILL_ON_JOB_CLOSE) != 0) return "ok 1 1 " + (breakaway ? 1 : 0);
+        if ((limits.LimitFlags & BREAKAWAY_OK) != 0 && (limits.LimitFlags & SILENT_BREAKAWAY_OK) == 0) return "ok 1 0 1";
+        return "unknown";
     }
 }
 

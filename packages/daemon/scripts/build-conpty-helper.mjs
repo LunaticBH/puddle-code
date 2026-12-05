@@ -14,9 +14,17 @@
 // cache keyed by the source's SHA-256 (cachedConptyHelper).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join, resolve, win32 } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
+import { basename, dirname, join, resolve, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** The helper's one source file. */
 export const HELPER_SOURCE = fileURLToPath(new URL('../src/pty/conpty-helper.cs', import.meta.url));
@@ -49,8 +57,62 @@ export function helperSourceHash(source = HELPER_SOURCE) {
 }
 
 /**
- * Compiles the helper into `outFile`: into a file beside it first, renamed
- * over it once complete, so that no process ever starts a half-written one.
+ * Moves `partial` into `outFile`. Windows refuses to replace an executable
+ * that is running (a daemon run from `dist`, or another test run's workers
+ * starting the cached helper), but lets it be renamed: an existing one is
+ * first renamed aside to `<outFile>.<pid>.old`, deleted once nothing runs it
+ * (best effort, here and at the next install).
+ */
+export function installConptyHelper(partial, outFile, fs = { renameSync, rmSync, existsSync }) {
+  removeOldHelpers(outFile, fs);
+  if (fs.existsSync(outFile)) {
+    const aside = `${outFile}.${process.pid}.old`;
+    fs.rmSync(aside, { force: true });
+    fs.renameSync(outFile, aside);
+    try {
+      fs.renameSync(partial, outFile);
+    } catch (err) {
+      // Put the one that was there back rather than leave none.
+      try {
+        if (!fs.existsSync(outFile)) fs.renameSync(aside, outFile);
+      } catch {
+        // Nothing more to do: the error below says what failed.
+      }
+      throw err;
+    }
+    try {
+      fs.rmSync(aside, { force: true });
+    } catch {
+      // Still running: removed by a later install.
+    }
+    return;
+  }
+  fs.renameSync(partial, outFile);
+}
+
+/** Deletes the executables earlier installs set aside, those no longer running. */
+function removeOldHelpers(outFile, fs) {
+  const prefix = `${basename(outFile)}.`;
+  let names;
+  try {
+    names = readdirSync(dirname(outFile));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !name.endsWith('.old')) continue;
+    try {
+      fs.rmSync(join(dirname(outFile), name), { force: true });
+    } catch {
+      // Still running.
+    }
+  }
+}
+
+/**
+ * Compiles the helper into `outFile`: into a file beside it first, moved
+ * over it once complete (installConptyHelper), so that no process ever
+ * starts a half-written one.
  */
 export function compileConptyHelper(outFile, options = {}) {
   // Absolute, in Windows' own spelling: csc takes a `/` for an option's start.
@@ -64,7 +126,7 @@ export function compileConptyHelper(outFile, options = {}) {
       ['/nologo', '/target:exe', '/platform:anycpu', '/optimize+', `/out:${partial}`, source],
       { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
     );
-    renameSync(partial, outFile);
+    installConptyHelper(partial, outFile);
   } catch (err) {
     rmSync(partial, { force: true });
     const output = [err.stdout, err.stderr]
@@ -80,29 +142,62 @@ export function compileConptyHelper(outFile, options = {}) {
 
 /**
  * The helper compiled from the current source, under `cacheRoot\<sha256>\`:
- * compiled once per source, reused while the source is unchanged.
+ * compiled once per source, reused while the source is unchanged. When two
+ * test runs fill the cache at once and this one's compile fails, the other's
+ * helper, built from the same source, is used.
  */
 export function cachedConptyHelper(cacheRoot, options = {}) {
   const source = options.source ?? HELPER_SOURCE;
   const outFile = join(cacheRoot, helperSourceHash(source), HELPER_IMAGE);
-  if (!existsSync(outFile)) compileConptyHelper(outFile, { ...options, source });
+  if (existsSync(outFile)) return outFile;
+  const compile = options.compile ?? compileConptyHelper;
+  try {
+    compile(outFile, { ...options, source });
+  } catch (err) {
+    if (!existsSync(outFile)) throw err;
+  }
   return outFile;
 }
 
 /**
  * The daemon build's step: the helper at `dist\bin` on Windows; nothing at
  * all elsewhere (returns null), so that a POSIX build's output is unchanged.
+ * Throws when the helper is not there afterwards.
  */
 export function buildConptyHelper(options = {}) {
   if ((options.platform ?? process.platform) !== 'win32') return null;
   const out = options.out ?? DIST_HELPER;
   (options.compile ?? compileConptyHelper)(out);
+  if (!(options.exists ?? existsSync)(out)) throw new Error(`the build left no ${out}`);
   return out;
 }
 
-const main =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (main) {
+/**
+ * Whether the module at `moduleUrl` is the one node was started with
+ * (`argv1`). Node realpaths the entry module's URL but not argv[1], so both
+ * are realpathed first: through a junction, a symbolic link or a `subst`
+ * drive the two spellings differ. Windows paths compare without case.
+ */
+export function isMainModule(
+  moduleUrl,
+  argv1,
+  platform = process.platform,
+  realpath = realpathSync,
+) {
+  if (argv1 === undefined) return false;
+  const real = (path) => {
+    try {
+      return realpath(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  const a = real(fileURLToPath(moduleUrl));
+  const b = real(resolve(argv1));
+  return platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+if (isMainModule(import.meta.url, process.argv[1])) {
   const built = buildConptyHelper();
   if (built !== null) console.log(`built ${built}`);
 }

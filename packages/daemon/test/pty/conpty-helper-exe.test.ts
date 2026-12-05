@@ -1,11 +1,21 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import pty from 'node-pty';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { listWindowsProcesses, peImage, readPeSubsystem } from '@puddle/shared/node/platform';
@@ -16,6 +26,7 @@ import {
   findCsc,
   helperSourceHash,
   HELPER_SOURCE,
+  isMainModule,
 } from '../../scripts/build-conpty-helper.mjs';
 import { guardConsoleListKill } from '../../src/pty/conpty-console-list.js';
 import { conptyHelperPath } from '../../src/pty/conpty-helper-path.js';
@@ -83,10 +94,71 @@ describe('the ConPTY helper build script', () => {
     expect(buildConptyHelper({ platform: 'linux', compile })).toBeNull();
     expect(buildConptyHelper({ platform: 'darwin', compile })).toBeNull();
     expect(compile).not.toHaveBeenCalled();
-    expect(buildConptyHelper({ platform: 'win32', compile, out: 'C:\\out\\h.exe' })).toBe(
+    const exists = () => true;
+    expect(buildConptyHelper({ platform: 'win32', compile, out: 'C:\\out\\h.exe', exists })).toBe(
       'C:\\out\\h.exe',
     );
     expect(compile).toHaveBeenCalledWith('C:\\out\\h.exe');
+  });
+
+  it('fails a Windows build that leaves no helper', () => {
+    const out = join(tempDir(), 'bin', 'puddle-conpty.exe');
+    expect(() => buildConptyHelper({ platform: 'win32', compile: () => {}, out })).toThrow(
+      /the build left no /,
+    );
+  });
+
+  it('runs its build when started through a junction, a symbolic link or another spelling', () => {
+    const real = (map: Record<string, string>) => (path: string) => map[path] ?? path;
+    const script = join(tempDir(), 'build.mjs');
+    const url = pathToFileURL(script).href;
+    expect(isMainModule(url, script)).toBe(true);
+    expect(isMainModule(url, undefined)).toBe(false);
+    expect(isMainModule(url, join(tempDir(), 'other.mjs'))).toBe(false);
+    // argv[1] as node was given it, the module's URL as node realpathed it.
+    const linked = join(tempDir(), 'link', 'build.mjs');
+    expect(isMainModule(url, linked, process.platform, real({ [linked]: script }))).toBe(true);
+    expect(
+      isMainModule(
+        'file:///C:/Work/Puddle/build.mjs',
+        'c:\\work\\puddle\\BUILD.mjs',
+        'win32',
+        (path) => path,
+      ),
+    ).toBe(process.platform === 'win32');
+    expect(isMainModule(url, script.toUpperCase(), 'linux', (path) => path)).toBe(
+      script === script.toUpperCase(),
+    );
+  });
+
+  it('runs its build when started through a real link to its directory', () => {
+    const dir = tempDir();
+    const target = join(dir, 'real');
+    mkdirSync(target);
+    const script = join(target, 'build.mjs');
+    writeFileSync(script, '');
+    const link = join(dir, 'link');
+    symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+    // As node would set it: the realpath of the entry module.
+    const url = pathToFileURL(realpathSync(script)).href;
+    expect(isMainModule(url, join(link, 'build.mjs'))).toBe(true);
+  });
+
+  it('uses a helper another test run cached meanwhile when its own compile fails', () => {
+    const cache = tempDir();
+    const outFile = join(cache, helperSourceHash(), 'puddle-conpty.exe');
+    const raced = vi.fn((out: string) => {
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, 'built by the other run');
+      throw new Error('EPERM: rename');
+    });
+    expect(cachedConptyHelper(cache, { compile: raced })).toBe(outFile);
+    expect(raced).toHaveBeenCalledTimes(1);
+    expect(readFileSync(outFile, 'utf8')).toBe('built by the other run');
+    const failing = () => {
+      throw new Error('no csc');
+    };
+    expect(() => cachedConptyHelper(tempDir(), { compile: failing })).toThrow('no csc');
   });
 
   it('is part of the daemon build, and node-pty, whose internals it leans on, is pinned', () => {
@@ -190,6 +262,29 @@ describe.skipIf(process.platform !== 'win32')('the ConPTY helper executable on W
     expect(readFileSync(cached).equals(first)).toBe(true);
   });
 
+  it('compiles over a helper that is running, which keeps running', async () => {
+    const dir = tempDir();
+    const exe = compileConptyHelper(join(dir, 'bin', 'puddle-conpty.exe'));
+    const running = speak(exe, []);
+    expect(await running.line(0)).toBe(CONPTY_HELPER_GREETING);
+    // Windows will not replace a running image, but lets it be renamed aside.
+    expect(compileConptyHelper(exe)).toBe(exe);
+    const fresh = speak(exe, []);
+    expect(await fresh.line(0)).toBe(CONPTY_HELPER_GREETING);
+    running.child.stdin!.write('1 alive nope\n');
+    expect(await running.line(1)).toBe('1 ok 0 0');
+    const aside = () => readdirSync(join(dir, 'bin')).filter((name) => name.endsWith('.old'));
+    expect(aside()).toHaveLength(1);
+    running.child.stdin!.end();
+    expect(await running.exited).toBe(0);
+    fresh.child.stdin!.end();
+    expect(await fresh.exited).toBe(0);
+    // The next install removes what earlier ones set aside.
+    expect(compileConptyHelper(exe)).toBe(exe);
+    expect(aside()).toEqual([]);
+    expect(existsSync(exe)).toBe(true);
+  });
+
   it('is the one this test run compiled', () => {
     expect(conptyHelperPath()).toBe(process.env.PUDDLE_TEST_CONPTY_HELPER);
     expect(conptyHelperPath().startsWith(CONPTY_HELPER_CACHE)).toBe(true);
@@ -198,10 +293,20 @@ describe.skipIf(process.platform !== 'win32')('the ConPTY helper executable on W
   it('greets with its protocol version, answers, and exits when its input closes', async () => {
     const helper = speak(conptyHelperPath(), []);
     expect(await helper.line(0)).toBe(CONPTY_HELPER_GREETING);
-    helper.child.stdin!.write('1 alive nope\n2 job\n3 nonsense\n');
-    const replies = [await helper.line(1), await helper.line(2), await helper.line(3)].sort();
-    // A libuv child is in libuv's job: kill on close, children break away silently.
-    expect(replies).toEqual(['1 ok 0 0', '2 ok 1 1 1', '3 error usage']);
+    helper.child.stdin!.write(
+      `1 alive nope\n2 job ${process.pid}\n3 nonsense\n4 job ${process.ppid}\n5 job\n`,
+    );
+    const replies = await Promise.all([1, 2, 3, 4, 5].map((index) => helper.line(index)));
+    // A libuv child is in libuv's job: kill on close, children break away
+    // silently. A pid other than its parent's is not answered for, and the
+    // verb needs one.
+    expect(replies.sort()).toEqual([
+      '1 ok 0 0',
+      '2 ok 1 1 1',
+      '3 error usage',
+      '4 unknown',
+      '5 error usage',
+    ]);
     helper.child.stdin!.end();
     expect(await helper.exited).toBe(0);
   });
@@ -209,7 +314,7 @@ describe.skipIf(process.platform !== 'win32')('the ConPTY helper executable on W
   it('reads a job that kills on close, which ends it with its host', async () => {
     const host = speak(jobHost(), ['kill-on-close', conptyHelperPath()]);
     expect(await host.line(0)).toBe(CONPTY_HELPER_GREETING);
-    host.child.stdin!.write('1 job\n');
+    host.child.stdin!.write(`1 job ${host.child.pid}\n`);
     expect(await host.line(1)).toBe('1 ok 1 1 0');
     const [helper] = (await listWindowsProcesses({ fresh: true })).filter(
       (entry) => entry.ppid === host.child.pid && entry.name.toLowerCase() === 'puddle-conpty.exe',
@@ -227,35 +332,61 @@ describe.skipIf(process.platform !== 'win32')('the ConPTY helper executable on W
   it('reads a job that allows breakaway and does not kill on close', async () => {
     const host = speak(jobHost(), ['breakaway-ok', conptyHelperPath()]);
     expect(await host.line(0)).toBe(CONPTY_HELPER_GREETING);
-    host.child.stdin!.write('1 job\n');
+    host.child.stdin!.write(`1 job ${host.child.pid}\n`);
+    // A job that allows breakaway openly keeps a child started without it.
     expect(await host.line(1)).toBe('1 ok 1 0 1');
     host.child.stdin!.end();
     expect(await host.exited).toBe(0);
   });
 
-  it('started detached, reads the job its caller inherited, as one broken away from jobs does', async () => {
-    const detached = await inheritedJob();
-    expect(detached).not.toBeNull();
-    // Started with CREATE_BREAKAWAY_FROM_JOB, it leaves every job up the
-    // chain that allows it, as a detached one leaves libuv's: both land in
-    // the first job that forbids breaking away, or in none.
+  it('fails closed for a caller in a job its children leave silently (libuv)', async () => {
+    // This worker is a non-detached child of vitest's main process, so it
+    // sits in libuv's kill-on-close job, which every child of it leaves
+    // silently: a detached helper lands in a job further up, which says
+    // nothing of this worker's lifetime.
+    const answer = await inheritedJob();
+    expect(answer === null || answer.killOnClose).toBe(true);
+    // The same from a non-detached child of this worker, in this worker's
+    // own libuv job, asking as inheritedJob does.
+    const dir = tempDir();
+    const probe = join(dir, 'probe.mjs');
+    writeFileSync(
+      probe,
+      [
+        "import { spawn } from 'node:child_process';",
+        "import { createInterface } from 'node:readline';",
+        "const helper = spawn(process.argv[2], [], { detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });",
+        'let greeted = false;',
+        "createInterface({ input: helper.stdout }).on('line', (line) => {",
+        '  if (!greeted) { greeted = true; helper.stdin.write(`1 job ${process.pid}\\n`); return; }',
+        '  process.stdout.write(`${line}\\n`);',
+        '  helper.stdin.end();',
+        '});',
+      ].join('\n'),
+    );
+    const child = speak(process.execPath, [probe, conptyHelperPath()]);
+    const reply = await child.line(0);
+    expect(reply === '1 unknown' || reply.startsWith('1 ok 1 1 ')).toBe(true);
+    expect(await child.exited).toBe(0);
+  });
+
+  it('reads no job for a caller in none, and fails closed for one in a job it cannot show', async () => {
+    // Started with CREATE_BREAKAWAY_FROM_JOB, the host leaves every job up
+    // the chain that allows it, landing in the first one that forbids
+    // breaking away or in none, and its helper shares its job.
     const host = speak(jobHost(), ['outside', conptyHelperPath()]);
     const first = await Promise.race([host.line(0), host.exited.then((code) => `exit ${code}`)]);
-    if (first === 'exit 3') {
-      // Refused outright: a job this process is in forbids breaking away.
-      expect(detached!.inJob).toBe(true);
-      expect(detached!.breakawayAllowed).toBe(false);
-      return;
-    }
+    // Refused outright: a job this process is in forbids breaking away.
+    if (first === 'exit 3') return;
     expect(first).toBe(CONPTY_HELPER_GREETING);
-    host.child.stdin!.write('1 job\n');
+    host.child.stdin!.write(`1 job ${host.child.pid}\n`);
     const answer = await host.line(1);
-    const bit = (value: boolean) => (value ? 1 : 0);
-    expect(answer).toBe(
-      `1 ok ${bit(detached!.inJob)} ${bit(detached!.killOnClose)} ${bit(detached!.breakawayAllowed)}`,
-    );
-    // Outside any job at all, it says so.
-    if (!detached!.inJob) expect(answer).toBe('1 ok 0 0 0');
+    // Outside any job it says so; in one that kills on close, that ends its
+    // caller too; in one that forbids breakaway and does not kill on close,
+    // which may be one a job of its caller's fell through to, it cannot tell.
+    expect(
+      answer === '1 ok 0 0 0' || answer === '1 unknown' || answer.startsWith('1 ok 1 1 '),
+    ).toBe(true);
     host.child.stdin!.end();
     expect(await host.exited).toBe(0);
   });

@@ -275,10 +275,12 @@ describe('ConptyHelper', () => {
     });
   });
 
-  it('says nothing of the job when the helper cannot start, is another version or is silent', async () => {
+  it('says nothing of the job when the helper cannot start, is another version, is silent or cannot tell', async () => {
     const worker = (mode: string) => ({ file: process.execPath, args: [fake, mode] });
     expect(await inheritedJob({ worker: worker('fail') })).toBeNull();
     expect(await inheritedJob({ worker: worker('stale') })).toBeNull();
+    // One that cannot show what it read is the caller's job says so.
+    expect(await inheritedJob({ worker: worker('unknown-job') })).toBeNull();
     const started = Date.now();
     expect(await inheritedJob({ worker: worker('mute'), answerMs: 300 })).toBeNull();
     expect(Date.now() - started).toBeLessThan(5000);

@@ -400,9 +400,14 @@ figures above are the measure each package is compared with.
   `scripts/build-conpty-helper.mjs` after `tsc -b`, which writes `dist\bin\puddle-conpty.exe` on
   Windows and does nothing elsewhere. The daemon finds the helper only beside its own modules
   (`conpty-helper-path.ts`), never through PATH or an environment variable. The helper greets with
-  `ready 1`, and a helper that greets otherwise is refused as one that cannot start. It gains a `job`
-  verb (in a job, kill on close, breakaway allowed), and `inheritedJob()` starts it detached to read
-  the job its caller was started in. The PowerShell `Add-Type` launch is gone, with no fallback.
+  `ready 2`, and a helper that greets otherwise is refused as one that cannot start. It gains a `job
+  <caller pid>` verb (in a job, kill on close, breakaway allowed, or `unknown`), and `inheritedJob()`
+  starts it detached to read the job its caller was started in. The answer fails closed: a caller
+  whose job lets children leave silently (libuv's own job, that of any non-detached libuv child)
+  gets `unknown` or kill on close, never "safe", and only the helper's immediate job is read, so a
+  kill-on-close job further up the chain is not seen. The build moves a running helper aside
+  rather than failing to replace it, and fails when it leaves no `dist\bin\puddle-conpty.exe`.
+  The PowerShell `Add-Type` launch is gone, with no fallback.
   The fork's console identification and stop modules (`conpty-teardown`, `conpty-console-list`,
   `own-console`, `pty-spawn`, `windows-console`, `xterm-windows-pty`) and their tests are carried
   over with imports adjusted. No production code calls any of it yet. `node-pty` is pinned to
@@ -413,7 +418,7 @@ figures above are the measure each package is compared with.
   `conpty-helper-exe`, `conpty-teardown`, `own-console` and `windows-pty` under `test/pty` pass (105
   tests with the guard's own files) and joined the gate (169 files). They include the fork's helper
   suites against the real executable with real ConPTYs and `cmd.exe` and `node` children, the build
-  producing an AnyCPU console image (stage 1 PE reader), the `ready 1` greeting, `alive` and `job`
+  producing an AnyCPU console image (stage 1 PE reader), the `ready 2` greeting, `alive` and `job`
   answers, `job` inside a kill-on-close job and a breakaway job (`test/helpers/job-host.cs`, compiled
   into the test's temporary directory), the helper ending with its kill-on-close job, and the node-pty
   1.1.0 internals the teardown relies on. The shared tests (53 files, 426 tests), typecheck, lint and
