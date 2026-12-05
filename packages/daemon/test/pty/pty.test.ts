@@ -171,6 +171,20 @@ describe('StatusDetector', () => {
     d.dispose();
   });
 
+  it('keeps a limit phrase that straddles a rearm before the limit ever fired', () => {
+    const limits: number[] = [];
+    const d = new StatusDetector(
+      { waitingInput: [/never/], limitReached: [/usage limit reached/i] },
+      { onStatus: () => undefined, onLimitReached: () => limits.push(1) },
+    );
+    d.feed('Usage limit');
+    // Nothing has fired, so there is no spent text to exclude.
+    d.rearmLimit();
+    d.feed(' reached · wrapping up');
+    expect(limits).toHaveLength(1);
+    d.dispose();
+  });
+
   it('keeps rearming correct once the old text has scrolled out of the tail', () => {
     const limits: number[] = [];
     const d = new StatusDetector(

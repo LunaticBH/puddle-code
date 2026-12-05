@@ -127,9 +127,12 @@ export class StatusDetector {
   /**
    * Lets limitReached fire again, but only for text that arrives after this
    * call. The text that fired last time may still sit in the rolling tail.
-   * Without a call it fires at most once per detector.
+   * Without a call it fires at most once per detector. Before it has fired
+   * there is no spent text, so the call changes nothing and a phrase still
+   * arriving across it can match.
    */
   rearmLimit(): void {
+    if (!this.limitFired) return;
     this.limitFired = false;
     this.limitFloor = this.consumed;
   }
