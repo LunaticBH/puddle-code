@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -77,5 +77,32 @@ describe('Claude MCP server commands', () => {
     writeFileSync(elsewhere, JSON.stringify({ mcpServers: { x: { command: 'x' } } }));
     symlinkSync(elsewhere, join(config, '.claude.json'));
     expect(await claudeCode.mcpServerCommands!(account(config), worktree)).toEqual([]);
+  });
+
+  it('follows a project .mcp.json link only to a file inside the worktree', async () => {
+    const { config, worktree } = dirs();
+    const servers = JSON.stringify({ mcpServers: { x: { command: 'x' } } });
+    const outside = join(config, 'outside.json');
+    writeFileSync(outside, servers);
+    symlinkSync(outside, join(worktree, '.mcp.json'));
+    expect(await claudeCode.mcpServerCommands!(account(config), worktree)).toEqual([]);
+    rmSync(join(worktree, '.mcp.json'));
+    mkdirSync(join(worktree, 'config'));
+    writeFileSync(join(worktree, 'config', 'mcp.json'), servers);
+    symlinkSync(join('config', 'mcp.json'), join(worktree, '.mcp.json'));
+    expect(await claudeCode.mcpServerCommands!(account(config), worktree)).toEqual([
+      { command: 'x', args: [] },
+    ]);
+  });
+
+  it('refuses a project file over the bound', async () => {
+    const { config, worktree } = dirs();
+    const servers = JSON.stringify({ mcpServers: { x: { command: 'x' } } });
+    writeFileSync(join(worktree, '.mcp.json'), servers + ' '.repeat(1024 * 1024));
+    expect(await claudeCode.mcpServerCommands!(account(config), worktree)).toEqual([]);
+    writeFileSync(join(worktree, '.mcp.json'), servers);
+    expect(await claudeCode.mcpServerCommands!(account(config), worktree)).toEqual([
+      { command: 'x', args: [] },
+    ]);
   });
 });
