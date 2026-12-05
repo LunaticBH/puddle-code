@@ -18,6 +18,7 @@ import {
   HostClaimBusy,
   acquireHostClaim,
   requireSameWindowsFile,
+  windowsClaimFile,
 } from '../../src/security/claims.js';
 import { memoryFile, memoryPaths } from '../../src/runtime/resources/host/storage.js';
 
@@ -55,6 +56,30 @@ describe.skipIf(process.platform !== 'win32')('host claims on Windows', () => {
     symlinkSync(target, file, 'junction');
     expect(lstatSync(file).isSymbolicLink()).toBe(true);
     expect(() => acquireHostClaim(h, 'reparse-test')).toThrow(/private|link|junction/);
+    // The claim's own observation refuses it too, should one appear after
+    // privatePath has looked.
+    expect(() => windowsClaimFile(file)).toThrow(
+      'Puddle host claims must be regular files, never links or junctions',
+    );
+    // A regular file passes it.
+    const regular = join(h, 'regular.sqlite');
+    writeFileSync(regular, '');
+    expect(windowsClaimFile(regular).isFile()).toBe(true);
+  });
+
+  it('refuses a claim file swapped between its observation and the open', () => {
+    const h = home();
+    acquireHostClaim(h, 'swap-test').release();
+    const swap = (file: string) => {
+      const other = join(h, 'other.sqlite');
+      closeSync(openSync(other, 'w'));
+      renameSync(other, file);
+    };
+    expect(() => acquireHostClaim(h, 'swap-test', { beforeOpen: swap })).toThrow(
+      'Puddle host claim file changed while it was opened',
+    );
+    // Refused without holding it: the claim, unswapped, is free.
+    acquireHostClaim(h, 'swap-test').release();
   });
 
   it('refuses a claim file replaced after it was observed', () => {

@@ -15,8 +15,15 @@ export class HostClaimBusy extends Error {
  * without pidfiles, heartbeat expiry or another native dependency. These empty
  * databases contain no application state and are never unlinked: replacing a
  * locked inode would let two owners hold different locks for the same claim.
+ *
+ * `testing.beforeOpen` (tests only) runs between the Windows observation of
+ * the claim file and SQLite's open of it by path, where a swap is refused.
  */
-export function acquireHostClaim(home: string, scope: string): { release(): void } {
+export function acquireHostClaim(
+  home: string,
+  scope: string,
+  testing: { beforeOpen?: (file: string) => void } = {},
+): { release(): void } {
   initialisePrivateHome(home);
   // Preserve the historical namespace: already-running owners use these inodes.
   const directory = join(home, 'runtime-claims');
@@ -37,6 +44,7 @@ export function acquireHostClaim(home: string, scope: string): { release(): void
   // Windows: no O_NOFOLLOW, and SQLite opens by path. Observe the file
   // itself first and require the same file after the lock is held.
   const observed = process.platform === 'win32' ? windowsClaimFile(file) : null;
+  testing.beforeOpen?.(file);
   const db = new Database(file, { timeout: 0 });
   try {
     db.exec('BEGIN EXCLUSIVE');
@@ -77,7 +85,7 @@ export function acquireHostClaim(home: string, scope: string): { release(): void
  * which are refused, as privatePath refuses them; anything else that is not
  * a regular file is refused too.
  */
-function windowsClaimFile(file: string): BigIntStats {
+export function windowsClaimFile(file: string): BigIntStats {
   const observed = lstatSync(file, { bigint: true });
   if (observed.isSymbolicLink() || !observed.isFile())
     throw new Error('Puddle host claims must be regular files, never links or junctions');
