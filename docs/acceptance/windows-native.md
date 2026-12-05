@@ -401,7 +401,7 @@ figures above are the measure each package is compared with.
   Windows and does nothing elsewhere. The daemon finds the helper only beside its own modules
   (`conpty-helper-path.ts`), never through PATH or an environment variable. The helper greets with
   `ready 2`, and a helper that greets otherwise is refused as one that cannot start. It gains a `job
-  <caller pid>` verb (in a job, kill on close, breakaway allowed, or `unknown`), and `inheritedJob()`
+<caller pid>` verb (in a job, kill on close, breakaway allowed, or `unknown`), and `inheritedJob()`
   starts it detached to read the job its caller was started in. The answer fails closed: a caller
   whose job lets children leave silently (libuv's own job, that of any non-detached libuv child)
   gets `unknown` or kill on close, never "safe", and only the helper's immediate job is read, so a
@@ -430,3 +430,30 @@ figures above are the measure each package is compared with.
   `ok 0 0 0` only on a host whose test run is in no job. The arm64 run of the AnyCPU executable, CI
   runners' `csc`, and the Linux run of the new files (the real cases skip off Windows) are not
   verified here. Builds differ byte for byte because this `csc` has no `/deterministic` switch.
+
+### Linux re-checks of S2-1 to S2-3
+
+Each package was re-checked on Ubuntu 24.04 under WSL2 with Node 22.23.5 after its review fixes:
+install, typecheck, lint, build, then the whole test suite in five shards. Typecheck, lint and build
+passed every time.
+
+| Package | Tip        | Test files                       | Failing files not in the upstream baseline                                          |
+| ------- | ---------- | -------------------------------- | ----------------------------------------------------------------------------------- |
+| S2-1    | `a99dbbbb` | 727 passed, 4 failed, 17 skipped | `huddle/controller/removal` (passes alone)                                          |
+| S2-2    | `0980e4ff` | 731 passed, 5 failed, 17 skipped | `huddle/controller/adoption` (passes alone)                                         |
+| S2-3    | `2b66bb1b` | 738 passed, 5 failed, 17 skipped | `huddle/controller/adoption`, `huddle/operations/spawns/feedback` (both pass alone) |
+
+- The other failing files are the ones that fail on unmodified upstream (`transcript-io`,
+  `huddle/authoring/executable`, `updates/continuity/legacy-transition`) or are flaky there
+  (`host/removal/coordinator-process`, `runtime/lifecycle/agent-launch`,
+  `huddle/operations/spawns/retention`).
+- The huddle controller failures are one error, `SqliteError: database is locked`, raised when the
+  runtime memory ledger is opened (`runtime/resources/host/ledger.ts`, opened without a busy
+  timeout). The same error is what fails `host/removal/coordinator-process` in the run of unmodified
+  upstream, so it is an upstream race that lands on a different file from run to run, not something
+  these packages introduced. It never reproduced alone.
+- S2-2's first Linux run found one real fault, which was fixed before the tip above: two tests in
+  `runtime/host.test.ts` each started an owner inside the test process, and only one runtime memory
+  lifetime is allowed per process. The second test moved to its own file (`0980e4ff`).
+- Not verified on Linux: macOS, and the `feedback` timeout was not compared against upstream under
+  the same load.
