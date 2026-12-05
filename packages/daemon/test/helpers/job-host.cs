@@ -4,10 +4,12 @@
 // and output, so that whoever started it speaks to that program through it,
 // and exits with that program's exit code:
 //
-//   job-host.exe kill-on-close <program>   in a new job that kills on close
-//   job-host.exe breakaway-ok <program>    in a new job that allows breakaway
-//   job-host.exe outside <program>         broken away from every job; exit
-//                                          code 3 when a job forbids that
+//   job-host.exe kill-on-close <program> [args...]   in a new job that kills on close
+//   job-host.exe breakaway-ok <program> [args...]    in a new job that allows breakaway
+//   job-host.exe outside <program> [args...]         broken away from every job; exit
+//                                                    code 3 when a job forbids that
+//
+// Each argument after the program is passed on quoted (none may hold a quote).
 //
 // The job's handle closes with this process, so a program in a job that
 // kills on close ends with it.
@@ -85,7 +87,7 @@ public static class JobHost
 
     public static int Main(string[] args)
     {
-        if (args.Length != 2) return Fail(2, "usage: job-host <kill-on-close|breakaway-ok|outside> <program>");
+        if (args.Length < 2) return Fail(2, "usage: job-host <kill-on-close|breakaway-ok|outside> <program> [args...]");
         string mode = args[0];
         IntPtr job = IntPtr.Zero;
         if (mode == "kill-on-close" || mode == "breakaway-ok")
@@ -107,7 +109,9 @@ public static class JobHost
         startup.StdError = GetStdHandle(-12);
         uint flags = CREATE_SUSPENDED | (mode == "outside" ? CREATE_BREAKAWAY_FROM_JOB : 0);
         ProcessInformation started;
-        if (!CreateProcessW(args[1], "\"" + args[1] + "\"", IntPtr.Zero, IntPtr.Zero, true, flags,
+        var line = new System.Text.StringBuilder();
+        for (int i = 1; i < args.Length; i++) line.Append(i > 1 ? " " : "").Append('"').Append(args[i]).Append('"');
+        if (!CreateProcessW(args[1], line.ToString(), IntPtr.Zero, IntPtr.Zero, true, flags,
             IntPtr.Zero, null, ref startup, out started))
         {
             int error = Marshal.GetLastWin32Error();

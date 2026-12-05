@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { RuntimeSupervisor } from '@puddle/shared';
 import { runCompilationCommand, type CompilationCommandRunner } from '../../compilation/process.js';
+import { inheritedJob, type InheritedJob } from '../../pty/conpty-jobs.js';
 
 /** Dispatch only. Authenticated adoption establishes readiness, never the spawn event. */
 export async function dispatchDetachedRuntime(
@@ -46,4 +47,26 @@ export async function requireIndependentProcessGroup(
     Number(result.stdout.trim()) !== process.pid
   )
     throw new Error('Runtime is not in its own process group');
+}
+
+/**
+ * The Windows counterpart of requireIndependentProcessGroup for a
+ * `host_session` owner (stage 2 plan, S2-7): Windows has no hang-up or
+ * process group, but a process in a job that kills on close ends when that
+ * job's last handle closes, which is how a launcher's end would take the
+ * owner with it (libuv's own job for every non-detached child, a terminal's
+ * or a CI runner's job). The ConPTY helper, started detached, reads the job
+ * this process was started in (conpty-jobs.ts, `inheritedJob`). It fails
+ * closed: an unknown answer (no helper, no answer, or a job the helper cannot
+ * show is this process's) refuses, as a kill-on-close job does. Only one job
+ * is read, so this proves no more than that job's lifetime, as the process
+ * group check proves no more than separation from the launching group.
+ * Windows only; the job reader is injectable for tests.
+ */
+export async function requireNoKillOnCloseJob(
+  readJob: () => Promise<InheritedJob | null> = () => inheritedJob(),
+): Promise<void> {
+  const job = await readJob();
+  if (job === null) throw new Error('Runtime job is unknown, so it may end with its launcher');
+  if (job.killOnClose) throw new Error('Runtime is in a job that ends it with its launcher');
 }

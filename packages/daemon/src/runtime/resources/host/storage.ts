@@ -165,7 +165,29 @@ function memoryStat(file: string, maxBytes: number): MemoryFileStat {
     throw new Error(
       `Unsafe oversized host memory ledger file: ${name} (${stat.size} > ${maxBytes})`,
     );
+  if (process.platform === 'win32') requireObservedWindowsFile(file, stat);
   return stat;
+}
+
+/**
+ * Windows (stage 2 plan, S2-7): lstat refuses symbolic links and junctions
+ * (not regular files above), but SQLite and the readers here open by path,
+ * which follows a reparse point put there after the lstat. The file the path
+ * opens must be the one observed: the same volume and exact file id.
+ */
+function requireObservedWindowsFile(file: string, observed: MemoryFileStat): void {
+  const fd = openSync(file, constants.O_RDONLY);
+  try {
+    const opened = memoryFstat(fd);
+    if (
+      !opened.isFile() ||
+      opened.dev !== observed.dev ||
+      !sameMemoryInode(observed.ino, opened.ino)
+    )
+      throw new Error(`Unsafe host memory ledger reparse point: ${basename(file)}`);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function requireSingleLink(file: string, stat: MemoryFileStat): MemoryFileStat {

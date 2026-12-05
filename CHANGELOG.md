@@ -30,6 +30,7 @@ Past releases: see docs/changelogs/.
 
 - Runtime protocol 1.3: Windows clients make a runtime owner prove it can read the Puddle home before sending it the launch secret, and any holder of the launch secret can stop an owner gracefully with the new `shutdown` request, which waits for an owner that is still starting to finish starting. On Windows hosts its launch records and host paths take drive and UNC paths (`C:\repo`, `\\server\share\repo`), as do the shell's directory reports there, and other hosts keep the `/`-rooted rule.
 - Give Windows hosts a kernel boot identity, derived from the installation's `MachineGuid` and the memory manager's `BootId`, so a Windows runtime owner without a service manager is fenced by boot like a Linux or macOS one, and record the owner supervision kind `windows` (runtime protocol 1.3) for owners the Windows supervisor will parent.
+- Refuse to start a Windows runtime owner without a service manager inside a job that ends it with its launcher (a job that kills on close, or one the ConPTY helper cannot show is safe), in place of the POSIX process-group check, and find a Windows runtime release's `bin\node.exe`.
 
 #### Changed
 
@@ -38,4 +39,5 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Refuse a junction or symbolic link at a Windows host claim or memory ledger file, including one put there between the check and the open, by requiring the opened file to be the one observed.
 - Initialise runtime memory accounting and write runtime records on Windows hosts: atomic writers skip the directory flush Windows refuses, and the memory ledger's seal records the exact 64-bit NTFS file id (as a decimal string, since such ids exceed JavaScript's safe-integer range), so a replaced ledger at a nearby file id is still refused.
