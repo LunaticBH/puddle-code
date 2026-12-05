@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -12,6 +13,15 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { Account } from '@puddle/shared';
+import { AdapterRegistry } from '../../src/agents/registry.js';
+import { claudeConversationShare } from '../../src/agents/claude-code/share.js';
+import type { AccountStore } from '../../src/db/stores/accounts.js';
+import type { EventStore } from '../../src/db/stores/events.js';
+import { KeyedMutex } from '../../src/git/mutex.js';
+import type { PuddlePaths } from '../../src/paths.js';
+import { ConversationShare } from '../../src/sessions/conversation-share.js';
+import { fakeAdapter } from '../helpers/daemon-fixtures.js';
 import {
   claudeProjectKey,
   claudeStoreKey,
@@ -72,6 +82,70 @@ describe('Claude store key', () => {
     const key = await claudeStoreKey(worktree);
     expect(key).toEqual({ key: claudeProjectKey(main) });
     expect(await claudeStoreKey(main)).toEqual(key);
+  });
+
+  it('equals the store directory ConversationShare adopts for a worktree of the repository', async () => {
+    // Claude 2.1.209 stored a linked worktree's conversation under the main
+    // root's name, with each character that is not a letter or digit
+    // replaced by `-` (`/private/tmp/x` gave `-private-tmp-x`). This writes
+    // that name character by character, apart from claudeProjectKey, and the
+    // real ConversationShare adopts the directory into the store.
+    const recorded = (path: string) =>
+      [...path].map((c) => (/^[A-Za-z0-9]$/.test(c) ? c : '-')).join('');
+    expect(recorded('/private/tmp/x')).toBe('-private-tmp-x');
+
+    const main = realpathSync(initRepo());
+    const worktree = join(temp('puddle-cc-wt-'), 'feature');
+    sh(main, 'worktree', 'add', '-b', 'feature', worktree);
+    const { configDir, sharedDir, storeRoot } = dirs();
+    const ref = '3f1c8a52-7d4e-4b9a-8c21-5e6f7a8b9c0d';
+    const claudeDir = join(configDir, 'projects', recorded(main));
+    mkdirSync(join(claudeDir, 'memory'), { recursive: true });
+    writeFileSync(join(claudeDir, `${ref}.jsonl`), '{}\n');
+    writeFileSync(join(claudeDir, 'memory', 'MEMORY.md'), '- adopted fact\n');
+
+    const account: Account = {
+      id: 1,
+      profile_id: 'p',
+      agent_type: 'claude-code',
+      label: 'one',
+      config_dir: configDir,
+      skip_permissions_default: false,
+      logged_in: true,
+      created_at: '2026-01-01T00:00:00Z',
+    };
+    const share = new ConversationShare({
+      accounts: { get: () => account, list: () => [account] } as unknown as AccountStore,
+      adapters: new AdapterRegistry([
+        { ...fakeAdapter({ id: 'claude-code' }), conversationShare: claudeConversationShare },
+      ]),
+      paths: { profileSessionsDir: () => storeRoot } as unknown as PuddlePaths,
+      mutex: new KeyedMutex(),
+      events: { record: () => undefined } as unknown as EventStore,
+    });
+    const adopted = await share.adoptIfNeeded({
+      id: SESSION,
+      agent_type: 'claude-code',
+      account_id: 1,
+      agent_session_ref: ref,
+    });
+    expect(adopted).toBe(true);
+    const [storeDir, ...others] = readdirSync(storeRoot);
+    expect(others).toEqual([]);
+    expect(lstatSync(claudeDir).isSymbolicLink()).toBe(true);
+
+    expect(await claudeStoreKey(worktree)).toEqual({ key: storeDir });
+    // The launch from the worktree finds that adopted directory's memory.
+    await writeClaudeLaunchSettings(configDir, {
+      sessionId: SESSION,
+      launchDir: worktree,
+      sharedDir,
+      storeRoot,
+      retentionDays: 30,
+    });
+    expect(readFileSync(join(sharedDir, 'memory', storeDir!, 'MEMORY.md'), 'utf8')).toBe(
+      '- adopted fact\n',
+    );
   });
 
   it('uses the repository root for a subdirectory and the real path through a link', async () => {
