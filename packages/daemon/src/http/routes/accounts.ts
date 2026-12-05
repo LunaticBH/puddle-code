@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { Hono } from 'hono';
 import {
   createAccountRequestSchema,
@@ -36,6 +36,30 @@ export interface AccountRouteDeps {
   paths: PuddlePaths;
 }
 
+/**
+ * Creates a new account's config directory and returns it. The label names
+ * it, but a renamed account keeps its old directory (PATCH moves only the
+ * label), so the label's name may already belong to another account. The
+ * leaf is created exclusively (no `recursive`, so an existing one fails with
+ * EEXIST, which also covers case-insensitive filesystems and concurrent
+ * creates) and a name that is taken, on disk or by another account's row,
+ * gets a numeric suffix. The caller owns exactly the returned directory.
+ */
+function createFreshConfigDir(base: string, taken: ReadonlySet<string>): string {
+  mkdirSync(dirname(base), { recursive: true, mode: 0o700 });
+  for (let n = 1; n <= 1000; n++) {
+    const candidate = n === 1 ? base : `${base}-${n}`;
+    if (taken.has(resolve(candidate))) continue;
+    try {
+      mkdirSync(candidate, { mode: 0o700 });
+      return candidate;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+  }
+  throw new Error(`no free account config directory beside ${base}`);
+}
+
 export function accountRoutes(deps: AccountRouteDeps): Hono {
   return new Hono()
     .get('/', (c) => {
@@ -46,9 +70,10 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       const body = await parseBody(c, createAccountRequestSchema);
       const adapter = deps.adapters.get(body.agent_type); // 400 for unknown agent types
       const profile = deps.profiles.get(body.profile_id);
-      // Always a fresh, puddle-owned directory — never a foreign dir in
-      // place. Importing COPIES a pre-existing dir into it (SPEC §2).
-      const configDir = deps.paths.accountConfigDir(profile.id, body.agent_type, body.label);
+      // A duplicate label is refused before any filesystem change: its
+      // derived directory is the existing account's, login and all.
+      deps.accounts.assertLabelAvailable(profile.id, body.agent_type, body.label);
+      let source: string | undefined;
       if (body.import_dir !== undefined) {
         if (!adapter.importConfigDir) {
           throw ApiError.badRequest(
@@ -56,21 +81,24 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
             `${adapter.displayName} accounts cannot be imported`,
           );
         }
-        const source = expandTilde(body.import_dir);
+        source = expandTilde(body.import_dir);
         if (!isAbsolute(source) || !existsSync(source) || !statSync(source).isDirectory()) {
           throw ApiError.badRequest(
             'import_dir_invalid',
             `'${body.import_dir}' is not a directory on this host`,
           );
         }
-        mkdirSync(configDir, { recursive: true, mode: 0o700 });
-        await adapter.importConfigDir(source, configDir);
-      } else {
-        mkdirSync(configDir, { recursive: true, mode: 0o700 });
-        adapter.prepareConfigDir?.(configDir);
       }
+      // Always a fresh, puddle-owned directory — never a foreign dir in
+      // place. Importing COPIES a pre-existing dir into it (SPEC §2).
+      const configDir = createFreshConfigDir(
+        deps.paths.accountConfigDir(profile.id, body.agent_type, body.label),
+        new Set(deps.accounts.list().map((a) => resolve(a.config_dir))),
+      );
       let account;
       try {
+        if (source !== undefined) await adapter.importConfigDir?.(source, configDir);
+        else adapter.prepareConfigDir?.(configDir);
         account = deps.accounts.create({
           profile_id: body.profile_id,
           agent_type: body.agent_type,
@@ -79,7 +107,8 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
           skip_permissions_default: body.skip_permissions_default ?? false,
         });
       } catch (e) {
-        removeDirWithin(deps.paths.profilesDir, configDir); // no orphan copies on 409
+        // This request created configDir itself, so removing it touches no one else's.
+        removeDirWithin(deps.paths.profilesDir, configDir);
         throw e;
       }
       if (body.import_dir !== undefined && adapter.checkLoggedIn) {
