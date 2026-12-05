@@ -4,6 +4,7 @@ import {
   constants,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   openSync,
   readFileSync,
@@ -176,14 +177,35 @@ function readEntry(path: string): Entry {
   }
 }
 
+function digestOf(entry: Entry): string | null | undefined {
+  return entry.kind === 'file' ? entry.digest : entry.kind === 'absent' ? null : undefined;
+}
+
+function privateName(target: string, kind: 'tmp' | 'puddle-backup'): string {
+  return join(dirname(target), `.${basename(target)}.${randomBytes(6).toString('hex')}.${kind}`);
+}
+
 /**
- * Writes `bytes` to a temporary file beside `target` and renames it over.
- * Right before the rename the target must still be what was compared
- * (`expected`, null for absent). Otherwise someone changed it meanwhile, the
- * write is dropped and false is returned. A symlink is never written through.
+ * Writes `bytes` to a temporary file beside `target` and puts it in place
+ * only while the target is still what was compared (`expected`, null for
+ * absent). Otherwise false is returned and the target is left as it is.
+ *
+ * A check followed by a rename would lose a write that lands in between, so
+ * the target is never replaced in one step:
+ *
+ * - Absent: the temp file is hard linked to the target name, which fails when
+ *   a file appeared meanwhile.
+ * - Present: the target is renamed to a private backup name (atomic), the
+ *   backup is hashed, and only a backup equal to `expected` lets the temp
+ *   file be linked into place. A backup that differs was written meanwhile
+ *   and is moved back. If a new file took the target name in the meantime the
+ *   backup stays beside it. A write into the backup after it was hashed keeps
+ *   the backup too. A concurrent write is never discarded.
+ *
+ * A symlink is never written through.
  */
 function replaceFile(target: string, bytes: Buffer, expected: string | null): boolean {
-  const temp = join(dirname(target), `.${basename(target)}.${randomBytes(6).toString('hex')}.tmp`);
+  const temp = privateName(target, 'tmp');
   const fd = openSync(temp, 'wx', 0o600);
   try {
     writeSync(fd, bytes);
@@ -196,16 +218,53 @@ function replaceFile(target: string, bytes: Buffer, expected: string | null): bo
   closeSync(fd);
   try {
     assertNotSymlink(target);
-    const now = readEntry(target);
-    const digest = now.kind === 'file' ? now.digest : now.kind === 'absent' ? null : undefined;
-    if (digest !== expected) {
-      rmSync(temp, { force: true });
-      return false;
-    }
-    renameSync(temp, target);
+    // Cheap early exit. The swap below is what makes the replacement safe.
+    if (digestOf(readEntry(target)) !== expected) return false;
+    return expected === null ? linkNew(temp, target) : swapIn(temp, target, expected);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+/** Links `temp` to the absent `target`. False when a file took the name first. */
+function linkNew(temp: string, target: string): boolean {
+  try {
+    linkSync(temp, target);
     return true;
   } catch (error) {
-    rmSync(temp, { force: true });
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw error;
   }
+}
+
+function swapIn(temp: string, target: string, expected: string): boolean {
+  const backup = privateName(target, 'puddle-backup');
+  try {
+    renameSync(target, backup);
+  } catch (error) {
+    // Removed after the check: nothing to keep, and the copy is not placed.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  const moved = readEntry(backup);
+  if (digestOf(moved) !== expected) {
+    restore(backup, target, moved);
+    return false;
+  }
+  const placed = linkNew(temp, target);
+  // The backup holds Puddle's own earlier version. Remove it only while it
+  // still does, so a write that reached it through an open handle survives.
+  if (digestOf(readEntry(backup)) === expected) rmSync(backup, { force: true });
+  return placed;
+}
+
+/** Moves the backup back to `target` unless a new entry took that name. */
+function restore(backup: string, target: string, moved: Entry): void {
+  if (moved.kind === 'file') {
+    if (linkNew(backup, target)) rmSync(backup, { force: true });
+    return;
+  }
+  // A link or directory raced in. link(2) may follow a symlink on macOS, so
+  // rename it back, and only while the target name is still free.
+  if (readEntry(target).kind === 'absent') renameSync(backup, target);
 }
