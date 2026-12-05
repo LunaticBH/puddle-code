@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1 and P2 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2 and P3 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -485,3 +485,9 @@ Taken 2026-12-05.
 - The floor keeps any whole number at or above it, including values beyond `Number.MAX_SAFE_INTEGER` such as `1e16`. Before, the safe-integer check in `settings-rules.ts` called those refused and lowered them to the floor. Claude 2.1.303 was only seen to accept values up to 99999999999, so whether it accepts larger ones is not verified. The rule in `settings-rules.ts` stays strict, because it guards values Puddle itself writes.
 - For P7: the overlay validates user values through that same strict rule, so an overlay `cleanupPeriodDays` above the safe integer range is refused. That is deliberate while Claude's handling of such values is unverified. P7 should keep the rule strict for writes, or verify the larger values on a throwaway config dir first.
 
+2026-12-05, P3:
+
+- A byte-identical file on both sides is kept once instead of renamed. Two symlinks with the same target count as the same entry. The design only said a conflict keeps both. Byte comparison runs in 64 KiB chunks, so a large transcript is never loaded whole.
+- A transcript with the same ref on both sides but different bytes is now kept as `<ref>.<label>.jsonl` beside the canonical `<ref>.jsonl`. Before, the incoming copy was deleted. Claude may list the renamed file as a separate conversation. That is the price of losing nothing, and it needs two accounts to have written the same ref before adoption, which should not happen in normal use.
+- A type clash (a file on one side and a directory on the other) keeps both, the incoming entry renamed. A directory's label goes after its name (`memory.work`), a file's label goes before its extension (`MEMORY.work.md`). When that name is taken, `-2`, `-3` and so on are added. Characters outside letters, digits, `.`, `_` and `-` in the label become `-`, leading dots are dropped, and an empty result becomes `account`.
+- The emptied source directory is removed with `rmdirSync`, not a recursive delete. If any entry could not be moved, adoption fails with an error and the files stay where they were.

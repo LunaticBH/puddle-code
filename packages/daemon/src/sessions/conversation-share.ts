@@ -1,14 +1,20 @@
 import {
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
+  readSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
+  rmdirSync,
   symlinkSync,
+  type Stats,
 } from 'node:fs';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, extname, join, sep } from 'node:path';
 import type { Account } from '@puddle/shared';
 import type { AdapterRegistry } from '../agents/registry.js';
 import type { ConversationShareHooks } from '../agents/adapter.js';
@@ -95,7 +101,7 @@ export class ConversationShare {
       mkdirSync(dirname(canonical), { recursive: true });
       if (existsSync(canonical)) {
         // Another account adopted this key first — fold this dir's files in.
-        mergeDirInto(storeDir, canonical);
+        mergeDirInto(storeDir, canonical, account.label);
       } else {
         renameSync(storeDir, canonical);
       }
@@ -104,7 +110,7 @@ export class ConversationShare {
       // Mirror into every OTHER account of the profile.
       for (const sibling of this.siblings(account, agentType)) {
         if (sibling.id === account.id) continue;
-        mirrorLink(hooks.storeParent(sibling), key, canonical);
+        mirrorLink(hooks.storeParent(sibling), key, canonical, sibling.label);
       }
       this.deps.events.record(session.id, 'conversation_adopted', { key });
       return true;
@@ -126,7 +132,7 @@ export class ConversationShare {
       for (const key of readdirSync(storeRoot)) {
         const canonical = join(storeRoot, key);
         if (!isDir(canonical)) continue;
-        mirrorLink(hooks.storeParent(account), key, canonical);
+        mirrorLink(hooks.storeParent(account), key, canonical, account.label);
       }
     });
   }
@@ -158,7 +164,7 @@ export class ConversationShare {
         for (const account of accounts) {
           const parent = hooks.storeParent(account);
           // Repair or create a link for every live canonical key.
-          for (const key of keys) mirrorLink(parent, key, join(storeRoot, key));
+          for (const key of keys) mirrorLink(parent, key, join(storeRoot, key), account.label);
           // Remove links whose canonical target is gone.
           if (!existsSync(parent)) continue;
           for (const entry of readdirSync(parent)) {
@@ -245,22 +251,90 @@ function isDir(path: string): boolean {
 }
 
 /**
- * Move every entry of `src` into `dst` (keeping the canonical file on a name
- * collision — conversation refs are uuids, so a collision is the same file),
- * then remove the emptied `src`.
+ * Move every entry of `src` into `dst` without losing anything, then remove
+ * the emptied `src`. Directories present on both sides merge recursively, so
+ * `memory/` and `<session>/subagents/` written under two accounts keep every
+ * file. A byte-identical file (or a symlink with the same target) is the same
+ * entry and the incoming copy is dropped. Any other collision keeps both: the
+ * canonical entry stays and the incoming one is renamed with the source
+ * account's label (`MEMORY.md` → `MEMORY.<label>.md`), never over an existing
+ * name. `src` is removed with `rmdirSync`, which refuses a non-empty directory,
+ * so a failed move surfaces as an error instead of a deletion.
  */
-function mergeDirInto(src: string, dst: string): void {
+function mergeDirInto(src: string, dst: string, label: string): void {
   mkdirSync(dst, { recursive: true });
   for (const name of readdirSync(src)) {
     const from = join(src, name);
     const to = join(dst, name);
-    if (existsSync(to)) {
-      rmSync(from, { recursive: true, force: true }); // keep canonical
-    } else {
+    const there = lstatOrNull(to);
+    if (!there) {
       renameSync(from, to);
+      continue;
+    }
+    const here = lstatSync(from);
+    if (here.isDirectory() && there.isDirectory()) {
+      mergeDirInto(from, to, label);
+    } else if (sameEntry(from, here, to, there)) {
+      rmSync(from, { force: true }); // a file or link, never a directory here
+    } else {
+      renameSync(from, freeConflictName(dst, name, label, here.isFile()));
     }
   }
-  rmSync(src, { recursive: true, force: true });
+  rmdirSync(src);
+}
+
+function lstatOrNull(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Two non-directory entries that hold the same thing. */
+function sameEntry(a: string, aStat: Stats, b: string, bStat: Stats): boolean {
+  if (aStat.isSymbolicLink() && bStat.isSymbolicLink()) return readlinkSync(a) === readlinkSync(b);
+  if (!aStat.isFile() || !bStat.isFile() || aStat.size !== bStat.size) return false;
+  return sameFileBytes(a, b);
+}
+
+/** Compare two files of equal size in fixed chunks, so a large transcript is never loaded whole. */
+function sameFileBytes(a: string, b: string): boolean {
+  const chunk = 64 * 1024;
+  const bufA = Buffer.alloc(chunk);
+  const bufB = Buffer.alloc(chunk);
+  const fdA = openSync(a, 'r');
+  try {
+    const fdB = openSync(b, 'r');
+    try {
+      for (;;) {
+        const readA = readSync(fdA, bufA, 0, chunk, null);
+        const readB = readSync(fdB, bufB, 0, chunk, null);
+        if (readA !== readB) return false;
+        if (readA === 0) return true;
+        if (!bufA.subarray(0, readA).equals(bufB.subarray(0, readB))) return false;
+      }
+    } finally {
+      closeSync(fdB);
+    }
+  } finally {
+    closeSync(fdA);
+  }
+}
+
+/**
+ * A free name in `dir` for an incoming entry that collides with `name`: the
+ * label goes before a file's extension (`MEMORY.work.md`) and after a
+ * directory's name (`memory.work`), with `-2`, `-3`… added while taken.
+ */
+function freeConflictName(dir: string, name: string, label: string, isFile: boolean): string {
+  const safe = label.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^\.+/, '') || 'account';
+  const ext = isFile ? extname(name) : '';
+  const stem = ext ? name.slice(0, -ext.length) : name;
+  for (let n = 1; ; n++) {
+    const candidate = join(dir, `${stem}.${safe}${n === 1 ? '' : `-${n}`}${ext}`);
+    if (!lstatOrNull(candidate)) return candidate;
+  }
 }
 
 /**
@@ -268,7 +342,7 @@ function mergeDirInto(src: string, dst: string): void {
  * absent, repoint a wrong symlink, or merge a real dir's files into canonical
  * and replace it with the link.
  */
-function mirrorLink(parent: string, key: string, canonical: string): void {
+function mirrorLink(parent: string, key: string, canonical: string, label: string): void {
   const link = join(parent, key);
   let stat;
   try {
@@ -295,7 +369,7 @@ function mirrorLink(parent: string, key: string, canonical: string): void {
     return;
   }
   // A real dir of the same key (e.g. an imported account) — fold it in.
-  mergeDirInto(link, canonical);
+  mergeDirInto(link, canonical, label);
   symlinkSync(canonical, link);
 }
 

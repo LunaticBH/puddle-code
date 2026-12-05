@@ -23,6 +23,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Merge an account's conversation directory into the shared store recursively, so its `memory/` and subagent transcripts are no longer deleted when another account already shares the same project, and keep both copies of a file that differs, renaming the incoming one with the account label.
 - Refuse an invalid profile settings change with 400 instead of an internal error.
 - Refuse a duplicate account label before touching the filesystem, so the 409 no longer deletes (or, on import, overwrites) the existing account's config directory, and give an account created under a renamed account's old label its own directory instead of sharing that account's login and settings.
 - Write each Claude account's `settings.json` atomically, rerun the change when another writer got there first, and never follow a symlinked `settings.json` out of the account folder.

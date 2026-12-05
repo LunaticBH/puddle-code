@@ -294,3 +294,119 @@ describe('ConversationShare manager', () => {
     expect(isSymlink(join(a.config_dir, 'projects', 'k1'))).toBe(true);
   });
 });
+
+/** Write `content` at `<configDir>/projects/<key>/<rel>`, creating parents. */
+function writeIn(configDir: string, key: string, rel: string, content: string): void {
+  const path = join(configDir, 'projects', key, rel);
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, content);
+}
+
+describe('ConversationShare memory-safe merge', () => {
+  it('merges two real memory/ directories recursively', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    writeConv(a.config_dir, 'k1', 'refA');
+    writeIn(a.config_dir, 'k1', 'memory/from-a.md', 'fact A\n');
+    writeConv(b.config_dir, 'k1', 'refB');
+    writeIn(b.config_dir, 'k1', 'memory/from-b.md', 'fact B\n');
+    writeIn(b.config_dir, 'k1', 'memory/nested/deep.md', 'deep B\n');
+
+    // A adopts first, then B's real dir is folded in while mirroring.
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const memory = join(storeRootOf(f), 'k1', 'memory');
+    expect(readFileSync(join(memory, 'from-a.md'), 'utf8')).toBe('fact A\n');
+    expect(readFileSync(join(memory, 'from-b.md'), 'utf8')).toBe('fact B\n');
+    expect(readFileSync(join(memory, 'nested', 'deep.md'), 'utf8')).toBe('deep B\n');
+    expect(isSymlink(join(b.config_dir, 'projects', 'k1'))).toBe(true);
+  });
+
+  it('keeps both files on a conflict, renaming the incoming one with the account label', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    writeConv(a.config_dir, 'k1', 'refA');
+    writeIn(a.config_dir, 'k1', 'memory/MEMORY.md', '- canonical index\n');
+    writeIn(a.config_dir, 'k1', 'memory/same.md', 'identical\n');
+    writeConv(b.config_dir, 'k1', 'refB');
+    writeIn(b.config_dir, 'k1', 'memory/MEMORY.md', '- incoming index\n');
+    writeIn(b.config_dir, 'k1', 'memory/same.md', 'identical\n');
+
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const memory = join(storeRootOf(f), 'k1', 'memory');
+    expect(readFileSync(join(memory, 'MEMORY.md'), 'utf8')).toBe('- canonical index\n');
+    expect(readFileSync(join(memory, 'MEMORY.work.md'), 'utf8')).toBe('- incoming index\n');
+    // Identical content is one file, not a renamed duplicate.
+    expect(readdirSync(memory).sort()).toEqual(['MEMORY.md', 'MEMORY.work.md', 'same.md']);
+  });
+
+  it('never overwrites an earlier renamed copy and makes the label safe for a file name', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    writeConv(a.config_dir, 'k1', 'refA');
+    writeIn(a.config_dir, 'k1', 'memory/MEMORY.md', 'one\n');
+    writeIn(a.config_dir, 'k1', 'memory/MEMORY.a-b.md', 'two\n');
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const b = addAccount(f, 'a/b');
+    writeIn(b.config_dir, 'k1', 'memory/MEMORY.md', 'three\n');
+    await f.share.backfillAccount(b);
+
+    const memory = join(storeRootOf(f), 'k1', 'memory');
+    expect(readFileSync(join(memory, 'MEMORY.md'), 'utf8')).toBe('one\n');
+    expect(readFileSync(join(memory, 'MEMORY.a-b.md'), 'utf8')).toBe('two\n');
+    expect(readFileSync(join(memory, 'MEMORY.a-b-2.md'), 'utf8')).toBe('three\n');
+  });
+
+  it('merges subagent directories of the same session', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    writeConv(a.config_dir, 'k1', 'refA');
+    writeIn(a.config_dir, 'k1', 'refA/subagents/agent-1.jsonl', '{"a":1}\n');
+    writeIn(b.config_dir, 'k1', 'refA/subagents/agent-2.jsonl', '{"b":2}\n');
+
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const subagents = join(storeRootOf(f), 'k1', 'refA', 'subagents');
+    expect(readdirSync(subagents).sort()).toEqual(['agent-1.jsonl', 'agent-2.jsonl']);
+  });
+
+  it('folds a fresh real dir into an existing canonical dir without loss on adoption', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    writeConv(a.config_dir, 'k1', 'refA');
+    writeIn(a.config_dir, 'k1', 'memory/a.md', 'A\n');
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    // B's link went missing and the agent wrote a real dir there again.
+    rmSync(join(b.config_dir, 'projects', 'k1'), { force: true });
+    writeConv(b.config_dir, 'k1', 'refB');
+    writeIn(b.config_dir, 'k1', 'memory/b.md', 'B\n');
+    await f.share.adoptIfNeeded(makeSession(f, b.id, 'refB'));
+
+    const canonical = join(storeRootOf(f), 'k1');
+    expect(readdirSync(join(canonical, 'memory')).sort()).toEqual(['a.md', 'b.md']);
+    expect(existsSync(join(canonical, 'refB.jsonl'))).toBe(true);
+    expect(isSymlink(join(b.config_dir, 'projects', 'k1'))).toBe(true);
+  });
+
+  it('keeps an incoming entry whose type clashes with the canonical one', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    writeConv(a.config_dir, 'k1', 'refA');
+    writeIn(a.config_dir, 'k1', 'memory', 'a file, not a directory\n');
+    writeIn(b.config_dir, 'k1', 'memory/b.md', 'B\n');
+
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const canonical = join(storeRootOf(f), 'k1');
+    expect(readFileSync(join(canonical, 'memory'), 'utf8')).toBe('a file, not a directory\n');
+    expect(readFileSync(join(canonical, 'memory.work', 'b.md'), 'utf8')).toBe('B\n');
+  });
+});

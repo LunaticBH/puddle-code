@@ -10,7 +10,7 @@ This document records what actually shipped and how it was verified. Each work p
 | --- | --- | --- | --- |
 | P1 owned-path guard and safe JSON update | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/owned-dir.ts`, `agents/accounts/json-file.ts`, the three `settings.json` writers |
 | P2 retention floor | done | unit and route tests in WSL (Linux), see Automated coverage | `claude-code/retention.ts`, `claude-code/settings-rules.ts`, `agents/accounts/retention.ts`, account and profile routes, `AccountObservations`, Settings → Sessions |
-| P3 memory-safe store merge | not started | | |
+| P3 memory-safe store merge | done | unit tests in WSL (Linux), see Automated coverage | `sessions/conversation-share.ts` (`mergeDirInto`) |
 | P4a shared folder, manager, adapter hook, ledger, CLAUDE.md seed and copy | not started | | |
 | P4b apply, adopt and reset routes with their schemas | not started | | |
 | P5 agents and output-styles copies | not started | | |
@@ -117,6 +117,13 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `claude-code.test.ts`, `claude-hooks.test.ts`, `claude-statusline.test.ts`, `claude-settings-link.test.ts`, `accounts/` (owned-dir, json-file), `interactive-agents.test.ts`, `opencode-gemini.test.ts`, `runtime/execution/provider-status.test.ts`, `runtime/controller/session-controls.test.ts`, `runtime/lifecycle/launcher.test.ts`, `sessions/session-service.test.ts`, `sessions/migration/service.test.ts`, `test/db/`, `integration/e2e.test.ts`, the rest of `web/test/lib/settings/`.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P3 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/sessions/conversation-share.test.ts`, new `memory-safe merge` block (6 tests, all seen failing before the change): two real `memory/` directories, including a nested one, merge recursively when a sibling's real dir is folded in during adoption. A differing `MEMORY.md` keeps the canonical copy and adds the incoming one as `MEMORY.work.md`, while an identical file is kept once. A renamed copy never overwrites an earlier one (`MEMORY.a-b-2.md`), and an account label with `/` becomes a safe file name. Subagent directories of one session merge. A fresh real dir written under an account whose link went missing is folded into the existing canonical dir without loss on adoption. A file in place of a directory keeps both entries.
+- The 9 existing tests in that file stay green.
+- Neighbours run green: `http/accounts-routes.test.ts`, `integration/e2e.test.ts`, `sessions/migration/service.test.ts`, `agents/claude-code.test.ts`.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -153,3 +160,10 @@ Each package lists here what it could not verify and why.
 - The Settings → Sessions row was not checked in the preview or a browser, in either theme. There is no web test for the row itself, only for its sync entry.
 - Lowering the setting never lowers an account's value, by design. There is no way in Puddle to shorten retention again. An owner who wants that edits the account's `settings.json` by hand.
 - The owned-directory check on win32 and the owner process's plain turn-hook writer racing the floor, as in P1.
+
+### P3
+
+- A real Claude Code writing `memory/` or subagent transcripts under two accounts before adoption. The tests use hand-made directories with the fake adapter.
+- How Claude lists a transcript kept as `<ref>.<label>.jsonl` after a same-ref conflict. That case needs two accounts to have written the same conversation ref before adoption.
+- Windows. The merge uses `rename`, `rmdir` and `lstat` only, but junctions and case-insensitive name collisions were not run.
+- A merge across file systems. The canonical store and the account folders both sit under the Puddle home, so `rename` is expected to stay on one device. That was not tested on a split layout.
