@@ -68,6 +68,40 @@ describe('a Windows terminal’s processes', () => {
     expect([...(await reader.read(100, 'second')).keys()].sort()).toEqual([100, 101]);
   });
 
+  it('keeps refusing a later holder of the root’s pid for the rest of the generation', async () => {
+    let current = table;
+    const reader = new TerminalProcessReader({
+      platform: 'win32',
+      windowsProcesses: async () => current,
+    });
+    expect((await reader.read(100, 'first')).size).toBe(3);
+    const impostor = [entry(100, 1, 5_000, 'cmd.exe'), entry(101, 100, 5_100)];
+    current = impostor;
+    expect((await reader.read(100, 'first')).size).toBe(0);
+    expect((await reader.read(100, 'first')).size).toBe(0);
+    // A read without the root, or a failed read, does not forget it either.
+    current = [];
+    expect((await reader.read(100, 'first')).size).toBe(0);
+    current = impostor;
+    expect((await reader.read(100, 'first')).size).toBe(0);
+    let fail = true;
+    const failing = new TerminalProcessReader({
+      platform: 'win32',
+      windowsProcesses: async () => {
+        if (fail) throw new Error('table unreadable');
+        return current;
+      },
+    });
+    fail = false;
+    current = table;
+    expect((await failing.read(100, 'first')).size).toBe(3);
+    fail = true;
+    await expect(failing.read(100, 'first')).rejects.toThrow('table unreadable');
+    fail = false;
+    current = impostor;
+    expect((await failing.read(100, 'first')).size).toBe(0);
+  });
+
   it('is empty without its root, and propagates a failed read rather than an empty success', async () => {
     let fail = false;
     const reader = new TerminalProcessReader({

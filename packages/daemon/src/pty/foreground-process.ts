@@ -169,32 +169,28 @@ export class TerminalProcessReader {
   /**
    * Windows has no terminals to scope a scan by: one table read, kept to the
    * root and its creation-consistent descendants. The root's creation time
-   * is retained for its PTY generation, so a later holder of a recycled root
-   * pid is never taken for it: such a result is empty, never a process set.
+   * is retained for its whole PTY generation, through reads that miss the
+   * root, find another holder of its pid or fail, so a later holder of a
+   * recycled root pid is never taken for it: such a result is empty, never a
+   * process set. Only a new pid or generation, or dispose, forgets it.
    */
   private async readWindows(
     rootPid: number,
     generation: string,
   ): Promise<Map<number, ProcessEntry>> {
+    const entries = windowsProcessSnapshot(await this.windowsProcesses());
+    if (this.disposed) return new Map();
+    const root = entries.get(rootPid);
+    if (!root) return new Map();
+    const createdAtMs = root.createdAtMs ?? null;
     const known = this.windowsRoot;
-    this.windowsRoot = null;
-    try {
-      const entries = windowsProcessSnapshot(await this.windowsProcesses());
-      if (this.disposed) return new Map();
-      const root = entries.get(rootPid);
-      if (!root) return new Map();
-      const createdAtMs = root.createdAtMs ?? null;
-      if (known?.pid === rootPid && known.generation === generation) {
-        // Another process now holds the root's pid: the root has gone.
-        if (known.createdAtMs !== createdAtMs) return new Map();
-      }
+    if (known?.pid === rootPid && known.generation === generation) {
+      // Another process now holds the root's pid: the root has gone.
+      if (known.createdAtMs !== createdAtMs) return new Map();
+    } else {
       this.windowsRoot = { pid: rootPid, generation, createdAtMs };
-      return windowsDescendantEntries(rootPid, entries);
-    } catch (error) {
-      this.windowsRoot = null;
-      // Propagate failure; an empty successful snapshot could imply child exit.
-      throw error;
     }
+    return windowsDescendantEntries(rootPid, entries);
   }
 }
 
