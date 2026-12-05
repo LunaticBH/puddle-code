@@ -602,3 +602,7 @@ Taken 2026-12-05.
 - The failed-apply notice goes through the existing `notice` event (`Shared agent config not applied`, the error message as detail). Report items in `conflict` or `local_change` are not failures and raise nothing.
 - "Queued MCP changes" cannot be built before P16, which owns MCP sync. P8 builds the seam instead: the adapter's `apply` gets an optional third argument, `SharedApplyContext`, with `accountIdle`. Only the pre-launch step can pass true, when no runtime owner is bound to the account and no other session row on it has a live status (a row and its owner disagreeing counts as busy). Startup, account creation and the routes pass false. The Claude adapter ignores it until P16 queues `.claude.json` writes on it. The test checks the flag with a fake adapter.
 - Runtime restart (`SessionRuntimeService`) and orchestrated resume go through the same resume path, so they run the step too. Terminal sessions have no account and skip it. Startup, the usage route and account creation keep their own floor calls from P2 and P4a.
+
+2026-12-05, P8 review:
+
+- The note above was wrong for runtime restart. Restart stopped the live owner and recorded `killed` before its resume ran the step, so a refused floor left the agent stopped. Restart now runs the step itself after the login check and before the stop, and the resume it hands over to skips it. A refusal leaves the owner running with no `killed` event.

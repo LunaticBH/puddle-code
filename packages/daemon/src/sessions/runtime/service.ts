@@ -39,6 +39,16 @@ export class SessionRuntimeService {
       caller?: SessionLaunchCaller,
     ) => Promise<Session>,
     private readonly checkLoggedIn: (account: Account, adapter: AgentAdapter) => Promise<void>,
+    /**
+     * The pre-launch step (SPEC §5) for the session's account. Restart runs it
+     * before stopping the live owner, so a refusal leaves the agent running.
+     * The resume that restart hands over to does not run it again.
+     */
+    private readonly prepareLaunch: (
+      id: string,
+      account: Account,
+      adapter: AgentAdapter,
+    ) => Promise<void> = async () => {},
   ) {}
   private restartBlocker(session: Session): RestartBlocker | null {
     if (!existsSync(session.worktree_path)) return 'worktree_missing';
@@ -116,7 +126,11 @@ export class SessionRuntimeService {
       if (!session.account_id || !session.agent_type) throw changed();
       const adapter = this.deps.adapters.get(session.agent_type);
       assertBinaryAvailable(adapter);
-      await this.checkLoggedIn(this.deps.accounts.get(session.account_id), adapter);
+      const account = this.deps.accounts.get(session.account_id);
+      await this.checkLoggedIn(account, adapter);
+      requireAuthority();
+      // Before the stop, so a refused retention floor changes nothing.
+      await this.prepareLaunch(id, account, adapter);
     }
     requireAuthority();
     await controls.stop(id, authorised, (state) => {

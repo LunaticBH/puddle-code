@@ -12,6 +12,7 @@ import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
 import { runtimeRelease } from '../../helpers/runtime-release.js';
+import { runtimeTestAdapter } from '../../helpers/runtime-test-adapter.js';
 
 it.each([
   'authority-before-stop',
@@ -95,6 +96,54 @@ it.each([
     expect(f.runtimes.ownerOf(f.session.id) === null).toBe(stopping);
     if (change === 'archive-before-launch')
       expect(f.sessions.get(f.session.id).status).toBe('archived');
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
+it('leaves the live owner running when the pre-launch step refuses a restart', async () => {
+  const f = runtimeDatabase('interactive');
+  runtimeRelease(f.home, '0.4.0').select();
+  const stopped = vi.fn();
+  const launched = vi.fn();
+  const launcher = {
+    selectedRelease: () => resolveInstalledRuntimeRelease(f.home),
+    checkAvailable: async () => {},
+  } as unknown as RuntimeLauncher;
+  const controls = {
+    stop: async () => {
+      stopped();
+    },
+  } as unknown as RuntimeControls;
+  const prepareLaunch = vi.fn(async () => {
+    throw new Error('retention floor not confirmed');
+  });
+  const service = new SessionRuntimeService(
+    {
+      ...f,
+      runtimeLauncher: launcher,
+      runtimeControls: controls,
+      adapters: new AdapterRegistry([runtimeTestAdapter]),
+      accounts: new AccountStore(f.db),
+    },
+    async (id) => {
+      launched();
+      return f.sessions.get(id);
+    },
+    async () => {},
+    prepareLaunch,
+  );
+  try {
+    await expect(
+      service.restart(f.session.id, { fingerprint: 'unchecked' }, () => true),
+    ).rejects.toThrow('retention floor not confirmed');
+    expect(prepareLaunch).toHaveBeenCalledTimes(1);
+    expect(prepareLaunch.mock.calls[0]?.[0]).toBe(f.session.id);
+    expect(stopped).not.toHaveBeenCalled();
+    expect(launched).not.toHaveBeenCalled();
+    expect(f.runtimes.ownerOf(f.session.id)).not.toBeNull();
+    expect(f.events.list(f.session.id).map((event) => event.type)).not.toContain('killed');
   } finally {
     await f.reconciler.close();
     f.db.close();

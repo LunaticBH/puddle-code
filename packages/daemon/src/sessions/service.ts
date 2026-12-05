@@ -239,8 +239,10 @@ export class SessionService extends EventEmitter {
       : { kind: 'legacy' };
     this.runtimeMaintenance = new SessionRuntimeService(
       deps,
-      (id, guard, caller) => this.resumeCore(id, guard, undefined, caller),
+      // Restart runs the pre-launch step itself before stopping the owner.
+      (id, guard, caller) => this.resumeCore(id, guard, undefined, caller, undefined, true),
       (account, adapter) => this.assertLoggedIn(account, adapter),
+      (id, account, adapter) => this.prepareLaunch(id, account, adapter),
     );
     this.environment = new SessionEnvironment(deps);
     this.persistence = new RuntimePersistence(deps.sessions, deps.events, deps.storage);
@@ -885,6 +887,7 @@ export class SessionService extends EventEmitter {
     beforeLegacySpawn?: () => void,
     caller?: SessionLaunchCaller,
     exactRef?: string,
+    launchPrepared = false,
   ): Promise<Session> {
     this.assertLegacyRuntime(id);
     const session = this.deps.sessions.get(id);
@@ -946,7 +949,7 @@ export class SessionService extends EventEmitter {
     }
     assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(account, adapter);
-    await this.prepareLaunch(id, account, adapter);
+    if (!launchPrepared) await this.prepareLaunch(id, account, adapter);
     // A live native creation identified both conversations. Legacy repair can
     // select a sibling born in the same worktree and is only for manual resume.
     let ref = exactRef;
