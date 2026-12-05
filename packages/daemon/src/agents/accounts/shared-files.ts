@@ -6,8 +6,10 @@ import {
   fsyncSync,
   linkSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeSync,
@@ -20,7 +22,7 @@ import type {
   SharedItemExpectation,
 } from '../adapter.js';
 import { JsonFileError, updateJsonFile } from './json-file.js';
-import { assertNotSymlink } from './owned-dir.js';
+import { ForeignPathError, assertNotSymlink } from './owned-dir.js';
 
 /**
  * The account's record of what shared config Puddle last wrote there (SPEC §5,
@@ -41,6 +43,96 @@ export interface ManagedFile {
   name: string;
   source: string;
   target: string;
+  /**
+   * When the shared file is gone, remove an account copy that still holds the
+   * version the ledger recorded. Without it the copy stays and is reported as
+   * extra (CLAUDE.md, whose last copy may be the only remaining text).
+   */
+  removable?: boolean;
+  /**
+   * A symlink or non-directory sits where this item's folder should be, on
+   * either side. Reported as a conflict, never read, written or followed.
+   */
+  blocked?: boolean;
+}
+
+/** Longest file name taken from a managed folder, so a report name fits a request. */
+const MAX_MANAGED_NAME = 200;
+
+/**
+ * The files of one managed folder, such as `agents/`: every `*.md` directly
+ * inside the shared folder or the account folder, sorted by name. Hidden
+ * names (Puddle's own temporary and backup files among them) and other
+ * extensions are left out, and subfolders are not entered. Report names are
+ * `<folder>/<file>`. When either folder is a symlink or not a directory, the
+ * folder itself is the one item, blocked, and nothing inside it is listed.
+ * A missing folder lists nothing.
+ */
+export function listManagedFolder(
+  category: SharedConfigCategory,
+  folder: string,
+  sharedDir: string,
+  configDir: string,
+): ManagedFile[] {
+  const sharedFolder = join(sharedDir, folder);
+  const accountFolder = join(configDir, folder);
+  const shared = folderNames(sharedFolder);
+  const account = folderNames(accountFolder);
+  if (shared === null || account === null) {
+    return [
+      {
+        category,
+        name: `${folder}/`,
+        source: sharedFolder,
+        target: accountFolder,
+        blocked: true,
+      },
+    ];
+  }
+  return [...new Set([...shared, ...account])].sort().map((file) => ({
+    category,
+    name: `${folder}/${file}`,
+    source: join(sharedFolder, file),
+    target: join(accountFolder, file),
+    removable: true,
+  }));
+}
+
+/** Managed names in `dir`. Null when it is a symlink or not a directory. */
+function folderNames(dir: string): string[] | null {
+  let stat;
+  try {
+    stat = lstatSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    return null;
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return null;
+  return readdirSync(dir).filter(
+    (name) => name.endsWith('.md') && !name.startsWith('.') && name.length <= MAX_MANAGED_NAME,
+  );
+}
+
+/**
+ * Creates `dir` (one level, mode 0700) when missing. An existing symlink or
+ * non-directory is refused, so a copy is never written through a planted link.
+ */
+export function ensureRealDir(dir: string): void {
+  let stat;
+  try {
+    stat = lstatSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+      return;
+    } catch (mkdirError) {
+      if ((mkdirError as NodeJS.ErrnoException).code !== 'EEXIST') throw mkdirError;
+      stat = lstatSync(dir);
+    }
+  }
+  if (stat.isSymbolicLink()) throw new ForeignPathError(dir, 'is a symlink Puddle did not create');
+  if (!stat.isDirectory()) throw new ForeignPathError(dir, 'not a directory');
 }
 
 type Entry =
@@ -58,10 +150,12 @@ type Entry =
  * - The account copy equals the shared version: record it.
  * - The account copy differs from both: a local change, left alone.
  * - The shared file is gone: the account copy stays and is reported as extra.
- *   Nothing is deleted.
+ *   For a `removable` file, a copy that still holds the recorded version is
+ *   removed instead, and its ledger entry dropped. A copy the ledger never
+ *   recorded is the account's own and is never removed.
  *
- * Symlinks on either side are reported as a conflict and never followed. A
- * corrupt ledger aborts before anything is written.
+ * Symlinks on either side, and blocked folders, are reported as a conflict and
+ * never followed. A corrupt ledger aborts before anything is written.
  */
 export function syncManagedFiles(
   configDir: string,
@@ -69,7 +163,8 @@ export function syncManagedFiles(
   write: boolean,
 ): SharedConfigReport {
   const recorded = readLedger(configDir);
-  const updates = new Map<string, string>();
+  /** Ledger changes: a digest to record, or null to drop the entry. */
+  const updates = new Map<string, string | null>();
   const items: SharedConfigItem[] = [];
   try {
     for (const file of files) {
@@ -87,8 +182,9 @@ function syncOne(
   file: ManagedFile,
   recorded: string | undefined,
   write: boolean,
-  updates: Map<string, string>,
+  updates: Map<string, string | null>,
 ): SharedConfigItem | null {
+  if (file.blocked) return itemOf(file, 'conflict', false, undefined, undefined);
   const source = readEntry(file.source);
   const target = readEntry(file.target);
   const item = (
@@ -97,7 +193,16 @@ function syncOne(
     account = digestOf(target),
   ): SharedConfigItem => itemOf(file, state, changed, account, digestOf(source));
   if (source.kind === 'other' || target.kind === 'other') return item('conflict');
-  if (source.kind === 'absent') return target.kind === 'absent' ? null : item('extra');
+  if (source.kind === 'absent') {
+    if (target.kind === 'absent') return null;
+    if (!file.removable || recorded === undefined || target.digest !== recorded || !write) {
+      return item('extra');
+    }
+    // A refused removal kept a newer copy whose digest was not read, so it is left out.
+    if (!removeFile(file.target, recorded)) return item('extra', false, undefined);
+    updates.set(file.name, null);
+    return item('in_sync', true, null);
+  }
   if (target.kind === 'file' && target.digest === source.digest) {
     if (recorded !== source.digest) updates.set(file.name, source.digest);
     return item('in_sync');
@@ -105,6 +210,7 @@ function syncOne(
   if (target.kind === 'file' && target.digest !== recorded) return item('local_change');
   if (!write) return item('missing');
   const expected = target.kind === 'file' ? target.digest : null;
+  if (expected === null) ensureRealDir(dirname(file.target));
   // A refused replacement kept a newer copy whose digest was not read, so it is left out.
   if (!replaceFile(file.target, source.bytes, expected)) {
     return item('local_change', false, undefined);
@@ -181,6 +287,7 @@ export function resetManagedFile(
   expected: SharedItemExpectation = {},
 ): SharedConfigItem {
   readLedger(configDir); // a corrupt ledger aborts before anything is written
+  if (file.blocked) throw new SharedItemRefusal('conflict', file.name);
   const source = readEntry(file.source);
   const target = readEntry(file.target);
   if (source.kind === 'other' || target.kind === 'other') {
@@ -190,6 +297,7 @@ export function resetManagedFile(
   if (source.kind === 'absent') throw new SharedItemRefusal('absent', file.name);
   let changed = false;
   if (digestOf(target) !== source.digest) {
+    if (target.kind === 'absent') ensureRealDir(dirname(file.target));
     if (!replaceFile(file.target, source.bytes, digestOf(target) ?? null)) {
       throw new SharedItemRefusal('changed', file.name);
     }
@@ -213,6 +321,7 @@ export function adoptManagedFile(
   expected: SharedItemExpectation = {},
 ): SharedConfigItem {
   readLedger(configDir);
+  if (file.blocked) throw new SharedItemRefusal('conflict', file.name);
   const source = readEntry(file.source);
   const target = readEntry(file.target);
   if (source.kind === 'other' || target.kind === 'other') {
@@ -221,6 +330,7 @@ export function adoptManagedFile(
   checkExpected(file, expected, target, source);
   if (target.kind === 'absent') throw new SharedItemRefusal('absent', file.name);
   if (digestOf(source) !== target.digest) {
+    if (source.kind === 'absent') ensureRealDir(dirname(file.source));
     if (!replaceFile(file.source, target.bytes, digestOf(source) ?? null)) {
       throw new SharedItemRefusal('changed', file.name);
     }
@@ -268,12 +378,16 @@ export function readLedger(configDir: string): Record<string, string> {
   return { ...(files as Record<string, string>) };
 }
 
-function writeLedger(configDir: string, updates: ReadonlyMap<string, string>): void {
+/** Records each digest, and drops each entry whose update is null. */
+function writeLedger(configDir: string, updates: ReadonlyMap<string, string | null>): void {
   updateJsonFile(
     join(configDir, LEDGER_FILE),
     (current) => {
       const files = isObject(current.files) ? { ...current.files } : {};
-      for (const [name, digest] of updates) files[name] = digest;
+      for (const [name, digest] of updates) {
+        if (digest === null) delete files[name];
+        else files[name] = digest;
+      }
       return { ...current, version: 1, files };
     },
     { onCorrupt: 'abort' },
@@ -362,6 +476,39 @@ function replaceFile(target: string, bytes: Buffer, expected: string | null): bo
   } finally {
     rmSync(temp, { force: true });
   }
+}
+
+/**
+ * Removes `target` only while it still holds `expected`, with the same
+ * backup swap as a replacement: the file is renamed to a private backup name,
+ * hashed, and deleted only when it holds the recorded version. Otherwise it
+ * is moved back (or kept beside a file that took its name) and false is
+ * returned, so an edit that lands meanwhile is never discarded. Returns true
+ * when the file is gone, including when someone else removed it first.
+ */
+function removeFile(target: string, expected: string): boolean {
+  assertNotSymlink(target);
+  const backup = privateName(target, 'puddle-backup');
+  try {
+    renameSync(target, backup);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    throw error;
+  }
+  const moved = readEntry(backup);
+  if (digestOf(moved) !== expected) {
+    restore(backup, target, moved);
+    return false;
+  }
+  // A write that reached the backup through an open handle after it was
+  // hashed is moved back too.
+  const settled = readEntry(backup);
+  if (digestOf(settled) !== expected) {
+    restore(backup, target, settled);
+    return false;
+  }
+  rmSync(backup, { force: true });
+  return true;
 }
 
 /** Links `temp` to the absent `target`. False when a file took the name first. */

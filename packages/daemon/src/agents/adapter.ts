@@ -210,7 +210,7 @@ export interface SharedItemExpectation {
  * Both directories are already checked to lie inside the profiles tree.
  */
 export interface SharedConfigHooks {
-  /** Writes the initial shared files once, never replacing one that exists. */
+  /** Writes the initial shared files and folders once, never replacing one that exists. */
   seed(sharedDir: string): void;
   /**
    * Brings the account's copies up to date with the shared folder. A copy

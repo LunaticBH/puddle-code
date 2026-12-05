@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import type { SharedConfigHooks } from '../adapter.js';
 import {
   adoptManagedFile,
+  ensureRealDir,
+  listManagedFolder,
   resetManagedFile,
   syncManagedFiles,
   type ManagedFile,
@@ -19,7 +21,20 @@ import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
  * Claude reads the user CLAUDE.md from the directory `CLAUDE_CONFIG_DIR`
  * names (docs, claude-directory and memory pages). A copy someone edited in
  * the account, for example through Claude's own memory editing, is left alone.
+ *
+ * User subagents (`agents/*.md`) and output styles (`output-styles/*.md`) are
+ * managed copies too, one per file, under the same ledger rule. Claude reads
+ * both folders from the config directory (docs, sub-agents and output-styles
+ * pages, checked 2026-12-05, not run on the binary). Whole-folder links are
+ * undocumented, and a copy behaves the same on every platform. Only files
+ * directly inside each folder are shared. Puddle adds, updates and removes
+ * only the copies its ledger recorded, so the account's own files stay.
  */
+const MANAGED_FOLDERS = [
+  { category: 'agents', folder: 'agents' },
+  { category: 'output_styles', folder: 'output-styles' },
+] as const;
+
 function managedFiles(configDir: string, sharedDir: string): ManagedFile[] {
   return [
     {
@@ -28,6 +43,9 @@ function managedFiles(configDir: string, sharedDir: string): ManagedFile[] {
       source: join(sharedDir, 'CLAUDE.md'),
       target: join(configDir, 'CLAUDE.md'),
     },
+    ...MANAGED_FOLDERS.flatMap(({ category, folder }) =>
+      listManagedFolder(category, folder, sharedDir, configDir),
+    ),
   ];
 }
 
@@ -43,6 +61,8 @@ export const claudeSharedConfig: SharedConfigHooks = {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
+    // Empty folders for the owner to fill. An existing one is kept as it is.
+    for (const { folder } of MANAGED_FOLDERS) ensureRealDir(join(sharedDir, folder));
   },
   apply(account, sharedDir) {
     return syncManagedFiles(account.config_dir, managedFiles(account.config_dir, sharedDir), true);

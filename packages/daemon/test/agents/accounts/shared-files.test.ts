@@ -114,6 +114,56 @@ describe('replacing an account copy during a concurrent write', () => {
   });
 });
 
+describe('removing an account copy during a concurrent write', () => {
+  const agent = (): ManagedFile => ({
+    category: 'agents',
+    name: 'agents/reviewer.md',
+    source: join(sharedDir, 'agents', 'reviewer.md'),
+    target: join(configDir, 'agents', 'reviewer.md'),
+    removable: true,
+  });
+
+  beforeEach(() => {
+    mkdirSync(join(configDir, 'agents'));
+    writeFileSync(agent().target, '# reviewer\n');
+    writeFileSync(
+      join(configDir, LEDGER_FILE),
+      JSON.stringify({ version: 1, files: { 'agents/reviewer.md': sha256('# reviewer\n') } }),
+    );
+  });
+
+  it('keeps an edit that lands after the checks and reports it as extra', () => {
+    race.before = () => writeFileSync(agent().target, '# reviewer, edited just now\n');
+    const report = syncManagedFiles(configDir, [agent()], true);
+    expect(readFileSync(agent().target, 'utf8')).toBe('# reviewer, edited just now\n');
+    expect(report.items).toEqual([
+      expect.objectContaining({ category: 'agents', state: 'extra', changed: false }),
+    ]);
+    expect(readdirSync(join(configDir, 'agents'))).toEqual(['reviewer.md']);
+    const ledger = JSON.parse(readFileSync(join(configDir, LEDGER_FILE), 'utf8')) as {
+      files: Record<string, string>;
+    };
+    expect(ledger.files['agents/reviewer.md']).toBe(sha256('# reviewer\n'));
+  });
+
+  it('removes a copy nobody touched and drops its ledger entry', () => {
+    const report = syncManagedFiles(configDir, [agent()], true);
+    expect(readdirSync(join(configDir, 'agents'))).toEqual([]);
+    expect(report.items[0]).toMatchObject({ state: 'in_sync', changed: true });
+    const ledger = JSON.parse(readFileSync(join(configDir, LEDGER_FILE), 'utf8')) as {
+      files: Record<string, string>;
+    };
+    expect(ledger.files).toEqual({});
+  });
+
+  it('never removes a copy that is not removable', () => {
+    const kept = { ...agent(), removable: false };
+    const report = syncManagedFiles(configDir, [kept], true);
+    expect(readFileSync(kept.target, 'utf8')).toBe('# reviewer\n');
+    expect(report.items[0]).toMatchObject({ state: 'extra', changed: false });
+  });
+});
+
 describe('owner actions during a concurrent write', () => {
   it('reset keeps a write that lands after the checks and refuses as changed', () => {
     writeFileSync(file.target, '# edited in the account\n');

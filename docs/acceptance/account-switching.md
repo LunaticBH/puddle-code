@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a and P4b built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b and P5 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -13,7 +13,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P3 memory-safe store merge | done | unit tests in WSL (Linux), see Automated coverage | `sessions/conversation-share.ts` (`mergeDirInto`) |
 | P4a shared folder, manager, adapter hook, ledger, CLAUDE.md seed and copy | done | unit and route tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-config.ts`, `agents/accounts/shared-files.ts`, `claude-code/shared-config.ts`, `claude-code/shared/standing-rules.ts`, account and profile routes, `AccountObservations`, Settings → Sessions |
 | P4b apply, adopt and reset routes with their schemas | done | route, unit and schema tests in WSL (Linux), see Automated coverage | `http/routes/profiles.ts`, `agents/accounts/shared-config.ts`, `agents/accounts/shared-files.ts`, `claude-code/shared-config.ts`, `shared/src/api/agents/shared-config.ts` |
-| P5 agents and output-styles copies | not started | | |
+| P5 agents and output-styles copies | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-files.ts` (`listManagedFolder`, removal), `claude-code/shared-config.ts` |
 | P6 skill links | not started | | |
 | P7 settings overlay | not started | | |
 | P8 pre-launch apply | not started | | |
@@ -155,6 +155,14 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `agents/accounts/` (all files), `http/profile-settings-routes.test.ts`, `http/accounts-routes.test.ts`, `http/app.test.ts`, `agents/claude-code.test.ts`, `agents/claude-retention.test.ts`, `shared/test/protocol.test.ts`, `web/test/settings/shared-agent-config.test.ts`, `web/test/lib/settings/`. 18 files, 186 tests.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P5 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/accounts/shared-config.test.ts`, new `agents and output-styles copies` block (15 tests) with the real Claude adapter. Turning shared config on creates empty `agents/` and `output-styles/` folders. Each shared agent and output style reaches every account with its digest in the ledger under `agents/<file>` or `output-styles/<file>`, and inspect reports them `in_sync`. An owner edit of a shared agent reaches a copy that still matches the ledger. Removing a shared file shows `extra` on inspect with nothing written, then the apply removes copies that match the ledger, drops their entries, keeps the `CLAUDE.md` entry and reports nothing on the next pass. A copy edited in the account stays when its shared file is removed (`extra`) and when the shared file changes (`local_change`, ledger unchanged). The account's own `agents/mine.md`, a same-named `reviewer.md` and a `notes.txt` stay untouched, reported as `extra` and `local_change` and never recorded. Hidden and non-Markdown shared files are ignored. A symlinked account `agents/` or shared `agents/` is one `conflict` item named `agents/`, and nothing is written into or read through it. A shared folder made before P5 (no `agents/` or `output-styles/`) applies cleanly. Adopt of an account's own agent creates the shared `agents/` folder and file and carries it to another account. Reset restores an output style's local change. Names that are not a listed item (`agents/../CLAUDE.md`, `CLAUDE.md` under `agents`, an agent under `output_styles`) return null.
+- `packages/daemon/test/agents/accounts/shared-files.test.ts`, new `removing an account copy during a concurrent write` block (3 tests): an edit injected at the first rename is moved back, reported `extra` and its ledger entry kept. A copy nobody touched is removed and its entry dropped. A file not marked removable is never removed.
+- Seen failing first: 14 of the 15 new manager tests failed before the code (missing folders, nothing copied). The name test passes either way. The race tests were written after the code, and the edit test failed with both backup comparisons in `removeFile` switched off, then passed with them restored.
+- Neighbours run green: `agents/accounts/` (all files), `http/shared-config-routes.test.ts`, `http/accounts-routes.test.ts`, `http/profile-settings-routes.test.ts`, `agents/claude-code.test.ts`, `agents/claude-retention.test.ts`. 10 files, 152 tests, with the new ones.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -175,6 +183,15 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 
 Each package lists here what it could not verify and why.
 
+### P5
+
+- A real Claude Code loading the copied `agents/*.md` and `output-styles/*.md` under `CLAUDE_CONFIG_DIR` (`/agents`, `/output-style`). That comes from the documentation check only and needs a session.
+- Whether Claude reads agents from subfolders of `agents/`. Puddle shares only files directly inside each folder.
+- Claude or the owner editing an account copy while Puddle removes it. The move-back is tested with a write injected at the first rename, not with a real process. A write landing between the second hash and the delete is still lost, as with the replacement's backup.
+- A case-insensitive file system (macOS default, Windows) with `Reviewer.md` in the shared folder and `reviewer.md` in the account. They would be listed as two items for one file.
+- Windows, as for P4a: rename and hard link of a file another process holds open, and the missing `O_NOFOLLOW`.
+- No UI. The items appear in the parity panel (P15b).
+
 ### P4b
 
 - No UI calls the routes yet. The parity panel (P15b) is where "Use shared" and "Make this the shared version" appear, so nothing was checked in a browser.
@@ -182,7 +199,7 @@ Each package lists here what it could not verify and why.
 - A live Claude editing the account's `CLAUDE.md` during a reset, or the owner's editor saving the shared file during an adopt. The refusal is tested with a write injected at the first rename or link, not with a real process.
 - Adopt replaces the shared file by rename, so an editor holding the shared file open keeps its old inode. Whether a given editor then saves over the new version was not checked.
 - Windows, as for P4a: rename and hard link of a file another process holds open, and the missing `O_NOFOLLOW`.
-- An apply only covers `CLAUDE.md` until P5, P6 and P7 add their categories. Adopt and reset answer 404 for those categories until then.
+- An apply only covered `CLAUDE.md` until P5, P6 and P7 add their categories. Adopt and reset answer 404 for a category until its package lands (P5 added `agents` and `output_styles`).
 
 ### P4a
 

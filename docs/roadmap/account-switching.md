@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a and P4b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b and P5 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -537,3 +537,12 @@ Taken 2026-12-05.
 - A ledger write that fails after adopt or reset replaced a file is no longer a 409. The reply used to say `corrupt_ledger` and sound like a refusal, though the file had already changed. Both sides now hold the same bytes, so the failure is logged, the reply reports the write, and the next apply records it. Adopt still applies the profile afterwards.
 - A ledger that another writer kept changing is 409 `ledger_contended`. Only a ledger that is not valid JSON is `corrupt_ledger`.
 - Adopt and reset can carry the digests the owner reviewed (protocol 28.40), `expected_account_sha256` and `expected_shared_sha256`, with null for a side that had no file. A side that no longer holds its digest is 409 `shared_item_changed` and nothing is written. Without them, a memory edit a live Claude made after the owner looked would be discarded by reset, or sent unseen to every account by adopt. Report items now carry `account_sha256` and `shared_sha256` so a client has digests to send back. They are null for a missing file and left out for an entry Puddle does not read. For P15b: the parity panel should always send both digests from the report the owner is looking at, and on `shared_item_changed` refresh the report rather than retry.
+
+2026-12-05, P5:
+
+- Removal, which P4a left to P5: when a shared agent or output style is gone, an account copy that still holds the ledger's version is removed and its ledger entry dropped. A copy changed in the account stays and is reported as `extra`. The removal uses the same backup swap as a replacement, so an edit that lands meanwhile is moved back. `CLAUDE.md` keeps its P4a rule and is never removed.
+- The account's own files in `agents/` and `output-styles/` are reported as `extra`, not hidden. That lets "Make this the shared version" share one, and the parity panel shows every file the shared folder lacks.
+- Only `*.md` files directly inside each folder are managed. Hidden names (Puddle's own temporary and backup files among them), other extensions, subfolders and names over 200 characters are left out.
+- A symlinked or non-directory `agents/` or `output-styles/` folder, on either side, is one `conflict` item named `agents/` or `output-styles/`. Nothing inside it is listed, read or written. Adopt and reset on that name are refused as a conflict.
+- Turning the setting on creates empty `agents/` and `output-styles/` folders in the shared folder. A shared folder made before P5 has none, and an apply treats a missing folder as empty. Adopt creates the shared folder level, and an apply creates the account folder level, one level at a time and refusing a symlink. `skills/` is left for P6.
+- No ledger version change. Entries are keyed `agents/<file>` and `output-styles/<file>` beside `CLAUDE.md`.

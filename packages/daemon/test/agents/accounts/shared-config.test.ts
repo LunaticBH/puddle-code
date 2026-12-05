@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmdirSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -376,5 +377,264 @@ describe('CLAUDE.md copies', () => {
     await expect(manager.applyAccount(work)).rejects.toThrow(/symlink/);
     expect(existsSync(accountClaudeMd(work))).toBe(false);
     expect(listFiles(outside)).toEqual(['CLAUDE.md']);
+  });
+});
+
+describe('agents and output-styles copies', () => {
+  const sharedFile = (sub: string, file: string) => join(sharedDir(), sub, file);
+  const accountFile = (a: Account, sub: string, file: string) => join(a.config_dir, sub, file);
+
+  /** Turns shared config on and writes the given shared files (`agents/x.md` → text). */
+  async function share(files: Record<string, string>): Promise<void> {
+    turnOn();
+    await manager.enable(profileId);
+    for (const [name, text] of Object.entries(files)) {
+      writeFileSync(join(sharedDir(), name), text);
+    }
+  }
+
+  /** The report items of one category, without the CLAUDE.md item. */
+  async function itemsOf(a: Account, write = true) {
+    const report = write ? await manager.applyAccount(a) : await manager.inspectAccount(a);
+    return (report?.items ?? []).filter((item) => item.category !== 'claude_md');
+  }
+
+  it('creates the empty agents and output-styles folders when shared config is turned on', async () => {
+    await share({});
+    expect(lstatSync(join(sharedDir(), 'agents')).isDirectory()).toBe(true);
+    expect(lstatSync(join(sharedDir(), 'output-styles')).isDirectory()).toBe(true);
+  });
+
+  it('copies each shared agent and output style into every account and records them', async () => {
+    const work = account('work');
+    const home = account('home');
+    await share({ 'agents/reviewer.md': '# reviewer\n', 'output-styles/terse.md': '# terse\n' });
+    await manager.applyProfile(profileId);
+    for (const a of [work, home]) {
+      expect(readFileSync(accountFile(a, 'agents', 'reviewer.md'), 'utf8')).toBe('# reviewer\n');
+      expect(readFileSync(accountFile(a, 'output-styles', 'terse.md'), 'utf8')).toBe('# terse\n');
+      expect(ledger(a).files['agents/reviewer.md']).toBe(sha256('# reviewer\n'));
+      expect(ledger(a).files['output-styles/terse.md']).toBe(sha256('# terse\n'));
+    }
+    expect(await itemsOf(work, false)).toEqual([
+      {
+        category: 'agents',
+        name: 'agents/reviewer.md',
+        state: 'in_sync',
+        changed: false,
+        account_sha256: sha256('# reviewer\n'),
+        shared_sha256: sha256('# reviewer\n'),
+      },
+      {
+        category: 'output_styles',
+        name: 'output-styles/terse.md',
+        state: 'in_sync',
+        changed: false,
+        account_sha256: sha256('# terse\n'),
+        shared_sha256: sha256('# terse\n'),
+      },
+    ]);
+  });
+
+  it('carries an owner edit of a shared agent to copies that still match the ledger', async () => {
+    const work = account('work');
+    await share({ 'agents/reviewer.md': '# reviewer\n' });
+    await manager.applyAccount(work);
+    writeFileSync(sharedFile('agents', 'reviewer.md'), '# reviewer, revised\n');
+    expect(await itemsOf(work)).toEqual([
+      {
+        category: 'agents',
+        name: 'agents/reviewer.md',
+        state: 'in_sync',
+        changed: true,
+        account_sha256: sha256('# reviewer, revised\n'),
+        shared_sha256: sha256('# reviewer, revised\n'),
+      },
+    ]);
+    expect(readFileSync(accountFile(work, 'agents', 'reviewer.md'), 'utf8')).toBe(
+      '# reviewer, revised\n',
+    );
+  });
+
+  it('removes a copy the ledger owns when its shared file is removed', async () => {
+    const work = account('work');
+    await share({ 'agents/reviewer.md': '# reviewer\n', 'output-styles/terse.md': '# terse\n' });
+    await manager.applyAccount(work);
+    unlinkSync(sharedFile('agents', 'reviewer.md'));
+    unlinkSync(sharedFile('output-styles', 'terse.md'));
+    // Inspection reports the pending removal and writes nothing.
+    expect((await itemsOf(work, false)).map((item) => item.state)).toEqual(['extra', 'extra']);
+    expect(existsSync(accountFile(work, 'agents', 'reviewer.md'))).toBe(true);
+    expect(await itemsOf(work)).toEqual([
+      {
+        category: 'agents',
+        name: 'agents/reviewer.md',
+        state: 'in_sync',
+        changed: true,
+        account_sha256: null,
+        shared_sha256: null,
+      },
+      {
+        category: 'output_styles',
+        name: 'output-styles/terse.md',
+        state: 'in_sync',
+        changed: true,
+        account_sha256: null,
+        shared_sha256: null,
+      },
+    ]);
+    expect(existsSync(accountFile(work, 'agents', 'reviewer.md'))).toBe(false);
+    expect(existsSync(accountFile(work, 'output-styles', 'terse.md'))).toBe(false);
+    expect(ledger(work).files['agents/reviewer.md']).toBeUndefined();
+    expect(ledger(work).files['output-styles/terse.md']).toBeUndefined();
+    expect(ledger(work).files['CLAUDE.md']).toBe(SEED_SHA256);
+    expect(await itemsOf(work)).toEqual([]);
+  });
+
+  it('keeps a copy edited in the account when its shared file is removed', async () => {
+    const work = account('work');
+    await share({ 'agents/reviewer.md': '# reviewer\n' });
+    await manager.applyAccount(work);
+    writeFileSync(accountFile(work, 'agents', 'reviewer.md'), '# my reviewer\n');
+    unlinkSync(sharedFile('agents', 'reviewer.md'));
+    expect(await itemsOf(work)).toEqual([
+      {
+        category: 'agents',
+        name: 'agents/reviewer.md',
+        state: 'extra',
+        changed: false,
+        account_sha256: sha256('# my reviewer\n'),
+        shared_sha256: null,
+      },
+    ]);
+    expect(readFileSync(accountFile(work, 'agents', 'reviewer.md'), 'utf8')).toBe(
+      '# my reviewer\n',
+    );
+  });
+
+  it('leaves a copy edited in the account alone and reports it as a local change', async () => {
+    const work = account('work');
+    await share({ 'output-styles/terse.md': '# terse\n' });
+    await manager.applyAccount(work);
+    writeFileSync(accountFile(work, 'output-styles', 'terse.md'), '# terser\n');
+    writeFileSync(sharedFile('output-styles', 'terse.md'), '# terse, revised\n');
+    expect(await itemsOf(work)).toEqual([
+      {
+        category: 'output_styles',
+        name: 'output-styles/terse.md',
+        state: 'local_change',
+        changed: false,
+        account_sha256: sha256('# terser\n'),
+        shared_sha256: sha256('# terse, revised\n'),
+      },
+    ]);
+    expect(readFileSync(accountFile(work, 'output-styles', 'terse.md'), 'utf8')).toBe('# terser\n');
+    expect(ledger(work).files['output-styles/terse.md']).toBe(sha256('# terse\n'));
+  });
+
+  it("leaves the account's own files alone and reports them as extra", async () => {
+    const work = account('work');
+    mkdirSync(join(work.config_dir, 'agents'));
+    writeFileSync(accountFile(work, 'agents', 'mine.md'), '# mine\n');
+    writeFileSync(accountFile(work, 'agents', 'reviewer.md'), '# my own reviewer\n');
+    writeFileSync(accountFile(work, 'agents', 'notes.txt'), 'not an agent');
+    await share({ 'agents/reviewer.md': '# reviewer\n' });
+    expect(await itemsOf(work)).toEqual([
+      {
+        category: 'agents',
+        name: 'agents/mine.md',
+        state: 'extra',
+        changed: false,
+        account_sha256: sha256('# mine\n'),
+        shared_sha256: null,
+      },
+      {
+        category: 'agents',
+        name: 'agents/reviewer.md',
+        state: 'local_change',
+        changed: false,
+        account_sha256: sha256('# my own reviewer\n'),
+        shared_sha256: sha256('# reviewer\n'),
+      },
+    ]);
+    expect(readFileSync(accountFile(work, 'agents', 'mine.md'), 'utf8')).toBe('# mine\n');
+    expect(readFileSync(accountFile(work, 'agents', 'reviewer.md'), 'utf8')).toBe(
+      '# my own reviewer\n',
+    );
+    expect(readFileSync(accountFile(work, 'agents', 'notes.txt'), 'utf8')).toBe('not an agent');
+    expect(ledger(work).files['agents/mine.md']).toBeUndefined();
+  });
+
+  it('ignores hidden files and files that are not Markdown in the shared folder', async () => {
+    const work = account('work');
+    await share({ 'agents/.draft.md': 'hidden', 'agents/readme.txt': 'text' });
+    expect(await itemsOf(work)).toEqual([]);
+    expect(existsSync(join(work.config_dir, 'agents'))).toBe(false);
+  });
+
+  it('reports a symlinked agents folder in the account as a conflict and never writes through it', async () => {
+    const work = account('work');
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-user-agents-'));
+    writeFileSync(join(outside, 'theirs.md'), '# theirs\n');
+    symlinkSync(outside, join(work.config_dir, 'agents'));
+    await share({ 'agents/reviewer.md': '# reviewer\n' });
+    expect(await itemsOf(work)).toEqual([
+      { category: 'agents', name: 'agents/', state: 'conflict', changed: false },
+    ]);
+    expect(listFiles(outside)).toEqual(['theirs.md']);
+  });
+
+  it('reports a symlinked shared agents folder as a conflict and never reads through it', async () => {
+    const work = account('work');
+    await share({});
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-shared-agents-'));
+    writeFileSync(join(outside, 'planted.md'), '# planted\n');
+    rmdirSync(join(sharedDir(), 'agents'));
+    symlinkSync(outside, join(sharedDir(), 'agents'));
+    expect(await itemsOf(work)).toEqual([
+      { category: 'agents', name: 'agents/', state: 'conflict', changed: false },
+    ]);
+    expect(existsSync(join(work.config_dir, 'agents'))).toBe(false);
+  });
+
+  it('applies to a shared folder made before the agents folders existed', async () => {
+    const work = account('work');
+    await share({});
+    rmdirSync(join(sharedDir(), 'agents'));
+    rmdirSync(join(sharedDir(), 'output-styles'));
+    expect(await itemsOf(work)).toEqual([]);
+  });
+
+  it("makes an account's own agent the shared version and carries it to other accounts", async () => {
+    const work = account('work');
+    const home = account('home');
+    await share({});
+    rmdirSync(join(sharedDir(), 'agents'));
+    mkdirSync(join(work.config_dir, 'agents'));
+    writeFileSync(accountFile(work, 'agents', 'mine.md'), '# mine\n');
+    await manager.adoptItem(work, 'agents', 'agents/mine.md', {
+      account: sha256('# mine\n'),
+      shared: null,
+    });
+    expect(readFileSync(sharedFile('agents', 'mine.md'), 'utf8')).toBe('# mine\n');
+    expect(readFileSync(accountFile(home, 'agents', 'mine.md'), 'utf8')).toBe('# mine\n');
+    expect(ledger(work).files['agents/mine.md']).toBe(sha256('# mine\n'));
+  });
+
+  it('resets a local change of an output style to the shared version', async () => {
+    const work = account('work');
+    await share({ 'output-styles/terse.md': '# terse\n' });
+    await manager.applyAccount(work);
+    writeFileSync(accountFile(work, 'output-styles', 'terse.md'), '# terser\n');
+    await manager.resetItem(work, 'output_styles', 'output-styles/terse.md');
+    expect(readFileSync(accountFile(work, 'output-styles', 'terse.md'), 'utf8')).toBe('# terse\n');
+  });
+
+  it('never resolves an item name outside its folder', async () => {
+    const work = account('work');
+    await share({ 'agents/reviewer.md': '# reviewer\n' });
+    expect(await manager.resetItem(work, 'agents', 'agents/../CLAUDE.md')).toBeNull();
+    expect(await manager.resetItem(work, 'agents', 'CLAUDE.md')).toBeNull();
+    expect(await manager.resetItem(work, 'output_styles', 'agents/reviewer.md')).toBeNull();
   });
 });
