@@ -1,0 +1,304 @@
+import { execFile } from 'node:child_process';
+import { basename } from 'node:path';
+import {
+  MIGRATION_PREFLIGHT_LIMITS,
+  type MigrationPreflight,
+  type MigrationPreflightProcess,
+  type RuntimeState,
+  type Session,
+} from '@puddle/shared';
+import { digest } from '@puddle/shared/node';
+import type { McpServerCommand } from '../../agents/adapter.js';
+import { isManagedHelperCommand } from '../../agents/managed-helpers.js';
+import type { RuntimeBinding } from '../../db/stores/runtimes.js';
+import { ApiError } from '../../http/errors.js';
+import type { SessionServiceDeps } from '../service.js';
+
+/** One host process row. `elapsed` is whole seconds since it started, null when unknown. */
+export interface ProcessRow {
+  pid: number;
+  parent: number;
+  elapsed: number | null;
+  command: string;
+}
+export type ProcessTable = ReadonlyMap<number, ProcessRow>;
+
+export interface PreflightOptions {
+  platform?: NodeJS.Platform;
+  readProcesses?: () => Promise<ProcessTable>;
+  /** Processes younger than this are listed but left out of the fingerprint. */
+  youngSeconds?: number;
+}
+
+export interface PreflightInput {
+  session: Session;
+  /** The session's live owner binding, or null when none is bound. */
+  owner: RuntimeBinding | null;
+  /** The owner's inspected state, or null when it could not be inspected. */
+  state: RuntimeState | null;
+  mcp: readonly McpServerCommand[];
+}
+
+const YOUNG_SECONDS = 5;
+const MAX_VISITS = 65_536;
+const LIVE = ['starting', 'running', 'waiting_input'];
+
+/** `[[DD-]hh:]mm:ss`, the `etime` column on Linux and macOS. */
+export function parseElapsed(text: string): number | null {
+  const match = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(text);
+  if (!match) return null;
+  const [, days, hours, minutes, seconds] = match;
+  return (
+    Number(days ?? 0) * 86_400 + Number(hours ?? 0) * 3_600 + Number(minutes) * 60 + Number(seconds)
+  );
+}
+
+/** `ps -axo pid=,ppid=,etime=,args=` output. Malformed rows are ignored. */
+export function parseProcessTable(stdout: string): Map<number, ProcessRow> {
+  const rows = new Map<number, ProcessRow>();
+  for (const line of stdout.split('\n')) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
+    if (!match) continue;
+    const row = {
+      pid: Number(match[1]),
+      parent: Number(match[2]),
+      elapsed: parseElapsed(match[3]!),
+      command: match[4]!,
+    };
+    rows.set(row.pid, row);
+  }
+  return rows;
+}
+
+/** One bounded host-wide snapshot. POSIX only, like the other `ps` readers. */
+export function readProcessTable(): Promise<Map<number, ProcessRow>> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'ps',
+      ['-ww', '-axo', 'pid=,ppid=,etime=,args='],
+      { encoding: 'utf8', timeout: 2000, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout) => {
+        if (error) reject(error);
+        else resolve(parseProcessTable(stdout));
+      },
+    );
+  });
+}
+
+const tokens = (text: string) => text.split(/\s+/).filter(Boolean);
+
+/**
+ * Whether a command line is the configured MCP server. The configured arguments
+ * must end the command line, since a launcher such as `npx` may exec another
+ * program before the server runs. One argument or none is too weak alone, so
+ * then the executable's name must appear too. A server this misses is listed
+ * as an ordinary process, which blocks an automatic switch rather than allowing one.
+ */
+export function matchesMcpServer(command: string, server: McpServerCommand): boolean {
+  const argv = tokens(command);
+  const args = server.args.flatMap(tokens);
+  const name = basename(server.command);
+  if (!name || argv.length < args.length + 1) return false;
+  const tail = argv.slice(argv.length - args.length);
+  if (args.some((arg, index) => tail[index] !== arg)) return false;
+  if (args.length >= 2) return true;
+  const head = argv.slice(0, argv.length - args.length);
+  return args.length === 0 ? basename(head[0]!) === name : head.some((t) => basename(t) === name);
+}
+
+function cut(command: string): string {
+  if (command.length <= MIGRATION_PREFLIGHT_LIMITS.command) return command;
+  let text = command.slice(0, MIGRATION_PREFLIGHT_LIMITS.command);
+  if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);
+  return text;
+}
+
+interface Listed extends MigrationPreflightProcess {
+  long: boolean;
+}
+
+type Inventory = { processes: Listed[] } | { reason: NonNullable<MigrationPreflight['reason']> };
+
+async function inventory(input: PreflightInput, options: PreflightOptions): Promise<Inventory> {
+  const { session, owner, state } = input;
+  if (!owner)
+    return LIVE.includes(session.status) ? { reason: 'runtime_unavailable' } : { processes: [] };
+  if ((options.platform ?? process.platform) === 'win32') return { reason: 'unsupported_platform' };
+  if (
+    !state ||
+    state.state !== 'running' ||
+    state.identity.runtime_id !== owner.runtime_id ||
+    state.binding?.session_id !== session.id ||
+    state.binding.segment_id !== owner.active_segment_id
+  )
+    return { reason: 'runtime_unavailable' };
+  const roots = state.terminals.filter((term) => term.exit_code === null && term.pid !== null);
+  let table: ProcessTable;
+  try {
+    table = await (options.readProcesses ?? readProcessTable)();
+  } catch {
+    return { reason: 'inspection_failed' };
+  }
+  const children = new Map<number, ProcessRow[]>();
+  for (const row of table.values()) {
+    const list = children.get(row.parent);
+    if (list) list.push(row);
+    else children.set(row.parent, [row]);
+  }
+  for (const list of children.values()) list.sort((a, b) => a.pid - b.pid);
+  const young = options.youngSeconds ?? YOUNG_SECONDS;
+  const listed: Listed[] = [];
+  const seen = new Set<number>();
+  let visits = 0;
+  for (const root of roots) {
+    // A terminal whose root is missing from the table makes the snapshot incomplete.
+    if (!table.has(root.pid!)) return { reason: 'inspection_failed' };
+    seen.add(root.pid!);
+    const stack = (children.get(root.pid!) ?? []).map((row) => ({ row, mcp: false })).reverse();
+    while (stack.length) {
+      if (++visits > MAX_VISITS) return { reason: 'inspection_failed' };
+      const { row, mcp: inherited } = stack.pop()!;
+      if (seen.has(row.pid)) continue;
+      seen.add(row.pid);
+      // Puddle's own hook and status line helpers restart on the other account.
+      if (isManagedHelperCommand(row.command)) continue;
+      const mcp = inherited || input.mcp.some((server) => matchesMcpServer(row.command, server));
+      listed.push({
+        pid: row.pid,
+        term: root.term,
+        command: cut(row.command),
+        kind: mcp ? 'mcp' : 'process',
+        elapsed_seconds: row.elapsed,
+        long: row.elapsed === null || row.elapsed >= young,
+      });
+      for (const child of [...(children.get(row.pid) ?? [])].reverse())
+        stack.push({ row: child, mcp });
+    }
+  }
+  return { processes: listed };
+}
+
+/**
+ * What stopping the session's owner would interrupt (SPEC §5). The fingerprint
+ * binds the owner, its live terminals, whether a turn is running and the
+ * long-lived non-MCP processes, so short-lived tool and helper children do not
+ * turn a confirmed switch into repeated conflicts.
+ */
+export async function computeMigrationPreflight(
+  input: PreflightInput,
+  options: PreflightOptions = {},
+): Promise<MigrationPreflight> {
+  const { session, state } = input;
+  const owner = input.owner?.active_session_id === session.id ? input.owner : null;
+  const busy = session.status === 'running';
+  const found = await inventory({ ...input, owner }, options);
+  const listed = 'processes' in found ? found.processes : null;
+  const fingerprint = digest(
+    JSON.stringify({
+      session: {
+        id: session.id,
+        account: session.account_id,
+        ref: session.agent_session_ref,
+        worktree: session.worktree_path,
+        busy,
+      },
+      runtime: owner
+        ? {
+            id: owner.runtime_id,
+            incarnation: owner.incarnation,
+            launch: owner.launch_id,
+            segment: owner.active_segment_id,
+            terminals:
+              state?.terminals
+                .filter((term) => term.exit_code === null)
+                .map(({ term, generation }) => ({ term, generation }))
+                .sort((a, b) => a.term.localeCompare(b.term)) ?? null,
+          }
+        : null,
+      reason: 'reason' in found ? found.reason : null,
+      processes:
+        listed
+          ?.filter((entry) => entry.long && entry.kind === 'process')
+          .map(({ term, pid, command }) => ({ term, pid, command }))
+          .sort((a, b) => a.pid - b.pid) ?? null,
+    }),
+  );
+  return {
+    busy,
+    processes:
+      listed
+        ?.slice(0, MIGRATION_PREFLIGHT_LIMITS.processes)
+        .map(({ pid, term, command, kind, elapsed_seconds }) => ({
+          pid,
+          term,
+          command,
+          kind,
+          elapsed_seconds,
+        })) ?? null,
+    omitted: listed ? Math.max(0, listed.length - MIGRATION_PREFLIGHT_LIMITS.processes) : 0,
+    reason: 'reason' in found ? found.reason : null,
+    fingerprint,
+  };
+}
+
+type Dependencies = Pick<
+  SessionServiceDeps,
+  'sessions' | 'accounts' | 'adapters' | 'runtimes' | 'runtimeControls'
+>;
+
+/** Reads the inputs of a preflight for the route and for the migration's stop review. */
+export class MigrationPreflights {
+  constructor(
+    private readonly deps: Dependencies,
+    private readonly options: PreflightOptions = {},
+  ) {}
+
+  /** `GET /api/sessions/:id/migrate/preflight`. */
+  async inspect(id: string, authorised: () => boolean): Promise<MigrationPreflight> {
+    const authority = () => {
+      if (!authorised())
+        throw new ApiError(401, 'upstream_expired', 'Connection authority expired');
+    };
+    authority();
+    const session = this.deps.sessions.get(id);
+    if (session.kind !== 'agent' || session.account_id === null || session.agent_type === null)
+      throw ApiError.badRequest('not_migratable', 'only agent sessions can migrate accounts');
+    const owner = this.deps.runtimes?.ownerOf(id) ?? null;
+    let state: RuntimeState | null = null;
+    if (owner?.active_session_id === id && this.deps.runtimeControls) {
+      try {
+        state = await this.deps.runtimeControls.inspect(id, authorised);
+      } catch {
+        /* An owner that cannot be inspected is reported as unavailable. */
+      }
+    }
+    authority();
+    const preflight = await this.review(id, state);
+    authority();
+    return preflight;
+  }
+
+  /** The preflight for the current session and an already inspected owner state. */
+  async review(id: string, state: RuntimeState | null): Promise<MigrationPreflight> {
+    let mcp: McpServerCommand[] = [];
+    const before = this.deps.sessions.get(id);
+    if (before.account_id !== null && before.agent_type !== null) {
+      try {
+        const adapter = this.deps.adapters.get(before.agent_type);
+        const account = this.deps.accounts.get(before.account_id);
+        mcp = (await adapter.mcpServerCommands?.(account, before.worktree_path)) ?? [];
+      } catch {
+        /* Unmatched MCP servers are listed as ordinary processes, which fails closed. */
+      }
+    }
+    return computeMigrationPreflight(
+      {
+        session: this.deps.sessions.get(id),
+        owner: this.deps.runtimes?.ownerOf(id) ?? null,
+        state,
+        mcp,
+      },
+      this.options,
+    );
+  }
+}

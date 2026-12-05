@@ -9,6 +9,7 @@ import {
   sessionStatusSchema,
   restartSessionRuntimeRequestSchema,
   type ClearSessionEnvResponse,
+  type MigrationPreflight,
   type Session,
   type SessionEnvResponse,
   type SessionPortsResponse,
@@ -66,10 +67,20 @@ export function sessionRoutes(deps: { service: SessionService; scanner: PortScan
           await deps.service.restartRuntime(c.req.param('id'), body, requestAuthority(c)),
         );
       })
+      .get('/:id/migrate/preflight', async (c) =>
+        c.json<MigrationPreflight>(
+          await deps.service.migrationPreflight(c.req.param('id'), requestAuthority(c)),
+        ),
+      )
       .post('/:id/migrate', async (c) => {
         const body = await parseBody(c, migrateSessionRequestSchema);
         return c.json(
-          await deps.service.migrate(c.req.param('id'), body.account_id, requestAuthority(c)),
+          await deps.service.migrate(
+            c.req.param('id'),
+            body.account_id,
+            requestAuthority(c),
+            body.expected_preflight,
+          ),
         );
       })
       // Tier 2: returns the NEW session, not the one in the path (SPEC §5).

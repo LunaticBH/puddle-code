@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b and P10 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10 and P11a built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -21,7 +21,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P9a limit detection in the runtime owner | done, reported to the daemon since P9b. Patterns need a real limit screen to confirm | unit, in-process and owner-process tests in WSL (Linux), see Automated coverage. Patterns read from the strings of the 2.1.303 binary, nothing run | `pty/status-detector.ts` (`rearmLimit`), `runtime/execution/agent.ts`, `runtime/state/limit.ts`, `runtime/host.ts` (`limitCondition`), `agents/adapter.ts` (`limitFailure`), `claude-code/index.ts` |
 | P9b limit observation in the daemon | done. P10 reads the rows, P14b will act on them | schema, unit, scripted-owner and owner-process tests in WSL (Linux), see Automated coverage | `shared/src/runtime/protocol.ts` (`runtimeLimitSchema`, `limit`, `limit_events`, `limit-state`), `runtime/host.ts`, `runtime/execution/agent.ts`, `db/migrations/053-runtime-limits.ts`, `db/stores/runtime-limits.ts`, `runtime/controller/reconcile.ts` |
 | P10 session limit badge and notification | done. Needs a real limit to confirm end to end | schema, store, notification and browser fixture tests in WSL (Linux), see Automated coverage | `shared/src/api/agents/sessions.ts` (`limit_reached_at`), `db/stores/sessions.ts` (`LIMIT_REACHED_AT`), `sessions/notification-content.ts`, `runtime/controller/notifications.ts`, `workspace/sessions/sidebar/SessionRow.tsx`, `workspace/sessions/SessionActions.tsx` |
-| P11a preflight in the daemon | not started | | |
+| P11a preflight in the daemon | done. The dialog is P11b | schema, unit, owner-process and daemon e2e tests in WSL (Linux), see Automated coverage | `shared/src/api/agents/migration.ts`, `shared/src/api/agents/sessions.ts` (`expected_preflight`), `sessions/migration/preflight.ts`, `sessions/migration/service.ts`, `sessions/service.ts`, `http/routes/sessions.ts`, `runtime/controller/controls.ts` (async stop review), `agents/managed-helpers.ts` (`isManagedHelperCommand`), `agents/adapter.ts` (`mcpServerCommands`), `claude-code/mcp-commands.ts` |
 | P11b preflight dialog | not started | | |
 | P12 continue prompt and the "Continue on…" label | not started | | |
 | P13 status line rate limits | not started | | |
@@ -292,6 +292,18 @@ Each package adds its test files, the harness and the result here.
 - The failing files are in the recorded baseline or its database-locked class: `legacy-transition`, `executable`, `spawns/retention` and `huddle/controller/removal`.
 - `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
 
+### P11a (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/shared/test/migration-preflight.test.ts` (4 tests, new). The preflight schema takes a listed inventory, carries a reason exactly when `processes` is null, bounds commands to 200 characters and the list to 64, refuses unknown fields and a malformed fingerprint. Migrate takes an optional 64-hex `expected_preflight`. `api.test.ts` asserts protocol 28.42.
+- `packages/daemon/test/sessions/migration/preflight.test.ts` (11 tests, new), with an injected process table. Descendants of every live terminal are listed, an exited terminal's are not, MCP servers and their children are marked `mcp`, and Puddle's dispatcher and status line helper are left out with their children. The fingerprint ignores helper runs, young tool children and an MCP restart, and changes when a long-lived process starts or ends, when the turn state changes, when the owner's launch changes and when a terminal generation changes. win32 gives `unsupported_platform`. A failed `ps` or a terminal root missing from the table gives `inspection_failed`, never an empty list. An uninspectable owner and a live session without an independent owner give `runtime_unavailable`, an exited session without an owner an empty list. Over 64 entries are counted in `omitted`. Plus `etime` and table parsing and the MCP matching rule.
+- `packages/daemon/test/sessions/migration/preflight-owner.test.ts` (1 test, new). A real provider owner and the host's real `ps`: `sleep 6011 &` typed into the agent shell is listed as a `process` of the `agent` terminal with its elapsed seconds. While it counts as young the fingerprint equals the idle one, and with no young threshold it differs.
+- `packages/daemon/test/sessions/migration/service.test.ts` (4 tests new, 25 in all). With `expected_preflight` the preflight is recomputed inside the stop review while the owner still runs, using the state the review inspected. A different fingerprint answers 409 `migration_review_changed` with the owner running, the account unchanged, nothing copied, no resume and no event. Without an owner it is checked before the legacy stop, which then never runs. Without the field the preflight is never computed. The fixture's stop now awaits its review.
+- `packages/daemon/test/agents/claude-mcp-commands.test.ts` (2 tests, new). Claude's `mcpServerCommands` returns user scope, local scope for the worktree and project `.mcp.json` stdio servers, commands and arguments only: no `env` value, no other `.claude.json` key, no http server and no other project's servers. Missing and corrupt files give nothing, and a symlinked `.claude.json` is not followed.
+- `packages/daemon/test/integration/e2e.test.ts` (1 test new, 35 in all). Against an in-process daemon with the fake adapter: the route answers a schema-valid preflight for a stopped session, a migrate with a wrong fingerprint is 409 `migration_review_changed` and keeps the account, and one with the returned fingerprint migrates.
+- Seen failing first: the shared schema tests (missing exports, migrate stripping the field), `preflight.test.ts` with the module absent, the three new `service.test.ts` cases that expect a check (the migration went ahead) and `claude-mcp-commands.test.ts` (no hook). The owner test and the e2e test were written after the code and passed on their first run.
+- Neighbours: the whole `test/sessions/migration/` and `test/sessions/runtime/` folders, `runtime/controller/controls.test.ts`, `session-controls.test.ts`, `processes.test.ts`, `runtime/execution/assets.test.ts`, `sessions/terminal-agent-monitor.test.ts` (12 files, 96 tests), the whole `test/agents/` folder (48 files passed and 4 skipped, 507 tests passed and 9 skipped, `transcript-io` included this time), the whole `e2e.test.ts` and the whole `@puddle/shared` project (43 files, 230 tests).
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -311,6 +323,18 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P11a
+
+- macOS. The preflight reads `ps -axo pid=,ppid=,etime=,args=`, whose columns both systems document, but only Linux ran it.
+- A real Claude session. Which processes a running Claude really has (stdio MCP servers as direct children, `run_in_background` shells, hook dispatchers) was reasoned from the documentation and the helper commands Puddle installs, not observed. Background commands Claude starts may sit under a wrapper the matching does not expect. Anything unmatched is listed as a `process`, which blocks an automatic switch rather than allowing one.
+- The MCP match is a heuristic on the command line. A launcher that rewrites its arguments (for example `npm exec` in place of `npx -y`) is not matched and is listed as a `process`. A server configured with two or more arguments matches any command line that ends with them.
+- The shared `mcp.json` is not read: P16, which writes it into the accounts, is not built. Servers it would sync arrive through the account's own `mcpServers` once P16 lands.
+- A detached job surviving the stop. The design says `nohup`, `setsid` and tmux jobs leave the process tree. Not run.
+- A process whose command line holds a secret is sent to the browser as text, cut to 200 characters. The route is local and SSH only, but nothing redacts it.
+- Commands are cut by UTF-16 units without splitting a surrogate pair, not by grapheme.
+- Windows. `unsupported_platform` is tested with the platform injected, not on a Windows host.
+- No client sends `expected_preflight` yet. P11b adds the dialog and P14b the automatic path.
 
 ### P10
 

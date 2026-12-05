@@ -95,6 +95,7 @@ export * from './api/notebooks/notebook-widgets.js';
 export * from './notebook-widget-state.js';
 export * from './api/storage.js';
 export * from './api/agents/runtime.js';
+export * from './api/agents/migration.js';
 export * from './runtime/protocol.js';
 export * from './runtime/native-turns.js';
 export * from './runtime/storage.js';

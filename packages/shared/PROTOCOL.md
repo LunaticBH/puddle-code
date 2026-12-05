@@ -34,6 +34,18 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.42** adds the local/SSH route `GET /api/sessions/:id/migrate/preflight`,
+answered with `migrationPreflightSchema`: `busy`, `processes` (at most 64 entries of
+`{pid, term, command, kind, elapsed_seconds}`, `kind` one of `mcp` or `process`, commands
+cut to 200 characters), `omitted`, `reason` (`unsupported_platform`, `runtime_unavailable`,
+`inspection_failed` or null, set exactly when `processes` is null) and a sha256
+`fingerprint`. `POST /api/sessions/:id/migrate` accepts an optional `expected_preflight`
+holding that fingerprint. The daemon recomputes it inside the stop review and answers 409
+`migration_review_changed` without stopping anything when it differs. A body without the
+field behaves as on 28.41. An older daemon answers 404 on the route and strips the field,
+so a client gates both on 28.42. The route is not in the remote allowlist. No runtime,
+database or remote-framing version changes.
+
 Application **28.41** adds an optional `limit_reached_at` timestamp to sessions,
 on the list and on the single-session GET. It is the time the runtime owner currently
 serving the placement observed that the session's account reached its usage limit.

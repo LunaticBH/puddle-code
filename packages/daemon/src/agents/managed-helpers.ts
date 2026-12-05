@@ -57,6 +57,18 @@ export function managedHookCommand(directory: string, file: string, ...args: str
   return ['/bin/sh', join(directory, DISPATCHER), file, ...args].map(quote).join(' ');
 }
 
+const HELPER_COMMAND =
+  /(?:^|[\s/'"])(?:puddle-hooks-v1\.sh|puddle-signal\.mjs|puddle-turn\.mjs|puddle-statusline\.mjs)(?=[\s'"]|$)/;
+
+/**
+ * A process running Puddle's own dispatcher or one of its helpers, as an agent
+ * starts them for hooks and the status line. They are short-lived and start
+ * again on any account, so the migration preflight leaves them out.
+ */
+export function isManagedHelperCommand(command: string): boolean {
+  return HELPER_COMMAND.test(command);
+}
+
 /** Recognise only the old two-literal-argument managed command when migrating a status line. */
 export function legacyHelperCommand(command: unknown, file: string): boolean {
   if (typeof command !== 'string') return false;

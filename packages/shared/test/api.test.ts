@@ -34,8 +34,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.41 for the session usage limit badge', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 41 });
+  it('declares protocol 28.42 for the migration preflight', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 42 });
   });
 
   it('keeps shared agent config off by default and accepts only booleans', () => {

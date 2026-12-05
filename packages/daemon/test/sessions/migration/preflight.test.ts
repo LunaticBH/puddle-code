@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest';
+import {
+  migrationPreflightSchema,
+  type RuntimeState,
+  type Session,
+  type SessionStatus,
+} from '@puddle/shared';
+import type { RuntimeBinding } from '../../../src/db/stores/runtimes.js';
+import {
+  computeMigrationPreflight,
+  matchesMcpServer,
+  parseElapsed,
+  parseProcessTable,
+  type ProcessRow,
+} from '../../../src/sessions/migration/preflight.js';
+
+const SESSION = '11111111-1111-4111-8111-111111111111';
+const RUNTIME = '22222222-2222-4222-8222-222222222222';
+const SEGMENT = '33333333-3333-4333-8333-333333333333';
+const AGENT_GENERATION = '44444444-4444-4444-8444-444444444444';
+const SHELL_GENERATION = '55555555-5555-4555-8555-555555555555';
+
+function fixture(status: SessionStatus = 'waiting_input') {
+  const session = {
+    id: SESSION,
+    kind: 'agent',
+    status,
+    account_id: 1,
+    agent_session_ref: 'ref',
+    worktree_path: '/work/tree',
+  } as Session;
+  const owner = {
+    runtime_id: RUNTIME,
+    incarnation: 'incarnation',
+    launch_id: 'launch',
+    active_session_id: SESSION,
+    active_segment_id: SEGMENT,
+  } as RuntimeBinding;
+  // Presentation consumes these fields; complete state validation belongs to runtime IPC.
+  const state = {
+    state: 'running',
+    identity: { runtime_id: RUNTIME },
+    binding: { session_id: SESSION, segment_id: SEGMENT },
+    terminals: [
+      { term: 'agent', generation: AGENT_GENERATION, pid: 100, exit_code: null },
+      { term: 'shell-1', generation: SHELL_GENERATION, pid: 200, exit_code: null },
+      { term: 'shell-2', generation: SHELL_GENERATION, pid: 300, exit_code: 0 },
+    ],
+  } as unknown as RuntimeState;
+  const rows: ProcessRow[] = [
+    { pid: 1, parent: 0, elapsed: 9999, command: '/sbin/init' },
+    { pid: 100, parent: 1, elapsed: 900, command: 'claude --resume ref' },
+    { pid: 101, parent: 100, elapsed: 800, command: 'node /opt/mcp/server.js --stdio' },
+    { pid: 102, parent: 101, elapsed: 800, command: 'python helper.py' },
+    { pid: 103, parent: 100, elapsed: 600, command: 'sleep 600' },
+    {
+      pid: 104,
+      parent: 100,
+      elapsed: 1,
+      command: "/bin/sh '/acct/puddle-hooks-v1.sh' 'puddle-statusline.mjs'",
+    },
+    { pid: 105, parent: 104, elapsed: 1, command: '/usr/bin/node /helpers/puddle-statusline.mjs' },
+    { pid: 106, parent: 100, elapsed: 2, command: 'git status' },
+    { pid: 200, parent: 1, elapsed: 900, command: '-bash' },
+    { pid: 201, parent: 200, elapsed: 700, command: 'npm run dev' },
+    { pid: 300, parent: 1, elapsed: 900, command: 'zsh' },
+    { pid: 301, parent: 300, elapsed: 700, command: 'orphaned-by-exited-terminal' },
+    { pid: 999, parent: 1, elapsed: 900, command: 'unrelated' },
+  ];
+  let table = new Map(rows.map((row) => [row.pid, row]));
+  return {
+    session,
+    owner,
+    state,
+    rows,
+    setTable(next: ProcessRow[]) {
+      table = new Map(next.map((row) => [row.pid, row]));
+    },
+    compute(options: { platform?: NodeJS.Platform; fail?: boolean } = {}) {
+      return computeMigrationPreflight(
+        {
+          session,
+          owner,
+          state,
+          mcp: [{ command: 'node', args: ['/opt/mcp/server.js', '--stdio'] }],
+        },
+        {
+          platform: options.platform ?? 'linux',
+          readProcesses: async () => {
+            if (options.fail) throw new Error('ps failed');
+            return table;
+          },
+        },
+      ).then((value) => migrationPreflightSchema.parse(value));
+    },
+  };
+}
+
+describe('migration preflight', () => {
+  it('lists every live terminal descendant, marks MCP servers and leaves helpers out', async () => {
+    const f = fixture();
+    const preflight = await f.compute();
+    expect(preflight.busy).toBe(false);
+    expect(preflight.reason).toBeNull();
+    expect(preflight.omitted).toBe(0);
+    expect(preflight.processes).toEqual([
+      {
+        pid: 101,
+        term: 'agent',
+        command: 'node /opt/mcp/server.js --stdio',
+        kind: 'mcp',
+        elapsed_seconds: 800,
+      },
+      { pid: 102, term: 'agent', command: 'python helper.py', kind: 'mcp', elapsed_seconds: 800 },
+      { pid: 103, term: 'agent', command: 'sleep 600', kind: 'process', elapsed_seconds: 600 },
+      { pid: 106, term: 'agent', command: 'git status', kind: 'process', elapsed_seconds: 2 },
+      { pid: 201, term: 'shell-1', command: 'npm run dev', kind: 'process', elapsed_seconds: 700 },
+    ]);
+  });
+
+  it('fingerprints only long-lived non-MCP processes', async () => {
+    const f = fixture();
+    const original = (await f.compute()).fingerprint;
+    // A new helper run, a young tool child and an MCP restart change nothing.
+    f.setTable([
+      ...f.rows.filter(({ pid }) => ![104, 105, 106, 101, 102].includes(pid)),
+      { pid: 107, parent: 100, elapsed: 0, command: "/bin/sh '/acct/puddle-hooks-v1.sh' x" },
+      { pid: 108, parent: 100, elapsed: 3, command: 'rg pattern' },
+      { pid: 109, parent: 100, elapsed: 50, command: 'node /opt/mcp/server.js --stdio' },
+    ]);
+    expect((await f.compute()).fingerprint).toBe(original);
+    // A long-lived background command that appears changes it.
+    f.setTable([...f.rows, { pid: 110, parent: 100, elapsed: 30, command: 'make watch' }]);
+    expect((await f.compute()).fingerprint).not.toBe(original);
+    // So does one that ended.
+    f.setTable(f.rows.filter(({ pid }) => pid !== 201));
+    expect((await f.compute()).fingerprint).not.toBe(original);
+  });
+
+  it('binds the runtime identity, terminal generations and turn state', async () => {
+    const f = fixture();
+    const original = (await f.compute()).fingerprint;
+    f.session.status = 'running';
+    const busy = await f.compute();
+    expect(busy.busy).toBe(true);
+    expect(busy.fingerprint).not.toBe(original);
+    f.session.status = 'waiting_input';
+    f.owner.launch_id = 'another launch';
+    expect((await f.compute()).fingerprint).not.toBe(original);
+    f.owner.launch_id = 'launch';
+    f.state.terminals[1]!.generation = AGENT_GENERATION;
+    expect((await f.compute()).fingerprint).not.toBe(original);
+    f.state.terminals[1]!.generation = SHELL_GENERATION;
+    expect((await f.compute()).fingerprint).toBe(original);
+  });
+
+  it('cannot list processes on win32 and says so', async () => {
+    const preflight = await fixture().compute({ platform: 'win32' });
+    expect(preflight).toMatchObject({ processes: null, reason: 'unsupported_platform' });
+  });
+
+  it('reports a failed or incomplete process table instead of an empty list', async () => {
+    const f = fixture();
+    expect(await f.compute({ fail: true })).toMatchObject({
+      processes: null,
+      reason: 'inspection_failed',
+    });
+    f.setTable(f.rows.filter(({ pid }) => pid !== 200));
+    expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+  });
+
+  it('reports an owner it cannot inspect as unavailable, and nothing to stop as empty', async () => {
+    const f = fixture();
+    const unavailable = await computeMigrationPreflight(
+      { session: f.session, owner: f.owner, state: null, mcp: [] },
+      { platform: 'linux', readProcesses: async () => new Map() },
+    );
+    expect(unavailable).toMatchObject({ processes: null, reason: 'runtime_unavailable' });
+    f.session.status = 'exited';
+    const idle = await computeMigrationPreflight(
+      { session: f.session, owner: null, state: null, mcp: [] },
+      { platform: 'linux', readProcesses: async () => new Map() },
+    );
+    expect(idle).toMatchObject({ processes: [], reason: null, busy: false });
+    f.session.status = 'running';
+    const legacy = await computeMigrationPreflight(
+      { session: f.session, owner: null, state: null, mcp: [] },
+      { platform: 'linux', readProcesses: async () => new Map() },
+    );
+    expect(legacy).toMatchObject({ processes: null, reason: 'runtime_unavailable' });
+  });
+
+  it('bounds the list and the command text', async () => {
+    const f = fixture();
+    f.setTable([
+      ...f.rows,
+      ...Array.from({ length: 70 }, (_, index) => ({
+        pid: 1000 + index,
+        parent: 200,
+        elapsed: 100,
+        command: `job-${index} ${'x'.repeat(300)}`,
+      })),
+    ]);
+    const preflight = await f.compute();
+    expect(preflight.processes).toHaveLength(64);
+    expect(preflight.omitted).toBe(5 + 70 - 64);
+    expect(preflight.processes!.every(({ command }) => command.length <= 200)).toBe(true);
+  });
+});
+
+describe('process table parsing', () => {
+  it('reads pid, parent, elapsed time and the full command line', () => {
+    const table = parseProcessTable(
+      [
+        '    1     0 10-02:03:04 /sbin/init splash',
+        '  100     1       01:05 sleep 600',
+        'garbage',
+        '  101   100    02:00:00 node  server.js',
+      ].join('\n'),
+    );
+    expect([...table.values()]).toEqual([
+      { pid: 1, parent: 0, elapsed: 871384, command: '/sbin/init splash' },
+      { pid: 100, parent: 1, elapsed: 65, command: 'sleep 600' },
+      { pid: 101, parent: 100, elapsed: 7200, command: 'node  server.js' },
+    ]);
+  });
+
+  it('parses each elapsed form and refuses others', () => {
+    expect(parseElapsed('00:07')).toBe(7);
+    expect(parseElapsed('1:00:07')).toBe(3607);
+    expect(parseElapsed('2-00:00:01')).toBe(172801);
+    expect(parseElapsed('-')).toBeNull();
+    expect(parseElapsed('7')).toBeNull();
+  });
+});
+
+describe('MCP server matching', () => {
+  it('matches the configured arguments at the end of the command line', () => {
+    const server = { command: 'npx', args: ['-y', '@scope/server'] };
+    expect(matchesMcpServer('npx -y @scope/server', server)).toBe(true);
+    expect(matchesMcpServer('/usr/bin/node /usr/lib/npx-cli.js -y @scope/server', server)).toBe(
+      true,
+    );
+    expect(matchesMcpServer('npx -y @scope/server-other', server)).toBe(false);
+    expect(matchesMcpServer('sleep 600', server)).toBe(false);
+  });
+
+  it('matches a server without arguments by its executable name only', () => {
+    const server = { command: '/opt/bin/mcp-server', args: [] };
+    expect(matchesMcpServer('/opt/bin/mcp-server', server)).toBe(true);
+    expect(matchesMcpServer('mcp-server --flag', server)).toBe(true);
+    expect(matchesMcpServer('sleep mcp-server', server)).toBe(false);
+  });
+});

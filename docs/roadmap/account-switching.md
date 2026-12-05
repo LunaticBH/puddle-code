@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b and P10 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10 and P11a built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -678,3 +678,16 @@ Taken 2026-12-05.
 - The daemon checks that rule itself in `canContinueElsewhere`, beside the web menu's `canMigrate`. The two must change together. P12, which renames the menu item, should keep them in step.
 - `RuntimeNotifications` now takes the account store, so its fallback body follows the same rule.
 - Not changed: the mobile app has no migration action, because the connector allowlist leaves migration out, yet encrypted push carries the same body. The daemon builds one body for every surface and cannot tell which device shows it. On a phone the text points to the desktop or browser frontend of the same host. A later package that adds migration to the remote allowlist removes the gap.
+
+2026-12-05, P11a:
+
+- The wire change is application 28.42, not 28.41: P10 took 28.41.
+- `processes` covers every live terminal of the owner, not only the agent terminal. A stop ends extra shells too, and a migration does not recreate them, so a dev server in a shell tab would otherwise die unlisted. Each entry names its terminal in a `term` field. Sidecars are not listed, since they are Puddle's own and start again.
+- The reply has two fields the design did not list: `omitted`, the number of entries past the 64-entry bound, and per entry `elapsed_seconds`. `reason` has two more values than `unsupported_platform`: `runtime_unavailable` (the owner cannot be inspected, or a live session has no independent owner) and `inspection_failed` (`ps` failed, or a terminal's root process is missing from the snapshot). `processes` is null exactly when a reason is given, never an empty list for an unknown state.
+- The fingerprint is not the restart inspection fingerprint plus processes. That one also binds the installed runtime release and exists only when a restart is available, neither of which matters to a migration. The preflight binds the session, the owner's identity and segment, its live terminal generations, `busy`, the reason and the long-lived `process` entries. `busy` is in it, so a turn that starts after the review gives 409. The cost is a 409 when a turn ends between the review and the confirm.
+- "A few seconds" is five. Age comes from the `etime` column of `ps`, read in the same snapshot.
+- Puddle's helpers are left out of the list, not only the fingerprint. They are recognised in the core (`isManagedHelperCommand` in `agents/managed-helpers.ts`) by the shared dispatcher and helper file names, so any agent using that dispatcher gets the same rule.
+- MCP servers come from a new optional adapter hook, `mcpServerCommands(account, worktree)`, which returns commands and arguments only. Claude's reads user and local scope from `.claude.json` and the project's `.mcp.json`. The shared `mcp.json` is not read because P16 is not built. A command line matches when it ends with the configured arguments, and with fewer than two arguments the executable's name must also appear. Everything a matched server starts is `mcp` too.
+- The stop review may now be asynchronous. `RuntimeControls.stop` awaits it inside the owner's control queue and rechecks the target after it, so the preflight's `ps` (two-second timeout) runs while that queue is held. Synchronous reviews are unchanged.
+- Without an owner, the reviewed fingerprint is checked right before the legacy stop, or before the account changes when nothing is live.
+- Something in the design is weaker than it reads: "Switch anyway" confirms the fingerprint, which leaves out young processes. A background command started less than five seconds before the confirm is stopped without having been reviewed. P14b's automatic path should therefore require a second preflight a few seconds after the first, or treat any listed `process` as blocking whatever its age.

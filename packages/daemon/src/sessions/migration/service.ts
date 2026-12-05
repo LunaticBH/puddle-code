@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import type { Account, Session } from '@puddle/shared';
+import type { Account, RuntimeState, Session } from '@puddle/shared';
 import type { AgentAdapter } from '../../agents/adapter.js';
 import { assertBinaryAvailable } from '../../agents/binary.js';
 import { ApiError } from '../../http/errors.js';
@@ -32,6 +32,11 @@ interface Operations {
     ref: string,
     guard: RuntimeLaunchGuard,
   ): Promise<unknown>;
+  /**
+   * The migration preflight fingerprint (SPEC §5) for the current session and
+   * the owner state the stop review inspected, null when no owner is bound.
+   */
+  preflight?(id: string, state: RuntimeState | null): Promise<string>;
 }
 
 const accountIdentity = (account: Account) =>
@@ -60,9 +65,21 @@ export async function migrateSessionAccount(
   targetAccountId: number,
   authorised: () => boolean,
   operations: Operations,
+  /** The fingerprint of the preflight the owner reviewed, rechecked before anything stops. */
+  expectedPreflight?: string,
 ): Promise<void> {
   const changed = () =>
     ApiError.conflict('session_changed', 'The session or account changed during migration.');
+  const reviewPreflight = async (state: RuntimeState | null) => {
+    if (expectedPreflight === undefined) return;
+    const current = operations.preflight ? await operations.preflight(id, state) : null;
+    authority();
+    if (current !== expectedPreflight)
+      throw ApiError.conflict(
+        'migration_review_changed',
+        'What the switch would interrupt changed. Review it again before switching.',
+      );
+  };
   const authority = () => {
     if (!authorised()) throw new ApiError(401, 'upstream_expired', 'Connection authority expired');
   };
@@ -146,7 +163,7 @@ export async function migrateSessionAccount(
   }
   if (owner) {
     if (!deps.runtimeControls) throw changed();
-    await deps.runtimeControls.stop(id, authorised, (state) => {
+    await deps.runtimeControls.stop(id, authorised, async (state) => {
       check();
       const current = deps.runtimes?.ownerOf(id);
       if (
@@ -160,10 +177,16 @@ export async function migrateSessionAccount(
         state.agent?.agent_session_ref !== ref
       )
         throw changed();
+      // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
+      await reviewPreflight(state);
+      check();
     });
     deps.events.record(id, 'killed');
-  } else if (['starting', 'running', 'waiting_input'].includes(session.status)) {
-    await operations.kill(id, authorised);
+  } else {
+    await reviewPreflight(null);
+    check();
+    if (['starting', 'running', 'waiting_input'].includes(session.status))
+      await operations.kill(id, authorised);
   }
   check(true);
   // Reuse the shared-store adoption and adapter-copy fall-through. Neither path

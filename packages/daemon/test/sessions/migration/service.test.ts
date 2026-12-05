@@ -41,9 +41,13 @@ function fixture() {
   } as RuntimeState;
   let authorised = true;
   const stop = vi.fn(
-    async (_id: string, authority: () => boolean, review?: (state: RuntimeState) => void) => {
+    async (
+      _id: string,
+      authority: () => boolean,
+      review?: (state: RuntimeState) => void | Promise<void>,
+    ) => {
       expect(authority()).toBe(true);
-      review?.(state);
+      await review?.(state);
       f.runtimes.finish(f.binding.runtime_id, 'exited', () =>
         f.sessions.setStatus(f.session.id, 'exited'),
       );
@@ -62,6 +66,7 @@ function fixture() {
       return f.sessions.get(f.session.id);
     }),
     resume: resumed,
+    preflight: vi.fn(async (_id: string, _state: RuntimeState | null) => 'a'.repeat(64)),
   } satisfies Parameters<typeof migrateSessionAccount>[4];
   const deps = {
     ...f,
@@ -83,8 +88,8 @@ function fixture() {
     revoke: () => {
       authorised = false;
     },
-    migrate: () =>
-      migrateSessionAccount(deps, f.session.id, target.id, () => authorised, operations),
+    migrate: (expected?: string) =>
+      migrateSessionAccount(deps, f.session.id, target.id, () => authorised, operations, expected),
     async close() {
       await f.reconciler.close();
       f.db.close();
@@ -362,6 +367,72 @@ it('preserves the manual legacy stop and resume callbacks without an independent
     expect(f.operations.kill).toHaveBeenCalledTimes(1);
     expect(f.operations.resume).toHaveBeenCalledTimes(1);
     expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+  } finally {
+    await f.close();
+  }
+});
+
+it('rechecks a reviewed preflight inside the stop review before stopping', async () => {
+  const f = fixture();
+  try {
+    f.operations.preflight.mockImplementation(async (_id, state) => {
+      expect(state).toBe(f.state);
+      expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('running');
+      return 'a'.repeat(64);
+    });
+    await f.migrate('a'.repeat(64));
+    expect(f.operations.preflight).toHaveBeenCalledTimes(1);
+    expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+  } finally {
+    await f.close();
+  }
+});
+
+it('answers migration_review_changed and stops nothing when the preflight changed', async () => {
+  const f = fixture();
+  try {
+    f.operations.preflight.mockResolvedValue('b'.repeat(64));
+    await expect(f.migrate('a'.repeat(64))).rejects.toMatchObject({
+      status: 409,
+      code: 'migration_review_changed',
+    });
+    expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('running');
+    expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+    expect(f.copied).not.toHaveBeenCalled();
+    expect(f.operations.resume).not.toHaveBeenCalled();
+    expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('checks a reviewed preflight without an owner before the legacy stop', async () => {
+  const f = fixture();
+  try {
+    f.operations.preflight.mockResolvedValue('b'.repeat(64));
+    await expect(
+      migrateSessionAccount(
+        { ...f.deps, runtimes: undefined, runtimeControls: undefined },
+        f.session.id,
+        f.target.id,
+        () => true,
+        f.operations,
+        'a'.repeat(64),
+      ),
+    ).rejects.toMatchObject({ code: 'migration_review_changed' });
+    expect(f.operations.preflight).toHaveBeenCalledWith(f.session.id, null);
+    expect(f.operations.kill).not.toHaveBeenCalled();
+    expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+  } finally {
+    await f.close();
+  }
+});
+
+it('skips the preflight when no reviewed fingerprint is sent', async () => {
+  const f = fixture();
+  try {
+    await f.migrate();
+    expect(f.operations.preflight).not.toHaveBeenCalled();
   } finally {
     await f.close();
   }

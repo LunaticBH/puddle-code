@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isoTimestamp, projectId, rowId, sessionId } from '../common.js';
 import { huddleIdSchema } from '../huddle/values.js';
+import { migrationPreflightFingerprintSchema } from './migration.js';
 
 export const sessionStatusSchema = z.enum([
   'starting',
@@ -185,8 +186,15 @@ export const patchSessionRequestSchema = z.object({ title: z.string().max(200) }
  * "stop the process, repoint `account_id`, resume under the target's
  * credentials". Returns the updated session detail; `skip_permissions` is
  * re-evaluated for the target at resume time (§11.4).
+ *
+ * `expected_preflight` (28.42) is the fingerprint of a migration preflight the
+ * owner reviewed. The daemon recomputes it inside the stop review and answers
+ * 409 `migration_review_changed` when it differs, stopping nothing.
  */
-export const migrateSessionRequestSchema = z.object({ account_id: rowId });
+export const migrateSessionRequestSchema = z.object({
+  account_id: rowId,
+  expected_preflight: migrationPreflightFingerprintSchema.optional(),
+});
 export type MigrateSessionRequest = z.infer<typeof migrateSessionRequestSchema>;
 
 /**

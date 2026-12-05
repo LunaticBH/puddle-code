@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, versionResponseSchema } from '@puddle/shared';
+import { PROTOCOL_VERSION, migrationPreflightSchema, versionResponseSchema } from '@puddle/shared';
 import type {
   Account,
   Profile,
@@ -1026,6 +1026,32 @@ describe('tier-1 migration end-to-end (Workstream S / SPEC §5)', () => {
     // The conversation never left the canonical store — B reads it through its
     // mirror symlink.
     expect(adopted(ref)).toBe(true);
+    await c.json<Session>('POST', `/api/sessions/${s.id}/kill`);
+  });
+
+  it('serves the migration preflight and refuses a migration whose reviewed preflight changed', async () => {
+    const c = client(daemon);
+    const s = await killedSessionOn(c, accA.id);
+    const preflight = migrationPreflightSchema.parse(
+      await c.json('GET', `/api/sessions/${s.id}/migrate/preflight`),
+    );
+    expect(preflight).toMatchObject({ busy: false, processes: [], reason: null });
+
+    const stale = await c.req('POST', `/api/sessions/${s.id}/migrate`, {
+      account_id: accB.id,
+      expected_preflight: 'f'.repeat(64),
+    });
+    expect(stale.status).toBe(409);
+    expect(((await stale.json()) as { error: { code: string } }).error.code).toBe(
+      'migration_review_changed',
+    );
+    expect((await c.json<Session>('GET', `/api/sessions/${s.id}`)).account_id).toBe(accA.id);
+
+    const migrated = await c.json<Session>('POST', `/api/sessions/${s.id}/migrate`, {
+      account_id: accB.id,
+      expected_preflight: preflight.fingerprint,
+    });
+    expect(migrated.account_id).toBe(accB.id);
     await c.json<Session>('POST', `/api/sessions/${s.id}/kill`);
   });
 

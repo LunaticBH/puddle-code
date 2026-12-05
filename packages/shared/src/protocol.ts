@@ -393,7 +393,8 @@
 // 28.39: shared config apply, adopt and reset routes with name-and-state reports.
 // 28.40: shared config item digests and optional expected digests on adopt and reset.
 // 28.41: optional limit_reached_at on sessions, the current usage limit of the owner.
-export const PROTOCOL_VERSION = { major: 28, minor: 41 } as const;
+// 28.42: migration preflight route and optional expected_preflight on migrate.
+export const PROTOCOL_VERSION = { major: 28, minor: 42 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

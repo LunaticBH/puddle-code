@@ -5,6 +5,7 @@ import type {
   AgentTurnSignal,
   ClearSessionEnvResponse,
   CreateSessionRequest,
+  MigrationPreflight,
   ProjectSessionCounts,
   RestartSessionRuntimeRequest,
   Session,
@@ -47,6 +48,7 @@ import { buildHandoffPrompt } from './handoff.js';
 import { SessionIdentity } from './identity.js';
 import { LegacySessionOwner } from './legacy/owner.js';
 import { migrateSessionAccount } from './migration/service.js';
+import { MigrationPreflights, type PreflightOptions } from './migration/preflight.js';
 import type { MarkerFileSync } from './onboarding.js';
 import {
   buildConcurrentWorktreeNote,
@@ -72,6 +74,8 @@ export interface SessionServiceDeps {
   runtimes?: RuntimeStore;
   runtimeControls?: RuntimeControls;
   runtimeLauncher?: RuntimeLauncher;
+  /** Test seam for the migration preflight's platform and process table. */
+  migrationPreflight?: PreflightOptions;
   runtimeShellHooks?: (runtimeId: string) => ShellHooks | null;
   runtimeSwitchSettled?: (runtimeId: string) => Promise<boolean>;
   runtimePriorRefs?: (sessionId: string) => ReadonlySet<string> | undefined;
@@ -231,6 +235,7 @@ export class SessionService extends EventEmitter {
   private readonly persistence: RuntimePersistence;
 
   private readonly runtimeMaintenance: SessionRuntimeService;
+  private readonly preflights: MigrationPreflights;
 
   constructor(private readonly deps: SessionServiceDeps) {
     super();
@@ -244,6 +249,7 @@ export class SessionService extends EventEmitter {
       (account, adapter) => this.assertLoggedIn(account, adapter),
       (id, account, adapter) => this.prepareLaunch(id, account, adapter),
     );
+    this.preflights = new MigrationPreflights(deps, deps.migrationPreflight);
     this.environment = new SessionEnvironment(deps);
     this.persistence = new RuntimePersistence(deps.sessions, deps.events, deps.storage);
     this.identity = new SessionIdentity(
@@ -1077,22 +1083,37 @@ export class SessionService extends EventEmitter {
     id: string,
     targetAccountId: number,
     authorised: () => boolean = () => true,
+    expectedPreflight?: string,
   ): Promise<Session> {
     await this.lifecycleAdmission.run(() =>
       this.lifecycleMutex.run('native-conversation-switch', () =>
-        migrateSessionAccount(this.deps, id, targetAccountId, authorised, {
-          checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
-          prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
-          kill: (sessionId, check) => this.kill(sessionId, check),
-          resume: (session, account, adapter, profile, ref, beforeLaunch) =>
-            this.resumeSpawn(session, account, adapter, profile, ref, {
-              interruptedNote: false,
-              beforeLaunch,
-            }),
-        }),
+        migrateSessionAccount(
+          this.deps,
+          id,
+          targetAccountId,
+          authorised,
+          {
+            checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
+            prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
+            kill: (sessionId, check) => this.kill(sessionId, check),
+            resume: (session, account, adapter, profile, ref, beforeLaunch) =>
+              this.resumeSpawn(session, account, adapter, profile, ref, {
+                interruptedNote: false,
+                beforeLaunch,
+              }),
+            preflight: async (sessionId, state) =>
+              (await this.preflights.review(sessionId, state)).fingerprint,
+          },
+          expectedPreflight,
+        ),
       ),
     );
     return this.get(id);
+  }
+
+  /** What a migration would interrupt, with the fingerprint migrate rechecks (SPEC §5). */
+  migrationPreflight(id: string, authorised: () => boolean): Promise<MigrationPreflight> {
+    return this.preflights.inspect(id, authorised);
   }
 
   /**
