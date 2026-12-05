@@ -1,7 +1,7 @@
 # Native Windows hosts and clients
 
 Status, 2026-12-05: stage 1 (shared platform layer) is built on `windows-native` and verified on
-Windows 11 x64. Its Linux run is pending. No later stage has been started. Upstream base: v0.5.10
+Windows 11 x64. Its Linux run shows no regression against upstream. No later stage has been started. Upstream base: v0.5.10
 (`5b4f5dd9`). Design intent is in [the roadmap](../roadmap/windows-native.md). This document
 records delivered code and its verification.
 
@@ -28,14 +28,14 @@ run.
 
 ## Stages
 
-| Stage                                                          | State                              | Tests run                               | Platform       |
-| -------------------------------------------------------------- | ---------------------------------- | --------------------------------------- | -------------- |
-| 1. Shared platform layer                                       | Built, Linux run pending           | `@puddle/shared` tests, typecheck, lint | Windows 11 x64 |
-| 2. Terminals and process control through the runtime owners    | Not started                        | None                                    | None           |
-| 3. Agent adapters, execution providers and file and git routes | Not started                        | None                                    | None           |
-| 4. CLI and SSH                                                 | Not started                        | None                                    | None           |
-| 5. Web UI                                                      | Not started                        | None                                    | None           |
-| 6. Desktop app, packaging and CI                               | Not started (hygiene commits only) | None                                    | None           |
+| Stage                                                          | State                              | Tests run                                                                                          | Platform                                |
+| -------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| 1. Shared platform layer                                       | Built, no regression on Linux      | `@puddle/shared` tests, typecheck, lint on Windows. Full suite, typecheck, lint and build on Linux | Windows 11 x64, Ubuntu 24.04 under WSL2 |
+| 2. Terminals and process control through the runtime owners    | Not started                        | None                                                                                               | None                                    |
+| 3. Agent adapters, execution providers and file and git routes | Not started                        | None                                                                                               | None                                    |
+| 4. CLI and SSH                                                 | Not started                        | None                                                                                               | None                                    |
+| 5. Web UI                                                      | Not started                        | None                                                                                               | None                                    |
+| 6. Desktop app, packaging and CI                               | Not started (hygiene commits only) | None                                                                                               | None                                    |
 
 ## Support matrix carried over
 
@@ -167,7 +167,14 @@ scheduled task was registered and no daemon, owner or desktop app was started.
 
 #### Not yet run
 
-- The Linux run of the same suite, typecheck and lint: pending, to be filled in by the coordinator.
+- Linux, 2026-12-05, Ubuntu 24.04 under WSL2, Node 22.23.5, at `d9b42481`: typecheck, lint and build pass. The
+  full suite passes 727 of 746 test files (5,262 tests), with 17 files skipped and 2 failing:
+  `daemon/test/huddle/authoring/executable.test.ts` and
+  `daemon/test/updates/continuity/legacy-transition.test.ts`. Both fail the same way on unmodified upstream
+  v0.5.10 in this environment, so they are not caused by this branch. Upstream at v0.5.10 passes 712 of 733
+  files here, and its other failures are timing-dependent tests that pass when run alone.
+- The full suite has not been run on Windows for this stage. On unmodified upstream it fails 330 of 733 files
+  on Windows, since upstream has no Windows host support, and stage 1 changes no daemon or CLI code.
 - The full `pnpm test` on either platform. Only the `@puddle/shared` project was run.
 - A run with a second local Windows account (a real squatter on a pipe name, or a handle held
   from while a home was shared). These cases are covered with stand-ins only.
