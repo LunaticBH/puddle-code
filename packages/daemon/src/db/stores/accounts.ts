@@ -72,6 +72,23 @@ export class AccountStore {
     }
   }
 
+  /**
+   * 409 when the label is already used for this agent in the profile — the
+   * same refusal `create` gives, raised before any filesystem change so a
+   * duplicate never touches the existing account's config dir.
+   */
+  assertLabelAvailable(profileId: string, agentType: string, label: string): void {
+    const row = this.db
+      .prepare(`SELECT 1 FROM accounts WHERE profile_id = ? AND agent_type = ? AND label = ?`)
+      .get(profileId, agentType, label);
+    if (row) {
+      throw ApiError.conflict(
+        'account_exists',
+        `account '${label}' for ${agentType} already exists in this profile`,
+      );
+    }
+  }
+
   list(profileId?: string): Account[] {
     const rows = (
       profileId === undefined

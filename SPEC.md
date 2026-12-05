@@ -65,7 +65,7 @@ Non-goals (v1):
 ├── runtime.json              # live port the daemon ACTUALLY bound + pid; written on bind, removed on clean shutdown (§10)
 ├── supervisor                # install.sh's selected lifetime: systemd | launchd | nohup | none (§10)
 ├── puddled.pid               # nohup or SSH-attached daemon pid used by bootstrap/removal lifecycle
-├── profiles/<profile_id>/accounts/<agent_type>/<label>/   # per-account agent config dirs (created by puddle; id-keyed — names are display labels)
+├── profiles/<profile_id>/accounts/<agent_type>/<label>/   # per-account agent config dirs (created by puddle; named after the label at creation, suffixed -2, -3… when that name is taken; renames never move them — names are display labels)
 ├── profiles/<profile_id>/sessions/<agent_type>/<store-key>/   # shared conversation store: canonical adopted conversation dirs, symlinked into each account (§5)
 ├── remote/profiles/<profile_id>/       # independent remote registration, identity, grants and retirement retries
 ├── worktrees/<repo_id>/<session-id>/   # repo_id, not repo name — names can collide
