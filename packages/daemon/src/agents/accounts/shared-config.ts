@@ -74,6 +74,21 @@ export class ProfileSharedConfig {
     await this.applyProfile(profileId);
   }
 
+  /**
+   * Throws `SharedConfigInvalid` when any agent's shared folder holds
+   * something an apply would refuse (an adapter's `check` hook). Writes
+   * nothing, not even a missing shared folder.
+   */
+  async checkProfile(profileId: string): Promise<void> {
+    for (const adapter of this.deps.adapters.list()) {
+      const check = adapter.sharedConfig?.check;
+      if (!check) continue;
+      await this.deps.mutex.run(this.key(adapter.id, profileId), async () => {
+        check(this.sharedDir(profileId, adapter.id, false));
+      });
+    }
+  }
+
   /** Whether the profile's `sharedAgentConfig` setting is on. */
   isEnabled(profileId: string): boolean {
     return this.enabled(profileId);

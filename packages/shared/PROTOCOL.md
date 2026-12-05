@@ -10,6 +10,12 @@ With `detached_fresh_chats: 1` a supporting owner can instead report a
 exact originating placement and opens the fresh tab with the existing clear event.
 The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
 
+Unversioned, on 28.40: `POST /api/profiles/:id/shared-config/apply` can answer
+400 `invalid_shared_config` when the shared folder holds a settings overlay the
+daemon refuses. No request or reply schema changes. The error body is the usual
+`{error: {code, message}}`, and the message names the key, never its value. An
+older daemon applies without the check.
+
 Application **28.40** adds digests to shared config reports and optional
 expectations to adopt and reset. Each item may carry `account_sha256` and
 `shared_sha256`, the lower-case hex sha256 each side holds after the pass. null

@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5 and P6 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6 and P7 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -575,3 +575,15 @@ Taken 2026-12-05.
 2026-12-05, after the batch's full Linux run:
 
 - The adapter hook `inspect(account, sharedDir)` is renamed `compare`. Vitest's formatter calls a method named `inspect` on any object it prints, with its own arguments. `test/sessions/terminal-agent-monitor.test.ts` prints each adapter in its test titles, so the whole file failed to load once the Claude adapter carried that hook. The same would happen in any failed assertion that prints an adapter. The core's `inspectAccount` keeps its name, because it is a class method that nothing prints. For P7 and later: no adapter hook is named `inspect`.
+
+2026-12-05, P7:
+
+- `cleanupPeriodDays` is refused in the overlay, like `hooks` and `statusLine`. The design let the overlay carry it through the value rule, but the retention floor ignores the ledger and already writes the value into every account without a ledger entry. An overlay value would then read as a local change in every existing account and never apply, and a floor raised later would turn it into a local change again. The profile's `transcriptRetentionDays` stays the one place to set it. The P2 note that the overlay validates `cleanupPeriodDays` through the strict rule no longer applies. The value check still runs on every other overlay key, and the core takes the rule function as a parameter, so it is tested with an injected rule. Today no other key has a rule.
+- `__proto__` is refused as an overlay key, and the merge defines data properties instead of assigning them, so a key can never change an object's prototype.
+- The report cannot say that a key was not validated. Report items are strict and P7 has no wire change, so SPEC names the one validated key instead.
+- The apply route's 400 is `invalid_shared_config`. It comes from a new optional `check(sharedDir)` adapter hook, run for every agent through `ProfileSharedConfig.checkProfile` before anything is written. It is recorded in `PROTOCOL.md` as an unversioned note on 28.40, because no request or reply schema changes. Boot, account creation and the turn-on path do not refuse: there the refused overlay is one `conflict` item and the account's other categories still sync.
+- The merge does not run before `installStatusLine` and `installStatusHooks` inside `reconcileConfigDir`. It runs in the shared-config step after the retention floor, as P4a placed it. Order does not matter for correctness, because the merge never writes `hooks`, `statusLine` or `cleanupPeriodDays`, and a test checks the installers' keys are deep-equal after it.
+- A value the account held before the overlay named its key is a local change and is never replaced, the same rule P4a applies to a foreign `CLAUDE.md`. A value found equal is recorded as not written, so dropping the key later leaves it in place, as P5 does for copies.
+- Values are compared by the sha256 of their JSON with object keys sorted, so Claude or an editor rewriting the file with another key order or spacing is not a local change. The ledger field is `settings: { "<key>": { "sha256", "written" } }`. No ledger version change: older builds keep the field through their read-modify-write.
+- Keys the account has that neither the overlay nor the ledger names are not listed. Listing them as `extra` would report every key of every account.
+- Adopt and reset are not offered for settings keys (404). The digests on settings items let a later package add them without a wire change.

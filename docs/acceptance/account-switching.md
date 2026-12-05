@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5 and P6 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6 and P7 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -15,7 +15,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P4b apply, adopt and reset routes with their schemas | done | route, unit and schema tests in WSL (Linux), see Automated coverage | `http/routes/profiles.ts`, `agents/accounts/shared-config.ts`, `agents/accounts/shared-files.ts`, `claude-code/shared-config.ts`, `shared/src/api/agents/shared-config.ts` |
 | P5 agents and output-styles copies | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-files.ts` (`listManagedFolder`, removal), `claude-code/shared-config.ts` |
 | P6 skill links | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/link-dir.ts`, `agents/accounts/shared-links.ts`, `agents/accounts/shared-files.ts` (ledger `links`), `claude-code/shared-config.ts` |
-| P7 settings overlay | not started | | |
+| P7 settings overlay | done | unit and route tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-keys.ts`, `claude-code/shared-settings.ts`, `claude-code/shared-config.ts`, `agents/accounts/shared-config.ts` (`checkProfile`), `http/routes/profiles.ts` (apply) |
 | P8 pre-launch apply | not started | | |
 | P8b per-repository shared memory | not started | needs a real signed-in account to confirm | |
 | P9a limit detection in the runtime owner | not started | | |
@@ -180,6 +180,14 @@ Each package adds its test files, the harness and the result here.
 - Not verified: real case-insensitive NTFS or APFS, and a junction raced in on win32.
 - Neighbours run green: `agents/accounts/` (all files), `http/shared-config-routes.test.ts`, `http/accounts-routes.test.ts`, `http/profile-settings-routes.test.ts`.
 
+### P7 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/accounts/shared-settings.test.ts` (23 tests, new) with the real Claude adapter and the manager. Overlay keys reach every account, the account's other keys stay, and the ledger's `settings` field records each key's digest as written. A status line and hooks installed by Puddle's installers are deep-equal after the merge. `installClaudeTurnHooks` after an apply keeps the overlay keys and adds its `Stop` hook beside the status hooks, and the next apply reports both keys `in_sync` without writing. An owner edit of the overlay reaches an account whose value still matches the ledger. A value changed in one account stays (`local_change`) while the other account takes the new value. A value the account had before the overlay named its key is never replaced. An equal value written with another key order and no spacing is recorded as not written and the file's bytes are untouched. Reports carry no value (a marker in local and shared values never appears). Compare writes neither `settings.json` nor the ledger and reports `missing`. Dropping a key from the overlay removes it only from the account where Puddle wrote it, leaving an edited value and a value the account had first as `extra`. A key gone from both sides has its ledger entry dropped. An overlay with `hooks`, `statusLine`, `cleanupPeriodDays` (0 or 5000) or `__proto__` makes `checkProfile` throw `SharedConfigInvalid` naming the key, the apply reports one `conflict` for that key and the account's `settings.json` keeps its bytes, and `Object.prototype` is not polluted. An overlay that is not JSON is refused without quoting it. A symlinked overlay is a `conflict` and never read. A corrupt account `settings.json` is a `conflict` and kept while `CLAUDE.md` still copies. A symlinked account `settings.json` is a `conflict` and its target is untouched. An absent overlay passes the check. Two core tests with an injected rule: a value that breaks it is refused naming the key and nothing is written, and a key without a rule passes through.
+- `packages/daemon/test/http/shared-config-routes.test.ts` (5 tests added): apply merges the overlay into two accounts and the reply holds keys and states but no value. An overlay with `hooks`, `statusLine` or `cleanupPeriodDays` answers 400 `invalid_shared_config` naming the key, and no account gets `settings.json`, `CLAUDE.md` or a ledger. An overlay that is not JSON answers 400 the same way.
+- Seen failing first: the four 400 route tests failed with 200 before the route change. The manager file first failed on the missing module, not test by test. As a check that it has teeth, with the reserved keys and the `written` condition on removal switched off, the hooks, statusLine, cleanupPeriodDays and removal tests failed, then passed with them restored.
+- Neighbours run green: `agents/accounts/` (all files), `http/shared-config-routes.test.ts`, `http/profile-settings-routes.test.ts`, `http/accounts-routes.test.ts`, `agents/claude-code.test.ts`, `agents/claude-hooks.test.ts`, `agents/claude-statusline.test.ts`, `agents/claude-retention.test.ts`, 15 files, 251 tests, with the new ones. Every adapter iteration: `test/agents/` and `test/sessions/terminal-agent-monitor.test.ts`, 45 files passed and 4 skipped, 483 tests passed and 9 skipped.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -199,6 +207,15 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P7
+
+- A real Claude Code loading the merged keys from `settings.json` under `CLAUDE_CONFIG_DIR`. Only `cleanupPeriodDays` has a value rule, checked on 2.1.303. Every other key passes through unvalidated, so an overlay value Claude refuses would switch off the whole file, Puddle's hooks included, in every account. Nothing was run on the binary for this package.
+- The apply report cannot say a key was not validated, as the design wanted, because the item schema is strict and P7 has no wire change. SPEC lists the one key Puddle validates instead.
+- A live Claude or runtime owner rewriting `settings.json` during the merge. The merge goes through `updateJsonFile`, whose retry on a changed file was tested in P1, but no race was injected into the overlay merge itself.
+- A ledger write that fails after `settings.json` was written. The next apply then finds the values equal and records them as not written, so dropping those keys from the overlay later leaves them in the account as `extra`. Reasoned, not tested.
+- Windows: the overlay read uses `O_NOFOLLOW`, which does not exist there (the `lstat` check stands in), and a rename over a `settings.json` a live Claude holds open, as in P1.
+- No UI. The items appear in the parity panel (P15b), and there is no Settings control for the overlay. The owner edits the file by hand and presses Apply, which needs P15b or a direct request until then.
 
 ### P6
 

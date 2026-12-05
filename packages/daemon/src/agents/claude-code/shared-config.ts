@@ -9,7 +9,9 @@ import {
   syncManagedFiles,
   type ManagedFile,
 } from '../accounts/shared-files.js';
+import { checkKeyOverlay, syncKeyOverlay } from '../accounts/shared-keys.js';
 import { syncLinkedFolder, type LinkedFolder } from '../accounts/shared-links.js';
+import { claudeSettingsOverlay } from './shared-settings.js';
 import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
 
 /**
@@ -41,6 +43,11 @@ import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
  * folder would let one account's sync overwrite or trash the other's. Those
  * two names are never listed, linked or touched, and an account's own skill
  * with a shared skill's name is a conflict that stays as it is.
+ *
+ * The settings overlay `shared/claude-code/settings.json` is merged into each
+ * account's `settings.json` by top-level key under the same ledger
+ * (`shared-settings.ts`). It never names `hooks`, `statusLine` or
+ * `cleanupPeriodDays`, so Puddle's own keys survive every merge.
  */
 const MANAGED_FOLDERS = [
   { category: 'agents', folder: 'agents' },
@@ -105,6 +112,10 @@ export const claudeSharedConfig: SharedConfigHooks = {
   compare(account, sharedDir) {
     return sync(account.config_dir, sharedDir, false);
   },
+  check(sharedDir) {
+    // The account directory plays no part in checking the overlay itself.
+    checkKeyOverlay(claudeSettingsOverlay(sharedDir, sharedDir));
+  },
   adopt(account, sharedDir, category, name, expected) {
     const file = findFile(account.config_dir, sharedDir, category, name);
     return file ? adoptManagedFile(account.config_dir, file, expected) : null;
@@ -123,7 +134,8 @@ export const claudeSharedConfig: SharedConfigHooks = {
 function sync(configDir: string, sharedDir: string, write: boolean): SharedConfigReport {
   const files = syncManagedFiles(configDir, managedFiles(configDir, sharedDir), write);
   const links = syncLinkedFolder(SKILLS, sharedDir, configDir, write);
-  return { items: [...files.items, ...links.items] };
+  const settings = syncKeyOverlay(configDir, claudeSettingsOverlay(sharedDir, configDir), write);
+  return { items: [...files.items, ...links.items, ...settings] };
 }
 
 /** Only a name a report gives is accepted, so a request can never name another path. */

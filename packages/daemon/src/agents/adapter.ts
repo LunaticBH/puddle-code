@@ -224,6 +224,14 @@ export interface SharedConfigHooks {
    */
   compare(account: Pick<Account, 'config_dir'>, sharedDir: string): SharedConfigReport;
   /**
+   * Throws `SharedConfigInvalid` (`accounts/shared-keys.ts`) when the shared
+   * folder holds something an apply would refuse, such as a settings overlay
+   * with a key Puddle keeps for itself, so the apply route can answer 400
+   * before anything is written. Reads only. Optional: without it every shared
+   * folder is accepted.
+   */
+  check?(sharedDir: string): void;
+  /**
    * "Make this the shared version": copies the account's item into the shared
    * folder and records it in that account's ledger. Null when the adapter has
    * no such item. Throws `SharedItemRefusal` when the account has no copy,

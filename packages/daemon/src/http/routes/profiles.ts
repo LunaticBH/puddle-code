@@ -21,6 +21,7 @@ import { ForeignPathError } from '../../agents/accounts/owned-dir.js';
 import { applyRetentionFloorLogged } from '../../agents/accounts/retention.js';
 import type { ProfileSharedConfig } from '../../agents/accounts/shared-config.js';
 import { SharedItemRefusal } from '../../agents/accounts/shared-files.js';
+import { SharedConfigInvalid } from '../../agents/accounts/shared-keys.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStateStore } from '../../db/stores/profile-states.js';
@@ -40,7 +41,7 @@ export function profileRoutes(deps: {
   paths: PuddlePaths;
   sharedConfig: Pick<
     ProfileSharedConfig,
-    'enable' | 'isEnabled' | 'applyProfile' | 'adoptItem' | 'resetItem'
+    'enable' | 'checkProfile' | 'isEnabled' | 'applyProfile' | 'adoptItem' | 'resetItem'
   >;
 }): Hono {
   function requireSharedConfig(profileId: string): void {
@@ -195,6 +196,20 @@ export function profileRoutes(deps: {
       .post('/:id/shared-config/apply', async (c) => {
         const profile = deps.profiles.get(hexIdParam(c));
         requireSharedConfig(profile.id);
+        // A shared folder the apply would refuse (a settings overlay with a key
+        // Puddle keeps for itself, or a value Claude rejects) is a 400 before
+        // any account is written. Messages name the key, never its value.
+        try {
+          await deps.sharedConfig.checkProfile(profile.id);
+        } catch (error) {
+          if (error instanceof SharedConfigInvalid) {
+            throw ApiError.badRequest('invalid_shared_config', error.message);
+          }
+          if (error instanceof ForeignPathError) {
+            throw ApiError.conflict('foreign_config_dir', error.message);
+          }
+          throw error;
+        }
         return c.json<SharedConfigApplyResponse>({
           accounts: await deps.sharedConfig.applyProfile(profile.id),
         });

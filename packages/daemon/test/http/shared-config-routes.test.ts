@@ -487,6 +487,7 @@ describe('adopt and reset refusals', () => {
           adapters: new AdapterRegistry([claudeCode]),
           sharedConfig: {
             enable: () => Promise.resolve(),
+            checkProfile: () => Promise.resolve(),
             isEnabled: () => true,
             applyProfile: () => Promise.resolve([]),
             adoptItem: contended,
@@ -506,4 +507,61 @@ describe('adopt and reset refusals', () => {
       expect(await errorCode(response)).toBe('ledger_contended');
     });
   }
+});
+
+describe('POST /api/profiles/:id/shared-config/apply with a settings overlay', () => {
+  const overlay = () => join(sharedDir(), 'settings.json');
+  const settingsOf = (a: Account) =>
+    JSON.parse(read(join(a.config_dir, 'settings.json'))) as Record<string, unknown>;
+
+  it('merges the overlay keys into every account and reports keys, never values', async () => {
+    turnOn();
+    writeShared(SHARED_TEXT);
+    writeFileSync(overlay(), JSON.stringify({ model: 'opus marker', env: { A: 'marker' } }));
+    const work = account('work');
+    const home = account('home');
+
+    const body = await report(await post('apply'));
+
+    for (const a of [work, home]) {
+      expect(settingsOf(a)).toEqual({ model: 'opus marker', env: { A: 'marker' } });
+    }
+    expect(body.accounts[0]!.items.filter((i) => i.category === 'settings')).toEqual([
+      expect.objectContaining({ name: 'env', state: 'in_sync', changed: true }),
+      expect.objectContaining({ name: 'model', state: 'in_sync', changed: true }),
+    ]);
+  });
+
+  it.each(['hooks', 'statusLine', 'cleanupPeriodDays'])(
+    'refuses an overlay carrying %s with 400 naming the key and writes nothing',
+    async (key) => {
+      turnOn();
+      writeShared(SHARED_TEXT);
+      writeFileSync(overlay(), JSON.stringify({ model: 'opus', [key]: 0 }));
+      const work = account('work');
+
+      const response = await post('apply');
+
+      expect(response.status).toBe(400);
+      const text = await response.text();
+      const error = (JSON.parse(text) as { error: { code: string; message: string } }).error;
+      expect(error.code).toBe('invalid_shared_config');
+      expect(error.message).toContain(key);
+      expect(existsSync(join(work.config_dir, 'settings.json'))).toBe(false);
+      expect(existsSync(accountClaudeMd(work))).toBe(false);
+      expect(existsSync(join(work.config_dir, LEDGER_FILE))).toBe(false);
+    },
+  );
+
+  it('refuses an overlay that is not valid JSON with 400 without quoting it', async () => {
+    turnOn();
+    writeShared(SHARED_TEXT);
+    writeFileSync(overlay(), '{"model": "marker"');
+    account('work');
+
+    const response = await post('apply');
+
+    expect(response.status).toBe(400);
+    expect(await errorCode(response)).toBe('invalid_shared_config');
+  });
 });
