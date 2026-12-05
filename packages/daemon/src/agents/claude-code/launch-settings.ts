@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { git } from '../../git/exec.js';
+import { GitError, git } from '../../git/exec.js';
 import type { SharedLaunchContext } from '../adapter.js';
 import { readJsonFile } from '../accounts/json-file.js';
 import { ForeignPathError, assertNotSymlink } from '../accounts/owned-dir.js';
@@ -70,27 +70,84 @@ export function claudeProjectKey(path: string): string | null {
   return key.length <= MAX_KEY_LENGTH ? key : null;
 }
 
+/** Why a repository has no store key Puddle can compute. */
+export type StoreKeyGap = 'hashed' | 'bare' | 'no-main-worktree';
+
+export type StoreKey = { key: string } | { key: null; reason: StoreKeyGap };
+
+/** Messages are fixed text, so a notice never repeats git output. */
+const GAP_MESSAGES: Readonly<Record<StoreKeyGap, string>> = {
+  hashed: 'its path is too long for a key Puddle can compute',
+  bare: 'it is a bare repository, with no working tree to name a memory folder after',
+  'no-main-worktree':
+    'it is a linked worktree whose main working tree Puddle cannot locate (a bare repository, a submodule or a separate git dir)',
+};
+
+/** git's messages in English, so its "not a git repository" answer can be recognised. */
+function gitOptions(cwd: string) {
+  return { cwd, timeoutMs: 10_000, env: { ...process.env, LC_ALL: 'C' } };
+}
+
 /**
  * The store key of the repository holding `cwd`: the key of the real path of
  * its main repository root. A linked worktree and a subdirectory map to the
- * main root. Outside a repository, the real path of `cwd` itself. Null when
- * the key would be hashed or the repository has no main working tree.
+ * main root. Outside a repository, the real path of `cwd` itself. A reason
+ * instead of a key when the key would be hashed, `cwd` is in a bare
+ * repository, or `cwd` is a linked worktree whose common git dir is not the
+ * main tree's `.git` (a bare repository, a submodule or a separate git dir),
+ * so its main working tree is not known.
+ *
+ * Only git's own "not a git repository" answer means "outside a repository".
+ * Any other failure (a timeout, no git binary, a lock or ownership error) is
+ * rethrown: falling back to `cwd` for a linked worktree would name a new,
+ * empty memory folder and fork the repository's memory without notice.
  */
-export async function claudeStoreKey(cwd: string): Promise<string | null> {
+export async function claudeStoreKey(cwd: string): Promise<StoreKey> {
   let root: string;
+  let lines: string[];
   try {
-    const common = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      cwd,
-      timeoutMs: 10_000,
-    });
-    const absolute = resolve(cwd, common);
-    // A bare repository has no main working tree to name the store after.
-    if (basename(absolute) !== '.git') return null;
-    root = dirname(absolute);
-  } catch {
-    root = cwd;
+    const output = await git(
+      [
+        'rev-parse',
+        '--path-format=absolute',
+        '--is-bare-repository',
+        '--git-dir',
+        '--git-common-dir',
+      ],
+      gitOptions(cwd),
+    );
+    lines = output.split('\n');
+  } catch (error) {
+    if (!notARepository(error)) throw error;
+    lines = [];
   }
-  return claudeProjectKey(realpathSync(root));
+  if (lines.length === 0) {
+    root = cwd;
+  } else {
+    const [bare, gitDir, common] = lines;
+    if (bare === 'true') return { key: null, reason: 'bare' };
+    if (gitDir === undefined || common === undefined) {
+      throw new Error(`git rev-parse gave no git dir for ${cwd}`);
+    }
+    if (resolve(cwd, gitDir) === resolve(cwd, common)) {
+      // The main working tree itself, wherever its git dir lives.
+      root = await git(['rev-parse', '--show-toplevel'], gitOptions(cwd));
+    } else {
+      const absolute = resolve(cwd, common);
+      if (basename(absolute) !== '.git') return { key: null, reason: 'no-main-worktree' };
+      root = dirname(absolute);
+    }
+  }
+  const key = claudeProjectKey(realpathSync(root));
+  return key === null ? { key: null, reason: 'hashed' } : { key };
+}
+
+function notARepository(error: unknown): boolean {
+  return (
+    error instanceof GitError &&
+    error.exitCode === 128 &&
+    /not a git repository/i.test(error.stderr)
+  );
 }
 
 /** `<config>/puddle-launch/<session-id>.json`. Throws on an id that is not a plain name. */
@@ -131,13 +188,14 @@ export async function writeClaudeLaunchSettings(
     removeLaunchSettings(file);
     return;
   }
-  const key = await claudeStoreKey(launch.launchDir);
-  if (key === null) {
+  const storeKey = await claudeStoreKey(launch.launchDir);
+  if (storeKey.key === null) {
     removeLaunchSettings(file);
     throw new Error(
-      `no shared memory folder for ${launch.launchDir}: its path is too long for a key Puddle can compute, so memory stays in the conversation store`,
+      `no shared memory folder for ${launch.launchDir}: ${GAP_MESSAGES[storeKey.reason]}, so memory stays in the conversation store`,
     );
   }
+  const key = storeKey.key;
   const floorProblem = claudeSettingProblem('cleanupPeriodDays', launch.retentionDays);
   if (floorProblem) {
     throw new Error(`cleanupPeriodDays ${String(launch.retentionDays)} refused: ${floorProblem}`);

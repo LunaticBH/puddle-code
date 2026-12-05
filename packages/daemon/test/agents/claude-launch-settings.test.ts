@@ -70,22 +70,68 @@ describe('Claude store key', () => {
     const worktree = join(temp('puddle-cc-wt-'), 'feature');
     sh(main, 'worktree', 'add', '-b', 'feature', worktree);
     const key = await claudeStoreKey(worktree);
-    expect(key).toBe(claudeProjectKey(main));
-    expect(await claudeStoreKey(main)).toBe(key);
+    expect(key).toEqual({ key: claudeProjectKey(main) });
+    expect(await claudeStoreKey(main)).toEqual(key);
   });
 
   it('uses the repository root for a subdirectory and the real path through a link', async () => {
     const main = realpathSync(initRepo());
     mkdirSync(join(main, 'src', 'deep'), { recursive: true });
-    expect(await claudeStoreKey(join(main, 'src', 'deep'))).toBe(claudeProjectKey(main));
+    expect(await claudeStoreKey(join(main, 'src', 'deep'))).toEqual({
+      key: claudeProjectKey(main),
+    });
     const link = join(temp('puddle-cc-link-'), 'repo');
     symlinkSync(main, link);
-    expect(await claudeStoreKey(link)).toBe(claudeProjectKey(main));
+    expect(await claudeStoreKey(link)).toEqual({ key: claudeProjectKey(main) });
   });
 
   it('uses the real directory itself outside a repository', async () => {
     const plain = temp('puddle-cc-plain-');
-    expect(await claudeStoreKey(plain)).toBe(claudeProjectKey(plain));
+    expect(await claudeStoreKey(plain)).toEqual({ key: claudeProjectKey(plain) });
+  });
+
+  it('fails on a git failure that is not "not a git repository", never forking the memory', async () => {
+    // A worktree whose git cannot run must not fall back to its own path:
+    // that key names a new, empty memory folder.
+    const main = realpathSync(initRepo());
+    const worktree = join(temp('puddle-cc-wt-'), 'feature');
+    sh(main, 'worktree', 'add', '-b', 'feature', worktree);
+    const path = process.env.PATH;
+    process.env.PATH = temp('puddle-cc-nogit-');
+    try {
+      await expect(claudeStoreKey(worktree)).rejects.toThrow(/git/);
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
+  it('names a repository with a separate git dir after its working tree', async () => {
+    const root = temp('puddle-cc-sep-');
+    const tree = join(root, 'tree');
+    sh(root, 'init', '-b', 'main', '--separate-git-dir', join(root, 'meta'), tree);
+    expect(await claudeStoreKey(tree)).toEqual({ key: claudeProjectKey(tree) });
+  });
+
+  it('gives a reason instead of a key for a bare repository and its linked worktrees', async () => {
+    const root = temp('puddle-cc-bare-');
+    const bare = join(root, 'repo.git');
+    sh(root, 'clone', '--bare', realpathSync(initRepo()), bare);
+    expect(await claudeStoreKey(bare)).toEqual({ key: null, reason: 'bare' });
+    const worktree = join(root, 'feature');
+    sh(bare, 'worktree', 'add', '-b', 'feature', worktree);
+    expect(await claudeStoreKey(worktree)).toEqual({ key: null, reason: 'no-main-worktree' });
+  });
+
+  it('gives a reason for a linked worktree of a repository with a separate git dir', async () => {
+    const root = temp('puddle-cc-sepwt-');
+    const tree = join(root, 'tree');
+    sh(root, 'init', '-b', 'main', '--separate-git-dir', join(root, 'meta'), tree);
+    sh(tree, 'config', 'user.email', 'alice@example.com');
+    sh(tree, 'config', 'user.name', 'alice');
+    sh(tree, 'commit', '--allow-empty', '-m', 'initial');
+    const worktree = join(root, 'feature');
+    sh(tree, 'worktree', 'add', '-b', 'feature', worktree);
+    expect(await claudeStoreKey(worktree)).toEqual({ key: null, reason: 'no-main-worktree' });
   });
 });
 
@@ -284,8 +330,40 @@ describe('launch settings file', () => {
         storeRoot,
         retentionDays: 30,
       }),
-    ).rejects.toThrow(/memory/);
+    ).rejects.toThrow(/too long/);
     expect(existsSync(launchSettingsPath(configDir, SESSION))).toBe(false);
+  });
+
+  it('names the real cause when a repository has no main working tree to key on', async () => {
+    const { root, configDir, sharedDir, storeRoot } = dirs();
+    const bare = join(root, 'repo.git');
+    sh(root, 'clone', '--bare', realpathSync(initRepo()), bare);
+    const worktree = join(root, 'feature');
+    sh(bare, 'worktree', 'add', '-b', 'feature', worktree);
+    const launch = { sessionId: SESSION, sharedDir, storeRoot, retentionDays: 30 };
+    const bareError = writeClaudeLaunchSettings(configDir, { ...launch, launchDir: bare });
+    await expect(bareError).rejects.toThrow(/bare repository/);
+    await expect(bareError).rejects.not.toThrow(/too long/);
+    const linked = writeClaudeLaunchSettings(configDir, { ...launch, launchDir: worktree });
+    await expect(linked).rejects.toThrow(/main working tree/);
+    await expect(linked).rejects.not.toThrow(/too long/);
+    expect(existsSync(launchSettingsPath(configDir, SESSION))).toBe(false);
+  });
+
+  it('keeps the earlier file when git fails for a reason other than "not a repository"', async () => {
+    const { configDir, sharedDir, storeRoot } = dirs();
+    const repo = realpathSync(initRepo());
+    const launch = { sessionId: SESSION, launchDir: repo, sharedDir, storeRoot, retentionDays: 30 };
+    await writeClaudeLaunchSettings(configDir, launch);
+    const before = readFileSync(launchSettingsPath(configDir, SESSION), 'utf8');
+    const path = process.env.PATH;
+    process.env.PATH = temp('puddle-cc-nogit-');
+    try {
+      await expect(writeClaudeLaunchSettings(configDir, launch)).rejects.toThrow(/git/);
+    } finally {
+      process.env.PATH = path;
+    }
+    expect(readFileSync(launchSettingsPath(configDir, SESSION), 'utf8')).toBe(before);
   });
 
   it('accepts only an absolute directory for autoMemoryDirectory', () => {
