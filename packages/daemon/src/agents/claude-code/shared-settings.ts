@@ -12,6 +12,9 @@ import { claudeSettingProblem } from './settings-rules.js';
  * daemon and the runtime owner write them per account. `cleanupPeriodDays` is
  * the profile's transcript retention floor, which raises the value in every
  * account and ignores the ledger. An overlay value would fight that floor.
+ * `autoMemoryDirectory` is set per repository in each launch's own settings
+ * file (`launch-settings.ts`). One user-scope value would put every
+ * project's memory in one folder.
  *
  * Claude Code 2.1.303 drops the whole `settings.json` when one key fails its
  * validation, Puddle's hooks included (checked 2026-12-05), so values with a
@@ -22,6 +25,8 @@ const RESERVED: Readonly<Record<string, string>> = {
   hooks: 'Puddle writes its own hooks into each account, so the overlay may not set them',
   statusLine: 'Puddle writes its own status line into each account, so the overlay may not set it',
   cleanupPeriodDays: "set by the profile's transcript retention setting, not the overlay",
+  autoMemoryDirectory:
+    'Puddle sets the shared memory folder of each repository at every launch, so the overlay may not set it',
 };
 
 export function claudeSettingsOverlay(sharedDir: string, configDir: string): KeyOverlay {

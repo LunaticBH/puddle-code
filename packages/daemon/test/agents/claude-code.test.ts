@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Account } from '@puddle/shared';
+import { claudeDriver } from '../../src/agents/claude-code/headless.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
 
 function account(configDir: string): Account {
@@ -199,6 +200,61 @@ describe('claude-code adapter', () => {
     writeFileSync(join(project, `${ref}.jsonl`), '{}\n');
     expect(await claudeCode.hasConversation!(ref, account(dir))).toBe(true);
     expect(await claudeCode.hasConversation!('someone-else', account(dir))).toBe(false);
+  });
+
+  it('passes the per-launch settings file to launch and resume when the daemon wrote one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-cc-settings-'));
+    const sessionId = '0b6f6a1e-2f4c-4d1a-9c55-6a1c0e9b2d3f';
+    const opts = { worktreePath: '/w', sessionId, skipPermissions: true, configDir: dir };
+    expect(claudeCode.launchArgs({ ...opts, prompt: 'go' })).toEqual([
+      '--session-id',
+      sessionId,
+      '--dangerously-skip-permissions',
+      'go',
+    ]);
+    const file = join(dir, 'puddle-launch', `${sessionId}.json`);
+    mkdirSync(join(dir, 'puddle-launch'));
+    writeFileSync(file, '{}\n');
+    expect(claudeCode.launchArgs({ ...opts, prompt: 'go' })).toEqual([
+      '--session-id',
+      sessionId,
+      '--settings',
+      file,
+      '--dangerously-skip-permissions',
+      'go',
+    ]);
+    expect(claudeCode.resumeArgs('ref-1', { ...opts, prompt: 'note' })).toEqual([
+      '--resume',
+      'ref-1',
+      '--settings',
+      file,
+      '--dangerously-skip-permissions',
+      'note',
+    ]);
+    // Without the config dir (an older caller) there is no flag.
+    const { configDir: _configDir, ...bare } = opts;
+    expect(claudeCode.launchArgs(bare)).toEqual([
+      '--session-id',
+      sessionId,
+      '--dangerously-skip-permissions',
+    ]);
+  });
+
+  it('passes the per-launch settings file to each headless turn', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-cc-headless-settings-'));
+    const sessionId = '1c7f6a1e-2f4c-4d1a-9c55-6a1c0e9b2d3f';
+    const file = join(dir, 'puddle-launch', `${sessionId}.json`);
+    mkdirSync(join(dir, 'puddle-launch'));
+    writeFileSync(file, '{}\n');
+    const driver = claudeDriver({
+      account: { config_dir: dir },
+      opts: { worktreePath: '/w', sessionId, skipPermissions: false },
+      args: [],
+      signalUrl: 'http://127.0.0.1:1',
+      signalNonce: 'n',
+    });
+    const { args } = driver.command('ref-2', 'hello');
+    expect(args.slice(args.indexOf('--resume'))).toEqual(['--resume', 'ref-2', '--settings', file]);
   });
 
   it('catalogues cached normalised metadata without reading full transcripts', async () => {

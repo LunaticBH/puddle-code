@@ -515,7 +515,14 @@ export class SessionService extends EventEmitter {
     const sessionId = randomUUID();
     // Before the worktree and the placement exist, so a refused floor leaves nothing behind.
     // The notice waits for the row: a create that fails later raises none.
-    const sharedConfigError = await this.prepareLaunchQuietly(sessionId, account, adapter);
+    // Every worktree of a repository shares one agent memory, so the
+    // repository stands in for the worktree that does not exist yet.
+    const sharedConfigError = await this.prepareLaunchQuietly(
+      sessionId,
+      account,
+      adapter,
+      repo.path,
+    );
     const worktree = await this.resolveSessionWorktree({
       repo,
       profile,
@@ -567,6 +574,7 @@ export class SessionService extends EventEmitter {
       // A cleared template with no task prompt means no initial prompt at all.
       prompt: preamble === '' ? undefined : preamble,
       skipPermissions: skip,
+      configDir: account.config_dir,
     };
     // Keep the durable placement for ownership/recovery, but do not offer an
     // unused launch in saved history. Explicit/onboarding prompts are real work.
@@ -1026,6 +1034,7 @@ export class SessionService extends EventEmitter {
       sessionId: session.id,
       prompt: restartNote,
       skipPermissions: skip,
+      configDir: account.config_dir,
     };
     const args = ref ? adapter.resumeArgs(ref, launchOpts) : adapter.launchArgs(launchOpts);
     await this.spawnAgent(
@@ -1354,18 +1363,34 @@ export class SessionService extends EventEmitter {
     account: Account,
     adapter: AgentAdapter,
   ): Promise<void> {
-    const sharedConfigError = await this.prepareLaunchQuietly(sessionId, account, adapter);
+    const launchDir = this.deps.sessions.get(sessionId).worktree_path;
+    const sharedConfigError = await this.prepareLaunchQuietly(
+      sessionId,
+      account,
+      adapter,
+      launchDir,
+    );
     this.raisePreLaunchNotice(sessionId, account, sharedConfigError);
   }
 
-  /** The pre-launch step without its notice: returns the shared config error, or null. */
+  /**
+   * The pre-launch step without its notice: returns the shared config error,
+   * or null. `launchDir` is where the agent starts, or for a session whose
+   * worktree does not exist yet, its repository.
+   */
   private async prepareLaunchQuietly(
     sessionId: string,
     account: Account,
     adapter: AgentAdapter,
+    launchDir: string,
   ): Promise<string | null> {
     if (!this.deps.preLaunch) return null;
-    const { sharedConfigError } = await this.deps.preLaunch.prepare(sessionId, account, adapter);
+    const { sharedConfigError } = await this.deps.preLaunch.prepare(
+      sessionId,
+      account,
+      adapter,
+      launchDir,
+    );
     return sharedConfigError;
   }
 

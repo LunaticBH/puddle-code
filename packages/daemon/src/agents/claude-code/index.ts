@@ -28,6 +28,7 @@ import { claudeUsage } from './usage.js';
 import { claudeConversationShare } from './share.js';
 import { claudeSharedConfig } from './shared-config.js';
 import { installStatusHooks } from './hooks.js';
+import { launchSettingsArgs } from './launch-settings.js';
 import { applyClaudeRetentionFloor } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
 import { installStatusLine, readLiveUsage } from './statusline.js';
@@ -92,6 +93,12 @@ const execFileAsync = promisify(execFile);
  *   WORKTREE cwd the project dir is escaped from the MAIN repository root,
  *   not the worktree path — so conversation lookup scans every project dir
  *   rather than computing the escaped name.
+ * - `--settings <file>` adds a settings file for one launch. While shared
+ *   config is on, launch and resume pass `<config_dir>/puddle-launch/
+ *   <session-id>.json` with a per-repository `autoMemoryDirectory` (see
+ *   launch-settings.ts). Docs only (checked 2026-12-05): that the flag merges
+ *   with settings.json rather than replacing it, and that it honours
+ *   `autoMemoryDirectory`, are not yet run on the binary.
  *
  * COPY-ON-SELECT, and why puddle cannot suppress it (investigated 2026-08-05,
  * against 2.1.222). Dragging a selection in the TUI copies it, and its
@@ -334,6 +341,7 @@ export const claudeCode: AgentAdapter = {
     return [
       '--session-id',
       opts.sessionId,
+      ...launchSettingsArgs(opts.configDir, opts.sessionId),
       ...(opts.skipPermissions ? ['--dangerously-skip-permissions'] : []),
       ...(opts.prompt !== undefined ? [opts.prompt] : []),
     ];
@@ -343,6 +351,7 @@ export const claudeCode: AgentAdapter = {
     return [
       '--resume',
       ref,
+      ...launchSettingsArgs(opts.configDir, opts.sessionId),
       ...(opts.skipPermissions ? ['--dangerously-skip-permissions'] : []),
       ...(opts.prompt !== undefined ? [opts.prompt] : []),
     ];

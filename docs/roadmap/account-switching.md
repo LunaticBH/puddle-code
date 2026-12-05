@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7 and P8 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8 and P8b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -607,3 +607,16 @@ Taken 2026-12-05.
 
 - The note above was wrong for runtime restart. Restart stopped the live owner and recorded `killed` before its resume ran the step, so a refused floor left the agent stopped. Restart now runs the step itself after the login check and before the stop, and the resume it hands over to skips it. A refusal leaves the owner running with no `killed` event.
 - Create emitted the failed-apply notice inside the step, before the placement row existed. The gateway drops a notice for profile-scoped viewers when its session row is missing, and a create that failed later left local viewers a warning about a session that never existed. Create now keeps the error and raises the notice right after the row is inserted. Resume, restart and migrate raise it at once, since their row exists.
+
+2026-12-05, P8b:
+
+- `launchArgs` and `resumeArgs` do not know the account. `LaunchOpts` gained an optional `configDir`, set by the daemon's create and resume paths and by the runtime owner from `provider.config_dir`. The adapter passes `--settings` only when the file exists as a regular file in a real `puddle-launch/` folder. No runtime wire field. Headless turns build their own arguments, so the headless driver adds the flag too.
+- The step is a new optional `sharedConfig.launchSettings(account, launch)` hook, run by `ProfileSharedConfig.prepareLaunch` under the same mutex and owned-directory check, at the end of the pre-launch step. It also runs while the setting is off, with no shared folder, so it can remove the session's earlier file. Otherwise a session launched with the setting on would keep passing an old file after it was turned off.
+- Create runs the pre-launch step before the worktree exists (P8), so it passes the project's repository as the launch directory. Every worktree of a repository has the same key, so the result is the same. Resume, restart and migrate pass the session's worktree.
+- The store key is computed with `git rev-parse --git-common-dir` and the real path of its parent. A bare repository gets no key. Outside a repository the real path of the directory itself is used.
+- Claude adds a hash to names longer than 200 characters. Puddle cannot reproduce it without the binary, so such a repository gets no file, a notice says memory stays in the store, and launches behave as with the setting off. The design said P8b stops if the key disagrees. Pinning the rule against a fresh name from the installed binary needs a `claude` run, which this package did not do. The escape is pinned only against `-private-tmp-x` from 2.1.209.
+- A failure here never refuses the launch. It joins the shared config error and raises the same warning notice. The floor in `settings.json` is still what refuses a launch.
+- The first-use copy takes the canonical store's `<key>/memory/`, and for a repository the store has not adopted yet, the launching account's own real `projects/<key>/memory/`. The design named only the store. It copies into a private staging folder renamed into place, so a failed copy leaves no half-filled folder that would count as used. Links inside are left out.
+- `autoMemoryDirectory` is now reserved in the settings overlay, like `cleanupPeriodDays`. A user-scope value from the overlay would be shadowed by the per-launch file in Puddle launches but apply to TUIs started outside Puddle and to the usage probe, which is the single-folder merge D3 rejects. An overlay that already carries the key is refused at apply (400) and reported as a conflict at startup.
+- `settings-rules.ts` gained a rule for `autoMemoryDirectory`: an absolute path with no NUL, at most 4096 characters. The docs also allow `~/`, which Puddle never writes.
+- Session ids must match `^[A-Za-z0-9][A-Za-z0-9-]{0,127}$` before they become a file name.

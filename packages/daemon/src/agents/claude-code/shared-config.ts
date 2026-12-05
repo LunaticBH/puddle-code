@@ -11,6 +11,7 @@ import {
 } from '../accounts/shared-files.js';
 import { checkKeyLedger, checkKeyOverlay, syncKeyOverlay } from '../accounts/shared-keys.js';
 import { syncLinkedFolder, type LinkedFolder } from '../accounts/shared-links.js';
+import { writeClaudeLaunchSettings } from './launch-settings.js';
 import { claudeSettingsOverlay } from './shared-settings.js';
 import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
 
@@ -48,6 +49,10 @@ import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
  * account's `settings.json` by top-level key under the same ledger
  * (`shared-settings.ts`). It never names `hooks`, `statusLine` or
  * `cleanupPeriodDays`, so Puddle's own keys survive every merge.
+ *
+ * Auto memory is one folder per repository, `shared/claude-code/memory/<key>`,
+ * named in a per-launch settings file the pre-launch step writes
+ * (`launch-settings.ts`).
  */
 const MANAGED_FOLDERS = [
   { category: 'agents', folder: 'agents' },
@@ -123,6 +128,9 @@ export const claudeSharedConfig: SharedConfigHooks = {
   reset(account, sharedDir, category, name, expected) {
     const file = findFile(account.config_dir, sharedDir, category, name);
     return file ? resetManagedFile(account.config_dir, file, expected) : null;
+  },
+  launchSettings(account, launch) {
+    return writeClaudeLaunchSettings(account.config_dir, launch);
   },
 };
 

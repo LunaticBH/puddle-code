@@ -106,3 +106,56 @@ describe('supervised provider status', () => {
     });
   }
 });
+
+describe('supervised Claude launch settings', () => {
+  it('passes the per-launch settings file the daemon wrote for this session', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'puddle-provider-settings-'));
+    cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+    const bin = join(home, 'bin');
+    const config = join(home, 'account');
+    mkdirSync(bin, { mode: 0o700 });
+    mkdirSync(config, { mode: 0o700 });
+    writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '2.1.300\n'\n`, { mode: 0o700 });
+    await claudeCode.prepareConfigDir?.(config);
+    vi.stubEnv('PATH', '/usr/bin:/bin');
+    const sessionId = randomUUID();
+    const file = join(config, 'puddle-launch', `${sessionId}.json`);
+    mkdirSync(join(config, 'puddle-launch'), { mode: 0o700 });
+    writeFileSync(file, '{}\n', { mode: 0o600 });
+    const launch: RuntimeLaunch = {
+      format: 1,
+      identity: {
+        runtime_id: randomUUID(),
+        incarnation: randomUUID(),
+        launch_id: randomUUID(),
+        profile_id: '1111111111',
+        project_id: '2222222222',
+        session_id: sessionId,
+        canonical_worktree_path: home,
+      },
+      secret: 'a'.repeat(64),
+      main: { file: 'claude', args: [], cwd: home, env: { PATH: bin }, cols: 80, rows: 24 },
+      provider: {
+        id: 'claude-code',
+        config_dir: config,
+        mode: 'interactive',
+        skip_permissions: false,
+      },
+    };
+    mkdirSync(runtimeDirectory(home, launch.identity.runtime_id), {
+      recursive: true,
+      mode: 0o700,
+    });
+    const agent = new RuntimeAgent(home, launch, claudeCode, {
+      writeInput() {},
+      lifecycle() {},
+      state() {},
+      collision() {
+        throw new Error('Unexpected collision');
+      },
+    });
+    cleanups.push(() => agent.close());
+    const command = await agent.prepare();
+    expect(command.args.slice(0, 4)).toEqual(['--session-id', sessionId, '--settings', file]);
+  });
+});

@@ -23,7 +23,7 @@ export interface ProfileSharedConfigDeps {
   accounts: Pick<AccountStore, 'list'>;
   adapters: AdapterRegistry;
   profiles: Pick<ProfileStore, 'getSettings'>;
-  paths: Pick<PuddlePaths, 'profilesDir' | 'profileSharedDir'>;
+  paths: Pick<PuddlePaths, 'profilesDir' | 'profileSharedDir' | 'profileSessionsDir'>;
   mutex: KeyedMutex;
 }
 
@@ -187,6 +187,37 @@ export class ProfileSharedConfig {
       assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
       const shared = this.ensureSharedDir(account.profile_id, account.agent_type, hooks);
       return hooks.apply(account, shared.dir, context);
+    });
+  }
+
+  /**
+   * The per-launch part of the pre-launch step (SPEC §5, "Per-repository
+   * shared memory"): lets the adapter write the session's per-launch files,
+   * or remove them while the setting is off, so a launch never carries a
+   * file from an earlier one. A no-op for an agent without the hook. Throws
+   * when a directory is not Puddle's or the adapter fails.
+   */
+  async prepareLaunch(
+    account: Account,
+    sessionId: string,
+    launchDir: string,
+    retentionDays: number,
+  ): Promise<void> {
+    const hooks = this.hooksFor(account.agent_type);
+    const launchSettings = hooks?.launchSettings;
+    if (!hooks || !launchSettings) return;
+    await this.deps.mutex.run(this.key(account.agent_type, account.profile_id), async () => {
+      assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
+      const sharedDir = this.enabled(account.profile_id)
+        ? this.ensureSharedDir(account.profile_id, account.agent_type, hooks).dir
+        : null;
+      await launchSettings.call(hooks, account, {
+        sessionId,
+        launchDir,
+        sharedDir,
+        storeRoot: this.deps.paths.profileSessionsDir(account.profile_id, account.agent_type),
+        retentionDays,
+      });
     });
   }
 

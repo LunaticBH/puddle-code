@@ -15,7 +15,7 @@ export interface AccountPreLaunchDeps {
   profiles: Pick<ProfileStore, 'getSettings'>;
   sessions: Pick<SessionStore, 'listByStatus'>;
   runtimes?: Pick<RuntimeStore, 'live'>;
-  sharedConfig?: Pick<ProfileSharedConfig, 'applyAccount'>;
+  sharedConfig?: Pick<ProfileSharedConfig, 'applyAccount' | 'prepareLaunch'>;
 }
 
 /** What the pre-launch step left for the caller to report. */
@@ -36,6 +36,10 @@ export interface PreLaunchOutcome {
  * agent's own transcript sweep with whatever value the account holds. Then it
  * applies the profile's shared config. That failure never blocks the launch:
  * it is logged by account and returned for the caller to raise as a notice.
+ * Last, given the directory the agent starts in, it lets the adapter write
+ * the session's per-launch files (Claude's per-repository memory settings),
+ * or remove them while shared config is off. A failure there is reported the
+ * same way and never blocks the launch either.
  */
 export class AccountPreLaunch {
   constructor(private readonly deps: AccountPreLaunchDeps) {}
@@ -44,6 +48,7 @@ export class AccountPreLaunch {
     sessionId: string,
     account: Account,
     adapter: AgentAdapter,
+    launchDir?: string,
   ): Promise<PreLaunchOutcome> {
     const { transcriptRetentionDays } = this.deps.profiles.getSettings(account.profile_id);
     try {
@@ -58,16 +63,25 @@ export class AccountPreLaunch {
         `Puddle could not confirm the transcript retention floor in the settings of account '${account.label}', so the session did not start. The daemon log names the file.`,
       );
     }
-    if (!this.deps.sharedConfig) return { sharedConfigError: null };
+    const sharedConfig = this.deps.sharedConfig;
+    if (!sharedConfig) return { sharedConfigError: null };
+    let sharedConfigError: string | null = null;
     try {
-      await this.deps.sharedConfig.applyAccount(account, {
+      await sharedConfig.applyAccount(account, {
         accountIdle: this.accountIdle(account.id, sessionId),
       });
-      return { sharedConfigError: null };
     } catch (error) {
       console.warn(`account ${account.id}: shared config not applied: ${reason(error)}`);
-      return { sharedConfigError: reason(error) };
+      sharedConfigError = reason(error);
     }
+    if (launchDir === undefined) return { sharedConfigError };
+    try {
+      await sharedConfig.prepareLaunch(account, sessionId, launchDir, transcriptRetentionDays);
+    } catch (error) {
+      console.warn(`account ${account.id}: launch settings not written: ${reason(error)}`);
+      sharedConfigError ??= reason(error);
+    }
+    return { sharedConfigError };
   }
 
   /**

@@ -1,3 +1,5 @@
+import { isAbsolute } from 'node:path';
+
 /**
  * Value rules for keys Puddle writes into a Claude account's `settings.json`.
  *
@@ -16,7 +18,16 @@ const RULES: Readonly<Record<string, Rule>> = {
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
       ? null
       : 'must be a whole number of days, at least 1',
+  // Docs (settings reference, checked 2026-12-05): an absolute or `~/` path.
+  // Puddle only ever writes an absolute one, so that is all this accepts.
+  autoMemoryDirectory: (value) =>
+    plainAbsolutePath(value) ? null : 'must be an absolute directory path',
 };
+
+function plainAbsolutePath(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length > 4096 || value.includes('\0')) return false;
+  return isAbsolute(value);
+}
 
 /**
  * Why Claude would refuse `value` for `key`, or `null` when it is accepted.

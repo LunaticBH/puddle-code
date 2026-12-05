@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7 and P8 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8 and P8b built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -17,7 +17,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P6 skill links | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/link-dir.ts`, `agents/accounts/shared-links.ts`, `agents/accounts/shared-files.ts` (ledger `links`), `claude-code/shared-config.ts` |
 | P7 settings overlay | done | unit and route tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-keys.ts`, `claude-code/shared-settings.ts`, `claude-code/shared-config.ts`, `agents/accounts/shared-config.ts` (`checkProfile`), `http/routes/profiles.ts` (apply) |
 | P8 pre-launch apply | done | unit tests in WSL (Linux), see Automated coverage | `sessions/pre-launch.ts`, `sessions/service.ts` (create, resume, migrate), `sessions/migration/service.ts`, `agents/accounts/shared-config.ts` (`SharedApplyContext`), `daemon.ts` |
-| P8b per-repository shared memory | not started | needs a real signed-in account to confirm | |
+| P8b per-repository shared memory | done, needs a real signed-in account to confirm | unit and owner tests in WSL (Linux), see Automated coverage. Nothing run on the binary | `claude-code/launch-settings.ts`, `claude-code/index.ts` and `headless.ts` (`--settings`), `claude-code/settings-rules.ts`, `claude-code/shared-settings.ts`, `agents/accounts/shared-config.ts` (`prepareLaunch`), `sessions/pre-launch.ts`, `sessions/service.ts`, `runtime/execution/agent.ts` |
 | P9a limit detection in the runtime owner | not started | | |
 | P9b limit observation in the daemon | not started | | |
 | P10 session limit badge and notification | not started | | |
@@ -198,6 +198,18 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `sessions/session-service.test.ts`, `sessions/creation/`, `sessions/migration/`, `sessions/runtime/`, `sessions/shared-sessions.test.ts`, `sessions/handoff.test.ts`, `sessions/terminal-agent-monitor.test.ts`, `agents/accounts/`, `http/shared-config-routes.test.ts`, `http/accounts-routes.test.ts`, `http/profile-settings-routes.test.ts`, 21 files, 338 tests. Then `test/agents/`, `integration/e2e.test.ts`, `sessions/native-creation.test.ts` and `sessions/terminal-sessions.test.ts`, 48 files passed and 4 skipped, 502 tests passed and 9 skipped.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P8b (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/claude-launch-settings.test.ts` (13 tests, new). The project key replaces every character that is not a letter or digit (`/private/tmp/x` gives `-private-tmp-x`, the name Claude 2.1.209 used) and gives no key past 200 characters. The store key of a real linked worktree, made with `git worktree add`, equals the key of the main root. A subdirectory maps to the main root, a symlinked path to the real path, and a plain directory outside any repository to its own real path. The launch file holds exactly `autoMemoryDirectory` (`shared/memory/<key>`) and `cleanupPeriodDays`, and the memory folder exists. The canonical store's `<key>/memory/` (a file and a nested file) is copied in, a symlink inside it is left out, and the store keeps its files. A second launch after Claude edited the shared copy and the store changed overwrites nothing and copies nothing new. For a repository the store has not adopted, the account's own real `projects/<key>/memory/` is the source. With shared config off an earlier file is removed, `launchSettingsArgs` returns nothing, and a fresh account gets no `puddle-launch/` folder. A symlinked `puddle-launch/` is refused and nothing is written through it. A session id like `../escape` is refused, and a floor of 0 is refused with no file written. A path too long for a key writes no file and throws naming memory. The `autoMemoryDirectory` rule accepts an absolute path only (not relative, empty, a number or one with a NUL).
+- `packages/daemon/test/agents/claude-code.test.ts`, 2 new tests: launch and resume put `--settings <file>` after the session id or `--resume <ref>` and before the skip flag and the prompt, only once the file exists, and not without `configDir`. A headless turn's command carries `--settings <file>` after `--resume`.
+- `packages/daemon/test/agents/accounts/shared-config.test.ts`, 4 new tests with the real Claude adapter and manager: `prepareLaunch` with the setting on writes the launch file and copies the store memory into the shared folder, and the account's launch arguments then carry the file. With the setting off an earlier file is removed and a new account gets no folder. An account outside the profiles tree is refused before anything is written. An agent without the hook gets nothing.
+- `packages/daemon/test/agents/accounts/shared-settings.test.ts`, 1 new case: an overlay carrying `autoMemoryDirectory` is refused like the other reserved keys and writes nothing.
+- `packages/daemon/test/sessions/pre-launch.test.ts`, 4 new tests. With the fake agent: create passes the repository, and resume and migrate pass the session's worktree, to the hook for the launching account. With the setting off the hook still runs with no shared folder. A hook that throws still launches and raises the one warning notice. With the real Claude adapter through `AccountPreLaunch`: the file appears with the shared memory folder and the profile's floor, and is removed again once the setting is off.
+- `packages/daemon/test/runtime/execution/provider-status.test.ts`, 1 new test: a real `RuntimeAgent` for Claude, with a fake `claude` on the launch PATH that only prints its version, starts with `--session-id <id> --settings <file>` when the file exists for that session.
+- Seen failing first: `claude-launch-settings.test.ts` and `shared-config.test.ts` failed to load on the missing module. The seven new tests in `claude-code.test.ts`, `pre-launch.test.ts` and `provider-status.test.ts` failed by assertion (no flag, no hook call, no notice, no file). All passed once the code was in. The `autoMemoryDirectory` overlay case was written together with the reserved key. As a check that it has teeth, with the key renamed in `shared-settings.ts` it failed, then passed with it restored.
+- Neighbours run green: `test/agents/` (every adapter iteration), `sessions/terminal-agent-monitor.test.ts`, `sessions/migration/`, `sessions/runtime/`, `sessions/session-service.test.ts`, `sessions/session-refs.test.ts`, `sessions/shared-sessions.test.ts`, `sessions/pre-launch.test.ts`, `http/shared-config-routes.test.ts`, `http/accounts-routes.test.ts` and `runtime/execution/`: 68 files passed, 4 skipped and 1 failed, 694 tests passed, 9 skipped and 1 failed. The failure is `agents/claude-code/transcript-io.test.ts`, its same-size rewrite check on the usage cache (`claude-code/usage.ts`, not touched here). It failed in both batched runs and passed when run alone and with the rest of `test/agents/claude-code/`. The same batch at the base commit `e0ad7500`, without these changes, fails the same test the same way, so it predates P8b.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -217,6 +229,16 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P8b
+
+- Anything on the binary. Nothing was run on a real `claude`, signed in or not. Open: that `--settings <file>` merges with the account's `settings.json` so Puddle's hooks and status line stay in effect (fact 5), that `autoMemoryDirectory` from it is honoured and that Claude writes memory there on both accounts (fact 6), and that a refused key in the per-launch file drops only that file.
+- The store key rule on the installed version (fact 7). The code relies on the 2.1.209 finding that a worktree's store is named after the main root, and on the docs for memory being per repository. The escaping is pinned only against the one name 2.1.209 produced. A repository whose escaped root passes 200 characters gets no file, because Claude's hash for those names was not reproduced, and that limit was not checked on the binary either.
+- Whether Claude writes memory into the folder before it exists or needs it created. Puddle creates it at the first launch, so this does not matter for Puddle launches.
+- Memory written into the store after the first launch of a repository (for example by a TUI started outside Puddle, or by an owner from an older runtime release) is not copied again. It stays in the store and Puddle launches no longer read it.
+- A launch from an older runtime release ignores the file, as designed. Not tested against a pinned older owner.
+- Custom session directories. Create passes the repository, so a session whose directory is outside its project's repository would get the repository's memory. No such case was found in the code, and none is tested.
+- Windows: the rename of the staging folder and the launch file over the same path, and path escaping with a drive letter and backslashes (the rule replaces both with `-`, matching the documented rule, not checked on Windows).
 
 ### P8
 
@@ -285,7 +307,7 @@ Each package lists here what it could not verify and why.
 
 - Claude actually keeping transcripts for the written `cleanupPeriodDays`. No sweep was run. The accepted range comes from the native Windows build (fact 15 is still open for the Linux build).
 - The pre-launch check that refuses a launch when the floor cannot be confirmed was P8 and is now built. A `claude` started outside Puddle still runs with whatever value the account holds.
-- A `claude` started outside Puddle against an account folder, and headless or interactive launches, rely on the value on disk only. P8b adds the per-launch copy.
+- A `claude` started outside Puddle against an account folder, and headless or interactive launches, rely on the value on disk only. P8b adds the per-launch copy, but only while shared config is on.
 - The Settings → Sessions row was not checked in the preview or a browser, in either theme. There is no web test for the row itself, only for its sync entry.
 - Lowering the setting never lowers an account's value, by design. There is no way in Puddle to shorten retention again. An owner who wants that edits the account's `settings.json` by hand.
 - The owned-directory check on win32 and the owner process's plain turn-hook writer racing the floor, as in P1.

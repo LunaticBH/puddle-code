@@ -80,6 +80,8 @@ export class RuntimeAgent {
       sessionId: this.launch.identity.session_id,
       worktreePath: this.launch.identity.canonical_worktree_path,
       skipPermissions: provider.skip_permissions,
+      // Per-launch files the daemon wrote before dispatch (Claude's `--settings`).
+      configDir: provider.config_dir,
       ...(provider.prompt !== undefined ? { prompt: provider.prompt } : {}),
     };
     if (provider.initial_ref && (!this.adapter.capabilities.presetSessionId || provider.resume_ref))

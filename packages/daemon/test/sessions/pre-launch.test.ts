@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -31,9 +31,12 @@ function setup(
   hooks: {
     floor?: (configDir: string) => void;
     apply?: (configDir: string) => void;
+    launchSettings?: () => void;
   } = {},
 ) {
   const steps: Step[] = [];
+  /** Each per-launch settings call: config dir, launch directory, setting on. */
+  const launches: Array<[string, string, boolean]> = [];
   const launch = vi.fn<RuntimeLauncher['launch']>(async (sessionId) => {
     steps.push(['launch', sessionId]);
   });
@@ -54,6 +57,10 @@ function setup(
       compare: () => ({ items: [] }),
       adopt: () => null,
       reset: () => null,
+      launchSettings: async (account, launch) => {
+        hooks.launchSettings?.();
+        launches.push([account.config_dir, launch.launchDir, launch.sharedDir !== null]);
+      },
     },
   };
   const f = fixture({ adapter, runtimeLauncher: { launch } as unknown as RuntimeLauncher });
@@ -93,7 +100,7 @@ function setup(
     launch.mockClear();
     return session;
   };
-  return { f, steps, launch, notices, account, addAccount, create, exited };
+  return { f, steps, launches, launch, notices, account, addAccount, create, exited };
 }
 
 describe('pre-launch apply', () => {
@@ -265,6 +272,47 @@ describe('pre-launch apply', () => {
     expect(steps).toEqual([]);
   });
 
+  it('writes the per-launch settings for the repository on create and the worktree after', async () => {
+    const { f, launches, addAccount, create } = setup();
+    const target = addAccount('work');
+    const session = await create();
+    const worktree = f.service.get(session.id).worktree_path;
+    f.stores.sessions.setStatus(session.id, 'exited');
+    await f.service.resume(session.id);
+    f.stores.sessions.setStatus(session.id, 'exited');
+    await f.service.migrate(session.id, target.id);
+    const account = f.stores.accounts.get(f.ids.account);
+    expect(launches).toEqual([
+      [account.config_dir, f.repoPath, true],
+      [account.config_dir, worktree, true],
+      [target.config_dir, worktree, true],
+    ]);
+  });
+
+  it('still asks the adapter while the setting is off, so it can remove an earlier file', async () => {
+    const { f, launches, create } = setup();
+    f.stores.profiles.patchSettings(f.ids.profile, { sharedAgentConfig: false });
+    await create();
+    expect(launches.map(([, , on]) => on)).toEqual([false]);
+  });
+
+  it('launches after failed per-launch settings and raises one notice', async () => {
+    const { launch, notices, create } = setup({
+      launchSettings: () => {
+        throw new Error('no memory folder for this repository');
+      },
+    });
+    const session = await create();
+    expect(launch).toHaveBeenCalledOnce();
+    expect(notices).toEqual([
+      expect.objectContaining({
+        title: 'Shared agent config not applied',
+        session: session.id,
+        detail: expect.stringContaining('no memory folder'),
+      }),
+    ]);
+  });
+
   it('counts a live runtime owner on the account as a live session', async () => {
     const { f, steps, exited } = setup();
     const session = await exited();
@@ -336,6 +384,25 @@ describe('pre-launch apply with the Claude adapter', () => {
     expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe(
       '# rules edited after the last apply\n',
     );
+  });
+
+  it('gives a Claude launch the shared memory folder of its repository', async () => {
+    const { f, dir, account, preLaunch } = claude();
+    const session = '3e9f6a1e-2f4c-4d1a-9c55-6a1c0e9b2d3f';
+    const file = join(dir, 'puddle-launch', `${session}.json`);
+    f.stores.profiles.patchSettings(f.ids.profile, { sharedAgentConfig: true });
+    const outcome = await preLaunch.prepare(session, account, claudeCode, f.repoPath);
+    expect(outcome).toEqual({ sharedConfigError: null });
+    const settings = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    expect(settings).toEqual({
+      autoMemoryDirectory: expect.stringContaining(
+        join(f.paths.profileSharedDir(f.ids.profile, 'claude-code'), 'memory'),
+      ),
+      cleanupPeriodDays: 3650,
+    });
+    f.stores.profiles.patchSettings(f.ids.profile, { sharedAgentConfig: false });
+    await preLaunch.prepare(session, account, claudeCode, f.repoPath);
+    expect(existsSync(file)).toBe(false);
   });
 
   it('refuses a corrupt settings.json and leaves it as it was', async () => {

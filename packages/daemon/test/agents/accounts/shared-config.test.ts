@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   rmdirSync,
@@ -21,6 +22,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfileSharedConfig } from '../../../src/agents/accounts/shared-config.js';
 import { LEDGER_FILE } from '../../../src/agents/accounts/shared-files.js';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
+import { claudeProjectKey } from '../../../src/agents/claude-code/launch-settings.js';
 import { CLAUDE_STANDING_RULES } from '../../../src/agents/claude-code/shared/standing-rules.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { openDatabase } from '../../../src/db/db.js';
@@ -30,6 +32,7 @@ import { ProfileStore } from '../../../src/db/stores/profiles.js';
 import { KeyedMutex } from '../../../src/git/mutex.js';
 import { ensureHome, resolvePaths, type PuddlePaths } from '../../../src/paths.js';
 import { fakeAdapter } from '../../helpers/daemon-fixtures.js';
+import { initRepo } from '../../helpers/git-fixtures.js';
 
 /**
  * Shared profile config (SPEC §5): one CLAUDE.md for every Claude account of a
@@ -926,5 +929,74 @@ describe('skill links', () => {
     await manager.applyAccount(work);
     expect(await manager.resetItem(work, 'skills', 'skills/review')).toBeNull();
     expect(await manager.adoptItem(work, 'skills', 'skills/review')).toBeNull();
+  });
+});
+
+describe('per-launch memory settings', () => {
+  const SESSION = '2d8f6a1e-2f4c-4d1a-9c55-6a1c0e9b2d3f';
+  const launchFile = (a: Account) => join(a.config_dir, 'puddle-launch', `${SESSION}.json`);
+
+  it('writes the launch file and the shared memory folder while the setting is on', async () => {
+    const work = account('work');
+    turnOn();
+    const repo = realpathSync(initRepo());
+    const key = claudeProjectKey(repo)!;
+    const store = join(paths.profileSessionsDir(profileId, 'claude-code'), key, 'memory');
+    mkdirSync(store, { recursive: true });
+    writeFileSync(join(store, 'MEMORY.md'), '- shared fact\n');
+    await manager.prepareLaunch(work, SESSION, repo, 3650);
+    const memory = join(sharedDir(), 'memory', key);
+    expect(JSON.parse(readFileSync(launchFile(work), 'utf8'))).toEqual({
+      autoMemoryDirectory: memory,
+      cleanupPeriodDays: 3650,
+    });
+    expect(readFileSync(join(memory, 'MEMORY.md'), 'utf8')).toBe('- shared fact\n');
+    // The account's launch arguments now carry the file.
+    expect(
+      claudeCode.launchArgs({
+        worktreePath: repo,
+        sessionId: SESSION,
+        skipPermissions: false,
+        configDir: work.config_dir,
+      }),
+    ).toEqual(['--session-id', SESSION, '--settings', launchFile(work)]);
+  });
+
+  it('writes nothing and removes an earlier file while the setting is off', async () => {
+    const work = account('work');
+    const repo = realpathSync(initRepo());
+    turnOn();
+    await manager.prepareLaunch(work, SESSION, repo, 3650);
+    profiles.patchSettings(profileId, { sharedAgentConfig: false });
+    await manager.prepareLaunch(work, SESSION, repo, 3650);
+    expect(existsSync(launchFile(work))).toBe(false);
+    const home = account('home');
+    await manager.prepareLaunch(home, SESSION, repo, 3650);
+    expect(existsSync(join(home.config_dir, 'puddle-launch'))).toBe(false);
+    expect(
+      claudeCode.launchArgs({
+        worktreePath: repo,
+        sessionId: SESSION,
+        skipPermissions: false,
+        configDir: work.config_dir,
+      }),
+    ).toEqual(['--session-id', SESSION]);
+  });
+
+  it('refuses an account outside the profiles tree before the adapter runs', async () => {
+    turnOn();
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-foreign-launch-'));
+    const foreign = { ...account('work'), config_dir: outside };
+    await expect(
+      manager.prepareLaunch(foreign, SESSION, realpathSync(initRepo()), 3650),
+    ).rejects.toThrow(/outside the Puddle profiles directory/);
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it('does nothing for an agent without the hook', async () => {
+    turnOn();
+    const other = account('other', 'fake');
+    await manager.prepareLaunch(other, SESSION, realpathSync(initRepo()), 3650);
+    expect(existsSync(join(other.config_dir, 'puddle-launch'))).toBe(false);
   });
 });

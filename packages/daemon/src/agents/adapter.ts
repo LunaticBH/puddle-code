@@ -36,6 +36,11 @@ export interface LaunchOpts {
   /** First prompt, already including any onboarding preamble. */
   prompt?: string;
   skipPermissions: boolean;
+  /**
+   * The account's config dir, for adapters that pass per-launch files the
+   * daemon wrote there (Claude's `--settings`). Absent from older callers.
+   */
+  configDir?: string;
 }
 
 export interface StatusPatterns {
@@ -214,6 +219,20 @@ export interface SharedApplyContext {
   accountIdle: boolean;
 }
 
+/** What the core passes to the per-launch hook of the pre-launch step. */
+export interface SharedLaunchContext {
+  /** The Puddle session about to launch. */
+  sessionId: string;
+  /** The directory the agent starts in, or for a new session its repository. */
+  launchDir: string;
+  /** The (profile, agent) shared folder, or null while the setting is off. */
+  sharedDir: string | null;
+  /** The canonical conversation store root of the (profile, agent). */
+  storeRoot: string;
+  /** The profile's transcript retention floor, in days. */
+  retentionDays: number;
+}
+
 /**
  * Shared profile config hooks. The core owns when they run, the mutex and the
  * owned-directory checks. The adapter owns which files make up its config.
@@ -270,6 +289,13 @@ export interface SharedConfigHooks {
     name: string,
     expected?: SharedItemExpectation,
   ): SharedConfigItem | null;
+  /**
+   * Writes the per-launch files for one session before its launch is
+   * dispatched, or removes them when `sharedDir` is null. Runs at every
+   * launch and resume of the account, whether the setting is on or off.
+   * Optional: without it a launch carries nothing extra.
+   */
+  launchSettings?(account: Pick<Account, 'config_dir'>, launch: SharedLaunchContext): Promise<void>;
 }
 
 /**

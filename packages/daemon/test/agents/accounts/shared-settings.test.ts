@@ -294,6 +294,7 @@ describe('overlay refusals', () => {
     ['statusLine', '{"statusLine": {"type": "command", "command": "true"}}'],
     ['cleanupPeriodDays', '{"cleanupPeriodDays": 0}'],
     ['cleanupPeriodDays', '{"cleanupPeriodDays": 5000}'],
+    ['autoMemoryDirectory', '{"autoMemoryDirectory": "/srv/memory"}'],
     ['__proto__', '{"__proto__": {"polluted": true}}'],
   ])('refuses an overlay carrying %s and writes nothing', async (key, extra) => {
     const work = account('work');
