@@ -287,3 +287,45 @@ Windows sweep.
 
 > **Placeholder: stage not built.** Planned checks: CI on both Windows runners, the release
 > workflow, the release script and architecture tests, and rows 1 to 9, 23 and 24. Results: none.
+
+## Stage 2 progress
+
+Stage 2 is built in nine packages, in order. Each entry records what the package built, what was
+run and where, and what is not verified. Nothing here is a support claim.
+
+### Windows baseline of the daemon test project
+
+Measured on 2026-12-05 on Windows 11 x64 with Node 24.14.1, at `507b3e7e` (stage 1 plus the
+process guard), before any terminal or process work:
+
+| Daemon test project | Files | Tests |
+| ------------------- | ----- | ----- |
+| Pass                | 158   | 1,504 |
+| Fail                | 254   | 1,301 |
+| Skipped             | 17    | 180   |
+
+The run took 1,006 seconds. No test process was left running afterwards and the run's temporary
+directory was removed. Passing files by area: agents 21 of 38, compilation 3 of 7, db 6 of 7, host 14
+of 46, http 10 of 15, huddle 39 of 105, integration 0 of 1, network 2 of 4, notebooks 7 of 7, pty 19
+of 22, puddlang 0 of 2, runtime 20 of 81, security 4 of 6, sessions 7 of 24, storage 4 of 10,
+updates 15 of 46, worktrees 2 of 6.
+
+The 158 passing files are the daemon gate for stage 2. Run alone they all pass (1,055 tests, 165
+seconds). Every later package must keep the gate fully green and add the files it makes pass, so
+the gate only grows. The figures above are the measure each package is compared with.
+
+### S2-1 Daemon test harness on Windows
+
+- Built (`507b3e7e`): the daemon test project resolves `@puddle/shared/node/platform` to the shared
+  source, and gains a process guard. Each file's registered teardowns run after it. On Windows every
+  run gets its own temporary directory, and a process that still names that directory when the run
+  ends is stopped and fails the run. Off Windows the guard does nothing.
+- Run on Windows: the guard's own 14 tests, the shared tests (53 files, 415 tests), typecheck and
+  lint pass. A deliberately leaked child process that ignored termination was named, stopped, and
+  failed its run. The full daemon project ran to completion with the guard in place (the baseline
+  above).
+- Differences from the fork: the guard's helpers take an injected process table so they can be
+  tested, and a process matches a run only when its command line holds the whole run directory path,
+  where the fork matched any substring. The fork's helpers for stopping terminals in fixtures arrive
+  with the terminal seam in S2-4.
+- Not verified: the Linux run of this package is recorded with the package that follows it.
