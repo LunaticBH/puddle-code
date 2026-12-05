@@ -655,3 +655,8 @@ Taken 2026-12-05.
 - A limit naming another segment than the binding's active one, or coming from a terminal placement, rejects the whole state observation, the same rule attention follows. In a consistent owner this cannot happen, because the owner tags the limit with its current segment and clears it on every switch.
 - A lost owner keeps its row open, and so does a natural exit. Consumers must check the runtime binding before acting on a row.
 - `runtime/state/limit.ts` now takes its types from `@puddle/shared`. `limitCondition()` stays for the owner test fixture.
+
+2026-12-05, P9b review:
+
+- Retirement had no test with an open limit row. `reconcile.test.ts` now retires a real owner after a stop (row cleared), a natural exit (row open) and a SIGKILL after stop intent (row open, binding interrupted). No code changed: the behaviour already held, and removing the final `applyState` makes the stop case fail.
+- For P10 and P14b: a retirement that takes the interrupted branch never applies a final state. That covers a lost owner and an owner whose final journal is not fully persisted, even after a deliberate stop. Its row stays open, so both packages must read the binding state (`interrupted`, `exited`) and stop intent, not only `cleared_at`.

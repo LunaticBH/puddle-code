@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import {
@@ -645,3 +645,77 @@ it('observes a limit the real owner sees on its screen into the session placemen
     f.db.close();
   }
 });
+
+// Retirement settles the open row from the owner's final state alone: the attached
+// control stream is closed first, so no live refresh can clear it before retire().
+it.each(['stop', 'exit', 'lost-after-stop'] as const)(
+  'settles an open limit row when retiring an owner (%s)',
+  async (ending) => {
+    const f = runtimeDatabase('interactive');
+    try {
+      const owner = launchOwner(f.home, f.binding.runtime_id, 'provider-owner.mjs');
+      await waitForOwner(owner, f.directory);
+      const attached = await RuntimeClient.open(f.home, f.launch, f.controller.record);
+      clients.push(attached);
+      await f.reconciler.attach(f.binding.runtime_id, attached);
+      const main = attached.state!.terminals.find((term) => term.term === 'agent')!;
+      await attached.request({
+        placement: placement(attached),
+        t: 'input',
+        term: 'agent',
+        generation: main.generation,
+        source: 'human',
+        data: "printf 'RUNTIME_LIMIT_%s\\n' REACHED\n",
+      });
+      await vi.waitFor(
+        () =>
+          expect(f.reconciler.limits.current(f.binding.runtime_id)).toMatchObject({
+            sessionId: f.session.id,
+            source: 'screen',
+          }),
+        { timeout: 10_000 },
+      );
+      const limit = f.reconciler.limits.current(f.binding.runtime_id)!;
+      attached.close();
+      const client = await RuntimeClient.open(f.home, f.launch, f.controller.record);
+      clients.push(client);
+      const exited = once(owner.child, 'exit');
+      if (ending === 'stop') {
+        await client.request({ placement: placement(client), t: 'stop' });
+      } else if (ending === 'exit') {
+        await client.request({
+          placement: placement(client),
+          t: 'input',
+          term: 'agent',
+          generation: main.generation,
+          source: 'human',
+          data: 'exit\n',
+        });
+      } else {
+        f.runtimes.requestStop(f.binding.runtime_id, f.session.id, f.binding.runtime_id);
+        owner.child.kill('SIGKILL');
+      }
+      await exited;
+      expect(f.reconciler.limits.current(f.binding.runtime_id)).toEqual(limit);
+      expect(await f.reconciler.retire(f.binding.runtime_id)).toBe(true);
+      expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe(
+        ending === 'lost-after-stop' ? 'interrupted' : 'exited',
+      );
+      if (ending === 'stop') {
+        // A deliberate stop clears the condition in the owner's final state.
+        expect(f.reconciler.limits.current(f.binding.runtime_id)).toBeNull();
+        expect(f.reconciler.limits.history(f.binding.runtime_id)).toEqual([
+          { ...limit, clearedAt: expect.any(String) },
+        ]);
+      } else {
+        // A natural exit keeps it. A lost owner never applies a final state, so its
+        // row stays open even after stop intent: consumers check the binding state.
+        expect(f.reconciler.limits.current(f.binding.runtime_id)).toEqual(limit);
+        expect(f.reconciler.limits.history(f.binding.runtime_id)).toEqual([limit]);
+      }
+    } finally {
+      await f.reconciler.close();
+      f.db.close();
+    }
+  },
+);

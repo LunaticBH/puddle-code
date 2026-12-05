@@ -282,8 +282,7 @@ Each package lists here what it could not verify and why.
 
 - An older daemon talking to a new owner. The schema strips the unknown field and the event type is ignored by `parseRuntimeMessage`, which the existing future-event test covers, but no daemon built from an older release was run against this owner.
 - A new daemon adopting a live owner from an older release over a real upgrade. The scripted owner stands in for it.
-- Retirement: the final state an owner persists is applied through the same code, so a clean exit after a deliberate stop should clear the row and a natural exit should keep it open. No test retires an owner with a limit.
-- A lost owner leaves its row open. That is deliberate, but P10 and P14b must check the runtime binding before acting on a row.
+- A lost owner leaves its row open, even after a deliberate stop. That is deliberate, but P10 and P14b must check the runtime binding before acting on a row, not only `cleared_at`. Retirement is now covered (added after review): `reconcile.test.ts` retires a real owner holding a screen limit after a stop (row cleared), a natural exit (row open) and a SIGKILL after stop intent (binding interrupted, row open). The control stream is closed first, so only the retirement path settles the row. An owner that exits after a stop with `persistence_pending` or a journal cursor mismatch takes the same interrupted path as the SIGKILL case. That exact state was not produced in a test.
 - Anything on the binary, for the same reasons as P9a.
 
 ### P9a
