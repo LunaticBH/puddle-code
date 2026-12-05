@@ -1,7 +1,7 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { windowsProcessTree, type WindowsProcess } from '@puddle/shared/node/platform';
 import {
   conptyRootBounds,
@@ -13,7 +13,16 @@ import {
 
 /** A runtime owner's ConPTY roots record (stage 2 plan, S2-4), on every OS. */
 describe('the ConPTY roots record', () => {
-  const file = () => ptyRootsFile(mkdtempSync(join(tmpdir(), 'puddle-pty-roots-')));
+  const directories: string[] = [];
+  const directory = () => {
+    const made = mkdtempSync(join(tmpdir(), 'puddle-pty-roots-'));
+    directories.push(made);
+    return made;
+  };
+  afterEach(() => {
+    for (const made of directories.splice(0)) rmSync(made, { recursive: true, force: true });
+  });
+  const file = () => ptyRootsFile(directory());
   const owner = { pid: 42, createdAtMs: 900 };
   const roots = [
     { pid: 10, startedAtMs: 1000, spawnedAtMs: 1010 },
@@ -42,7 +51,7 @@ describe('the ConPTY roots record', () => {
 
   it('reports a write it could not make, without throwing', () => {
     // Its directory is a file: nothing can be written below it.
-    const blocker = join(mkdtempSync(join(tmpdir(), 'puddle-pty-roots-')), 'file');
+    const blocker = join(directory(), 'file');
     writeFileSync(blocker, '');
     const path = ptyRootsFile(blocker);
     expect(writePtyRoots(path, owner, roots)).toBe(false);
