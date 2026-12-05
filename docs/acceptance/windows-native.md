@@ -697,11 +697,11 @@ Linux, Ubuntu 24.04 under WSL2 with Node 22.23.5, after each package's review fi
 typecheck, lint, build, then the whole test suite in five shards. Typecheck, lint and build passed
 every time.
 
-| Package | Tip        | Test files                       | Failing files not in the upstream baseline                |
-| ------- | ---------- | -------------------------------- | --------------------------------------------------------- |
-| S2-4b   | `7ef4edad` | 746 passed, 4 failed, 18 skipped | none                                                      |
-| S2-5    | `04dc5465` | 750 passed, 5 failed, 15 skipped | none                                                      |
-| S2-6    | `b7583e22` | 5 failed (file totals not kept) | `huddle/controller/adoption`, `huddle/operations/two-agents` |
+| Package | Tip        | Test files                       | Failing files not in the upstream baseline                   |
+| ------- | ---------- | -------------------------------- | ------------------------------------------------------------ |
+| S2-4b   | `7ef4edad` | 746 passed, 4 failed, 18 skipped | none                                                         |
+| S2-5    | `04dc5465` | 750 passed, 5 failed, 15 skipped | none                                                         |
+| S2-6    | `b7583e22` | 5 failed (file totals not kept)  | `huddle/controller/adoption`, `huddle/operations/two-agents` |
 
 - Both S2-6 files failed with `SqliteError: database is locked`, the upstream race described under
   the earlier re-checks. Each was measured with six runs alone on each tip. `adoption` passed 6 of 6
@@ -719,3 +719,47 @@ two and a half minutes, so it is run alone at each batch boundary.
 Still not run for real on this machine: PowerShell 7 (`pwsh.exe` is not installed, so its five
 real-shell cases skip), a host in ConstrainedLanguage mode, and a PowerShell session inside a
 running Windows owner, which needs S2-9.
+
+### S2-7 Owner-side lifetime: boot identity, `windows` kind, job check, console reap
+
+- Built: a Windows boot identity (`shared/src/node/installation/boot.ts`): a version 8 UUID derived
+  from SHA-256 of the installation's `MachineGuid` and the memory manager's `BootId`, read with
+  System32's `reg.exe` in the 64-bit view, null when either value is missing, malformed, of the
+  wrong type or past its bound, or the GUID is zero. The runtime storage kind `windows` (runtime
+  1.3, amended in PROTOCOL.md): recordable, but dispatch refuses it before any record, it defines
+  no service, and its removal is never taken as proven until the supervisor can answer (S2-9). A
+  Windows `host_session` owner runs `requireNoKillOnCloseJob` in place of the process-group check:
+  the helper's `job` verb, started detached, and an unknown answer or a job that kills on close
+  refuses. `resolveInstalledRuntimeRelease` takes `bin\node.exe` on Windows when the tree has one,
+  else `bin\node`, with no execute-bit check there. `pty/console-reap.ts` ends what a dead owner
+  left on its consoles from its `pty-roots.json`, only once the recorded owner's pid and creation
+  time no longer run, and keeps the record when no helper can tell consoles apart. The reconciler
+  reaps before `retire` retires a Windows runtime and before maintenance retires its result
+  reservations. Host claims and the memory ledger refuse a junction, or a file replaced between
+  the lstat and the open, by comparing the opened file's volume and exact file id with the one
+  observed.
+- Run on Windows, on this machine, all passing: `host/installation/boot.test.ts` (injected
+  registry answers on every OS, and the real registry read twice giving one UUID),
+  `shared/test/runtime.test.ts` (the `windows` kind and its name rule),
+  `runtime/lifecycle/windows-lifetime.test.ts` (the job check and the lifetime seam with injected
+  readers and platforms, the POSIX process-group call kept off Windows, the release names, and
+  the real job check: refused in the vitest worker's libuv job and under the job host's
+  kill-on-close job, passed under its breakaway-ok job, through the built daemon),
+  `runtime/lifecycle/windows-kind.test.ts`, `pty/console-reap.test.ts` (stand-in table and helper
+  on every OS: recorded and untold consoles, a reused owner, host or root pid, the root last after
+  the console-close grace, no helper, idempotence), `pty/console-reap-windows.test.ts` (a stand-in
+  owner process with the built `PtyManager` and a roots record runs `cmd.exe` that started a GUI
+  programme, a `Start-Process` child and a node child ignoring the console close; the reap refuses
+  while it runs, and after `taskkill /F` ends the ignoring child and the recorded host and spares
+  the GUI programme, the `Start-Process` child and an unrelated process; a record naming the live
+  owner's pids with other creation times ends nothing), `runtime/controller/console-reap.test.ts`
+  (the reconciler's reap order, on every OS with injected platforms) and
+  `security/claims-reparse.test.ts` (a junction at a claim file and at the memory ledger, and a
+  replaced claim file, are refused). The job host fixture now passes arguments to its programme.
+  Six files join the gate, which grew from 210 to 216 files. The gate passes in three parts (216
+  files, 1489 tests passed, 27 skipped), the shared tests pass (53 files, 438 tests) and
+  `windows-pty-teardown.test.ts`, run alone, passes 24 of 24.
+- Not verified: the Linux and macOS runs of the changed files, whether `BootId` changes across a
+  Fast Startup boot (HiberbootEnabled is 0 here), a job above the innermost one that kills on close
+  (the helper reads one job), a real owner dispatched through WMI reading `ok 0 0 0`, and the reap
+  of a real runtime owner by a running daemon, which needs S2-9.
