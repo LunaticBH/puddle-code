@@ -46,6 +46,7 @@ import { RuntimeObservations } from './state/observations.js';
 import { RuntimeSegments } from './state/segments.js';
 import { TerminalTheme } from '../pty/terminal-theme.js';
 import { RuntimeAttentionState } from './state/attention.js';
+import { RuntimeLimitState, type RuntimeLimit } from './state/limit.js';
 import { TerminalAgentMonitor } from '../sessions/terminal-agent-monitor.js';
 import { TerminalProcessReader } from '../pty/foreground-process.js';
 import { RuntimeTitles } from './state/titles.js';
@@ -81,6 +82,12 @@ export class RuntimeHost {
   private readonly attention = new RuntimeAttentionState((attention) =>
     this.event({ t: 'attention-state', cursor: ++this.eventCursor, attention }),
   );
+  /**
+   * Usage-limit evidence for the current segment. Owner-internal: nothing
+   * leaves the process until the daemon observes it (account switching P9b).
+   * A deliberate stop clears it, a natural exit keeps it.
+   */
+  private readonly limits = new RuntimeLimitState(() => undefined);
   private expectedExit = false;
   private terminalAgents: TerminalAgentMonitor | null = null;
   private terminalProcesses: TerminalProcessReader | null = null;
@@ -213,6 +220,10 @@ export class RuntimeHost {
           adapters.get(host.launch.provider.id),
           {
             writeInput: (data) => host.ptys.write(id, 'agent', data, 'script'),
+            limit: (source) => {
+              if (source) host.limits.reached(host.segments.state().current.id, source);
+              else host.limits.clear();
+            },
             screen: () => host.ptys.statusOutput(id),
             nativeTurnGap: (ref, turn) => host.nativeTurns?.unmatched(ref, turn),
             nativeTurn: (event) => {
@@ -250,7 +261,10 @@ export class RuntimeHost {
                 host.titles.reset();
               }
               host.event({ t: 'native-lifecycle', cursor, lifecycle, ...binding });
-              if (binding.previous_segment_id !== null) host.attention.clear();
+              if (binding.previous_segment_id !== null) {
+                host.attention.clear();
+                host.limits.clear();
+              }
               host.persistState();
             },
             state: (agent) => {
@@ -289,6 +303,11 @@ export class RuntimeHost {
       await host.stop();
       throw error;
     }
+  }
+
+  /** The owner's usage-limit condition, kept out of `state()` until the wire carries it. */
+  limitCondition(): RuntimeLimit | null {
+    return this.limits.get();
   }
 
   state(): RuntimeState {
@@ -964,6 +983,7 @@ export class RuntimeHost {
         if (request.term === 'agent') {
           this.expectedExit = true;
           this.attention.clear();
+          this.limits.clear();
         }
         this.ptys.kill(stream, request.term);
         break;
@@ -981,6 +1001,7 @@ export class RuntimeHost {
     if (expected) {
       this.expectedExit = true;
       this.attention.clear();
+      this.limits.clear();
     }
     this.stopPromise = this.close();
     return this.stopPromise;

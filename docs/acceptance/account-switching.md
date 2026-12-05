@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8 and P8b built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b and P9a built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -18,7 +18,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P7 settings overlay | done | unit and route tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-keys.ts`, `claude-code/shared-settings.ts`, `claude-code/shared-config.ts`, `agents/accounts/shared-config.ts` (`checkProfile`), `http/routes/profiles.ts` (apply) |
 | P8 pre-launch apply | done | unit tests in WSL (Linux), see Automated coverage | `sessions/pre-launch.ts`, `sessions/service.ts` (create, resume, migrate), `sessions/migration/service.ts`, `agents/accounts/shared-config.ts` (`SharedApplyContext`), `daemon.ts` |
 | P8b per-repository shared memory | done, needs a real signed-in account to confirm | unit and owner tests in WSL (Linux), see Automated coverage. Nothing run on the binary | `claude-code/launch-settings.ts`, `claude-code/index.ts` and `headless.ts` (`--settings`), `claude-code/settings-rules.ts`, `claude-code/shared-settings.ts`, `agents/accounts/shared-config.ts` (`prepareLaunch`), `sessions/pre-launch.ts`, `sessions/service.ts`, `runtime/execution/agent.ts` |
-| P9a limit detection in the runtime owner | not started | | |
+| P9a limit detection in the runtime owner | done, owner-internal until P9b. Patterns need a real limit screen to confirm | unit and in-process owner tests in WSL (Linux), see Automated coverage. Patterns read from the strings of the 2.1.303 binary, nothing run | `pty/status-detector.ts` (`rearmLimit`), `runtime/execution/agent.ts`, `runtime/state/limit.ts`, `runtime/host.ts` (`limitCondition`), `agents/adapter.ts` (`limitFailure`), `claude-code/index.ts` |
 | P9b limit observation in the daemon | not started | | |
 | P10 session limit badge and notification | not started | | |
 | P11a preflight in the daemon | not started | | |
@@ -54,8 +54,8 @@ Claude Code 2.1.303, native Windows build (`claude.exe`), checked 2026-12-05. Ea
 
 Run each check with `claude --version` recorded, in a scratch `CLAUDE_CONFIG_DIR` under a disposable `HOME` and `PUDDLE_HOME`, from a plain terminal, never from an agent shell. Checks marked "login" need one of the owner's signed-in accounts, so the owner runs them or signs in first.
 
-1. The exact TUI text for a session limit, a weekly limit and the "wrapping up" allowance, and whether Puddle's patterns (`packages/daemon/src/agents/claude-code/index.ts:352`) match each. The docs name `You've hit your session limit`, which the current patterns do not match. (login, an account at its limit)
-2. The `StopFailure` payload for a usage limit: the `error` and `error_details` values that reach `puddle-turn.mjs` (`packages/daemon/src/agents/claude-code/control.ts:19`). Auto-continue's trigger depends on it. (login, an account at its limit)
+1. The exact TUI text for a session limit, a weekly limit and the "wrapping up" allowance, and whether Puddle's patterns (`CLAUDE_LIMIT_TEXT` in `packages/daemon/src/agents/claude-code/index.ts`) match each. Since P9a they match the texts found as strings in the 2.1.303 binary (`Usage limit reached` with its suffixes, `You've hit your session limit`, `weekly limit`, `Opus limit`, `Sonnet limit`, `You're out of extra usage`), but none was seen on a real limit screen. (login, an account at its limit)
+2. The `StopFailure` payload for a usage limit: the `error` and `error_details` values that reach `puddle-turn.mjs` (`packages/daemon/src/agents/claude-code/control.ts:19`). Auto-continue's trigger depends on it. The 2.1.303 binary's strings show `error` is one of a fixed set that includes `rate_limit` (also used for a transient 429), with an optional `error_details` message. The hook forwards `error_details || error`, so a usage limit whose details text holds neither `rate_limit` nor a limit text would not be classified. (login, an account at its limit)
 3. Whether Claude's own auto-continue countdown (`Continuing automatically at … · Esc to cancel`) runs inside a Puddle PTY, and whether it fires `Notification` with `quota_auto_resume_*`. (login, an account at its limit)
 4. Whether `claude mcp list` shows claude.ai connectors, and under what names. (login)
 5. Whether `--settings <file>` merges with user `settings.json` so Puddle's hooks and status line stay in effect, and whether a refused key in that file drops only that file.
@@ -219,6 +219,16 @@ Each package adds its test files, the harness and the result here.
 - Neighbours green: `test/agents/` with `sessions/terminal-agent-monitor.test.ts` (46 files passed, 4 skipped, 1 failed), and `sessions/pre-launch`, `shared-sessions`, `conversation-share`, `session-service`, `sessions/migration/`, `http/shared-config-routes` and `http/accounts-routes` (8 files, 154 tests). The one failure is again `agents/claude-code/transcript-io.test.ts`, which fails alone in this clone at `69c35909` too, before P8b.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P9a (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/claude-limit.test.ts` (13 tests, new). The Claude patterns recognise `Usage limit reached` with the wrapping-up, reset and automatic-continuation suffixes, `You've hit your session limit`, `weekly limit`, `Opus limit` and `Sonnet limit` (straight or curly apostrophe) and `You're out of extra usage`, on the screen and as a turn failure. They do not match the monthly spend limit, the context limit, the subagent spawn limit or prose that mentions a weekly limit. `limitFailure` matches the `StopFailure` value `rate_limit` and a 429 `rate_limit_error` message, and none of `overloaded`, `authentication_failed`, `server_error`, `max_output_tokens`, `unknown`, `Claude turn failed` or `Cancelled`.
+- `packages/daemon/test/pty/pty.test.ts`, 2 new tests: after `rearmLimit` the text still in the tail does not fire again, new text split across two chunks does, and the latch holds until the next rearm. Rearming stays correct after the old text has scrolled out of the 2000-character tail. The existing once-only test still passes, so the legacy owner keeps its behaviour.
+- `packages/daemon/test/runtime/state/limit.test.ts` (3 tests, new): one condition per owner with segment, source and time, the same evidence is not a new condition, stronger evidence replaces it with a new id, weaker evidence never downgrades it, a limit in another segment gets its own id, clear notifies once, and callers get copies.
+- `packages/daemon/test/runtime/execution/limit.test.ts` (5 tests, new). A real `RuntimeAgent` for Claude with full native sync, its hooks posting to the owner's signal endpoint, and a fake `claude` that only prints its version on the launch PATH. Limit text in the PTY sets a `screen` condition, the same text left in the tail does not fire twice, a turn start clears it, and a second limit fires again. A `turn_failed` with `rate_limit` or a limit text sets `hook`, one with `Cancelled` or `overloaded` does not, and a later screen match does not downgrade it. A screen condition raised mid-turn is upgraded to `hook` when that turn fails with `rate_limit`. A failed turn for another conversation is ignored, a native switch clears the condition, and a natural exit keeps it.
+- Seen failing first: the two new files under `runtime/` failed to load on the missing `runtime/state/limit.js`, the pattern tests failed by assertion (no `limitFailure`, no match for `You've hit your …`), and the two detector tests failed on the missing `rearmLimit`. All passed once the code was in: 4 files, 51 tests.
+- Neighbours: `runtime/execution/`, `runtime/host.test.ts`, `runtime/state/`, `sessions/terminal-agent-monitor.test.ts` and `pty/`: 48 files passed and 1 failed, 338 tests passed, 8 skipped and 1 failed. The failure was `runtime/execution/agent.test.ts`, its headless case, with `Unsafe host memory ledger file link count: managed-memory.sqlite-journal (0)` while acquiring a controller. That file passed all 6 tests when run again alone. It touches the host memory ledger, not limits, so it is recorded as a timing flake. A final run of the four new files with `runtime/execution/`, `runtime/state/`, `runtime/host.test.ts` and `sessions/terminal-agent-monitor.test.ts` passed: 29 files, 194 tests. `test/agents/` (every adapter iteration, `transcript-io.test.ts` included): 47 files passed and 4 skipped, 505 tests passed and 9 skipped.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ### Browser check of Settings → Sessions (2026-12-05, UI-only preview)
 
 - Run with `vite --mode ui-preview` from the Linux clone, sample data and no daemon, in a 1280 by 800 window, dark and light.
@@ -254,6 +264,14 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P9a
+
+- The host wiring in the separate owner process: tagging the condition with the current segment, and clearing it on a deliberate stop, on killing the agent terminal and on a segment change. The condition is owner-internal until P9b, so an out-of-process owner test has nothing to read. The state class and `RuntimeAgent` are tested in process. P9b's owner tests should cover the wiring once the field is on the wire.
+- Anything on the binary. The patterns come from strings inside the 2.1.303 binary, read without running it. No real limit screen, `StopFailure` payload or Claude auto-continue countdown was seen (facts 1 to 3).
+- Codex: its `limitReached` pattern now drives the screen condition in the runtime owner, but Codex has no `limitFailure`, and no Codex limit screen was checked.
+- An agent without hook signals (fallback native sync) keeps a screen condition until it switches conversation or stops, because plain output never clears it. Not exercised with a fallback owner.
+- A `StopFailure` for a turn whose start the control never saw (for example right after an owner restart) is not classified. Not tested on purpose: it fails closed.
 
 ### P8b
 

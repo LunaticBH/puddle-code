@@ -17,8 +17,11 @@ import { RuntimeSignals } from './signals.js';
 import { pinRuntimeAssets } from './assets.js';
 import { runtimeDirectory } from '../ownership/storage.js';
 import type { RuntimeByteAllowance } from '../resources/budget.js';
+import type { RuntimeLimitSource } from '../state/limit.js';
 
 interface AgentObservers {
+  /** The owner's usage-limit evidence changed, or null when it cleared. */
+  limit?(source: RuntimeLimitSource | null): void;
   nativeTurn?(event: AgentNativeTurn): void;
   nativeTurnGap?(ref: string, turn: string): void;
   screen?(): Promise<string>;
@@ -41,6 +44,7 @@ export class RuntimeAgent {
   private status: RuntimeAgentState['status'] = 'starting';
   private ref: string | null = null;
   private signalled = false;
+  private limit: RuntimeLimitSource | null = null;
   private closed = false;
   private retainedSidecars: number[] = [];
 
@@ -65,6 +69,8 @@ export class RuntimeAgent {
         onStatus: (status) => {
           if (!this.signalled) this.setStatus(status);
         },
+        // The tail is fed whether or not hooks signal, so this works on hooked agents too.
+        onLimitReached: () => this.reachLimit('screen'),
       },
       2000,
       observers.screen
@@ -234,6 +240,16 @@ export class RuntimeAgent {
     if ('turn_id' in signal) {
       const state = this.resource?.control?.signal?.(signal);
       if (state) this.signalStatus(state);
+      // Only a failure the control accepted for the current conversation counts:
+      // a late hook from a previous conversation says nothing about this one.
+      if (
+        state &&
+        signal.event === 'turn_failed' &&
+        signal.agent_session_ref === this.ref &&
+        signal.error !== undefined &&
+        this.adapter.statusPatterns.limitFailure?.some((re) => re.test(signal.error!)) === true
+      )
+        this.reachLimit('hook');
       return this.resource?.control?.signal !== undefined;
     }
     const parsed = runtimeLifecycleSchema.safeParse(signal);
@@ -253,6 +269,8 @@ export class RuntimeAgent {
         return false;
       }
       this.ref = ref;
+      // A native switch starts a conversation that has not hit anything yet.
+      this.clearLimit();
     }
     this.resource?.control?.lifecycle?.(
       lifecycle.agent_session_ref,
@@ -266,7 +284,26 @@ export class RuntimeAgent {
   private signalStatus(state: 'working' | 'waiting_input'): void {
     if (this.closed) return;
     this.signalled = true;
+    // New work means the limit no longer holds. Output alone is not work: a
+    // limit screen redraws too.
+    if (state === 'working') this.clearLimit();
     this.setStatus(state === 'working' ? 'running' : 'waiting_input');
+  }
+
+  /** The usage-limit evidence currently held, kept after the agent exits on its own. */
+  limitSource(): RuntimeLimitSource | null {
+    return this.limit;
+  }
+  private reachLimit(source: 'screen' | 'hook'): void {
+    if (this.closed || this.limit === source || this.limit === 'hook') return;
+    this.limit = source;
+    this.observers.limit?.(source);
+  }
+  private clearLimit(): void {
+    this.detector.rearmLimit();
+    if (this.limit === null) return;
+    this.limit = null;
+    this.observers.limit?.(null);
   }
   private setStatus(status: RuntimeAgentState['status']): void {
     if (this.closed || this.status === status) return;

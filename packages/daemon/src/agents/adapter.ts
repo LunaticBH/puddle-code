@@ -48,7 +48,14 @@ export interface StatusPatterns {
   screen?: { waitingInput: RegExp[]; busy: RegExp[] };
   waitingInput: RegExp[];
   busy?: RegExp[];
+  /** Usage-limit text in the PTY output. A match only marks the session, since model output can print it. */
   limitReached?: RegExp[];
+  /**
+   * Usage-limit errors in a native `turn_failed` signal. The runtime owner
+   * records a match as hook evidence of a limit, which automatic continuation
+   * may act on. Absent: failed turns are never classified.
+   */
+  limitFailure?: RegExp[];
 }
 
 export interface SessionRefContext {

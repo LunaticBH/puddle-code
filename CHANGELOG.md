@@ -46,6 +46,8 @@ Past releases: see docs/changelogs/.
 #### Added
 
 - Pass the per-launch Claude settings file the daemon wrote for a session with `--settings`, so owners launched from this release use the shared per-repository memory folder.
+- Detect a usage limit inside the runtime owner, from limit text in the agent's output or from a Claude `StopFailure` turn failure classified as a rate limit, and keep it as one condition that clears on the next turn, a conversation switch or a stop. A second limit in the same session is detected again. Nothing reports it to the daemon yet.
+- Recognise Claude Code's `You've hit your session limit`, `weekly limit`, `Opus limit` and `Sonnet limit` messages as usage limits, read from the 2.1.303 binary.
 
 #### Fixed
 

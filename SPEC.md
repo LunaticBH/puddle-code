@@ -2606,7 +2606,12 @@ export interface AgentAdapter {
   // Render the conversation as readable text (for cross-agent hand-off). Falls back
   // to the puddle PTY log tail when the agent's native format can't be parsed.
   exportTranscript?(ref: string, account: AccountRow, worktree: string): Promise<string>;
-  statusPatterns: { waitingInput: RegExp[]; busy?: RegExp[]; limitReached?: RegExp[] };
+  statusPatterns: {
+    waitingInput: RegExp[];
+    busy?: RegExp[];
+    limitReached?: RegExp[]; // usage-limit text in the PTY output
+    limitFailure?: RegExp[]; // usage-limit errors in a native turn_failed signal
+  };
 }
 ```
 
@@ -2701,6 +2706,15 @@ Two tiers, surfaced as one "Continue on…" action in the session menu (and offe
   Implemented as `POST /api/sessions/:id/handoff {account_id}` (§6), which **returns the new session, not the one in the path** — the reason it is a separate endpoint from `/migrate` rather than a same-agent/different-agent branch of it. The new session reuses the source's directory through the existing `join_worktree` path, so no second `git worktree add` happens and the reuse correctly skips onboarding. The source session is **left running and untouched** (an earlier draft of this section said it "remains in its terminal state"; hand-off does not require it to have exited), and the pair is linked by `handed_off_to` / `handed_off_from` event rows rather than a new column.
 
 **Limit detection**: adapters may provide `limitReached` patterns (e.g. Claude Code's usage-limit message). On match, the session is badged in the sidebar and the notification (Phase 8) offers "Continue on…" directly — turning the out-of-credit moment from a dead end into two clicks.
+
+The badge and notification are not built yet (account switching P10). What exists is detection inside the independent runtime owner:
+
+- The owner keeps one replaceable limit condition, `{ id, segment_id, observed_at, source }`, beside attention. It is owner-internal: it is not in `RuntimeState` and no event carries it until the daemon observes it (P9b).
+- `source` is `screen` when `limitReached` matches the ANSI-stripped PTY tail, and `hook` when a native `turn_failed` signal for the current conversation, accepted by the provider control, carries an error that matches `limitFailure`. A screen match can come from model output that prints the phrase, so only `hook` (and a later `status_row`, which nothing produces yet) may drive an automatic switch.
+- Stronger evidence replaces the condition with a new id. Weaker evidence never downgrades it.
+- A `working` signal (a hook turn start or status signal), a native conversation switch and a deliberate stop clear it. Plain output does not, since a limit screen redraws. A natural exit keeps it. An agent without hook signals keeps a screen condition until it switches conversation or stops.
+- After a clear, only limit text that arrives later can fire again, so the old text still in the 2000-character tail never fires twice. The legacy owner keeps its once-per-detector behaviour and its `limit_reached` event.
+- Claude Code: `limitReached` matches `Usage limit reached`, `out of extra usage` and `You've hit your session, weekly, Opus or Sonnet limit`. `limitFailure` matches those and `rate_limit`, the `StopFailure` error value. These were read from the strings in the 2.1.303 binary, not seen on a real limit screen. A transient 429 also reports `rate_limit`.
 
 ## 6. API surface
 

@@ -118,6 +118,29 @@ const execFileAsync = promisify(execFile);
  * — deliberately NOT done: it fabricates environment state every tool in the
  * session reads, to fix one agent's setting.
  */
+
+/**
+ * Usage-limit texts. Checked 2026-12-05 by reading the strings inside the
+ * Claude Code 2.1.303 binary, not on a real limit screen (that needs a signed-in
+ * account at its limit). The TUI shows `Usage limit reached` with a suffix
+ * (` · wrapping up`, ` · limit resets …`, ` again · continuing automatically …`),
+ * composes `You've hit your <name>` from the window names `session limit`,
+ * `weekly limit`, `Opus limit` and `Sonnet limit`, and shows
+ * `You're out of extra usage`. The spend, fast-mode and context limits are left
+ * out: another account does not help with those.
+ *
+ * The `StopFailure` hook payload carries `error`, one of a fixed set that
+ * includes `rate_limit`, and an optional `error_details` message. The turn hook
+ * forwards `error_details || error` (`control.ts`), so `limitFailure` matches
+ * `rate_limit` and the texts above. 2.1.303 also reports a transient 429 as
+ * `rate_limit`, which this cannot tell apart from a usage limit.
+ */
+const CLAUDE_LIMIT_TEXT = [
+  /usage limit reached/i,
+  /out of extra usage/i,
+  /you['’]ve hit your (session|weekly|opus|sonnet) limit/i,
+];
+
 export const claudeCode: AgentAdapter = {
   runtimeAssets: claudeRuntimeAssets,
   scriptedTurns: true,
@@ -383,7 +406,8 @@ export const claudeCode: AgentAdapter = {
     // "│ >" when idle; "esc to interrupt" is shown while working.
     waitingInput: [/│\s?>/],
     busy: [/esc to interrupt/i],
-    limitReached: [/usage limit reached/i, /out of extra usage/i],
+    limitReached: CLAUDE_LIMIT_TEXT,
+    limitFailure: [/rate_limit/i, ...CLAUDE_LIMIT_TEXT],
   },
 };
 
