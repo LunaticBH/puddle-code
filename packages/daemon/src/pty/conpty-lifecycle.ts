@@ -216,11 +216,16 @@ export class ConptyLifecycle implements ConptyPtys {
   private readonly spawnPty: typeof pty.spawn;
   /** The teardowns still ending what exited PTYs' consoles held. */
   private readonly teardowns = new Set<Promise<unknown>>();
-  /** Every PTY whose exit is not reported yet, for the roots record. */
+  /**
+   * Every PTY whose teardown is not over, for the roots record: one whose
+   * exit is reported stays while its teardown still ends what its console
+   * held, so that a reap after this process dies can end the rest.
+   */
   private readonly attached = new Set<ConptyPty>();
   /** This process as the roots record names it; null until known, or when it cannot be. */
   private owner: PtyRootsOwner | null = null;
-  private readonly identified: Promise<PtyRootsOwner | null>;
+  /** The attempt in flight to name this process; null between attempts. */
+  private identifying: Promise<PtyRootsOwner | null> | null = null;
   private warned = false;
 
   constructor(options: ConptyLifecycleOptions = {}) {
@@ -230,7 +235,26 @@ export class ConptyLifecycle implements ConptyPtys {
     this.spawnPty = options.spawn ?? pty.spawn;
     // Started now, so that the first PTY's root is held before it can exit.
     void this.jobs?.ready();
-    this.identified = this.rootsFile === undefined ? Promise.resolve(null) : this.identify();
+    if (this.rootsFile !== undefined) void this.identified();
+  }
+
+  /**
+   * This process's name for the roots record, once known. A failed attempt
+   * (the helper was not ready yet, or its answer was lost) is forgotten, so
+   * that the next PTY asks again of a helper that has since recovered.
+   */
+  private identified(): Promise<PtyRootsOwner | null> {
+    if (this.owner !== null) return Promise.resolve(this.owner);
+    if (this.identifying === null) {
+      const attempt: Promise<PtyRootsOwner | null> = this.identify()
+        .catch(() => null)
+        .then((owner) => {
+          if (this.identifying === attempt) this.identifying = null;
+          return owner;
+        });
+      this.identifying = attempt;
+    }
+    return this.identifying;
   }
 
   /** Names this process for the roots record, then writes it, empty, owner first. */
@@ -262,7 +286,7 @@ export class ConptyLifecycle implements ConptyPtys {
       );
     }
     if (this.rootsFile === undefined) return;
-    const owner = await within(this.identified, JOBS_READY_BOUND_MS, null);
+    const owner = await within(this.identified(), JOBS_READY_BOUND_MS, null);
     if (owner === null) {
       throw new Error(
         'the ConPTY helper could not name this process, so its terminals cannot be recorded',
@@ -341,7 +365,7 @@ export class ConptyLifecycle implements ConptyPtys {
     );
   }
 
-  /** @internal The exit is reported: the PTY leaves the record. */
+  /** @internal The teardown is over: the PTY leaves the record. */
   forget(terminal: ConptyPty): void {
     this.attached.delete(terminal);
     this.record();
@@ -529,7 +553,6 @@ class ConptyPty implements ConptyTerminal {
       .then(() => {
         if (state.reported) return;
         state.reported = true;
-        this.lifecycle.forget(this);
         // ConPTY reports the exit when its output pipe closes, which can come
         // before the native exit code is known.
         this.owner.exited(state.exitCode ?? -1);
@@ -580,6 +603,9 @@ class ConptyPty implements ConptyTerminal {
       // (A hold that came after the teardown gave up waiting for it, too.)
       held?.release();
       state.held?.release();
+      // Only now: until here a reap after this process died would still find
+      // processes attached to its console.
+      this.lifecycle.forget(this);
     }
   }
 
