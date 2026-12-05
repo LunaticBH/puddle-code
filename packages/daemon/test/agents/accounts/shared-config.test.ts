@@ -208,7 +208,14 @@ describe('CLAUDE.md copies', () => {
     const report = await manager.applyAccount(work);
     expect(readFileSync(accountClaudeMd(work), 'utf8')).toBe(CLAUDE_STANDING_RULES);
     expect(report?.items).toEqual([
-      { category: 'claude_md', name: 'CLAUDE.md', state: 'in_sync', changed: true },
+      {
+        category: 'claude_md',
+        name: 'CLAUDE.md',
+        state: 'in_sync',
+        changed: true,
+        account_sha256: SEED_SHA256,
+        shared_sha256: SEED_SHA256,
+      },
     ]);
   });
 
@@ -233,7 +240,14 @@ describe('CLAUDE.md copies', () => {
       '# edited by Claude in this account\n',
     );
     expect(report?.items).toEqual([
-      { category: 'claude_md', name: 'CLAUDE.md', state: 'local_change', changed: false },
+      {
+        category: 'claude_md',
+        name: 'CLAUDE.md',
+        state: 'local_change',
+        changed: false,
+        account_sha256: sha256('# edited by Claude in this account\n'),
+        shared_sha256: sha256('# revised\n'),
+      },
     ]);
     expect(ledger(work).files['CLAUDE.md']).toBe(SEED_SHA256);
     expect(await manager.inspectAccount(work)).toEqual(report);
@@ -266,7 +280,14 @@ describe('CLAUDE.md copies', () => {
     const report = await manager.applyAccount(work);
     expect(readFileSync(accountClaudeMd(work), 'utf8')).toBe(CLAUDE_STANDING_RULES);
     expect(report?.items).toEqual([
-      { category: 'claude_md', name: 'CLAUDE.md', state: 'extra', changed: false },
+      {
+        category: 'claude_md',
+        name: 'CLAUDE.md',
+        state: 'extra',
+        changed: false,
+        account_sha256: SEED_SHA256,
+        shared_sha256: null,
+      },
     ]);
   });
 
@@ -281,7 +302,14 @@ describe('CLAUDE.md copies', () => {
     expect(readFileSync(target, 'utf8')).toBe('# the user global rules\n');
     expect(lstatSync(accountClaudeMd(work)).isSymbolicLink()).toBe(true);
     expect((await manager.inspectAccount(work))?.items).toEqual([
-      { category: 'claude_md', name: 'CLAUDE.md', state: 'conflict', changed: false },
+      // A link is not compared, so the account digest is left out.
+      {
+        category: 'claude_md',
+        name: 'CLAUDE.md',
+        state: 'conflict',
+        changed: false,
+        shared_sha256: SEED_SHA256,
+      },
     ]);
   });
 
@@ -291,7 +319,14 @@ describe('CLAUDE.md copies', () => {
     mkdirSync(sharedDir(), { recursive: true });
     writeFileSync(sharedClaudeMd(), 'shared');
     expect((await manager.inspectAccount(work))?.items).toEqual([
-      { category: 'claude_md', name: 'CLAUDE.md', state: 'missing', changed: false },
+      {
+        category: 'claude_md',
+        name: 'CLAUDE.md',
+        state: 'missing',
+        changed: false,
+        account_sha256: null,
+        shared_sha256: sha256('shared'),
+      },
     ]);
     expect(listFiles(work.config_dir)).toEqual([]);
   });

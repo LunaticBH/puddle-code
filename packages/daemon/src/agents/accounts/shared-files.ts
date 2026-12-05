@@ -13,7 +13,12 @@ import {
   writeSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { SharedConfigCategory, SharedConfigItem, SharedConfigReport } from '../adapter.js';
+import type {
+  SharedConfigCategory,
+  SharedConfigItem,
+  SharedConfigReport,
+  SharedItemExpectation,
+} from '../adapter.js';
 import { JsonFileError, updateJsonFile } from './json-file.js';
 import { assertNotSymlink } from './owned-dir.js';
 
@@ -84,14 +89,13 @@ function syncOne(
   write: boolean,
   updates: Map<string, string>,
 ): SharedConfigItem | null {
-  const item = (state: SharedConfigItem['state'], changed = false): SharedConfigItem => ({
-    category: file.category,
-    name: file.name,
-    state,
-    changed,
-  });
   const source = readEntry(file.source);
   const target = readEntry(file.target);
+  const item = (
+    state: SharedConfigItem['state'],
+    changed = false,
+    account = digestOf(target),
+  ): SharedConfigItem => itemOf(file, state, changed, account, digestOf(source));
   if (source.kind === 'other' || target.kind === 'other') return item('conflict');
   if (source.kind === 'absent') return target.kind === 'absent' ? null : item('extra');
   if (target.kind === 'file' && target.digest === source.digest) {
@@ -101,16 +105,52 @@ function syncOne(
   if (target.kind === 'file' && target.digest !== recorded) return item('local_change');
   if (!write) return item('missing');
   const expected = target.kind === 'file' ? target.digest : null;
-  if (!replaceFile(file.target, source.bytes, expected)) return item('local_change');
+  // A refused replacement kept a newer copy whose digest was not read, so it is left out.
+  if (!replaceFile(file.target, source.bytes, expected)) {
+    return item('local_change', false, undefined);
+  }
   updates.set(file.name, source.digest);
-  return item('in_sync', true);
+  return item('in_sync', true, source.digest);
+}
+
+/** A report item. A digest that is undefined (not read) is left out rather than sent as null. */
+function itemOf(
+  file: ManagedFile,
+  state: SharedConfigItem['state'],
+  changed: boolean,
+  account: string | null | undefined,
+  shared: string | null | undefined,
+): SharedConfigItem {
+  return {
+    category: file.category,
+    name: file.name,
+    state,
+    changed,
+    ...(account === undefined ? {} : { account_sha256: account }),
+    ...(shared === undefined ? {} : { shared_sha256: shared }),
+  };
+}
+
+/** Refuses as `changed` when a side no longer holds the digest the owner reviewed. */
+function checkExpected(
+  file: ManagedFile,
+  expected: SharedItemExpectation,
+  account: Entry,
+  shared: Entry,
+): void {
+  const stale = (want: string | null | undefined, entry: Entry) =>
+    want !== undefined && digestOf(entry) !== want;
+  if (stale(expected.account, account) || stale(expected.shared, shared)) {
+    throw new SharedItemRefusal('changed', file.name);
+  }
 }
 
 /**
  * Why an owner action on one item was refused. `absent`: the side it copies
  * from has no such file. `conflict`: a symlink, directory or oversized entry
- * sits on either side. `changed`: a side changed while it was being replaced,
- * so nothing was discarded and the owner can look and try again.
+ * sits on either side. `changed`: a side no longer holds the digest the owner
+ * reviewed, or changed while it was being replaced, so nothing was discarded
+ * and the owner can look and try again.
  */
 export class SharedItemRefusal extends Error {
   constructor(
@@ -122,7 +162,7 @@ export class SharedItemRefusal extends Error {
         ? `${item}: no such file to copy from`
         : reason === 'conflict'
           ? `${item}: not a regular file Puddle will replace`
-          : `${item}: changed while it was being replaced, nothing was discarded`,
+          : `${item}: changed since it was compared, nothing was discarded`,
     );
     this.name = 'SharedItemRefusal';
   }
@@ -130,17 +170,23 @@ export class SharedItemRefusal extends Error {
 
 /**
  * "Use shared": replaces the account copy with the shared version whatever the
- * ledger says, then records it. The copy is replaced only while it still holds
- * the bytes compared here, so a write that lands meanwhile is kept and the
- * action is refused as `changed`.
+ * ledger says, then records it. A side that no longer holds the digest in
+ * `expected` (what the owner reviewed) refuses as `changed`. The copy is
+ * replaced only while it still holds the bytes compared here, so a write that
+ * lands meanwhile is kept and the action is refused as `changed` too.
  */
-export function resetManagedFile(configDir: string, file: ManagedFile): SharedConfigItem {
+export function resetManagedFile(
+  configDir: string,
+  file: ManagedFile,
+  expected: SharedItemExpectation = {},
+): SharedConfigItem {
   readLedger(configDir); // a corrupt ledger aborts before anything is written
   const source = readEntry(file.source);
   const target = readEntry(file.target);
   if (source.kind === 'other' || target.kind === 'other') {
     throw new SharedItemRefusal('conflict', file.name);
   }
+  checkExpected(file, expected, target, source);
   if (source.kind === 'absent') throw new SharedItemRefusal('absent', file.name);
   let changed = false;
   if (digestOf(target) !== source.digest) {
@@ -150,24 +196,29 @@ export function resetManagedFile(configDir: string, file: ManagedFile): SharedCo
     changed = true;
   }
   recordSettled(configDir, file.name, source.digest);
-  return { category: file.category, name: file.name, state: 'in_sync', changed };
+  return itemOf(file, 'in_sync', changed, source.digest, source.digest);
 }
 
 /**
  * "Make this the shared version": copies the account copy over the shared
  * file, then records it in this account's ledger, so the account is in sync
  * and the next apply carries the version to every account whose copy still
- * matches its ledger. The shared file is replaced only while it still holds
- * the bytes compared here. `changed` reports whether the account copy was
+ * matches its ledger. `expected` is checked as for reset. The shared file is
+ * replaced only while it still holds the bytes compared here. `changed` reports whether the account copy was
  * written, which it never is here.
  */
-export function adoptManagedFile(configDir: string, file: ManagedFile): SharedConfigItem {
+export function adoptManagedFile(
+  configDir: string,
+  file: ManagedFile,
+  expected: SharedItemExpectation = {},
+): SharedConfigItem {
   readLedger(configDir);
   const source = readEntry(file.source);
   const target = readEntry(file.target);
   if (source.kind === 'other' || target.kind === 'other') {
     throw new SharedItemRefusal('conflict', file.name);
   }
+  checkExpected(file, expected, target, source);
   if (target.kind === 'absent') throw new SharedItemRefusal('absent', file.name);
   if (digestOf(source) !== target.digest) {
     if (!replaceFile(file.source, target.bytes, digestOf(source) ?? null)) {
@@ -175,7 +226,7 @@ export function adoptManagedFile(configDir: string, file: ManagedFile): SharedCo
     }
   }
   recordSettled(configDir, file.name, target.digest);
-  return { category: file.category, name: file.name, state: 'in_sync', changed: false };
+  return itemOf(file, 'in_sync', false, target.digest, target.digest);
 }
 
 /**

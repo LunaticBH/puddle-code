@@ -34,8 +34,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.39 for the shared config apply, adopt and reset routes', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 39 });
+  it('declares protocol 28.40 for expected digests on shared config owner actions', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 40 });
   });
 
   it('keeps shared agent config off by default and accepts only booleans', () => {

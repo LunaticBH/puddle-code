@@ -196,6 +196,15 @@ export interface SharedConfigReport {
 }
 
 /**
+ * The digests an owner reviewed before an adopt or reset (protocol 28.40).
+ * null means that side had no file. A side left undefined is not checked.
+ */
+export interface SharedItemExpectation {
+  account?: string | null;
+  shared?: string | null;
+}
+
+/**
  * Shared profile config hooks. The core owns when they run, the mutex and the
  * owned-directory checks. The adapter owns which files make up its config.
  * Both directories are already checked to lie inside the profiles tree.
@@ -214,14 +223,15 @@ export interface SharedConfigHooks {
    * "Make this the shared version": copies the account's item into the shared
    * folder and records it in that account's ledger. Null when the adapter has
    * no such item. Throws `SharedItemRefusal` when the account has no copy,
-   * either side is something Puddle will not touch, or a side changed while
-   * it was being replaced.
+   * either side is something Puddle will not touch, a side no longer holds
+   * the digest in `expected`, or a side changed while it was being replaced.
    */
   adopt(
     account: Pick<Account, 'config_dir'>,
     sharedDir: string,
     category: SharedConfigCategory,
     name: string,
+    expected?: SharedItemExpectation,
   ): SharedConfigItem | null;
   /**
    * "Use shared": replaces the account's item with the shared version, even a
@@ -232,6 +242,7 @@ export interface SharedConfigHooks {
     sharedDir: string,
     category: SharedConfigCategory,
     name: string,
+    expected?: SharedItemExpectation,
   ): SharedConfigItem | null;
 }
 

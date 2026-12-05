@@ -10,6 +10,18 @@ With `detached_fresh_chats: 1` a supporting owner can instead report a
 exact originating placement and opens the fresh tab with the existing clear event.
 The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
 
+Application **28.40** adds digests to shared config reports and optional
+expectations to adopt and reset. Each item may carry `account_sha256` and
+`shared_sha256`, the lower-case hex sha256 each side holds after the pass. null
+means that side has no file. A side Puddle does not read (a symlink, directory or
+oversized entry) leaves its key out, as does an older daemon. The adopt and reset
+bodies accept optional `expected_account_sha256` and `expected_shared_sha256`, the
+digests the owner reviewed, with null for a side that had no file. When a side no
+longer holds its expected digest the action answers 409 `shared_item_changed` and
+writes nothing. A key left out is not checked, so older clients keep the 28.39
+behaviour. Digests only, never content. No runtime, database or remote-framing
+version changes.
+
 Application **28.39** adds three local/SSH routes for shared profile config.
 `POST /api/profiles/:id/shared-config/apply` applies the shared folder to every
 account of the profile. `POST .../adopt` and `POST .../reset` take

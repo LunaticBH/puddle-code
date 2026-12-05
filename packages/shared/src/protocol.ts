@@ -391,7 +391,8 @@
 // 28.37: profile setting transcriptRetentionDays, the agent transcript retention floor.
 // 28.38: profile setting sharedAgentConfig, one shared agent config per profile.
 // 28.39: shared config apply, adopt and reset routes with name-and-state reports.
-export const PROTOCOL_VERSION = { major: 28, minor: 39 } as const;
+// 28.40: shared config item digests and optional expected digests on adopt and reset.
+export const PROTOCOL_VERSION = { major: 28, minor: 40 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

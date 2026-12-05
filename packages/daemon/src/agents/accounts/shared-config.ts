@@ -10,7 +10,7 @@ import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { KeyedMutex } from '../../git/mutex.js';
 import type { PuddlePaths } from '../../paths.js';
-import type { SharedConfigHooks, SharedConfigReport } from '../adapter.js';
+import type { SharedConfigHooks, SharedConfigReport, SharedItemExpectation } from '../adapter.js';
 import type { AdapterRegistry } from '../registry.js';
 import { ForeignPathError, assertPuddleOwnedConfigDir } from './owned-dir.js';
 
@@ -105,16 +105,18 @@ export class ProfileSharedConfig {
    * "Make this the shared version" (SPEC §5): copies one account's item into
    * the shared folder, then applies the profile so every account whose copy
    * still matches its ledger receives it. Null when the agent has no such
-   * item or the setting is off. Throws `SharedItemRefusal`, `ForeignPathError`
-   * or a ledger error without writing.
+   * item or the setting is off. `expected` holds the digests the owner reviewed
+   * (protocol 28.40). Throws `SharedItemRefusal`, `ForeignPathError` or a
+   * ledger error without writing.
    */
   async adoptItem(
     account: Account,
     category: SharedConfigCategory,
     name: string,
+    expected: SharedItemExpectation = {},
   ): Promise<SharedConfigAccountReport[] | null> {
     const item = await this.itemAction(account, (hooks, dir) =>
-      hooks.adopt(account, dir, category, name),
+      hooks.adopt(account, dir, category, name, expected),
     );
     return item ? this.applyProfile(account.profile_id) : null;
   }
@@ -127,9 +129,10 @@ export class ProfileSharedConfig {
     account: Account,
     category: SharedConfigCategory,
     name: string,
+    expected: SharedItemExpectation = {},
   ): Promise<SharedConfigAccountReport | null> {
     const item = await this.itemAction(account, (hooks, dir) =>
-      hooks.reset(account, dir, category, name),
+      hooks.reset(account, dir, category, name, expected),
     );
     if (!item) return null;
     return { account_id: account.id, agent_type: account.agent_type, items: [item], error: null };

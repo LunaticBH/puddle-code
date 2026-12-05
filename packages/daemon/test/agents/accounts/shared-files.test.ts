@@ -91,7 +91,7 @@ describe('replacing an account copy during a concurrent write', () => {
     const report = syncManagedFiles(configDir, [file], true);
     expect(readFileSync(file.target, 'utf8')).toBe('# memory written by Claude just now\n');
     expect(report.items).toEqual([
-      { category: 'claude_md', name: 'CLAUDE.md', state: 'local_change', changed: false },
+      expect.objectContaining({ category: 'claude_md', state: 'local_change', changed: false }),
     ]);
     expect(readdirSync(configDir).sort()).toEqual(['CLAUDE.md', LEDGER_FILE]);
   });
@@ -144,6 +144,69 @@ describe('owner actions during a concurrent write', () => {
   });
 });
 
+describe('owner actions against the digests the owner reviewed', () => {
+  const SHARED = '# revised shared rules\n';
+  const REVIEWED = '# edited in the account\n';
+  const NEWER = '# memory Claude wrote after the owner looked\n';
+
+  it('reset refuses when the account copy is no longer the one reviewed', () => {
+    writeFileSync(file.target, NEWER);
+    expect(() => resetManagedFile(configDir, file, { account: sha256(REVIEWED) })).toThrow(
+      expect.objectContaining({ reason: 'changed' }) as Error,
+    );
+    expect(readFileSync(file.target, 'utf8')).toBe(NEWER);
+    expect(readdirSync(configDir)).toEqual(['CLAUDE.md']);
+  });
+
+  it('reset refuses when the shared file is no longer the one reviewed', () => {
+    writeFileSync(file.target, REVIEWED);
+    expect(() => resetManagedFile(configDir, file, { shared: sha256('# older\n') })).toThrow(
+      SharedItemRefusal,
+    );
+    expect(readFileSync(file.target, 'utf8')).toBe(REVIEWED);
+  });
+
+  it('reset treats a reviewed absent copy as null', () => {
+    expect(() => resetManagedFile(configDir, file, { account: sha256(REVIEWED) })).toThrow(
+      SharedItemRefusal,
+    );
+    expect(resetManagedFile(configDir, file, { account: null })).toMatchObject({
+      changed: true,
+      account_sha256: sha256(SHARED),
+    });
+  });
+
+  it('adopt refuses when the account copy is no longer the one reviewed', () => {
+    writeFileSync(file.target, NEWER);
+    expect(() => adoptManagedFile(configDir, file, { account: sha256(REVIEWED) })).toThrow(
+      expect.objectContaining({ reason: 'changed' }) as Error,
+    );
+    expect(readFileSync(file.source, 'utf8')).toBe(SHARED);
+  });
+
+  it('adopt refuses when the shared file is no longer the one reviewed', () => {
+    writeFileSync(file.target, REVIEWED);
+    expect(() => adoptManagedFile(configDir, file, { shared: sha256('# older\n') })).toThrow(
+      SharedItemRefusal,
+    );
+    expect(readFileSync(file.source, 'utf8')).toBe(SHARED);
+  });
+
+  it('acts when both digests match and reports the digests it left in place', () => {
+    writeFileSync(file.target, REVIEWED);
+    const expected = { account: sha256(REVIEWED), shared: sha256(SHARED) };
+    expect(adoptManagedFile(configDir, file, expected)).toEqual({
+      category: 'claude_md',
+      name: 'CLAUDE.md',
+      state: 'in_sync',
+      changed: false,
+      account_sha256: sha256(REVIEWED),
+      shared_sha256: sha256(REVIEWED),
+    });
+    expect(readFileSync(file.source, 'utf8')).toBe(REVIEWED);
+  });
+});
+
 describe('owner actions whose ledger write fails after the file was replaced', () => {
   /** Another writer changes the ledger during every attempt, so the write gives up. */
   function contendLedger(): void {
@@ -159,7 +222,7 @@ describe('owner actions whose ledger write fails after the file was replaced', (
     contendLedger();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      expect(resetManagedFile(configDir, file)).toEqual({
+      expect(resetManagedFile(configDir, file)).toMatchObject({
         category: 'claude_md',
         name: 'CLAUDE.md',
         state: 'in_sync',

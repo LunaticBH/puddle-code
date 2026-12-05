@@ -50,13 +50,13 @@ export const claudeSharedConfig: SharedConfigHooks = {
   inspect(account, sharedDir) {
     return syncManagedFiles(account.config_dir, managedFiles(account.config_dir, sharedDir), false);
   },
-  adopt(account, sharedDir, category, name) {
+  adopt(account, sharedDir, category, name, expected) {
     const file = findFile(account.config_dir, sharedDir, category, name);
-    return file ? adoptManagedFile(account.config_dir, file) : null;
+    return file ? adoptManagedFile(account.config_dir, file, expected) : null;
   },
-  reset(account, sharedDir, category, name) {
+  reset(account, sharedDir, category, name, expected) {
     const file = findFile(account.config_dir, sharedDir, category, name);
-    return file ? resetManagedFile(account.config_dir, file) : null;
+    return file ? resetManagedFile(account.config_dir, file, expected) : null;
   },
 };
 

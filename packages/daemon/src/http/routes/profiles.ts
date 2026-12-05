@@ -56,7 +56,12 @@ export function profileRoutes(deps: {
     requireSharedConfig(profile.id);
     const account = deps.accounts.get(body.account_id);
     if (account.profile_id !== profile.id) throw ApiError.notFound('account', body.account_id);
-    return { account, body };
+    // The digests the owner reviewed (28.40). A side left out is not checked.
+    const expected = {
+      account: body.expected_account_sha256,
+      shared: body.expected_shared_sha256,
+    };
+    return { account, body, expected };
   }
 
   /** Maps a refused owner action to 409. Messages name the item or a path, never content. */
@@ -195,17 +200,17 @@ export function profileRoutes(deps: {
         });
       })
       .post('/:id/shared-config/adopt', async (c) => {
-        const { account, body } = await sharedItemRequest(c);
+        const { account, body, expected } = await sharedItemRequest(c);
         const accounts = await sharedItemAction(() =>
-          deps.sharedConfig.adoptItem(account, body.category, body.name),
+          deps.sharedConfig.adoptItem(account, body.category, body.name, expected),
         );
         if (!accounts) throw ApiError.notFound('shared item', `${body.category}/${body.name}`);
         return c.json<SharedConfigApplyResponse>({ accounts });
       })
       .post('/:id/shared-config/reset', async (c) => {
-        const { account, body } = await sharedItemRequest(c);
+        const { account, body, expected } = await sharedItemRequest(c);
         const report = await sharedItemAction(() =>
-          deps.sharedConfig.resetItem(account, body.category, body.name),
+          deps.sharedConfig.resetItem(account, body.category, body.name, expected),
         );
         if (!report) throw ApiError.notFound('shared item', `${body.category}/${body.name}`);
         return c.json<SharedConfigApplyResponse>({ accounts: [report] });

@@ -37,12 +37,23 @@ export const sharedConfigItemStateSchema = z.enum([
 ]);
 export type SharedConfigItemState = z.infer<typeof sharedConfigItemStateSchema>;
 
-/** One item of one account. `changed` is true when this pass wrote it. */
+/** A lower-case hex sha256 of a file's bytes. A digest, never content. */
+export const sharedConfigSha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+
+/**
+ * One item of one account. `changed` is true when this pass wrote it.
+ * `account_sha256` and `shared_sha256` (28.40) are the digests each side
+ * holds after the pass: null when that side has no file, left out when it is
+ * something Puddle does not read (a symlink, directory or oversized entry) or
+ * the daemon is older. An owner action can send them back as its expectation.
+ */
 export const sharedConfigItemSchema = z.strictObject({
   category: sharedConfigCategorySchema,
   name: z.string(),
   state: sharedConfigItemStateSchema,
   changed: z.boolean(),
+  account_sha256: sharedConfigSha256Schema.nullable().optional(),
+  shared_sha256: sharedConfigSha256Schema.nullable().optional(),
 });
 export type SharedConfigItem = z.infer<typeof sharedConfigItemSchema>;
 
@@ -67,11 +78,17 @@ export type SharedConfigApplyResponse = z.infer<typeof sharedConfigApplyResponse
 
 /**
  * Body of /adopt ("Make this the shared version") and /reset ("Use shared"):
- * one item of one account of the profile, named as a report names it.
+ * one item of one account of the profile, named as a report names it. The
+ * optional expected digests (28.40) are the ones the owner reviewed, null for
+ * a side that had no file. When a side no longer holds them the action is
+ * refused with 409 `shared_item_changed` and nothing is written. Left out,
+ * that side is not checked.
  */
 export const sharedConfigItemRequestSchema = z.object({
   account_id: rowId,
   category: sharedConfigCategorySchema,
   name: z.string().min(1).max(255),
+  expected_account_sha256: sharedConfigSha256Schema.nullable().optional(),
+  expected_shared_sha256: sharedConfigSha256Schema.nullable().optional(),
 });
 export type SharedConfigItemRequest = z.infer<typeof sharedConfigItemRequestSchema>;

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
@@ -108,12 +109,10 @@ async function errorCode(response: Response): Promise<string> {
   return (JSON.parse(text) as { error: { code: string } }).error.code;
 }
 
-const item = (state: string, changed: boolean) => ({
-  category: 'claude_md',
-  name: 'CLAUDE.md',
-  state,
-  changed,
-});
+const item = (state: string, changed: boolean) =>
+  expect.objectContaining({ category: 'claude_md', name: 'CLAUDE.md', state, changed }) as unknown;
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
 describe('POST /api/profiles/:id/shared-config/apply', () => {
   it('copies the shared folder into every account of the profile and reports each', async () => {
@@ -317,6 +316,83 @@ describe('POST /api/profiles/:id/shared-config/reset', () => {
     expect(response.status).toBe(409);
     expect(await errorCode(response)).toBe('shared_item_absent');
     expect(read(accountClaudeMd(edited))).toBe(LOCAL_TEXT);
+  });
+});
+
+describe('expected digests', () => {
+  it('a report carries the digests of both sides, never their content', async () => {
+    turnOn();
+    writeShared(SHARED_TEXT);
+    const edited = account('edited');
+    writeFileSync(accountClaudeMd(edited), LOCAL_TEXT);
+    const body = await report(await post('apply'));
+    expect(body.accounts[0]!.items).toEqual([
+      {
+        category: 'claude_md',
+        name: 'CLAUDE.md',
+        state: 'local_change',
+        changed: false,
+        account_sha256: sha256(LOCAL_TEXT),
+        shared_sha256: sha256(SHARED_TEXT),
+      },
+    ]);
+  });
+
+  it('reset refuses with 409 when the account copy changed after the owner reviewed it', async () => {
+    turnOn();
+    writeShared(SHARED_TEXT);
+    const edited = account('edited');
+    writeFileSync(accountClaudeMd(edited), LOCAL_TEXT);
+    const reviewed = (await report(await post('apply'))).accounts[0]!.items[0]!;
+    writeFileSync(accountClaudeMd(edited), '# newer memory marker\n');
+    const response = await post('reset', {
+      account_id: edited.id,
+      category: 'claude_md',
+      name: 'CLAUDE.md',
+      expected_account_sha256: reviewed.account_sha256,
+      expected_shared_sha256: reviewed.shared_sha256,
+    });
+    expect(response.status).toBe(409);
+    expect(await errorCode(response)).toBe('shared_item_changed');
+    expect(read(accountClaudeMd(edited))).toBe('# newer memory marker\n');
+  });
+
+  it('adopt refuses with 409 when the shared file changed after the owner reviewed it', async () => {
+    turnOn();
+    writeShared(SHARED_TEXT);
+    const source = account('source');
+    writeFileSync(accountClaudeMd(source), LOCAL_TEXT);
+    const reviewed = (await report(await post('apply'))).accounts[0]!.items[0]!;
+    writeShared('# owner edit marker\n');
+    const response = await post('adopt', {
+      account_id: source.id,
+      category: 'claude_md',
+      name: 'CLAUDE.md',
+      expected_account_sha256: reviewed.account_sha256,
+      expected_shared_sha256: reviewed.shared_sha256,
+    });
+    expect(response.status).toBe(409);
+    expect(await errorCode(response)).toBe('shared_item_changed');
+    expect(read(sharedClaudeMd())).toBe('# owner edit marker\n');
+  });
+
+  it('acts when the reviewed digests still match', async () => {
+    turnOn();
+    writeShared(SHARED_TEXT);
+    const edited = account('edited');
+    writeFileSync(accountClaudeMd(edited), LOCAL_TEXT);
+    const reviewed = (await report(await post('apply'))).accounts[0]!.items[0]!;
+    const body = await report(
+      await post('reset', {
+        account_id: edited.id,
+        category: 'claude_md',
+        name: 'CLAUDE.md',
+        expected_account_sha256: reviewed.account_sha256,
+        expected_shared_sha256: reviewed.shared_sha256,
+      }),
+    );
+    expect(read(accountClaudeMd(edited))).toBe(SHARED_TEXT);
+    expect(body.accounts[0]!.items).toEqual([item('in_sync', true)]);
   });
 });
 
