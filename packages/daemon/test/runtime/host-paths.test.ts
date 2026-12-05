@@ -14,7 +14,6 @@ import { AdapterRegistry } from '../../src/agents/registry.js';
 import { RuntimeHost } from '../../src/runtime/host.js';
 import { RuntimeClient } from '../../src/runtime/transport/client.js';
 import { reserveRuntimeLaunchMemory } from '../../src/runtime/resources/host/bootstrap.js';
-import { validMemorySealInode } from '../../src/runtime/resources/host/storage.js';
 import {
   acquireRuntimeController,
   readRuntimeJson,
@@ -114,18 +113,4 @@ describe('runtime host paths on this host', () => {
   });
 });
 
-describe('host memory seal inode', () => {
-  it('accepts NTFS-sized file ids only on Windows and keeps the safe-integer rule elsewhere', () => {
-    const ntfs = 2 ** 63 + 2 ** 20;
-    for (const platform of ['linux', 'darwin'] as const) {
-      expect(validMemorySealInode(42, platform)).toBe(true);
-      expect(validMemorySealInode(Number.MAX_SAFE_INTEGER, platform)).toBe(true);
-      expect(validMemorySealInode(ntfs, platform)).toBe(false);
-      expect(validMemorySealInode(1.5, platform)).toBe(false);
-    }
-    expect(validMemorySealInode(42, 'win32')).toBe(true);
-    expect(validMemorySealInode(ntfs, 'win32')).toBe(true);
-    expect(validMemorySealInode(1.5, 'win32')).toBe(false);
-    expect(validMemorySealInode(Number.POSITIVE_INFINITY, 'win32')).toBe(false);
-  });
-});
+// The ledger seal's inode rule lives in resources/host/seal-inode.test.ts.

@@ -15,6 +15,7 @@ import {
   readMemorySeal,
   requireMemorySidecars,
   requireNoRuntimeLaunches,
+  sameMemoryInode,
   writeMemorySeal,
   type HostMemoryPaths,
   type HostMemorySeal,
@@ -118,7 +119,7 @@ export class HostMemoryLedger {
       if (capacityBytes === undefined)
         throw new Error('Host memory ledger capacity is unavailable');
       if (seal && !file) throw new Error('Sealed host memory ledger is missing');
-      if (seal && (seal.capacity !== capacityBytes || seal.inode !== file!.ino))
+      if (seal && (seal.capacity !== capacityBytes || !sameMemoryInode(seal.inode, file!.ino)))
         throw new Error('Host memory ledger seal changed');
       if (!seal) {
         controller = memoryIo(home, () => acquireHostClaim(home, 'daemon-controller'));
@@ -354,7 +355,7 @@ export class HostMemoryLedger {
       if (
         stat.dev !== this.device ||
         memoryFile(this.paths.seal, 4096).dev !== this.device ||
-        stat.ino !== this.seal.inode ||
+        !sameMemoryInode(this.seal.inode, stat.ino) ||
         JSON.stringify(readMemorySeal(this.paths)) !== JSON.stringify(this.seal)
       )
         throw new Error('Host memory ledger identity changed');

@@ -8,7 +8,7 @@ import {
   readSync,
   realpathSync,
   unlinkSync,
-  type Stats,
+  type BigIntStats,
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -45,18 +45,71 @@ export function memoryIo<T>(home: string, operation: () => T): T {
   }
 }
 /**
- * Whether `value` can be the sealed ledger's inode as `fs.Stats.ino` reports
- * it. POSIX inodes are safe integers. NTFS file ids are 64-bit with the file's
- * sequence number in the top 16 bits, so on Windows `Stats.ino` is often above
- * Number.MAX_SAFE_INTEGER and holds the nearest double: every stat of the same
- * file reproduces it, so the seal still identifies the file, but two ids that
- * round alike would not be told apart.
+ * A ledger file's identity as this module observes it. POSIX keeps
+ * `fs.Stats` and its safe-integer inode, so POSIX seals are unchanged. An NTFS
+ * file id is 64-bit with the file's sequence number in the top 16 bits, often
+ * above Number.MAX_SAFE_INTEGER, where `Stats.ino` holds only the nearest
+ * double and nearby ids compare equal. On Windows every observation therefore
+ * uses bigint stats and carries the exact id as a decimal string.
+ */
+export type MemoryInode = number | string;
+export interface MemoryFileStat {
+  dev: number;
+  ino: MemoryInode;
+  nlink: number;
+  size: number;
+  uid: number;
+  mode: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  isFile(): boolean;
+}
+
+/** A bigint observation with the exact file id (Windows volume serials and sizes fit a double). */
+export function exactMemoryStat(stat: BigIntStats): MemoryFileStat {
+  return {
+    dev: Number(stat.dev),
+    ino: stat.ino.toString(),
+    nlink: Number(stat.nlink),
+    size: Number(stat.size),
+    uid: Number(stat.uid),
+    mode: Number(stat.mode),
+    // The same double-millisecond times number stats give: change stamps only.
+    mtimeMs: Number(stat.mtimeNs) / 1e6,
+    ctimeMs: Number(stat.ctimeNs) / 1e6,
+    isFile: () => stat.isFile(),
+  };
+}
+
+function memoryLstat(file: string): MemoryFileStat {
+  return process.platform === 'win32'
+    ? exactMemoryStat(lstatSync(file, { bigint: true }))
+    : lstatSync(file);
+}
+
+export function memoryFstat(fd: number): MemoryFileStat {
+  return process.platform === 'win32'
+    ? exactMemoryStat(fstatSync(fd, { bigint: true }))
+    : fstatSync(fd);
+}
+
+const MAX_FILE_ID = 2n ** 64n - 1n;
+/**
+ * Whether `value` can be the sealed ledger's inode on a `platform` host: a
+ * positive safe integer everywhere (POSIX's only form), or on Windows the exact
+ * 64-bit file id as a canonical decimal string.
  */
 export function validMemorySealInode(
-  value: number,
+  value: MemoryInode,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  return Number.isSafeInteger(value) || (platform === 'win32' && Number.isInteger(value));
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0;
+  return platform === 'win32' && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= MAX_FILE_ID;
+}
+
+/** Exact comparison; a Windows seal holding a safe number names the same id as its decimal string. */
+export function sameMemoryInode(sealed: MemoryInode, observed: MemoryInode): boolean {
+  return sealed === observed || String(sealed) === String(observed);
 }
 const sealSchema = z
   .object({
@@ -64,10 +117,7 @@ const sealSchema = z
     instance: z.uuid(),
     capacity: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     device: z.number().int().nonnegative(),
-    inode: z
-      .number()
-      .positive()
-      .refine((value) => validMemorySealInode(value)),
+    inode: z.union([z.number(), z.string()]).refine((value) => validMemorySealInode(value)),
   })
   .strict();
 export type HostMemorySeal = z.infer<typeof sealSchema>;
@@ -101,8 +151,8 @@ export function memoryPaths(home: string, create = true): HostMemoryPaths | null
   };
 }
 
-function memoryStat(file: string, maxBytes: number): Stats {
-  const stat = lstatSync(file);
+function memoryStat(file: string, maxBytes: number): MemoryFileStat {
+  const stat = memoryLstat(file);
   const name = basename(file);
   // Apply privatePath's owner/mode/no-symlink rules to the SAME observation as
   // the regular-file, size and link checks: sidecars may change between stats.
@@ -118,13 +168,13 @@ function memoryStat(file: string, maxBytes: number): Stats {
   return stat;
 }
 
-function requireSingleLink(file: string, stat: Stats): Stats {
+function requireSingleLink(file: string, stat: MemoryFileStat): MemoryFileStat {
   if (stat.nlink !== 1)
     throw new Error(`Unsafe host memory ledger file link count: ${basename(file)} (${stat.nlink})`);
   return stat;
 }
 
-export function memoryFile(file: string, maxBytes: number): Stats {
+export function memoryFile(file: string, maxBytes: number): MemoryFileStat {
   return requireSingleLink(file, memoryStat(file, maxBytes));
 }
 
@@ -168,7 +218,7 @@ export function writeMemorySeal(paths: HostMemoryPaths, value: HostMemorySeal): 
     // launches. Recover only a complete/partial copy of this exact unused seal.
     const fd = openSync(temporary, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      const stat = fstatSync(fd);
+      const stat = memoryFstat(fd);
       const data = Buffer.alloc(4097);
       let size = 0;
       for (;;) {
