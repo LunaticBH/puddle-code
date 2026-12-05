@@ -12,8 +12,9 @@ import {
  * daemon a test forgets to stop would run on after the suite.
  *
  * - Helpers that start PTYs, daemons or fake agents may register their
- *   teardown with `onTeardown`. `process-guard.setup.ts` runs every
- *   registered teardown after each test file, on every platform.
+ *   teardown with `onTeardown` (teardowns.ts, re-exported here).
+ *   `process-guard.setup.ts` runs every registered teardown after each test
+ *   file, on every platform.
  * - On Windows that setup file then stops whatever the test file still left
  *   running below its worker (a ConPTY host, a PTY root, a child daemon),
  *   naming each.
@@ -24,53 +25,7 @@ import {
  * Off Windows nothing here reads the process table or stops a process.
  */
 
-type Teardown = () => void | Promise<void>;
-
-/**
- * Straight to the worker's stderr: Vitest may drop console output a file's
- * last hook writes as its worker winds down.
- */
-export function report(message: string): void {
-  process.stderr.write(`[process guard] ${message}\n`);
-}
-
-const TEARDOWNS = Symbol.for('puddle.test.teardowns');
-
-/** Shared through globalThis: one registry per worker, however modules are loaded. */
-function teardowns(): { pending: Set<Teardown>; used: boolean } {
-  const scope = globalThis as { [TEARDOWNS]?: { pending: Set<Teardown>; used: boolean } };
-  return (scope[TEARDOWNS] ??= { pending: new Set(), used: false });
-}
-
-/** Runs `teardown` after this test file, unless the returned function cancels it first. */
-export function onTeardown(teardown: Teardown): () => void {
-  const registry = teardowns();
-  registry.used = true;
-  registry.pending.add(teardown);
-  return () => {
-    registry.pending.delete(teardown);
-  };
-}
-
-/** Whether this test file registered a teardown, run or cancelled since. */
-export function teardownsRegistered(): boolean {
-  return teardowns().used;
-}
-
-/** Every registered teardown, the latest first; a failure is reported, not thrown. */
-export async function runTeardowns(): Promise<void> {
-  const registry = teardowns();
-  const pending = [...registry.pending].reverse();
-  registry.pending.clear();
-  registry.used = false;
-  for (const teardown of pending) {
-    try {
-      await teardown();
-    } catch (err) {
-      report(`test teardown failed: ${(err as Error).message}`);
-    }
-  }
-}
+export { onTeardown, report, runTeardowns, teardownsRegistered } from './teardowns.js';
 
 /** The daemon package's built binaries, where the prebuilt ConPTY helper lands. */
 const DIST_BIN = fileURLToPath(new URL('../../dist/bin', import.meta.url));
@@ -174,16 +129,38 @@ export async function stopStrays(
 }
 
 /**
+ * A command line or path as `names` compares it: without case, every file
+ * URL turned back into the path it holds (`file:///C:/a%20b` is `c:/a b`),
+ * and every run of separators, of either kind, made one backslash. So the
+ * forward-slash, doubled-backslash (JSON or C string escapes) and file URL
+ * spellings of a path read alike.
+ */
+function comparable(text: string): string {
+  return text
+    .replace(/file:\/\/\/?([^\s"']*)/gi, (_url, path: string) => {
+      try {
+        return decodeURIComponent(path);
+      } catch {
+        return path;
+      }
+    })
+    .toLowerCase()
+    .replace(/[\\/]+/g, '\\');
+}
+
+/**
  * Whether `commandLine` names `directory` or a path inside it: the whole
- * path, without case, ended by a separator, a quote, white space or the end
- * of the line. `C:\Temp\puddle-run-ab` is not named by `C:\Temp\puddle-run-abc`.
+ * path, without case and whichever way its separators are written (see
+ * `comparable`), ended by a separator, a quote, white space or the end of
+ * the line. `C:\Temp\puddle-run-ab` is not named by `C:\Temp\puddle-run-abc`.
  */
 export function names(commandLine: string, directory: string): boolean {
-  const line = commandLine.toLowerCase();
-  const marker = directory.toLowerCase();
+  const line = comparable(commandLine);
+  const marker = comparable(directory).replace(/\\$/, '');
+  if (marker === '') return false;
   for (let at = line.indexOf(marker); at !== -1; at = line.indexOf(marker, at + 1)) {
     const next = line.charAt(at + marker.length);
-    if (next === '' || /[\\/"'\s]/.test(next)) return true;
+    if (next === '' || /[\\"'\s]/.test(next)) return true;
   }
   return false;
 }

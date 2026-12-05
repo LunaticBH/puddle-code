@@ -146,6 +146,32 @@ describe('naming the run directory', () => {
     expect(names(`node agent.js ${RUN}9\\home ${RUN} `, RUN)).toBe(true);
     expect(names('node agent.js C:\\Users\\dev\\project', RUN)).toBe(false);
   });
+
+  it('reads forward-slash, doubled-backslash and file URL spellings of the path alike', () => {
+    const forward = RUN.replace(/\\/g, '/');
+    const doubled = RUN.replace(/\\/g, '\\\\');
+    expect(names(`node agent.js --home ${forward}/home`, RUN)).toBe(true);
+    expect(names(`node agent.js ${forward}`, RUN)).toBe(true);
+    // A path passed through JSON.stringify, as `node -e "..." ${JSON.stringify(dir)}` shows it.
+    expect(names(`node -e "x" ${JSON.stringify(RUN)}`, RUN)).toBe(true);
+    expect(names(`node agent.js ${doubled}\\\\home`, RUN)).toBe(true);
+    expect(names(`node --import file:///${forward}/loader.mjs agent.js`, RUN)).toBe(true);
+    expect(names(`node "FILE:///${forward.toUpperCase()}"`, RUN)).toBe(true);
+    expect(names(`node ${forward}/`, `${RUN}\\`)).toBe(true);
+    const spaced = 'C:\\Users\\Dev Name\\AppData\\Local\\Temp\\puddle-run-x';
+    expect(
+      names(
+        `node --import file:///C:/Users/Dev%20Name/AppData/Local/Temp/puddle-run-x/a.mjs`,
+        spaced,
+      ),
+    ).toBe(true);
+    // Lookalikes still do not count, however they are spelled.
+    expect(names(`node agent.js ${forward}9/home`, RUN)).toBe(false);
+    expect(names(`node agent.js ${doubled}9\\\\home`, RUN)).toBe(false);
+    expect(names(`node --import file:///${forward}x/loader.mjs`, RUN)).toBe(false);
+    expect(names('node agent.js C:/Users/dev/AppData/Local/Temp', RUN)).toBe(false);
+    expect(names('node agent.js anything', '')).toBe(false);
+  });
 });
 
 describe('stopNaming', () => {
@@ -284,6 +310,34 @@ describe('the run directory', () => {
     );
     expect(fail).toHaveBeenCalledTimes(1);
     expect(existsSync(env.PUDDLE_TEST_RUN_DIR!)).toBe(false);
+  });
+
+  it('fails the run and still removes the directory when the process table cannot be read', async () => {
+    const env: NodeJS.ProcessEnv = {};
+    const fail = vi.fn();
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const teardown = startRunGuard({
+        platform: 'win32',
+        env,
+        tmp: scratch(),
+        fail,
+        stopNaming: async () => {
+          throw new Error('PowerShell is blocked');
+        },
+      });
+      writeFileSync(join(env.PUDDLE_TEST_RUN_DIR!, 'left.txt'), 'x');
+      await expect(teardown!()).rejects.toThrow('PowerShell is blocked');
+      expect(fail).toHaveBeenCalledTimes(1);
+      expect(existsSync(env.PUDDLE_TEST_RUN_DIR!)).toBe(false);
+      expect(stderr).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^\[process guard\] could not look for processes .*PowerShell is blocked/,
+        ),
+      );
+    } finally {
+      stderr.mockRestore();
+    }
   });
 });
 

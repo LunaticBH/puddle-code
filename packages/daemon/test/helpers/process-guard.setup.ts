@@ -1,12 +1,6 @@
 import { createRequire } from 'node:module';
 import { afterAll, expect, vi } from 'vitest';
-import {
-  describeProcess,
-  report,
-  runTeardowns,
-  stopStrays,
-  teardownsRegistered,
-} from './process-guard.js';
+import { report, runTeardowns, teardownsRegistered } from './teardowns.js';
 
 /**
  * Vitest setup file (see process-guard.ts): after each test file, run the
@@ -14,6 +8,11 @@ import {
  * the file still left running below this worker. A file that registered no
  * teardown and never loaded node-pty is not looked at: reading the process
  * table starts a PowerShell worker. Off Windows only the teardowns run.
+ *
+ * Only the dependency-free teardown registry is loaded up front: a module
+ * loaded here is evaluated before the test file's vi.mock calls apply, so it
+ * would keep the real node:fs or node:child_process behind the test's back
+ * (process-guard-load.test.ts). The Windows sweep is loaded after the file.
  */
 const fileStartedAt = Date.now();
 const file = expect.getState().testPath ?? 'a test file';
@@ -28,6 +27,7 @@ afterAll(async () => {
   await runTeardowns();
   if (process.platform !== 'win32' || (!registered && !ptyLoaded())) return;
   try {
+    const { describeProcess, stopStrays } = await import('./process-guard.js');
     const strays = await stopStrays(fileStartedAt);
     if (strays.length > 0) {
       report(
