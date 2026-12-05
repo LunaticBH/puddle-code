@@ -40,7 +40,8 @@ const failure = (code: string) => Object.assign(new Error(`fixture ${code}`), { 
 it('closes and syncs the private temporary before replacement, then syncs the directory', () => {
   atomicPrivateJson(file, { next: true }, { syncDirectory: true });
   expect(actual.readFileSync(file, 'utf8')).toBe('{"next":true}\n');
-  expect(actual.statSync(file).mode & 0o777).toBe(0o600);
+  // Windows has no mode bits; the file is private through the home's DACL.
+  if (process.platform !== 'win32') expect(actual.statSync(file).mode & 0o777).toBe(0o600);
   expect(actual.readdirSync(home)).toEqual(['state.json']);
   expect(vi.mocked(fs.fsyncSync).mock.invocationCallOrder[0]).toBeLessThan(
     vi.mocked(fs.closeSync).mock.invocationCallOrder[0]!,
@@ -48,9 +49,14 @@ it('closes and syncs the private temporary before replacement, then syncs the di
   expect(vi.mocked(fs.closeSync).mock.invocationCallOrder[0]).toBeLessThan(
     vi.mocked(fs.renameSync).mock.invocationCallOrder[0]!,
   );
-  expect(vi.mocked(fs.renameSync).mock.invocationCallOrder[0]).toBeLessThan(
-    vi.mocked(fs.fsyncSync).mock.invocationCallOrder[1]!,
-  );
+  if (process.platform === 'win32') {
+    // Windows cannot flush a directory handle; the directory sync only checks it.
+    expect(fs.fsyncSync).toHaveBeenCalledOnce();
+  } else {
+    expect(vi.mocked(fs.renameSync).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(fs.fsyncSync).mock.invocationCallOrder[1]!,
+    );
+  }
   expect(fs.rmSync).not.toHaveBeenCalled();
 });
 
@@ -137,19 +143,23 @@ it('does not remove an unowned temporary when exclusive open fails', () => {
   expect(actual.readFileSync(file, 'utf8')).toBe('{"old":true}\n');
 });
 
-it('retains the new destination when directory fsync fails after rename', () => {
-  const error = failure('EIO');
-  vi.mocked(fs.fsyncSync)
-    .mockImplementationOnce(actual.fsyncSync)
-    .mockImplementationOnce(() => {
-      throw error;
-    });
-  expect(() => atomicPrivateJson(file, { next: true }, { syncDirectory: true })).toThrow(error);
-  expect(actual.readFileSync(file, 'utf8')).toBe('{"next":true}\n');
-  expect(actual.readdirSync(home)).toEqual(['state.json']);
-  expect(fs.renameSync).toHaveBeenCalledOnce();
-  expect(fs.rmSync).not.toHaveBeenCalled();
-});
+// Windows has no directory fsync to fail (see syncPrivateDirectory).
+it.skipIf(process.platform === 'win32')(
+  'retains the new destination when directory fsync fails after rename',
+  () => {
+    const error = failure('EIO');
+    vi.mocked(fs.fsyncSync)
+      .mockImplementationOnce(actual.fsyncSync)
+      .mockImplementationOnce(() => {
+        throw error;
+      });
+    expect(() => atomicPrivateJson(file, { next: true }, { syncDirectory: true })).toThrow(error);
+    expect(actual.readFileSync(file, 'utf8')).toBe('{"next":true}\n');
+    expect(actual.readdirSync(home)).toEqual(['state.json']);
+    expect(fs.renameSync).toHaveBeenCalledOnce();
+    expect(fs.rmSync).not.toHaveBeenCalled();
+  },
+);
 
 it('does not unlink a newly occupied temporary path after its own file was renamed', () => {
   let unowned = '';

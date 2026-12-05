@@ -117,6 +117,10 @@ export function atomicPrivateJson(
 /** Persist newly created child entries before dispatching an independent process. */
 export function syncPrivateDirectory(path: string): void {
   privatePath(path, true);
+  // Windows has no directory flush: FlushFileBuffers needs write access, which
+  // no directory handle Node opens has (EPERM). NTFS logs the rename's
+  // metadata change itself.
+  if (process.platform === 'win32') return;
   const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
     fsyncSync(fd);
