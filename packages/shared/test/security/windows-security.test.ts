@@ -88,7 +88,7 @@ describe.skipIf(process.platform !== 'win32')('Windows Puddle home', () => {
       expect(icacls(home)).toBe(before);
     });
 
-    it('gives a home that others can open the protected DACL, inside it too', () => {
+    it('restricts a shared home holding state, inside it too, then refuses it', () => {
       // As under C:\ or D:\: inherited Authenticated Users Modify, plus an explicit Everyone read.
       const { parent, home } = fixture();
       grant(parent, '*S-1-5-11:(OI)(CI)M');
@@ -96,12 +96,27 @@ describe.skipIf(process.platform !== 'win32')('Windows Puddle home', () => {
       writeFileSync(join(home, 'logs', 'cockpit.log'), '');
       grant(home, '*S-1-1-0:(OI)(CI)R');
       expect(icacls(home)).toMatch(/\(M\)/);
-      initialisePrivateHome(home);
+      // A handle opened on cockpit.log meanwhile outlives any new DACL.
+      expect(() => initialisePrivateHome(home)).toThrow('move the home aside');
       const acl = icacls(home);
       expect(acl).not.toContain('(I)');
       expect(acl.match(/\(OI\)\(CI\)\(F\)/g)).toHaveLength(3);
       expect(acl).not.toMatch(/\((M|R)\)/);
       expect(icacls(join(home, 'logs', 'cockpit.log')).match(/\(I\)\(F\)/g)).toHaveLength(3);
+    });
+
+    it('repairs and adopts a shared home that holds nothing', () => {
+      // A folder made by hand under D:\ and named as PUDDLE_HOME.
+      const { parent, home } = fixture();
+      grant(parent, '*S-1-5-11:(OI)(CI)M');
+      mkdirSync(home);
+      expect(icacls(home)).toMatch(/\(M\)/);
+      initialisePrivateHome(home);
+      const acl = icacls(home);
+      expect(acl).not.toContain('(I)');
+      expect(acl.match(/\(OI\)\(CI\)\(F\)/g)).toHaveLength(3);
+      expect(existsSync(join(home, 'unverified'))).toBe(false);
+      expect(ipcPath(home, 'host')).toMatch(/^\\\\\.\\pipe\\puddle-[0-9a-f]{48}$/);
     });
 
     it('checks a home it creates entry by entry, and leaves no marker once it passes', () => {
@@ -111,7 +126,7 @@ describe.skipIf(process.platform !== 'win32')('Windows Puddle home', () => {
       expect(existsSync(join(home, 'unverified'))).toBe(false);
     });
 
-    it('keeps refusing a shared home holding a link another user could have planted', () => {
+    it('keeps refusing a shared home holding a link another user could have planted', async () => {
       // A junction to a folder another account controls, made while the home was open.
       const { parent, home } = fixture();
       grant(parent, '*S-1-5-11:(OI)(CI)M');
@@ -126,63 +141,43 @@ describe.skipIf(process.platform !== 'win32')('Windows Puddle home', () => {
       expect(() => initialisePrivateHome(home)).toThrow('which is a link');
       expect(() => ipcPath(home, 'host')).toThrow('which is a link');
       expect(existsSync(join(home, 'ipc-key'))).toBe(false);
+      // What else was opened while it was shared is unknown, so removing the link is not enough.
       rmSync(join(home, 'bin', 'versions', '1.2.3'));
-      initialisePrivateHome(home);
-      expect(existsSync(join(home, 'unverified'))).toBe(false);
+      vi.resetModules();
+      const later = await import('../../src/node/security.js');
+      expect(() => later.initialisePrivateHome(home)).toThrow('move the home aside');
+      expect(existsSync(join(home, 'unverified'))).toBe(true);
     });
 
-    it('replaces the IPC key and nonce of a home others could read', () => {
+    it('refuses a shared home whose keys others could read, in every later process', async () => {
       const { parent, home } = fixture();
       grant(parent, '*S-1-5-11:(OI)(CI)M');
       mkdirSync(home);
       writeFileSync(join(home, 'ipc-key'), 'a'.repeat(64));
       writeFileSync(join(home, 'ipc-nonce'), 'b'.repeat(32));
-      initialisePrivateHome(home);
-      const key = readFileSync(join(home, 'ipc-key'), 'utf8');
-      const nonce = readFileSync(join(home, 'ipc-nonce'), 'utf8');
-      expect(key).toMatch(/^[0-9a-f]{64}$/);
-      expect(key).not.toBe('a'.repeat(64));
-      expect(nonce).toMatch(/^[0-9a-f]{32}$/);
-      expect(nonce).not.toBe('b'.repeat(32));
-      expect(existsSync(join(home, 'unverified'))).toBe(false);
-    });
-
-    it('leaves a shared home whose daemon is running until it stops, then rekeys it', async () => {
-      // Each process checks a home once: fresh module instances play later processes.
-      const fresh = async () => {
-        vi.resetModules();
-        return import('../../src/node/security.js');
-      };
-      const { home } = fixture();
-      const first = await fresh();
-      const served = first.ipcPath(home, 'host');
-      const daemon = await first.listenPrivate(served, (socket) => socket.end());
-      grant(home, '*S-1-5-11:(OI)(CI)M');
-      try {
-        const second = await fresh();
-        expect(() => second.initialisePrivateHome(home)).toThrow(
-          'Puddle is running from this home',
-        );
-        // Renaming its pipes now would orphan the daemon: the home is left as it was.
-        expect(icacls(home)).toMatch(/\(M\)/);
-      } finally {
-        await new Promise<void>((resolve) => daemon.close(() => resolve()));
-      }
-      const third = await fresh();
-      expect(third.ipcPath(home, 'host')).not.toBe(served);
+      expect(() => initialisePrivateHome(home)).toThrow('was shared with other users');
       expect(icacls(home)).not.toMatch(/\(M\)/);
+      vi.resetModules();
+      const later = await import('../../src/node/security.js');
+      expect(() => later.initialisePrivateHome(home)).toThrow('move the home aside');
+      expect(() => later.ipcPath(home, 'host')).toThrow('move the home aside');
+      // Nothing in it is used: the keys are left as found.
+      expect(readFileSync(join(home, 'ipc-key'), 'utf8')).toBe('a'.repeat(64));
     });
 
-    it('leaves a shared home alone while a runtime owner or connector serves its pipe', async () => {
+    it('restricts a shared home at once while its daemon, a runtime owner or a connector runs', async () => {
+      // Each process checks a home once: fresh module instances play later processes.
       const fresh = async () => {
         vi.resetModules();
         return import('../../src/node/security.js');
       };
       const runtime = '0b7d5f3e-2a4c-4e6b-9d1f-3c5a7e9b1d2f';
       const profile = '0123456789';
-      for (const scope of [`runtime:${runtime}`, `remote-write-${profile}`]) {
+      for (const scope of ['host', `runtime:${runtime}`, `remote-write-${profile}`]) {
         const { home } = fixture();
         const first = await fresh();
+        // Created by Puddle, so owner-only whatever the temporary folder grants.
+        first.initialisePrivateHome(home);
         mkdirSync(join(home, 'runtimes', runtime), { recursive: true });
         mkdirSync(join(home, 'remote', 'profiles', profile), { recursive: true });
         const served = first.ipcPath(home, scope);
@@ -191,16 +186,15 @@ describe.skipIf(process.platform !== 'win32')('Windows Puddle home', () => {
         try {
           const second = await fresh();
           expect(() => second.initialisePrivateHome(home)).toThrow(
-            'Puddle is running from this home',
+            'stop any Puddle running from it',
           );
-          // Renaming its pipes now would orphan the owner: the home is left as it was.
-          expect(icacls(home)).toMatch(/\(M\)/);
+          // Whatever serves a pipe of the home, nobody else can open it any more.
+          expect(icacls(home)).not.toMatch(/\(M\)/);
         } finally {
           await new Promise<void>((resolve) => owner.close(() => resolve()));
         }
         const third = await fresh();
-        expect(third.ipcPath(home, scope)).not.toBe(served);
-        expect(icacls(home)).not.toMatch(/\(M\)/);
+        expect(() => third.initialisePrivateHome(home)).toThrow('move the home aside');
       }
     });
   });

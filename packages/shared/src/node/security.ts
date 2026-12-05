@@ -22,7 +22,6 @@ import { connect, createServer, type Server, type Socket } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, win32 } from 'node:path';
 import { CONTROL_MAX_BYTES } from '../api/connection/connection-auth.js';
-import { profileId } from '../api/common.js';
 import { normaliseHostPath } from '../host-path.js';
 import { runtimeIdentitySchema } from '../runtime/protocol.js';
 import { renameWithRetrySync } from './rename.js';
@@ -160,51 +159,53 @@ function insideWindowsProfile(home: string): boolean {
  * Never adopt a home another account owns, can open, or could have put
  * anything in. Another account's home is refused. One shared with other
  * principals, typically through a drive root's inherited ACL, receives the
- * protected DACL, or is refused when it cannot.
+ * protected DACL at once, whatever is decided next, so the exposure stops;
+ * a process already running from the home keeps working.
  *
- * That DACL does not reach entries others own, so a home this call created
- * or repaired is adopted only once every entry in it is the user's (or
- * SYSTEM's or Administrators') and none is a link: anything else may have
- * been planted while it was open, an `ipc-key` an impostor chose or a
- * runtime under `bin\versions` among them. `<home>\unverified` keeps that
- * check, and the refusal, for every later process until it passes. The IPC
- * key and nonce of a repaired home were readable meanwhile, so they are
- * then replaced; while one of its pipes is served that would orphan the
- * daemon, so such a home is refused until that daemon stops. PowerShell
- * must be able to run.
+ * A handle opened while the home was shared outlives the new DACL, so the
+ * contents of anything the user had written there (state, keys, binaries)
+ * cannot be trusted. A shared home is therefore adopted only when it holds
+ * nothing others could have opened: one Puddle created (`<home>\unverified`
+ * reads `new`), or one that is empty once the DACL is set. Any other shared
+ * home is refused, and `unverified` reading `shared`, written once others
+ * are kept out, keeps refusing it in every later process.
+ *
+ * That DACL does not reach entries others own, so a home Puddle created is
+ * adopted only once every entry in it is the user's (or SYSTEM's or
+ * Administrators') and none is a link: anything else may have been planted
+ * while it was open, an `ipc-key` an impostor chose or a runtime under
+ * `bin\versions` among them. `unverified` keeps that check, and the
+ * refusal, for every later process until it passes. PowerShell must be able
+ * to run.
  */
 function assertPrivateWindowsHome(path: string, created: boolean): void {
   const refuse = (reason: string) => new Error(`${reason}: ${path}`);
   const marker = join(path, UNVERIFIED);
   let inspection: ReturnType<typeof inspectWindowsDirectory>;
   let problem: ReturnType<typeof windowsAclProblem>;
-  let rekey: boolean;
-  let served = false;
+  let state: string | undefined;
+  let shared: boolean;
   try {
     windowsUserSid ??= currentWindowsUserSid();
     const owners = trustedOwners(windowsUserSid);
-    let pending = existsSync(marker);
-    rekey = pending && readFileSync(marker, 'utf8') === 'shared';
-    if (created) {
-      writeFileSync(marker, 'new');
-      pending = true;
-    }
-    inspection = inspectWindowsDirectory(path, pending ? owners : undefined);
+    if (created) writeFileSync(marker, NEW_HOME);
+    state = existsSync(marker) ? readFileSync(marker, 'utf8') : undefined;
+    // A creator interrupted before writing leaves the marker empty.
+    shared = state !== undefined && state !== NEW_HOME && state !== '';
+    inspection = inspectWindowsDirectory(path, state !== undefined ? owners : undefined);
     problem = windowsAclProblem(inspection.acl, windowsUserSid);
     if (problem === 'shared') {
-      served = windowsHomePipesServed(path);
-      if (!served) {
-        const foreign = foreignPrincipals(inspection.acl, windowsUserSid);
-        restrictWindowsDirectory(path, windowsUserSid, foreign);
-        // Rewritten once the DACL keeps others out, so they cannot remove it.
-        writeFileSync(marker, 'shared');
-        rekey = true;
-        inspection = inspectWindowsDirectory(path, owners);
-        problem = windowsAclProblem(inspection.acl, windowsUserSid);
+      const foreign = foreignPrincipals(inspection.acl, windowsUserSid);
+      restrictWindowsDirectory(path, windowsUserSid, foreign);
+      // A marker another creator wrote meanwhile is not content.
+      if (state === undefined && readdirSync(path).some((name) => name !== UNVERIFIED)) {
+        // Written once the DACL keeps others out, so they cannot remove it.
+        writeFileSync(marker, SHARED_HOME);
+        state = SHARED_HOME;
+        shared = true;
       }
-    }
-    if (rekey && !served && problem === null && inspection.untrusted === undefined) {
-      served = windowsHomePipesServed(path);
+      inspection = inspectWindowsDirectory(path, owners);
+      problem = windowsAclProblem(inspection.acl, windowsUserSid);
     }
   } catch (err) {
     throw new Error(
@@ -213,16 +214,9 @@ function assertPrivateWindowsHome(path: string, created: boolean): void {
       { cause: err },
     );
   }
-  if (served) {
-    throw refuse(
-      'Puddle is running from this home, whose keys other users could read and must be replaced: ' +
-        'end node.exe running its supervisor.mjs, puddled.mjs and connector.mjs in Task Manager, ' +
-        'then run Puddle again',
-    );
-  }
   if (problem === 'shared') {
     // What even a purge by SID could not remove: named, so the user can.
-    const left = foreignPrincipals(inspection.acl, windowsUserSid!);
+    const left = foreignPrincipals(inspection.acl, windowsUserSid);
     throw refuse(
       'Puddle home must not be shared with other users' +
         (left.length > 0
@@ -242,18 +236,23 @@ function assertPrivateWindowsHome(path: string, created: boolean): void {
         'while they could open the home: move the home aside and let Puddle create it again',
     );
   }
-  if (!existsSync(marker)) return;
-  if (rekey) {
-    for (const [name, bytes] of IPC_SECRETS) {
-      const file = join(path, name);
-      if (existsSync(file)) replaceHomeSecret(file, bytes);
-    }
+  if (shared) {
+    throw refuse(
+      'Puddle home was shared with other users, who may still hold its files open, so nothing ' +
+        'in it can be trusted: stop any Puddle running from it, then move the home aside and ' +
+        'let Puddle create it again',
+    );
   }
-  rmSync(marker, { force: true });
+  // Only a marker this call read: another creator's is left to its own check.
+  if (state !== undefined) rmSync(marker, { force: true });
 }
 
-/** Present while a home outside the profile awaits its entry-by-entry check. */
+/** Present while a home outside the profile awaits its entry-by-entry check, or after it was refused. */
 const UNVERIFIED = 'unverified';
+/** `unverified` of a home Puddle created: checked entry by entry, then adopted. */
+const NEW_HOME = 'new';
+/** `unverified` of a home that was shared while it held something: refused for good. */
+const SHARED_HOME = 'shared';
 
 export function atomicPrivateJson(
   path: string,
@@ -384,38 +383,6 @@ const IPC_SECRETS = [
   ['ipc-nonce', 16],
 ] as const;
 
-/**
- * Every scope the home's long-lived servers name, as far as the home records
- * them: the daemon (`host`), installer and supervisor, the connector's
- * manager lock (`remote`), each registered profile's connector and write lock
- * (`remote-<profile>`, `remote-write-<profile>`, one directory under
- * `<home>\remote\profiles` each) and each runtime owner (`runtime:<id>`, one
- * directory under `<home>\runtimes` each). A frontend's `launcher:<identity>`
- * pipe is named by an identity the home does not record; a frontend that
- * loses its pipe is simply started again.
- */
-function windowsHomeScopes(home: string): string[] {
-  const entries = (directory: string, valid: (name: string) => boolean) => {
-    try {
-      return readdirSync(directory).filter(valid);
-    } catch {
-      return [];
-    }
-  };
-  const profiles = entries(
-    join(home, 'remote', 'profiles'),
-    (id) => profileId.safeParse(id).success,
-  );
-  return [
-    'host',
-    'install',
-    'supervisor',
-    'remote',
-    ...profiles.flatMap((profile) => [`remote-${profile}`, `remote-write-${profile}`]),
-    ...windowsRuntimeScopes(home),
-  ];
-}
-
 function windowsRuntimeScopes(home: string): string[] {
   try {
     return readdirSync(join(home, 'runtimes'))
@@ -445,11 +412,6 @@ function windowsServedScopes(home: string, scopes: readonly string[]): string[] 
   return scopes.filter((scope) =>
     served.has(windowsPipeName(home, scope, key, nonce).toLowerCase()),
   );
-}
-
-/** Whether any pipe of the home's daemon, supervisor, connector or runtime owners is served now. */
-function windowsHomePipesServed(home: string): boolean {
-  return windowsServedScopes(home, windowsHomeScopes(home)).length > 0;
 }
 
 /**
