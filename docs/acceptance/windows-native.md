@@ -537,3 +537,38 @@ passed every time.
 - Not verified: the Linux and macOS runs of the changed files (the POSIX path runs here under an
   injected platform only), a real `notepad.exe` (the fork's compiled GUI stand-in is used), an
   owner on a host where the helper is blocked by policy, and the arm64 helper.
+
+### Re-checks of S2-3b and S2-4 (2026-12-05)
+
+Linux, Ubuntu 24.04 under WSL2 with Node 22.23.5, after each package's review fixes: install,
+typecheck, lint, build, then the whole test suite in five shards. Typecheck, lint and build passed
+every time.
+
+| Package | Tip        | Test files                       | Failing files not in the upstream baseline                           |
+| ------- | ---------- | -------------------------------- | -------------------------------------------------------------------- |
+| S2-3b   | `dc29ad87` | 743 passed, 4 failed, 17 skipped | none                                                                 |
+| S2-4    | `ef7aea5d` | 743 passed, 8 failed, 18 skipped | `huddle/controller/removal`, `huddle/triggers/completions/execution` |
+
+- S2-4's first Linux run (`f4e8f836`) found one real fault. Four CLI test files failed at import
+  because only the daemon's vitest config had the `@puddle/shared/node/platform` alias. `ef7aea5d`
+  adds it to the other eight configs, and the four files pass again (31 tests).
+- `huddle/controller/removal` failed with `SqliteError: database is locked`, the upstream race
+  described under the earlier re-checks.
+- `huddle/triggers/completions/execution` ("Huddle adoption observation timed out") is a timing
+  flake that S2-4 did not cause. Run alone it passed 7 of 8 times on `dc29ad87`, the tip before
+  S2-4, and 8 of 8 then 1 of 2 on `ef7aea5d`. It is now in the flaky list of the baseline. From here
+  on a new failing file is measured with six runs on each tip before it is called a regression.
+
+Windows, on this machine at `ef7aea5d`, run again after the package: typecheck, lint and build
+pass. The shared tests pass (53 files, 437 tests). The daemon gate passes in three parts (197
+files, 1364 tests passed, 8 skipped). `conpty-lifecycle-records.test.ts` was in the scratch gate
+list but missing from `packages/daemon/test/windows-gate.txt`, and is added.
+
+One open Windows case. `windows-pty-teardown.test.ts`, run alone twice at `ef7aea5d`, passes 23 of
+its 24 cases both times. The case "a stop's scan taken up late never attaches the helper to the
+console it then closes" fails both times at its first assertion: the first scan the helper was
+asked for carries `attach: false`. The file is outside the shared gate, so the gate above does not
+show it. Whether the lifecycle asks for the stop's scan wrongly or the test reads the wrong scan is
+not known yet. Package S2-4b settles it before S2-5 starts. Until then the rule that case protects
+(a late scan never attaches the helper to a console the stop then closes) is not proven on this
+branch.

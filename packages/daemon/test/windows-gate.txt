@@ -95,6 +95,7 @@ packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/pty/conpty-attribution.test.ts
 packages/daemon/test/pty/conpty-console-list.test.ts
 packages/daemon/test/pty/conpty-helper-exe.test.ts
+packages/daemon/test/pty/conpty-lifecycle-records.test.ts
 packages/daemon/test/pty/conpty-helper.test.ts
 packages/daemon/test/pty/conpty-teardown.test.ts
 packages/daemon/test/pty/device-replies.test.ts
