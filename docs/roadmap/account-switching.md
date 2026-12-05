@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a and P9b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b and P10 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -660,3 +660,14 @@ Taken 2026-12-05.
 
 - Retirement had no test with an open limit row. `reconcile.test.ts` now retires a real owner after a stop (row cleared), a natural exit (row open) and a SIGKILL after stop intent (row open, binding interrupted). No code changed: the behaviour already held, and removing the final `applyState` makes the stop case fail.
 - For P10 and P14b: a retirement that takes the interrupted branch never applies a final state. That covers a lost owner and an owner whose final journal is not fully persisted, even after a deliberate stop. Its row stays open, so both packages must read the binding state (`interrupted`, `exited`) and stop intent, not only `cleared_at`.
+
+2026-12-05, P10:
+
+- The field is application 28.41, not 28.40 as section 7 lists. 28.40 went to the P4b review fix, so every later number in that table moves up by one.
+- `limit_reached_at` is computed in the session store's own query, one correlated subquery in `SESSION_SELECT`, so every reader sees it, including the notification path, which reads sessions from the store and not through the service. It is left out when no limit is known rather than sent as null, so existing callers and tests that compare whole session objects see no change.
+- What counts, following the P9b notes: the open row of the owner the placement currently selects, naming the placement and the owner's active segment, on the session's own account, with the binding `prepared`, `running` or `exited`, no stop request, and the session not archived. Interrupted and failed owners never count. So a session whose owner crashed after a limit shows no badge, though the account is probably still limited. A screen match counts, since the badge only informs (section 3.6).
+- OS and browser notifications here carry no buttons. "Offers Continue on…" is built as the notification body naming the action, and the click opens the session as before. The body replaces the conversation preview, which already dropped the limit line itself.
+- No separate notification for the limit. The text rides on the attention notification the session sends when it waits for input. A limited session that never waits for input raises no alert.
+- The session menu's account item reads "Continue on…" while the session is at its limit, so the notification and the tooltip name an action that exists. P12 renames it for every session and can drop the condition.
+- The badge is only on the expanded sidebar row, beside the other row badges. The collapsed rail, the tab strip and the mobile rail show none. The hover ellipsis covers it like the other row badges, and on touch screens, where the ellipsis is always shown, the badge is hidden.
+- The preview check uses its own fixture page, `test/dev/session-limit-fixture.html`, instead of adding an agent session to the shared preview data, because many browser scripts read the shared sample sessions.

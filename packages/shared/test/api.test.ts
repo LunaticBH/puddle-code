@@ -34,8 +34,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.40 for expected digests on shared config owner actions', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 40 });
+  it('declares protocol 28.41 for the session usage limit badge', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 41 });
   });
 
   it('keeps shared agent config off by default and accepts only booleans', () => {
@@ -202,6 +202,36 @@ describe('shared API schemas', () => {
     });
     expect(withSummary.git_summary).toEqual({ ahead: 1, behind: 0, dirty_files: 3 });
     expect(sessionSchema.parse({ ...base, git_summary: null }).git_summary).toBeNull();
+  });
+
+  it('session limit_reached_at is an optional, nullable timestamp', () => {
+    const base = {
+      id: '11111111-1111-4111-8111-111111111111',
+      project_id: 'a1b2c3d4e5',
+      account_id: 1,
+      worktree_path: '/tmp/wt',
+      base_branch: 'main',
+      branch: 'main',
+      separate_branch: true,
+      kind: 'agent' as const,
+      agent_type: 'claude-code',
+      agent_session_ref: null,
+      title: null,
+      status: 'waiting_input' as const,
+      skip_permissions: false,
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+      last_activity_at: null,
+    };
+    // An older daemon omits the field, and an older client strips it.
+    expect(sessionSchema.parse(base)).not.toHaveProperty('limit_reached_at');
+    expect(sessionSchema.parse({ ...base, limit_reached_at: null }).limit_reached_at).toBeNull();
+    expect(
+      sessionSchema.parse({ ...base, limit_reached_at: '2026-01-01T00:05:00.000Z' })
+        .limit_reached_at,
+    ).toBe('2026-01-01T00:05:00.000Z');
+    for (const value of ['yesterday', 0, true])
+      expect(() => sessionSchema.parse({ ...base, limit_reached_at: value })).toThrow();
   });
 
   it('ui-state defaults active_editor_tab to null and explorer_open to true', () => {

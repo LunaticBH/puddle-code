@@ -85,6 +85,13 @@ export const sessionSchema = z.object({
   created_at: isoTimestamp,
   updated_at: isoTimestamp,
   last_activity_at: isoTimestamp.nullable(),
+  /**
+   * Computed on read: when the agent's runtime owner reported that the account
+   * reached its usage limit (SPEC §5, "Limit detection"). Only the open condition
+   * of the owner currently serving this placement counts, on the session's own
+   * account. Absent (or null) means no limit is known; older daemons omit it.
+   */
+  limit_reached_at: isoTimestamp.nullable().optional(),
   /** Computed on read: the worktree dir is gone; the session can only be archived. */
   worktree_missing: z.boolean().optional(),
   /**

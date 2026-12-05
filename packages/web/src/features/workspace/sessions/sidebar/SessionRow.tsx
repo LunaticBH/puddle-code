@@ -1,5 +1,5 @@
 import type { Session } from '@puddle/shared';
-import { FolderX, GitBranch, MessageCircleX, ShieldOff, TriangleAlert } from 'lucide-react';
+import { FolderX, Gauge, GitBranch, MessageCircleX, ShieldOff, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import { HoverMarquee } from '../../../../components/hover-marquee';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../../components/ui/tooltip';
@@ -123,6 +123,21 @@ export function SessionRow({
                 <ShieldOff className="size-3.5 shrink-0 text-warning" />
               </TooltipTrigger>
               <TooltipContent>Running with permission prompts skipped</TooltipContent>
+            </Tooltip>
+          )}
+          {session.limit_reached_at && session.status !== 'archived' && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Gauge
+                  role="img"
+                  aria-label="Usage limit reached"
+                  data-session-limit
+                  className="size-3.5 shrink-0 text-warning"
+                />
+              </TooltipTrigger>
+              <TooltipContent>
+                Usage limit reached. Continue on another account from the session menu
+              </TooltipContent>
             </Tooltip>
           )}
           {session.worktree_missing && (

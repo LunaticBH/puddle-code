@@ -3,6 +3,14 @@ import type { SessionServiceDeps } from './service.js';
 import type { StatusPatterns } from '../agents/adapter.js';
 import { stripAnsi } from '../pty/ansi.js';
 
+/**
+ * The body of an agent notification for a session whose account reached its
+ * usage limit. It names the session menu action that moves the conversation to
+ * another account of the profile (SPEC §5, "Limit detection").
+ */
+export const LIMIT_NOTIFICATION_BODY =
+  'Usage limit reached. Choose Continue on… in the session menu to switch accounts.';
+
 export function notificationSnippet(text: string, patterns?: StatusPatterns): string {
   const ignored = patterns
     ? [...patterns.waitingInput, ...(patterns.busy ?? []), ...(patterns.limitReached ?? [])]
@@ -35,6 +43,13 @@ export async function notificationContent(
 ): Promise<NotificationContent> {
   // Capture before yielding: exit releases the screen and native rebinding moves it.
   const screen = (capturedScreen ?? deps.ptys.notificationOutput(session.id)).catch(() => '');
+  if (session.limit_reached_at)
+    return {
+      title: notificationTitle(session),
+      body: LIMIT_NOTIFICATION_BODY,
+      project: session.project_id,
+      session: session.id,
+    };
   const adapter = session.agent_type ? deps.adapters.get(session.agent_type) : undefined;
   let reply: string | null = null;
   if (adapter?.notificationOutput && session.account_id && session.agent_session_ref) {
@@ -46,12 +61,17 @@ export async function notificationContent(
     ? notificationSnippet(reply)
     : notificationSnippet((await screen).split('\n').slice(-8).join('\n'), adapter?.statusPatterns);
   return {
-    title:
-      notificationSnippet(
-        session.title ?? session.agent_title ?? session.osc_title ?? session.id.slice(0, 8),
-      ).slice(0, 160) || 'Puddle',
+    title: notificationTitle(session),
     body: body || (reason === 'exited' ? 'Agent finished running' : 'Waiting for your input'),
     project: session.project_id,
     session: session.id,
   };
+}
+
+export function notificationTitle(session: Session): string {
+  return (
+    notificationSnippet(
+      session.title ?? session.agent_title ?? session.osc_title ?? session.id.slice(0, 8),
+    ).slice(0, 160) || 'Puddle'
+  );
 }

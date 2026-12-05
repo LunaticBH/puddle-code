@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a and P9b built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b and P10 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -19,8 +19,8 @@ This document records what actually shipped and how it was verified. Each work p
 | P8 pre-launch apply | done | unit tests in WSL (Linux), see Automated coverage | `sessions/pre-launch.ts`, `sessions/service.ts` (create, resume, migrate), `sessions/migration/service.ts`, `agents/accounts/shared-config.ts` (`SharedApplyContext`), `daemon.ts` |
 | P8b per-repository shared memory | done, needs a real signed-in account to confirm | unit and owner tests in WSL (Linux), see Automated coverage. Nothing run on the binary | `claude-code/launch-settings.ts`, `claude-code/index.ts` and `headless.ts` (`--settings`), `claude-code/settings-rules.ts`, `claude-code/shared-settings.ts`, `agents/accounts/shared-config.ts` (`prepareLaunch`), `sessions/pre-launch.ts`, `sessions/service.ts`, `runtime/execution/agent.ts` |
 | P9a limit detection in the runtime owner | done, reported to the daemon since P9b. Patterns need a real limit screen to confirm | unit, in-process and owner-process tests in WSL (Linux), see Automated coverage. Patterns read from the strings of the 2.1.303 binary, nothing run | `pty/status-detector.ts` (`rearmLimit`), `runtime/execution/agent.ts`, `runtime/state/limit.ts`, `runtime/host.ts` (`limitCondition`), `agents/adapter.ts` (`limitFailure`), `claude-code/index.ts` |
-| P9b limit observation in the daemon | done. Nothing reads the rows yet (P10, P14b) | schema, unit, scripted-owner and owner-process tests in WSL (Linux), see Automated coverage | `shared/src/runtime/protocol.ts` (`runtimeLimitSchema`, `limit`, `limit_events`, `limit-state`), `runtime/host.ts`, `runtime/execution/agent.ts`, `db/migrations/053-runtime-limits.ts`, `db/stores/runtime-limits.ts`, `runtime/controller/reconcile.ts` |
-| P10 session limit badge and notification | not started | | |
+| P9b limit observation in the daemon | done. P10 reads the rows, P14b will act on them | schema, unit, scripted-owner and owner-process tests in WSL (Linux), see Automated coverage | `shared/src/runtime/protocol.ts` (`runtimeLimitSchema`, `limit`, `limit_events`, `limit-state`), `runtime/host.ts`, `runtime/execution/agent.ts`, `db/migrations/053-runtime-limits.ts`, `db/stores/runtime-limits.ts`, `runtime/controller/reconcile.ts` |
+| P10 session limit badge and notification | done. Needs a real limit to confirm end to end | schema, store, notification and browser fixture tests in WSL (Linux), see Automated coverage | `shared/src/api/agents/sessions.ts` (`limit_reached_at`), `db/stores/sessions.ts` (`LIMIT_REACHED_AT`), `sessions/notification-content.ts`, `runtime/controller/notifications.ts`, `workspace/sessions/sidebar/SessionRow.tsx`, `workspace/sessions/SessionActions.tsx` |
 | P11a preflight in the daemon | not started | | |
 | P11b preflight dialog | not started | | |
 | P12 continue prompt and the "Continue on…" label | not started | | |
@@ -242,6 +242,16 @@ Each package adds its test files, the harness and the result here.
 - Neighbours: `runtime/controller/`, `db/` and `sessions/terminal-agent-monitor.test.ts` (27 files, 189 tests). `runtime/execution/`, `runtime/state/` and `test/agents/` (73 files passed and 4 skipped, 621 tests passed and 9 skipped, `transcript-io.test.ts` included and passing in this run). `runtime/host.test.ts`, `runtime/daemon-adoption.test.ts`, `runtime/daemon-ownership.test.ts`, `runtime/transport/`, `runtime/lifecycle/release.test.ts`, `host/startup/daemon.test.ts`, `host/removal/controller.test.ts`, `host/installation/collection/runtimes.test.ts`, `updates/checkpoints/` and `huddle/triggers/completions/reader.test.ts` (15 files passed and 1 skipped, 127 tests passed and 1 skipped). The whole `@puddle/shared` project (42 files, 225 tests).
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P10 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/shared/test/api.test.ts`, 1 new test and the version assertion moved to 28.41: `limit_reached_at` may be absent, null or an ISO timestamp, and `yesterday`, 0 and `true` are refused.
+- `packages/daemon/test/runtime/controller/session-limit.test.ts` (7 tests, new), on the real runtime database fixture. An open limit of the selected owner appears as `limit_reached_at` on `get` and `list` alike, for a `prepared`, `running` and `exited` binding, and goes when the row is cleared. It never appears for an `interrupted` or `failed` binding, after a stop request, when the placement selects no owner, when the binding moved to another segment (and comes back when it returns), after the session's account changes, or on an archived session.
+- `packages/daemon/test/sessions/notification-limit.test.ts` (2 tests, new): a session with `limit_reached_at` gets the limit body naming "Continue on…" in place of the conversation preview, and the result passes `notificationContentSchema`. Without the field, or with null, the preview stays.
+- `packages/web/test/dev/session-limit.mjs` with `session-limit-fixture.tsx` and `.html` (new, added to `test:preview`), run against `vite --mode ui-preview` from the Linux clone with no daemon. Two agent sessions of one account, one at its limit. Only that row has the badge. In light and dark it uses the `--warning` token, has at least 3:1 contrast against the colour behind it and is visible. Hovering it shows the tooltip. The limited row's menu lists "Continue on…" and not "Move to account…", the other row the reverse. No page errors. Screenshots of both themes were looked at. Playwright in the clone's lockfile wants headless shell build 1243, which is not installed, so the run pointed `chromium.launch` at the installed build 1234 through a preloaded `executablePath` override instead of downloading.
+- Seen failing first: the shared test on the old version and the missing field (null read back as undefined), the store tests on the missing `limit_reached_at`, the notification test on the missing body, and the browser script on the missing badge (run with the old `SessionRow.tsx` and `SessionActions.tsx` copied into the clone). All passed once the code was in.
+- Neighbours: `runtime/controller/`, `db/` and `sessions/` (53 files, 424 tests). Web `test/workspace`, `test/shell`, `test/status` and `test/dev` (24 files, 203 tests). The existing `test/workspace/sessions/lifecycle.browser.mjs` passes with the same Playwright override.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ### Browser check of Settings → Sessions (2026-12-05, UI-only preview)
 
 - Run with `vite --mode ui-preview` from the Linux clone, sample data and no daemon, in a 1280 by 800 window, dark and light.
@@ -277,6 +287,15 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P10
+
+- A real usage limit. The badge and the notification text were checked against stored rows and fixtures only, not a session whose owner saw a limit and sent its attention notification through a running daemon.
+- The notification rides on the attention notification. A limit while the session keeps running and never waits for input raises no alert until it does. Whether Claude's limited turn ends in `waiting_input` is unconfirmed on the binary.
+- The real sidebar inside the workspace and the mobile session rail. The fixture renders `SessionRow` on its own. The collapsed rail, the tab strip and the mobile rail show no badge, by design for now.
+- The hover ellipsis floats over the row's right edge and covers the badge while the row is hovered, as it covers the other row badges. On touch screens the ellipsis is always shown, so the badge is hidden there too. The fixture test hovers the badge directly.
+- The tooltip on keyboard focus. The badge is an icon, like the other row badges, and is not focusable.
+- An older client against this daemon and the reverse. The schema test covers stripping and absence, but no older build was run.
 
 ### P9b
 

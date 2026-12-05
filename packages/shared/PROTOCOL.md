@@ -34,6 +34,13 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.41** adds an optional `limit_reached_at` timestamp to sessions,
+on the list and on the single-session GET. It is the time the runtime owner currently
+serving the placement observed that the session's account reached its usage limit.
+The daemon leaves it out when no limit is known, so a client reads absence and null
+alike as no limit. Older daemons never send it, and older clients strip it. No runtime,
+database or remote-framing version changes.
+
 Application **28.40** adds digests to shared config reports and optional
 expectations to adopt and reset. Each item may carry `account_sha256` and
 `shared_sha256`, the lower-case hex sha256 each side holds after the pass. null

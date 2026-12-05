@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Session limit fixture</title>
+  </head>
+  <body>
+    <div id="root" style="height: 100vh"></div>
+    <script type="module">
+      import { mountSessionLimitFixture } from './session-limit-fixture.tsx';
+      window.sessionLimitFixture = mountSessionLimitFixture();
+    </script>
+  </body>
+</html>

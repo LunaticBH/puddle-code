@@ -39,6 +39,7 @@ interface Row {
   joined_agent_title: string | null;
   joined_parent_conversation_id: number | null;
   joined_conversation_missing: number | null;
+  joined_limit_reached_at: string | null;
 }
 
 export interface NewSessionRow {
@@ -81,6 +82,7 @@ function toSession(r: Row): Session {
     joined_agent_title,
     joined_parent_conversation_id,
     joined_conversation_missing,
+    joined_limit_reached_at,
     huddle_id,
     agent_mode,
     ...rest
@@ -94,6 +96,7 @@ function toSession(r: Row): Session {
     conversation_id: joined_conversation_id,
     parent_conversation_id: joined_parent_conversation_id,
     ...(joined_conversation_missing === 1 ? { conversation_missing: true } : {}),
+    ...(joined_limit_reached_at !== null ? { limit_reached_at: joined_limit_reached_at } : {}),
     branch_owner: branch_owned === 1,
     ...(native_sync !== null ? { native_sync } : {}),
     skip_permissions: r.skip_permissions === 1,
@@ -101,13 +104,32 @@ function toSession(r: Row): Session {
   };
 }
 
+/**
+ * The usage limit a session shows (SPEC §5, "Limit detection"): the open
+ * `runtime_limits` row of the owner currently selected for the placement, for
+ * its active segment and the session's own account. A row stays open when its
+ * owner was lost or never persisted a final state, even after a deliberate stop,
+ * so interrupted and failed owners and owners with a stop request never count.
+ */
+const LIMIT_REACHED_AT = `
+  (SELECT l.observed_at FROM terminal_placements tp
+    JOIN runtime_bindings rb ON rb.runtime_id = tp.runtime_id
+    JOIN runtime_limits l ON l.runtime_id = rb.runtime_id AND l.cleared_at IS NULL
+    WHERE tp.session_id = s.id AND s.kind = 'agent' AND s.status != 'archived'
+      AND l.session_id = s.id AND rb.active_session_id = s.id
+      AND rb.active_segment_id = l.segment_id AND rb.account_id = s.account_id
+      AND rb.state IN ('prepared', 'running', 'exited')
+      AND NOT EXISTS (SELECT 1 FROM runtime_stop_requests q WHERE q.runtime_id = rb.runtime_id)
+    LIMIT 1)`;
+
 const SESSION_SELECT = `
   SELECT s.*,
     c.id AS joined_conversation_id,
     c.agent_session_ref AS joined_agent_session_ref,
     c.native_title AS joined_agent_title,
     c.parent_conversation_id AS joined_parent_conversation_id,
-    c.missing AS joined_conversation_missing
+    c.missing AS joined_conversation_missing,
+    ${LIMIT_REACHED_AT} AS joined_limit_reached_at
   FROM sessions s
   LEFT JOIN sessions canonical ON canonical.id = s.placement_alias_of
   LEFT JOIN agent_conversations c ON c.id = COALESCE(s.conversation_id, canonical.conversation_id)

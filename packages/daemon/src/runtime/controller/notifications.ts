@@ -5,7 +5,7 @@ import type {
 } from '../../db/stores/runtime-attention.js';
 import type { RuntimeStore } from '../../db/stores/runtimes.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
-import { notificationSnippet } from '../../sessions/notification-content.js';
+import { LIMIT_NOTIFICATION_BODY, notificationTitle } from '../../sessions/notification-content.js';
 import type { RuntimeReconciler } from './reconcile.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 
@@ -120,12 +120,10 @@ export class RuntimeNotifications {
           content = await this.deps.content(session, row);
         } catch {
           content = {
-            title:
-              notificationSnippet(
-                session.title ?? session.agent_title ?? session.osc_title ?? session.id.slice(0, 8),
-              ).slice(0, 160) || 'Puddle',
-            body:
-              row.attention.reason === 'exited'
+            title: notificationTitle(session),
+            body: session.limit_reached_at
+              ? LIMIT_NOTIFICATION_BODY
+              : row.attention.reason === 'exited'
                 ? 'Agent finished running'
                 : 'Waiting for your input',
             project: session.project_id,
