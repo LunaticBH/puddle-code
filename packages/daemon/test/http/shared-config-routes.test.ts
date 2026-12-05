@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sharedConfigApplyResponseSchema, type Account } from '@puddle/shared';
+import { JsonFileError } from '../../src/agents/accounts/json-file.js';
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import { LEDGER_FILE } from '../../src/agents/accounts/shared-files.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
@@ -373,6 +374,60 @@ describe('adopt and reset refusals', () => {
       expect(await errorCode(response)).toBe('shared_config_off');
       expect(existsSync(sharedDir())).toBe(false);
       expect(read(accountClaudeMd(work))).toBe(LOCAL_TEXT);
+    });
+
+    it(`${action}: refuses with 409 corrupt_ledger on a corrupt ledger and writes nothing`, async () => {
+      turnOn();
+      writeShared(SHARED_TEXT);
+      const work = account('work');
+      writeFileSync(accountClaudeMd(work), LOCAL_TEXT);
+      writeFileSync(join(work.config_dir, LEDGER_FILE), '{ marker');
+      const response = await post(action, {
+        account_id: work.id,
+        category: 'claude_md',
+        name: 'CLAUDE.md',
+      });
+      expect(response.status).toBe(409);
+      expect(await errorCode(response)).toBe('corrupt_ledger');
+      expect(read(sharedClaudeMd())).toBe(SHARED_TEXT);
+      expect(read(accountClaudeMd(work))).toBe(LOCAL_TEXT);
+    });
+
+    it(`${action}: a contended ledger is 409 ledger_contended, not corrupt_ledger`, async () => {
+      turnOn();
+      const work = account('work');
+      const contended = () => Promise.reject(new JsonFileError('contended', 'ledger'));
+      const stubbed = new Hono();
+      stubbed.onError((err, c) =>
+        err instanceof ApiError
+          ? c.json({ error: { code: err.code, message: err.message } }, err.status as 400)
+          : c.json({ error: { code: 'internal', message: String(err) } }, 500),
+      );
+      stubbed.route(
+        '/api/profiles',
+        profileRoutes({
+          ...fx.stores,
+          ...fx,
+          adapters: new AdapterRegistry([claudeCode]),
+          sharedConfig: {
+            enable: () => Promise.resolve(),
+            isEnabled: () => true,
+            applyProfile: () => Promise.resolve([]),
+            adoptItem: contended,
+            resetItem: contended,
+          },
+        }),
+      );
+      const response = await stubbed.request(
+        `/api/profiles/${fx.ids.profile}/shared-config/${action}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ account_id: work.id, category: 'claude_md', name: 'CLAUDE.md' }),
+        },
+      );
+      expect(response.status).toBe(409);
+      expect(await errorCode(response)).toBe('ledger_contended');
     });
   }
 });

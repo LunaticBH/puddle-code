@@ -2748,7 +2748,8 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            POST /api/profiles/:id/shared-config/reset {account_id, category, name} # "Use shared": overwrite that account's item with the shared version → same reply, that account only
            # names and states only, never content. 409 shared_config_off while the setting is off. 404 for an account of another profile or an item the agent does not manage.
            # 409 shared_item_absent (nothing to copy from), shared_item_conflict (a symlink, directory or oversized entry), shared_item_changed (a side changed meanwhile, nothing discarded),
-           # foreign_config_dir and corrupt_ledger. Local/SSH only, not on the remote allowlist (§5)
+           # foreign_config_dir, corrupt_ledger and ledger_contended (another writer kept changing the ledger before anything was written).
+           # A ledger write that fails after a file was replaced is logged, not refused: the reply reports the write, and the next apply records it. Local/SSH only, not on the remote allowlist (§5)
            GET  /api/profiles/:id/state      PUT (the profile's ui_state JSON — one workspace shared across its projects; debounced writes; 404 no_state until first write, no cross-profile seeding — §11)
            POST /api/profiles/:id/untitled   # new worktree-agnostic draft in profiles/<id>/untitled/ → {name: untitled-<n>.md} (10.3, §8)
            GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # draft content round-trip; the name pattern is the traversal guard

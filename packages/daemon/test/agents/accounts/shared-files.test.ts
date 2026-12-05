@@ -17,7 +17,11 @@ import {
  * hook below runs that write just before the first rename or link the sync
  * makes, which is after every check a check-then-rename could do.
  */
-const race = vi.hoisted(() => ({ before: null as null | (() => void) }));
+const race = vi.hoisted(() => ({
+  before: null as null | (() => void),
+  /** Runs every time a ledger write creates its temporary file, after it read the ledger. */
+  ledgerTemp: null as null | (() => void),
+}));
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
@@ -26,6 +30,12 @@ vi.mock('node:fs', async (importOriginal) => {
     race.before = null;
     before?.();
   };
+  const openSync = ((path: Parameters<typeof actual.openSync>[0], ...rest: unknown[]) => {
+    if (String(path).includes('.puddle-shared.json.') && String(path).endsWith('.tmp')) {
+      race.ledgerTemp?.();
+    }
+    return (actual.openSync as (...args: unknown[]) => number)(path, ...rest);
+  }) as typeof actual.openSync;
   const renameSync: typeof actual.renameSync = (from, to) => {
     fire();
     actual.renameSync(from, to);
@@ -34,7 +44,13 @@ vi.mock('node:fs', async (importOriginal) => {
     fire();
     actual.linkSync(existing, created);
   };
-  return { ...actual, default: { ...actual, renameSync, linkSync }, renameSync, linkSync };
+  return {
+    ...actual,
+    default: { ...actual, renameSync, linkSync, openSync },
+    renameSync,
+    linkSync,
+    openSync,
+  };
 });
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -45,6 +61,7 @@ let file: ManagedFile;
 
 beforeEach(() => {
   race.before = null;
+  race.ledgerTemp = null;
   const root = mkdtempSync(join(tmpdir(), 'puddle-shared-files-'));
   configDir = join(root, 'account');
   sharedDir = join(root, 'shared');
@@ -124,5 +141,46 @@ describe('owner actions during a concurrent write', () => {
     expect(() => adoptManagedFile(configDir, file)).toThrow(/not a valid JSON object/);
     expect(readFileSync(file.target, 'utf8')).toBe('# edited in the account\n');
     expect(readFileSync(file.source, 'utf8')).toBe('# revised shared rules\n');
+  });
+});
+
+describe('owner actions whose ledger write fails after the file was replaced', () => {
+  /** Another writer changes the ledger during every attempt, so the write gives up. */
+  function contendLedger(): void {
+    let n = 0;
+    race.ledgerTemp = () => {
+      n += 1;
+      writeFileSync(join(configDir, LEDGER_FILE), JSON.stringify({ version: 1, files: {}, n }));
+    };
+  }
+
+  it('reset reports the copy it wrote instead of a refusal', () => {
+    writeFileSync(file.target, '# edited in the account\n');
+    contendLedger();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(resetManagedFile(configDir, file)).toEqual({
+        category: 'claude_md',
+        name: 'CLAUDE.md',
+        state: 'in_sync',
+        changed: true,
+      });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(LEDGER_FILE));
+    } finally {
+      warn.mockRestore();
+    }
+    expect(readFileSync(file.target, 'utf8')).toBe('# revised shared rules\n');
+  });
+
+  it('adopt reports the shared file it wrote instead of a refusal', () => {
+    writeFileSync(file.target, '# edited in the account\n');
+    contendLedger();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(adoptManagedFile(configDir, file)).toMatchObject({ state: 'in_sync' });
+    } finally {
+      warn.mockRestore();
+    }
+    expect(readFileSync(file.source, 'utf8')).toBe('# edited in the account\n');
   });
 });

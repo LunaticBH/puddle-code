@@ -149,7 +149,7 @@ export function resetManagedFile(configDir: string, file: ManagedFile): SharedCo
     }
     changed = true;
   }
-  writeLedger(configDir, new Map([[file.name, source.digest]]));
+  recordSettled(configDir, file.name, source.digest);
   return { category: file.category, name: file.name, state: 'in_sync', changed };
 }
 
@@ -174,8 +174,23 @@ export function adoptManagedFile(configDir: string, file: ManagedFile): SharedCo
       throw new SharedItemRefusal('changed', file.name);
     }
   }
-  writeLedger(configDir, new Map([[file.name, target.digest]]));
+  recordSettled(configDir, file.name, target.digest);
   return { category: file.category, name: file.name, state: 'in_sync', changed: false };
+}
+
+/**
+ * Records an owner action once both sides hold the same bytes. A failure here
+ * is logged, never thrown: the file may already have been replaced, so a
+ * refusal would claim nothing was written. Equal copies need no ledger to stay
+ * safe, and the next apply records them (the `in_sync` branch of `syncOne`).
+ */
+function recordSettled(configDir: string, name: string, digest: string): void {
+  try {
+    writeLedger(configDir, new Map([[name, digest]]));
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    console.warn(`${name}: written, but not yet recorded in ${LEDGER_FILE}: ${why}`);
+  }
 }
 
 /** The recorded digests. A missing ledger is empty. A corrupt one throws without quoting it. */

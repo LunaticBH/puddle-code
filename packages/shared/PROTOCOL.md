@@ -22,7 +22,8 @@ Its objects are strict, so a field holding file content fails to parse. Each rou
 answers 409 `shared_config_off` while `sharedAgentConfig` is off. Adopt and reset
 answer 404 for an account of another profile or an item the agent does not manage,
 and 409 `shared_item_absent`, `shared_item_conflict`, `shared_item_changed`,
-`foreign_config_dir` or `corrupt_ledger` when they refuse. The connector does not
+`foreign_config_dir`, `corrupt_ledger` or `ledger_contended` when they refuse. A ledger
+write that fails after a file was replaced is not a refusal. The connector does not
 allow them. No runtime, database or remote-framing version changes.
 
 Application **28.38** adds the profile setting `sharedAgentConfig`, a boolean that

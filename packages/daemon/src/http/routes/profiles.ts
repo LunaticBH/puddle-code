@@ -70,7 +70,12 @@ export function profileRoutes(deps: {
       if (error instanceof ForeignPathError) {
         throw ApiError.conflict('foreign_config_dir', error.message);
       }
-      if (error instanceof JsonFileError) throw ApiError.conflict('corrupt_ledger', error.message);
+      if (error instanceof JsonFileError) {
+        throw ApiError.conflict(
+          error.code === 'corrupt' ? 'corrupt_ledger' : 'ledger_contended',
+          error.message,
+        );
+      }
       throw error;
     }
   }

@@ -531,3 +531,8 @@ Taken 2026-12-05.
 - `SharedConfigHooks` gained required `adopt` and `reset` hooks. The adapter's category, state and item types are now inferred from the shared schemas, as the P4a note said they would be.
 - Adopt writes the account's bytes over the shared file with the same rename-and-hash replacement as an apply, then records them in that account's ledger and applies the profile. Reset replaces the account copy whatever the ledger says, but only while it still holds the bytes it compared.
 - No UI. The actions appear in the parity panel (P15b).
+
+2026-12-05, P4b review fixes:
+
+- A ledger write that fails after adopt or reset replaced a file is no longer a 409. The reply used to say `corrupt_ledger` and sound like a refusal, though the file had already changed. Both sides now hold the same bytes, so the failure is logged, the reply reports the write, and the next apply records it. Adopt still applies the profile afterwards.
+- A ledger that another writer kept changing is 409 `ledger_contended`. Only a ledger that is not valid JSON is `corrupt_ledger`.
