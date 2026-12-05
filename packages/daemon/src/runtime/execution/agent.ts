@@ -128,6 +128,23 @@ export class RuntimeAgent {
           signalUrl,
           signalNonce: this.nonce,
           receiveSignal: (signal) => this.receive(signal),
+          ...(provider.detached_forks === 1
+            ? {
+                detachedFork: {
+                  directory: runtimeDirectory(this.home, this.launch.identity.runtime_id),
+                  ready: (parent: string, child: string) => {
+                    if (this.closed || this.ref !== parent || child === parent) return;
+                    this.observers.lifecycle({
+                      event: 'session_start',
+                      source: 'other',
+                      cwd: opts.worktreePath,
+                      agent_session_ref: parent,
+                      forked_agent_session_ref: child,
+                    });
+                  },
+                },
+              }
+            : {}),
           ...(provider.resume_ref ? { resumeRef: provider.resume_ref } : {}),
           env: { ...captured, ...assets },
           writeInput: (data) => {

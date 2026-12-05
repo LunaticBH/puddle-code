@@ -55,7 +55,7 @@ import {
 } from './onboarding.js';
 import { providerResumeGuard } from './runtime/provider.js';
 import { SessionRuntimeService } from './runtime/service.js';
-import { attachNativeBackground } from './native-background.js';
+import { attachNativeBackground, type NativeBackgroundFork } from './native-background.js';
 import { preserveNativeSource } from './native-creation.js';
 import { terminalCommandArgs, type TerminalCommand } from './terminal-command.js';
 
@@ -279,7 +279,7 @@ export class SessionService extends EventEmitter {
             preserveNativeSource(
               this.deps,
               event,
-              (id, guard) => this.resumeCore(id, guard, guard),
+              (id, guard, ref) => this.resumeCore(id, guard, guard, undefined, ref),
               () => !this.shuttingDown,
             ),
           ),
@@ -840,15 +840,20 @@ export class SessionService extends EventEmitter {
   }
 
   /** Discovery is metadata; admission and exact native attachment remain launch responsibilities. */
-  async attachBackground(accountId: number, conversationId: number): Promise<void> {
+  async attachBackground({
+    accountId,
+    conversationId,
+    source: exact,
+  }: NativeBackgroundFork): Promise<void> {
     await this.lifecycleAdmission.run(() =>
       this.lifecycleMutex.run('native-conversation-switch', async () => {
         const event = await attachNativeBackground(
           this.deps,
           accountId,
           conversationId,
-          (id, guard) => this.resumeCore(id, guard, guard),
+          (id, guard) => this.resumeCore(id, guard, guard, undefined, exact?.childRef),
           () => !this.shuttingDown,
+          exact,
         );
         if (event) this.emit('session-switched', event);
       }),
@@ -874,6 +879,7 @@ export class SessionService extends EventEmitter {
     beforeLaunch?: RuntimeLaunchGuard,
     beforeLegacySpawn?: () => void,
     caller?: SessionLaunchCaller,
+    exactRef?: string,
   ): Promise<Session> {
     this.assertLegacyRuntime(id);
     const session = this.deps.sessions.get(id);
@@ -935,15 +941,23 @@ export class SessionService extends EventEmitter {
     }
     assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(account, adapter);
-    const ref =
-      session.agent_mode === 'headless' && !session.agent_session_ref
-        ? undefined
-        : await this.identity.refs.resolveForResume(
-            session,
-            account,
-            adapter,
-            this.deps.runtimePriorRefs?.(session.id),
-          );
+    // A live native creation identified both conversations. Legacy repair can
+    // select a sibling born in the same worktree and is only for manual resume.
+    let ref = exactRef;
+    if (exactRef !== undefined) {
+      if (session.agent_session_ref !== exactRef)
+        throw ApiError.conflict(
+          'conversation_changed',
+          'The native conversation changed before resume',
+        );
+    } else if (session.agent_mode !== 'headless' || session.agent_session_ref) {
+      ref = await this.identity.refs.resolveForResume(
+        session,
+        account,
+        adapter,
+        this.deps.runtimePriorRefs?.(session.id),
+      );
+    }
 
     const wasInterrupted = session.status === 'interrupted';
     const { skip } = await this.resumeSpawn(session, account, adapter, project.profile_id, ref, {
@@ -1406,6 +1420,9 @@ export class SessionService extends EventEmitter {
               mode,
               skip_permissions: opts.skipPermissions,
               ...(opts.prompt === undefined ? {} : { prompt: opts.prompt }),
+              ...(mode === 'interactive' && adapter.detachedForks
+                ? { detached_forks: 1 as const }
+                : {}),
               ...(resumeRef === undefined ? {} : { resume_ref: resumeRef }),
               ...(initialRef === undefined ? {} : { initial_ref: initialRef }),
               ...(priorRefs === undefined ? {} : { prior_refs: priorRefs }),

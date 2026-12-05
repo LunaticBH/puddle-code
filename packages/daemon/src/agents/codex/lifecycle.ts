@@ -3,6 +3,8 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
+import { confirmedFork, foregroundFork } from './lifecycle/thread-kind.js';
+import { CodexForkViewer } from './lifecycle/fork-viewer.js';
 import { CodexControl } from './control.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { CodexBridgeBudgets, CODEX_BRIDGE_LIMITS } from './lifecycle/limits.js';
@@ -35,9 +37,8 @@ export async function prepareCodexLifecycle(
     [0, 159, 0],
     context.env,
   );
-  // 0.166.0's unsubscribe retains an idle thread/writer for 60 seconds by
-  // default. Puddle moves the runtime to the fork and lets another runtime
-  // resume the original; keep no idle native ownership after the TUI leaves.
+  // Codex 0.166+ retains an unsubscribed writer for 60 seconds by default.
+  // Release idle writers as soon as the managed view leaves a conversation.
   // Native busy threads remain loaded until their work actually ends.
   const immediateUnload = await lifecycleVersionAtLeast(
     'codex',
@@ -45,7 +46,8 @@ export async function prepareCodexLifecycle(
     [0, 166, 0],
     context.env,
   );
-  const unloadArgs = immediateUnload ? ['-c', 'thread_unload_delay_secs=0'] : [];
+  const unloadConfig = 'thread_unload_delay_secs=0';
+  const unloadArgs = immediateUnload ? ['-c', unloadConfig] : [];
   const appPort = await freePort();
   const appUrl = `ws://127.0.0.1:${appPort}`;
   const appServer = spawn(
@@ -99,6 +101,12 @@ export async function prepareCodexLifecycle(
     context.bufferAllowance,
     scriptedTurns && context.receiveSignal ? context : undefined,
   );
+  const forkViewer =
+    context.detachedFork &&
+    (await lifecycleVersionAtLeast('codex', ['--version'], [0, 172, 0], context.env))
+      ? new CodexForkViewer(context.detachedFork)
+      : null;
+  let retainedSource: WebSocket | null = null;
   let owner: WebSocket | null = null;
   let disposed = false;
   const deliveries = new Set<CodexSignalQueue>();
@@ -108,6 +116,7 @@ export async function prepareCodexLifecycle(
       return;
     }
     owner = client;
+    const restoringSource = forkViewer?.replacing === true;
     sockets.add(client);
     const upstream = new WebSocket(appUrl, {
       perMessageDeflate: false,
@@ -148,10 +157,16 @@ export async function prepareCodexLifecycle(
     deliveries.add(delivery);
     const state: CodexSignalState = { activeRef: null, queue: Promise.resolve(), delivery };
     let closing = false;
+    let forkReleaseId: string | null = null;
     const closePair = () => {
       if (closing) return;
       closing = true;
-      if (!disposed) context.reportLifecycleUnavailable?.();
+      const transferring =
+        !disposed &&
+        forkReleaseId !== null &&
+        forkViewer?.replacing &&
+        upstream.readyState === WebSocket.OPEN;
+      if (!disposed && !transferring) context.reportLifecycleUnavailable?.();
       if (owner === client) {
         owner = null;
         control.disconnect();
@@ -162,7 +177,12 @@ export async function prepareCodexLifecycle(
       for (const packet of queue.splice(0)) packet.release();
       void delivery.close().finally(() => deliveries.delete(delivery));
       client.terminate();
-      upstream.terminate();
+      if (transferring) {
+        // Codex 0.172 keeps the parent subscribed when its TUI displays the fork.
+        // Hold that writer until the replacement client has resumed the same parent.
+        retainedSource?.terminate();
+        retainedSource = upstream;
+      } else upstream.terminate();
     };
     let clientFlow: CodexReceiverFlow;
     let upstreamFlow: CodexReceiverFlow;
@@ -205,12 +225,28 @@ export async function prepareCodexLifecycle(
           if (closing || owner !== client) return true;
           const messages = inspection.read();
           if (messages === null) return false;
-          const packet = writes.forward(body, binary, clientFlow);
+          const forkRequest =
+            forkViewer &&
+            !forkViewer.child &&
+            delivery.available &&
+            messages.length === 1 &&
+            foregroundFork(messages[0]!, state.activeRef)
+              ? messages[0]
+              : null;
+          const packet = forkRequest
+            ? writes.json({
+                ...forkRequest,
+                params: { ...forkRequest.params, deferGoalContinuation: true },
+              })
+            : writes.forward(body, binary, clientFlow);
           if (!packet) return false;
           try {
             if (!inspectRequest(messages, pending, context.opts.worktreePath, budgets.pending)) {
               packet.release();
               return false;
+            }
+            if (forkRequest && forkRequest.id !== undefined) {
+              pending.get(String(forkRequest.id))!.detachedFork = true;
             }
             for (const message of messages) control.client(message as Record<string, unknown>);
             if (upstream.readyState === WebSocket.OPEN) {
@@ -260,7 +296,11 @@ export async function prepareCodexLifecycle(
           const messages = inspection.read();
           if (messages === null) return false;
           const visible = messages.filter(
-            (message) => !(typeof message.id === 'string' && message.id.startsWith('puddlang:')),
+            (message) =>
+              !(
+                typeof message.id === 'string' &&
+                (message.id.startsWith('puddlang:') || message.id === forkReleaseId)
+              ),
           );
           const filtered = visible.length !== messages.length;
           // Strings/forwarding copies remain covered by admitted receive bytes.
@@ -276,9 +316,49 @@ export async function prepareCodexLifecycle(
           try {
             while (observed < messages.length) {
               const message = messages[observed]!;
-              if (!inspectMessages([message], pending, context, state)) {
+              const request =
+                message.id === undefined ? undefined : pending.get(String(message.id));
+              const fork = forkViewer && confirmedFork(request, message, state.activeRef);
+              const unsubscribe =
+                fork &&
+                writes.json({
+                  id: 'puddle:release-fork:' + fork.child,
+                  method: 'thread/unsubscribe',
+                  params: { threadId: fork.child },
+                });
+              if ((fork && !unsubscribe) || !inspectMessages([message], pending, context, state)) {
+                unsubscribe?.release();
                 packet?.release();
                 return false;
+              }
+              if (fork && unsubscribe) {
+                // Only the saved copy needs to move to another app-server.
+                forkViewer!.fork(fork.parent, fork.child);
+                forkReleaseId = 'puddle:release-fork:' + fork.child;
+                if (!writes.send(upstream, unsubscribe, closePair)) closePair();
+              }
+              if (forkViewer && delivery.available) {
+                if (message.method === 'thread/closed')
+                  forkViewer.closed(message.params?.['threadId']);
+                if (
+                  forkReleaseId !== null &&
+                  message.id === forkReleaseId &&
+                  message.result?.['status'] === 'notLoaded'
+                )
+                  forkViewer.closed(forkViewer.child);
+                if (
+                  request?.method === 'thread/resume' &&
+                  !message.error &&
+                  (message.result?.['thread'] as { id?: unknown } | undefined)?.id ===
+                    state.activeRef &&
+                  state.activeRef &&
+                  restoringSource &&
+                  request.requestedRef === state.activeRef &&
+                  forkViewer.resumed(state.activeRef)
+                ) {
+                  retainedSource?.terminate();
+                  retainedSource = null;
+                }
               }
               if (delivery.available) {
                 if (state.activeRef) control.bind(state.activeRef);
@@ -302,17 +382,22 @@ export async function prepareCodexLifecycle(
     });
   });
 
+  const remoteUrl = `ws://127.0.0.1:${proxyPort}`;
+  const terminalCommand = forkViewer
+    ? forkViewer.command(remoteUrl, context, unloadConfig)
+    : { args: codexRemoteArgs(remoteUrl, context, unloadArgs) };
   return {
     ...(scriptedTurns ? { control } : {}),
     // Remote mode delegates workspace creation to app-server. Keep `-C`
     // explicit as well as setting the sidecar cwd below: either endpoint may
     // otherwise fall back to the daemon's directory when a protocol request
     // omits cwd, which makes Codex show `~` and loses the Git branch footer.
-    args: codexRemoteArgs(`ws://127.0.0.1:${proxyPort}`, context, unloadArgs),
+    ...terminalCommand,
     ...(appServer.pid !== undefined ? { sidecarPids: [appServer.pid] } : {}),
     hiddenPorts: [appPort, proxyPort],
     dispose: async () => {
       disposed = true;
+      forkViewer?.dispose();
       control.disconnect();
       for (const socket of sockets) socket.terminate();
       await Promise.all([...deliveries].map((delivery) => delivery.close()));

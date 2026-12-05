@@ -5,7 +5,7 @@ import { ApiError } from '../http/errors.js';
 export async function preserveNativeSource(
   deps: Pick<SessionServiceDeps, 'sessions' | 'events' | 'runtimes' | 'runtimeSwitchSettled'>,
   event: SessionSwitchEvent,
-  resume: (id: string, guard: () => void) => Promise<unknown>,
+  resume: (id: string, guard: () => void, ref: string) => Promise<unknown>,
   open: () => boolean,
 ): Promise<void> {
   if (event.outcome !== 'rebound' || !['clear', 'fork'].includes(event.cause) || !open()) return;
@@ -43,5 +43,5 @@ export async function preserveNativeSource(
     })
   )
     return;
-  await resume(source.id, guard);
+  await resume(source.id, guard, source.agent_session_ref);
 }

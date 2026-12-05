@@ -178,6 +178,8 @@ export const runtimeProviderLaunchSchema = z
     resume_ref: z.string().min(1).max(200).optional(),
     /** Exact adapter-declared id passed on a new preset-id launch, not a resume. */
     initial_ref: z.string().min(1).max(200).optional(),
+    /** The launching controller can materialise a released copy independently of its source. */
+    detached_forks: z.literal(1).optional(),
     /** Existing native ids before a minted-id launch; recovery must exclude them. */
     prior_refs: z.array(z.string().min(1).max(200)).max(RUNTIME_LIMITS.launchRefs).optional(),
   })
@@ -195,6 +197,8 @@ export const runtimeLifecycleSchema = z
     cwd: path,
     source: z.enum(['startup', 'resume', 'clear', 'fork', 'compact', 'exit', 'other']),
     parent_agent_session_ref: z.string().min(1).max(200).optional(),
+    /** Detached saved copy of this bound source. Older controllers keep the source binding. */
+    forked_agent_session_ref: z.string().min(1).max(200).optional(),
     native_title: z.string().max(4096).optional(),
     native_created_at: z.iso.datetime({ offset: true }).optional(),
     native_updated_at: z.iso.datetime({ offset: true }).optional(),
@@ -202,6 +206,14 @@ export const runtimeLifecycleSchema = z
   .refine(
     (value) => value.event !== 'session_start' || value.agent_session_ref !== undefined,
     'A native start requires an exact conversation ref',
+  )
+  .refine(
+    (value) =>
+      value.forked_agent_session_ref === undefined ||
+      (value.event === 'session_start' &&
+        value.source === 'other' &&
+        value.agent_session_ref !== value.forked_agent_session_ref),
+    'A detached fork requires distinct source and child refs',
   );
 export type RuntimeLifecycle = z.infer<typeof runtimeLifecycleSchema>;
 

@@ -34,6 +34,7 @@ function fixture() {
   const parent = { id: 1, agent_session_ref: 'original' };
   const conversation = {
     id: 2,
+    agent_session_ref: 'copy',
     agent_type: 'claude-code',
     profile_id: 'profile',
     parent_conversation_id: 1,
@@ -112,6 +113,45 @@ it('rechecks the original owner before dispatch after asynchronous admission', a
         return f.target;
       },
       () => true,
+    ),
+  ).rejects.toThrow('changed before');
+});
+
+it('attaches an observed fork by exact identity even when its native timestamp predates the owner', async () => {
+  const f = fixture();
+  f.owner.created_at = '2026-11-06T00:02:00.000Z';
+  const exact = { sessionId: 'source', runtimeId: 'owner', childRef: 'copy' };
+  const resume = vi.fn(async (_id, guard) => {
+    guard();
+    return f.target;
+  });
+  for (const mismatch of [{ runtimeId: 'other' }, { sessionId: 'other' }, { childRef: 'other' }]) {
+    expect(
+      await attachNativeBackground(f.deps, 1, 2, resume, () => true, { ...exact, ...mismatch }),
+    ).toBeNull();
+  }
+  expect(resume).not.toHaveBeenCalled();
+  expect(await attachNativeBackground(f.deps, 1, 2, resume, () => true, exact)).toMatchObject({
+    sourceSession: 'source',
+    targetSession: 'copy',
+  });
+  expect(resume).toHaveBeenCalledOnce();
+});
+
+it('rechecks the exact child before launching after admission', async () => {
+  const f = fixture();
+  await expect(
+    attachNativeBackground(
+      f.deps,
+      1,
+      2,
+      async (_id, guard) => {
+        f.target.agent_session_ref = 'sibling';
+        guard();
+        return f.target;
+      },
+      () => true,
+      { sessionId: 'source', runtimeId: 'owner', childRef: 'copy' },
     ),
   ).rejects.toThrow('changed before');
 });

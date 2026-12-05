@@ -1,5 +1,12 @@
 # The puddle communication protocol
 
+Private interactive provider launches can opt into detached forks with `detached_forks: 1`.
+A supporting owner can attach `forked_agent_session_ref` to a retained lifecycle
+observation for the still-bound parent. The terminal segment and placement stay
+with that parent. The controller materialises the saved child in the source
+worktree and guards its independent launch by source owner and child identity.
+Older launch records retain foreground-switch behavior. Both additions are optional.
+
 Application **28.36** adds optional private desktop notification-profile registration
 and an optional `profileId` on notification claims. The renderer capability-detects
 `setNotificationProfile`; older shells receive the original claim shape. Main binds

@@ -1,3 +1,4 @@
+import type { NativeBackgroundFork } from '../../sessions/native-background.js';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { realpathSync, statSync } from 'node:fs';
@@ -34,6 +35,7 @@ import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { HuddleReconciler } from '../huddle/controller/reconcile.js';
 import type { HuddleOwnerClient } from '../huddle/transport/client.js';
 
+type PlacementEvent = SessionSwitchEvent | NativeBackgroundFork;
 interface ReconcileDeps {
   home: string;
   db: Db;
@@ -234,8 +236,11 @@ export class RuntimeReconciler extends EventEmitter {
     this.publish(id, switches);
   }
 
-  private publish(id: string, switches: SessionSwitchEvent[]): void {
-    for (const event of switches) this.emit('session-switched', event);
+  private publish(id: string, switches: PlacementEvent[]): void {
+    for (const event of switches) {
+      if ('conversationId' in event) this.emit('background-conversation', event);
+      else this.emit('session-switched', event);
+    }
     this.emit('changed', this.deps.runtimes.get(id)!.project_id);
   }
 
@@ -259,11 +264,11 @@ export class RuntimeReconciler extends EventEmitter {
     this.emit('status', status);
   }
 
-  private commitPage(id: string, input: RuntimeEventPage): SessionSwitchEvent[] {
+  private commitPage(id: string, input: RuntimeEventPage): PlacementEvent[] {
     const page = runtimeEventPageSchema.parse(input);
     if (page.gap || page.journal.lost_through !== 0)
       throw new Error('Runtime event history is incomplete');
-    const switches: SessionSwitchEvent[] = [];
+    const switches: PlacementEvent[] = [];
     this.deps.db.transaction(() => {
       let binding = this.current(id);
       if (
@@ -307,6 +312,33 @@ export class RuntimeReconciler extends EventEmitter {
         let conversationId = binding.conversation_id;
         if (event.t === 'native-lifecycle') {
           const result = this.native(binding, event);
+          const child = event.lifecycle.forked_agent_session_ref;
+          if (
+            child &&
+            binding.agent_type &&
+            binding.account_id !== null &&
+            result.sessionId === binding.active_session_id &&
+            result.conversationId !== null &&
+            event.segment.agent_session_ref &&
+            child !== event.segment.agent_session_ref
+          ) {
+            const copy = this.deps.conversations.upsert(
+              binding.profile_id,
+              binding.agent_type,
+              binding.account_id,
+              {
+                ref: child,
+                cwd: binding.canonical_worktree_path,
+                parentRef: event.segment.agent_session_ref,
+              },
+            );
+            this.nativePlacement(binding, copy.id);
+            switches.push({
+              accountId: binding.account_id,
+              conversationId: copy.id,
+              source: { sessionId: result.sessionId, runtimeId: id, childRef: child },
+            });
+          }
           sessionId = result.sessionId;
           conversationId = result.conversationId;
           segment = event.segment;
@@ -450,7 +482,7 @@ export class RuntimeReconciler extends EventEmitter {
     state: RuntimeState | null,
     journal: RuntimeJournalRecord | null,
   ): void {
-    const switches: SessionSwitchEvent[] = [];
+    const switches: PlacementEvent[] = [];
     let interrupted: string | null = null;
     this.deps.db.transaction(() => {
       const original = this.current(id);
@@ -569,8 +601,16 @@ export class RuntimeReconciler extends EventEmitter {
       this.deps.sessions.setConversation(source.id, conversation.id);
       return { sessionId: source.id, conversationId: conversation.id };
     }
+    return {
+      sessionId: this.nativePlacement(binding, conversation.id),
+      conversationId: conversation.id,
+    };
+  }
+
+  private nativePlacement(binding: RuntimeBinding, conversationId: number) {
+    const source = this.deps.sessions.get(binding.active_session_id);
     let sessionId = this.deps.conversations.placement(
-      conversation.id,
+      conversationId,
       binding.project_id,
       binding.canonical_worktree_path,
     );
@@ -580,7 +620,7 @@ export class RuntimeReconciler extends EventEmitter {
         id: sessionId,
         project_id: source.project_id,
         account_id: binding.account_id,
-        conversation_id: conversation.id,
+        conversation_id: conversationId,
         worktree_path: source.worktree_path,
         base_branch: source.base_branch,
         branch: source.branch,
@@ -595,7 +635,7 @@ export class RuntimeReconciler extends EventEmitter {
         skip_permissions: source.skip_permissions,
       });
     }
-    return { sessionId, conversationId: conversation.id };
+    return sessionId;
   }
 
   private applyEvent(

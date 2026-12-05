@@ -16,7 +16,7 @@ import { RuntimeReconciler } from '../../src/runtime/controller/reconcile.js';
 import { ensureHome, resolvePaths } from '../../src/paths.js';
 import { prepare } from './runtime-fixture.js';
 
-export function runtimeDatabase(mode?: 'interactive' | 'headless') {
+export function runtimeDatabase(mode?: 'interactive' | 'headless', agentType = 'runtime-test') {
   const fixture = prepare(mode);
   const { home, launch, directory } = fixture;
   const paths = resolvePaths(home);
@@ -38,7 +38,7 @@ export function runtimeDatabase(mode?: 'interactive' | 'headless') {
   const account = mode
     ? new AccountStore(db).create({
         profile_id: profile.id,
-        agent_type: 'runtime-test',
+        agent_type: agentType,
         label: 'fixture',
         config_dir: home,
         skip_permissions_default: false,
@@ -57,7 +57,7 @@ export function runtimeDatabase(mode?: 'interactive' | 'headless') {
     separate_branch: false,
     branch_owned: true,
     kind: mode ? 'agent' : 'terminal',
-    agent_type: mode ? 'runtime-test' : null,
+    agent_type: mode ? agentType : null,
     agent_mode: mode ?? 'interactive',
     title: null,
     skip_permissions: false,
