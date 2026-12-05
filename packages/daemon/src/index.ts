@@ -7,6 +7,7 @@ import {
   hostReleaseCapabilities,
   daemonRuntimeCapabilities,
 } from '@puddle/shared';
+import { disableCurrentDirectorySearch } from '@puddle/shared/node/platform';
 import { startDaemon } from './daemon.js';
 import { DATABASE_SCHEMA_VERSION } from './db/migrations/index.js';
 
@@ -54,6 +55,10 @@ if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535))
   console.error('--port must be an integer between 1 and 65535');
   process.exit(1);
 }
+
+// Windows: a name that reaches spawn unresolved never runs from a worktree.
+// Terminals and other user programmes restore the search (pty-spawn.ts).
+disableCurrentDirectorySearch();
 
 const daemon = await startDaemon({
   version,

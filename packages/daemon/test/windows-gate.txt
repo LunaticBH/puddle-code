@@ -95,13 +95,14 @@ packages/daemon/test/notebooks/notebook-widgets.test.ts
 packages/daemon/test/pty/conpty-attribution.test.ts
 packages/daemon/test/pty/conpty-console-list.test.ts
 packages/daemon/test/pty/conpty-helper-exe.test.ts
-packages/daemon/test/pty/conpty-lifecycle-records.test.ts
 packages/daemon/test/pty/conpty-helper.test.ts
+packages/daemon/test/pty/conpty-lifecycle-records.test.ts
 packages/daemon/test/pty/conpty-teardown.test.ts
 packages/daemon/test/pty/device-replies.test.ts
 packages/daemon/test/pty/env-osc-host-paths.test.ts
 packages/daemon/test/pty/foreground-process.test.ts
 packages/daemon/test/pty/own-console.test.ts
+packages/daemon/test/pty/powershell-language.test.ts
 packages/daemon/test/pty/pty-manager-seam.test.ts
 packages/daemon/test/pty/pty-roots.test.ts
 packages/daemon/test/pty/pty.test.ts
@@ -115,6 +116,9 @@ packages/daemon/test/pty/screen/persistence.test.ts
 packages/daemon/test/pty/screen/retained.test.ts
 packages/daemon/test/pty/screen/scratch.test.ts
 packages/daemon/test/pty/screen/spawn.test.ts
+packages/daemon/test/pty/shell-env-hooks.test.ts
+packages/daemon/test/pty/shell-hooks-posix-invariance.test.ts
+packages/daemon/test/pty/shell.test.ts
 packages/daemon/test/pty/shutdown.test.ts
 packages/daemon/test/pty/status-detector.test.ts
 packages/daemon/test/pty/terminal-mouse-state.test.ts
@@ -134,6 +138,7 @@ packages/daemon/test/runtime/controller/session-refs.test.ts
 packages/daemon/test/runtime/controller/terminal-buffers.test.ts
 packages/daemon/test/runtime/controller/terminal-view.test.ts
 packages/daemon/test/runtime/execution/agent-capacity.test.ts
+packages/daemon/test/runtime/execution/shell-hooks.test.ts
 packages/daemon/test/runtime/execution/signals/allowance.test.ts
 packages/daemon/test/runtime/execution/signals/body.test.ts
 packages/daemon/test/runtime/execution/turns.test.ts
@@ -174,6 +179,7 @@ packages/daemon/test/sessions/native-creation.test.ts
 packages/daemon/test/sessions/onboarding-shutdown.test.ts
 packages/daemon/test/sessions/onboarding.test.ts
 packages/daemon/test/sessions/terminal-agent-monitor.test.ts
+packages/daemon/test/sessions/windows-terminal-refusal.test.ts
 packages/daemon/test/storage/atomic/directory-flush.test.ts
 packages/daemon/test/storage/log-storage-full.test.ts
 packages/daemon/test/storage/snapshot-storage-full.test.ts

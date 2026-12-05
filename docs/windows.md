@@ -134,7 +134,10 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
    PowerShell receives shell integration (cwd, title, environment capture, PSReadLine history
    isolation) through `-NoExit -Command ". ([ScriptBlock]::Create([IO.File]::ReadAllText('<hook>')))"`,
    which execution policy does not block and which runs after the profile. A Windows daemon writes
-   only the PowerShell hook; the Windows capture denylist is separate and case-insensitive.
+   only the PowerShell hook; the Windows capture denylist is separate and case-insensitive. Each
+   runtime owner pins its own copy (`<runtime>\shell-hooks\powershell\hook.ps1`), and a pinned
+   tree with a file missing or added is refused. A PowerShell in ConstrainedLanguage mode, read once
+   per shell with `-NoProfile`, is refused before launch rather than started without its hook.
 8. **Processes.** A shared process table (a persistent hidden PowerShell worker over
    `Win32_Process`, about 80 ms per warm query) replaces `ps` for foreground-agent recognition and
    port attribution. Every descendant of the PTY root whose creation time is not before its

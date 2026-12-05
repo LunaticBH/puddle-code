@@ -15,7 +15,7 @@ import type {
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import type { AgentAdapter, LaunchOpts } from '../agents/adapter.js';
 import { assertBinaryAvailable } from '../agents/binary.js';
 import type { AdapterRegistry } from '../agents/registry.js';
@@ -58,8 +58,13 @@ import { SessionRuntimeService } from './runtime/service.js';
 import { attachNativeBackground } from './native-background.js';
 import { preserveNativeSource } from './native-creation.js';
 import { terminalCommandArgs, type TerminalCommand } from './terminal-command.js';
+import type { PowerShellLanguageProbe } from '../pty/powershell-language.js';
 
 export interface SessionServiceDeps {
+  /** The host platform; `process.platform` unless a test injects one. */
+  platform?: NodeJS.Platform;
+  /** Windows only: reads a PowerShell's language mode (tests inject a stand-in). */
+  powershellLanguage?: PowerShellLanguageProbe;
   storage?: StorageMonitor;
   storagePaths?: string[];
   profiles: ProfileStore;
@@ -779,7 +784,8 @@ export class SessionService extends EventEmitter {
     if (!existsSync(absolute) || !statSync(absolute).isDirectory()) {
       throw ApiError.badRequest('cwd_not_a_directory', `cwd '${cwd}' is not a directory`);
     }
-    const rel = relative(worktreeRoot, absolute);
+    // Stored and sent root-relative, `/`-separated on every host (a no-op on POSIX).
+    const rel = relative(worktreeRoot, absolute).split(sep).join('/');
     return rel === '' ? null : rel;
   }
 
@@ -804,6 +810,8 @@ export class SessionService extends EventEmitter {
     beforeLaunch?: RuntimeLaunchGuard,
   ): Promise<void> {
     this.assertLegacyRuntime(sessionId);
+    if ((this.deps.platform ?? process.platform) === 'win32')
+      await this.refuseWindowsTerminal(sessionId, command);
     if (this.launchBackend.kind === 'independent') {
       try {
         await this.launchBackend.launcher.launch(
@@ -837,6 +845,28 @@ export class SessionService extends EventEmitter {
       return;
     }
     this.legacy.spawnTerminal(sessionId, worktreePath, command);
+  }
+
+  /**
+   * Windows terminals run PowerShell with Puddle's hook. A one-shot command
+   * terminal needs the POSIX `/bin/sh` wrapper and stays refused until stage 3
+   * of the Windows port; a PowerShell host in ConstrainedLanguage mode is
+   * refused. Both fail through spawn_failed before any launch intent.
+   */
+  private async refuseWindowsTerminal(sessionId: string, command?: TerminalCommand): Promise<void> {
+    try {
+      if (command)
+        throw new Error(
+          'Command terminals are not available on Windows hosts until stage 3 of the Windows port',
+        );
+      await this.environment.requireUsableShell();
+    } catch (error) {
+      if (!this.shuttingDown && this.deps.sessions.get(sessionId).status !== 'archived') {
+        this.transition(sessionId, 'exited');
+        this.deps.events.record(sessionId, 'spawn_failed', { message: (error as Error).message });
+      }
+      throw new ApiError(500, 'spawn_failed', (error as Error).message);
+    }
   }
 
   /** Discovery is metadata; admission and exact native attachment remain launch responsibilities. */
@@ -1273,6 +1303,13 @@ export class SessionService extends EventEmitter {
     }
     if (!existsSync(session.worktree_path)) {
       throw ApiError.conflict('worktree_missing', 'worktree is gone');
+    }
+    if ((this.deps.platform ?? process.platform) === 'win32') {
+      try {
+        await this.environment.requireUsableShell();
+      } catch (error) {
+        throw new ApiError(500, 'spawn_failed', (error as Error).message);
+      }
     }
     if (external) {
       const { shell, args, env } = this.environment.shellSpawnParts(sessionId, false);

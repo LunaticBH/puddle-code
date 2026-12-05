@@ -2,6 +2,8 @@ import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { Session, SessionEnvResponse } from '@puddle/shared';
 import type { PtyEnvDeltaEvent, PtyCwdEvent } from '../pty/pty-manager.js';
+import { PowerShellLanguageGate } from '../pty/powershell-language.js';
+import { defaultShell } from '../pty/shell.js';
 import { isDeniedEnvName, type ShellHooks } from '../pty/shell-hooks.js';
 import type { SessionServiceDeps } from './service.js';
 
@@ -17,12 +19,30 @@ type EnvironmentDeps = Pick<
   | 'runtimes'
   | 'runtimeShellHooks'
   | 'shellHooks'
+  | 'platform'
+  | 'powershellLanguage'
 >;
 
 /** Captured shell observations and spawn preparation shared by ownership backends. */
 export class SessionEnvironment {
   private readonly envDropNoted = new Set<string>();
-  constructor(private readonly deps: EnvironmentDeps) {}
+  private readonly platform: NodeJS.Platform;
+  private readonly languageGate: PowerShellLanguageGate;
+  constructor(private readonly deps: EnvironmentDeps) {
+    this.platform = deps.platform ?? process.platform;
+    this.languageGate = new PowerShellLanguageGate(deps.powershellLanguage);
+  }
+
+  /**
+   * Windows: refuse a session shell that cannot run Puddle's hook, before any
+   * launch intent. PowerShell in ConstrainedLanguage mode is refused with a
+   * clear message rather than started without cwd, environment or history
+   * isolation. POSIX shells need no check.
+   */
+  async requireUsableShell(): Promise<void> {
+    if (this.platform !== 'win32') return;
+    await this.languageGate.require(defaultShell({ platform: this.platform }));
+  }
 
   /** The profile gate for captured env (SPEC §4): reporting, consumption, and re-injection. */
   captureEnvEnabled(projectId: string): boolean {
@@ -92,7 +112,8 @@ export class SessionEnvironment {
     }
     const rel = relative(resolve(session.worktree_path), absolute);
     const outside = rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
-    const cwd = outside || rel === '' ? null : rel;
+    // Stored and sent root-relative, `/`-separated on every host (a no-op on POSIX).
+    const cwd = outside || rel === '' ? null : rel.split(sep).join('/');
     if ((session.cwd ?? null) !== cwd) this.deps.sessions.setCwd(session.id, cwd);
   }
 
@@ -134,7 +155,10 @@ export class SessionEnvironment {
     args: string[];
     env: Record<string, string>;
   } {
-    const shell = process.env.SHELL ?? 'bash';
+    const shell =
+      this.platform === 'win32'
+        ? defaultShell({ platform: this.platform })
+        : (process.env.SHELL ?? 'bash');
     const session = this.deps.sessions.get(sessionId);
     const captureEnv = this.captureEnvEnabled(session.project_id);
     const captured = includeCaptured ? this.capturedSpawnEnv(session) : {};

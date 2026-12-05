@@ -11,10 +11,16 @@ Past releases: see docs/changelogs/.
 
 ### Daemon
 
+#### Added
+
+- Run Windows session terminals, shell tabs and the home shell in PowerShell 7 (on `Path` or from the Microsoft Store), else Windows PowerShell 5.1, with Puddle's hook: directory reports, environment capture under a case-insensitive Windows denylist, and session history kept apart from the user's own through PSReadLine. Each runtime owner pins its own copy of the hook, and a pinned tree with a file missing or added is refused. A PowerShell host in ConstrainedLanguage mode (AppLocker or WDAC) is refused with a clear message before anything starts, and command terminals stay unavailable on Windows hosts for now.
+
 #### Changed
 
 - Check Puddle's private pipe and socket endpoints through one shared check, so Windows clients no longer inspect a named pipe as if it were a file. A Windows CLI whose host pipe is absent still falls back to inspecting an older host.
 - Refuse huddle launch and recovery on Windows hosts with `huddle_runtime_unavailable` before anything is dispatched or connected to.
+- Store a terminal's worktree-relative directory with `/` separators on every host, so a Windows terminal reports `nested/deep` as other hosts do.
+- Keep the Windows daemon and runtime owners from running a programme found in the current directory when a name reaches spawn unresolved. Terminals restore the search for the programmes users run in them.
 
 ### Runtime
 

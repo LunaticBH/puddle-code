@@ -27,6 +27,7 @@ import type {
 import { ApiError } from '../http/errors.js';
 import { HostAdmission } from '../host/lifecycle/admission.js';
 import { stripDeviceReplies } from './device-replies.js';
+import { defaultShell } from '../pty/shell.js';
 
 export interface WsGatewayDeps {
   admission?: HostAdmission;
@@ -460,7 +461,7 @@ export class WsGateway {
     let n = 1;
     while (used.has(`shell-${n}`)) n++;
     const term = `shell-${n}`;
-    const shell = process.env.SHELL ?? 'bash';
+    const shell = process.platform === 'win32' ? defaultShell() : (process.env.SHELL ?? 'bash');
     this.deps.ptys.spawn(HOME_STREAM, term, shell, [], { cwd: homedir() });
     return term;
   }

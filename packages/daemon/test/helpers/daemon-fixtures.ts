@@ -237,6 +237,10 @@ export function fixture(
     /** Primary adapter override for adapter-contract/session-ref tests. */
     adapter?: AgentAdapter;
     runtimeLauncher?: SessionServiceDeps['runtimeLauncher'];
+    /** The host platform the session service decides by; the real one by default. */
+    platform?: NodeJS.Platform;
+    /** Windows: a stand-in for the PowerShell language-mode probe. */
+    powershellLanguage?: SessionServiceDeps['powershellLanguage'];
     /**
      * Registers a second agent type ('fake2') with its own account, for
      * cross-agent hand-off. Its `exportTranscript` is provided, so the primary
@@ -304,6 +308,8 @@ export function fixture(
   const service = new SessionService({
     ...stores,
     runtimeLauncher: opts.runtimeLauncher,
+    platform: opts.platform,
+    powershellLanguage: opts.powershellLanguage,
     storage: opts.storage,
     storagePaths: [paths.home, paths.logsDir, paths.worktreesDir],
     worktrees,

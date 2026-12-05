@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import type { PuddlePaths } from '../paths.js';
+import { shellKind, type ShellKind } from './shell.js';
+import { powershellHook, powershellHookCommand } from './windows-shell-hooks.js';
 
 /**
  * Session-shell hooks (SPEC §4). At each prompt they report cwd and, when the
@@ -50,8 +52,45 @@ export const ENV_CAPTURE_DENYLIST: ReadonlySet<string> = new Set([
   'TERM_SESSION_ID',
 ]);
 
-export function isDeniedEnvName(name: string): boolean {
-  return name.startsWith('PUDDLE_') || ENV_CAPTURE_DENYLIST.has(name);
+/**
+ * The Windows counterpart, kept separate so the POSIX templates never change
+ * (docs/windows.md, decision 1). Names are upper case and compared case
+ * insensitively, as Windows compares them: the POSIX names, the Windows
+ * identity and per-logon variables, the terminal host's and PowerShell's own.
+ */
+export const WINDOWS_ENV_CAPTURE_DENYLIST: ReadonlySet<string> = new Set([
+  ...ENV_CAPTURE_DENYLIST,
+  'USERNAME',
+  'USERPROFILE',
+  'USERDOMAIN',
+  'USERDOMAIN_ROAMINGPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'HOMESHARE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'COMPUTERNAME',
+  'LOGONSERVER',
+  'SESSIONNAME',
+  'CLIENTNAME',
+  'PSMODULEPATH',
+  'PSEXECUTIONPOLICYPREFERENCE',
+  'POWERSHELL_DISTRIBUTION_CHANNEL',
+]);
+
+/** Windows name prefixes denied as a rule, PUDDLE_ (hook control) included. */
+export const WINDOWS_ENV_CAPTURE_DENIED_PREFIXES: readonly string[] = ['PUDDLE_', 'WT_'];
+
+export function isDeniedEnvName(
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform !== 'win32') return name.startsWith('PUDDLE_') || ENV_CAPTURE_DENYLIST.has(name);
+  const upper = name.toUpperCase();
+  return (
+    WINDOWS_ENV_CAPTURE_DENYLIST.has(upper) ||
+    WINDOWS_ENV_CAPTURE_DENIED_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  );
 }
 
 const SHELL_DENYLIST = [...ENV_CAPTURE_DENYLIST].join(' ');
@@ -309,10 +348,17 @@ export interface ShellSessionConfig {
   historyFile: string;
 }
 
+/** The Windows-only hook file (see windows-shell-hooks.ts). */
+export interface WindowsShellHookFiles {
+  powershellHook: string;
+}
+
 export class ShellHooks {
   constructor(
     private readonly zshDir: string,
     private readonly bashRc: string,
+    private readonly windows: WindowsShellHookFiles | null = null,
+    private readonly platform: NodeJS.Platform = process.platform,
   ) {}
 
   /**
@@ -320,7 +366,7 @@ export class ShellHooks {
    * name; anything unrecognised still receives the isolated HISTFILE.
    */
   spawnConfig(shellPath: string, session?: ShellSessionConfig): ShellSpawnConfig {
-    const shell = basename(shellPath);
+    const kind = shellKind(shellPath, this.platform);
     const controls: Record<string, string> = session
       ? {
           HISTFILE: session.historyFile,
@@ -328,7 +374,8 @@ export class ShellHooks {
           PUDDLE_CAPTURE_ENV: session.captureEnv ? '1' : '0',
         }
       : {};
-    if (shell === 'zsh') {
+    if (this.platform === 'win32') return this.windowsSpawnConfig(kind, controls, session);
+    if (kind === 'zsh') {
       const orig = process.env.ZDOTDIR;
       return {
         args: [],
@@ -341,7 +388,30 @@ export class ShellHooks {
         },
       };
     }
-    if (shell === 'bash') return { args: ['--rcfile', this.bashRc], env: controls };
+    if (kind === 'bash') return { args: ['--rcfile', this.bashRc], env: controls };
+    return { args: [], env: session ? { HISTFILE: session.historyFile } : {} };
+  }
+
+  /**
+   * PowerShell, the only Windows session shell, is hooked; any other
+   * programme receives the isolated HISTFILE alone, as on POSIX.
+   */
+  private windowsSpawnConfig(
+    kind: ShellKind,
+    controls: Record<string, string>,
+    session: ShellSessionConfig | undefined,
+  ): ShellSpawnConfig {
+    if (kind === 'powershell' && this.windows) {
+      return {
+        args: [
+          '-NoLogo',
+          '-NoExit',
+          '-Command',
+          powershellHookCommand(this.windows.powershellHook),
+        ],
+        env: controls,
+      };
+    }
     return { args: [], env: session ? { HISTFILE: session.historyFile } : {} };
   }
 }
@@ -349,14 +419,19 @@ export class ShellHooks {
 /**
  * Write the hook scripts under ~/.puddle/shell-hooks (regenerated every boot,
  * so upgrades refresh them). Files are sourced, never executed: 0600 in 0700
- * dirs.
+ * dirs. A Windows host writes only the PowerShell hook; the mode bits are
+ * no-ops there, the home's owner-only ACL protects it.
  */
-export function installShellHooks(paths: Pick<PuddlePaths, 'shellHooksDir'>): ShellHooks {
+export function installShellHooks(
+  paths: Pick<PuddlePaths, 'shellHooksDir'>,
+  platform: NodeJS.Platform = process.platform,
+): ShellHooks {
+  const write = (file: string, content: string) => writeFileSync(file, content, { mode: 0o600 });
+  if (platform === 'win32') return installWindowsShellHooks(paths, write);
   const zshDir = join(paths.shellHooksDir, 'zsh');
   const bashDir = join(paths.shellHooksDir, 'bash');
   mkdirSync(zshDir, { recursive: true, mode: 0o700 });
   mkdirSync(bashDir, { recursive: true, mode: 0o700 });
-  const write = (file: string, content: string) => writeFileSync(file, content, { mode: 0o600 });
   write(join(zshDir, '.zshenv'), zshZshenv(zshDir));
   write(join(zshDir, '.zprofile'), zshZprofile(zshDir));
   write(join(zshDir, '.zshrc'), zshZshrc(zshDir));
@@ -364,5 +439,34 @@ export function installShellHooks(paths: Pick<PuddlePaths, 'shellHooksDir'>): Sh
   write(join(zshDir, 'env-report.zsh'), zshEnvReport());
   const bashRc = join(bashDir, 'bashrc.bash');
   write(bashRc, bashRcfile());
-  return new ShellHooks(zshDir, bashRc);
+  return new ShellHooks(zshDir, bashRc, null, platform);
+}
+
+/** The PowerShell hook's path below a shell-hooks directory. */
+export function powershellHookFile(shellHooksDir: string): string {
+  return join(shellHooksDir, 'powershell', 'hook.ps1');
+}
+
+/** The PowerShell hook alone: zsh and bash are never session shells on Windows. */
+export function windowsShellHooks(powershellHook: string): ShellHooks {
+  // No zsh directory or bash rcfile exists here, and spawnConfig never reads
+  // them on win32 (it returns the Windows config first), so none is named.
+  return new ShellHooks('', '', { powershellHook }, 'win32');
+}
+
+function installWindowsShellHooks(
+  paths: Pick<PuddlePaths, 'shellHooksDir'>,
+  write: (file: string, content: string) => void,
+): ShellHooks {
+  mkdirSync(join(paths.shellHooksDir, 'powershell'), { recursive: true, mode: 0o700 });
+  const hook = powershellHookFile(paths.shellHooksDir);
+  write(
+    hook,
+    powershellHook({
+      denylist: WINDOWS_ENV_CAPTURE_DENYLIST,
+      deniedPrefixes: WINDOWS_ENV_CAPTURE_DENIED_PREFIXES,
+      maxValueChars: MAX_VALUE_CHARS,
+    }),
+  );
+  return windowsShellHooks(hook);
 }

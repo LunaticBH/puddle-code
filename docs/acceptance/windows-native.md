@@ -596,3 +596,50 @@ branch.
   running. The gate lists are unchanged and still identical.
 - Not verified: the case under a real (waited) lateness on this machine, which the product bound
   does not allow when the helper is this slow, and Linux, where the file is skipped.
+
+### S2-5 PowerShell session shell and pinned PowerShell hooks
+
+- Built: on Windows, session terminals, shell tabs and the home shell run PowerShell 7 (on `Path`
+  or the Microsoft Store's App Execution Alias), else Windows PowerShell 5.1 (`pty/shell.ts`, from
+  the fork). `installShellHooks` on win32 writes only `shell-hooks/powershell/hook.ps1` (the fork's
+  `pty/windows-shell-hooks.ts`), and `ShellHooks.spawnConfig` starts PowerShell with
+  `-NoLogo -NoExit -Command` and the dot-sourcing command. The hook reports the prompt directory
+  over OSC 7733, captures environment changes under the separate case-insensitive Windows denylist
+  (`WINDOWS_ENV_CAPTURE_DENYLIST`, `WT_` and `PUDDLE_` prefixes), and isolates history through
+  PSReadLine's `HistorySavePath`. `isDeniedEnvName` takes the platform, so the daemon and the
+  runtime controller re-check Windows names case-insensitively. Each runtime owner pins its hook
+  under `<runtime>\shell-hooks\powershell`, and `readRuntimeShellHooks` refuses a Windows tree with
+  a file missing or added. A PowerShell host in ConstrainedLanguage mode is refused through
+  `spawn_failed` before any launch intent (`pty/powershell-language.ts`, one `-NoProfile` probe per
+  shell path, a failed probe not cached), and so is a command terminal, until stage 3. Stored
+  terminal `cwd` values are `/`-separated on every host. The daemon and runtime owner entry points
+  call `disableCurrentDirectorySearch()` at start-up. zsh and bash are unchanged.
+- Run on Windows, on this machine: `test/pty/shell.test.ts` (every OS, shell choice with injected
+  platform and probes, the Store alias rule, `shellKind`), `shell-hooks-posix-invariance.test.ts`
+  (new, every OS: the zsh and bash hook files by SHA-256 against the hooks before this change,
+  checked first against the old module side by side, the pinned copies, the spawn arguments and
+  environment, the POSIX denylist), `shell-env-hooks.test.ts` with real Windows PowerShell 5.1 in
+  ConPTYs through `PtyManager` (directory reports, environment capture on and off, denied names,
+  `$?` and `$LASTEXITCODE` kept, history isolated across a restart and kept out of the user's own
+  PSReadLine file, a Puddle home whose path holds spaces and typographic quotes),
+  `powershell-language.test.ts` (the gate with stand-ins, and this host's 5.1 read as
+  FullLanguage), `runtime/execution/shell-hooks.test.ts` (the pinned hook written once and read
+  back, a missing or extra file or a POSIX tree refused) and `sessions/windows-terminal-refusal.test.ts`
+  (a command terminal and a constrained host each end in `spawn_failed` with no PTY). These six
+  files join the gate, which grew from 197 to 203 files. Typecheck, lint, the shared tests (53
+  files, 437 tests) and the gate in three parts (203 files, 1399 tests passed, 27 skipped) pass. No
+  test process was left running.
+- Skipped on Windows, each with its reason in the test: the zsh and bash hook suites (PowerShell is
+  the only session shell Puddle hooks there), and the private-mode check of the zsh and bash files
+  (Windows protects the home with an owner-only ACL). The PowerShell 7 cases skip here because
+  `pwsh.exe` is not installed.
+- Not in the gate: `test/pty/terminal-cwd.test.ts` carries the fork's Windows changes, and its
+  terminal-only cases pass here, but four cases fail because the fixture's fake agent needs `bash`
+  (`agent_not_installed`), which a later package owns.
+- Not verified: PowerShell 7 (not installed on this machine), a host actually in
+  ConstrainedLanguage mode (only stand-ins), slow profiles or profiles that replace the prompt
+  after the hook, the hook command-line length budget, the Linux and macOS runs of the changed
+  files, and a PowerShell session inside a runtime owner end to end (owners are not dispatched on
+  Windows before S2-9). The tests load the real user's PowerShell profile, which cannot be
+  redirected. Code runs, notebook kernels and headless agents started outside a PTY do not yet
+  restore the current-directory search.

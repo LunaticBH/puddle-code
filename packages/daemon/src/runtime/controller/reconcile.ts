@@ -652,7 +652,10 @@ export class RuntimeReconciler extends EventEmitter {
           const path = relative(realpathSync(session.worktree_path), directory);
           this.deps.sessions.setCwd(
             id,
-            !path || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path) ? null : path,
+            !path || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)
+              ? null
+              : // Root-relative and `/`-separated on every host (a no-op on POSIX).
+                path.split(sep).join('/'),
           );
         } catch {
           /* A removed directory cannot become a valid resume location. */

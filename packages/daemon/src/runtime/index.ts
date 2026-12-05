@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { RUNTIME_PROTOCOL_VERSION, runtimeReleaseCapabilities } from '@puddle/shared';
+import { disableCurrentDirectorySearch } from '@puddle/shared/node/platform';
 import { RuntimeHost } from './host.js';
 import { HuddleOwner } from './huddle/owner.js';
 import { readRuntimeJson, runtimeDirectory } from './ownership/storage.js';
@@ -30,6 +31,9 @@ if (process.argv.length === 3 && process.argv[2] === '--runtime-capabilities') {
       `Usage: ${fileURLToPath(import.meta.url)} --home <private-home> --runtime <runtime-id>`,
     );
   }
+  // Windows: a name that reaches spawn unresolved never runs from a worktree.
+  // The owner's PTYs restore the search for the programmes they run.
+  disableCurrentDirectorySearch();
   const launch = readRuntimeJson(join(runtimeDirectory(args[1]!, args[3]!), 'launch.json'));
   const huddle =
     typeof launch === 'object' && launch !== null && 'role' in launch && launch.role === 'huddle';
