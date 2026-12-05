@@ -14,7 +14,14 @@ SIGTERM does. Its authority is the launch secret and identity alone, before or
 after `hello`, it binds no controller and carries no sequence, and a repeat while
 stopping answers `ok`. One that arrives while the owner is still starting is
 answered `ok` at once and takes effect when start-up succeeds; if start-up fails,
-the owner has already stopped. In this release only Windows code sends it. Compatibility
+the owner has already stopped. In this release only Windows code sends it. 1.3 also
+widens the host path rule (`runtimeHostPathSchema`, used by `canonical_worktree_path`,
+command and lifecycle `cwd`, retained `cwd` events, provider `config_dir` and the helper
+inventory's `node_path`) on Windows hosts only: there a host path is a drive path
+(`C:\x`, either separator) or a UNC path with a server and a share, and `/x`, `\x`,
+`C:`, `C:x`, device paths (`\\?\`, `\\.\`) and relative paths are refused. Off Windows
+the rule is unchanged (`/`-rooted, no NUL), so a POSIX owner refuses every Windows path.
+The rule follows the platform the record is parsed on. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
 remote framing and database versions are unchanged.
 

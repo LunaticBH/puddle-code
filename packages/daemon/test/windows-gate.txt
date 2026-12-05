@@ -121,6 +121,7 @@ packages/daemon/test/pty/ws-gateway-output.test.ts
 packages/daemon/test/runtime/execution/signals/allowance.test.ts
 packages/daemon/test/runtime/execution/signals/body.test.ts
 packages/daemon/test/runtime/execution/turns.test.ts
+packages/daemon/test/runtime/host-paths.test.ts
 packages/daemon/test/runtime/lifecycle/spawn-admission.test.ts
 packages/daemon/test/runtime/lifecycle/windows-huddles.test.ts
 packages/daemon/test/runtime/ownership/store.test.ts
@@ -129,6 +130,8 @@ packages/daemon/test/runtime/resources/budget.test.ts
 packages/daemon/test/runtime/resources/host/policy.test.ts
 packages/daemon/test/runtime/resources/limits.test.ts
 packages/daemon/test/runtime/resources/native-probe.test.ts
+packages/daemon/test/runtime/state/checkpoint-capacity.test.ts
+packages/daemon/test/runtime/state/native-turns/journal.test.ts
 packages/daemon/test/runtime/state/observations.test.ts
 packages/daemon/test/runtime/state/titles.test.ts
 packages/daemon/test/runtime/transport/client-proof.test.ts

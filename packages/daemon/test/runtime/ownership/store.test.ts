@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RUNTIME_PROTOCOL_VERSION } from '@puddle/shared';
 import { openDatabase, type Db } from '../../../src/db/db.js';
@@ -12,6 +13,10 @@ import { ConversationStore } from '../../../src/db/stores/conversations.js';
 import { reconcilePass } from '../../../src/sessions/reconcile.js';
 import type { MarkerFileSync } from '../../../src/sessions/onboarding.js';
 
+/** A path under this host's temporary root: runtime identities take only host paths (1.3). */
+const hostTmp = (...names: string[]) =>
+  process.platform === 'win32' ? join('C:\\tmp', ...names) : `/tmp/${names.join('/')}`;
+
 const databases: Db[] = [];
 afterEach(() => {
   for (const db of databases.splice(0)) db.close();
@@ -24,7 +29,7 @@ function fixture() {
   const sessions = new SessionStore(db);
   const profile = profiles.create({ name: 'runtime-tests', branch_prefix: '' });
   const repo = new RepoStore(db).create({
-    path: '/tmp/runtime-source',
+    path: hostTmp('runtime-source'),
     default_base_branch: 'main',
     onboarding_notes: null,
     fetch_enabled: false,
@@ -36,7 +41,7 @@ function fixture() {
   });
   const createSession = (
     projectId = project.id,
-    worktree = `/tmp/runtime-worktree-${randomUUID()}`,
+    worktree = hostTmp(`runtime-worktree-${randomUUID()}`),
   ) =>
     sessions.create({
       id: randomUUID(),
@@ -65,7 +70,7 @@ function fixture() {
     },
     build: 'test-1',
     protocol: RUNTIME_PROTOCOL_VERSION,
-    releasePath: '/tmp/releases/test-1',
+    releasePath: hostTmp('releases', 'test-1'),
   };
   return {
     db,
@@ -85,7 +90,7 @@ function fixture() {
 describe('durable runtime bindings', () => {
   it('commits code-run retention with launch intent and releases only after clean owner exit', () => {
     const { db, store, input } = fixture();
-    const launch = { ...input, codeRunDirectory: '/tmp/managed-code-run' };
+    const launch = { ...input, codeRunDirectory: hostTmp('managed-code-run') };
     db.exec(
       "CREATE TRIGGER fail_code_run BEFORE INSERT ON runtime_code_runs BEGIN SELECT RAISE(ABORT, 'retention unavailable'); END",
     );
@@ -94,7 +99,7 @@ describe('durable runtime bindings', () => {
     db.exec('DROP TRIGGER fail_code_run');
     const binding = store.prepare(launch);
     expect(store.prepare(launch)).toEqual(binding);
-    expect(() => store.prepare({ ...launch, codeRunDirectory: '/tmp/other-run' })).toThrow(
+    expect(() => store.prepare({ ...launch, codeRunDirectory: hostTmp('other-run') })).toThrow(
       'different inputs',
     );
     expect(store.hasUnreleasedCodeRun(launch.codeRunDirectory)).toBe(true);
@@ -137,7 +142,7 @@ describe('durable runtime bindings', () => {
     );
     sessions.setConversation(session.id, conversation.id);
     const binding = store.prepare(input);
-    const alias = createSession(project.id, '/tmp/another-placement');
+    const alias = createSession(project.id, hostTmp('another-placement'));
     sessions.setConversation(alias.id, conversation.id);
     expect(store.ownerOf(alias.id)).toEqual(binding);
     expect(store.ownerOf(createSession().id)).toBeNull();

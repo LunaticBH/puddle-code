@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
 import {
   HUDDLE_RUNTIME_CAPABILITIES,
   huddleOwnerRequestSchema,
@@ -7,8 +7,17 @@ import {
   huddleSpawnOperationSchema,
   huddleSpawnPageSchema,
   supportsHuddleRuntime,
+  overrideRuntimeHostPlatform,
 } from '../../src/index.js';
 import { canAdoptHuddle, daemonRuntimeCapabilities } from '../../src/installation/runtime-roles.js';
+
+// These records describe a POSIX host's huddle (huddles are refused on Windows hosts),
+// so their host paths are parsed under the POSIX rule on every OS.
+let restorePlatform: () => void;
+beforeAll(() => {
+  restorePlatform = overrideRuntimeHostPlatform('linux');
+});
+afterAll(() => restorePlatform());
 
 const scope = {
   owner: {

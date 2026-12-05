@@ -457,3 +457,35 @@ passed every time.
   lifetime is allowed per process. The second test moved to its own file (`0980e4ff`).
 - Not verified on Linux: macOS, and the `feedback` timeout was not compared against upstream under
   the same load.
+
+### S2-3b Windows host paths in the runtime protocol
+
+- Built: one host path predicate, `isQualifiedHostPath(path, platform)` in
+  `packages/shared/src/host-path.ts`, built on stage 1's `hostPathStyle` and `isAbsoluteHostPath`.
+  Off Windows it is the old rule (`/`-rooted, no NUL). On Windows a drive path (`C:\x`, either
+  separator) or a UNC path with a server and a share qualifies, and `/x`, `\x`, `C:`, `C:x`, device
+  paths (`\\?\`, `\\.\`), a share-less `\\server` and relative paths do not. UNC is accepted because
+  the fork already accepts it for worktree roots. The runtime protocol's `path` becomes the exported
+  `runtimeHostPathSchema`, which reads the platform when a record is parsed, never at module load.
+  `overrideRuntimeHostPlatform` and `withRuntimeHostPlatform` let tests parse as another host. The
+  helper inventory's `node_path` uses the same schema. This joins runtime protocol 1.3 (its
+  `PROTOCOL.md` entry and CHANGELOG line are extended, no second bump). Two Windows faults found on
+  the way to a real owner start were fixed in a commit of their own: atomic writers no longer flush
+  the directory on Windows (EPERM, as `syncPrivateDirectory` already treats it), and the memory
+  ledger's seal accepts NTFS file ids above `Number.MAX_SAFE_INTEGER` on Windows only.
+- Run on Windows: the shared tests (53 files) with the new predicate and launch schema cases under
+  injected `linux`, `darwin` and `win32` platforms, including spaces, non-ASCII, trailing separators
+  and the POSIX invariance case (every existing POSIX path and 500 generated ones behave as before,
+  and every Windows path is refused). The new `test/runtime/host-paths.test.ts` parses a launch at
+  this machine's real temporary paths, then starts a `RuntimeHost` in the test process with only
+  the agent spawn stubbed: launch parse, memory admission, the private pipe with its proof, consumed
+  intent, the journal, `hello`, `shutdown` and the stop all run for real. It and
+  `test/storage/atomic/directory-flush.test.ts`, `runtime/resources/host/policy`,
+  `runtime/state/checkpoint-capacity` and `runtime/state/native-turns/journal` joined the gate (174
+  files). Typecheck, lint and the whole gate in three shards passed, and no test process was left
+  running.
+- Not verified: anything that needs a PTY (S2-4), the Linux and macOS runs of the changed files
+  (the POSIX cases run here under injected platforms only), and a UNC worktree in practice. Huddle
+  test fixtures keep POSIX paths and are parsed under the POSIX rule, because huddles are refused on
+  Windows hosts. The application API's own host path rules are unchanged (see the plan's
+  deviations for stage 3).

@@ -8,6 +8,7 @@ import {
   hostSeparator,
   isAbsoluteHostPath,
   isInsideHostPath,
+  isQualifiedHostPath,
   normaliseHostPath,
   toRootRelative,
   windowsNameProblem,
@@ -265,5 +266,80 @@ describe('names Windows cannot store', () => {
     }
     expect(windowsNameProblem('a b.txt')).toBeNull();
     expect(windowsNameProblem('[ab].txt')).toBeNull();
+  });
+});
+
+/** Windows paths a POSIX host must refuse and a Windows host must accept. */
+const WINDOWS_QUALIFIED = [
+  'C:\\',
+  'C:/',
+  'C:\\Users\\a\\repo',
+  'c:\\users\\a\\repo',
+  'C:/Users/a/repo',
+  'C:\\Users\\a/mixed\\separators',
+  'C:\\Users\\a\\repo\\',
+  'C:\\Program Files\\name with spaces\\x',
+  'D:\\ünï\\çødé\\日本語',
+  'C:\\a\\..\\b',
+  '\\\\server\\share',
+  '\\\\server\\share\\',
+  '\\\\server\\share\\repo',
+  '\\\\server/share/repo',
+];
+
+/** Refused on Windows: drive-relative, relative, device and share-less paths. */
+const WINDOWS_UNQUALIFIED = [
+  '',
+  '/',
+  '/tmp/worktree',
+  '\\',
+  '\\Users\\a',
+  '//server/share',
+  'C:',
+  'C:relative',
+  'C:relative\\x',
+  'relative',
+  'relative\\x',
+  '.\\x',
+  '..\\x',
+  '\\\\?\\C:\\x',
+  '\\\\?\\UNC\\server\\share',
+  '\\\\.\\pipe\\name',
+  '\\\\.\\C:\\x',
+  '\\\\server',
+  '\\\\server\\',
+  'C:\\with\0nul',
+  '\\\\server\\share\0',
+];
+
+describe('fully qualified host paths (runtime protocol)', () => {
+  it('keeps the original rule off Windows: `/`-rooted, no NUL', () => {
+    for (const platform of ['linux', 'darwin', 'freebsd']) {
+      for (const path of [...POSIX_PATHS, ...fuzzPosix(500)]) {
+        expect(isQualifiedHostPath(path, platform), `${platform} ${path}`).toBe(
+          path.startsWith('/') && !path.includes('\0'),
+        );
+      }
+      expect(isQualifiedHostPath('/a\0b', platform)).toBe(false);
+      expect(isQualifiedHostPath('/tmp/name with spaces/ünï/', platform)).toBe(true);
+    }
+  });
+
+  it('refuses every Windows path on a POSIX host', () => {
+    for (const path of WINDOWS_QUALIFIED) {
+      expect(isQualifiedHostPath(path, 'linux'), path).toBe(false);
+      expect(isQualifiedHostPath(path, 'darwin'), path).toBe(false);
+    }
+  });
+
+  it('accepts drive and UNC paths on a Windows host, with either separator', () => {
+    for (const path of WINDOWS_QUALIFIED)
+      expect(isQualifiedHostPath(path, 'win32'), path).toBe(true);
+  });
+
+  it('refuses rooted, relative, device and share-less paths on a Windows host', () => {
+    for (const path of WINDOWS_UNQUALIFIED)
+      expect(isQualifiedHostPath(path, 'win32'), JSON.stringify(path)).toBe(false);
+    for (const path of POSIX_PATHS) expect(isQualifiedHostPath(path, 'win32'), path).toBe(false);
   });
 });

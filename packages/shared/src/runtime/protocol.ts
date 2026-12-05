@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isQualifiedHostPath } from '../host-path.js';
 import {
   runtimeNativeTurnCursorSchema,
   runtimeNativeTurnPageSchema,
@@ -37,10 +38,46 @@ export const RUNTIME_LIMITS = {
 const id = z.uuid();
 const sequence = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const text = z.string().max(4096);
-const path = text.refine(
-  (value) => value.startsWith('/') && !value.includes('\0'),
+let hostPlatformOverride: string | undefined;
+/**
+ * The platform whose host path rule runtime records are parsed under: the
+ * platform this code runs on, read at parse time (never at module load, so a
+ * bundle judges paths where it runs). Without a Node `process`, the POSIX rule.
+ */
+function runtimeHostPlatform(): string {
+  return hostPlatformOverride ?? globalThis.process?.platform ?? 'linux';
+}
+/**
+ * Parse runtime records as a host running `platform` would, until the returned
+ * function restores the previous platform: the seam that lets tests check both
+ * host path rules, or fixtures that describe a POSIX host, on any OS.
+ */
+export function overrideRuntimeHostPlatform(platform: string): () => void {
+  const previous = hostPlatformOverride;
+  hostPlatformOverride = platform;
+  return () => {
+    hostPlatformOverride = previous;
+  };
+}
+/** `overrideRuntimeHostPlatform` for the duration of the synchronous `parse`. */
+export function withRuntimeHostPlatform<T>(platform: string, parse: () => T): T {
+  const restore = overrideRuntimeHostPlatform(platform);
+  try {
+    return parse();
+  } finally {
+    restore();
+  }
+}
+/**
+ * A fully qualified path on the runtime's host (`isQualifiedHostPath`): `/`-rooted
+ * off Windows, as in every earlier runtime protocol, and a drive or UNC path on
+ * Windows (1.3).
+ */
+export const runtimeHostPathSchema = text.refine(
+  (value) => isQualifiedHostPath(value, runtimeHostPlatform()),
   'Absolute host path required',
 );
+const path = runtimeHostPathSchema;
 const protocol = z.object({ major: sequence, minor: sequence });
 const hex64 = z.string().regex(/^[a-f0-9]{64}$/);
 const terminalName = z.string().regex(/^(agent|shell-[1-9][0-9]{0,5})$/);

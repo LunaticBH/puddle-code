@@ -12,6 +12,10 @@ import {
   runtimeEnvDeltaSchema,
   runtimeRetainedEventSchema,
   runtimeAttentionSchema,
+  runtimeAssetsSchema,
+  runtimeHostPathSchema,
+  runtimeLifecycleSchema,
+  withRuntimeHostPlatform,
 } from '../src/index.js';
 
 const placement = { segment_id: randomUUID(), session_id: randomUUID() };
@@ -222,46 +226,159 @@ describe('private runtime protocol', () => {
   });
 
   it('validates a private launch without accepting application session objects as identity', () => {
-    const launch = {
-      format: 1,
-      identity: {
-        runtime_id: randomUUID(),
-        incarnation: randomUUID(),
-        launch_id: randomUUID(),
-        profile_id: '1111111111',
-        project_id: '2222222222',
-        session_id: randomUUID(),
-        canonical_worktree_path: '/tmp/worktree',
-      },
-      secret: '1'.repeat(64),
-      main: {
-        file: '/bin/sh',
-        args: [],
-        cwd: '/tmp/worktree',
-        env: { PATH: '/usr/bin:/bin' },
-        cols: 80,
-        rows: 24,
-      },
-    };
-    expect(runtimeLaunchSchema.parse(launch)).toEqual(launch);
-    expect(
-      runtimeLaunchSchema.safeParse({ ...launch, identity: { id: randomUUID() } }).success,
-    ).toBe(false);
-    expect(
-      runtimeLaunchSchema.safeParse({ ...launch, main: { ...launch.main, cwd: 'relative' } })
-        .success,
-    ).toBe(false);
-    expect(
-      runtimeLaunchSchema.safeParse({
-        ...launch,
-        main: { ...launch.main, args: ['bad\0argument'] },
-      }).success,
-    ).toBe(false);
-    expect(
-      runtimeLaunchSchema.safeParse({
-        ...launch,
-        main: { ...launch.main, env: { 'BAD=NAME': 'x' } },
-      }).success,
-    ).toBe(false);
+    // A POSIX host's launch, parsed under the POSIX rule on every OS.
+    withRuntimeHostPlatform('linux', () => {
+      const launch = {
+        format: 1,
+        identity: {
+          runtime_id: randomUUID(),
+          incarnation: randomUUID(),
+          launch_id: randomUUID(),
+          profile_id: '1111111111',
+          project_id: '2222222222',
+          session_id: randomUUID(),
+          canonical_worktree_path: '/tmp/worktree',
+        },
+        secret: '1'.repeat(64),
+        main: {
+          file: '/bin/sh',
+          args: [],
+          cwd: '/tmp/worktree',
+          env: { PATH: '/usr/bin:/bin' },
+          cols: 80,
+          rows: 24,
+        },
+      };
+      expect(runtimeLaunchSchema.parse(launch)).toEqual(launch);
+      expect(
+        runtimeLaunchSchema.safeParse({ ...launch, identity: { id: randomUUID() } }).success,
+      ).toBe(false);
+      expect(
+        runtimeLaunchSchema.safeParse({ ...launch, main: { ...launch.main, cwd: 'relative' } })
+          .success,
+      ).toBe(false);
+      expect(
+        runtimeLaunchSchema.safeParse({
+          ...launch,
+          main: { ...launch.main, args: ['bad\0argument'] },
+        }).success,
+      ).toBe(false);
+      expect(
+        runtimeLaunchSchema.safeParse({
+          ...launch,
+          main: { ...launch.main, env: { 'BAD=NAME': 'x' } },
+        }).success,
+      ).toBe(false);
+    });
+  });
+});
+
+describe('runtime host paths (1.3)', () => {
+  const launchAt = (worktree: string, cwd = worktree, file = '/bin/sh') => ({
+    format: 1,
+    identity: {
+      runtime_id: randomUUID(),
+      incarnation: randomUUID(),
+      launch_id: randomUUID(),
+      profile_id: '1111111111',
+      project_id: '2222222222',
+      session_id: randomUUID(),
+      canonical_worktree_path: worktree,
+    },
+    secret: '1'.repeat(64),
+    main: { file, args: [], cwd, env: {}, cols: 80, rows: 24 },
+    provider: {
+      id: 'claude-code',
+      config_dir: worktree,
+      mode: 'interactive',
+      skip_permissions: false,
+    },
+  });
+  const accepted = (platform: string, launch: unknown) =>
+    withRuntimeHostPlatform(platform, () => runtimeLaunchSchema.safeParse(launch).success);
+  const windows = [
+    'C:\\Users\\a\\repo',
+    'C:/Users/a/repo',
+    'C:\\Users\\a\\repo\\',
+    'C:\\Users\\name with spaces\\ünï çødé 日本語',
+    '\\\\server\\share\\repo',
+  ];
+
+  it('accepts drive and UNC launches on a Windows host and refuses them on a POSIX host', () => {
+    for (const path of windows) {
+      const launch = launchAt(path, path, 'C:\\Program Files\\nodejs\\node.exe');
+      expect(accepted('win32', launch), path).toBe(true);
+      expect(accepted('linux', launch), path).toBe(false);
+      expect(accepted('darwin', launch), path).toBe(false);
+    }
+  });
+
+  it('refuses rooted, relative, drive-relative and device paths on a Windows host', () => {
+    for (const path of [
+      '/tmp/worktree',
+      '\\Users\\a',
+      'C:',
+      'C:relative',
+      'relative',
+      '\\\\?\\C:\\repo',
+      '\\\\.\\pipe\\repo',
+      '\\\\server',
+      'C:\\nul\0byte',
+    ]) {
+      expect(accepted('win32', launchAt(path)), JSON.stringify(path)).toBe(false);
+      // Each host path field is checked on its own.
+      expect(accepted('win32', launchAt('C:\\repo', path)), JSON.stringify(path)).toBe(false);
+      expect(
+        accepted('win32', { ...launchAt('C:\\repo'), provider: { ...launchAt(path).provider } }),
+        JSON.stringify(path),
+      ).toBe(false);
+    }
+  });
+
+  it('keeps every POSIX launch value as before under a POSIX host', () => {
+    for (const platform of ['linux', 'darwin']) {
+      expect(accepted(platform, launchAt('/tmp/worktree'))).toBe(true);
+      expect(accepted(platform, launchAt('/tmp/name with spaces/ünï/'))).toBe(true);
+      expect(accepted(platform, launchAt('//double/rooted'))).toBe(true);
+      for (const path of ['relative', './x', '', '/tmp/a\0b'])
+        expect(accepted(platform, launchAt(path)), JSON.stringify(path)).toBe(false);
+    }
+  });
+
+  it('applies the same rule to the helper inventory, lifecycle and retained cwd records', () => {
+    const assets = { format: 1, node_path: 'C:\\Program Files\\nodejs\\node.exe', files: {} };
+    const lifecycle = { event: 'session_end', cwd: 'C:\\repo', source: 'exit' };
+    const cwd = { t: 'cwd', cursor: 1, term: 'agent', generation: randomUUID(), cwd: 'C:\\repo' };
+    withRuntimeHostPlatform('win32', () => {
+      expect(runtimeAssetsSchema.safeParse(assets).success).toBe(true);
+      expect(runtimeLifecycleSchema.safeParse(lifecycle).success).toBe(true);
+      expect(runtimeRetainedEventSchema.safeParse(cwd).success).toBe(true);
+      expect(runtimeAssetsSchema.safeParse({ ...assets, node_path: '/usr/bin/node' }).success).toBe(
+        false,
+      );
+    });
+    withRuntimeHostPlatform('linux', () => {
+      expect(runtimeAssetsSchema.safeParse(assets).success).toBe(false);
+      expect(runtimeLifecycleSchema.safeParse(lifecycle).success).toBe(false);
+      expect(runtimeRetainedEventSchema.safeParse(cwd).success).toBe(false);
+      expect(runtimeAssetsSchema.safeParse({ ...assets, node_path: '/usr/bin/node' }).success).toBe(
+        true,
+      );
+    });
+  });
+
+  it('reads the real platform at parse time and restores it after an override', () => {
+    const native = process.platform === 'win32' ? 'C:\\repo' : '/repo';
+    const foreign = process.platform === 'win32' ? '/repo' : 'C:\\repo';
+    expect(runtimeHostPathSchema.safeParse(native).success).toBe(true);
+    expect(runtimeHostPathSchema.safeParse(foreign).success).toBe(false);
+    expect(() =>
+      withRuntimeHostPlatform(process.platform === 'win32' ? 'linux' : 'win32', () => {
+        expect(runtimeHostPathSchema.safeParse(foreign).success).toBe(true);
+        throw new Error('inside');
+      }),
+    ).toThrow('inside');
+    expect(runtimeHostPathSchema.safeParse(foreign).success).toBe(false);
+    expect(runtimeHostPathSchema.safeParse(native).success).toBe(true);
   });
 });

@@ -29,6 +29,26 @@ export function isAbsoluteHostPath(path: string): boolean {
   return splitWin32(path).root.endsWith('\\');
 }
 
+/**
+ * Whether `path` is a fully qualified path on a host running `platform`,
+ * judged by that host's own rules rather than the path's style. Off win32 this
+ * is exactly the runtime protocol's original rule: `/`-rooted with no NUL, so
+ * a POSIX host refuses every Windows path. On win32 a drive path (`C:\x`,
+ * either separator) or a UNC path with a server and a share (`\\server\share`,
+ * which the fork already accepts for worktree roots) qualifies. `/x` and `\x`
+ * (relative to the current drive), a bare or relative drive (`C:`, `C:x`),
+ * device paths (`\\?\`, `\\.\`), a share-less `\\server` and relative paths
+ * do not. A pure function of its inputs, so schemas can inject the platform.
+ */
+export function isQualifiedHostPath(path: string, platform: string): boolean {
+  if (path.includes('\0')) return false;
+  if (platform !== 'win32') return path.startsWith('/');
+  if (hostPathStyle(path) !== 'win32' || !isAbsoluteHostPath(path)) return false;
+  if (/^[A-Za-z]:/.test(path)) return true;
+  const unc = /^\\\\([^\\/]+)[\\/]+[^\\/]/.exec(path);
+  return unc !== null && unc[1] !== '?' && unc[1] !== '.';
+}
+
 /** `path.posix.normalize` for POSIX paths; Windows paths gain `\` separators and an upper-case drive letter. */
 export function normaliseHostPath(path: string): string {
   if (hostPathStyle(path) === 'posix') return posixNormalise(path);
