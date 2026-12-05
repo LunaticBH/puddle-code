@@ -25,8 +25,20 @@ function recipe(id: string) {
   return CODE_RECIPES.find((recipe) => recipe.id === id)!;
 }
 const options = { mode: 'on_demand', command: null } as const;
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+afterEach(async () => {
+  for (const root of roots.splice(0)) {
+    // Windows keeps a working directory busy until a stopped command has gone,
+    // which its console's stop completes shortly after the command's promise settles.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (process.platform !== 'win32' || attempt >= 50) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  }
 });
 
 describe('code providers', () => {

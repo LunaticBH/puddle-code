@@ -526,9 +526,25 @@ export class NotebookKernels {
     return this.admission.pause();
   }
 
-  async dispose(): Promise<void> {
+  /**
+   * Closes every bridge. POSIX closes the catalogue's first, then the
+   * kernels'. Windows closes them all at once: each close may take its
+   * bridge's 3 s shutdown grace and then its stop's 5 s (KernelBridge), and
+   * one after another they would hold the daemon's shutdown up.
+   */
+  async dispose(platform: NodeJS.Platform = process.platform): Promise<void> {
     this.disposed = true;
     this.admission.close();
+    if (platform === 'win32') {
+      await Promise.all([
+        this.catalogueBridge?.close(),
+        this.cataloguePending?.catch(() => undefined),
+        ...[...this.entries.values()].map((entry) => this.stop(entry)),
+      ]);
+      await this.admission.drain();
+      this.entries.clear();
+      return;
+    }
     await this.catalogueBridge?.close();
     await this.cataloguePending;
     await Promise.all([...this.entries.values()].map((entry) => this.stop(entry)));

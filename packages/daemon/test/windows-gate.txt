@@ -18,6 +18,8 @@ packages/daemon/test/agents/opencode/v2-selection.test.ts
 packages/daemon/test/agents/opencode/v2-turns.test.ts
 packages/daemon/test/compilation/compilation-command.test.ts
 packages/daemon/test/compilation/compilation-service.test.ts
+packages/daemon/test/compilation/compilation-stops.test.ts
+packages/daemon/test/compilation/compilation-windows-tree.test.ts
 packages/daemon/test/compilation/dependency-observer.test.ts
 packages/daemon/test/db/agent-mode-migration.test.ts
 packages/daemon/test/db/compilation-defaults-migration.test.ts
@@ -27,6 +29,7 @@ packages/daemon/test/db/huddle-session-feed-migration.test.ts
 packages/daemon/test/db/window-arrangements-migration.test.ts
 packages/daemon/test/helpers/process-guard-load.test.ts
 packages/daemon/test/helpers/process-guard.test.ts
+packages/daemon/test/host/execution-stops.test.ts
 packages/daemon/test/host/installation/boot.test.ts
 packages/daemon/test/host/installation/collection/rollback.test.ts
 packages/daemon/test/host/lifecycle/admission.test.ts
@@ -88,6 +91,9 @@ packages/daemon/test/huddle/validation/modules.test.ts
 packages/daemon/test/logs/log-store.test.ts
 packages/daemon/test/network/proxy.test.ts
 packages/daemon/test/network/push-notifications.test.ts
+packages/daemon/test/notebooks/kernel-bridge-stops.test.ts
+packages/daemon/test/notebooks/kernel-windows-tree.test.ts
+packages/daemon/test/notebooks/notebook-dispose.test.ts
 packages/daemon/test/notebooks/notebook-environments.test.ts
 packages/daemon/test/notebooks/notebook-execution.test.ts
 packages/daemon/test/notebooks/notebook-maintenance.test.ts

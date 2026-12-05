@@ -41,6 +41,7 @@ import { LogStore } from './logs/log-store.js';
 import { LatexProvider } from './latex/provider.js';
 import { ensureHome, resolvePaths } from './paths.js';
 import { PortScanner } from './ports/scanner.js';
+import { beginExecutionStops } from './execution-stops.js';
 import { attachProxyUpgrade } from './proxy/upgrade.js';
 import { ProxySocketTracker } from './proxy/sockets.js';
 import { PtyManager } from './pty/pty-manager.js';
@@ -971,8 +972,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           authority.dispose();
           await closeControl();
           await catalogue.dispose();
-          compilation.dispose();
-          await notebooks.dispose();
+          // POSIX disposes of both here. Windows begins their stops here and
+          // waits for them, within one bound, alongside the PTYs' teardown.
+          const executionsSettled = await beginExecutionStops({
+            compilation: () => compilation.dispose(),
+            notebooks: () => notebooks.dispose(),
+          });
           onboarding.dispose();
           await runtimeControls.close();
           await runtimeReconciler.close();
@@ -992,8 +997,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
             }
             await new Promise((r) => setTimeout(r, 25));
           }
-          // Windows: what the consoles still held is ended (at once on POSIX).
-          await ptys.settleTeardowns(5000);
+          // Windows: what the consoles still held is ended, and the compile
+          // and kernel stops have been carried out (both at once on POSIX).
+          await Promise.all([ptys.settleTeardowns(5000), executionsSettled()]);
           await ptys.closeTerminalStates();
           logs.closeAll();
           // Proxied WebSocket sockets (client + outbound upstream) are not covered

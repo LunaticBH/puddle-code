@@ -21,6 +21,7 @@ Past releases: see docs/changelogs/.
 - Refuse huddle launch and recovery on Windows hosts with `huddle_runtime_unavailable` before anything is dispatched or connected to.
 - Store a terminal's worktree-relative directory with `/` separators on every host, so a Windows terminal reports `nested/deep` as other hosts do.
 - Keep the Windows daemon and runtime owners from running a programme found in the current directory when a name reaches spawn unresolved. Terminals restore the search for the programmes users run in them.
+- Stop Windows compile commands and notebook kernels by ending their own hidden console, one stop at a time per command or bridge: what is attached to that console ends, including what a `cmd /c start /b` left there, and what left it (a `start` or `Start-Process` child, a detached process, a GUI programme) runs on, as a POSIX process group spares what `setsid` moved out. Without the ConPTY helper the creation-time-checked process tree ends instead, never a GUI programme. The daemon's shutdown waits for these stops, on Windows alongside its terminals' teardown within one bound.
 
 ### Runtime
 
