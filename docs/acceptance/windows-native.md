@@ -310,9 +310,34 @@ of 46, http 10 of 15, huddle 39 of 105, integration 0 of 1, network 2 of 4, note
 of 22, puddlang 0 of 2, runtime 20 of 81, security 4 of 6, sessions 7 of 24, storage 4 of 10,
 updates 15 of 46, worktrees 2 of 6.
 
-The 158 passing files are the daemon gate for stage 2. Run alone they all pass (1,055 tests, 165
-seconds). Every later package must keep the gate fully green and add the files it makes pass, so
-the gate only grows. The figures above are the measure each package is compared with.
+The baseline was taken from the repository root with
+
+```sh
+node node_modules/vitest/vitest.mjs run --project daemon \
+  --reporter=default --reporter=json --outputFile=daemon-win-baseline.json
+```
+
+calling Vitest through `node` rather than `pnpm`, whose `.cmd` shim runs into the 8,191-character
+command line limit of `cmd.exe` once test files are listed. A file counts as passing when its JSON
+result has status `passed` and at least one passing test, so a file whose tests are all skipped on
+Windows is not in the gate.
+
+The 158 passing files are the daemon gate for stage 2. They are listed, one path per line from the
+repository root, in [`packages/daemon/test/windows-gate.txt`](../../packages/daemon/test/windows-gate.txt).
+Run alone they all pass (1,055 tests, 165 seconds). The S2-1 review added the guard's
+`process-guard-load.test.ts`, making 159. To run the gate alone on Windows, in three
+shards of a few minutes each (Git Bash, from the repository root):
+
+```sh
+for shard in 1/3 2/3 3/3; do
+  node node_modules/vitest/vitest.mjs run --project daemon --shard=$shard \
+    $(tr '\n' ' ' < packages/daemon/test/windows-gate.txt)
+done
+```
+
+Every later package must keep the gate fully green and add the files it makes pass to that list
+(kept sorted), so the gate only grows and a file that drops out shows in the list's diff. The
+figures above are the measure each package is compared with.
 
 ### S2-1 Daemon test harness on Windows
 
@@ -328,4 +353,10 @@ the gate only grows. The figures above are the measure each package is compared 
   tested, and a process matches a run only when its command line holds the whole run directory path,
   where the fork matched any substring. The fork's helpers for stopping terminals in fixtures arrive
   with the terminal seam in S2-4.
-- Not verified: the Linux run of this package is recorded with the package that follows it.
+- Review fixes: the run sweep reads forward-slash, doubled-backslash and `file:///` spellings of
+  the run directory alike; a process table that cannot be read at the end of a run fails the run
+  and still removes its directory; the setup file loads only a dependency-free teardown registry up
+  front, so a test file's `vi.mock` of `node:fs` or `node:child_process` reaches the shared platform
+  modules on every OS (the Windows sweep is loaded after the file); and the gate list is checked in.
+- Not verified: the Linux run of this package (the full daemon suite before and after, expected
+  unchanged) is recorded with the package that follows it.
