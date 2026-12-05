@@ -162,7 +162,8 @@ export class RuntimeAgent {
             if (this.closed) throw new Error('Agent runtime has exited');
             this.observers.writeInput(data);
           },
-          reportStatus: (state) => this.signalStatus(state),
+          // The control reports working when it starts a turn of its own.
+          reportStatus: (state) => this.signalStatus(state, true),
           ...(this.observers.nativeTurn
             ? { reportNativeTurn: (event: AgentNativeTurn) => this.observers.nativeTurn!(event) }
             : {}),
@@ -234,12 +235,19 @@ export class RuntimeAgent {
   private receive(signal: AgentSignalRequest): boolean {
     if (this.closed) return false;
     if ('state' in signal) {
-      this.signalStatus(signal.state);
+      // With turn control, status hooks also fire mid-turn (Claude's PreToolUse),
+      // so only an accepted turn start counts as new work there.
+      this.signalStatus(signal.state, this.resource?.control?.signal === undefined);
       return true;
     }
     if ('turn_id' in signal) {
       const state = this.resource?.control?.signal?.(signal);
-      if (state) this.signalStatus(state);
+      // The control returns nothing for a repeated start of the running turn.
+      if (state)
+        this.signalStatus(
+          state,
+          signal.event === 'turn_start' && signal.agent_session_ref === this.ref,
+        );
       // Only a failure the control accepted for the current conversation counts:
       // a late hook from a previous conversation says nothing about this one.
       if (
@@ -281,12 +289,13 @@ export class RuntimeAgent {
     return true;
   }
 
-  private signalStatus(state: 'working' | 'waiting_input'): void {
+  private signalStatus(state: 'working' | 'waiting_input', newWork: boolean): void {
     if (this.closed) return;
     this.signalled = true;
     // New work means the limit no longer holds. Output alone is not work: a
-    // limit screen redraws too.
-    if (state === 'working') this.clearLimit();
+    // limit screen redraws too. Neither is a tool call inside the limited turn,
+    // since Claude keeps working while its banner says it is wrapping up.
+    if (state === 'working' && newWork) this.clearLimit();
     this.setStatus(state === 'working' ? 'running' : 'waiting_input');
   }
 

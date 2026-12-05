@@ -146,6 +146,37 @@ describe('runtime owner limit detection', () => {
     expect(limits).toEqual(['screen', 'hook']);
   });
 
+  it('keeps a limit through tool calls while the limited turn wraps up', async () => {
+    const { agent, limits, send, ref } = await claudeAgent();
+    const id = randomUUID();
+    await send({
+      agent_session_ref: ref,
+      turn_id: id,
+      event: 'turn_start',
+      prompt_hash: 'd'.repeat(64),
+    });
+    agent.output('Usage limit reached · wrapping up');
+    expect(agent.limitSource()).toBe('screen');
+    // Each PreToolUse sends a working status mid-turn. It is not new work.
+    await send({ state: 'working' });
+    expect(agent.limitSource()).toBe('screen');
+    expect(agent.state().status).toBe('running');
+    // The TUI repaints the banner as new PTY bytes.
+    agent.output('\x1b[2KUsage limit reached · wrapping up');
+    expect(agent.limitSource()).toBe('screen');
+    // A repeated start for the turn already running is not new work either.
+    await send({
+      agent_session_ref: ref,
+      turn_id: id,
+      event: 'turn_start',
+      prompt_hash: 'd'.repeat(64),
+    });
+    expect(agent.limitSource()).toBe('screen');
+    await send({ agent_session_ref: ref, turn_id: id, event: 'turn_failed', error: 'rate_limit' });
+    expect(agent.limitSource()).toBe('hook');
+    expect(limits).toEqual(['screen', 'hook']);
+  });
+
   it('ignores a failed turn for another conversation and clears on a native switch', async () => {
     const { home, agent, limits, send, turn } = await claudeAgent();
     await turn({ event: 'turn_failed', error: 'rate_limit' }, 'previous-conversation');
