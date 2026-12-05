@@ -10,6 +10,21 @@ With `detached_fresh_chats: 1` a supporting owner can instead report a
 exact originating placement and opens the fresh tab with the existing clear event.
 The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
 
+Application **28.39** adds three local/SSH routes for shared profile config.
+`POST /api/profiles/:id/shared-config/apply` applies the shared folder to every
+account of the profile. `POST .../adopt` and `POST .../reset` take
+`{account_id, category, name}` for one item of one account of that profile. Adopt
+copies the account's item into the shared folder and then applies. Reset overwrites
+the account's item with the shared version. Each replies with
+`sharedConfigApplyResponseSchema`, `{accounts: [{account_id, agent_type, items:
+[{category, name, state, changed}], error}]}`, which carries names and states only.
+Its objects are strict, so a field holding file content fails to parse. Each route
+answers 409 `shared_config_off` while `sharedAgentConfig` is off. Adopt and reset
+answer 404 for an account of another profile or an item the agent does not manage,
+and 409 `shared_item_absent`, `shared_item_conflict`, `shared_item_changed`,
+`foreign_config_dir` or `corrupt_ledger` when they refuse. The connector does not
+allow them. No runtime, database or remote-framing version changes.
+
 Application **28.38** adds the profile setting `sharedAgentConfig`, a boolean that
 defaults to `false`. When it turns on, the daemon seeds the profile's shared agent
 folder and copies its files into every account of the profile.

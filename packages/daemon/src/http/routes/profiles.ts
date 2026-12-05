@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import {
   DEFAULT_BRANCH_PREFIX,
   createProfileRequestSchema,
@@ -7,15 +7,20 @@ import {
   profileSettingsSchema,
   putUiStateRequestSchema,
   putUntitledRequestSchema,
+  sharedConfigItemRequestSchema,
   untitledNameSchema,
   type CreateUntitledResponse,
   type PutUntitledResponse,
+  type SharedConfigApplyResponse,
   type UntitledFileResponse,
 } from '@puddle/shared';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { JsonFileError } from '../../agents/accounts/json-file.js';
+import { ForeignPathError } from '../../agents/accounts/owned-dir.js';
 import { applyRetentionFloorLogged } from '../../agents/accounts/retention.js';
 import type { ProfileSharedConfig } from '../../agents/accounts/shared-config.js';
+import { SharedItemRefusal } from '../../agents/accounts/shared-files.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStateStore } from '../../db/stores/profile-states.js';
@@ -33,8 +38,43 @@ export function profileRoutes(deps: {
   adapters: AdapterRegistry;
   removals: RemovalStore;
   paths: PuddlePaths;
-  sharedConfig: Pick<ProfileSharedConfig, 'enable'>;
+  sharedConfig: Pick<
+    ProfileSharedConfig,
+    'enable' | 'isEnabled' | 'applyProfile' | 'adoptItem' | 'resetItem'
+  >;
 }): Hono {
+  function requireSharedConfig(profileId: string): void {
+    if (!deps.sharedConfig.isEnabled(profileId)) {
+      throw ApiError.conflict('shared_config_off', `shared agent config is off for ${profileId}`);
+    }
+  }
+
+  /** The profile, the setting, and an account of exactly this profile (404 otherwise). */
+  async function sharedItemRequest(c: Context) {
+    const profile = deps.profiles.get(hexIdParam(c));
+    const body = await parseBody(c, sharedConfigItemRequestSchema);
+    requireSharedConfig(profile.id);
+    const account = deps.accounts.get(body.account_id);
+    if (account.profile_id !== profile.id) throw ApiError.notFound('account', body.account_id);
+    return { account, body };
+  }
+
+  /** Maps a refused owner action to 409. Messages name the item or a path, never content. */
+  async function sharedItemAction<T>(act: () => Promise<T>): Promise<T> {
+    try {
+      return await act();
+    } catch (error) {
+      if (error instanceof SharedItemRefusal) {
+        throw ApiError.conflict(`shared_item_${error.reason}`, error.message);
+      }
+      if (error instanceof ForeignPathError) {
+        throw ApiError.conflict('foreign_config_dir', error.message);
+      }
+      if (error instanceof JsonFileError) throw ApiError.conflict('corrupt_ledger', error.message);
+      throw error;
+    }
+  }
+
   return (
     new Hono()
       .get('/', (c) => c.json(deps.profiles.list()))
@@ -139,6 +179,31 @@ export function profileRoutes(deps: {
         }
         rmSync(join(deps.paths.profilesDir, profile.id, 'untitled', name), { force: true });
         return c.body(null, 204);
+      })
+      // Shared profile config (protocol 28.39, SPEC §5). Replies name items and
+      // states only, never file content. Each answers 409 while the setting is off.
+      .post('/:id/shared-config/apply', async (c) => {
+        const profile = deps.profiles.get(hexIdParam(c));
+        requireSharedConfig(profile.id);
+        return c.json<SharedConfigApplyResponse>({
+          accounts: await deps.sharedConfig.applyProfile(profile.id),
+        });
+      })
+      .post('/:id/shared-config/adopt', async (c) => {
+        const { account, body } = await sharedItemRequest(c);
+        const accounts = await sharedItemAction(() =>
+          deps.sharedConfig.adoptItem(account, body.category, body.name),
+        );
+        if (!accounts) throw ApiError.notFound('shared item', `${body.category}/${body.name}`);
+        return c.json<SharedConfigApplyResponse>({ accounts });
+      })
+      .post('/:id/shared-config/reset', async (c) => {
+        const { account, body } = await sharedItemRequest(c);
+        const report = await sharedItemAction(() =>
+          deps.sharedConfig.resetItem(account, body.category, body.name),
+        );
+        if (!report) throw ApiError.notFound('shared item', `${body.category}/${body.name}`);
+        return c.json<SharedConfigApplyResponse>({ accounts: [report] });
       })
       .get('/:id/settings', (c) => c.json(deps.profiles.getSettings(hexIdParam(c))))
       .patch('/:id/settings', async (c) => {

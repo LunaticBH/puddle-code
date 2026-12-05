@@ -390,7 +390,8 @@
 // 28.36: optional desktop profile registration and profile-scoped notification claims.
 // 28.37: profile setting transcriptRetentionDays, the agent transcript retention floor.
 // 28.38: profile setting sharedAgentConfig, one shared agent config per profile.
-export const PROTOCOL_VERSION = { major: 28, minor: 38 } as const;
+// 28.39: shared config apply, adopt and reset routes with name-and-state reports.
+export const PROTOCOL_VERSION = { major: 28, minor: 39 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

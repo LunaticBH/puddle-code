@@ -106,6 +106,78 @@ function syncOne(
   return item('in_sync', true);
 }
 
+/**
+ * Why an owner action on one item was refused. `absent`: the side it copies
+ * from has no such file. `conflict`: a symlink, directory or oversized entry
+ * sits on either side. `changed`: a side changed while it was being replaced,
+ * so nothing was discarded and the owner can look and try again.
+ */
+export class SharedItemRefusal extends Error {
+  constructor(
+    readonly reason: 'absent' | 'conflict' | 'changed',
+    readonly item: string,
+  ) {
+    super(
+      reason === 'absent'
+        ? `${item}: no such file to copy from`
+        : reason === 'conflict'
+          ? `${item}: not a regular file Puddle will replace`
+          : `${item}: changed while it was being replaced, nothing was discarded`,
+    );
+    this.name = 'SharedItemRefusal';
+  }
+}
+
+/**
+ * "Use shared": replaces the account copy with the shared version whatever the
+ * ledger says, then records it. The copy is replaced only while it still holds
+ * the bytes compared here, so a write that lands meanwhile is kept and the
+ * action is refused as `changed`.
+ */
+export function resetManagedFile(configDir: string, file: ManagedFile): SharedConfigItem {
+  readLedger(configDir); // a corrupt ledger aborts before anything is written
+  const source = readEntry(file.source);
+  const target = readEntry(file.target);
+  if (source.kind === 'other' || target.kind === 'other') {
+    throw new SharedItemRefusal('conflict', file.name);
+  }
+  if (source.kind === 'absent') throw new SharedItemRefusal('absent', file.name);
+  let changed = false;
+  if (digestOf(target) !== source.digest) {
+    if (!replaceFile(file.target, source.bytes, digestOf(target) ?? null)) {
+      throw new SharedItemRefusal('changed', file.name);
+    }
+    changed = true;
+  }
+  writeLedger(configDir, new Map([[file.name, source.digest]]));
+  return { category: file.category, name: file.name, state: 'in_sync', changed };
+}
+
+/**
+ * "Make this the shared version": copies the account copy over the shared
+ * file, then records it in this account's ledger, so the account is in sync
+ * and the next apply carries the version to every account whose copy still
+ * matches its ledger. The shared file is replaced only while it still holds
+ * the bytes compared here. `changed` reports whether the account copy was
+ * written, which it never is here.
+ */
+export function adoptManagedFile(configDir: string, file: ManagedFile): SharedConfigItem {
+  readLedger(configDir);
+  const source = readEntry(file.source);
+  const target = readEntry(file.target);
+  if (source.kind === 'other' || target.kind === 'other') {
+    throw new SharedItemRefusal('conflict', file.name);
+  }
+  if (target.kind === 'absent') throw new SharedItemRefusal('absent', file.name);
+  if (digestOf(source) !== target.digest) {
+    if (!replaceFile(file.source, target.bytes, digestOf(source) ?? null)) {
+      throw new SharedItemRefusal('changed', file.name);
+    }
+  }
+  writeLedger(configDir, new Map([[file.name, target.digest]]));
+  return { category: file.category, name: file.name, state: 'in_sync', changed: false };
+}
+
 /** The recorded digests. A missing ledger is empty. A corrupt one throws without quoting it. */
 export function readLedger(configDir: string): Record<string, string> {
   const file = join(configDir, LEDGER_FILE);

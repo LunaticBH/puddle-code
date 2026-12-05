@@ -1,7 +1,12 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SharedConfigHooks } from '../adapter.js';
-import { syncManagedFiles, type ManagedFile } from '../accounts/shared-files.js';
+import {
+  adoptManagedFile,
+  resetManagedFile,
+  syncManagedFiles,
+  type ManagedFile,
+} from '../accounts/shared-files.js';
 import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
 
 /**
@@ -45,4 +50,26 @@ export const claudeSharedConfig: SharedConfigHooks = {
   inspect(account, sharedDir) {
     return syncManagedFiles(account.config_dir, managedFiles(account.config_dir, sharedDir), false);
   },
+  adopt(account, sharedDir, category, name) {
+    const file = findFile(account.config_dir, sharedDir, category, name);
+    return file ? adoptManagedFile(account.config_dir, file) : null;
+  },
+  reset(account, sharedDir, category, name) {
+    const file = findFile(account.config_dir, sharedDir, category, name);
+    return file ? resetManagedFile(account.config_dir, file) : null;
+  },
 };
+
+/** Only a name a report gives is accepted, so a request can never name another path. */
+function findFile(
+  configDir: string,
+  sharedDir: string,
+  category: string,
+  name: string,
+): ManagedFile | null {
+  return (
+    managedFiles(configDir, sharedDir).find(
+      (file) => file.category === category && file.name === name,
+    ) ?? null
+  );
+}

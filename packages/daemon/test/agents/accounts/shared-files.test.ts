@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   LEDGER_FILE,
+  SharedItemRefusal,
+  adoptManagedFile,
+  resetManagedFile,
   syncManagedFiles,
   type ManagedFile,
 } from '../../../src/agents/accounts/shared-files.js';
@@ -91,5 +94,35 @@ describe('replacing an account copy during a concurrent write', () => {
     expect(readFileSync(file.target, 'utf8')).toBe('# revised shared rules\n');
     expect(report.items[0]).toMatchObject({ state: 'in_sync', changed: true });
     expect(readdirSync(configDir).sort()).toEqual(['CLAUDE.md', LEDGER_FILE]);
+  });
+});
+
+describe('owner actions during a concurrent write', () => {
+  it('reset keeps a write that lands after the checks and refuses as changed', () => {
+    writeFileSync(file.target, '# edited in the account\n');
+    race.before = () => writeFileSync(file.target, '# memory written by Claude just now\n');
+    expect(() => resetManagedFile(configDir, file)).toThrow(
+      expect.objectContaining({ reason: 'changed' }) as Error,
+    );
+    expect(readFileSync(file.target, 'utf8')).toBe('# memory written by Claude just now\n');
+    expect(readdirSync(configDir)).toEqual(['CLAUDE.md']);
+  });
+
+  it('adopt keeps an owner edit of the shared file that lands meanwhile', () => {
+    writeFileSync(file.target, '# edited in the account\n');
+    race.before = () => writeFileSync(file.source, '# owner edit just now\n');
+    expect(() => adoptManagedFile(configDir, file)).toThrow(SharedItemRefusal);
+    expect(readFileSync(file.source, 'utf8')).toBe('# owner edit just now\n');
+    expect(readdirSync(sharedDir)).toEqual(['CLAUDE.md']);
+    expect(readdirSync(configDir)).toEqual(['CLAUDE.md']);
+  });
+
+  it('reset and adopt abort on a corrupt ledger without writing', () => {
+    writeFileSync(file.target, '# edited in the account\n');
+    writeFileSync(join(configDir, LEDGER_FILE), '{ not json');
+    expect(() => resetManagedFile(configDir, file)).toThrow(/not a valid JSON object/);
+    expect(() => adoptManagedFile(configDir, file)).toThrow(/not a valid JSON object/);
+    expect(readFileSync(file.target, 'utf8')).toBe('# edited in the account\n');
+    expect(readFileSync(file.source, 'utf8')).toBe('# revised shared rules\n');
   });
 });

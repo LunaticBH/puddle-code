@@ -1,6 +1,11 @@
 import { lstatSync, mkdirSync, rmdirSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import type { Account } from '@puddle/shared';
+import type {
+  Account,
+  SharedConfigAccountReport,
+  SharedConfigCategory,
+  SharedConfigItem,
+} from '@puddle/shared';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { KeyedMutex } from '../../git/mutex.js';
@@ -26,8 +31,9 @@ export interface ProfileSharedConfigDeps {
  * Puddle owns, and serialises all work for one (profile, agent) under
  * `shared-config:<agent>:<profile>`.
  *
- * Callers: account creation, each account's startup reconcile, and turning
- * the setting on. Every method is idempotent.
+ * Callers: account creation, each account's startup reconcile, turning the
+ * setting on, and the apply, adopt and reset routes (protocol 28.39). Apply
+ * is idempotent. Adopt and reset are owner actions on one item.
  */
 export class ProfileSharedConfig {
   constructor(private readonly deps: ProfileSharedConfigDeps) {}
@@ -68,11 +74,78 @@ export class ProfileSharedConfig {
     await this.applyProfile(profileId);
   }
 
-  /** Applies to every account of the profile, logging failures by account. */
-  async applyProfile(profileId: string): Promise<void> {
+  /** Whether the profile's `sharedAgentConfig` setting is on. */
+  isEnabled(profileId: string): boolean {
+    return this.enabled(profileId);
+  }
+
+  /**
+   * Applies to every account of the profile, logging failures by account. The
+   * reply has one entry per account whose agent has shared config, in account
+   * order. A failed account carries the error message (a path at most) and no
+   * items. Empty while the setting is off.
+   */
+  async applyProfile(profileId: string): Promise<SharedConfigAccountReport[]> {
+    const reports: SharedConfigAccountReport[] = [];
     for (const account of this.deps.accounts.list(profileId)) {
-      await this.applyAccountLogged(account);
+      if (!this.hooksFor(account.agent_type)) continue;
+      const entry = { account_id: account.id, agent_type: account.agent_type };
+      try {
+        const report = await this.applyAccount(account);
+        if (report) reports.push({ ...entry, items: report.items, error: null });
+      } catch (error) {
+        console.warn(`account ${account.id}: shared config not applied: ${reason(error)}`);
+        reports.push({ ...entry, items: [], error: reason(error) });
+      }
     }
+    return reports;
+  }
+
+  /**
+   * "Make this the shared version" (SPEC §5): copies one account's item into
+   * the shared folder, then applies the profile so every account whose copy
+   * still matches its ledger receives it. Null when the agent has no such
+   * item or the setting is off. Throws `SharedItemRefusal`, `ForeignPathError`
+   * or a ledger error without writing.
+   */
+  async adoptItem(
+    account: Account,
+    category: SharedConfigCategory,
+    name: string,
+  ): Promise<SharedConfigAccountReport[] | null> {
+    const item = await this.itemAction(account, (hooks, dir) =>
+      hooks.adopt(account, dir, category, name),
+    );
+    return item ? this.applyProfile(account.profile_id) : null;
+  }
+
+  /**
+   * "Use shared" (SPEC §5): replaces one account's item with the shared
+   * version, even a local change. Null and throws as for `adoptItem`.
+   */
+  async resetItem(
+    account: Account,
+    category: SharedConfigCategory,
+    name: string,
+  ): Promise<SharedConfigAccountReport | null> {
+    const item = await this.itemAction(account, (hooks, dir) =>
+      hooks.reset(account, dir, category, name),
+    );
+    if (!item) return null;
+    return { account_id: account.id, agent_type: account.agent_type, items: [item], error: null };
+  }
+
+  private async itemAction(
+    account: Account,
+    act: (hooks: SharedConfigHooks, sharedDir: string) => SharedConfigItem | null,
+  ): Promise<SharedConfigItem | null> {
+    const hooks = this.hooksFor(account.agent_type);
+    if (!hooks || !this.enabled(account.profile_id)) return null;
+    return this.deps.mutex.run(this.key(account.agent_type, account.profile_id), async () => {
+      assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
+      const shared = this.ensureSharedDir(account.profile_id, account.agent_type, hooks);
+      return act(hooks, shared.dir);
+    });
   }
 
   /**

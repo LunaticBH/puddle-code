@@ -1,5 +1,6 @@
 import type { AgentNativeTurn, AgentTurnContext } from '@puddle/shared';
 import type { Account, AgentTurnSignal, AgentSignalRequest } from '@puddle/shared';
+import type { SharedConfigCategory, SharedConfigItem, SharedConfigItemState } from '@puddle/shared';
 import type { RuntimeByteAllowance } from '../runtime/resources/budget.js';
 
 export interface AgentUsage {
@@ -182,30 +183,13 @@ export interface ConversationShareHooks {
 }
 
 /**
- * Kinds of shared agent config (SPEC §5, "Shared profile config"). The list is
- * complete from the start so later kinds need no new name.
+ * Kinds of shared agent config, how one item compares with an account's copy
+ * and one item's result (SPEC §5, "Shared profile config"). The wire schemas
+ * in `@puddle/shared` are the definition. Names and states only, never file
+ * content.
  */
-export type SharedConfigCategory =
-  'claude_md' | 'skills' | 'agents' | 'output_styles' | 'settings' | 'mcp_servers' | 'memory';
-
-/**
- * How one shared item compares with an account's copy. `in_sync`: the account
- * holds the shared version. `missing`: the account lacks the current shared
- * version (an apply writes it). `local_change`: the account copy was changed
- * there, so upkeep leaves it alone. `extra`: the account holds an item the
- * shared folder no longer has. `conflict`: something Puddle will not touch
- * sits in the way, such as a symlink. `not_checked`: not compared.
- */
-export type SharedItemState =
-  'in_sync' | 'missing' | 'local_change' | 'extra' | 'conflict' | 'not_checked';
-
-/** Names and states only, never file content. `changed` is true when this pass wrote it. */
-export interface SharedConfigItem {
-  category: SharedConfigCategory;
-  name: string;
-  state: SharedItemState;
-  changed: boolean;
-}
+export type { SharedConfigCategory, SharedConfigItem } from '@puddle/shared';
+export type SharedItemState = SharedConfigItemState;
 
 export interface SharedConfigReport {
   items: SharedConfigItem[];
@@ -226,6 +210,29 @@ export interface SharedConfigHooks {
   apply(account: Pick<Account, 'config_dir'>, sharedDir: string): SharedConfigReport;
   /** The same comparison as `apply`, writing nothing. */
   inspect(account: Pick<Account, 'config_dir'>, sharedDir: string): SharedConfigReport;
+  /**
+   * "Make this the shared version": copies the account's item into the shared
+   * folder and records it in that account's ledger. Null when the adapter has
+   * no such item. Throws `SharedItemRefusal` when the account has no copy,
+   * either side is something Puddle will not touch, or a side changed while
+   * it was being replaced.
+   */
+  adopt(
+    account: Pick<Account, 'config_dir'>,
+    sharedDir: string,
+    category: SharedConfigCategory,
+    name: string,
+  ): SharedConfigItem | null;
+  /**
+   * "Use shared": replaces the account's item with the shared version, even a
+   * local change, and records it. Null and refusals as for `adopt`.
+   */
+  reset(
+    account: Pick<Account, 'config_dir'>,
+    sharedDir: string,
+    category: SharedConfigCategory,
+    name: string,
+  ): SharedConfigItem | null;
 }
 
 /**
