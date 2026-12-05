@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -15,6 +16,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path';
 import { git } from '../../git/exec.js';
 import type { SharedLaunchContext } from '../adapter.js';
+import { readJsonFile } from '../accounts/json-file.js';
 import { ForeignPathError, assertNotSymlink } from '../accounts/owned-dir.js';
 import { ensureRealDir } from '../accounts/shared-files.js';
 import { claudeSettingProblem } from './settings-rules.js';
@@ -33,9 +35,12 @@ import { claudeSettingProblem } from './settings-rules.js';
  * and the account's own `settings.json` never holds the key. One user-scope
  * value would put every project's memory in one folder.
  *
- * The file also carries the retention floor, so a launch keeps it even when
- * `settings.json` was raced or became unreadable. The floor in `settings.json`
- * stays required for the usage probe and for a TUI started outside Puddle.
+ * The file also carries `cleanupPeriodDays`, at least the retention floor, so
+ * a launch keeps the floor even when `settings.json` was raced. Command-line
+ * settings outrank user, project and local settings (docs, settings
+ * precedence, checked 2026-12-05), so the value is never lower than one those
+ * files hold. The floor in `settings.json` stays required for the usage probe
+ * and for a TUI started outside Puddle.
  *
  * `<key>` is Claude's project directory name for the repository: the real
  * path of the main repository root with every character that is not a letter
@@ -133,9 +138,14 @@ export async function writeClaudeLaunchSettings(
       `no shared memory folder for ${launch.launchDir}: its path is too long for a key Puddle can compute, so memory stays in the conversation store`,
     );
   }
-  const settings = {
+  const floorProblem = claudeSettingProblem('cleanupPeriodDays', launch.retentionDays);
+  if (floorProblem) {
+    throw new Error(`cleanupPeriodDays ${String(launch.retentionDays)} refused: ${floorProblem}`);
+  }
+  const retention = launchRetention(configDir, launch.launchDir, launch.retentionDays);
+  const settings: Record<string, unknown> = {
     autoMemoryDirectory: join(launch.sharedDir, 'memory', key),
-    cleanupPeriodDays: launch.retentionDays,
+    ...(retention === undefined ? {} : { cleanupPeriodDays: retention }),
   };
   for (const [name, value] of Object.entries(settings)) {
     const problem = claudeSettingProblem(name, value);
@@ -145,7 +155,7 @@ export async function writeClaudeLaunchSettings(
   // The account's own store directory counts only while it is a real one. An
   // adopted one is a link to the canonical store, which comes first anyway.
   const own = join(configDir, 'projects', key);
-  ensureMemoryFolder(settings.autoMemoryDirectory, [
+  ensureMemoryFolder(join(launch.sharedDir, 'memory', key), [
     join(launch.storeRoot, key, 'memory'),
     ...(isRealDir(own) ? [join(own, 'memory')] : []),
   ]);
@@ -159,6 +169,42 @@ export async function writeClaudeLaunchSettings(
     rmSync(temporary, { force: true });
     throw error;
   }
+}
+
+/**
+ * The `cleanupPeriodDays` the launch file carries: the highest whole number
+ * among the floor, the account's `settings.json` and the project's
+ * `.claude/settings.json` and `.claude/settings.local.json`. Command-line
+ * settings outrank all three, so the file must never hold less than any of
+ * them, or this launch's sweep would delete transcripts every account shares.
+ * `undefined` leaves the key out, for a value too large to write safely: the
+ * file that holds it then decides. The account file is read as retention.ts
+ * reads it (a link refused, a corrupt file throws). A project file Puddle
+ * cannot read is passed over, since Claude ignores it too.
+ */
+function launchRetention(configDir: string, launchDir: string, floor: number): number | undefined {
+  const values = [
+    readJsonFile(join(configDir, 'settings.json')).cleanupPeriodDays,
+    projectSetting(join(launchDir, '.claude', 'settings.json')),
+    projectSetting(join(launchDir, '.claude', 'settings.local.json')),
+  ];
+  let highest = floor;
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isInteger(value) && value > highest) highest = value;
+  }
+  return Number.isSafeInteger(highest) ? highest : undefined;
+}
+
+function projectSetting(file: string): unknown {
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return (value as Record<string, unknown>).cleanupPeriodDays;
+    }
+  } catch {
+    // Absent or unreadable.
+  }
+  return undefined;
 }
 
 /** Removes the session's file. A link or folder in its place is refused, not followed. */

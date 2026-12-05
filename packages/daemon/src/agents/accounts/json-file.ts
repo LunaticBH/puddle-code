@@ -87,6 +87,16 @@ export function updateJsonFile(
   throw new JsonFileError('contended', file);
 }
 
+/**
+ * Reads a JSON object file without writing anything: an empty object when the
+ * file is absent. A symlink is refused and never followed, and a corrupt file
+ * throws `JsonFileError('corrupt')`, as `updateJsonFile` with `abort` does.
+ */
+export function readJsonFile(file: string): JsonObject {
+  assertNotSymlink(file);
+  return parse(file, readRaw(file), 'abort');
+}
+
 function readRaw(file: string): Buffer | null {
   try {
     return readFileSync(file);

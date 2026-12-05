@@ -143,7 +143,7 @@ The sweep runs after any session starts, and the docs say only `claude -p --bare
 - at boot inside the per-account reconcile, before any usage probe or launch on that account.
 - in the pre-launch step. That step refuses the launch, with a notice, when it cannot confirm the floor is on disk. Every other shared-config failure stays non-blocking (P8).
 
-Once P8b exists, each Puddle launch also carries the floor in its per-launch settings file (section 3.3). That survives a corrupt or raced `settings.json` but does not cover the usage probe or a TUI started outside Puddle, so the file write stays required.
+Once P8b exists, each Puddle launch also carries at least the floor in its per-launch settings file (section 3.3). That survives a corrupt or raced `settings.json` but does not cover the usage probe or a TUI started outside Puddle, so the file write stays required.
 
 ### 3.3 Per-repository shared memory
 
@@ -620,3 +620,7 @@ Taken 2026-12-05.
 - `autoMemoryDirectory` is now reserved in the settings overlay, like `cleanupPeriodDays`. A user-scope value from the overlay would be shadowed by the per-launch file in Puddle launches but apply to TUIs started outside Puddle and to the usage probe, which is the single-folder merge D3 rejects. An overlay that already carries the key is refused at apply (400) and reported as a conflict at startup.
 - `settings-rules.ts` gained a rule for `autoMemoryDirectory`: an absolute path with no NUL, at most 4096 characters. The docs also allow `~/`, which Puddle never writes.
 - Session ids must match `^[A-Za-z0-9][A-Za-z0-9-]{0,127}$` before they become a file name.
+
+2026-12-05, P8b review:
+
+- The launch file carried the floor itself. Command-line settings outrank user, project and local settings, so a higher value the owner set in the account or the project was lowered for that launch, and its sweep could delete shared transcripts. The file now holds the highest whole number among the floor, the account's `settings.json` and the project's `.claude/settings.json` and `.claude/settings.local.json`. A value too large to write safely leaves the key out. The account file is read with the floor writer's rules: a symlink or a corrupt file fails the step and keeps the earlier launch file.

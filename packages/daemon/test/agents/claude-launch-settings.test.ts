@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -109,6 +110,65 @@ describe('launch settings file', () => {
     });
     expect(lstatSync(join(sharedDir, 'memory', key)).isDirectory()).toBe(true);
     expect(claudeSettingProblem('autoMemoryDirectory', settings.autoMemoryDirectory)).toBeNull();
+  });
+
+  it('never carries a retention value below one the account or project already holds', async () => {
+    // Command-line settings outrank user, project and local settings, so a
+    // launch file holding the floor would lower a higher value set there and
+    // let this launch sweep transcripts every account shares.
+    const { configDir, sharedDir, storeRoot } = dirs();
+    const repo = realpathSync(initRepo());
+    const launch = { sessionId: SESSION, launchDir: repo, sharedDir, storeRoot, retentionDays: 30 };
+    const file = launchSettingsPath(configDir, SESSION);
+
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ cleanupPeriodDays: 365 }));
+    await writeClaudeLaunchSettings(configDir, launch);
+    expect(readJson(file).cleanupPeriodDays).toBe(365);
+
+    mkdirSync(join(repo, '.claude'));
+    writeFileSync(
+      join(repo, '.claude', 'settings.json'),
+      JSON.stringify({ cleanupPeriodDays: 400 }),
+    );
+    writeFileSync(
+      join(repo, '.claude', 'settings.local.json'),
+      JSON.stringify({ cleanupPeriodDays: 500 }),
+    );
+    await writeClaudeLaunchSettings(configDir, launch);
+    expect(readJson(file).cleanupPeriodDays).toBe(500);
+
+    // A lower value anywhere still gives the floor, and a corrupt project
+    // file is passed over.
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ cleanupPeriodDays: 7 }));
+    writeFileSync(join(repo, '.claude', 'settings.json'), '{ not json');
+    writeFileSync(join(repo, '.claude', 'settings.local.json'), JSON.stringify({}));
+    await writeClaudeLaunchSettings(configDir, launch);
+    expect(readJson(file).cleanupPeriodDays).toBe(30);
+
+    // A value too large to write safely is left to the file that holds it.
+    writeFileSync(join(configDir, 'settings.json'), '{"cleanupPeriodDays": 1e300}');
+    await writeClaudeLaunchSettings(configDir, launch);
+    expect(readJson(file)).not.toHaveProperty('cleanupPeriodDays');
+  });
+
+  it('refuses a corrupt or symlinked account settings file and keeps the earlier launch file', async () => {
+    const { root, configDir, sharedDir, storeRoot } = dirs();
+    const repo = realpathSync(initRepo());
+    const launch = { sessionId: SESSION, launchDir: repo, sharedDir, storeRoot, retentionDays: 30 };
+    const file = launchSettingsPath(configDir, SESSION);
+    await writeClaudeLaunchSettings(configDir, launch);
+    const before = readFileSync(file, 'utf8');
+
+    writeFileSync(join(configDir, 'settings.json'), '{ not json');
+    await expect(writeClaudeLaunchSettings(configDir, launch)).rejects.toThrow(/settings\.json/);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+
+    const outside = join(root, 'outside.json');
+    writeFileSync(outside, JSON.stringify({ cleanupPeriodDays: 9999 }));
+    rmSync(join(configDir, 'settings.json'));
+    symlinkSync(outside, join(configDir, 'settings.json'));
+    await expect(writeClaudeLaunchSettings(configDir, launch)).rejects.toThrow(/symlink/);
+    expect(readFileSync(file, 'utf8')).toBe(before);
   });
 
   it('copies the store memory of the repository once, never moving or overwriting', async () => {
