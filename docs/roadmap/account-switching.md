@@ -1,0 +1,458 @@
+# Account switching without effort
+
+Status: design settled 2026-12-05, nothing built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+
+Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
+
+Every `path:line` below was read in the `chat-mode` worktree on 2026-12-05. Claims about Claude Code come from a documentation check and from checks on the installed binary (Claude Code 2.1.303), both summarised in the acceptance document. A claim marked "docs" holds in the documentation but has not been run. A claim marked "inferred" was reasoned from code and not run.
+
+## 1. Goal
+
+The owner's goal for this phase: moving a live session to the other account takes one click or none, and the session on the other account has the same rules, tools and memory. When one account hits its usage limit mid-task, switching to the other should take no effort and lose nothing. Continuing a chat exactly where it stopped matters more than anything else here.
+
+So the priorities are, in order: lose nothing, then make the switch automatic, then make both accounts identical.
+
+## 2. What exists today
+
+### 2.1 Accounts and config directories
+
+- Each account has its own Puddle-owned config directory `<home>/profiles/<profile>/accounts/<agent>/<label>` (`packages/daemon/src/paths.ts:46-47`). The create route makes a fresh directory exclusively and never reuses one recorded for another account (`packages/daemon/src/http/routes/accounts.ts:94-97`, `createFreshConfigDir` at `accounts.ts:48`, from the accounts fix). It then calls `importConfigDir` or `prepareConfigDir` (`accounts.ts:100-101`). On failure it removes only the directory it created, through `removeDirWithin` (`accounts.ts:111`, `packages/daemon/src/http/fs-cleanup.ts:8-16`).
+- Claude's `prepareConfigDir` writes `.claude.json` with `{"hasCompletedOnboarding": true}` and installs the status line and status hooks (`packages/daemon/src/agents/claude-code/index.ts:120-132`).
+- `reconcileConfigDir(account)` reinstalls the status line and hooks at boot (`index.ts:299-306`). It is called per account from `packages/daemon/src/agents/accounts/observations.ts:67`. The adapter contract says it "must never overwrite user data" (`packages/daemon/src/agents/adapter.ts:301`).
+- `accountObservations.refresh()` only starts a background batch (`observations.ts:26-30`, `startBatch('account-checks', ...)`). So `daemon.ts:617` returns before any `reconcileConfigDir` has run. An upkeep task started after it runs at the same time as those settings writes, not after them.
+- `settings.json` has three read-modify-write writers with plain `writeFileSync`, no lock and no atomic rename. They are `installStatusLine`, `installStatusHooks` (`packages/daemon/src/agents/claude-code/hooks.ts:111-154`) and `installClaudeTurnHooks` (`packages/daemon/src/agents/claude-code/control.ts:23-50`). The last one runs inside the runtime owner process at each interactive launch, not in the daemon (`control.ts:69`). It parses the file with no try/catch and assumes `settings.hooks` exists (`control.ts:28-36`).
+- The daemon-side writers replace a corrupt `settings.json` with a file holding only Puddle's keys (`hooks.ts:117-124`, and the same pattern in `statusline.ts`). Once Puddle writes `cleanupPeriodDays` into that file, a corrupt file would silently drop it back to Claude's default of 30.
+- Every hook command embeds the account's own directory (`hooks.ts:130-131`). So `settings.json` can never be one shared file. It must be merged per account.
+- `.claude.json` writers read, merge and rewrite the whole file: `importConfigDir` (`index.ts:140-150`) and `acceptSkipPermissions` (`index.ts:161-171`). Both replace an unreadable file with a minimal record. Puddle never touches `mcpServers` today.
+- The rule that Puddle never touches a config directory it did not create is in `SPEC.md:79`. It holds by construction only. The writers take `account.config_dir` from the row and never check that it lies under `paths.profilesDir`. `removeDirWithin` is the one existing guard, and it compares resolved paths, not real paths.
+
+### 2.2 The shared conversation store
+
+- `ConversationShare` (`packages/daemon/src/sessions/conversation-share.ts:49`) adopts each `projects/<key>` directory into `<home>/profiles/<profile>/sessions/<agent>/<key>` and symlinks it back into every account (`conversation-share.ts:76-112`). Claude's hooks are in `packages/daemon/src/agents/claude-code/share.ts:39-70`.
+- `backfillAccount` links existing keys into a new account (`conversation-share.ts:119-132`). The create route calls it (`accounts.ts:127-131`). `reconcile()` repairs links at boot (`conversation-share.ts:138-171`). It is scheduled at `daemon.ts:621`, right after `accountObservations.refresh()` at `daemon.ts:617`.
+- The share unit is the whole `projects/<key>` directory. So once a key is adopted, `projects/<key>/memory/` and `projects/<key>/<session>/subagents/` already live in the canonical store (inferred from the unit, with the layout from the docs). The key is escaped from the main repository root, not the worktree path, so every worktree of a repository maps to one key (`share.ts:13-16`, pinned at Claude Code 2.1.209, and `SPEC.md:2679`). The docs agree for memory. This is what makes memory per repository rather than per Puddle worktree. The docs describe the key as the working directory path with non-alphanumerics replaced, so the main-root rule is re-checked on the installed version (acceptance fact list).
+- `mergeDirInto` is shallow, and this loses data today. When the canonical directory already has an entry with the same name, the source entry is deleted with `rmSync(..., { recursive: true })` (`conversation-share.ts:252-264`). A `memory/` directory written under one account before adoption is therefore deleted whole if the canonical store already has `memory/`.
+- Todos are per account (`share.ts:30-32`). `sessionFiles().perAccount` already finds `todos/<ref>.json` and `todos/<ref>-*.json` (`share.ts:56-68`). The docs say `todos/` is legacy and task lists now live in `tasks/`.
+- Nothing sets `cleanupPeriodDays`. Claude's sweep from either account deletes the shared copy.
+
+### 2.3 Migration ("Continue on…" in SPEC, "Move to account…" in the UI)
+
+- UI: the menu item is "Move to account…" with a dialog "Move this session to X?" (`packages/web/src/features/workspace/sessions/SessionActions.tsx:512`, `:380`). SPEC calls it "Continue on…" (`SPEC.md:2673`).
+- Route: `POST /api/sessions/:id/migrate {account_id}` (`packages/daemon/src/http/routes/sessions.ts:69`, schema `packages/shared/src/api/agents/sessions.ts:182`).
+- Core: `migrateSessionAccount` (`packages/daemon/src/sessions/migration/service.ts:55-230`). It checks the target login (`:137`), stops the exact source owner through `runtimeControls.stop` with a review callback (`:142-156`), requires a clean exit (`:161`), forces adoption (`:164-171`), checks the target can read the conversation (`:188-189`), sets the account (`:201`), resumes with a launch guard (`:204-214`) and records `migrated` (`:228`).
+- `SessionService.migrate` (`packages/daemon/src/sessions/service.ts:1056-1075`) passes `interruptedNote: false` (`service.ts:1068`), so the resumed session gets no prompt. The `Operations.resume` signature has no prompt slot (`migration/service.ts:25-32`). `resumeSpawn` (`service.ts:987`) already builds `launchOpts.prompt` (`service.ts:1003-1016`). Claude's `resumeArgs` already appends a positional prompt (`index.ts:317-324`).
+
+### 2.4 Limit detection
+
+- Claude's patterns are `limitReached: [/usage limit reached/i, /out of extra usage/i]` (`index.ts:352`). `StatusDetector` fires `onLimitReached` once per detector (`packages/daemon/src/pty/status-detector.ts:72-75`).
+- Only the legacy owner passes that callback (`packages/daemon/src/sessions/legacy/owner.ts:439-441`), and it only writes a `limit_reached` event row. The independent runtime owner, which is the production default, builds its detector with `onStatus` only (`packages/daemon/src/runtime/execution/agent.ts:62-73`). A repository-wide search finds no reader of `limit_reached`. The sidebar badge in `SPEC.md:2687` does not exist. So the brief's "limitReached already detects" holds only for the legacy fixture path.
+- The `StopFailure` hook is installed on Claude 2.1.300 and later and forwards `error_details || error` as a turn failure (`control.ts:19`, `:31-35`). Nothing classifies it.
+- The runtime owner publishes `agent-state` events (`packages/daemon/src/runtime/host.ts:256-263`) that are not journaled (`host.ts:497-506`). The durable per-owner condition pattern is attention: `runtimeAttentionSchema` (`packages/shared/src/runtime/protocol.ts:109-114`), carried as `attention` on `runtimeStateSchema` (`protocol.ts:348`, field at `:366`), observed into SQLite by the reconciler (`packages/daemon/src/runtime/controller/reconcile.ts:788-801`) and delivered once through a claim (`packages/daemon/src/runtime/controller/notifications.ts:100-153`, migration `038-runtime-attention.ts`).
+
+### 2.5 Usage and login
+
+- `claude -p /usage` runs per account with a scrubbed environment, cached five minutes on success and one minute on failure, in process memory only (`packages/daemon/src/agents/claude-code/usage-cli.ts:27-104`, scrubbing at `:62-71`). It is called only from `GET /api/accounts/:id/usage` (`accounts.ts:191-213`). The result is percent used per window, with `resets` as prose.
+- `checkLoggedIn` runs `claude auth status` and reads `loggedIn` (`index.ts:174-185`). It passes the daemon's unscrubbed environment (`index.ts:176-178`), unlike the usage probe. An `ANTHROPIC_API_KEY` in the daemon environment could make `auth status` describe the wrong login. The stored flag is refreshed at boot, after login and before migrate. There is no periodic recheck.
+- The status line helper captures context fill, cost and model only (`packages/daemon/src/agents/claude-code/statusline.ts:63-73`). The docs say the status line payload carries `rate_limits.five_hour` and `rate_limits.seven_day` with `used_percentage` and `resets_at` in epoch seconds. The comment at `statusline.ts:27-29` says this was absent at 2.1.209. The helper is a pinned runtime asset (`packages/daemon/src/agents/claude-code/runtime-assets.ts:5-9`).
+
+### 2.6 Process inspection
+
+- `RuntimeProcesses.snapshot` returns the owner's terminal PIDs and sidecar PIDs (`packages/daemon/src/runtime/controller/processes.ts:43-91`).
+- `readProcessSnapshot()` reads the host process table with commands (`packages/daemon/src/pty/foreground-process.ts:34`). `descendantsOf` walks PIDs only (`packages/daemon/src/ports/process-tree.ts:34`). Both use `ps`, so both are POSIX only.
+- `inspectSessionRuntime` builds an exact fingerprint that `SessionRuntimeService.restart` rechecks inside the stop queue (`packages/daemon/src/sessions/runtime/inspection.ts:12-81`, routes at `sessions.ts:60-68`). The preflight copies this inspect-then-confirm pattern.
+
+### 2.7 Profile settings
+
+- `profileSettingsSchema` is a `z.looseObject` (`packages/shared/src/api/profiles.ts:125`). PATCH accepts any record and validates the merged result (`profiles.ts:189`, route `packages/daemon/src/http/routes/profiles.ts:140-158`). Side effects of a transition live in the route, as the skip-permissions gate does (`routes/profiles.ts:143-156`).
+- New keys are not synced between hosts unless listed in `packages/web/src/lib/settings/settings-sync-manifest.ts:75-81`. Each new key below says whether it syncs.
+
+### 2.8 What the two newest upstream commits changed
+
+`e0b545f3` and `b317da74` (Codex detached forks and fresh chats) touched five files this design cites. Line numbers shifted in `daemon.ts`, `sessions/service.ts`, `runtime/execution/agent.ts`, `runtime/controller/reconcile.ts` and `shared/src/runtime/protocol.ts`, and the references above are corrected. Nothing this design relies on changed in behaviour:
+
+- The reconciler can now create a new placement from a lifecycle event while the owner stays bound to its parent, and emits `background-conversation` (`reconcile.ts:239-245`). Only adapters with `detachedForks` use this, which Claude does not. A limit condition keyed by owner and segment, observed against `binding.active_session_id`, is unaffected.
+- `resumeCore` gained an optional exact ref. Migration resumes through `resumeSpawn` directly and is unaffected.
+- The commits add optional runtime launch and lifecycle fields with capability literals (`detached_forks: 1`, `forked_agent_session_ref`) and record them at the top of `packages/shared/PROTOCOL.md` without a runtime protocol bump. This is the precedent section 7 follows for the limit field.
+
+## 3. Design
+
+One principle runs through every item: extend the mechanism that already exists, keep Claude-specific knowledge in `packages/daemon/src/agents/claude-code/`, and keep the core agent-agnostic with optional adapter hooks, the way `conversationShare` works.
+
+### 3.0 Shared building blocks
+
+**Owned-path guard.** A new `assertPuddleOwnedConfigDir(paths, dir)` in `packages/daemon/src/agents/accounts/owned-dir.ts`. It requires `realpath(dir)` to sit under `realpath(paths.profilesDir)` and the directory itself not to be a symlink. It extends the resolved-path check of `removeDirWithin` to real paths. Every new writer calls it first. Writers also refuse to write through an existing symlink they did not create (checked with `lstat`). A planted link to `~/.claude/CLAUDE.md` is reported as drift and never followed. On win32 (integration branch) the comparison must be case-insensitive and must normalise `\\?\` prefixes.
+
+**Safe JSON update.** A new `updateJsonFile(path, mutate, { onCorrupt: 'abort' })`. It reads, parses, mutates, writes a temporary file in the same directory and renames it over the original. It retries up to three times if size or mtime changed between read and rename. Parse errors are replaced by a fixed message, because Node's `JSON.parse` messages quote part of the input and could leak file content into logs. New code always aborts on a corrupt file. The three existing writers keep their current corrupt-file behaviour in this phase but move to the atomic write. On win32 a rename over a file another process holds open fails with EPERM or EBUSY, so the integration branch adds a bounded retry there.
+
+**Validated settings values.** Claude 2.1.303 drops the whole `settings.json` when one key fails validation, including Puddle's hooks and status line (acceptance, confirmed facts). So every value Puddle writes into `settings.json` goes through a validator first. A small table in the Claude adapter holds the rules Puddle knows, starting with `cleanupPeriodDays` (an integer from 1 upwards, refused at 0, negative or string). The overlay refuses a value that breaks a known rule. An unknown key passes through, and the apply report says it was not validated.
+
+**Ordering against the runtime owner.** `installClaudeTurnHooks` runs in the owner process after launch dispatch (`runtime/execution/agent.ts:111-117` selects and calls `prepareLifecycleLaunch`, which reaches `control.ts:52`). The daemon applies shared config before dispatch, in one pre-launch step for create, resume and migrate. The owner then reads a file the daemon has finished writing. Two owners launching on one account at once can still race on the turn hooks, which is true today. A daemon apply for one session can also overlap another session's owner launch on the same account. The owner's writer is a plain read-modify-write with no change detection, so it can drop a key the daemon just merged, and the daemon's mtime retry does not protect against that. The owner code is a pinned runtime release, so moving it to the atomic writer only helps owners launched from the new release. The real defence is that the pre-launch step reapplies before every launch.
+
+**Ordering at boot.** The shared-config merge runs inside the same per-account task as `reconcileConfigDir`, as a step the adapter's reconcile calls under the per-account work `AccountObservations` already does. It is not a separate upkeep task after `refresh()`, because `refresh()` does not wait (section 2.1).
+
+**Ledger.** Each account gets a Puddle-owned `puddle-shared.json` beside `settings.json`. It records what Puddle last applied: per settings key the JSON digest, per copied file the content digest, per linked skill the target, per MCP server name the config digest. Reconcile rewrites a value only when the account's current value is absent or still equals the ledger digest. Anything else is a local change. It is left alone and reported as drift by the parity check. This keeps the adapter promise that boot upkeep never overwrites user data.
+
+**Profile shared folder.** `<home>/profiles/<profile>/shared/<agent>/`, so `shared/claude-code/` for Claude. The agent level keeps the core agnostic and leaves room for other agents. A new `paths.profileSharedDir(profileId, agentType)` sits beside `profileSessionsDir` (`paths.ts:48-49`). `deleteProfile` already removes the whole profile tree. Contents:
+
+```
+shared/claude-code/
+  CLAUDE.md          # seeded once, then the owner's
+  skills/<name>/     # one directory per shared skill
+  agents/*.md
+  output-styles/*.md
+  settings.json      # overlay, top-level keys only
+  mcp.json           # {"mcpServers": {...}}, user-scope servers to sync
+  memory/<store-key>/  # per-repository auto memory (section 3.3)
+```
+
+**Core manager.** A new `ProfileSharedConfig` class in `packages/daemon/src/agents/accounts/shared-config.ts`, modelled on `ConversationShare`. All mutations for one (profile, agent) run under the mutex key `shared-config:<agent>:<profile>`. Its call sites:
+
+1. Account create, after `backfillAccount` (`accounts.ts:127-131`).
+2. Boot, inside each account's existing reconcile step (see "Ordering at boot").
+3. A profile settings PATCH that turns the feature on or changes a relevant key (`routes/profiles.ts:140`).
+4. `POST /api/profiles/:id/shared-config/apply` after the owner edits files in the shared folder.
+5. The pre-launch step for create, resume and migrate.
+
+**Adapter hook.** A new optional `sharedConfig?: SharedConfigHooks` on `AgentAdapter` (`adapter.ts`), implemented only in a new `packages/daemon/src/agents/claude-code/shared-config.ts`. It has `apply(account, sharedDir, settings): SharedApplyReport` and `inspect(account, sharedDir): SharedInspection`, plus the pre-launch hook of section 3.3. The core never names `settings.json`, `skills` or `mcpServers`. Codex, OpenCode and Gemini leave it undefined and the core does nothing for them.
+
+### 3.1 Shared profile config
+
+Profile setting `sharedAgentConfig: boolean`, default `false`, synced between hosts. Turning it on creates the folder, seeds `CLAUDE.md` and applies to every account in the profile.
+
+- **CLAUDE.md.** A managed copy at `<config>/CLAUDE.md`, not a link. Files cannot be junctions, file symlinks on Windows need Developer Mode or admin rights, and the docs say a symlinked user `CLAUDE.md` is skipped in Cowork sessions. The shared file is the source. If the account copy differs from the ledger digest, someone edited it in that account (for example through Claude's own memory editing). Reconcile leaves it, and parity offers two actions: "Use shared" (overwrite the account copy) and "Make this the shared version" (copy it into the shared folder, then apply to all).
+- **Seed.** The shared `CLAUDE.md` is written once, only when absent, with exclusive create (`flag: 'wx'`). The seed text is the owner's standing-rules text, byte for byte. It ships as a text asset in the Claude adapter folder, `packages/daemon/src/agents/claude-code/shared/standing-rules.md` (4505 bytes, LF, sha256 `eda7371c52401f86415af4b03cc9b66147f8f96e09ce22d04283a9014468a1af`), and a test pins that digest. It names no person or company, so the public-repository rule does not forbid it.
+- **skills/.** One directory link per shared skill: `<config>/skills/<name>` points at `shared/claude-code/skills/<name>`. The docs document exactly this case as followed. Puddle never links the whole `skills/` directory, because Claude writes each account's claude.ai skills into `skills/synced/` and moves removed ones to `skills/.trash/` (docs). A whole-directory link would let one account's sync overwrite or trash the other's. Puddle never touches `skills/synced/`, `skills/.trash/` or a name that is already a real directory. A name collision is reported, not resolved. On Windows the link is a junction (section 6).
+- **agents/ and output-styles/.** Managed file copies with the same ledger and direction rule as `CLAUDE.md`. Whole-directory links are undocumented, and copies behave the same on every platform. Puddle only adds, updates and removes files it recorded in the ledger. A user's own files in those folders are left alone.
+- **Settings overlay.** Section 3.2.
+- **Memory.** Section 3.3.
+
+### 3.2 Settings defaults and the overlay
+
+The overlay `shared/claude-code/settings.json` is merged into each account's `settings.json` by top-level key, through `updateJsonFile`, the value validator and the ledger.
+
+- `hooks` and `statusLine` are Puddle's own and may not appear in the overlay. The apply route rejects an overlay that contains them with a 400. Puddle's hooks and status line survive every merge because the merge never writes those keys. An additive merge of the owner's own hook groups, keyed the way `installStatusHooks` keys Puddle's, would also meet the brief. It is left as an open point.
+- Other keys replace the account's value when the ledger allows it. Removing a key from the overlay removes it from an account only if the account value still equals the ledger digest.
+- A value that breaks a rule Puddle knows is refused with a 400 naming the key, never written.
+- The merge runs before `installStatusLine` and `installStatusHooks` in `reconcileConfigDir`, so Puddle's own keys are always written last.
+
+**Retention floor.** Applied for every Claude account, whether shared config is on or not, because the conversation store is always shared and Puddle created that hazard. Profile setting `transcriptRetentionDays`, default `3650`, an integer from 1 to 36500, synced between hosts. Claude 2.1.303 accepts values up to at least 99999999999 and refuses 0, negative numbers and strings, so 36500 is Puddle's own cap, not Claude's. Puddle raises the account's `cleanupPeriodDays` to this floor when it is lower or absent and leaves a higher value alone. This key ignores the ledger, because a lower value in any account deletes shared transcripts for every account. The parity check shows each account's effective value. The cost is disk use: the sweep also clears `file-history/`, `tasks/` and tool results (docs), which will now stay for ten years. The UI says so next to the setting.
+
+The sweep runs after any session starts, and the docs say only `claude -p --bare` skips it. So plain `claude -p` runs it too, which includes Puddle's own usage probe (`usage-cli.ts:84`, `['-p', '/usage']`) and headless launches. On 2.1.303 a `claude -p` in a config directory that is not signed in still creates `projects/<key>` there. The create route links the shared store into a new account (`accounts.ts:127-131`) before the owner signs in. So the floor is written:
+
+- in `prepareConfigDir` and `importConfigDir` (`index.ts:120-153`), which run before `backfillAccount`. An imported `settings.json` may carry a low value.
+- at boot inside the per-account reconcile, before any usage probe or launch on that account.
+- in the pre-launch step. That step refuses the launch, with a notice, when it cannot confirm the floor is on disk. Every other shared-config failure stays non-blocking (P8).
+
+Once P8b exists, each Puddle launch also carries the floor in its per-launch settings file (section 3.3). That survives a corrupt or raced `settings.json` but does not cover the usage probe or a TUI started outside Puddle, so the file write stays required.
+
+### 3.3 Per-repository shared memory
+
+Auto memory lives in `projects/<key>/memory/` unless `autoMemoryDirectory` is set (docs). After adoption both accounts already read and write one memory per repository through the store, but only once the key is adopted, and the shallow merge in section 2.2 can delete memory. P3 fixes the merge first.
+
+The brief asks for `autoMemoryDirectory` pointing into the profile's shared folder. This design sets it per repository, not once for everything. At each Puddle launch and resume, the Claude adapter passes a per-launch settings file with `--settings` whose `autoMemoryDirectory` is `<home>/profiles/<p>/shared/claude-code/memory/<store-key>`. So both accounts keep one memory per project inside the profile's shared folder, and user `settings.json` never holds the key. A single user-scope value would put every project's memory in one folder, which is worse than today.
+
+- **Where the file lives.** The daemon writes it in the pre-launch step at `<config>/puddle-launch/<session-id>.json`, inside the Puddle-owned account folder, through the validator. The adapter's `launchArgs` and `resumeArgs` add `--settings <that path>` when the file exists. No runtime wire field is needed. Owners from an older runtime release launch without it and keep today's behaviour.
+- **The store key.** The adapter computes `<store-key>` with Claude's escaping (docs: non-alphanumerics replaced by `-`, truncated to 200 characters plus a hash) from the real path of the main repository root (`share.ts:13-16`). A test pins the computed key against the key of an adopted store directory. If the installed version disagrees, P8b stops there.
+- **Existing memory.** The first time the folder is used for a key, the content of the canonical store's `<key>/memory/` is copied into it. Copy, never move, never overwrite a file that exists. The old directory stays as it was.
+- **When it is active.** Only while `sharedAgentConfig` is on. With it off, launches carry no `autoMemoryDirectory` and memory stays in the store.
+- **What is unverified.** That `--settings <file>` merges with user settings rather than replacing them (Puddle's hooks must stay in effect), that `autoMemoryDirectory` from `--settings` is honoured, and that Claude writes memory there on both accounts. The acceptance document marks P8b "needs a real signed-in account to confirm".
+
+### 3.4 Identical user-scope MCP servers
+
+Source: `shared/claude-code/mcp.json` with `{"mcpServers": {...}}`. Target: the top-level `mcpServers` key of each account's `<config>/.claude.json`. On 2.1.303 `claude mcp add-json --scope user` stores servers under exactly that key, as `{"<name>": {"type": "stdio", "command": ..., "args": [...], "env": {...}}}`.
+
+Write path: Puddle writes that one key directly, through `updateJsonFile` with abort on a corrupt file. Every other key in `.claude.json` is passed through untouched in memory and never logged, returned or copied anywhere. `.claude.json` holds account details but not the OAuth token (docs). Reading it in memory to merge one key is what `acceptSkipPermissions` already does (`index.ts:161-171`). Only servers whose names the ledger records as Puddle's are replaced or removed. A server the account added itself is left alone and reported as extra.
+
+The CLI route was rejected. `claude mcp add-json` takes the JSON only as a command-line argument (stdin is refused on 2.1.303), so a server config with secrets in `env` or `headers` would sit in the process table while the command runs. `claude mcp get` and `claude mcp list` start the server for a health check, so they are never used to read configuration.
+
+When it runs: only while no live runtime uses that account, because Claude rewrites `.claude.json` while it runs (inferred, not ruled out). Otherwise the change is queued and applied in the pre-launch step of the next launch on that account, when no other session on the account is live.
+
+Servers an account has that the shared file lacks are reported as "extra" by the parity check, with "Add to shared". That action copies the server's config from that account's `mcpServers` into `mcp.json` on the same host. Server configs can carry secrets, so they are never returned by any route. Parity reports names and digests only.
+
+### 3.5 Parity check
+
+New route `GET /api/profiles/:id/parity?agent=claude-code`. For each account of that agent in the profile, it returns:
+
+- `logged_in`: a live `claude auth status`, at most four at once, run with the same scrubbed environment as the usage probe (`usage-cli.ts:62-71`). A changed result also updates the stored flag through `setLoggedIn`, which already notifies the browser.
+- `usage`: the existing `subscriptionUsage` windows (`usage-cli.ts`) with their cache, plus `captured_at`, and the status line's `rate_limits` once P13 captures them. Remaining capacity is shown as `100 - used_percentage`.
+- `retention_days`: the effective `cleanupPeriodDays`.
+- `config`: per category (`claude_md`, `skills`, `agents`, `output_styles`, `settings`, `mcp_servers`, `memory`), a list of `{ name, state }` with state one of `in_sync`, `local_change`, `missing`, `extra`, `conflict`, `not_checked`. Names and digests only, never values. The category enum is complete from the first version so later packages need no wire change.
+- `connectors`: `{ state: 'not_checked' }` by default.
+
+A separate `POST /api/profiles/:id/parity/connectors` runs `claude mcp list` per logged-in account, only on request, because on 2.1.303 it starts every configured server for a health check. If the installed version shows claude.ai connectors there, it returns connector names only and diffs them. Missing connectors get a link to `https://claude.ai/customize/connectors`. If `claude mcp list` does not show connectors, the row says to check in the Claude app, with the same link.
+
+UI: a "Profile accounts" panel in Settings beside the accounts list (`packages/web/src/features/settings/sections/accounts.tsx`), following HUMANS.md: one island per account, state as quiet text, actions in a shared tray, no borders on hover.
+
+### 3.6 Auto-continue
+
+**Signal.** The runtime owner gets a limit condition, modelled on attention but in its own field so older daemons keep parsing owner state.
+
+- `RuntimeAgent` passes `onLimitReached` to its `StatusDetector` (`agent.ts:62-73`). The detector's tail is fed whether or not hooks have signalled, so the screen check keeps working on Claude.
+- `RuntimeAgent.receive` classifies a `turn_failed` signal whose error matches a new optional adapter field `limitFailure?: RegExp[]`. For Claude this starts as `[/rate_limit/i, ...limitReached]` and is pinned against the real `StopFailure` payload once it is captured (acceptance fact list, needs a login).
+- The patterns are extended with the documented texts (`You've hit your session limit`, `weekly limit`, `Opus limit`, `Sonnet limit`) after checking them on the installed version, with the version recorded in the adapter comment.
+- The detector matches a rolling 2000-character tail of all PTY output (`status-detector.ts:66`, `:72`), including model output. A session that prints the phrase (for example while working on Puddle's own adapter, where `/usage limit reached/i` is literal source text) must not cause a switch. So each condition records its `source`. A screen match marks the session for the badge only. Auto-continue acts only on the `StopFailure` hook classification, or on a screen match confined to the TUI's status rows read from the emulator screen. Never on a plain screen match.
+- The condition is `{ id, segment_id, observed_at, source: 'screen' | 'status_row' | 'hook' }`, kept in owner state as a new optional `limit` field beside `attention`. It is cleared on the next `working` signal, on a native switch and on stop. This replaces the once-per-detector `limitFired` latch, which would otherwise never fire twice in one owner. When the condition clears, the tail is cleared too (or the match offset recorded), so the same text still in the tail does not fire again on the next chunk.
+- The reconciler observes it into a new table (migration 053) the way it observes attention (`reconcile.ts:788-801`).
+
+**Public state.** `sessionSchema` (`packages/shared/src/api/agents/sessions.ts:26`) gets an optional `limit_reached_at: string | null`. The sidebar shows a quiet badge, and the existing notification path offers "Continue on…". This implements `SPEC.md:2687`.
+
+**Target selection.** Other accounts of the same profile and agent, logged in by a live check, with known usage. For each candidate take the smallest remaining capacity across its windows, then pick the account where that smallest value is largest. This is how "the most remaining capacity" is read. Unknown usage is excluded (fail closed). Usage comes from the account's status line snapshot when it is under ten minutes old (P13), otherwise from `subscriptionUsage`.
+
+**Coordinator.** A new `AutoContinue` class in `packages/daemon/src/sessions/migration/auto-continue.ts`, built like `RuntimeNotifications`. It listens to the reconciler's `changed` event, drains pending limit rows in bounded pages, claims each row durably before acting, and joins maintenance pause and drain. For each row:
+
+1. Skip unless the profile setting `autoContinue` is `true` (default `false`, host-local, not synced).
+2. Skip rows whose source is a plain screen match.
+3. Skip rows older than five minutes, as attention does (`notifications.ts:13`).
+4. Wait until the session is `waiting_input` or `exited`. The docs describe a "wrapping up" allowance after the limit text appears, and migrating at the first match would kill that allowance mid-turn.
+5. Pick a target as above.
+6. Run the preflight (section 3.7). If it finds background processes that would die, or cannot inspect processes at all, do not switch. Emit one notice, "Auto-continue is waiting: 2 background commands are still running", with "Continue on…" in it, and leave the decision to the owner.
+7. Call `migrateSessionAccount` with the continue prompt (section 3.6.2).
+8. Loop guards: at most one automatic switch per session per 30 minutes, at most three per session per day (Claude's own auto-continue also stops after three, docs), and never back to an account that recorded a limit in the last hour unless its usage now reads under 90 percent. A refusal emits one notice and stops.
+
+**Claude's own auto-continue.** Since 2.1.234 Claude can wait for the reset and continue by itself (docs). With Puddle's toggle off, that behaviour is untouched. With it on, Puddle switches first and the old process stops, so the two never both act. The acceptance run checks this.
+
+**Manual path.** The menu label changes from "Move to account…" to "Continue on…" to match SPEC, and the dialog gains the preflight and each account's remaining capacity.
+
+#### 3.6.1 Status line rate limits
+
+The status line helper (`statusline.ts:63-73`) additionally records `rate_limits.five_hour` and `rate_limits.seven_day` (`used_percentage`, `resets_at`) when present (docs: Pro, Max and Ultra only, after the first API response, either window may be missing). This is credential-free, needs no extra process and gives a real reset time instead of prose. Rate limits are account-wide, so the one-file-per-account design (`statusline.ts:73`) suits them. The helper is a pinned runtime asset, so older owners keep the old helper and simply produce no `rate_limits`.
+
+#### 3.6.2 Continue prompt
+
+`Operations.resume` (`migration/service.ts:25-32`) gains an optional `prompt`. `SessionService.migrate` passes it to `resumeSpawn` (`service.ts:1066-1070`), which already threads `launchOpts.prompt` into `resumeArgs` (`service.ts:1013-1016`, `index.ts:317-324`). No new transport. The text comes from a new profile setting `autoContinueTemplate`, synced, default: "This session moved to another account because the previous one reached its usage limit. Continue from where you stopped." The manual path sends no prompt, as today.
+
+### 3.7 Migration preflight
+
+New route `GET /api/sessions/:id/migrate/preflight`. It reuses `inspectSessionRuntime` (`inspection.ts:12-81`) and adds:
+
+- `busy`: the session status is `running`, so a turn is in progress. Subagents run inside the Claude process (inferred), so they appear only through this flag. The dialog says "A turn is in progress. Switching interrupts it, including any subagents."
+- `processes`: descendants of the agent terminal's PID from the owner snapshot (`processes.ts:43-91`), resolved with commands through `readProcessSnapshot()` (`foreground-process.ts:34`). Each entry is `{ pid, command, kind }` with the command cut to 200 characters and `kind` one of `mcp` or `process`. `mcp` means the command line matches a configured MCP server command (shared `mcp.json`, the account's `mcpServers` or the project's `.mcp.json`). MCP servers restart on the other account, so they never block.
+- `fingerprint`: the inspection fingerprint plus the long-lived non-MCP process entries only. Claude starts short-lived children all the time (the status line helper on every update, each hook through the `/bin/sh` dispatcher). A fingerprint over every descendant PID would change between preflight and confirm and turn "Switch anyway" into repeated 409s. So Puddle's own helper commands and processes younger than a few seconds are left out.
+- On win32, `processes: null` with `reason: 'unsupported_platform'` until the Windows port supplies a process-table reader. Auto-continue treats that as "cannot confirm" and waits (section 3.6).
+
+`POST /api/sessions/:id/migrate` accepts an optional `expected_preflight`. If present, the migration recomputes the preflight inside the stop review callback (`migration/service.ts:142-156`) and fails with 409 `migration_review_changed` when it differs, the same contract as runtime restart. The dialog offers "Switch anyway" (sends the fingerprint) and "Wait" (closes and leaves the session alone). Detached jobs (`nohup`, `setsid`, tmux, cluster schedulers) leave the process tree and are not listed. That is correct, because they survive the stop (inferred, checked in the acceptance run).
+
+### 3.8 Todo and task carry-over
+
+On migration, after the source owner has exited cleanly (`migration/service.ts:161`) and before the account changes (`:201`), the adapter copies per-account task state from source to target:
+
+- `tasks/<dir>/` for the session's list, if the installed version confirms the directory name equals the session ref (acceptance fact list).
+- Legacy `todos/<ref>.json` and `todos/<ref>-*.json`, which `sessionFiles().perAccount` already finds (`share.ts:56-68`), if the installed version still writes them.
+
+Rules: copy, never move. Never overwrite a target file that exists and is newer. Copy into a temporary name and rename. This is a new optional `carryAccountState?(ref, source, target)` hook, so the shared-store path stays the main path. Rollback before launch admission deletes only files this migration created.
+
+If the task directory name is not the session ref, or the target already has a different list under the same name, carry-over is not safe and is not built. The acceptance document then says why, as the brief asks.
+
+## 4. Files Puddle writes
+
+Every path below is inside a Puddle-owned account folder, the profile folder or Puddle's own database. Phase 1 writes nothing into project folders.
+
+| Path | Writer | When |
+| --- | --- | --- |
+| `<home>/profiles/<p>/shared/claude-code/CLAUDE.md` | shared-config | once, exclusive create |
+| `<home>/profiles/<p>/shared/claude-code/{skills,agents,output-styles}/` | shared-config | created empty when the feature turns on |
+| `<home>/profiles/<p>/shared/claude-code/settings.json` and `mcp.json` | "Make this the shared version" and "Add to shared" actions | on owner action |
+| `<home>/profiles/<p>/shared/claude-code/memory/<store-key>/` | first-use copy, then Claude through `autoMemoryDirectory` | P8b, shared config on |
+| `<config>/CLAUDE.md` | shared-config copy | apply, ledger allowing |
+| `<config>/skills/<name>` (link or junction only) | shared-config | apply |
+| `<config>/agents/<file>.md`, `<config>/output-styles/<file>.md` | shared-config copy | apply, ledger allowing |
+| `<config>/settings.json` (overlay keys and `cleanupPeriodDays` only) | shared-config through `updateJsonFile` | create, boot, apply, pre-launch |
+| `<config>/.claude.json` (top-level `mcpServers` only) | shared-config through `updateJsonFile` | apply while the account is idle |
+| `<config>/puddle-shared.json` | shared-config ledger | every apply |
+| `<config>/puddle-launch/<session-id>.json` | pre-launch step | P8b, each launch and resume |
+| `<config>/puddle-statusline.mjs`, `<config>/puddle-status.json` | existing status line, extended | existing |
+| `<target-config>/tasks/<ref>/`, `<target-config>/todos/<ref>*.json` | carry-over copy | migration, after clean exit |
+| canonical store `<home>/profiles/<p>/sessions/claude-code/<key>/` | `mergeDirInto` fix | adoption |
+| `<home>/puddle.db` | migrations 053 and 054 | runtime |
+
+`<config>` is always `account.config_dir` after `assertPuddleOwnedConfigDir`. Nothing reads or writes `.credentials.json`, a keychain or any OAuth token.
+
+## 5. Hard rules
+
+- **Never read, copy, log or move credentials.** No step opens `.credentials.json` or any token store. Login state comes from `claude auth status`, usage from `claude -p /usage` and the status line payload, connectors from `claude mcp list` names. The MCP merge touches only the `mcpServers` key of `.claude.json`, keeps the rest of the object in memory, never logs it and aborts on a corrupt file instead of replacing it. Existing behaviour to know about: `importConfigDir` copies a whole foreign directory, which may include its credentials (`index.ts:139`). This design does not extend import.
+- **Never touch config directories Puddle did not create.** Every writer goes through `assertPuddleOwnedConfigDir`, and writers refuse to follow symlinks they did not create. Section 4 lists every path.
+- **Unmodified `claude` binary.** Everything goes through CLI commands, settings files and hooks Claude documents. No API calls, with subscription tokens or otherwise.
+- **Never launch the daemon from an agent shell.** Automated tests use the in-process fixtures and the sanitised e2e harness (`packages/cli/e2e/helpers.ts:25-34`). Tests that need `claude` use a fake shim on a PATH that does not contain the real binary, so a missed shim can never run the real CLI against a network or a real config directory. Manual steps run from a plain terminal.
+- **Logging in is the owner's job.** The manual script asks the owner to sign in both accounts. No step types credentials.
+- **Branches.** All of this lands on `chat-mode`. Nothing goes to upstream `main`, and no pull request is opened, merged or closed.
+
+## 6. Windows notes
+
+- `chat-mode` is off upstream main, which has no native Windows support. Phase 1 code keeps platform-specific calls behind small helpers so `integration` can plug in the port.
+- A new `linkDirectory(target, link)` helper uses `symlinkSync(target, link, 'junction')` on win32 and a plain symlink elsewhere. Skill links use it. The existing `conversation-share.ts` calls (`:102`, `mirrorLink`) move to it on the Windows branch, not here.
+- Files are copied on every platform, so `CLAUDE.md`, agents and output styles need no Windows branch.
+- Junctions need absolute targets on the same machine. The docs say Claude does not follow links to network paths, so the shared folder must be on a local disk.
+- Waiting for the Windows port: running `claude.cmd` from `execFile` (`index.ts:176`, `usage-cli.ts:84`), the process-table reader the preflight needs (`ps` today), the `/bin/sh` hook dispatcher, and the web import-path check that rejects drive letters. File mode `0o600` means nothing on Windows.
+- Whether Node's `lstat` reports a junction as a symbolic link, and how `rmSync` removes one, must be checked on Windows before the port relies on the existing `isSymlink` tests (inferred, not verified).
+
+## 7. Wire and database changes
+
+Application protocol. Each package that changes a wire shape takes the next free minor on `chat-mode` when it lands, with a `PROTOCOL.md` entry, a comment line above `PROTOCOL_VERSION` (`protocol.ts:391`) and the version assertion in `test/api.test.ts`, all in the same commit as the schema. If the packages land in order the numbers are:
+
+| Version | Package | Change |
+| --- | --- | --- |
+| 28.37 | P2 | profile setting `transcriptRetentionDays` |
+| 28.38 | P4a | profile setting `sharedAgentConfig` |
+| 28.39 | P4b | `POST /api/profiles/:id/shared-config/apply`, `.../adopt` (`{ account_id, category, name }`), `.../reset`, new `packages/shared/src/api/agents/shared-config.ts` with `sharedConfigApplyResponseSchema` |
+| 28.40 | P10 | optional `limit_reached_at` on `sessionSchema` |
+| 28.41 | P11a | `GET /api/sessions/:id/migrate/preflight` with `migrationPreflightSchema`, optional `expected_preflight` on `migrateSessionRequestSchema` (`sessions.ts:182`), 409 code `migration_review_changed` |
+| 28.42 | P14b | profile settings `autoContinue` and `autoContinueTemplate` |
+| 28.43 | P15a | `GET /api/profiles/:id/parity` with `profileParitySchema`, `POST /api/profiles/:id/parity/connectors` |
+
+Another branch of this job (`windows-native`) adds its own 28.x minors, so the `integration` branch renumbers these. None of these routes join the remote allowlist (`packages/connector/src/policy.ts`) in phase 1. They show host paths or start host processes, and a remote decision needs its own review.
+
+Runtime protocol. P9b adds an optional `limit` field to `runtimeStateSchema` and an optional `limit_events: 1` capability literal on `runtimeAgentStateSchema` (beside `native_turn_events` at `protocol.ts:232`). Runtime compatibility compares majors only (`protocol.ts:588`), older daemons strip the unknown field and new daemons read its absence as "no limit known". The field is enum-free on the attention side, so no older parser breaks the way a new `attention.reason` value would. Following the detached-forks precedent at the top of `PROTOCOL.md`, this is recorded as an unversioned entry with no runtime bump. If review reads the `PROTOCOL.md` table as requiring a runtime minor, the bump is 1.3 on `chat-mode`. `windows-native` already uses 1.3 for unrelated changes, so `integration` renumbers either way.
+
+Database, each registered in `packages/daemon/src/db/migrations/index.ts`:
+
+- **053-runtime-limits.ts** (P9b): `runtime_limits (runtime_id, limit_id, session_id, segment_id, source, observed_at, PRIMARY KEY (runtime_id, limit_id))`.
+- **054-auto-continue.ts** (P14b): `auto_continue_attempts (runtime_id, limit_id, session_id, target_account_id NULL, outcome, decided_at, PRIMARY KEY (runtime_id, limit_id))`. This is the durable claim. The coordinator inserts before acting, so a restart never repeats a switch.
+
+Docs updated in the same commits as the behaviour: `SPEC.md` §5 (shared config, limit detection, auto-continue, preflight, carry-over), §6 (routes), §2 (files under the profile tree), `CLAUDE.md` when the repo map or conventions change, `CHANGELOG.md` under Frontend, Daemon or Runtime, the Claude adapter comment with the verified version, and `docs/acceptance/account-switching.md`.
+
+## 8. Work packages
+
+Each package is one reviewable commit or a short series, built test first, with one failing test per commit. "Unit" means vitest with in-process fixtures. "Owner" means the runtime fixtures in `packages/daemon/test/runtime`. "Preview" means `pnpm --filter @puddle/web dev:preview` plus a browser script in `packages/web/test/dev/`. All harnesses are POSIX today, so they run on Linux, macOS or WSL until the Windows port lands. Wherever a test needs `claude`, it uses a PATH shim that branches on `CLAUDE_CONFIG_DIR` (pattern in `packages/daemon/test/runtime/execution/provider-status.test.ts:35-46`), on a PATH without the real binary, with distinct account ids because the usage cache is module-level.
+
+**P1. Owned-path guard and safe JSON update.**
+Tests first: `packages/daemon/test/agents/accounts/owned-dir.test.ts` (a directory outside `profilesDir` is refused, a symlinked config dir is refused, a symlink inside pointing out is not followed). `packages/daemon/test/agents/accounts/json-file.test.ts` (unknown keys survive, a corrupt file aborts without change, the error text contains no file content, a concurrent change triggers a retry). Then route the three existing writers through the atomic write and keep `claude-hooks.test.ts` and `claude-statusline.test.ts` green. Harness: unit. Depends on nothing. Wire: none.
+
+**P2. Retention floor.**
+Tests first in `packages/daemon/test/agents/claude-code.test.ts`: `reconcileConfigDir` raises a lower `cleanupPeriodDays` to 3650, keeps a higher one, adds it when absent and leaves `hooks` and `statusLine` intact. `prepareConfigDir` writes the floor into a fresh dir, `importConfigDir` raises an imported low value. The validator refuses 0, negative numbers, strings and values above 36500 for the profile setting. A corrupt `settings.json` repaired by the existing writers still ends with the floor present. Route test in `packages/daemon/test/http/accounts-routes.test.ts`: the floor is on disk before `backfillAccount` runs. Profile settings PATCH applies a new value to every account. Harness: unit. Depends on P1. Wire: 28.37. Ships first among the behaviour packages because it prevents loss today.
+
+**P3. Memory-safe store merge.**
+Tests first in `packages/daemon/test/sessions/conversation-share.test.ts`: two real `memory/` directories merge recursively, a file conflict keeps both (the incoming one renamed with the account label), subagent directories merge. Then make `mergeDirInto` recursive. Harness: unit. Depends on nothing. Wire: none.
+
+**P4a. Shared folder, manager, adapter hook, ledger, and the CLAUDE.md seed and copy.**
+Tests first in a new `packages/daemon/test/agents/accounts/shared-config.test.ts`, modelled on `conversation-share.test.ts`: enabling seeds the folder once with exclusive create, the seed asset's sha256 equals the pinned digest, a new account receives the copy on create, boot repairs a deleted copy, a local edit is left alone and reported, nothing is written outside the profiles tree, an adapter without the hook is skipped. Includes `paths.profileSharedDir`, the `sharedAgentConfig` setting and its PATCH transition. Harness: unit. Depends on P1, P2. Wire: 28.38.
+
+**P4b. Apply, adopt and reset routes with their schemas.**
+Tests first in a new `packages/daemon/test/http/shared-config-routes.test.ts`: apply returns a report and changes every account, adopt ("Make this the shared version") copies one account's file into the shared folder and propagates it, reset ("Use shared") overwrites one account copy, unknown categories and accounts of other profiles are refused, values never appear in responses. Schema tests in `packages/shared`. Harness: unit. Depends on P4a. Wire: 28.39.
+
+**P5. agents and output-styles copies.**
+Tests first in `shared-config.test.ts`: add, update and remove ledger-owned files, leave foreign files alone, a local edit is reported. Harness: unit. Depends on P4a. Wire: none (categories exist from P4b).
+
+**P6. Skill links.**
+Tests first: a shared skill appears as a link under each account, `skills/synced/`, `skills/.trash/` and a same-named real directory are never touched, removing a shared skill removes only Puddle's link (with `lstat` then `unlink`, never `rmSync(..., { recursive: true })`), and deleting the account (`removeDirWithin`, `fs-cleanup.ts:15`, which is a recursive `rmSync`) leaves the shared skill directory and its files intact. The win32 path is covered by injecting the platform into `linkDirectory`. Junction deletion itself can only be proven on real Windows. Harness: unit. Depends on P4a. Wire: none.
+
+**P7. Settings overlay.**
+Tests first: overlay keys merge, `hooks` and `statusLine` in an overlay are refused, a known-bad value (for example `cleanupPeriodDays: 0`) is refused and nothing is written, Puddle's hooks and status line survive, `installClaudeTurnHooks` after an overlay apply keeps both, removing an overlay key reverts only ledger-matching values. Harness: unit. Depends on P4b. Wire: none (the apply route already exists).
+
+**P8. Pre-launch apply.**
+Tests first in `packages/daemon/test/sessions/`: create, resume and migrate call the manager before launch dispatch, a failed apply does not block the launch and raises a notice, a failure to confirm the retention floor refuses the launch, queued MCP changes apply only when no other session on the account is live. Harness: unit. Depends on P4a, P7. Wire: none.
+
+**P8b. Per-repository shared memory.**
+Tests first in `claude-code.test.ts` and `shared-config.test.ts`: with shared config on, launch and resume args carry `--settings <config>/puddle-launch/<session-id>.json`, the file holds a validated `autoMemoryDirectory` pointing at `shared/claude-code/memory/<store-key>` and the retention floor, the computed store key equals the key of an adopted store directory for a worktree of the same repository, existing `memory/` content is copied once without overwriting, and with shared config off no file and no flag appear. Harness: unit. Depends on P3, P8. Wire: none. Needs a real signed-in account to confirm (section 3.3).
+
+**P9a. Limit detection in the runtime owner.**
+Tests first in the style of `packages/daemon/test/runtime/execution/provider-status.test.ts`: limit text in the PTY sets a limit condition with source `screen`, a `turn_failed` signal whose error matches `limitFailure` sets one with source `hook`, a `working` signal clears it, a second limit in the same owner fires again, the same text left in the tail does not fire twice. Adapter test for the new patterns. Harness: unit and owner. Depends on nothing. Wire: none (owner-internal state).
+
+**P9b. Limit observation in the daemon.**
+Tests first in `packages/daemon/test/runtime/controller/reconcile.test.ts`: the owner's `limit` field is observed into `runtime_limits`, a limit for a segment that is not the active one is refused, absence of the field means no limit, an older owner without the capability is parsed unchanged. Shared schema test for the optional field. Harness: unit and owner. Depends on P9a. Wire: optional runtime `limit` field and `limit_events: 1` (section 7). Database: migration 053.
+
+**P10. Session limit badge and notification.**
+Tests first: shared schema test for `limit_reached_at`, daemon projection test from `runtime_limits`, notification test that the alert offers "Continue on…", preview fixture with an agent session at its limit, and a browser script that checks the badge in light and dark themes. Harness: unit and preview. Depends on P9b. Wire: 28.40.
+
+**P11a. Preflight in the daemon.**
+Tests first: a unit test with an injected process snapshot (MCP entries marked, Puddle helpers and young processes left out of the fingerprint), an owner test where the fake agent starts a long `sleep` child and the preflight lists it, a fingerprint change between preflight and stop gives 409 `migration_review_changed`, win32 returns `unsupported_platform`. Harness: unit and owner. Depends on nothing. Wire: 28.41.
+
+**P11b. Preflight dialog.**
+Tests first: a `*-fixture.tsx` page and browser script showing the busy warning, the process list, "Switch anyway" sending the fingerprint and "Wait" closing without a request, in both themes. Harness: preview. Depends on P11a. Wire: none.
+
+**P12. Continue prompt and the "Continue on…" label.**
+Tests first in `packages/daemon/test/sessions/migration/service.test.ts`: the resume operation receives the prompt, the manual path sends none. Resume-args test that the prompt lands after `--resume <ref>`. Web test for the renamed menu item and dialog title. Harness: unit. Depends on nothing. Wire: none.
+
+**P13. Status line rate limits.**
+Tests first in `claude-statusline.test.ts`: a payload with `rate_limits` writes both windows, a payload with one window writes one, a payload without them writes none. Harness: unit. Depends on nothing. Wire: none (the snapshot file is internal until P15a reports it).
+
+**P14a. Target selection.**
+Tests first in `packages/daemon/test/sessions/migration/auto-continue.test.ts`: picks the account with the largest minimum remaining capacity, excludes unknown usage and logged-out accounts, prefers a fresh status line snapshot over `/usage`, excludes accounts inside the one-hour limit window unless under 90 percent. Harness: unit with the PATH shim. Depends on P13. Wire: none.
+
+**P14b. Auto-continue coordinator with claim and guards.**
+Tests first in `auto-continue.test.ts`: off by default, ignores plain screen matches, waits for `waiting_input`, refuses when the preflight finds processes or returns `unsupported_platform` and emits one notice, claims before acting so a simulated restart does not switch twice, honours the 30-minute, three-per-day and switch-back guards, joins maintenance pause and drain. Harness: unit. Depends on P9b, P11a, P12, P14a. Wire: 28.42. Database: migration 054.
+
+**P14c. Owner-level run with two fake accounts.**
+Test first: the runtime daemon fixture with two fake accounts that share a store, a fake agent that emits a `StopFailure`-shaped limit signal, and the PATH shim for `auth status` and `/usage`. Expected: a migrated session that resumed on the other account with the template prompt. Harness: owner. Depends on P14b. Wire: none.
+
+**P15a. Parity route.**
+Tests first in a new `packages/daemon/test/http/parity-routes.test.ts` with the PATH shim: logged-in state from a scrubbed `auth status` (an `ANTHROPIC_API_KEY` in the daemon environment does not reach the shim), usage, retention, config states for every category, connectors `not_checked` until requested, values never present in the response. Harness: unit. Depends on P4b, P13. Wire: 28.43.
+
+**P15b. Parity panel.**
+Tests first: preview fixtures for two accounts (one in sync, one with drift and a logged-out state) and a browser script that checks the islands, the actions and both themes. Harness: preview. Depends on P15a. Wire: none.
+
+**P16. MCP server sync.**
+Tests first with fake config dirs: only `mcpServers` changes and every other key deep-equals the input, servers the account added itself are left alone and reported as extra, a corrupt `.claude.json` aborts without change, nothing is written while the account has a live runtime and the change is queued for pre-launch, "Add to shared" copies one server into `mcp.json`, server configs never appear in logs or responses, and no `claude` process is started at all. Harness: unit. Depends on P4b, P8, P15a. Wire: none (categories and adopt route exist).
+
+**P17. Task carry-over.**
+Starts only after the installed version confirms the `tasks/` directory name (acceptance fact list). Tests first with fake config dirs: copy after clean exit, never overwrite newer, rollback removes only created files. If the fact does not hold, the acceptance document says why carry-over is not built. Harness: unit. Depends on P12. Wire: none.
+
+**P18. Acceptance doc, manual script and "not tested" list.**
+`docs/acceptance/account-switching.md` with the automated table, the manual script (section 9) made safe for D11 and the "not tested" list. SPEC, CLAUDE.md and CHANGELOG lines land with each package above, not here. Depends on everything else. Wire: none.
+
+## 9. Manual acceptance outline (two real accounts)
+
+Not ready to hand to the owner. `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a systemd host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and the daemon port 7434 and UI port 7433 may collide. So the run uses a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped, and happens last, on the `integration` branch, on the owner's Windows machine or in WSL. P18 makes the script safe before it is handed over.
+
+Setup, in a plain terminal, never from an agent shell (check with `ps eww <pid> | tr ' ' '\n' | grep CLAUDE`). Outline only, to be made safe in P18:
+
+```sh
+pnpm build && pnpm build:tarball
+export HOME=$(mktemp -d) PUDDLE_HOME=$HOME/.puddle
+node packages/cli/dist/index.js launch --tarball dist-release/puddled-v*.tar.gz --foreground --no-upgrade
+```
+
+1. **Record versions.** Note `claude --version` and the Puddle commit.
+2. **Two accounts.** Create profile "switch-test" with accounts A and B. The owner signs in both through the login dialog. Expected: both show logged in.
+3. **Shared config.** Turn on shared config. Add a skill, an agent file, an output style, an overlay key and one stdio MCP server to `profiles/<p>/shared/claude-code/`, then press Apply. Expected: parity shows everything in sync. In a session on each account, `/memory`, `/agents`, `/output-style`, `/mcp` and the skill list show the same items, and the shared `CLAUDE.md` holds the standing rules.
+4. **Retention.** Check `cleanupPeriodDays` is 3650 in both accounts' `settings.json`.
+5. **Connectors.** Run the connector check. Expected: missing connectors are listed with the claude.ai link, or the row says to check the Claude app.
+6. **Memory and subagents.** On A, start a session in a test repository, ask Claude to remember a fact, and run one subagent. Note the agent id. Expected: the fact lands in `shared/claude-code/memory/<store-key>/`, and `projects/<key>/<session>/subagents/` exists in the canonical store.
+7. **Preflight.** Start `sleep 600` as a background command in the session, then open "Continue on…". Expected: the dialog lists it. Choose Wait, then stop the command and switch. A detached `nohup sleep 600 &` is not listed and survives the switch.
+8. **Manual switch.** "Continue on…" B. Expected: full history, the remembered fact recalled, the subagent resumable by its id through `SendMessage`, the same CLAUDE.md, skills and MCP servers, and the task list present if carry-over shipped.
+9. **Auto-continue.** Turn on auto-continue. Run a session on whichever account is closest to its limit until it hits the limit. Record the exact limit text and the `StopFailure` payload from the hook log. Expected: once the turn ends, the session moves to the other account by itself and receives the continue message. Claude's own countdown does not also fire.
+10. **Guards.** With both accounts exhausted, expected: one notice, no switching back and forth.
+11. **Report.** Record mismatches in the acceptance document with the Claude version. Adapter pattern or payload fixes go into the adapter comment.
+
+## 10. Decisions
+
+Taken 2026-12-05.
+
+**D1. Branch names.** Branches carry no personal prefix: `chat-mode` for this work and `integration` for the later merge. `chat-mode` is upstream main at `b317da74` plus the accounts fix `51a385f1`, which is also on `fork-reconcile`.
+
+**D2. The CLAUDE.md seed.** The built-in seed is the owner's standing-rules text exactly, byte for byte, shipped as a text asset in the Claude adapter folder with a test that pins its digest. It names no person or company, so the public-repository rule does not forbid it. The neutral template option was dropped.
+
+**D3. Memory.** `autoMemoryDirectory` is built as the brief asks, but per repository, through a per-launch `--settings` file (section 3.3). One user-scope value would merge every project's memory into one folder. It is its own package (P8b), after the memory-safe merge, active when shared config is on, and marked as needing a signed-in account to confirm.
+
+**D4. MCP sync.** Puddle writes the top-level `mcpServers` key of each account's `.claude.json` directly, through the safe JSON update, only while no live runtime uses that account. The key name is confirmed on 2.1.303. The CLI route was rejected because `claude mcp add-json` only takes the JSON as an argument and would expose server secrets in the process table. `claude mcp get` and `claude mcp list` start servers, so they are never used to read configuration.
+
+**D5. Background processes.** Auto-continue never switches while the preflight finds background processes that would die. It waits, notifies once and offers "Continue on…". Switching kills those commands, and a silent kill is the loss this phase exists to prevent.
+
+**D6. Defaults and validation.** Shared config is off by default because it changes what Claude sees in every session. The retention floor is always on for every Claude account (default 3650, an integer from 1 to 36500) because it only prevents loss. Claude 2.1.303 drops the whole settings file when one key is refused, including Puddle's hooks, so every value Puddle writes is validated first and the overlay refuses values Puddle knows Claude rejects.
+
+**D7. Trigger and package size.** Auto-continue never acts on a screen match alone, because model output can print the phrase. The large packages are split so each commit carries one failing test.
+
+**D8. Document names.** The acceptance document is `docs/acceptance/account-switching.md` and this roadmap is `docs/roadmap/account-switching.md`.
+
+**D9. Parity login check.** The parity check runs `claude auth status` with the same scrubbed environment as the usage probe, so a key in the daemon environment cannot describe the wrong login.
+
+**D10. Version numbers.** Each wire change takes the next free number on `chat-mode` as `PROTOCOL.md` requires, starting at application 28.37. The limit field follows upstream's precedent of optional runtime fields without a runtime bump, with 1.3 as the fallback. `windows-native` already uses runtime 1.3 and adds its own 28.x minors, so `integration` renumbers.
+
+**D11. Manual run.** The two-account run happens last, on `integration`, on the owner's Windows machine or in WSL with a throwaway `HOME`, because the installer writes a fixed systemd unit path. The script is made safe before it is handed over.
+
+## 11. Questions still open for the owner
+
+1. Is one memory per project the reading you want (D3)? The alternative is one memory folder shared by every project.
+2. Should shared config become on by default once it is verified on two signed-in accounts?
+3. Where do you want the manual run (D11): WSL on your machine with the real daemon stopped and a throwaway `HOME`, natively on Windows on the `integration` branch, or a disposable OS user or VM?
+
+## 12. Open points
+
+- **Trigger source.** Until the `StopFailure` payload for a usage limit is captured on a signed-in account, the hook classification is a guess. P14c proves the coordinator against a fake payload only. Status-row matching from the emulator screen is the fallback and is also unverified on a real limit screen.
+- **Runtime protocol reading.** Whether the optional `limit` field needs a runtime minor (section 7). The choice changes only the number and is settled in review of P9b.
+- **Owner-process writer race.** Only a new runtime release can fix the owner's plain writer on `settings.json`. Old live owners keep it. A test cannot prove absence of the race, so the pre-launch reapply is the defence.
+- **Preflight on Windows.** On `integration` the preflight returns `unsupported_platform` until the Windows process-table reader lands, so auto-continue on a Windows host always waits and asks.
+- **`--settings` semantics.** P8b relies on `--settings <file>` merging with user settings and honouring `autoMemoryDirectory`. Both are documented scopes but unconfirmed on the binary.
+- **Store key rule.** Whether the key is still escaped from the main repository root on the installed version (`share.ts:13-16` was pinned at 2.1.209, the docs describe the working directory).
+- **Owner hook groups in the overlay.** Refusing `hooks` in the overlay is narrower than the brief. An additive merge of the owner's own hook groups would also meet it and can follow later.
+
+## Deviations
