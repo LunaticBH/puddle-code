@@ -15,6 +15,23 @@ export async function* transcriptFiles(configDir: string): AsyncGenerator<string
   }
 }
 
+const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The conversation ref a transcript path names, or null when its name is not
+ * a UUID. Claude names each conversation by its session id, which must be a
+ * UUID (`--session-id`, Claude Code 2.1.208). Another `*.jsonl` (a copy kept
+ * after a merge conflict, a stray file) is therefore never a conversation, and
+ * a ref taken from it would not resume the conversation it came from. How
+ * `--resume` treats such a name (it also accepts a session name) is not verified.
+ */
+export function transcriptRef(path: string): string | null {
+  const name = path.split('/').pop()!;
+  if (!name.endsWith('.jsonl')) return null;
+  const ref = name.slice(0, -'.jsonl'.length);
+  return CONVERSATION_ID.test(ref) ? ref : null;
+}
+
 export async function transcriptHead(handle: FileHandle): Promise<string> {
   const buffer = Buffer.allocUnsafe(16_384);
   const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
@@ -31,6 +48,8 @@ export async function discoverClaudeRef(
   if (canonical) targets.add(canonical);
   let best: { ref: string; mtime: number } | null = null;
   for await (const path of transcriptFiles(configDir)) {
+    const ref = transcriptRef(path);
+    if (!ref) continue;
     const file = await open(path, 'r').catch(() => null);
     if (!file) continue;
     try {
@@ -54,8 +73,7 @@ export async function discoverClaudeRef(
         });
       if (!matches) continue;
       const { mtimeMs } = await file.stat();
-      if (!best || mtimeMs > best.mtime)
-        best = { ref: path.split('/').pop()!.slice(0, -'.jsonl'.length), mtime: mtimeMs };
+      if (!best || mtimeMs > best.mtime) best = { ref, mtime: mtimeMs };
     } catch {
       // Native writers can remove or replace a file while discovery is running.
     } finally {

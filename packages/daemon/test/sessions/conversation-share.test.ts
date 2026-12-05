@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -408,5 +411,166 @@ describe('ConversationShare memory-safe merge', () => {
     const canonical = join(storeRootOf(f), 'k1');
     expect(readFileSync(join(canonical, 'memory'), 'utf8')).toBe('a file, not a directory\n');
     expect(readFileSync(join(canonical, 'memory.work', 'b.md'), 'utf8')).toBe('B\n');
+  });
+
+  it('keeps the longer file under its name when the incoming one extends the canonical one', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    writeIn(a.config_dir, 'k1', 'refA.jsonl', '{"n":1}\n');
+    writeIn(b.config_dir, 'k1', 'refA.jsonl', '{"n":1}\n{"n":2}\n');
+
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const canonical = join(storeRootOf(f), 'k1');
+    expect(readFileSync(join(canonical, 'refA.jsonl'), 'utf8')).toBe('{"n":1}\n{"n":2}\n');
+    expect(readdirSync(canonical)).toEqual(['refA.jsonl']);
+  });
+
+  it('drops an incoming file that is a prefix of the canonical one', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    writeIn(a.config_dir, 'k1', 'refA.jsonl', '{"n":1}\n{"n":2}\n');
+    writeIn(b.config_dir, 'k1', 'refA.jsonl', '{"n":1}\n');
+
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const canonical = join(storeRootOf(f), 'k1');
+    expect(readFileSync(join(canonical, 'refA.jsonl'), 'utf8')).toBe('{"n":1}\n{"n":2}\n');
+    expect(readdirSync(canonical)).toEqual(['refA.jsonl']);
+  });
+
+  it('lets the adapter name a conflicting copy', async () => {
+    const f = fixture({ share: true });
+    const hooks = f.adapters.get('fake').conversationShare!;
+    hooks.conflictName = (name, tag, isFile) =>
+      isFile && name.endsWith('.jsonl') ? `${name}.${tag}.conflict` : null;
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    writeIn(a.config_dir, 'k1', 'refA.jsonl', '{"side":"a"}\n');
+    writeIn(a.config_dir, 'k1', 'memory/MEMORY.md', 'one\n');
+    writeIn(b.config_dir, 'k1', 'refA.jsonl', '{"side":"b"}\n');
+    writeIn(b.config_dir, 'k1', 'memory/MEMORY.md', 'two\n');
+
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const canonical = join(storeRootOf(f), 'k1');
+    expect(readFileSync(join(canonical, 'refA.jsonl'), 'utf8')).toBe('{"side":"a"}\n');
+    expect(readFileSync(join(canonical, 'refA.jsonl.work.conflict'), 'utf8')).toBe(
+      '{"side":"b"}\n',
+    );
+    // A null answer keeps the default name.
+    expect(readFileSync(join(canonical, 'memory', 'MEMORY.work.md'), 'utf8')).toBe('two\n');
+  });
+
+  it('links an account before merging, and reconcile finishes a merge that failed', async () => {
+    if (process.getuid?.() === 0) return; // root ignores the permission used to fail the merge
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    writeConv(a.config_dir, 'k1', 'refA');
+    writeIn(a.config_dir, 'k1', 'memory/a.md', 'A\n');
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    // B's link went missing and the agent wrote a real dir there again, part of
+    // which cannot be read, so the merge fails halfway.
+    rmSync(join(b.config_dir, 'projects', 'k1'), { force: true });
+    writeConv(b.config_dir, 'k1', 'refB');
+    writeIn(b.config_dir, 'k1', 'memory/b.md', 'B\n');
+    chmodSync(join(b.config_dir, 'projects', 'k1', 'memory'), 0o000);
+    try {
+      await expect(f.share.adoptIfNeeded(makeSession(f, b.id, 'refB'))).rejects.toThrow();
+      // Path based writers already land in the canonical dir.
+      expect(isSymlink(join(b.config_dir, 'projects', 'k1'))).toBe(true);
+    } finally {
+      for (const held of findHeld(f, 'k1/memory')) chmodSync(held, 0o755);
+    }
+
+    await f.share.reconcile();
+    const canonical = join(storeRootOf(f), 'k1');
+    expect(readdirSync(join(canonical, 'memory')).sort()).toEqual(['a.md', 'b.md']);
+    expect(existsSync(join(canonical, 'refB.jsonl'))).toBe(true);
+    expect(findHeld(f, 'k1')).toEqual([]);
+  });
+});
+
+/** Directories under the staging area that end in `rel`, for a merge that was interrupted. */
+function findHeld(f: Fixture, rel: string): string[] {
+  const staging = join(storeRootOf(f), '..', '.merging', 'fake');
+  if (!existsSync(staging)) return [];
+  return readdirSync(staging)
+    .map((held) => join(staging, held, rel))
+    .filter((p) => lexists(p));
+}
+
+describe('ConversationShare merge with symlinks', () => {
+  it('keeps one link when both sides link to the same target, leaving the target alone', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    const outside = join(f.paths.home, 'outside-same');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'keep.md'), 'outside\n');
+    writeConv(a.config_dir, 'k1', 'refA');
+    symlinkSync(outside, join(a.config_dir, 'projects', 'k1', 'shared'));
+    mkdirSync(join(b.config_dir, 'projects', 'k1'), { recursive: true });
+    symlinkSync(outside, join(b.config_dir, 'projects', 'k1', 'shared'));
+
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const canonical = join(storeRootOf(f), 'k1');
+    expect(readdirSync(canonical).sort()).toEqual(['refA.jsonl', 'shared']);
+    expect(readlinkSync(join(canonical, 'shared'))).toBe(outside);
+    expect(readdirSync(outside)).toEqual(['keep.md']);
+    expect(readFileSync(join(outside, 'keep.md'), 'utf8')).toBe('outside\n');
+  });
+
+  it('renames an incoming link with a different target, leaving both targets alone', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    const first = join(f.paths.home, 'outside-1');
+    const second = join(f.paths.home, 'outside-2');
+    for (const dir of [first, second]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'keep.md'), `${dir}\n`);
+    }
+    writeConv(a.config_dir, 'k1', 'refA');
+    symlinkSync(first, join(a.config_dir, 'projects', 'k1', 'shared'));
+    mkdirSync(join(b.config_dir, 'projects', 'k1'), { recursive: true });
+    symlinkSync(second, join(b.config_dir, 'projects', 'k1', 'shared'));
+
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const canonical = join(storeRootOf(f), 'k1');
+    expect(readlinkSync(join(canonical, 'shared'))).toBe(first);
+    expect(readlinkSync(join(canonical, 'shared.work'))).toBe(second);
+    for (const dir of [first, second]) {
+      expect(readdirSync(dir)).toEqual(['keep.md']);
+      expect(readFileSync(join(dir, 'keep.md'), 'utf8')).toBe(`${dir}\n`);
+    }
+  });
+
+  it('renames an incoming link to an outside directory instead of merging through it', async () => {
+    const f = fixture({ share: true });
+    const a = f.stores.accounts.get(f.ids.account);
+    const b = addAccount(f, 'work');
+    const outside = join(f.paths.home, 'outside-dir');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'secret.md'), 'outside\n');
+    writeConv(a.config_dir, 'k1', 'refA');
+    writeIn(a.config_dir, 'k1', 'memory/a.md', 'A\n');
+    mkdirSync(join(b.config_dir, 'projects', 'k1'), { recursive: true });
+    symlinkSync(outside, join(b.config_dir, 'projects', 'k1', 'memory'));
+
+    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+
+    const canonical = join(storeRootOf(f), 'k1');
+    expect(readdirSync(join(canonical, 'memory'))).toEqual(['a.md']);
+    expect(isSymlink(join(canonical, 'memory.work'))).toBe(true);
+    expect(readlinkSync(join(canonical, 'memory.work'))).toBe(outside);
+    expect(readdirSync(outside)).toEqual(['secret.md']);
+    expect(readFileSync(join(outside, 'secret.md'), 'utf8')).toBe('outside\n');
   });
 });

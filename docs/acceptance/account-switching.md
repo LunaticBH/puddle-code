@@ -124,6 +124,15 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `http/accounts-routes.test.ts`, `integration/e2e.test.ts`, `sessions/migration/service.test.ts`, `agents/claude-code.test.ts`.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P3 review fixes (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `conversation-share.test.ts`, 4 new tests in the `memory-safe merge` block, all seen failing before the change: an incoming `refA.jsonl` that extends the canonical one replaces it and leaves no copy, and an incoming one that is a prefix is dropped. The adapter's `conflictName` names a differing copy (`refA.jsonl.work.conflict`) and a null answer keeps the default name. When the merge fails halfway (a staged `memory/` made unreadable with mode 000), the account is already a link to the canonical dir and boot reconcile finishes the merge from staging. The test skips itself when run as root.
+- `conversation-share.test.ts`, new `merge with symlinks` block (3 tests, written after the code and passing at once, since they pin behaviour that already held): two links with the same target are kept once, a link with a different target is kept as `shared.work`, and a link to an outside directory where the canonical side has a real `memory/` is kept as `memory.work`. In each case the link targets keep their files and contents.
+- `agents/claude-code.test.ts`: the catalogue lists only UUID-named transcripts (`<uuid>.work.jsonl` and `notes.jsonl` are skipped), and `conflictName` returns `<name>.jsonl.<tag>.conflict` for a transcript and null otherwise. The startup-only transcript test now uses a UUID name.
+- `agents/claude-code/transcript-io.test.ts`: ref recovery skips a newer `<uuid>.work.jsonl` with a matching cwd and never opens it.
+- Neighbours run green: `agents/claude-code/` (all files), `http/accounts-routes.test.ts`, `sessions/migration/service.test.ts`, `sessions/conversation-catalogue.test.ts`, `integration/e2e.test.ts`. The usage test `invalidates replacement, same-size rewrite…` in `transcript-io.test.ts` fails about one run in three, with or without this change (seen failing on the unchanged tree too). It touches neither the merge nor ref discovery.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -164,6 +173,8 @@ Each package lists here what it could not verify and why.
 ### P3
 
 - A real Claude Code writing `memory/` or subagent transcripts under two accounts before adoption. The tests use hand-made directories with the fake adapter.
-- How Claude lists a transcript kept as `<ref>.<label>.jsonl` after a same-ref conflict. That case needs two accounts to have written the same conversation ref before adoption.
+- How Claude itself treats a transcript copy kept as `<ref>.jsonl.<label>.conflict` after a same-ref conflict. Puddle's catalogue and recovery skip it. Whether `claude --resume` of a non-UUID name fails or matches a session name was not checked on the binary.
+- A real agent writing into its dir during a merge. The swap (move aside, link, then merge) is tested only through a merge made to fail with file modes.
+- Windows. Renaming a file that a live Claude holds open can fail with EPERM or EBUSY there. The swap means such a failure leaves the account linked and the rest in staging for reconcile, but until then the remaining files sit outside the store. A merge on Windows should run with the agent stopped, or the rename should be retried a bounded number of times on EPERM and EBUSY. Neither is built, since Windows support lands on the `integration` branch.
 - Windows. The merge uses `rename`, `rmdir` and `lstat` only, but junctions and case-insensitive name collisions were not run.
 - A merge across file systems. The canonical store and the account folders both sit under the Puddle home, so `rename` is expected to stay on one device. That was not tested on a split layout.

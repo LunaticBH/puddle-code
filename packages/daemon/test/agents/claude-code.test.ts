@@ -23,7 +23,8 @@ describe('claude-code adapter', () => {
     const dir = mkdtempSync(join(tmpdir(), 'puddle-cc-empty-'));
     const project = join(dir, 'projects', 'project');
     mkdirSync(project, { recursive: true });
-    const file = join(project, 'blank.jsonl');
+    const ref = '5b1a2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const file = join(project, `${ref}.jsonl`);
     const startup = JSON.stringify({ type: 'system', cwd: '/worktree', subtype: 'bridge_status' });
     writeFileSync(file, startup + '\n');
     expect(await claudeCode.conversationDiscovery!.discover(account(dir))).toEqual([]);
@@ -35,8 +36,31 @@ describe('claude-code adapter', () => {
         '\n',
     );
     expect(await claudeCode.conversationDiscovery!.discover(account(dir))).toEqual([
-      expect.objectContaining({ ref: 'blank', cwd: '/worktree' }),
+      expect.objectContaining({ ref, cwd: '/worktree' }),
     ]);
+  });
+
+  it('catalogues only files named by a conversation id', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-cc-uuid-'));
+    const project = join(dir, 'projects', 'project');
+    mkdirSync(project, { recursive: true });
+    const ref = '6c2b3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e';
+    const body = JSON.stringify({ type: 'user', cwd: '/worktree', message: { content: 'Hi' } });
+    for (const name of [`${ref}.jsonl`, `${ref}.work.jsonl`, 'notes.jsonl'])
+      writeFileSync(join(project, name), body + '\n');
+    const refs = (await claudeCode.conversationDiscovery!.discover(account(dir))).map(
+      (row) => row.ref,
+    );
+    expect(refs).toEqual([ref]);
+  });
+
+  it('names a conflicting transcript copy so it is never read as a conversation', () => {
+    const name = claudeCode.conversationShare!.conflictName!;
+    expect(name('6c2b3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e.jsonl', 'work', true)).toBe(
+      '6c2b3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e.jsonl.work.conflict',
+    );
+    expect(name('MEMORY.md', 'work', true)).toBeNull();
+    expect(name('memory', 'work', false)).toBeNull();
   });
 
   it('previews only the latest assistant text, excluding tool results and older turns', async () => {

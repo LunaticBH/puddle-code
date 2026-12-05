@@ -67,4 +67,13 @@ export const claudeConversationShare: ConversationShareHooks = {
     }
     return { inStore, perAccount };
   },
+
+  /**
+   * A transcript copy kept after a merge conflict must not end in `.jsonl`,
+   * so nothing reads it as a conversation. The catalogue and recovery also
+   * skip names that are not UUIDs (`transcriptRef`).
+   */
+  conflictName(name: string, tag: string, isFile: boolean): string | null {
+    return isFile && name.endsWith('.jsonl') ? `${name}.${tag}.conflict` : null;
+  },
 };

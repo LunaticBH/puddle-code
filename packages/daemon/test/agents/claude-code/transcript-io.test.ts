@@ -69,15 +69,23 @@ it('bounds cwd discovery to prefixes and preserves canonical cwd/newest-match se
   await mkdir(worktree);
   const alias = join(f.home, 'alias');
   await symlink(worktree, alias);
-  const older = join(f.project, 'older.jsonl');
+  const older = join(f.project, '11111111-1111-4111-8111-111111111111.jsonl');
   await writeFile(older, JSON.stringify({ cwd: await realpath(worktree) }) + '\n');
   await utimes(older, 1, 1);
+  const newest = '22222222-2222-4222-8222-222222222222';
   await writeFile(
-    f.file,
+    join(f.project, `${newest}.jsonl`),
     JSON.stringify({ cwd: await realpath(worktree) }) + '\n' + 'x'.repeat(16 * 1024 * 1024),
   );
-  await writeFile(join(f.project, 'other.jsonl'), JSON.stringify({ cwd: '/different' }));
-  expect(await discoverClaudeRef(f.home, alias)).toBe('conversation');
+  await writeFile(
+    join(f.project, '33333333-3333-4333-8333-333333333333.jsonl'),
+    JSON.stringify({ cwd: '/different' }),
+  );
+  // A name that is not a conversation id is never a ref, even when it is newest.
+  const copy = join(f.project, `${newest}.work.jsonl`);
+  await writeFile(copy, JSON.stringify({ cwd: await realpath(worktree) }) + '\n');
+  await utimes(copy, Date.now() / 1000 + 60, Date.now() / 1000 + 60);
+  expect(await discoverClaudeRef(f.home, alias)).toBe(newest);
   expect(observed.reads).toEqual([16_384, 16_384, 16_384]);
   expect(await discoverClaudeRef(f.home, '/vanished')).toBeNull();
 });

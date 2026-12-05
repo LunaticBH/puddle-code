@@ -18,7 +18,12 @@ import { cp, open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentAdapter } from '../adapter.js';
-import { discoverClaudeRef, transcriptFiles, transcriptHead } from './transcript-files.js';
+import {
+  discoverClaudeRef,
+  transcriptFiles,
+  transcriptHead,
+  transcriptRef,
+} from './transcript-files.js';
 import { claudeUsage } from './usage.js';
 import { claudeConversationShare } from './share.js';
 import { installStatusHooks } from './hooks.js';
@@ -515,7 +520,9 @@ async function discoverClaudeConversations(
 ): Promise<import('../adapter.js').NativeConversation[]> {
   await new Promise<void>((resolve) => setImmediate(resolve));
   const files: string[] = [];
-  for await (const path of transcriptFiles(configDir)) files.push(path);
+  for await (const path of transcriptFiles(configDir)) {
+    if (transcriptRef(path)) files.push(path);
+  }
   const live = new Set(files);
   for (const path of claudeCatalogueCache.keys()) {
     if (!live.has(path)) claudeCatalogueCache.delete(path);
@@ -610,7 +617,7 @@ async function readClaudeMetadata(
       const tailRead = await handle.read(tailBuffer, 0, tailBuffer.length, tailStart);
       const tail = tailBuffer.toString('utf8', 0, tailRead.bytesRead);
       const conversation = {
-        ref: path.split('/').pop()!.slice(0, -'.jsonl'.length),
+        ref: transcriptRef(path)!,
         cwd,
         title: pickTitle(tail) ?? pickTitle(head),
         parentRef: null,

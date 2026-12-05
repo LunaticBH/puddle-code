@@ -170,6 +170,15 @@ export interface ConversationShareHooks {
     storeDir: string,
     account: Account,
   ): { inStore: string[]; perAccount: string[] };
+  /**
+   * Optional name for an incoming entry that collides with `name` while two
+   * store dirs are merged and must be kept beside the canonical one. `tag` is
+   * the account label made safe for a file name, already unique when the core
+   * retries. Return null to use the default (`MEMORY.<tag>.md`, `memory.<tag>`).
+   * An adapter whose catalogue reads every file of some pattern as a
+   * conversation returns a name outside that pattern here.
+   */
+  conflictName?(name: string, tag: string, isFile: boolean): string | null;
 }
 
 /**
