@@ -2,17 +2,9 @@ import {
   installClaudeHookDispatcher as installHookDispatcher,
   claudeHookCommand as managedHookCommand,
 } from './jobs/hooks.js';
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  openSync,
-  readFileSync,
-  readSync,
-  writeFileSync,
-} from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
+import { updateJsonFile } from '../accounts/json-file.js';
 import { legacyHelperCommand, writeManagedHelper } from '../managed-helpers.js';
 
 /**
@@ -97,35 +89,34 @@ export interface ClaudeLiveUsage {
 export function installStatusLine(configDir: string): void {
   writeManagedHelper(join(configDir, HELPER_FILE), CLAUDE_STATUSLINE_SOURCE);
   installHookDispatcher(configDir);
-  const settingsFile = join(configDir, 'settings.json');
-  let settings: Record<string, unknown> = {};
-  if (existsSync(settingsFile)) {
-    try {
-      settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as Record<string, unknown>;
-    } catch {
-      // A corrupt settings file is replaced by one carrying only our line.
-    }
-  }
   const command = managedHookCommand(configDir, HELPER_FILE);
-  const previous = settings['statusLine'];
-  if (previous !== undefined) {
-    if (
-      !previous ||
-      typeof previous !== 'object' ||
-      !('type' in previous) ||
-      previous.type !== 'command' ||
-      !('command' in previous) ||
-      (previous.command !== command &&
-        !legacyHelperCommand(previous.command, join(configDir, HELPER_FILE)))
-    )
-      return;
-  }
-  settings['statusLine'] = {
-    ...(previous && typeof previous === 'object' ? previous : {}),
-    type: 'command',
-    command,
-  };
-  writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+  // A corrupt settings file is replaced by one carrying only our line. The
+  // write is atomic and never follows a symlinked settings.json.
+  updateJsonFile(
+    join(configDir, 'settings.json'),
+    (settings) => {
+      const previous = settings['statusLine'];
+      if (previous !== undefined) {
+        if (
+          !previous ||
+          typeof previous !== 'object' ||
+          !('type' in previous) ||
+          previous.type !== 'command' ||
+          !('command' in previous) ||
+          (previous.command !== command &&
+            !legacyHelperCommand(previous.command, join(configDir, HELPER_FILE)))
+        )
+          return undefined;
+      }
+      settings['statusLine'] = {
+        ...(previous && typeof previous === 'object' ? previous : {}),
+        type: 'command',
+        command,
+      };
+      return settings;
+    },
+    { onCorrupt: 'replace' },
+  );
 }
 
 /** The most recent captured live-usage snapshot, or null if none yet. */

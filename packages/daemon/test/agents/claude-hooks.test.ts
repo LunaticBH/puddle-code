@@ -1,8 +1,17 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { installClaudeTurnHooks } from '../../src/agents/claude-code/control.js';
 import { installStatusHooks } from '../../src/agents/claude-code/hooks.js';
+import { installStatusLine } from '../../src/agents/claude-code/statusline.js';
 
 interface HookGroup {
   matcher?: string;
@@ -63,5 +72,74 @@ describe('installStatusHooks', () => {
     expect(stop.filter((g) => g.hooks[0]!.command === 'my-own-stop-hook')).toHaveLength(1);
     expect(stop.filter((g) => g.hooks[0]!.command.includes('puddle-signal.mjs'))).toHaveLength(1);
     expect(s.hooks!['Notification']).toHaveLength(2);
+  });
+});
+
+describe('settings.json writers', () => {
+  type Writer = (configDir: string) => void;
+  const writers: Array<[string, Writer]> = [
+    ['installStatusHooks', installStatusHooks],
+    ['installStatusLine', installStatusLine],
+    ['installClaudeTurnHooks', installClaudeTurnHooks],
+  ];
+
+  for (const [name, write] of writers) {
+    it(`${name} replaces settings.json atomically and keeps unknown keys`, () => {
+      const configDir = dir();
+      const file = join(configDir, 'settings.json');
+      writeFileSync(file, JSON.stringify({ theme: 'dark', hooks: {} }));
+      const before = statSync(file).ino;
+      write(configDir);
+      expect(statSync(file).ino).not.toBe(before);
+      expect(readSettings(configDir)['theme']).toBe('dark');
+      expect(readdirSync(configDir).filter((entry) => entry.endsWith('.tmp'))).toEqual([]);
+    });
+
+    it(`${name} never writes through a symlinked settings.json`, () => {
+      const configDir = dir();
+      const outside = join(dir(), 'settings.json');
+      writeFileSync(outside, '{"theme":"dark"}\n');
+      symlinkSync(outside, join(configDir, 'settings.json'));
+      expect(() => write(configDir)).toThrow();
+      expect(readFileSync(outside, 'utf8')).toBe('{"theme":"dark"}\n');
+    });
+  }
+
+  it('installStatusHooks and installStatusLine still replace a corrupt file with their own keys', () => {
+    const configDir = dir();
+    writeFileSync(join(configDir, 'settings.json'), '{ not json');
+    installStatusHooks(configDir);
+    expect(readSettings(configDir).hooks?.['Stop']).toHaveLength(1);
+    writeFileSync(join(configDir, 'settings.json'), '{ not json');
+    installStatusLine(configDir);
+    expect(readSettings(configDir)['statusLine']).toMatchObject({ type: 'command' });
+  });
+
+  it('installClaudeTurnHooks aborts on a corrupt file and leaves it unchanged', () => {
+    const configDir = dir();
+    writeFileSync(join(configDir, 'settings.json'), '{ not json');
+    expect(() => installClaudeTurnHooks(configDir)).toThrow();
+    expect(readFileSync(join(configDir, 'settings.json'), 'utf8')).toBe('{ not json');
+  });
+
+  it('installClaudeTurnHooks adds its hooks when settings.json has none yet', () => {
+    const configDir = dir();
+    writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ theme: 'dark' }));
+    installClaudeTurnHooks(configDir);
+    const s = readSettings(configDir);
+    expect(s['theme']).toBe('dark');
+    expect(s.hooks!['StopFailure']![0]!.hooks[0]!.command).toContain('puddle-turn.mjs');
+  });
+
+  it('installClaudeTurnHooks after installStatusHooks keeps both sets of hooks', () => {
+    const configDir = dir();
+    installStatusHooks(configDir);
+    installStatusLine(configDir);
+    installClaudeTurnHooks(configDir);
+    const s = readSettings(configDir);
+    const stop = s.hooks!['Stop']!.map((g) => g.hooks[0]!.command);
+    expect(stop.some((c) => c.includes('puddle-signal.mjs'))).toBe(true);
+    expect(stop.some((c) => c.includes('puddle-turn.mjs'))).toBe(true);
+    expect(s['statusLine']).toMatchObject({ type: 'command' });
   });
 });

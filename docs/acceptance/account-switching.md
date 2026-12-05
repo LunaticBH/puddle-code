@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: nothing built yet (2026-12-05). Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -8,7 +8,7 @@ This document records what actually shipped and how it was verified. Each work p
 
 | Package | State | How it was verified | Where |
 | --- | --- | --- | --- |
-| P1 owned-path guard and safe JSON update | not started | | |
+| P1 owned-path guard and safe JSON update | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/owned-dir.ts`, `agents/accounts/json-file.ts`, the three `settings.json` writers |
 | P2 retention floor | not started | | |
 | P3 memory-safe store merge | not started | | |
 | P4a shared folder, manager, adapter hook, ledger, CLAUDE.md seed and copy | not started | | |
@@ -94,7 +94,15 @@ Checked 2026-12-05 against `https://code.claude.com/docs/en/`. Not run on the bi
 
 ## Automated coverage
 
-None yet. Each package adds its test files, the harness and the result here.
+Each package adds its test files, the harness and the result here.
+
+### P1 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/accounts/owned-dir.test.ts` (11 tests): a directory outside `profilesDir`, the profiles directory itself, a `..` escape, a symlinked config dir (pointing in or out), a symlinked parent that leaves the tree, a missing directory and a regular file are all refused. A planted `settings.json` link to a file outside is refused by `assertNotSymlink` and by `updateJsonFile`, and the outside file stays unchanged. The win32 comparison ignores case and the `\\?\` prefix, tested through the injected platform.
+- `packages/daemon/test/agents/accounts/json-file.test.ts` (12 tests): unknown keys survive, a missing file is created with mode 0600, `undefined` from the mutation writes nothing, no temporary file is left, a corrupt file or a non-object aborts without change, the error text and stack hold no file content, `replace` still works for the old writers, a change between read and rename (including a file that appears) reruns the mutation, three contended attempts give up and keep the other writer, and a throwing mutation creates nothing.
+- `packages/daemon/test/agents/claude-hooks.test.ts`, new `settings.json writers` block (10 tests): `installStatusHooks`, `installStatusLine` and `installClaudeTurnHooks` replace the file by rename (new inode) and keep unknown keys, and none of them writes through a symlinked `settings.json`. The two daemon writers still replace a corrupt file with their own keys. The turn hook installer aborts on a corrupt file, works without a `hooks` key, and keeps the status hooks and status line when it runs after them.
+- Neighbours run green: `claude-statusline.test.ts`, `claude-code.test.ts`, `interactive-agents.test.ts`, `accounts/observations.test.ts`, `runtime/execution/provider-status.test.ts`, `opencode-gemini.test.ts`, `http/accounts-routes.test.ts`. `claude-code/native-jobs.test.ts` and `opencode/native-switch.test.ts` skip themselves in this environment.
+- `pnpm typecheck` and `pnpm lint` exit 0.
 
 ## Manual script
 
@@ -114,4 +122,10 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 
 ## Not tested
 
-Nothing yet. Each package lists here what it could not verify and why.
+Each package lists here what it could not verify and why.
+
+### P1
+
+- Windows. The win32 branch of `isPathWithin` is tested only as a pure function. Real junctions, `realpathSync` on `\\?\` paths and a rename over a file another process holds open (EPERM or EBUSY, which the design leaves to the `integration` branch) were not run.
+- The race between the daemon and a runtime owner writing `settings.json` at the same moment. The retry is tested with a writer that lands inside the mutation. The owner process itself still runs the release it was launched from, so live owners from older releases keep the plain writer.
+- The three existing writers take only a directory, not `PuddlePaths`, so they do not call `assertPuddleOwnedConfigDir`. Their directories come from the account row as before. New writers in later packages call the guard first.

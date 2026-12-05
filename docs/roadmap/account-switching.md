@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, nothing built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -456,3 +456,10 @@ Taken 2026-12-05.
 - **Owner hook groups in the overlay.** Refusing `hooks` in the overlay is narrower than the brief. An additive merge of the owner's own hook groups would also meet it and can follow later.
 
 ## Deviations
+
+2026-12-05, P1:
+
+- `updateJsonFile` detects another writer by comparing the file's bytes at rename time with the bytes it read, not by size and mtime. Two writes in the same millisecond with the same size would pass an mtime check unnoticed. The cost is one extra read of a small file.
+- `updateJsonFile` itself refuses an existing symlink at the file's path, so the three existing `settings.json` writers now refuse a symlinked `settings.json` too. Before, they wrote through it, which could change a file outside the account folder. A planted link now makes those installers throw. At boot that error is caught per account and leaves the login flag alone (`observations.ts`), and at account creation the directory is always fresh.
+- `installClaudeTurnHooks` now treats a missing `settings.json` or a missing `hooks` key as empty instead of failing. It still aborts on a corrupt file, as before.
+- The mutation returns the object to write, or `undefined` to write nothing. The status line installer needs that to leave a foreign status line alone without touching the file.

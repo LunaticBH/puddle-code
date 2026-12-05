@@ -2,8 +2,8 @@ import {
   installClaudeHookDispatcher as installHookDispatcher,
   claudeHookCommand as managedHookCommand,
 } from './jobs/hooks.js';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { updateJsonFile } from '../accounts/json-file.js';
 import { writeManagedHelper } from '../managed-helpers.js';
 
 /**
@@ -113,15 +113,14 @@ export function installStatusHooks(configDir: string): void {
   writeManagedHelper(helperPath, CLAUDE_SIGNAL_SOURCE);
   installHookDispatcher(configDir);
 
-  const settingsFile = join(configDir, 'settings.json');
-  let settings: Record<string, unknown> = {};
-  if (existsSync(settingsFile)) {
-    try {
-      settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as Record<string, unknown>;
-    } catch {
-      // A corrupt settings file is replaced by one carrying only our hooks.
-    }
-  }
+  // A corrupt settings file is replaced by one carrying only our hooks. The
+  // write is atomic and never follows a symlinked settings.json.
+  updateJsonFile(join(configDir, 'settings.json'), (settings) => mergeHooks(configDir, settings), {
+    onCorrupt: 'replace',
+  });
+}
+
+function mergeHooks(configDir: string, settings: Record<string, unknown>): Record<string, unknown> {
   const hooks =
     settings['hooks'] && typeof settings['hooks'] === 'object'
       ? (settings['hooks'] as Record<string, unknown>)
@@ -150,5 +149,5 @@ export function installStatusHooks(configDir: string): void {
   }
 
   settings['hooks'] = hooks;
-  writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+  return settings;
 }

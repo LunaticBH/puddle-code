@@ -3,8 +3,8 @@ import {
   installClaudeHookDispatcher as installHookDispatcher,
   claudeHookCommand as managedHookCommand,
 } from './jobs/hooks.js';
-import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { updateJsonFile } from '../accounts/json-file.js';
 import type { LifecycleLaunchContext } from '../adapter.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { interactiveResource } from '../interactive/control.js';
@@ -24,29 +24,38 @@ export function installClaudeTurnHooks(configDir: string): void {
   const file = join(configDir, 'puddle-turn.mjs');
   writeManagedHelper(file, CLAUDE_TURN_SOURCE);
   installHookDispatcher(configDir);
-  const settingsFile = join(configDir, 'settings.json');
-  const settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as {
-    hooks: Record<string, Array<{ hooks: Array<{ type: string; command: string }> }>>;
-  };
-  for (const [event, mode] of [
-    ['UserPromptSubmit', 'start'],
-    ['Stop', 'complete'],
-    ['StopFailure', 'failed'],
-  ]) {
-    const groups = settings.hooks[event!] ?? [];
-    settings.hooks[event!] = [
-      ...groups.filter((g) => !g.hooks?.some((h) => h.command?.includes('puddle-turn.mjs'))),
-      {
-        hooks: [
+  // This runs in the runtime owner at each interactive launch. A corrupt file
+  // aborts the launch preparation instead of dropping the user's settings, and
+  // the write is atomic so the daemon never reads half of it.
+  updateJsonFile(
+    join(configDir, 'settings.json'),
+    (settings) => {
+      const hooks = (
+        settings['hooks'] && typeof settings['hooks'] === 'object' ? settings['hooks'] : {}
+      ) as Record<string, Array<{ hooks?: Array<{ type: string; command?: string }> }>>;
+      for (const [event, mode] of [
+        ['UserPromptSubmit', 'start'],
+        ['Stop', 'complete'],
+        ['StopFailure', 'failed'],
+      ] as const) {
+        const groups = Array.isArray(hooks[event]) ? hooks[event] : [];
+        hooks[event] = [
+          ...groups.filter((g) => !g?.hooks?.some((h) => h?.command?.includes('puddle-turn.mjs'))),
           {
-            type: 'command',
-            command: managedHookCommand(configDir, 'puddle-turn.mjs', mode!),
+            hooks: [
+              {
+                type: 'command',
+                command: managedHookCommand(configDir, 'puddle-turn.mjs', mode),
+              },
+            ],
           },
-        ],
-      },
-    ];
-  }
-  writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
+        ];
+      }
+      settings['hooks'] = hooks;
+      return settings;
+    },
+    { onCorrupt: 'abort' },
+  );
 }
 
 export async function prepareClaudeInteractive(context: LifecycleLaunchContext) {
