@@ -29,16 +29,44 @@ export function foregroundFork(message: JsonRpcMessage, parent: string | null): 
   );
 }
 
-export function confirmedFork(
+export function foregroundStart(message: JsonRpcMessage, active: string | null, cwd: string) {
+  const params = message.params;
+  return (
+    !!active &&
+    uuid.test(active) &&
+    message.method === 'thread/start' &&
+    message.id !== undefined &&
+    !!params &&
+    !auxiliaryCodexThread(params) &&
+    (!params['cwd'] || params['cwd'] === cwd)
+  );
+}
+
+export function newRootRef(message: JsonRpcMessage) {
+  const thread = message.result?.['thread'] as Record<string, unknown> | undefined;
+  return !message.error &&
+    thread &&
+    typeof thread['id'] === 'string' &&
+    uuid.test(thread['id']) &&
+    !auxiliaryCodexThread(thread) &&
+    !thread['section'] &&
+    !thread['attachedToThreadId'] &&
+    !thread['forkedFromId']
+    ? thread['id']
+    : null;
+}
+
+export function confirmedCreation(
   request: PendingRequest | undefined,
   message: JsonRpcMessage,
   active: string | null,
 ) {
   const record = message.result?.['thread'];
   if (
-    !request?.detachedFork ||
+    !request ||
+    (!request.detachedFork && !request.freshSource) ||
     !active ||
-    request.parentRef !== active ||
+    (request.freshSource ?? request.parentRef) !== active ||
     message.error !== undefined ||
     !record ||
     typeof record !== 'object'
@@ -50,7 +78,10 @@ export function confirmedFork(
     uuid.test(child) &&
     child !== active &&
     !auxiliaryCodexThread(thread) &&
-    thread['forkedFromId'] === active
-    ? { parent: active, child }
+    !thread['attachedToThreadId'] &&
+    (request.freshSource
+      ? !thread['forkedFromId'] && !thread['section']
+      : thread['forkedFromId'] === active)
+    ? { parent: active, child, kind: request.freshSource ? ('fresh' as const) : ('fork' as const) }
     : null;
 }

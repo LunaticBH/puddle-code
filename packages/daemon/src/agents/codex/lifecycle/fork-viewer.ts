@@ -21,7 +21,12 @@ done
 
 export class CodexForkViewer {
   private readonly receipt: string;
-  private pending: { parent: string; child: string; released: boolean } | null = null;
+  private pending: {
+    parent: string;
+    child: string;
+    kind: 'fork' | 'fresh';
+    released: boolean;
+  } | null = null;
 
   constructor(private readonly forkTarget: NonNullable<LifecycleLaunchContext['detachedFork']>) {
     this.receipt = join(forkTarget.directory, 'codex-view-' + randomUUID());
@@ -43,9 +48,9 @@ export class CodexForkViewer {
       ],
     };
   }
-  fork(parent: string, child: string) {
+  begin(parent: string, child: string, kind: 'fresh' | 'fork') {
     if (this.pending) throw new Error('Another Codex fork is still opening');
-    this.pending = { parent, child, released: false };
+    this.pending = { parent, child, kind, released: false };
   }
   closed(child: unknown) {
     if (!this.pending || this.pending.child !== child || this.pending.released) return;
@@ -61,7 +66,7 @@ export class CodexForkViewer {
   }
   resumed(ref: string) {
     if (!this.pending?.released || this.pending.parent !== ref) return false;
-    this.forkTarget.ready(ref, this.pending.child);
+    this.forkTarget.ready(ref, this.pending.child, this.pending.kind);
     this.pending = null;
     return true;
   }

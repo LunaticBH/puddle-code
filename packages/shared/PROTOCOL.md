@@ -5,7 +5,10 @@ A supporting owner can attach `forked_agent_session_ref` to a retained lifecycle
 observation for the still-bound parent. The terminal segment and placement stay
 with that parent. The controller materialises the saved child in the source
 worktree and guards its independent launch by source owner and child identity.
-Older launch records retain foreground-switch behavior. Both additions are optional.
+With `detached_fresh_chats: 1` a supporting owner can instead report a
+`fresh_agent_session_ref`. The controller creates a root conversation, validates the
+exact originating placement and opens the fresh tab with the existing clear event.
+The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
 
 Application **28.36** adds optional private desktop notification-profile registration
 and an optional `profileId` on notification claims. The renderer capability-detects

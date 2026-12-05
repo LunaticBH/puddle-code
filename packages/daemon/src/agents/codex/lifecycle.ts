@@ -3,7 +3,12 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
-import { confirmedFork, foregroundFork } from './lifecycle/thread-kind.js';
+import {
+  confirmedCreation,
+  foregroundFork,
+  foregroundStart,
+  newRootRef,
+} from './lifecycle/thread-kind.js';
 import { CodexForkViewer } from './lifecycle/fork-viewer.js';
 import { CodexControl } from './control.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
@@ -158,6 +163,18 @@ export async function prepareCodexLifecycle(
     const state: CodexSignalState = { activeRef: null, queue: Promise.resolve(), delivery };
     let closing = false;
     let forkReleaseId: string | null = null;
+    let initialSaveId: string | null = null;
+    let freshSupported = context.detachedFork?.fresh === true;
+    let blankSource: string | null = null;
+    let fresh: {
+      parent: string;
+      child: string;
+      saveId: string;
+      release: CodexPacket;
+      saved: boolean;
+      adopted: boolean;
+      sourceDetached: boolean;
+    } | null = null;
     const closePair = () => {
       if (closing) return;
       closing = true;
@@ -171,6 +188,7 @@ export async function prepareCodexLifecycle(
         owner = null;
         control.disconnect();
       }
+      if (fresh && !forkReleaseId) fresh.release.release();
       clearPending(pending);
       for (const inspection of inspections) inspection.close();
       inspections.clear();
@@ -183,6 +201,41 @@ export async function prepareCodexLifecycle(
         retainedSource?.terminate();
         retainedSource = upstream;
       } else upstream.terminate();
+    };
+    const restoreNativeNavigation = () => {
+      if (!fresh || forkReleaseId) return true;
+      const releaseSource =
+        fresh.sourceDetached &&
+        writes.json({
+          id: 'puddle:detach-source:' + fresh.parent,
+          method: 'thread/unsubscribe',
+          params: { threadId: fresh.parent },
+        });
+      if (fresh.sourceDetached && !releaseSource) return false;
+      const body = JSON.stringify({
+        nonce: context.signalNonce,
+        event: 'session_start',
+        agent_session_ref: fresh.child,
+        cwd: context.opts.worktreePath,
+        source: 'clear',
+      });
+      if (!delivery.admit([{ body, essential: true }])) {
+        if (releaseSource) releaseSource.release();
+        return false;
+      }
+      state.activeRef = fresh.child;
+      control.bind(fresh.child);
+      if (releaseSource && !writes.send(upstream, releaseSource, closePair)) closePair();
+      fresh.release.release();
+      fresh = null;
+      return true;
+    };
+    const releaseFresh = () => {
+      if (!fresh?.saved || !fresh.adopted || forkReleaseId || initialSaveId || !forkViewer) return;
+      const id = 'puddle:release-fork:' + fresh.child;
+      forkViewer.begin(fresh.parent, fresh.child, 'fresh');
+      forkReleaseId = id;
+      if (!writes.send(upstream, fresh.release, closePair)) closePair();
     };
     let clientFlow: CodexReceiverFlow;
     let upstreamFlow: CodexReceiverFlow;
@@ -233,6 +286,41 @@ export async function prepareCodexLifecycle(
             foregroundFork(messages[0]!, state.activeRef)
               ? messages[0]
               : null;
+          const single = messages.length === 1 ? messages[0] : undefined;
+          const freshStart =
+            forkViewer &&
+            freshSupported &&
+            !forkViewer.child &&
+            !fresh &&
+            delivery.available &&
+            single &&
+            foregroundStart(single, state.activeRef, context.opts.worktreePath);
+          // A plan handoff also starts a thread with sessionStartSource=clear, then
+          // prepares a prompt in it before navigation. Keep that native foreground path.
+          if (
+            fresh &&
+            !forkReleaseId &&
+            single?.method === 'thread/prepareApprovedPlan' &&
+            single.params?.['threadId'] === fresh.child
+          ) {
+            if (!restoreNativeNavigation()) return false;
+          }
+          // Detach the display client, while retaining the bridge's upstream writer.
+          const detach =
+            fresh &&
+            single?.method === 'thread/unsubscribe' &&
+            single.params?.['threadId'] === fresh.parent;
+          if (detach) {
+            const reply = writes.json({ id: single!.id, result: { status: 'unsubscribed' } });
+            if (!reply) return false;
+            if (!writes.send(client, reply, closePair)) closePair();
+            fresh!.sourceDetached = true;
+            fresh!.adopted = true;
+            releaseFresh();
+            inspection.close();
+            inspections.delete(inspection);
+            return true;
+          }
           const packet = forkRequest
             ? writes.json({
                 ...forkRequest,
@@ -248,10 +336,18 @@ export async function prepareCodexLifecycle(
             if (forkRequest && forkRequest.id !== undefined) {
               pending.get(String(forkRequest.id))!.detachedFork = true;
             }
+            if (freshStart && single?.id !== undefined && state.activeRef)
+              pending.get(String(single.id))!.freshSource = state.activeRef;
             for (const message of messages) control.client(message as Record<string, unknown>);
             if (upstream.readyState === WebSocket.OPEN) {
               if (!writes.send(upstream, packet, closePair)) closePair();
             } else queue.push(packet);
+            // In 0.172 the fresh chat widget requests its workspace skills after installation.
+            // This also covers a source retained by the TUI for pending interactive work.
+            if (fresh && single?.method === 'skills/list') {
+              fresh.adopted = true;
+              releaseFresh();
+            }
             inspection.close();
             inspections.delete(inspection);
             return true;
@@ -299,7 +395,11 @@ export async function prepareCodexLifecycle(
             (message) =>
               !(
                 typeof message.id === 'string' &&
-                (message.id.startsWith('puddlang:') || message.id === forkReleaseId)
+                (message.id.startsWith('puddlang:') ||
+                  message.id === forkReleaseId ||
+                  message.id.startsWith('puddle:detach-source:') ||
+                  message.id.startsWith('puddle:save-fresh:') ||
+                  message.id === initialSaveId)
               ),
           );
           const filtered = visible.length !== messages.length;
@@ -318,24 +418,87 @@ export async function prepareCodexLifecycle(
               const message = messages[observed]!;
               const request =
                 message.id === undefined ? undefined : pending.get(String(message.id));
-              const fork = forkViewer && confirmedFork(request, message, state.activeRef);
-              const unsubscribe =
-                fork &&
+              const creation = forkViewer && confirmedCreation(request, message, state.activeRef);
+              const root =
+                freshSupported &&
+                forkViewer &&
+                !state.activeRef &&
+                request?.method === 'thread/start' &&
+                !request.ephemeral
+                  ? newRootRef(message)
+                  : null;
+              const saveRef = root || (creation?.kind === 'fresh' ? creation.child : null);
+              // Codex doesn't save an empty root on thread/start. Confirm its initial
+              // unsectioned placement through the native store without naming it or adding a turn.
+              const save =
+                saveRef &&
                 writes.json({
-                  id: 'puddle:release-fork:' + fork.child,
-                  method: 'thread/unsubscribe',
-                  params: { threadId: fork.child },
+                  id: 'puddle:save-fresh:' + saveRef,
+                  method: 'thread/section/move',
+                  params: { threadId: saveRef, sectionId: null },
                 });
-              if ((fork && !unsubscribe) || !inspectMessages([message], pending, context, state)) {
-                unsubscribe?.release();
+              const release =
+                creation &&
+                writes.json({
+                  id: 'puddle:release-fork:' + creation.child,
+                  method: 'thread/unsubscribe',
+                  params: { threadId: creation.child },
+                });
+              if (
+                (saveRef && !save) ||
+                (creation && !release) ||
+                !inspectMessages([message], pending, context, state)
+              ) {
+                release?.release();
+                if (save) save.release();
                 packet?.release();
                 return false;
               }
-              if (fork && unsubscribe) {
-                // Only the saved copy needs to move to another app-server.
-                forkViewer!.fork(fork.parent, fork.child);
-                forkReleaseId = 'puddle:release-fork:' + fork.child;
-                if (!writes.send(upstream, unsubscribe, closePair)) closePair();
+              if (root) {
+                initialSaveId = 'puddle:save-fresh:' + root;
+                blankSource = root;
+              }
+              if (message.method === 'turn/started' && message.params?.['threadId'] === blankSource)
+                blankSource = null;
+              if (creation && release) {
+                if (creation.kind === 'fresh') {
+                  fresh = {
+                    parent: creation.parent,
+                    child: creation.child,
+                    saveId: 'puddle:save-fresh:' + creation.child,
+                    release,
+                    saved: false,
+                    adopted: creation.parent === blankSource,
+                    sourceDetached: false,
+                  };
+                } else {
+                  forkViewer!.begin(creation.parent, creation.child, 'fork');
+                  forkReleaseId = 'puddle:release-fork:' + creation.child;
+                  if (!writes.send(upstream, release, closePair)) closePair();
+                }
+              }
+              if (save && !writes.send(upstream, save, closePair)) closePair();
+              if (initialSaveId !== null && message.id === initialSaveId) {
+                if (message.error || !message.result) {
+                  if (!restoreNativeNavigation()) {
+                    packet?.release();
+                    return false;
+                  }
+                  freshSupported = false;
+                }
+                initialSaveId = null;
+                releaseFresh();
+              }
+              if (fresh && message.id === fresh.saveId) {
+                if (message.error || !message.result) {
+                  if (!restoreNativeNavigation()) {
+                    packet?.release();
+                    return false;
+                  }
+                } else {
+                  fresh.saved = true;
+                  releaseFresh();
+                }
               }
               if (forkViewer && delivery.available) {
                 if (message.method === 'thread/closed')

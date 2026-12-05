@@ -132,14 +132,17 @@ export class RuntimeAgent {
             ? {
                 detachedFork: {
                   directory: runtimeDirectory(this.home, this.launch.identity.runtime_id),
-                  ready: (parent: string, child: string) => {
+                  fresh: provider.detached_fresh_chats === 1,
+                  ready: (parent: string, child: string, kind: 'fresh' | 'fork') => {
                     if (this.closed || this.ref !== parent || child === parent) return;
                     this.observers.lifecycle({
                       event: 'session_start',
                       source: 'other',
                       cwd: opts.worktreePath,
                       agent_session_ref: parent,
-                      forked_agent_session_ref: child,
+                      ...(kind === 'fresh'
+                        ? { fresh_agent_session_ref: child }
+                        : { forked_agent_session_ref: child }),
                     });
                   },
                 },

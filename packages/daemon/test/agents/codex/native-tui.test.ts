@@ -14,9 +14,15 @@ import { codex } from '../../../src/agents/codex/index.js';
 import { codexThread } from '../../../src/agents/codex/threads.js';
 import { prepareCodexLifecycle } from '../../../src/agents/codex/lifecycle.js';
 
-it.skipIf(process.env['PUDDLE_NATIVE_CODEX_TEST'] !== '1').each(['fork', 'new', 'clear'] as const)(
-  'accepts independent turns in both Codex terminals after /%s',
-  async (command) => {
+it.skipIf(process.env['PUDDLE_NATIVE_CODEX_TEST'] !== '1').each([
+  ['fork', true],
+  ['new', true],
+  ['clear', true],
+  ['new', false],
+  ['clear', false],
+] as const)(
+  'accepts independent turns in both Codex terminals after /%s (saved source: %s)',
+  async (command, saved) => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'puddle-codex-tui-')));
     const config = join(home, 'config');
     const work = join(home, 'work');
@@ -81,7 +87,7 @@ it.skipIf(process.env['PUDDLE_NATIVE_CODEX_TEST'] !== '1').each(['fork', 'new', 
     const terminals: pty.IPty[] = [];
     async function start(ref?: string) {
       const events: AgentSignalRequest[] = [];
-      const forks: Array<{ parent: string; child: string }> = [];
+      const forks: Array<{ parent: string; child: string; kind: 'fresh' | 'fork' }> = [];
       const owner = await prepareCodexLifecycle({
         account: { config_dir: config },
         opts: { sessionId: randomUUID(), worktreePath: work, skipPermissions: false },
@@ -91,8 +97,9 @@ it.skipIf(process.env['PUDDLE_NATIVE_CODEX_TEST'] !== '1').each(['fork', 'new', 
         signalUrl: '',
         detachedFork: {
           directory: home,
-          ready(parent, child) {
-            forks.push({ parent, child });
+          fresh: true,
+          ready(parent, child, kind) {
+            forks.push({ parent, child, kind });
           },
         },
         receiveSignal(signal) {
@@ -149,15 +156,27 @@ it.skipIf(process.env['PUDDLE_NATIVE_CODEX_TEST'] !== '1').each(['fork', 'new', 
         expect(prompt).toBeDefined();
         return prompt!;
       };
-      return { native, events, forks, check, input, turn };
+      return {
+        native,
+        events,
+        forks,
+        check,
+        input,
+        turn,
+        resetOutput: () => {
+          output = '';
+        },
+        display: () => stripVTControlCharacters(output),
+      };
     }
     try {
       const a = await start();
       const source = a.native()!;
       if (!('agent_session_ref' in source) || !source.agent_session_ref)
         throw new Error('Missing original ref');
-      await a.turn('Seed this conversation');
-      await a.input('/' + command + ' Branch copy');
+      if (saved) await a.turn('Seed this conversation');
+      a.resetOutput();
+      await a.input('/' + command + (saved ? ' Branch copy' : ''));
       if (command === 'fork') {
         await a.check(() => expect(a.forks[0]).toMatchObject({ parent: source.agent_session_ref }));
         expect(
@@ -183,11 +202,28 @@ it.skipIf(process.env['PUDDLE_NATIVE_CODEX_TEST'] !== '1').each(['fork', 'new', 
         await c.turn('Continue the second fork');
         expect(await a.turn('Continue the original again')).not.toContain('Continue the fork');
       } else {
-        await a.check(() => expect(a.native('clear')).toBeDefined());
-        expect(a.forks).toEqual([]);
-        const b = await start(source.agent_session_ref);
-        expect(await a.turn('Fresh conversation')).not.toContain('Seed this conversation');
-        expect(await b.turn('Saved original')).toContain('Seed this conversation');
+        await a.check(() => expect(a.forks[0]).toMatchObject({ parent: source.agent_session_ref }));
+        expect(a.forks[0]!.kind).toBe('fresh');
+        expect(
+          a.events.filter((e) => 'agent_session_ref' in e).map((e) => e.agent_session_ref),
+        ).toEqual([source.agent_session_ref, source.agent_session_ref]);
+        if (saved) await a.check(() => expect(a.display()).toContain('Seed this conversation'));
+        const ref = a.forks[0]!.child;
+        const b = await start(ref);
+        if (saved) expect(codexThread(config, ref)?.title).toBe('Branch copy');
+        expect(await b.turn('Fresh conversation')).not.toContain('Seed this conversation');
+        const original = await a.turn('Saved original');
+        expect(original.includes('Seed this conversation')).toBe(saved);
+        expect(original).not.toContain('Fresh conversation');
+        if (command === 'new' && saved) {
+          await a.input('/clear');
+          await a.check(() =>
+            expect(a.forks[1]).toMatchObject({ parent: source.agent_session_ref, kind: 'fresh' }),
+          );
+          expect(a.forks[1]!.child).not.toBe(ref);
+          const c = await start(a.forks[1]!.child);
+          expect(await c.turn('Second fresh chat')).not.toContain('Saved original');
+        }
       }
     } finally {
       for (const terminal of terminals) terminal.kill();

@@ -5,7 +5,7 @@ import { ApiError } from '../http/errors.js';
 export interface NativeBackgroundFork {
   accountId: number;
   conversationId: number;
-  source?: { sessionId: string; runtimeId: string; childRef: string };
+  source?: { sessionId: string; runtimeId: string; childRef: string; freshSourceId?: number };
 }
 
 /** A native fork can create a separate worker without moving its source TUI. */
@@ -24,11 +24,13 @@ export async function attachNativeBackground(
     !conversation ||
     conversation.agent_type !== account.agent_type ||
     conversation.profile_id !== account.profile_id ||
-    !conversation.parent_conversation_id ||
+    (exact?.freshSourceId !== undefined && conversation.parent_conversation_id !== null) ||
     conversation.missing
   )
     return null;
-  const parent = deps.conversations.get(conversation.parent_conversation_id);
+  const sourceConversation = exact?.freshSourceId ?? conversation.parent_conversation_id;
+  if (!sourceConversation || sourceConversation === conversationId) return null;
+  const parent = deps.conversations.get(sourceConversation);
   if (!parent || (exact && conversation.agent_session_ref !== exact.childRef)) return null;
   const sources = deps.conversations
     .placements(parent.id)
@@ -99,7 +101,7 @@ export async function attachNativeBackground(
     sourceSession: source.id,
     targetSession: target.id,
     targetProject: target.project_id,
-    cause: 'fork',
+    cause: exact?.freshSourceId !== undefined ? 'clear' : 'fork',
     outcome: 'focused-existing',
   };
 }

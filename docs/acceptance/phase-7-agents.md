@@ -190,12 +190,9 @@ second project. Keep two browser windows open for the multi-viewer checks.
    original and new conversation must remain live in separate permanent Puddle
    terminal tabs in the same project/worktree; `/fork` must expose the source as
    parent. For a foreground creation that moves the TUI, the original resumes
-   under a different runtime without a new prompt. Managed Codex 0.172+ handles
-   `/fork` in the opposite direction: leave a shell running in the source,
+   under a different runtime without a new prompt. For managed Codex 0.172+ `/new`, `/clear` and `/fork`, leave a shell running in the source,
    note its PID, then fork twice (including `/fork <name>`). The source should
-   retain its PTY, shell PID, environment and branch ownership. Each copy should
-   open in a separate permanent tab with the correct parent and accept its own
-   next turn. Closing a copy must leave the source and its shells usable.
+   retain its PTY, shell PID, environment and branch ownership. Each fork should open in a separate permanent tab with the correct parent and accept its own next turn. Repeat with named and unnamed new and clear commands from a saved and a blank source. Both terminals should accept a first turn, and the fresh chat should have no parent or source messages. Closing a copy must leave the source and its shells usable.
    Type into both chats and verify independent responses, including immediate
    Codex reuse without an active-writer error. Repeat with the source initially
    a preview tab, and with a daemon disconnect during the native command.
@@ -250,7 +247,7 @@ second project. Keep two browser windows open for the multi-viewer checks.
 | Command | Expected in a managed terminal |
 | --- | --- |
 | `/fork [name]` | Open a copy with history in a new Puddle tab. Keep the original runtime and shells on the original placement. |
-| `/new [name]`, `/clear [name]` | Switch the foreground to fresh model context. Codex also clears the terminal view for `/clear`. The foreground runtime and shells follow the fresh chat. Puddle reopens the saved original independently. The default Ctrl+L binding clears only the display. |
+| `/new [name]`, `/clear [name]` | Open a new tab with fresh model context. The original keeps its terminal and shells. Codex clears the display during `/clear` and redraws the saved conversation on reattachment. The default Ctrl+L binding clears only the display. |
 | `/resume [id or name]`, `/agents`, `/subagents` | Resume selects saved work. The command center and subagent selector are native navigation. Listing, highlighting or reading history must not create a placement. A writer owned by another app can still prevent a native resume. |
 | `/side`, `/btw`, `/review` | Side conversations and reviews belong to the native UI. Check that the main Puddle tab keeps its identity and that a side turn does not mark the main turn complete. |
 | `/compact`, `/recap`, `/rename`, `/goal`, `/plan` | Continue in the current chat. Compact reduces model context, recap produces a summary, and rename changes the native title. An explicit plan handoff to a fresh chat follows the new-chat path. |

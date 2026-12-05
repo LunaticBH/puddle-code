@@ -115,7 +115,11 @@ export interface AgentControl {
 
 export interface LifecycleLaunchContext {
   /** A saved native copy has released its writer while its parent remains bound. */
-  detachedFork?: { directory: string; ready(parent: string, child: string): void };
+  detachedFork?: {
+    directory: string;
+    fresh?: boolean;
+    ready(parent: string, child: string, kind: 'fork' | 'fresh'): void;
+  };
   /** Trusted in-process lifecycle delivery, preserving native frame order. */
   receiveSignal?(signal: AgentSignalRequest): boolean;
   reportNativeTurn?(event: AgentNativeTurn): void;

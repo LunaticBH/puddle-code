@@ -1,4 +1,4 @@
-import { auxiliaryCodexThread, confirmedFork } from './thread-kind.js';
+import { auxiliaryCodexThread, confirmedCreation } from './thread-kind.js';
 import type { RawData } from 'ws';
 import type { LifecycleLaunchContext } from '../../adapter.js';
 import type { RuntimeBufferBudget } from '../../../runtime/resources/budget.js';
@@ -13,6 +13,7 @@ export interface PendingRequest {
   requestedRef?: string;
   ephemeral: boolean;
   detachedFork?: boolean;
+  freshSource?: string;
 }
 
 export interface JsonRpcMessage {
@@ -134,7 +135,7 @@ export function inspectMessages(
     if (message.error !== undefined || request.ephemeral) continue;
     const thread = message.result?.['thread'];
     const record = thread && typeof thread === 'object' ? (thread as Record<string, unknown>) : {};
-    if (auxiliaryCodexThread(record) || confirmedFork(request, message, active)) continue;
+    if (auxiliaryCodexThread(record) || confirmedCreation(request, message, active)) continue;
     const ref = typeof record['id'] === 'string' ? record['id'] : request.requestedRef;
     if (!ref) continue;
     if (ref.length > 200 || request.cwd.length > 4096 || (request.parentRef?.length ?? 0) > 200) {

@@ -1421,7 +1421,7 @@ export class SessionService extends EventEmitter {
               skip_permissions: opts.skipPermissions,
               ...(opts.prompt === undefined ? {} : { prompt: opts.prompt }),
               ...(mode === 'interactive' && adapter.detachedForks
-                ? { detached_forks: 1 as const }
+                ? { detached_forks: 1 as const, detached_fresh_chats: 1 as const }
                 : {}),
               ...(resumeRef === undefined ? {} : { resume_ref: resumeRef }),
               ...(initialRef === undefined ? {} : { initial_ref: initialRef }),

@@ -37,7 +37,7 @@ function fixture() {
     agent_session_ref: 'copy',
     agent_type: 'claude-code',
     profile_id: 'profile',
-    parent_conversation_id: 1,
+    parent_conversation_id: 1 as number | null,
     native_created_at: '2026-11-06T00:01:00.000Z',
     missing: false,
   };
@@ -154,4 +154,28 @@ it('rechecks the exact child before launching after admission', async () => {
       { sessionId: 'source', runtimeId: 'owner', childRef: 'copy' },
     ),
   ).rejects.toThrow('changed before');
+});
+
+it('opens an unrelated fresh chat from its observed source and emits a new-tab event', async () => {
+  const f = fixture();
+  const exact = {
+    sessionId: f.source.id,
+    runtimeId: f.owner.runtime_id,
+    childRef: 'copy',
+    freshSourceId: 1,
+  };
+  const resume = vi.fn(async (_id, guard) => {
+    guard();
+    return f.target;
+  });
+  expect(await attachNativeBackground(f.deps, 1, 2, resume, () => true, exact)).toBeNull();
+  f.conversation.parent_conversation_id = null;
+  expect(await attachNativeBackground(f.deps, 1, 2, resume, () => true)).toBeNull();
+  expect(await attachNativeBackground(f.deps, 1, 2, resume, () => true, exact)).toMatchObject({
+    sourceSession: 'source',
+    targetSession: 'copy',
+    cause: 'clear',
+    outcome: 'focused-existing',
+  });
+  expect(resume).toHaveBeenCalledOnce();
 });

@@ -592,13 +592,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       void service.attachBackground(event).catch((error: unknown) => {
         service.emit('notice', {
           level: 'warning',
-          title: 'Native fork could not attach',
+          title: event.source?.freshSourceId
+            ? 'New conversation could not open'
+            : 'Native fork could not attach',
           detail:
-            'The original conversation and native copy are preserved. ' +
+            'Both conversations are preserved. ' +
             ((error as { code?: string })?.code === 'runtime_provider_unsupported' &&
             error instanceof Error
               ? error.message
-              : 'Inspect the copy before resuming it explicitly.'),
+              : 'You can resume the new conversation from the project.'),
         });
       });
     };

@@ -312,7 +312,8 @@ export class RuntimeReconciler extends EventEmitter {
         let conversationId = binding.conversation_id;
         if (event.t === 'native-lifecycle') {
           const result = this.native(binding, event);
-          const child = event.lifecycle.forked_agent_session_ref;
+          const fresh = event.lifecycle.fresh_agent_session_ref;
+          const child = fresh ?? event.lifecycle.forked_agent_session_ref;
           if (
             child &&
             binding.agent_type &&
@@ -329,14 +330,19 @@ export class RuntimeReconciler extends EventEmitter {
               {
                 ref: child,
                 cwd: binding.canonical_worktree_path,
-                parentRef: event.segment.agent_session_ref,
+                parentRef: fresh ? null : event.segment.agent_session_ref,
               },
             );
             this.nativePlacement(binding, copy.id);
             switches.push({
               accountId: binding.account_id,
               conversationId: copy.id,
-              source: { sessionId: result.sessionId, runtimeId: id, childRef: child },
+              source: {
+                sessionId: result.sessionId,
+                runtimeId: id,
+                childRef: child,
+                ...(fresh ? { freshSourceId: result.conversationId } : {}),
+              },
             });
           }
           sessionId = result.sessionId;
