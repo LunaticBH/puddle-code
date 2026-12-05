@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, rmdirSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { Account } from '@puddle/shared';
 import type { AccountStore } from '../../db/stores/accounts.js';
@@ -56,7 +56,8 @@ export class ProfileSharedConfig {
       if (!hooks) continue;
       await this.deps.mutex.run(this.key(adapter.id, profileId), async () => {
         try {
-          hooks.seed(this.sharedDir(profileId, adapter.id, true));
+          const shared = this.ensureSharedDir(profileId, adapter.id, hooks);
+          if (!shared.seeded) hooks.seed(shared.dir);
         } catch (error) {
           console.warn(
             `profile ${profileId}: shared ${adapter.id} config not seeded: ${reason(error)}`,
@@ -84,7 +85,8 @@ export class ProfileSharedConfig {
     if (!hooks || !this.enabled(account.profile_id)) return null;
     return this.deps.mutex.run(this.key(account.agent_type, account.profile_id), async () => {
       assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
-      return hooks.apply(account, this.sharedDir(account.profile_id, account.agent_type, true));
+      const shared = this.ensureSharedDir(account.profile_id, account.agent_type, hooks);
+      return hooks.apply(account, shared.dir);
     });
   }
 
@@ -109,12 +111,49 @@ export class ProfileSharedConfig {
   }
 
   /**
+   * The shared folder, created when missing. A folder created here is seeded
+   * at once, so the setting stored as on by any path (settings sync to an
+   * older daemon, for one) still gets the seed on the first apply. Seeding
+   * only a new folder means an owner who deletes the shared file later keeps
+   * it deleted. When the seed fails the new, empty folder is removed again so
+   * the next call retries. Runs under the (profile, agent) mutex.
+   */
+  private ensureSharedDir(
+    profileId: string,
+    agentType: string,
+    hooks: SharedConfigHooks,
+  ): { dir: string; seeded: boolean } {
+    let created = false;
+    const dir = this.sharedDir(profileId, agentType, true, () => {
+      created = true;
+    });
+    if (!created) return { dir, seeded: false };
+    try {
+      hooks.seed(dir);
+    } catch (error) {
+      try {
+        rmdirSync(dir);
+      } catch {
+        // Not empty or already gone: the next call sees an existing folder.
+      }
+      throw error;
+    }
+    return { dir, seeded: true };
+  }
+
+  /**
    * The (profile, agent) shared folder. Each level below the profiles
    * directory is checked with lstat before it is used or created, so a
    * symlinked level can never make Puddle create or read anything outside the
    * profiles tree. With `create` false a missing level is left missing.
+   * `onCreatedLeaf` runs when this call created the final level.
    */
-  private sharedDir(profileId: string, agentType: string, create: boolean): string {
+  private sharedDir(
+    profileId: string,
+    agentType: string,
+    create: boolean,
+    onCreatedLeaf?: () => void,
+  ): string {
     const { profilesDir } = this.deps.paths;
     const dir = this.deps.paths.profileSharedDir(profileId, agentType);
     const rel = relative(profilesDir, dir);
@@ -131,6 +170,7 @@ export class ProfileSharedConfig {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         if (!create) return dir;
         mkdirSync(current, { mode: 0o700 });
+        if (current === dir) onCreatedLeaf?.();
         continue;
       }
       if (stat.isSymbolicLink()) throw new ForeignPathError(current, 'is a symlink');

@@ -513,3 +513,7 @@ Taken 2026-12-05.
 - At startup shared config runs after the retention floor and before the login probe, in the same per-account task. A PATCH that turns the setting on applies it before the reply.
 - Turning the setting off leaves the account copies in place.
 - Settings → Sessions has a toggle for the setting. The design listed no UI for P4a. It was not checked in the preview.
+
+2026-12-05, P4a review fixes:
+
+- The P4a note above that a later apply never writes the seed no longer holds. Settings sync can store the setting as on in a daemon older than 28.38, which keeps the unknown key and does nothing. After that host upgrades, no PATCH transition ever comes, so `enable()` never ran and no account got the standing rules. Now any apply that has to create the final `shared/<agent>` folder seeds it under the same mutex. A shared `CLAUDE.md` the owner deletes from an existing folder still stays deleted. If the seed fails, the new empty folder is removed so the next apply retries.

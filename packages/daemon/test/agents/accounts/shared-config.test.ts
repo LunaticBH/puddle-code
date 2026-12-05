@@ -141,6 +141,25 @@ describe('profile shared folder', () => {
     expect(lstatSync(sharedClaudeMd()).isSymbolicLink()).toBe(true);
   });
 
+  it('is seeded when an apply has to create it, even without the turn-on transition', async () => {
+    // Settings sync can store the setting as on (on an older daemon, say)
+    // without enable() ever running here. The first apply must still seed.
+    const work = account('work');
+    turnOn();
+    await manager.applyAccount(work);
+    expect(readFileSync(sharedClaudeMd(), 'utf8')).toBe(CLAUDE_STANDING_RULES);
+    expect(readFileSync(accountClaudeMd(work), 'utf8')).toBe(CLAUDE_STANDING_RULES);
+  });
+
+  it('is not seeded again by an apply once the folder exists', async () => {
+    const work = account('work');
+    turnOn();
+    await manager.enable(profileId);
+    unlinkSync(sharedClaudeMd());
+    await manager.applyAccount(work);
+    expect(existsSync(sharedClaudeMd())).toBe(false);
+  });
+
   it('is not created for an agent without the shared config hook', async () => {
     turnOn();
     account('plain', 'fake');
