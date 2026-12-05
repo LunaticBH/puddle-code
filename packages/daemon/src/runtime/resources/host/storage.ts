@@ -44,13 +44,30 @@ export function memoryIo<T>(home: string, operation: () => T): T {
     throw error;
   }
 }
+/**
+ * Whether `value` can be the sealed ledger's inode as `fs.Stats.ino` reports
+ * it. POSIX inodes are safe integers. NTFS file ids are 64-bit with the file's
+ * sequence number in the top 16 bits, so on Windows `Stats.ino` is often above
+ * Number.MAX_SAFE_INTEGER and holds the nearest double: every stat of the same
+ * file reproduces it, so the seal still identifies the file, but two ids that
+ * round alike would not be told apart.
+ */
+export function validMemorySealInode(
+  value: number,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return Number.isSafeInteger(value) || (platform === 'win32' && Number.isInteger(value));
+}
 const sealSchema = z
   .object({
     format: z.literal(1),
     instance: z.uuid(),
     capacity: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     device: z.number().int().nonnegative(),
-    inode: z.number().int().positive(),
+    inode: z
+      .number()
+      .positive()
+      .refine((value) => validMemorySealInode(value)),
   })
   .strict();
 export type HostMemorySeal = z.infer<typeof sealSchema>;

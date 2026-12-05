@@ -25,3 +25,7 @@ Past releases: see docs/changelogs/.
 #### Changed
 
 - Rename a Windows home's pipes away from a squatter only after asking each served runtime pipe for its proof, instead of reading the process table.
+
+#### Fixed
+
+- Initialise runtime memory accounting and write runtime records on Windows hosts: atomic writers skip the directory flush Windows refuses, and the memory ledger's seal accepts NTFS file ids above JavaScript's safe-integer range.
