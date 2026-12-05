@@ -8,7 +8,7 @@
     "puddler": "./dist/runtime/index.js"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && node scripts/build-conpty-helper.mjs",
     "dev": "tsc -b --watch",
     "typecheck": "tsc -b"
   },
@@ -22,7 +22,7 @@
     "better-sqlite3": "^12.0.0",
     "busboy": "1.6.0",
     "hono": "^4.12.0",
-    "node-pty": "^1.1.0",
+    "node-pty": "1.1.0",
     "stream-json": "3.7.0",
     "ws": "^8.21.0",
     "yazl": "^3.3.1",

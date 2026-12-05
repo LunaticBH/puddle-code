@@ -5,6 +5,8 @@ import {
   type WindowsProcess,
   type WindowsProcessListOptions,
 } from '@puddle/shared/node/platform';
+import { isConptyHelper as isConptyHelperIn } from '../../src/pty/conpty-jobs.js';
+import { CONPTY_HELPER_CACHE } from './conpty-helper.global.js';
 
 /**
  * Keeps the daemon test suite from leaving processes behind (docs/windows.md,
@@ -30,33 +32,32 @@ export { onTeardown, report, runTeardowns, teardownsRegistered } from './teardow
 /** The daemon package's built binaries, where the prebuilt ConPTY helper lands. */
 const DIST_BIN = fileURLToPath(new URL('../../dist/bin', import.meta.url));
 
-/** Windows paths compare without case, whichever separator they use. */
-const windowsPath = (path: string) =>
-  path
-    .toLowerCase()
-    .replace(/[\\/]+/g, '\\')
-    .replace(/\\$/, '');
-
-function within(path: string, directory: string): boolean {
-  return windowsPath(path).startsWith(`${windowsPath(directory)}\\`);
+/** Where a ConPTY helper this run may start lives. */
+export interface HelperDirectories {
+  /** The run's temporary directory; PUDDLE_TEST_RUN_DIR by default. */
+  runDir?: string;
+  /** The daemon build's `dist\bin`. */
+  distBin?: string;
+  /** The test run's compiled helpers (conpty-helper.global.ts). */
+  cache?: string;
 }
 
 /**
- * Whether `entry` is a prebuilt ConPTY helper (`puddle-conpty.exe`) run from
- * this test run's directory or the daemon's `dist\bin`. A local stand-in until
- * the helper's own module exists (stage 2 plan, S2-3), judged by image name and
- * path only.
+ * Whether `entry` is a prebuilt ConPTY helper (`puddle-conpty.exe`) run
+ * from this test run's directory, the daemon's `dist\bin` or the test
+ * run's helper cache: the helper's own `isConptyHelper`, judged by image
+ * name and path only.
  */
 export function isConptyHelper(
   entry: Pick<WindowsProcess, 'name' | 'executablePath'>,
-  directories: { runDir?: string; distBin?: string } = {},
+  directories: HelperDirectories = {},
 ): boolean {
-  if (entry.name.toLowerCase() !== 'puddle-conpty.exe') return false;
-  const image = entry.executablePath;
-  if (!image) return false;
-  const runDir = directories.runDir ?? process.env.PUDDLE_TEST_RUN_DIR;
-  const distBin = directories.distBin ?? DIST_BIN;
-  return within(image, distBin) || (runDir !== undefined && runDir !== '' && within(image, runDir));
+  const runDir = directories.runDir ?? process.env.PUDDLE_TEST_RUN_DIR ?? '';
+  return isConptyHelperIn(entry, [
+    directories.distBin ?? DIST_BIN,
+    directories.cache ?? CONPTY_HELPER_CACHE,
+    runDir,
+  ]);
 }
 
 /**
@@ -64,10 +65,7 @@ export function isConptyHelper(
  * PowerShell worker (which also idles out), the ConPTY helper and esbuild's
  * service.
  */
-export function isWorkerHelper(
-  entry: WindowsProcess,
-  directories?: { runDir?: string; distBin?: string },
-): boolean {
+export function isWorkerHelper(entry: WindowsProcess, directories?: HelperDirectories): boolean {
   const name = entry.name.toLowerCase();
   const line = entry.commandLine ?? '';
   return (

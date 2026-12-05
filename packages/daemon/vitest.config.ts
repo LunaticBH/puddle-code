@@ -30,8 +30,9 @@ export default defineConfig({
     hookTimeout: 60000,
     // No test may leave a process running (test/helpers/process-guard.ts).
     // Off Windows the global setup does nothing and the setup file only runs
-    // the teardowns helpers register.
-    globalSetup: ['test/helpers/process-guard.global.ts'],
+    // the teardowns helpers register. On Windows the run also compiles the
+    // ConPTY helper once per source (test/helpers/conpty-helper.global.ts).
+    globalSetup: ['test/helpers/process-guard.global.ts', 'test/helpers/conpty-helper.global.ts'],
     setupFiles: ['test/helpers/process-guard.setup.ts'],
   },
 });

@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { afterAll, expect, vi } from 'vitest';
+import { afterAll, beforeAll, expect, vi } from 'vitest';
 import { report, runTeardowns, teardownsRegistered } from './teardowns.js';
 
 /**
@@ -16,6 +16,18 @@ import { report, runTeardowns, teardownsRegistered } from './teardowns.js';
  */
 const fileStartedAt = Date.now();
 const file = expect.getState().testPath ?? 'a test file';
+
+// The ConPTY helper this run compiled (conpty-helper.global.ts), loaded once
+// the test file's modules are, so that its own mocks are already in place.
+beforeAll(async () => {
+  const helper = process.env.PUDDLE_TEST_CONPTY_HELPER;
+  if (process.platform !== 'win32' || !helper) return;
+  const module = await import('../../src/pty/conpty-helper-path.js');
+  // A test file that mocks the module keeps its own.
+  if (typeof module.setConptyHelperPathForTests === 'function') {
+    module.setConptyHelperPathForTests(helper);
+  }
+});
 
 const ptyLoaded = () =>
   Object.keys(createRequire(import.meta.url).cache).some((path) => /[\\/]node-pty[\\/]/.test(path));
