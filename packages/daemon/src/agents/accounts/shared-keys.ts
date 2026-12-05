@@ -45,6 +45,13 @@ export class SharedConfigInvalid extends Error {
   }
 }
 
+/**
+ * Errors reading or replacing the account's file (a directory, no permission,
+ * a symlink loop) that make it one conflict item rather than failing the
+ * account, so the other categories' report survives.
+ */
+const UNREADABLE_TARGET = new Set(['EISDIR', 'EACCES', 'EPERM', 'ELOOP']);
+
 /** Larger overlays are not shared config. They are a conflict and never read whole. */
 const MAX_OVERLAY_BYTES = 1024 * 1024;
 
@@ -65,6 +72,15 @@ export function checkKeyOverlay(overlay: KeyOverlay): void {
   if (read.kind === 'other') {
     throw new SharedConfigInvalid(basename(overlay.source), 'not a regular file Puddle will read');
   }
+}
+
+/**
+ * Throws `JsonFileError('corrupt')` when the account's ledger field for this
+ * overlay is malformed. An agent's sync calls it before writing any category,
+ * so a corrupt ledger aborts the account without writing (SPEC §5).
+ */
+export function checkKeyLedger(configDir: string, overlay: KeyOverlay): void {
+  readRecorded(configDir, overlay.ledgerField);
 }
 
 /** One recorded key: the digest of the value Puddle last settled and whether Puddle wrote it. */
@@ -90,9 +106,9 @@ interface Recorded {
  * account has that neither the overlay nor the ledger names are not listed.
  *
  * An overlay Puddle refuses, or one that is a symlink, writes nothing and is
- * one conflict item (the offending key, or the overlay's file name). A corrupt
- * or symlinked account file is one conflict item named after it and is left
- * as it is. A corrupt ledger throws before anything is written.
+ * one conflict item (the offending key, or the overlay's file name). A corrupt,
+ * symlinked or unreadable account file is one conflict item named after it and
+ * is left as it is. A corrupt ledger throws before anything is written.
  */
 export function syncKeyOverlay(
   configDir: string,
@@ -141,7 +157,8 @@ export function syncKeyOverlay(
   } catch (error) {
     if (
       error instanceof ForeignPathError ||
-      (error instanceof JsonFileError && error.code === 'corrupt')
+      (error instanceof JsonFileError && error.code === 'corrupt') ||
+      UNREADABLE_TARGET.has((error as NodeJS.ErrnoException).code ?? '')
     ) {
       return [conflict(overlay, basename(overlay.target))];
     }

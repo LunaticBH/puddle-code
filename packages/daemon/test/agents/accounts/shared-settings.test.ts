@@ -349,6 +349,47 @@ describe('overlay refusals', () => {
     expect(readFileSync(settingsFile(work), 'utf8')).toBe('{ not json');
   });
 
+  it('reports an unreadable account settings.json as a conflict and still copies CLAUDE.md', async () => {
+    const work = account('work');
+    writeFileSync(join(sharedDir(), 'CLAUDE.md'), '# shared\n');
+    mkdirSync(settingsFile(work)); // EISDIR on read
+    writeOverlay({ model: 'opus' });
+
+    const report = await manager.applyAccount(work);
+
+    expect(report?.items).toEqual(
+      expect.arrayContaining([
+        item('settings.json', 'conflict', false),
+        expect.objectContaining({ category: 'claude_md', state: 'in_sync', changed: true }),
+      ]),
+    );
+  });
+
+  it.each([
+    ['a malformed entry', { model: { sha256: 1 } }],
+    ['a field that is not an object', ['model']],
+  ])(
+    'aborts the account before writing anything when the ledger settings field has %s',
+    async (_, field) => {
+      const work = account('work');
+      writeFileSync(join(sharedDir(), 'CLAUDE.md'), '# shared\n');
+      mkdirSync(join(sharedDir(), 'agents'), { recursive: true });
+      writeFileSync(join(sharedDir(), 'agents', 'reviewer.md'), '# reviewer\n');
+      writeOverlay({ model: 'opus' });
+      const ledgerFile = join(work.config_dir, LEDGER_FILE);
+      const before = JSON.stringify({ version: 1, files: {}, written: [], settings: field });
+      writeFileSync(ledgerFile, before);
+
+      await expect(manager.applyAccount(work)).rejects.toThrow(LEDGER_FILE);
+      await expect(manager.inspectAccount(work)).rejects.toThrow(LEDGER_FILE);
+
+      expect(existsSync(join(work.config_dir, 'CLAUDE.md'))).toBe(false);
+      expect(existsSync(join(work.config_dir, 'agents', 'reviewer.md'))).toBe(false);
+      expect(existsSync(settingsFile(work))).toBe(false);
+      expect(readFileSync(ledgerFile, 'utf8')).toBe(before);
+    },
+  );
+
   it('reports a symlinked account settings.json as a conflict and never writes through it', async () => {
     const work = account('work');
     const outside = join(paths.home, 'dotfiles-settings.json');

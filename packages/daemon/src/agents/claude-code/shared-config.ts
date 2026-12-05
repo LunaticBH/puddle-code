@@ -9,7 +9,7 @@ import {
   syncManagedFiles,
   type ManagedFile,
 } from '../accounts/shared-files.js';
-import { checkKeyOverlay, syncKeyOverlay } from '../accounts/shared-keys.js';
+import { checkKeyLedger, checkKeyOverlay, syncKeyOverlay } from '../accounts/shared-keys.js';
 import { syncLinkedFolder, type LinkedFolder } from '../accounts/shared-links.js';
 import { claudeSettingsOverlay } from './shared-settings.js';
 import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
@@ -132,9 +132,13 @@ export const claudeSharedConfig: SharedConfigHooks = {
  * delete it.
  */
 function sync(configDir: string, sharedDir: string, write: boolean): SharedConfigReport {
+  const overlay = claudeSettingsOverlay(sharedDir, configDir);
+  // The copy and link ledger fields are checked as they are read. The
+  // settings field is checked here, before any category writes.
+  checkKeyLedger(configDir, overlay);
   const files = syncManagedFiles(configDir, managedFiles(configDir, sharedDir), write);
   const links = syncLinkedFolder(SKILLS, sharedDir, configDir, write);
-  const settings = syncKeyOverlay(configDir, claudeSettingsOverlay(sharedDir, configDir), write);
+  const settings = syncKeyOverlay(configDir, overlay, write);
   return { items: [...files.items, ...links.items, ...settings] };
 }
 
