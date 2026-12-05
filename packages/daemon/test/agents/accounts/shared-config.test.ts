@@ -606,7 +606,27 @@ describe('agents and output-styles copies', () => {
     await share({});
     rmdirSync(join(sharedDir(), 'agents'));
     rmdirSync(join(sharedDir(), 'output-styles'));
+    rmdirSync(join(sharedDir(), 'skills'));
     expect(await itemsOf(work)).toEqual([]);
+    // The owner gets the empty folders to fill, without turning the setting off and on.
+    for (const folder of ['agents', 'output-styles', 'skills']) {
+      expect(lstatSync(join(sharedDir(), folder)).isDirectory()).toBe(true);
+    }
+  });
+
+  it('leaves a symlinked shared folder for the report rather than failing the apply', async () => {
+    const work = account('work');
+    await share({});
+    rmdirSync(join(sharedDir(), 'skills'));
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-shared-outside-'));
+    symlinkSync(outside, join(sharedDir(), 'skills'));
+    const report = await manager.applyAccount(work);
+    expect(report?.items).toContainEqual({
+      category: 'skills',
+      name: 'skills/',
+      state: 'conflict',
+      changed: false,
+    });
   });
 
   it("makes an account's own agent the shared version and carries it to other accounts", async () => {

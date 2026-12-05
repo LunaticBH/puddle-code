@@ -3,8 +3,10 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -38,11 +40,16 @@ vi.mock('node:fs', async (importOriginal) => {
     fire();
     actual.symlinkSync(target, path, type);
   };
+  const linkSync: typeof actual.linkSync = (existing, path) => {
+    fire();
+    actual.linkSync(existing, path);
+  };
   return {
     ...actual,
-    default: { ...actual, renameSync, symlinkSync },
+    default: { ...actual, renameSync, symlinkSync, linkSync },
     renameSync,
     symlinkSync,
+    linkSync,
   };
 });
 
@@ -64,6 +71,10 @@ beforeEach(() => {
 const accountSkill = (name: string) => join(configDir, 'skills', name);
 const sharedSkill = (name: string) => join(sharedDir, 'skills', name);
 const apply = () => syncLinkedFolder(SKILLS, sharedDir, configDir, true).items;
+
+/** Puddle's private backup names in the account's skills folder. */
+const backups = () =>
+  readdirSync(join(configDir, 'skills')).filter((name) => name.endsWith('.puddle-backup'));
 
 function links(): Record<string, string> | undefined {
   return (
@@ -93,6 +104,24 @@ describe('removing a skill link during a concurrent change', () => {
     expect(links()).toEqual({ 'skills/review': sharedSkill('review') });
   });
 
+  it('never replaces a file that took the name while a moved file is put back', () => {
+    race.before = () => {
+      unlinkSync(accountSkill('review'));
+      writeFileSync(accountSkill('review'), 'first\n');
+      // The next writer arrives just before the moved file goes back.
+      race.before = () => writeFileSync(accountSkill('review'), 'second\n');
+    };
+    const items = apply();
+    expect(readFileSync(accountSkill('review'), 'utf8')).toBe('second\n');
+    const kept = backups();
+    expect(kept).toHaveLength(1);
+    expect(readFileSync(join(configDir, 'skills', kept[0]!), 'utf8')).toBe('first\n');
+    expect(items).toEqual([
+      { category: 'skills', name: 'skills/review', state: 'extra', changed: false },
+      { category: 'skills', name: `skills/${kept[0]}`, state: 'conflict', changed: false },
+    ]);
+  });
+
   it('counts a link someone else removed first as gone', () => {
     race.before = () => unlinkSync(accountSkill('review'));
     expect(apply()).toEqual([
@@ -107,6 +136,81 @@ describe('removing a skill link during a concurrent change', () => {
     ]);
     expect(existsSync(accountSkill('review'))).toBe(false);
     expect(links()).toEqual({});
+  });
+});
+
+describe('backups left at a private hidden name', () => {
+  const backup = (name = 'review') =>
+    join(configDir, 'skills', `.${name}.0123456789ab.puddle-backup`);
+
+  it('unlinks a backup that is still a link to a recorded target', () => {
+    // The daemon died between renaming its link aside and unlinking it.
+    apply();
+    rmSync(sharedSkill('review'), { recursive: true });
+    renameSync(accountSkill('review'), backup());
+    expect(apply()).toEqual([]);
+    expect(backups()).toEqual([]);
+    expect(links()).toEqual({});
+  });
+
+  it('reports any other backup as a conflict and leaves it alone', () => {
+    mkdirSync(join(configDir, 'skills'));
+    mkdirSync(backup('mine'));
+    writeFileSync(join(backup('mine'), 'SKILL.md'), '# mine\n');
+    const items = apply();
+    expect(items).toContainEqual({
+      category: 'skills',
+      name: 'skills/.mine.0123456789ab.puddle-backup',
+      state: 'conflict',
+      changed: false,
+    });
+    expect(readFileSync(join(backup('mine'), 'SKILL.md'), 'utf8')).toBe('# mine\n');
+  });
+
+  it('reports a backup on inspect without removing it', () => {
+    apply();
+    renameSync(accountSkill('review'), backup());
+    syncLinkedFolder(SKILLS, sharedDir, configDir, false);
+    expect(readlinkSync(backup())).toBe(sharedSkill('review'));
+  });
+});
+
+describe('names that differ only in case', () => {
+  const applyOn = (platform: NodeJS.Platform) =>
+    syncLinkedFolder(SKILLS, sharedDir, configDir, true, platform).items;
+
+  it('moves its own link to a shared skill renamed only in case', () => {
+    applyOn('darwin');
+    renameSync(sharedSkill('review'), sharedSkill('Review'));
+    expect(applyOn('darwin')).toEqual([
+      { category: 'skills', name: 'skills/Review', state: 'in_sync', changed: true },
+    ]);
+    expect(readlinkSync(accountSkill('Review'))).toBe(sharedSkill('Review'));
+    expect(() => lstatSync(accountSkill('review'))).toThrow();
+    expect(links()).toEqual({ 'skills/Review': sharedSkill('Review') });
+  });
+
+  it('never links a shared folder whose name folds to a reserved name', () => {
+    mkdirSync(sharedSkill('Synced'));
+    expect(applyOn('darwin')).toEqual([
+      { category: 'skills', name: 'skills/review', state: 'in_sync', changed: true },
+    ]);
+    expect(existsSync(accountSkill('Synced'))).toBe(false);
+  });
+
+  it('touches neither of two shared skills whose names differ only in case', () => {
+    rmSync(sharedSkill('review'), { recursive: true });
+    mkdirSync(sharedSkill('Review'));
+    mkdirSync(sharedSkill('review'));
+    expect(applyOn('darwin')).toEqual([
+      { category: 'skills', name: 'skills/Review', state: 'conflict', changed: false },
+    ]);
+    expect(existsSync(join(configDir, 'skills'))).toBe(false);
+  });
+
+  it('keeps names apart on Linux', () => {
+    mkdirSync(sharedSkill('Review'));
+    expect(applyOn('linux').map((item) => item.name)).toEqual(['skills/Review', 'skills/review']);
   });
 });
 

@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SharedConfigHooks, SharedConfigReport } from '../adapter.js';
 import {
@@ -49,6 +49,26 @@ const MANAGED_FOLDERS = [
 
 const SKILLS: LinkedFolder = { category: 'skills', folder: 'skills', reserved: ['synced'] };
 
+/** The folders the owner fills in the shared folder. */
+const SHARED_FOLDERS = [...MANAGED_FOLDERS.map((f) => f.folder), SKILLS.folder];
+
+/**
+ * Gives a shared folder made by an older build (before `skills/`, or before
+ * `agents/` and `output-styles/`) its empty folders, so the owner has them
+ * without turning the setting off and on. Only a missing name is created:
+ * an existing entry, even a symlink or a file, is left for the sync to
+ * report as a conflict, and a folder that cannot be created reads as empty.
+ */
+function createMissingFolders(sharedDir: string): void {
+  for (const folder of SHARED_FOLDERS) {
+    try {
+      mkdirSync(join(sharedDir, folder), { mode: 0o700 });
+    } catch {
+      // EEXIST, or a failure the sync's own listing reports.
+    }
+  }
+}
+
 function managedFiles(configDir: string, sharedDir: string): ManagedFile[] {
   return [
     {
@@ -76,11 +96,10 @@ export const claudeSharedConfig: SharedConfigHooks = {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
     // Empty folders for the owner to fill. An existing one is kept as it is.
-    for (const folder of [...MANAGED_FOLDERS.map((f) => f.folder), SKILLS.folder]) {
-      ensureRealDir(join(sharedDir, folder));
-    }
+    for (const folder of SHARED_FOLDERS) ensureRealDir(join(sharedDir, folder));
   },
   apply(account, sharedDir) {
+    createMissingFolders(sharedDir);
     return sync(account.config_dir, sharedDir, true);
   },
   inspect(account, sharedDir) {

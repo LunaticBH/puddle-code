@@ -172,6 +172,14 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `agents/accounts/` (all files), `http/shared-config-routes.test.ts`, `http/accounts-routes.test.ts`, `http/profile-settings-routes.test.ts`, `agents/claude-code.test.ts`, `agents/claude-retention.test.ts`, `sessions/conversation-share.test.ts`. 13 files, 214 tests, with the new ones.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P6 review fixes (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `shared-links.test.ts` (16 tests, 8 new). The injected race now also fires before `link`. A file that took the link's name during removal goes back without replacing a second file that took the name just before it went back: the second file stays, the first is kept at its backup name and reported as a `conflict`. A backup that is still a link to a recorded target is unlinked and its ledger entry dropped. A backup directory is reported as a `conflict` with its files kept, and inspect leaves a backup in place. With the platform injected as darwin, a shared skill renamed only in case moves Puddle's link and its ledger key to the new spelling and reports one `in_sync` item, a shared `Synced` is not linked, and two shared skills whose names differ only in case are one `conflict` with nothing written. As linux, the two names stay apart.
+- `shared-config.test.ts`: an apply on a shared folder without `agents/`, `output-styles/` and `skills/` creates them, and a symlinked shared `skills/` is still reported as a `conflict` rather than failing the apply.
+- Seen failing first: the file race, the backup directory, the three darwin tests and the missing-folders test failed before the code. The backup-link test was first written with `existsSync`, which follows the dangling link, and passed before the code. It was corrected to read the folder, and was not run again against the old code. The symlinked-folder test is a guard and passes either way.
+- Not verified: real case-insensitive NTFS or APFS, and a junction raced in on win32.
+- Neighbours run green: `agents/accounts/` (all files), `http/shared-config-routes.test.ts`, `http/accounts-routes.test.ts`, `http/profile-settings-routes.test.ts`.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
