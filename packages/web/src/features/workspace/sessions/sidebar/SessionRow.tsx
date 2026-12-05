@@ -135,8 +135,11 @@ export function SessionRow({
                   className="size-3.5 shrink-0 text-warning"
                 />
               </TooltipTrigger>
+              {/* Name the menu action only when the menu offers it (another account of the agent). */}
               <TooltipContent>
-                Usage limit reached. Continue on another account from the session menu
+                {menu.canMigrate
+                  ? 'Usage limit reached. Continue on another account from the session menu'
+                  : 'Usage limit reached'}
               </TooltipContent>
             </Tooltip>
           )}

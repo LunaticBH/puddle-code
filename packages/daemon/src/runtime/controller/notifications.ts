@@ -5,7 +5,8 @@ import type {
 } from '../../db/stores/runtime-attention.js';
 import type { RuntimeStore } from '../../db/stores/runtimes.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
-import { LIMIT_NOTIFICATION_BODY, notificationTitle } from '../../sessions/notification-content.js';
+import type { AccountStore } from '../../db/stores/accounts.js';
+import { limitNotificationBody, notificationTitle } from '../../sessions/notification-content.js';
 import type { RuntimeReconciler } from './reconcile.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 
@@ -25,6 +26,7 @@ export class RuntimeNotifications {
       store: RuntimeAttentionStore;
       runtimes: RuntimeStore;
       sessions: SessionStore;
+      accounts: Pick<AccountStore, 'get' | 'list'>;
       reconciler: RuntimeReconciler;
       ready(runtimeId: string): boolean;
       content(session: Session, row: PendingRuntimeAttention): Promise<NotificationContent>;
@@ -122,7 +124,7 @@ export class RuntimeNotifications {
           content = {
             title: notificationTitle(session),
             body: session.limit_reached_at
-              ? LIMIT_NOTIFICATION_BODY
+              ? limitNotificationBody(session, this.deps.accounts)
               : row.attention.reason === 'exited'
                 ? 'Agent finished running'
                 : 'Waiting for your input',

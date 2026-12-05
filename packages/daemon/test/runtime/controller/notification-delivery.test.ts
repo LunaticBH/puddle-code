@@ -6,6 +6,7 @@ import {
   RuntimeNotifications,
   RUNTIME_ATTENTION_MAX_AGE_MS,
 } from '../../../src/runtime/controller/notifications.js';
+import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
 
 function fixture() {
@@ -39,6 +40,7 @@ function fixture() {
       store: f.reconciler.attention,
       runtimes: f.runtimes,
       sessions: f.sessions,
+      accounts: new AccountStore(f.db),
       reconciler: f.reconciler,
       ready: () => ready,
       content: read,
@@ -180,6 +182,7 @@ it('continues beyond a full page of unavailable owners', async () => {
       store: f.reconciler.attention,
       runtimes: f.runtimes,
       sessions: f.sessions,
+      accounts: new AccountStore(f.db),
       reconciler: f.reconciler,
       ready: (id) => id === available,
       content: async () => f.content,

@@ -14,13 +14,15 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(10000);
   await page.goto(new URL('/test/dev/session-limit-fixture.html', base).href);
-  const badge = page.getByRole('img', { name: 'Usage limit reached' });
-  await badge.waitFor();
-  assert.equal(await badge.count(), 1, 'Only the session at its limit is badged');
   const rows = page.locator('[data-session-hover]');
-  assert.equal(await rows.count(), 2);
+  const badge = rows.nth(0).getByRole('img', { name: 'Usage limit reached' });
+  await badge.waitFor();
+  const badges = page.getByRole('img', { name: 'Usage limit reached' });
+  assert.equal(await badges.count(), 2, 'Only the sessions at their limit are badged');
+  assert.equal(await rows.count(), 3);
   assert.equal(await rows.nth(0).locator('[data-session-limit]').count(), 1);
   assert.equal(await rows.nth(1).locator('[data-session-limit]').count(), 0);
+  assert.equal(await rows.nth(2).locator('[data-session-limit]').count(), 1);
 
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {
@@ -90,6 +92,20 @@ try {
   const plain = await menuLabel(rows.nth(1));
   assert.ok(plain.includes('Move to account…'), `menu items: ${plain.join(', ')}`);
   assert.ok(!plain.includes('Continue on…'));
+
+  // With no other account of its agent, neither the tooltip nor the menu names the action.
+  const alone = rows.nth(2).getByRole('img', { name: 'Usage limit reached' });
+  await alone.hover();
+  const tooltip = page.getByRole('tooltip');
+  await tooltip.waitFor();
+  assert.equal((await tooltip.innerText()).trim(), 'Usage limit reached');
+  // The row's hover ellipsis can cover the badge, so dismiss the tooltip with the keyboard too.
+  await page.mouse.move(600, 460);
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'detached' });
+  const lone = await menuLabel(rows.nth(2));
+  assert.ok(!lone.includes('Continue on…'), `menu items: ${lone.join(', ')}`);
+  assert.ok(!lone.includes('Move to account…'));
 
   assert.deepEqual(errors, []);
   console.log('Session usage limit badge and menu label check out in both themes.');

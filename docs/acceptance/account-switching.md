@@ -252,6 +252,15 @@ Each package adds its test files, the harness and the result here.
 - Neighbours: `runtime/controller/`, `db/` and `sessions/` (53 files, 424 tests). Web `test/workspace`, `test/shell`, `test/status` and `test/dev` (24 files, 203 tests). The existing `test/workspace/sessions/lifecycle.browser.mjs` passes with the same Playwright override.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P10 review fixes (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/sessions/notification-limit.test.ts` (4 tests, 2 new). With no other account of the agent in the profile (the only account, another agent's account, a Claude account in another profile, or a missing account) the body is "Usage limit reached." and names no action. The same holds for a session with a missing worktree or an archived one, which the menu also leaves without the action.
+- `packages/daemon/test/runtime/controller/notification-limit.test.ts` (4 tests, new), on the real runtime database fixture. An attention row and a limit row written in one transaction, then delivered by `RuntimeNotifications`, which reads the session back from the store. With a content reader that throws, the fallback sends the limit body. With the real `notificationContent` it sends the same. Each case runs with and without a second account of the agent.
+- `packages/web/test/dev/session-limit.mjs` gains a third session at its limit on the only account of another agent. Its tooltip reads only "Usage limit reached" and its menu lists neither "Continue on…" nor "Move to account…". Run three times in a row against the UI-only preview with the same Playwright override as above.
+- Seen failing first: the single-account and menu-rule notification tests and the two single-account delivery tests (they got the "Continue on…" body), and the browser script with the committed `SessionRow.tsx` copied into the clone (the full tooltip). The delivery tests with a second account passed before the fix: they close a coverage gap and found no fault.
+- Neighbours: `runtime/controller/notification-delivery.test.ts`, `runtime/controller/notifications.test.ts`, `runtime/controller/session-limit.test.ts`, `agents/agent-notifications.test.ts` and `network/push-notifications.test.ts`.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ### Browser check of Settings → Sessions (2026-12-05, UI-only preview)
 
 - Run with `vite --mode ui-preview` from the Linux clone, sample data and no daemon, in a 1280 by 800 window, dark and light.

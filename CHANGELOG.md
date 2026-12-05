@@ -15,7 +15,7 @@ Past releases: see docs/changelogs/.
 
 - Add "Keep agent transcripts for at least" to Settings → Sessions, a per-profile retention floor in days that syncs between machines.
 - Add "Share agent config between accounts" to Settings → Sessions, which turns on one shared CLAUDE.md, set of agents, output styles, skills, settings and per-repository memory for every Claude account of the profile and syncs between machines. It appears only for hosts on application 28.38 or later.
-- Badge an agent session in the sidebar when its account reached its usage limit, with a tooltip that points to the session menu, where the account item then reads "Continue on…".
+- Badge an agent session in the sidebar when its account reached its usage limit, with a tooltip that points to the session menu, where the account item then reads "Continue on…". The tooltip names the menu only when the profile has another account of the agent.
 
 ### Daemon
 
@@ -30,7 +30,7 @@ Past releases: see docs/changelogs/.
 - Raise the transcript retention floor and apply the profile's shared agent config to the launching account before every agent create, resume, runtime restart and migrate. A launch whose floor cannot be confirmed is refused with 409 `retention_unconfirmed` before anything changes, and a failed shared config apply starts the session anyway with a warning notice.
 - Give every Claude account of a profile one auto memory per repository while shared agent config is on: each launch and resume passes a per-launch settings file whose `autoMemoryDirectory` points at `profiles/<id>/shared/claude-code/memory/<key>`, where `<key>` is Claude's name for the main repository root. The first use copies the repository's existing memory from the conversation store, never moving or overwriting a file, and the settings overlay may no longer set `autoMemoryDirectory`. The file also carries `cleanupPeriodDays`, never lower than the floor or a value the account or project already sets. Startup removes the file of a session that was deleted, archived or moved to another account. Confirming that Claude honours the file needs a signed-in account.
 - Record each usage limit a runtime owner reports in a new `runtime_limits` table (migration 053), with its session, segment and source, and mark it cleared when the owner drops it.
-- Report the current usage limit of an agent session as `limit_reached_at` on the sessions list and detail (protocol 28.41), from the open limit of the owner serving it on the session's own account, and say "Usage limit reached. Choose Continue on… in the session menu to switch accounts." in the session's notification instead of the conversation preview.
+- Report the current usage limit of an agent session as `limit_reached_at` on the sessions list and detail (protocol 28.41), from the open limit of the owner serving it on the session's own account, and say "Usage limit reached. Choose Continue on… in the session menu to switch accounts." in the session's notification instead of the conversation preview. A profile with no other account of the agent gets "Usage limit reached." instead, so the notification never names an action the menu lacks.
 
 #### Fixed
 

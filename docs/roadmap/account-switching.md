@@ -671,3 +671,10 @@ Taken 2026-12-05.
 - The session menu's account item reads "Continue on…" while the session is at its limit, so the notification and the tooltip name an action that exists. P12 renames it for every session and can drop the condition.
 - The badge is only on the expanded sidebar row, beside the other row badges. The collapsed rail, the tab strip and the mobile rail show none. The hover ellipsis covers it like the other row badges, and on touch screens, where the ellipsis is always shown, the badge is hidden.
 - The preview check uses its own fixture page, `test/dev/session-limit-fixture.html`, instead of adding an agent session to the shared preview data, because many browser scripts read the shared sample sessions.
+
+2026-12-05, P10 review:
+
+- The previous note's reason for the menu relabel did not hold for a profile with one account of the agent. The menu then has no account item, yet the notification and the tooltip named "Continue on…". Both now name the action only when the menu offers it, by the menu's own rule: an agent session that is not archived and has its worktree, in a profile with another account of the same agent. Otherwise the notification body is "Usage limit reached." and the tooltip "Usage limit reached". The rule counts an account that is logged out, as the menu does.
+- The daemon checks that rule itself in `canContinueElsewhere`, beside the web menu's `canMigrate`. The two must change together. P12, which renames the menu item, should keep them in step.
+- `RuntimeNotifications` now takes the account store, so its fallback body follows the same rule.
+- Not changed: the mobile app has no migration action, because the connector allowlist leaves migration out, yet encrypted push carries the same body. The daemon builds one body for every surface and cannot tell which device shows it. On a phone the text points to the desktop or browser frontend of the same host. A later package that adds migration to the remote allowlist removes the gap.

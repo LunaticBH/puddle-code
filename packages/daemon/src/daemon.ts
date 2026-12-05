@@ -736,6 +736,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       store: runtimeReconciler.attention,
       runtimes,
       sessions,
+      accounts,
       reconciler: runtimeReconciler,
       ready: (id) =>
         runtimeReconciler.settled(id) &&
