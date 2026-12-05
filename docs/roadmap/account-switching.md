@@ -517,3 +517,4 @@ Taken 2026-12-05.
 2026-12-05, P4a review fixes:
 
 - The P4a note above that a later apply never writes the seed no longer holds. Settings sync can store the setting as on in a daemon older than 28.38, which keeps the unknown key and does nothing. After that host upgrades, no PATCH transition ever comes, so `enable()` never ran and no account got the standing rules. Now any apply that has to create the final `shared/<agent>` folder seeds it under the same mutex. A shared `CLAUDE.md` the owner deletes from an existing folder still stays deleted. If the seed fails, the new empty folder is removed so the next apply retries.
+- The Settings switch is shown only when the host reports application 28.38 or later (`features/settings/sections/shared-agent-config.ts`). Settings sync can still write the key to an older host, which is why the seeding fix above is needed as well.
