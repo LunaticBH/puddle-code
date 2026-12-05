@@ -572,3 +572,27 @@ show it. Whether the lifecycle asks for the stop's scan wrongly or the test read
 not known yet. Package S2-4b settles it before S2-5 starts. Until then the rule that case protects
 (a late scan never attaches the helper to a console the stop then closes) is not proven on this
 branch.
+
+### S2-4b The late stop scan case in the teardown test
+
+- Cause: timing in the test, not the lifecycle. One instrumented run printed the whole `asked`
+  array. The stop asked for its scan with `attach: true` and an attach deadline 1000 ms ahead, as
+  the rule requires. The test helper held that scan 1200 ms and the real helper then took a further
+  573 ms to answer on this loaded machine, past the stop's 1.5 s bound. The stop gave up, closed
+  the console, and the teardown's scan (`attach: false`, since the console was closed) finished
+  first. The helper recorded scans as they finished, so that scan came first in `asked`. The stop's
+  late answer found no members, because the close had already ended them. The fork's test and
+  helper are identical, so the fork had the same margin of 300 ms.
+- Fix, test side only: `lateListingHelper` now injects the lateness instead of waiting it out. It
+  hands the scan to the real helper at once with its deadline moved 1200 ms earlier, so the helper's
+  own clock is already past it when it takes the request up (`conpty-helper.cs` checks
+  `NowMs() > attachBy` before attaching). Scans are recorded in the order they are asked. The case
+  picks the stop's scan as the one with an attach deadline, asserts it was asked first and that
+  every later scan does not attach, and keeps its earlier assertions. With the deadline left
+  unmoved the case fails at the `listed` assertion, so it still detects a scan that attaches.
+- Run here, Windows 11 at `5728df6c` plus this change: `windows-pty-teardown.test.ts` alone three
+  times, 24 of 24 each time. The shared tests (53 files, 437 tests), typecheck, lint and the daemon
+  gate in three parts (197 files, 1364 tests passed, 8 skipped) pass. No test process was left
+  running. The gate lists are unchanged and still identical.
+- Not verified: the case under a real (waited) lateness on this machine, which the product bound
+  does not allow when the helper is this slow, and Linux, where the file is skipped.

@@ -58,8 +58,17 @@ export interface AskedScan {
 }
 
 /**
- * The real helper, each scan that reads the console's own list taken up
- * `ms` late, as by a helper short of CPU; every scan is noted in `asked`.
+ * The real helper, each scan with an attach deadline taken up `ms` late, as
+ * by a helper short of CPU; every scan is noted in `asked`, in the order
+ * PtyManager asked for them.
+ *
+ * The lateness is injected rather than waited out: the request reaches the
+ * real helper at once, its deadline moved `ms` earlier, so the helper's own
+ * clock is already past it when it takes the request up (conpty-helper.cs
+ * compares `NowMs() > attachBy` before attaching). A real wait would race the
+ * stop's 1.5 s bound on the scan against how long the helper's answer takes
+ * on a loaded host: past the bound the stop closes the console unanswered,
+ * the case sees no scan of its own, and it fails for timing alone.
  */
 export function lateListingHelper(ms: number, asked: AskedScan[]): ConptyJobs {
   const inner = new ConptyHelper();
@@ -73,11 +82,19 @@ export function lateListingHelper(ms: number, asked: AskedScan[]): ConptyJobs {
         host: held.host,
         alive: () => held.alive(),
         scan: async (options) => {
-          const atMs = Date.now();
-          if (options.attach) await new Promise((resolve) => setTimeout(resolve, ms));
-          const scan = await held.scan(options);
-          asked.push({ atMs, attach: options.attach, attachByMs: options.attachByMs, scan });
-          return scan;
+          const entry: AskedScan = {
+            atMs: Date.now(),
+            attach: options.attach,
+            attachByMs: options.attachByMs,
+            scan: null,
+          };
+          asked.push(entry);
+          const late =
+            options.attach && options.attachByMs !== undefined
+              ? { ...options, attachByMs: options.attachByMs - ms }
+              : options;
+          entry.scan = await held.scan(late);
+          return entry.scan;
         },
         terminate: (keys) => held.terminate(keys),
         release: () => held.release(),

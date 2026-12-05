@@ -493,13 +493,18 @@ describe.skipIf(process.platform !== 'win32')(
 
     it('a stop’s scan taken up late never attaches the helper to the console it then closes', async () => {
       const asked: AskedScan[] = [];
-      // Past its attach-by, though still within the stop's 1.5 s bound on it.
+      // Past its attach-by by the helper's clock, though answered within the
+      // stop's 1.5 s bound on it (the lateness is injected, not waited out).
       const { ptys, output } = await manager({ jobs: lateListingHelper(1200, asked) });
       const { attached, left } = await spawnTree(ptys, output);
       const exit = exitObserved(ptys, attached, left);
       ptys.kill('s', 'agent');
       const { stayed, outlived } = await exit;
-      const [stop] = asked;
+      // The stop's scan is the one asked with an attach deadline, and it is
+      // asked first; the teardown's scans that follow the close never attach.
+      const stop = asked.find((s) => s.attachByMs !== undefined);
+      expect(asked.indexOf(stop!)).toBe(0);
+      expect(asked.slice(1).every((s) => !s.attach)).toBe(true);
       expect(stop?.attach).toBe(true);
       expect(stop!.attachByMs! - stop!.atMs).toBeLessThanOrEqual(1500 - ATTACH_MARGIN_MS);
       // Answered from each process's console host alone: no attach, no list.
