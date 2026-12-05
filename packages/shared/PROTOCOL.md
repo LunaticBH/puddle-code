@@ -12,7 +12,9 @@ POSIX client still adopts a running 1.2 owner. The request `shutdown`
 (`{t, id, runtime_id, incarnation, secret}`) stops the owner gracefully, as
 SIGTERM does. Its authority is the launch secret and identity alone, before or
 after `hello`, it binds no controller and carries no sequence, and a repeat while
-stopping answers `ok`. In this release only Windows code sends it. Compatibility
+stopping answers `ok`. One that arrives while the owner is still starting is
+answered `ok` at once and takes effect when start-up succeeds; if start-up fails,
+the owner has already stopped. In this release only Windows code sends it. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
 remote framing and database versions are unchanged.
 

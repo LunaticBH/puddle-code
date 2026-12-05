@@ -12,7 +12,7 @@ afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-function fixture(platform: NodeJS.Platform) {
+function fixture(platform: NodeJS.Platform, { started = true } = {}) {
   const home = join(mkdtempSync(join(tmpdir(), 'puddle-launch-authority-')), '.puddle');
   homes.push(join(home, '..'));
   initialisePrivateHome(home);
@@ -30,6 +30,8 @@ function fixture(platform: NodeJS.Platform) {
   };
   const onShutdown = vi.fn();
   const authority = new RuntimeLaunchAuthority(home, launch, platform, onShutdown);
+  // Most cases describe a running owner; start-up has its own cases below.
+  if (started) authority.started(true);
   const replies: RuntimeResponse[] = [];
   const answer = (request: Parameters<typeof authority.answer>[0], first = true) =>
     authority.answer(request, first, (response) => replies.push(response));
@@ -94,6 +96,45 @@ describe('runtime launch authority', () => {
       expect(order).toEqual(['stop after 1 replies']);
     },
   );
+
+  it('answers a shutdown during start-up at once and acts on it once start-up succeeds', () => {
+    const { launch, onShutdown, authority, replies, answer } = fixture('win32', {
+      started: false,
+    });
+    const request = {
+      t: 'shutdown' as const,
+      runtime_id: launch.identity.runtime_id,
+      incarnation: launch.identity.incarnation,
+      secret: launch.secret,
+    };
+    answer({ ...request, id: randomUUID() });
+    answer({ ...request, id: randomUUID() });
+    expect(replies.map((reply) => reply.t)).toEqual(['ok', 'ok']);
+    expect(onShutdown).not.toHaveBeenCalled();
+    authority.started(true);
+    expect(onShutdown).toHaveBeenCalledTimes(1);
+    // Neither a repeated start-up report nor another request runs it again.
+    authority.started(true);
+    answer({ ...request, id: randomUUID() });
+    expect(onShutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a shutdown that arrived during a start-up that then failed', () => {
+    const { launch, onShutdown, authority, replies, answer } = fixture('linux', {
+      started: false,
+    });
+    answer({
+      t: 'shutdown',
+      id: randomUUID(),
+      runtime_id: launch.identity.runtime_id,
+      incarnation: launch.identity.incarnation,
+      secret: launch.secret,
+    });
+    expect(replies.map((reply) => reply.t)).toEqual(['ok']);
+    authority.started(false);
+    authority.started(true);
+    expect(onShutdown).not.toHaveBeenCalled();
+  });
 
   it('refuses a shutdown without the exact secret, runtime and incarnation, with no effect', () => {
     const { launch, onShutdown, replies, answer } = fixture('win32');

@@ -56,7 +56,9 @@ export interface RuntimeHostOptions {
   platform?: NodeJS.Platform;
   /**
    * Called once, after the reply, when a holder of the launch secret sends
-   * `shutdown`. The owner process stops and exits here, as on SIGTERM. By
+   * `shutdown`; a request that arrives during start-up waits until start-up
+   * succeeds, and is dropped if it fails, because the host has then already
+   * stopped. The owner process stops and exits here, as on SIGTERM. By
    * default the host only stops.
    */
   onShutdown?: (host: RuntimeHost) => void;
@@ -304,10 +306,13 @@ export class RuntimeHost {
       if (!host.launch.provider) host.monitorTerminal(adapters);
       host.status = 'running';
       host.persistState();
+      // A `shutdown` answered during start-up stops the owner only from here.
+      host.authority.started(true);
       return host;
     } catch (error) {
       host.status = 'failed';
       await host.stop();
+      host.authority.started(false);
       throw error;
     }
   }

@@ -10,6 +10,12 @@ type LaunchRequest = Extract<RuntimeRequest, { t: 'challenge' | 'shutdown' }>;
  */
 export class RuntimeLaunchAuthority {
   private shutdownRequested = false;
+  /**
+   * The owner's pipe listens before start-up has finished. A shutdown that
+   * arrives meanwhile is answered at once but acted on only once start-up
+   * has succeeded; after a failed start the owner has already stopped.
+   */
+  private startup: 'starting' | 'running' | 'failed' = 'starting';
 
   constructor(
     private readonly home: string,
@@ -17,6 +23,13 @@ export class RuntimeLaunchAuthority {
     private readonly platform: NodeJS.Platform,
     private readonly onShutdown: () => void,
   ) {}
+
+  /** Start-up has finished: run a shutdown that arrived during it, if any. */
+  started(ok: boolean): void {
+    if (this.startup !== 'starting') return;
+    this.startup = ok ? 'running' : 'failed';
+    if (ok && this.shutdownRequested) this.onShutdown();
+  }
 
   /** The launch secret and identity, compared without leaking the secret through timing. */
   authorises(request: { secret: string; runtime_id: string; incarnation: string }): boolean {
@@ -33,7 +46,8 @@ export class RuntimeLaunchAuthority {
 
   /**
    * Answer `challenge` or `shutdown`. `first` says whether the request was the
-   * connection's first frame. A shutdown's effect runs once, after its reply.
+   * connection's first frame. A shutdown's effect runs once, after its reply
+   * and after start-up has succeeded.
    */
   answer(request: LaunchRequest, first: boolean, reply: (response: RuntimeResponse) => void): void {
     const fail = (code: 'invalid_request' | 'unauthorised', message: string) =>
@@ -60,6 +74,6 @@ export class RuntimeLaunchAuthority {
     reply({ t: 'ok', id: request.id });
     if (this.shutdownRequested) return;
     this.shutdownRequested = true;
-    this.onShutdown();
+    if (this.startup === 'running') this.onShutdown();
   }
 }
