@@ -31,6 +31,9 @@ beforeAll(async () => {
       '@puddle/shared/node/host-control': fileURLToPath(
         new URL('../../../../shared/src/node/host-control.ts', import.meta.url),
       ),
+      '@puddle/shared/node/platform': fileURLToPath(
+        new URL('../../../../shared/src/node/platform.ts', import.meta.url),
+      ),
       '@puddle/shared/node': fileURLToPath(
         new URL('../../../../shared/src/node/security.ts', import.meta.url),
       ),

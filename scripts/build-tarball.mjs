@@ -126,6 +126,7 @@ async function bundleHostProcesses() {
         repoRoot,
         'packages/shared/src/node/host-control.ts',
       ),
+      '@puddle/shared/node/platform': join(repoRoot, 'packages/shared/src/node/platform.ts'),
       '@puddle/shared/node': join(repoRoot, 'packages/shared/src/node/security.ts'),
       '@puddle/shared': join(repoRoot, 'packages/shared/src/index.ts'),
     },
@@ -337,6 +338,7 @@ await build({
   format: 'esm',
   alias: {
     '@puddle/shared/node/host-control': join(repoRoot, 'packages/shared/src/node/host-control.ts'),
+    '@puddle/shared/node/platform': join(repoRoot, 'packages/shared/src/node/platform.ts'),
     '@puddle/shared/node': join(repoRoot, 'packages/shared/src/node/security.ts'),
     '@puddle/shared': join(repoRoot, 'packages/shared/src/index.ts'),
   },
@@ -352,6 +354,7 @@ await build({
   external: ['better-sqlite3', 'bufferutil', 'utf-8-validate'],
   alias: {
     '@puddle/shared/node/host-control': join(repoRoot, 'packages/shared/src/node/host-control.ts'),
+    '@puddle/shared/node/platform': join(repoRoot, 'packages/shared/src/node/platform.ts'),
     '@puddle/shared/node': join(repoRoot, 'packages/shared/src/node/security.ts'),
     '@puddle/shared': join(repoRoot, 'packages/shared/src/index.ts'),
     '@puddle/remote-transport': join(repoRoot, 'packages/remote-transport/src/index.ts'),

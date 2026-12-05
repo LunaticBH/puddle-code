@@ -23,6 +23,7 @@ beforeAll(async () => {
     bundle: true,
     external: ['better-sqlite3'],
     alias: {
+      '@puddle/shared/node/platform': join(root, '../shared/src/node/platform.ts'),
       '@puddle/shared/node': join(root, '../shared/src/node/security.ts'),
       '@puddle/shared': join(root, '../shared/src/index.ts'),
     },
