@@ -315,6 +315,12 @@ export interface SharedConfigHooks {
   ): number;
 }
 
+/** A configured stdio MCP server: its executable and arguments, never its environment. */
+export interface McpServerCommand {
+  command: string;
+  args: string[];
+}
+
 /**
  * One adapter per coding agent (SPEC §5). ALL agent-specific behaviour —
  * flags, env vars, session-file locations, status regexes — lives in the
@@ -506,6 +512,13 @@ export interface AgentAdapter {
   prepareHeadlessLaunch?(context: LifecycleLaunchContext): Promise<LifecycleLaunchResource>;
   /** Phase 7: move conversation state between accounts (same agent). */
   migrateSession?(ref: string, from: Account, to: Account, worktree: string): Promise<void>;
+  /**
+   * The stdio MCP servers this account would start in this worktree, read from
+   * the agent's own configuration (SPEC §5). The migration preflight marks the
+   * matching processes as MCP servers, which restart on the other account.
+   * Absent → every descendant process is an ordinary process.
+   */
+  mcpServerCommands?(account: Account, worktree: string): Promise<McpServerCommand[]>;
   /** Phase 7: render the conversation as text for cross-agent hand-off. */
   exportTranscript?(ref: string, account: Account, worktree: string): Promise<string>;
 }

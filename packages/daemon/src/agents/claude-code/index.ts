@@ -29,6 +29,7 @@ import { claudeConversationShare } from './share.js';
 import { claudeSharedConfig } from './shared-config.js';
 import { installStatusHooks } from './hooks.js';
 import { launchSettingsArgs } from './launch-settings.js';
+import { claudeMcpServerCommands } from './mcp-commands.js';
 import { applyClaudeRetentionFloor } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
 import { installStatusLine, readLiveUsage } from './statusline.js';
@@ -234,6 +235,8 @@ export const claudeCode: AgentAdapter = {
   discoverSessionRef(worktreePath, account) {
     return discoverClaudeRef(account.config_dir, worktreePath);
   },
+
+  mcpServerCommands: claudeMcpServerCommands,
 
   async hasConversation(ref, account) {
     if (
