@@ -1,5 +1,8 @@
+import type { Account, Session } from '@puddle/shared';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
+import type { SessionStore } from '../../db/stores/sessions.js';
+import { ApiError } from '../../http/errors.js';
 import { KeyedMutex } from '../../git/mutex.js';
 import type { HostBackgroundTasks } from '../../host/lifecycle/background.js';
 import type { PuddlePaths } from '../../paths.js';
@@ -21,7 +24,10 @@ export class AccountObservations {
       adapters: AdapterRegistry;
       profiles: Pick<ProfileStore, 'getSettings'>;
       paths: Pick<PuddlePaths, 'profilesDir'>;
-      sharedConfig: Pick<ProfileSharedConfig, 'applyAccountLogged'>;
+      sharedConfig: Pick<ProfileSharedConfig, 'applyAccountLogged'> &
+        Partial<Pick<ProfileSharedConfig, 'collectLaunchSettings'>>;
+      /** Session rows, for collecting stale per-launch files. Optional in tests. */
+      sessions?: Pick<SessionStore, 'get'>;
       ptys: PtyManager;
       background: HostBackgroundTasks;
     },
@@ -96,6 +102,14 @@ export class AccountObservations {
             const reason = error instanceof Error ? error.message : String(error);
             console.warn(`account ${id}: shared config not applied: ${reason}`);
           }
+          // Per-launch files of sessions that will not launch on this account
+          // again: deleted, archived or migrated away. A resume rewrites its file.
+          try {
+            await this.collectLaunchSettings(account);
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            console.warn(`account ${id}: stale launch settings not collected: ${reason}`);
+          }
           // Missing binaries must not turn stored credentials into a logout.
           if (!adapter.checkLoggedIn || !isBinaryAvailable(adapter)) return;
         }
@@ -107,6 +121,24 @@ export class AccountObservations {
         return;
       }
       this.deps.accounts.setLoggedIn(id, loggedIn);
+    });
+  }
+
+  private async collectLaunchSettings(account: Account): Promise<void> {
+    const collect = this.deps.sharedConfig.collectLaunchSettings;
+    const sessions = this.deps.sessions;
+    if (!collect || !sessions) return;
+    await collect.call(this.deps.sharedConfig, account, (sessionId) => {
+      let session: Pick<Session, 'account_id' | 'status'>;
+      try {
+        session = sessions.get(sessionId);
+      } catch (error) {
+        // Only a missing row means the session is gone. Any other failure
+        // aborts the pass, so no file is removed on a guess.
+        if (error instanceof ApiError && error.status === 404) return false;
+        throw error;
+      }
+      return session.account_id === account.id && session.status !== 'archived';
     });
   }
 

@@ -265,6 +265,57 @@ function projectSetting(file: string): unknown {
   return undefined;
 }
 
+/** A file younger than this may belong to a create whose session row is not inserted yet. */
+const COLLECT_AFTER_MS = 60 * 60 * 1000;
+
+/** `<session-id>.json`, and the temporary name a write uses before its rename. */
+const LAUNCH_FILE = /^([A-Za-z0-9][A-Za-z0-9-]{0,127})\.json$/;
+const TEMPORARY_FILE = /^\.[A-Za-z0-9][A-Za-z0-9-]{0,127}\.[0-9a-f]{12}$/;
+
+/**
+ * Removes launch files whose session `keep` no longer wants, and temporary
+ * files a crashed write left, when older than an hour. Every launch rewrites
+ * its file, so a session that launches again gets a new one. Regular files
+ * named as Puddle names them are the only ones touched. A symlinked folder
+ * is refused. Returns how many files were removed.
+ */
+export function collectLaunchSettings(
+  configDir: string,
+  keep: (sessionId: string) => boolean,
+  now = Date.now(),
+): number {
+  const folder = join(configDir, LAUNCH_SETTINGS_DIR);
+  let entries;
+  try {
+    const stat = lstatSync(folder);
+    if (stat.isSymbolicLink()) {
+      throw new ForeignPathError(folder, 'is a symlink Puddle did not create');
+    }
+    if (!stat.isDirectory()) throw new ForeignPathError(folder, 'not a directory');
+    entries = readdirSync(folder, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+    throw error;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const launchFile = LAUNCH_FILE.exec(entry.name);
+    if (!launchFile && !TEMPORARY_FILE.test(entry.name)) continue;
+    if (launchFile && keep(launchFile[1]!)) continue;
+    const file = join(folder, entry.name);
+    try {
+      const stat = lstatSync(file);
+      if (!stat.isFile() || now - stat.mtimeMs < COLLECT_AFTER_MS) continue;
+      unlinkSync(file);
+      removed += 1;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  return removed;
+}
+
 /** Removes the session's file. A link or folder in its place is refused, not followed. */
 function removeLaunchSettings(file: string): void {
   try {

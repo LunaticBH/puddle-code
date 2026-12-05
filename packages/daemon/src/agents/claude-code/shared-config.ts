@@ -11,7 +11,7 @@ import {
 } from '../accounts/shared-files.js';
 import { checkKeyLedger, checkKeyOverlay, syncKeyOverlay } from '../accounts/shared-keys.js';
 import { syncLinkedFolder, type LinkedFolder } from '../accounts/shared-links.js';
-import { writeClaudeLaunchSettings } from './launch-settings.js';
+import { collectLaunchSettings, writeClaudeLaunchSettings } from './launch-settings.js';
 import { claudeSettingsOverlay } from './shared-settings.js';
 import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
 
@@ -131,6 +131,9 @@ export const claudeSharedConfig: SharedConfigHooks = {
   },
   launchSettings(account, launch) {
     return writeClaudeLaunchSettings(account.config_dir, launch);
+  },
+  collectLaunchSettings(account, keep) {
+    return collectLaunchSettings(account.config_dir, keep);
   },
 };
 

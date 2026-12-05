@@ -296,6 +296,16 @@ export interface SharedConfigHooks {
    * Optional: without it a launch carries nothing extra.
    */
   launchSettings?(account: Pick<Account, 'config_dir'>, launch: SharedLaunchContext): Promise<void>;
+  /**
+   * Removes stale per-launch files of sessions `keep` rejects, whether the
+   * setting is on or off, and returns how many went. Runs at startup. A file
+   * written moments ago is spared, since its session row may not exist yet.
+   * Optional: pairs with `launchSettings`.
+   */
+  collectLaunchSettings?(
+    account: Pick<Account, 'config_dir'>,
+    keep: (sessionId: string) => boolean,
+  ): number;
 }
 
 /**

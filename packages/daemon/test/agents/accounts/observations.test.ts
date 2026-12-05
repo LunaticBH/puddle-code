@@ -3,11 +3,12 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { profileSettingsSchema, type Account } from '@puddle/shared';
+import { profileSettingsSchema, type Account, type Session } from '@puddle/shared';
 import { AccountObservations } from '../../../src/agents/accounts/observations.js';
 import type { SharedConfigReport } from '../../../src/agents/adapter.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import type { AccountStore } from '../../../src/db/stores/accounts.js';
+import { ApiError } from '../../../src/http/errors.js';
 import { HostBackgroundTasks } from '../../../src/host/lifecycle/background.js';
 import type { PtyManager } from '../../../src/pty/pty-manager.js';
 import { fakeAdapter } from '../../helpers/daemon-fixtures.js';
@@ -20,6 +21,10 @@ function fixture(
     floor?: (account: Pick<Account, 'config_dir'>, days: number) => void;
     /** Stands in for ProfileSharedConfig.applyAccountLogged. */
     shared?: (account: Account) => Promise<SharedConfigReport | null>;
+    /** Stands in for ProfileSharedConfig.collectLaunchSettings. */
+    collect?: (account: Account, keep: (sessionId: string) => boolean) => Promise<number>;
+    /** Session rows by id, for the launch file collection. */
+    sessions?: Record<string, Pick<Session, 'account_id' | 'status'>>;
     /** Place the config dir inside the profiles tree (true) or outside it. */
     owned?: boolean;
     days?: number;
@@ -62,7 +67,17 @@ function fixture(
       getSettings: () => profileSettingsSchema.parse({ transcriptRetentionDays: options.days }),
     },
     paths: { profilesDir },
-    sharedConfig: { applyAccountLogged: options.shared ?? (async () => null) },
+    sharedConfig: {
+      applyAccountLogged: options.shared ?? (async () => null),
+      ...(options.collect ? { collectLaunchSettings: options.collect } : {}),
+    },
+    sessions: {
+      get: (id: string) => {
+        const row = options.sessions?.[id];
+        if (!row) throw ApiError.notFound('session', id);
+        return row as Session;
+      },
+    },
     ptys: ptys as PtyManager,
     background,
   });
@@ -330,6 +345,64 @@ describe('account authentication observations', () => {
       await f.close();
       expect(shared).toHaveBeenCalledOnce();
     } finally {
+      await f.close();
+    }
+  });
+
+  it('collects launch files at startup, keeping only sessions that still launch on the account', async () => {
+    const order: string[] = [];
+    let keep: ((sessionId: string) => boolean) | undefined;
+    const f = fixture({
+      owned: true,
+      shared: async () => {
+        order.push('shared');
+        return null;
+      },
+      collect: async (_account, keepSession) => {
+        order.push('collect');
+        keep = keepSession;
+        return 0;
+      },
+      sessions: {
+        running: { account_id: 1, status: 'running' },
+        stopped: { account_id: 1, status: 'stopped' },
+        archived: { account_id: 1, status: 'archived' },
+        migrated: { account_id: 2, status: 'running' },
+      },
+    });
+    f.check.mockImplementation(async () => {
+      order.push('check');
+      return true;
+    });
+    try {
+      f.observer.refresh();
+      await f.close();
+      expect(order).toEqual(['shared', 'collect', 'check']);
+      expect(keep?.('running')).toBe(true);
+      expect(keep?.('stopped')).toBe(true);
+      expect(keep?.('archived')).toBe(false);
+      expect(keep?.('migrated')).toBe(false);
+      expect(keep?.('deleted')).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('still checks the login when collecting launch files throws', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const f = fixture({
+      owned: true,
+      collect: async () => {
+        throw new Error('collection broke');
+      },
+    });
+    try {
+      f.observer.refresh();
+      await f.close();
+      expect(f.check).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/account 1: .*launch settings/));
+    } finally {
+      warn.mockRestore();
       await f.close();
     }
   });

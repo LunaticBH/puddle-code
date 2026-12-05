@@ -221,6 +221,26 @@ export class ProfileSharedConfig {
     });
   }
 
+  /**
+   * Removes the account's stale per-launch files (SPEC §5, "Per-repository
+   * shared memory") of sessions `keep` rejects, whether the setting is on or
+   * off, so files from when it was on go too. Runs under the same mutex as
+   * `prepareLaunch`, after the owned-directory check. 0 for an agent without
+   * the hook.
+   */
+  async collectLaunchSettings(
+    account: Account,
+    keep: (sessionId: string) => boolean,
+  ): Promise<number> {
+    const hooks = this.hooksFor(account.agent_type);
+    const collect = hooks?.collectLaunchSettings;
+    if (!hooks || !collect) return 0;
+    return this.deps.mutex.run(this.key(account.agent_type, account.profile_id), async () => {
+      assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
+      return collect.call(hooks, account, keep);
+    });
+  }
+
   /** `applyAccount` that logs a failure by account id (a path at most) and returns null. */
   async applyAccountLogged(account: Account): Promise<SharedConfigReport | null> {
     try {

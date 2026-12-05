@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,6 +26,7 @@ import { fakeAdapter } from '../helpers/daemon-fixtures.js';
 import {
   claudeProjectKey,
   claudeStoreKey,
+  collectLaunchSettings,
   launchSettingsArgs,
   launchSettingsPath,
   writeClaudeLaunchSettings,
@@ -438,6 +440,48 @@ describe('launch settings file', () => {
       process.env.PATH = path;
     }
     expect(readFileSync(launchSettingsPath(configDir, SESSION), 'utf8')).toBe(before);
+  });
+
+  it('collects files of sessions that no longer launch on the account, sparing fresh ones', async () => {
+    const { configDir, sharedDir, storeRoot } = dirs();
+    const repo = realpathSync(initRepo());
+    const live = SESSION;
+    const gone = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+    const fresh = '9e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a';
+    for (const sessionId of [live, gone, fresh]) {
+      await writeClaudeLaunchSettings(configDir, {
+        sessionId,
+        launchDir: repo,
+        sharedDir,
+        storeRoot,
+        retentionDays: 30,
+      });
+    }
+    const folder = join(configDir, 'puddle-launch');
+    // A temporary file a crashed write left behind, and something not Puddle's.
+    writeFileSync(join(folder, `.${gone}.0123456789ab`), '{}');
+    writeFileSync(join(folder, 'notes.txt'), 'kept');
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    for (const name of [`${live}.json`, `${gone}.json`, `.${gone}.0123456789ab`, 'notes.txt']) {
+      utimesSync(join(folder, name), old, old);
+    }
+    const removed = collectLaunchSettings(configDir, (sessionId) => sessionId === live);
+    expect(removed).toBe(2);
+    expect(readdirSync(folder).sort()).toEqual(
+      [`${fresh}.json`, `${live}.json`, 'notes.txt'].sort(),
+    );
+    expect(collectLaunchSettings(dirs().configDir, () => false)).toBe(0);
+  });
+
+  it('refuses to collect through a symlinked launch folder', () => {
+    const { root, configDir } = dirs();
+    const outside = join(root, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, `${SESSION}.json`), '{}');
+    utimesSync(join(outside, `${SESSION}.json`), new Date(0), new Date(0));
+    symlinkSync(outside, join(configDir, 'puddle-launch'));
+    expect(() => collectLaunchSettings(configDir, () => false)).toThrow(/symlink/);
+    expect(existsSync(join(outside, `${SESSION}.json`))).toBe(true);
   });
 
   it('accepts only an absolute directory for autoMemoryDirectory', () => {

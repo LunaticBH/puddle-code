@@ -13,6 +13,7 @@ import {
   rmdirSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -998,5 +999,23 @@ describe('per-launch memory settings', () => {
     const other = account('other', 'fake');
     await manager.prepareLaunch(other, SESSION, realpathSync(initRepo()), 3650);
     expect(existsSync(join(other.config_dir, 'puddle-launch'))).toBe(false);
+    expect(await manager.collectLaunchSettings(other, () => false)).toBe(0);
+  });
+
+  it('collects stale launch files even while the setting is off, and never outside the tree', async () => {
+    const work = account('work');
+    turnOn();
+    await manager.prepareLaunch(work, SESSION, realpathSync(initRepo()), 3650);
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(launchFile(work), old, old);
+    profiles.patchSettings(profileId, { sharedAgentConfig: false });
+    expect(await manager.collectLaunchSettings(work, () => true)).toBe(0);
+    expect(existsSync(launchFile(work))).toBe(true);
+    expect(await manager.collectLaunchSettings(work, () => false)).toBe(1);
+    expect(existsSync(launchFile(work))).toBe(false);
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-foreign-collect-'));
+    await expect(
+      manager.collectLaunchSettings({ ...work, config_dir: outside }, () => false),
+    ).rejects.toThrow(/outside the Puddle profiles directory/);
   });
 });

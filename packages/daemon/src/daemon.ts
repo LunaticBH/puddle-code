@@ -376,6 +376,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       profiles,
       paths,
       sharedConfig,
+      sessions,
       ptys,
       background: upkeep,
     });
