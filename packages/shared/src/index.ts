@@ -166,3 +166,4 @@ export * from './huddle/components/session.js';
 export * from './huddle/components/completion.js';
 export * from './huddle/authoring/bundle.js';
 export * from './api/huddle/tools/authoring.js';
+export * from './host-path.js';
