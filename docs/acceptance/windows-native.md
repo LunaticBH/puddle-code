@@ -391,3 +391,37 @@ figures above are the measure each package is compared with.
   the Linux re-check. No `RuntimeHost` starts on Windows yet: the runtime protocol's host paths
   accept only `/`-rooted paths, so a Windows `launch.json` does not parse (recorded in the plan's
   deviations). The second-account squatter test stays manual.
+
+### S2-3 Prebuilt ConPTY helper and console stop primitives
+
+- Built: the ConPTY helper is now a prebuilt executable, `puddle-conpty.exe`, compiled from one
+  source file (`packages/daemon/src/pty/conpty-helper.cs`, the fork's C# moved verbatim) by the
+  .NET Framework 4 `csc` that ships with Windows. `pnpm --filter @puddle/daemon build` runs
+  `scripts/build-conpty-helper.mjs` after `tsc -b`, which writes `dist\bin\puddle-conpty.exe` on
+  Windows and does nothing elsewhere. The daemon finds the helper only beside its own modules
+  (`conpty-helper-path.ts`), never through PATH or an environment variable. The helper greets with
+  `ready 1`, and a helper that greets otherwise is refused as one that cannot start. It gains a `job`
+  verb (in a job, kill on close, breakaway allowed), and `inheritedJob()` starts it detached to read
+  the job its caller was started in. The PowerShell `Add-Type` launch is gone, with no fallback.
+  The fork's console identification and stop modules (`conpty-teardown`, `conpty-console-list`,
+  `own-console`, `pty-spawn`, `windows-console`, `xterm-windows-pty`) and their tests are carried
+  over with imports adjusted. No production code calls any of it yet. `node-pty` is pinned to
+  exactly 1.1.0. The daemon tests compile the helper once per source into
+  `packages/daemon/node_modules/.cache/puddle-conpty/<sha256>/` from a global setup, and the process
+  guard uses the helper's own `isConptyHelper`.
+- Run on Windows: the new files `conpty-attribution`, `conpty-console-list`, `conpty-helper`,
+  `conpty-helper-exe`, `conpty-teardown`, `own-console` and `windows-pty` under `test/pty` pass (105
+  tests with the guard's own files) and joined the gate (169 files). They include the fork's helper
+  suites against the real executable with real ConPTYs and `cmd.exe` and `node` children, the build
+  producing an AnyCPU console image (stage 1 PE reader), the `ready 1` greeting, `alive` and `job`
+  answers, `job` inside a kill-on-close job and a breakaway job (`test/helpers/job-host.cs`, compiled
+  into the test's temporary directory), the helper ending with its kill-on-close job, and the node-pty
+  1.1.0 internals the teardown relies on. The shared tests (53 files, 426 tests), typecheck, lint and
+  the whole daemon gate in three shards (162 files before this package, 1,077 tests passed and 6
+  skipped) pass. No test process was left running.
+- Not verified: `job` outside any job. This machine's shell runs inside a job that forbids breaking
+  away, so no process started here runs outside every job. The test instead checks that a helper
+  started with `CREATE_BREAKAWAY_FROM_JOB` reads the same job as one started detached, and asserts
+  `ok 0 0 0` only on a host whose test run is in no job. The arm64 run of the AnyCPU executable, CI
+  runners' `csc`, and the Linux run of the new files (the real cases skip off Windows) are not
+  verified here. Builds differ byte for byte because this `csc` has no `/deterministic` switch.

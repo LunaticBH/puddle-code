@@ -92,8 +92,14 @@ packages/daemon/test/notebooks/notebook-environments.test.ts
 packages/daemon/test/notebooks/notebook-execution.test.ts
 packages/daemon/test/notebooks/notebook-maintenance.test.ts
 packages/daemon/test/notebooks/notebook-widgets.test.ts
+packages/daemon/test/pty/conpty-attribution.test.ts
+packages/daemon/test/pty/conpty-console-list.test.ts
+packages/daemon/test/pty/conpty-helper-exe.test.ts
+packages/daemon/test/pty/conpty-helper.test.ts
+packages/daemon/test/pty/conpty-teardown.test.ts
 packages/daemon/test/pty/device-replies.test.ts
 packages/daemon/test/pty/foreground-process.test.ts
+packages/daemon/test/pty/own-console.test.ts
 packages/daemon/test/pty/screen/allowance.test.ts
 packages/daemon/test/pty/screen/bounds.test.ts
 packages/daemon/test/pty/screen/capture.test.ts
@@ -109,6 +115,7 @@ packages/daemon/test/pty/status-detector.test.ts
 packages/daemon/test/pty/terminal-mouse-state.test.ts
 packages/daemon/test/pty/terminal-screen-state.test.ts
 packages/daemon/test/pty/terminal-theme.test.ts
+packages/daemon/test/pty/windows-pty.test.ts
 packages/daemon/test/pty/ws-compression.test.ts
 packages/daemon/test/pty/ws-gateway-output.test.ts
 packages/daemon/test/runtime/execution/signals/allowance.test.ts
