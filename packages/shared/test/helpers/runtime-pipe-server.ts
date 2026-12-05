@@ -8,10 +8,12 @@ import { ipcPath, ipcProof, listenPrivate } from '../../src/node/security.js';
  * - `error`: a 1.2 owner or a squatter that refuses the request;
  * - `garbage`: a frame that is no runtime message;
  * - `silent`: accepts and never answers;
- * - `close`: closes at once, as an owner at its connection limit does.
+ * - `close`: closes at once, as an owner at its connection limit does;
+ * - `trickle`: announces a long frame and then sends one byte at a time,
+ *   each well inside an idle timeout, so the frame never completes.
  */
 export type RuntimePipeBehaviour =
-  'prove' | 'wrong-proof' | 'error' | 'garbage' | 'silent' | 'close';
+  'prove' | 'wrong-proof' | 'error' | 'garbage' | 'silent' | 'close' | 'trickle';
 
 function frame(value: unknown): Buffer {
   const json = Buffer.from(JSON.stringify(value), 'utf8');
@@ -31,6 +33,7 @@ export async function runtimePipeServer(
   const scope = `runtime:${runtimeId}`;
   const chunks: Buffer[] = [];
   const sockets = new Set<Socket>();
+  const timers = new Set<NodeJS.Timeout>();
   const server: Server = await listenPrivate(ipcPath(home, scope), (socket) => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
@@ -64,11 +67,25 @@ export async function runtimePipeServer(
           frame({ t: 'error', id: request.id, code: 'invalid_request', message: 'unknown' }),
         );
       else if (behaviour === 'garbage') socket.write(frame({ hello: 'world' }));
+      else if (behaviour === 'trickle') {
+        const header = Buffer.alloc(4);
+        header.writeUInt32BE(4000, 0);
+        socket.write(header);
+        const timer = setInterval(() => {
+          if (!socket.destroyed) socket.write(Buffer.from(' '));
+        }, 50);
+        timers.add(timer);
+        socket.on('close', () => {
+          clearInterval(timer);
+          timers.delete(timer);
+        });
+      }
     });
   });
   return {
     received: () => Buffer.concat(chunks),
     close: async () => {
+      for (const timer of timers) clearInterval(timer);
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },

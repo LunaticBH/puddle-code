@@ -1,12 +1,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkIpcProof,
   initialisePrivateHome,
   ipcChallenge,
+  ipcPath,
   ipcProof,
   proveRuntimePipe,
   rotateIpcNonce,
@@ -23,6 +24,12 @@ function home(): string {
   const path = join(parent, '.puddle');
   initialisePrivateHome(path);
   return path;
+}
+/** A runtime id for the home; on POSIX its /tmp socket directory is removed after the test. */
+function runtimeOf(home: string): string {
+  const id = randomUUID();
+  if (process.platform !== 'win32') temporary.push(dirname(ipcPath(home, `runtime:${id}`)));
+  return id;
 }
 
 /**
@@ -82,7 +89,7 @@ describe('runtime pipe probe', () => {
     ['silent', 'unavailable'],
   ])('reads a server that answers %s as %s', async (behaviour, expected) => {
     const a = home();
-    const runtime = randomUUID();
+    const runtime = runtimeOf(a);
     const server = await runtimePipeServer(a, runtime, behaviour);
     try {
       expect(await proveRuntimePipe(a, runtime, 500)).toBe(expected);
@@ -100,16 +107,34 @@ describe('runtime pipe probe', () => {
   });
 
   it('reads a runtime nothing serves as absent', async () => {
-    expect(await proveRuntimePipe(home(), randomUUID(), 500)).toBe('absent');
+    const a = home();
+    expect(await proveRuntimePipe(a, runtimeOf(a), 500)).toBe('absent');
   });
 
   it('does not take another home’s proof', async () => {
     const a = home();
-    const runtime = randomUUID();
+    const runtime = runtimeOf(a);
     // The server knows a's pipe name but can read only home b.
     const server = await runtimePipeServer(a, runtime, 'prove', home());
     try {
       expect(await proveRuntimePipe(a, runtime, 500)).toBe('foreign');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('gives up at its deadline on a server that trickles a frame that never completes', async () => {
+    const a = home();
+    const runtime = runtimeOf(a);
+    const server = await runtimePipeServer(a, runtime, 'trickle');
+    try {
+      const started = Date.now();
+      const state = await Promise.race([
+        proveRuntimePipe(a, runtime, 300),
+        new Promise<string>((resolve) => setTimeout(() => resolve('still waiting'), 3000)),
+      ]);
+      expect(state).toBe('unavailable');
+      expect(Date.now() - started).toBeLessThan(2000);
     } finally {
       await server.close();
     }

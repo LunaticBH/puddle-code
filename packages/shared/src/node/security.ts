@@ -525,14 +525,17 @@ export function proveRuntimePipe(
     }
     const socket = connect(path);
     let settled = false;
+    // An absolute deadline: an idle timeout would restart on every byte a
+    // squatter trickles in.
+    const deadline = setTimeout(() => settle('unavailable'), timeoutMs);
     const settle = (state: RuntimePipeState) => {
       if (settled) return;
       settled = true;
+      clearTimeout(deadline);
       socket.destroy();
       resolvePipe(state);
     };
     let buffer = Buffer.alloc(0);
-    socket.setTimeout(timeoutMs, () => settle('unavailable'));
     socket.once('error', (err: NodeJS.ErrnoException) =>
       settle(err.code === 'ENOENT' ? 'absent' : 'unavailable'),
     );
