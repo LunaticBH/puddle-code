@@ -12,7 +12,7 @@ import {
   type RuntimeResponse,
   type RuntimeState,
 } from '@puddle/shared';
-import { ipcPath, privatePath } from '@puddle/shared/node';
+import { checkIpcEndpoint, checkIpcProof, ipcChallenge, ipcPath } from '@puddle/shared/node';
 import { readRuntimeFrames, writeRuntimeFrame } from './framing.js';
 
 export class RuntimeConnectionLost extends Error {
@@ -31,6 +31,17 @@ export class RuntimeRequestRejected extends Error {
     readonly request: RuntimeRequest['t'],
   ) {
     super(message);
+  }
+}
+
+/**
+ * A Windows runtime pipe whose server did not prove it can read the home: no
+ * `proven` answer to the challenge, or a wrong one. Nothing else was sent to
+ * it, neither the launch secret nor controller authority.
+ */
+export class RuntimeServerUnproven extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('Runtime pipe server did not prove it can read the Puddle home', options);
   }
 }
 
@@ -91,9 +102,58 @@ export class RuntimeClient extends EventEmitter {
     home: string,
     launch: RuntimeLaunch,
     controller: RuntimeControllerRecord,
+    platform: NodeJS.Platform = process.platform,
   ): Promise<RuntimeClient> {
-    const path = ipcPath(home, `runtime:${launch.identity.runtime_id}`);
-    privatePath(path);
+    const client = await RuntimeClient.connect(home, launch, platform);
+    try {
+      await client.request({
+        t: 'hello',
+        protocol: RUNTIME_PROTOCOL_VERSION,
+        runtime_id: launch.identity.runtime_id,
+        incarnation: launch.identity.incarnation,
+        secret: launch.secret,
+        controller_id: controller.id,
+        controller_epoch: controller.epoch,
+      });
+      return client;
+    } catch (error) {
+      client.close();
+      throw error;
+    }
+  }
+
+  /**
+   * Ask the owner to stop gracefully, as SIGTERM does on POSIX. The launch
+   * secret is its authority; no controller is bound or replaced. On Windows
+   * the server proves itself first, as for `hello`.
+   */
+  static async requestShutdown(
+    home: string,
+    launch: RuntimeLaunch,
+    platform: NodeJS.Platform = process.platform,
+  ): Promise<void> {
+    const client = await RuntimeClient.connect(home, launch, platform);
+    try {
+      await client.request({
+        t: 'shutdown',
+        runtime_id: launch.identity.runtime_id,
+        incarnation: launch.identity.incarnation,
+        secret: launch.secret,
+      });
+    } finally {
+      client.close();
+    }
+  }
+
+  /** Connected, and on Windows proven, but not yet authenticated. */
+  private static async connect(
+    home: string,
+    launch: RuntimeLaunch,
+    platform: NodeJS.Platform,
+  ): Promise<RuntimeClient> {
+    const scope = `runtime:${launch.identity.runtime_id}`;
+    const path = ipcPath(home, scope);
+    checkIpcEndpoint(path, platform);
     const socket = connect(path);
     const client = new RuntimeClient(socket);
     try {
@@ -112,19 +172,33 @@ export class RuntimeClient extends EventEmitter {
           reject(error);
         });
       });
-      await client.request({
-        t: 'hello',
-        protocol: RUNTIME_PROTOCOL_VERSION,
-        runtime_id: launch.identity.runtime_id,
-        incarnation: launch.identity.incarnation,
-        secret: launch.secret,
-        controller_id: controller.id,
-        controller_epoch: controller.epoch,
-      });
+      // A named pipe's name can be squatted by another account once its owner
+      // stops. POSIX clients keep `hello` as their first frame: a 1.2 owner
+      // destroys a connection whose first request it does not know.
+      if (platform === 'win32') await client.prove(home, scope);
       return client;
     } catch (error) {
       client.close();
       throw error;
+    }
+  }
+
+  private async prove(home: string, scope: string): Promise<void> {
+    const challenge = ipcChallenge();
+    const timer = setTimeout(() => this.close(), RUNTIME_LIMITS.handshakeMs);
+    let proof: string | undefined;
+    let cause: unknown;
+    try {
+      const reply = await this.request({ t: 'challenge', challenge });
+      if (reply.t === 'proven') proof = reply.proof;
+    } catch (error) {
+      cause = error;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!checkIpcProof(home, scope, challenge, proof)) {
+      this.close();
+      throw new RuntimeServerUnproven(cause === undefined ? undefined : { cause });
     }
   }
 
@@ -135,7 +209,10 @@ export class RuntimeClient extends EventEmitter {
     const request = runtimeRequestSchema.parse({
       ...value,
       id: randomUUID(),
-      ...(value.t === 'hello' ? {} : { sequence: this.commandCursor + 1 }),
+      // Handshake and launch-authority requests carry no controller sequence.
+      ...(value.t === 'hello' || value.t === 'challenge' || value.t === 'shutdown'
+        ? {}
+        : { sequence: this.commandCursor + 1 }),
     });
     if ('sequence' in request) this.commandCursor = request.sequence;
     return new Promise((resolve, reject) => {

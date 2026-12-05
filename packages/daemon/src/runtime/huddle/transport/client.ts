@@ -13,7 +13,8 @@ import {
   type HuddleOwnerState,
   type RuntimeControllerRecord,
 } from '@puddle/shared';
-import { ipcPath, privatePath } from '@puddle/shared/node';
+import { checkIpcEndpoint, ipcPath } from '@puddle/shared/node';
+import { ApiError } from '../../../http/errors.js';
 import { readRuntimeFrames, writeRuntimeFrame } from '../../transport/framing.js';
 import { RuntimeConnectionLost } from '../../transport/client.js';
 
@@ -72,11 +73,23 @@ export class HuddleOwnerClient extends EventEmitter {
     socket.on('error', () => this.close());
     socket.on('close', () => this.close());
   }
-  static async open(home: string, launch: HuddleOwnerLaunch, controller: RuntimeControllerRecord) {
+  static async open(
+    home: string,
+    launch: HuddleOwnerLaunch,
+    controller: RuntimeControllerRecord,
+    platform: NodeJS.Platform = process.platform,
+  ) {
+    // A huddle owner answers no pipe challenge: on Windows its pipe could not
+    // be proven before the launch secret is sent, so it is never opened.
+    if (platform === 'win32')
+      throw ApiError.conflict(
+        'huddle_runtime_unavailable',
+        'Huddles are not available on Windows hosts yet',
+      );
     if (!supportsHuddleRuntime(launch.capabilities))
       throw new Error('Huddle launch requires unsupported runtime capabilities');
     const path = ipcPath(home, `runtime:${launch.identity.runtime_id}`);
-    privatePath(path);
+    checkIpcEndpoint(path, platform);
     const socket = connect(path);
     const client = new HuddleOwnerClient(socket);
     try {

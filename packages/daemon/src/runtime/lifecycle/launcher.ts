@@ -58,6 +58,8 @@ export type RuntimeLaunchConfiguration = {
   kind?: RuntimeSupervisor['kind'];
   /** Supervisor command runner; isolated integration tests supply a fake supervisor. */
   run?: CompilationCommandRunner;
+  /** The host platform; process.platform by default. */
+  platform?: NodeJS.Platform;
 } & (
   | {
       /** Read the independent runtime selector for every new launch. */
@@ -104,7 +106,20 @@ export class RuntimeLauncher {
     };
   }
 
+  /**
+   * No stage of the Windows port runs huddle owners yet: refuse a launch or a
+   * recovery before anything is dispatched or connected to.
+   */
+  private refuseWindowsHuddle(): void {
+    if ((this.configuration.platform ?? process.platform) === 'win32')
+      throw ApiError.conflict(
+        'huddle_runtime_unavailable',
+        'Huddles are not available on Windows hosts yet',
+      );
+  }
+
   selectedHuddleRelease() {
+    this.refuseWindowsHuddle();
     if (!('installed' in this.configuration))
       throw ApiError.conflict(
         'huddle_runtime_unavailable',
@@ -115,6 +130,7 @@ export class RuntimeLauncher {
 
   async checkHuddleAvailable() {
     this.admission.assertOpen();
+    this.refuseWindowsHuddle();
     const lifetime = await this.lifetime();
     const selected = this.selectedHuddleRelease();
     this.admission.assertOpen();
@@ -131,6 +147,7 @@ export class RuntimeLauncher {
     options: { autoStartOnly?: boolean; after?: 'owner-crash'; automatic?: boolean } = {},
   ): Promise<void> {
     return this.admit(async () => {
+      this.refuseWindowsHuddle();
       const lifetime = await this.lifetime();
       const selected = this.selectedHuddleRelease();
       const { autoStartOnly = false, automatic = false } = options;
@@ -226,6 +243,7 @@ export class RuntimeLauncher {
 
   launchHuddle(sessionId: string, options: HuddleLaunchOptions): Promise<void> {
     return this.admit(async () => {
+      this.refuseWindowsHuddle();
       const lifetime = await this.lifetime();
       const selected = this.selectedHuddleRelease();
       await launchHuddleOwner(

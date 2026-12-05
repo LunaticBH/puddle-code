@@ -78,9 +78,19 @@ const daemon = await startDaemon({
 const lease = daemon.authority.create();
 atomicPrivateJson(join(home, 'test-daemon-ready.json'), { port: daemon.port, token: lease.token });
 let stopping = false;
-for (const signal of ['SIGTERM', 'SIGINT'] as const)
-  process.on(signal, () => {
-    if (stopping) return;
-    stopping = true;
-    void daemon.stop().then(() => process.exit(0));
+const stop = () => {
+  if (stopping) return;
+  stopping = true;
+  void daemon.stop().then(() => process.exit(0));
+};
+for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, stop);
+// SIGTERM terminates a Windows process outright, so the fixture there also
+// stops gracefully on a `stop` line on its stdin.
+if (process.platform === 'win32') {
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk: string) => {
+    input += chunk;
+    if (input.split(/\r?\n/).includes('stop')) stop();
   });
+}

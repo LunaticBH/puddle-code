@@ -1,5 +1,21 @@
 # The puddle communication protocol
 
+Private agent/terminal runtime protocol **1.3** adds three additive messages for
+Windows runtime owners. The request `challenge` (`{t, id, challenge}`, 64 lower-case
+hex characters) is sent only by Windows clients, only as the first frame of a
+connection, and the owner answers `proven` (`{t, id, proof}`) with the home's
+`ipcProof` for scope `runtime:<id>`. The client checks the proof before it sends
+`hello` with the launch secret, and closes the connection without sending anything
+else when the proof is missing or wrong. A POSIX owner answers `challenge` with
+`invalid_request`, and POSIX clients keep `hello` as their first frame, so a 1.3
+POSIX client still adopts a running 1.2 owner. The request `shutdown`
+(`{t, id, runtime_id, incarnation, secret}`) stops the owner gracefully, as
+SIGTERM does. Its authority is the launch secret and identity alone, before or
+after `hello`, it binds no controller and carries no sequence, and a repeat while
+stopping answers `ok`. In this release only Windows code sends it. Compatibility
+still compares the major version only. No new error codes. Application 28.36,
+remote framing and database versions are unchanged.
+
 Application **28.36** adds optional private desktop notification-profile registration
 and an optional `profileId` on notification claims. The renderer capability-detects
 `setNotificationProfile`; older shells receive the original claim shape. Main binds

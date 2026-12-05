@@ -8,3 +8,15 @@ Past releases: see docs/changelogs/.
 # Changelog
 
 ## [Unreleased]
+
+### Daemon
+
+#### Changed
+
+- Refuse huddle launch and recovery on Windows hosts with `huddle_runtime_unavailable` before anything is dispatched or connected to.
+
+### Runtime
+
+#### Added
+
+- Runtime protocol 1.3: Windows clients make a runtime owner prove it can read the Puddle home before sending it the launch secret, and any holder of the launch secret can stop an owner gracefully with the new `shutdown` request.

@@ -7,7 +7,7 @@ import {
 } from './native-turns.js';
 
 /** Private daemon ↔ runtime contract, independent of the application and remote protocols. */
-export const RUNTIME_PROTOCOL_VERSION = { major: 1, minor: 2 } as const;
+export const RUNTIME_PROTOCOL_VERSION = { major: 1, minor: 3 } as const;
 
 export const RUNTIME_LIMITS = {
   frameBytes: 8 * 1024 * 1024,
@@ -42,6 +42,7 @@ const path = text.refine(
   'Absolute host path required',
 );
 const protocol = z.object({ major: sequence, minor: sequence });
+const hex64 = z.string().regex(/^[a-f0-9]{64}$/);
 const terminalName = z.string().regex(/^(agent|shell-[1-9][0-9]{0,5})$/);
 const size = { cols: z.number().int().min(1).max(1000), rows: z.number().int().min(1).max(1000) };
 const environmentName = z
@@ -359,9 +360,26 @@ export const runtimeRequestSchema = z.discriminatedUnion('t', [
     protocol,
     runtime_id: id,
     incarnation: id,
-    secret: z.string().regex(/^[a-f0-9]{64}$/),
+    secret: hex64,
     controller_id: id,
     controller_epoch: sequence,
+  }),
+  /**
+   * 1.3, Windows clients only: the first frame of a connection, before `hello`.
+   * The owner answers `proven` with `ipcProof(home, 'runtime:<id>', challenge)`,
+   * so a client sends the launch secret only to a server that can read the home.
+   */
+  z.object({ t: z.literal('challenge'), id, challenge: hex64 }),
+  /**
+   * 1.3: stop the owner gracefully, as SIGTERM does. Authorised by the launch
+   * secret and identity alone, before or after `hello`, never by a controller.
+   */
+  z.object({
+    t: z.literal('shutdown'),
+    id,
+    runtime_id: id,
+    incarnation: id,
+    secret: hex64,
   }),
   z.object({ t: z.literal('inspect'), id, sequence }),
   z.object({
@@ -481,6 +499,8 @@ export const runtimeResponseSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('attention-preview'), id, attention_id: id, text: z.string().max(4096) }),
   z.object({ t: z.literal('state'), id, state: runtimeStateSchema }),
   z.object({ t: z.literal('ok'), id }),
+  /** 1.3: the answer to `challenge`. */
+  z.object({ t: z.literal('proven'), id, proof: hex64 }),
   z.object({
     t: z.literal('env-cleared'),
     id,

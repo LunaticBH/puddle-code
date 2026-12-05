@@ -1,4 +1,3 @@
-import { timingSafeEqual } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, openSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -30,6 +29,7 @@ import {
 } from '../pty/pty-manager.js';
 import { readRuntimeFrames, writeRuntimeFrame } from './transport/framing.js';
 import { RuntimeRequestQueue } from './transport/requests.js';
+import { RuntimeLaunchAuthority } from './transport/launch-authority.js';
 import { runtimeJsonRetainedBytes } from './transport/encoding.js';
 import { RuntimeBufferBudget } from './resources/budget.js';
 import { readRuntimeController } from './ownership/storage.js';
@@ -50,6 +50,17 @@ import { TerminalAgentMonitor } from '../sessions/terminal-agent-monitor.js';
 import { TerminalProcessReader } from '../pty/foreground-process.js';
 import { RuntimeTitles } from './state/titles.js';
 import { prepareRuntimeLifetime } from './lifecycle/lifetime.js';
+
+export interface RuntimeHostOptions {
+  /** The platform whose handshake the owner speaks; process.platform by default. */
+  platform?: NodeJS.Platform;
+  /**
+   * Called once, after the reply, when a holder of the launch secret sends
+   * `shutdown`. The owner process stops and exits here, as on SIGTERM. By
+   * default the host only stops.
+   */
+  onShutdown?: (host: RuntimeHost) => void;
+}
 
 /** One process owns one runtime. No application database or public HTTP server. */
 export class RuntimeHost {
@@ -90,12 +101,14 @@ export class RuntimeHost {
   private agent: RuntimeAgent | null = null;
   private releaseLifetime: (() => void) | null = null;
   private closingAgent: Promise<void> | null = null;
+  private readonly authority: RuntimeLaunchAuthority;
   readonly launch: RuntimeLaunch;
 
   private constructor(
     private readonly home: string,
     private readonly build: string,
     private readonly memory: RuntimeOwnerMemory,
+    options: RuntimeHostOptions,
   ) {
     this.directory = memory.directory;
     this.claim = memory.claim;
@@ -110,6 +123,13 @@ export class RuntimeHost {
     );
     try {
       this.launch = memory.launch;
+      const onShutdown = options.onShutdown ?? ((host: RuntimeHost) => void host.stop());
+      this.authority = new RuntimeLaunchAuthority(
+        home,
+        this.launch,
+        options.platform ?? process.platform,
+        () => onShutdown(this),
+      );
       this.binding = {
         segment_id: this.launch.identity.runtime_id,
         session_id: this.launch.identity.session_id,
@@ -171,9 +191,10 @@ export class RuntimeHost {
     id: string,
     build: string,
     adapters = new AdapterRegistry(defaultAdapters),
+    options: RuntimeHostOptions = {},
   ): Promise<RuntimeHost> {
     const memory = await RuntimeOwnerMemory.open(home, id);
-    const host = new RuntimeHost(home, build, memory);
+    const host = new RuntimeHost(home, build, memory, options);
     try {
       host.releaseLifetime = await prepareRuntimeLifetime(home, host.launch);
       host.server = await listenPrivate(ipcPath(home, `runtime:${id}`), (socket) =>
@@ -582,15 +603,17 @@ export class RuntimeHost {
       () => !socket.destroyed,
       () => socket.destroy(),
     );
+    let frames = 0;
     const stop = readRuntimeFrames(
       socket,
       (value) => {
         const request = runtimeRequestSchema.parse(value);
+        const first = frames++ === 0;
         const bytes = runtimeJsonRetainedBytes(request);
         if (
           !requests.enqueue(bytes, async () => {
             try {
-              await this.handle(socket, request);
+              await this.handle(socket, request, first);
             } catch (error) {
               this.reply(socket, {
                 t: 'error',
@@ -631,22 +654,21 @@ export class RuntimeHost {
     );
   }
 
-  private async handle(socket: Socket, request: RuntimeRequest): Promise<void> {
+  private async handle(socket: Socket, request: RuntimeRequest, first: boolean): Promise<void> {
     const fail = (code: Extract<RuntimeResponse, { t: 'error' }>['code'], message: string) =>
       this.reply(socket, { t: 'error', id: request.id, code, message });
+    // Before the controller check, as `hello` is: neither needs a controller.
+    if (request.t === 'challenge' || request.t === 'shutdown') {
+      this.authority.answer(request, first, (response) => this.reply(socket, response));
+      return;
+    }
     if (request.t === 'hello') {
       if (!compatibleRuntimeProtocol(request.protocol)) {
         fail('incompatible', 'Unsupported runtime protocol');
         return;
       }
-      const sameSecret = timingSafeEqual(
-        Buffer.from(request.secret, 'hex'),
-        Buffer.from(this.launch.secret, 'hex'),
-      );
       if (
-        !sameSecret ||
-        request.runtime_id !== this.launch.identity.runtime_id ||
-        request.incarnation !== this.launch.identity.incarnation ||
+        !this.authority.authorises(request) ||
         !this.authorised(request.controller_id, request.controller_epoch)
       ) {
         fail('unauthorised', 'Runtime authority rejected');

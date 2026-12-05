@@ -13,6 +13,7 @@ import {
   runtimeLaunchSchema,
   huddleOwnerLaunchSchema,
   runtimeStateSchema,
+  type RuntimeCommand,
   type RuntimeLaunch,
   type RuntimeState,
 } from '@puddle/shared';
@@ -120,11 +121,7 @@ afterAll(() => {
 afterEach(async () => {
   for (const client of clients.splice(0)) client.close();
   for (const child of children.splice(0)) {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, 'exit');
-      child.kill('SIGTERM');
-      await exited;
-    }
+    if (child.exitCode === null && child.signalCode === null) await stopFixtureProcess(child);
   }
   for (const controller of controllers.splice(0)) controller.release();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
@@ -132,6 +129,69 @@ afterEach(async () => {
     rmSync(directory, { recursive: true, force: true });
   socketDirectories.clear();
 });
+
+/** What each launched fixture process is, so Windows can stop it gracefully. */
+const fixtureProcesses = new WeakMap<ChildProcess, { home: string; id: string; entry: string }>();
+
+/**
+ * Stop a fixture process gracefully and wait for its exit. POSIX sends
+ * SIGTERM, as before. On Windows a signal terminates the process outright,
+ * so a runtime owner is asked over its proven pipe with the launch secret
+ * (runtime `shutdown`), the test daemon gets a `stop` line on its stdin, and
+ * only what does not exit in time is terminated.
+ */
+export async function stopFixtureProcess(child: ChildProcess): Promise<void> {
+  const exited = once(child, 'exit');
+  if (process.platform !== 'win32') {
+    child.kill('SIGTERM');
+    await exited;
+    return;
+  }
+  const fixture = fixtureProcesses.get(child);
+  try {
+    if (fixture?.entry === 'daemon-owner.mjs') child.stdin?.end('stop\n');
+    else if (fixture && fixture.entry !== 'controller.mjs') {
+      const raw = readRuntimeJson(join(runtimeDirectory(fixture.home, fixture.id), 'launch.json'));
+      await RuntimeClient.requestShutdown(fixture.home, runtimeLaunchSchema.parse(raw));
+    } else child.kill();
+  } catch {
+    child.kill();
+  }
+  const timer = setTimeout(() => child.kill(), 15_000);
+  try {
+    await exited;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The fixture's main command: `/bin/sh` on POSIX, as before, and `node.exe` on Windows. */
+export function fixtureCommand(home: string, platform = process.platform): RuntimeCommand {
+  if (platform === 'win32') {
+    const root = process.env.SystemRoot ?? 'C:\\Windows';
+    const system = join(root, 'System32');
+    return {
+      file: process.execPath,
+      args: ['-i'],
+      cwd: home,
+      env: {
+        USERPROFILE: home,
+        SystemRoot: root,
+        PATH: `${dirname(process.execPath)};${system}`,
+      },
+      cols: 80,
+      rows: 24,
+    };
+  }
+  return {
+    file: '/bin/sh',
+    args: [],
+    cwd: home,
+    env: { HOME: home, PATH: '/usr/bin:/bin', PS1: 'runtime> ' },
+    cols: 80,
+    rows: 24,
+  };
+}
 
 export function environment(home: string): NodeJS.ProcessEnv {
   // Deliberately do not inherit the coding agent's orchestration variables.
@@ -142,9 +202,15 @@ export function launchOwner(home: string, id: string, entry = 'puddler.mjs', pat
   socketDirectories.set(dirname(ipcPath(home, `runtime:${id}`)), home);
   const child = spawn(process.execPath, [join(bundleDir, entry), '--home', home, '--runtime', id], {
     env: { ...environment(home), ...(path ? { PATH: path } : {}) },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    // On Windows the test daemon stops on a `stop` line, not on SIGTERM.
+    stdio: [
+      process.platform === 'win32' && entry === 'daemon-owner.mjs' ? 'pipe' : 'ignore',
+      'pipe',
+      'pipe',
+    ],
     detached: true,
   });
+  fixtureProcesses.set(child, { home, id, entry });
   children.push(child);
   let errors = '';
   child.stderr?.on('data', (chunk: Buffer) => {
@@ -207,14 +273,7 @@ export function prepare(provider?: 'interactive' | 'headless') {
       canonical_worktree_path: home,
     },
     secret: randomBytes(32).toString('hex'),
-    main: {
-      file: '/bin/sh',
-      args: [],
-      cwd: home,
-      env: { HOME: home, PATH: '/usr/bin:/bin', PS1: 'runtime> ' },
-      cols: 80,
-      rows: 24,
-    },
+    main: fixtureCommand(home),
     ...(provider
       ? {
           provider: {

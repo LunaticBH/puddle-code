@@ -2,11 +2,15 @@ import { placement } from '../helpers/runtime-placement.js';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { runtimeStateSchema, type RuntimeState } from '@puddle/shared';
-import { atomicPrivateJson } from '@puddle/shared/node';
+import { describe, expect, it, vi } from 'vitest';
+import { runtimeStateSchema, type RuntimeLaunch, type RuntimeState } from '@puddle/shared';
+import { atomicPrivateJson, checkIpcProof, ipcChallenge, ipcPath } from '@puddle/shared/node';
 import { RuntimeClient } from '../../src/runtime/transport/client.js';
+import { RuntimeHost } from '../../src/runtime/host.js';
+import { encodeRuntimeFrame, readRuntimeFrames } from '../../src/runtime/transport/framing.js';
 import {
   connectRuntimeOwner,
   retireMissingRuntime,
@@ -29,7 +33,36 @@ import {
   children,
   environment,
   bundleDir,
+  prepare,
+  admitFixtureOwner,
 } from '../helpers/runtime-fixture.js';
+
+/** Raw frames over one connection to an owner's pipe; the replies to them, in order. */
+async function exchange(home: string, launch: RuntimeLaunch, requests: unknown[]) {
+  const socket = connect(ipcPath(home, `runtime:${launch.identity.runtime_id}`));
+  await once(socket, 'connect');
+  const replies: Array<Record<string, unknown>> = [];
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Owner did not answer')), 5000);
+      readRuntimeFrames(
+        socket,
+        (value) => {
+          replies.push(value as Record<string, unknown>);
+          if (replies.length === requests.length) {
+            clearTimeout(timer);
+            resolve();
+          }
+        },
+        reject,
+      );
+      for (const request of requests) socket.write(encodeRuntimeFrame(request));
+    });
+  } finally {
+    socket.destroy();
+  }
+  return replies;
+}
 
 describe('isolated runtime host', () => {
   it('retains the same shell process and in-memory variables when its controller is replaced', async () => {
@@ -308,5 +341,98 @@ describe('isolated runtime host', () => {
         controller.record,
       ),
     ).rejects.toMatchObject({ code: 'unauthorised' });
+  });
+
+  it('refuses a pipe challenge on POSIX without creating the home’s ipc-key', async () => {
+    const { home, launch, client } = await setup();
+    const [reply] = await exchange(home, launch, [
+      { t: 'challenge', id: randomUUID(), challenge: ipcChallenge() },
+    ]);
+    expect(reply).toMatchObject({ t: 'error', code: 'invalid_request' });
+    expect(existsSync(join(home, 'ipc-key'))).toBe(false);
+    // The owner and its controller connection carry on.
+    await expect(client.request({ t: 'inspect' })).resolves.toMatchObject({ t: 'state' });
+  });
+
+  it('stops on a launch-secret shutdown: final events reach the controller, then a disconnect', async () => {
+    const { home, launch, client, owner } = await setup();
+    const events: string[] = [];
+    client.on('event', (event: { t: string }) => events.push(event.t));
+    const disconnected = once(client, 'disconnected');
+    const exited = once(owner.child, 'exit');
+    await RuntimeClient.requestShutdown(home, launch);
+    await disconnected;
+    expect(events).toContain('exit');
+    const [code] = await exited;
+    expect(code).toBe(0);
+    expect(
+      runtimeStateSchema.parse(
+        readRuntimeJson(join(runtimeDirectory(home, launch.identity.runtime_id), 'state.json')),
+      ).state,
+    ).toBe('exited');
+  });
+
+  it('refuses a shutdown without the launch secret or incarnation, with no effect', async () => {
+    const { home, launch, client } = await setup();
+    const shutdown = {
+      t: 'shutdown',
+      runtime_id: launch.identity.runtime_id,
+      incarnation: launch.identity.incarnation,
+      secret: launch.secret,
+    };
+    const replies = await exchange(home, launch, [
+      { ...shutdown, id: randomUUID(), secret: '0'.repeat(64) },
+      { ...shutdown, id: randomUUID(), incarnation: randomUUID() },
+    ]);
+    expect(replies.map((reply) => reply.code)).toEqual(['unauthorised', 'unauthorised']);
+    await expect(client.request({ t: 'inspect' })).resolves.toMatchObject({
+      t: 'state',
+      state: { state: 'running' },
+    });
+  });
+
+  it('speaks the Windows handshake when its platform is injected', async () => {
+    const { home, launch, controller } = prepare();
+    admitFixtureOwner(home, launch.identity.runtime_id);
+    const onShutdown = vi.fn();
+    const host = await RuntimeHost.start(
+      home,
+      launch.identity.runtime_id,
+      'runtime-test',
+      undefined,
+      {
+        platform: 'win32',
+        onShutdown,
+      },
+    );
+    try {
+      // The challenge comes first and the proof is checked before hello.
+      const client = await RuntimeClient.open(home, launch, controller.record, 'win32');
+      clients.push(client);
+      expect(client.state?.identity).toEqual(launch.identity);
+      // A challenge is answered only as a connection's first frame.
+      const challenge = ipcChallenge();
+      const [proven, repeated] = await exchange(home, launch, [
+        { t: 'challenge', id: randomUUID(), challenge },
+        { t: 'challenge', id: randomUUID(), challenge: ipcChallenge() },
+      ]);
+      expect(proven).toMatchObject({ t: 'proven' });
+      expect(
+        checkIpcProof(
+          home,
+          `runtime:${launch.identity.runtime_id}`,
+          challenge,
+          proven!.proof as string,
+        ),
+      ).toBe(true);
+      expect(repeated).toMatchObject({ t: 'error', code: 'invalid_request' });
+      // Shutdown is answered on every request, and acted on once.
+      await RuntimeClient.requestShutdown(home, launch, 'win32');
+      await RuntimeClient.requestShutdown(home, launch, 'win32');
+      expect(onShutdown).toHaveBeenCalledTimes(1);
+      expect(onShutdown).toHaveBeenCalledWith(host);
+    } finally {
+      await host.stop();
+    }
   });
 });

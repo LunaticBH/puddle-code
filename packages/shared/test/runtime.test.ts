@@ -146,11 +146,46 @@ describe('private runtime protocol', () => {
     expect(() => parseRuntimeMessage({ t: 123 })).toThrow();
   });
   it('negotiates independently of release versions and accepts additive minors', () => {
-    expect(RUNTIME_PROTOCOL_VERSION).toEqual({ major: 1, minor: 2 });
+    expect(RUNTIME_PROTOCOL_VERSION).toEqual({ major: 1, minor: 3 });
     expect(compatibleRuntimeProtocol({ major: 1, minor: 0 })).toBe(true);
     expect(compatibleRuntimeProtocol({ major: 1, minor: 99 })).toBe(true);
     expect(compatibleRuntimeProtocol({ major: 2, minor: 0 })).toBe(false);
     expect(compatibleRuntimeProtocol({ major: 0, minor: 99 })).toBe(false);
+  });
+
+  it('carries a pipe challenge, its proof and an authenticated shutdown (1.3)', () => {
+    const hex = 'ab'.repeat(32);
+    const challenge = { t: 'challenge', id: randomUUID(), challenge: hex };
+    expect(runtimeRequestSchema.safeParse(challenge).success).toBe(true);
+    for (const value of ['AB'.repeat(32), 'ab'.repeat(31), 'zz'.repeat(32), '', undefined])
+      expect(runtimeRequestSchema.safeParse({ ...challenge, challenge: value }).success).toBe(
+        false,
+      );
+    expect(runtimeRequestSchema.safeParse({ ...challenge, id: 'any' }).success).toBe(false);
+
+    const shutdown = {
+      t: 'shutdown',
+      id: randomUUID(),
+      runtime_id: randomUUID(),
+      incarnation: randomUUID(),
+      secret: hex,
+    };
+    const parsed = runtimeRequestSchema.parse(shutdown);
+    // Launch authority, never controller authority or a command sequence.
+    expect(parsed).toEqual(shutdown);
+    expect('sequence' in parsed).toBe(false);
+    expect(runtimeRequestSchema.safeParse({ ...shutdown, secret: 'ab'.repeat(16) }).success).toBe(
+      false,
+    );
+    expect(runtimeRequestSchema.safeParse({ ...shutdown, incarnation: undefined }).success).toBe(
+      false,
+    );
+    expect(runtimeRequestSchema.safeParse({ ...shutdown, runtime_id: 'x' }).success).toBe(false);
+
+    const proven = { t: 'proven', id: randomUUID(), proof: hex };
+    expect(parseRuntimeMessage(proven)).toEqual(proven);
+    expect(() => parseRuntimeMessage({ ...proven, proof: 'ab' })).toThrow();
+    expect(() => parseRuntimeMessage({ ...proven, proof: undefined })).toThrow();
   });
 
   it('requires both terminal generation and monotonic command sequence for input', () => {
