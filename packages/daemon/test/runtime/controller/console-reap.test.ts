@@ -1,9 +1,12 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ConsoleReapResult } from '../../../src/pty/console-reap.js';
 import { ptyRootsFile, writePtyRoots } from '../../../src/pty/pty-roots.js';
-import { RuntimeReconciler } from '../../../src/runtime/controller/reconcile.js';
+import {
+  CONSOLE_REAP_HOLD_MS,
+  RuntimeReconciler,
+} from '../../../src/runtime/controller/reconcile.js';
 import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
 
@@ -28,13 +31,19 @@ function setup(platform: NodeJS.Platform) {
   const id = f.binding.runtime_id;
   const retired = join(runtimeDirectory(f.home, id), 'retired.json');
   const calls: Array<{ file: string; retiredAlready: boolean }> = [];
+  const boots: Array<string | null> = [];
   let finish: (() => void) | null = null;
-  const reapConsoles = vi.fn(async (file: string): Promise<ConsoleReapResult> => {
-    calls.push({ file, retiredAlready: existsSync(retired) });
-    if (hold) await new Promise<void>((resolve) => (finish = resolve));
-    return { outcome: 'reaped', ended: 0 };
-  });
+  let outcome: ConsoleReapResult['outcome'] = 'reaped';
+  const reapConsoles = vi.fn(
+    async (file: string, ownerBoot: string | null): Promise<ConsoleReapResult> => {
+      calls.push({ file, retiredAlready: existsSync(retired) });
+      boots.push(ownerBoot);
+      if (hold) await new Promise<void>((resolve) => (finish = resolve));
+      return { outcome, ended: 0 };
+    },
+  );
   let hold = false;
+  let clock = 1_000_000;
   const reconciler = new RuntimeReconciler({
     home: f.home,
     db: f.db,
@@ -44,6 +53,7 @@ function setup(platform: NodeJS.Platform) {
     events: f.events,
     platform,
     reapConsoles,
+    now: () => clock,
   });
   fixtures.push({ f, reconciler });
   return {
@@ -54,8 +64,12 @@ function setup(platform: NodeJS.Platform) {
     reapConsoles,
     reconciler,
     rootsFile: ptyRootsFile(runtimeDirectory(f.home, id)),
+    boots,
     holdReaps: () => (hold = true),
     finish: () => finish?.(),
+    /** What the stand-in reap answers from now on. */
+    answer: (next: ConsoleReapResult['outcome']) => (outcome = next),
+    advance: (ms: number) => (clock += ms),
   };
 }
 
@@ -74,7 +88,19 @@ it('reaps nothing off Windows', async () => {
   }
 });
 
-it('still retires when the reap fails, leaving its record for a later reaper', async () => {
+it('tells the reap the boot the owner’s launch recorded', async () => {
+  const s = setup('win32');
+  const launch = join(runtimeDirectory(s.f.home, s.id), 'launch.json');
+  const boot = '0f0e0d0c-0b0a-4908-8706-050403020100';
+  writeFileSync(
+    launch,
+    JSON.stringify({ ...JSON.parse(readFileSync(launch, 'utf8')), boot_id: boot }),
+  );
+  expect(await s.reconciler.retire(s.id)).toBe(true);
+  expect(s.boots).toEqual([boot]);
+});
+
+it('retires when a failed reap leaves no record behind', async () => {
   const s = setup('win32');
   s.reapConsoles.mockRejectedValueOnce(new Error('helper lost'));
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -83,6 +109,41 @@ it('still retires when the reap fails, leaving its record for a later reaper', a
   } finally {
     warn.mockRestore();
   }
+  expect(existsSync(s.retired)).toBe(true);
+});
+
+it('holds retirement for a bounded time while the reap keeps the record', async () => {
+  for (const kept of ['unavailable', 'incomplete', 'rejected'] as const) {
+    const s = setup('win32');
+    writePtyRoots(s.rootsFile, { pid: 999_999, createdAtMs: 1 }, []);
+    if (kept === 'rejected') s.reapConsoles.mockRejectedValue(new Error('helper lost'));
+    else s.answer(kept);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      // Kept: discovery tries again later, and each try reaps again.
+      expect(await s.reconciler.retire(s.id)).toBe(false);
+      s.advance(CONSOLE_REAP_HOLD_MS - 1);
+      expect(await s.reconciler.retire(s.id)).toBe(false);
+      expect(existsSync(s.retired)).toBe(false);
+      expect(s.reapConsoles).toHaveBeenCalledTimes(2);
+      // Past the bound, the runtime retires and the record stays for another reaper.
+      s.advance(1);
+      expect(await s.reconciler.retire(s.id)).toBe(true);
+      expect(existsSync(s.retired)).toBe(true);
+      expect(existsSync(s.rootsFile)).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  }
+});
+
+it('retires once a later reap succeeds', async () => {
+  const s = setup('win32');
+  writePtyRoots(s.rootsFile, { pid: 999_999, createdAtMs: 1 }, []);
+  s.answer('unavailable');
+  expect(await s.reconciler.retire(s.id)).toBe(false);
+  s.answer('reaped');
+  expect(await s.reconciler.retire(s.id)).toBe(true);
   expect(existsSync(s.retired)).toBe(true);
 });
 
@@ -105,8 +166,32 @@ it('has maintenance reap a recorded Windows owner once before retiring its resul
   expect(existsSync(s.retired)).toBe(false);
   s.finish();
   await vi.waitFor(() => expect(s.reconciler.retireResultReservations(s.id)).toBe(false));
-  // Asked once: a record the reap kept (no helper, say) does not hold retirement.
+  // Asked once: a record the reap left and did not keep (an owner still
+  // running, say) does not hold retirement.
   expect(s.reapConsoles).toHaveBeenCalledOnce();
+  expect(existsSync(s.retired)).toBe(true);
+});
+
+it('has maintenance reap again while a kept record holds retirement, for a bounded time', async () => {
+  const s = setup('win32');
+  ended(s);
+  writePtyRoots(s.rootsFile, { pid: 999_999, createdAtMs: 1 }, []);
+  s.answer('unavailable');
+  expect(s.reconciler.retireResultReservations(s.id)).toBe(true);
+  // Each pass once the kept reap has settled reaps again, and asks to come back.
+  await vi.waitFor(() => {
+    expect(s.reconciler.retireResultReservations(s.id)).toBe(true);
+    expect(s.reapConsoles).toHaveBeenCalledTimes(2);
+  });
+  expect(existsSync(s.retired)).toBe(false);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    s.advance(CONSOLE_REAP_HOLD_MS);
+    await vi.waitFor(() => expect(s.reconciler.retireResultReservations(s.id)).toBe(false));
+  } finally {
+    warn.mockRestore();
+  }
+  expect(s.reapConsoles).toHaveBeenCalledTimes(2);
   expect(existsSync(s.retired)).toBe(true);
 });
 
