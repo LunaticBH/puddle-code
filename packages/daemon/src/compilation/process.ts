@@ -28,6 +28,13 @@ export interface CompilationCommand {
   detached?: boolean;
   /** Internal lock descriptors retained by command descendants; never browser input. */
   inheritedFds?: number[];
+  /**
+   * Windows: let the command's children find programmes in its working
+   * directory, as in a console (a build calling a sibling tool). Set only by
+   * the compilation providers; host-management commands keep the daemon's
+   * NoDefaultCurrentDirectoryInExePath. Ignored on POSIX, which never searches it.
+   */
+  searchWorkingDirectory?: boolean;
 }
 
 export interface CompilationCommandResult {
@@ -116,11 +123,12 @@ export function windowsCompilationSpawn(command: CompilationCommand): {
   if (command.inheritedFds?.length) {
     throw new Error('Inherited descriptors are not supported on Windows');
   }
-  // Without the daemon's own NoDefaultCurrentDirectoryInExePath setting, the
-  // command's children (a build script calling a sibling tool) find
-  // programmes in the working directory as they would in a console.
+  // A provider's compile command drops the daemon's own
+  // NoDefaultCurrentDirectoryInExePath setting, so its children (a build
+  // script calling a sibling tool) find programmes in the working directory
+  // as they would in a console. Every other command keeps it.
   const env = { ...(command.env ?? process.env) };
-  restoreCurrentDirectorySearch(env, 'win32');
+  if (command.searchWorkingDirectory) restoreCurrentDirectorySearch(env, 'win32');
   const resolved = resolveSpawn(command.file, command.args, {
     platform: 'win32',
     env,

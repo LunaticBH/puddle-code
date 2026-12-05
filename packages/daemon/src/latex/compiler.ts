@@ -117,6 +117,7 @@ export async function compileLatex(options: CompileOptions): Promise<LatexBuildR
       args,
       cwd,
       env,
+      searchWorkingDirectory: true,
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     };
     appendLog(logPath, `\n$ ${JSON.stringify([file, ...args])}\n`);

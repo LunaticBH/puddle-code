@@ -206,6 +206,7 @@ export class CodeProvider implements CompilationProvider {
           const result = await (this.deps.runner ?? runCompilationCommand)({
             ...command,
             ...context,
+            searchWorkingDirectory: true,
           });
           output += result.stdout + result.stderr;
         }
