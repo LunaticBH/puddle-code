@@ -1,9 +1,9 @@
 # Native Windows hosts and clients
 
-Status, 2026-12-05: no stage of the native rebuild has been built on `windows-native`. The branch
-holds repository hygiene only. Upstream base: v0.5.10 (`5b4f5dd9`). Design intent is in
-[the roadmap](../roadmap/windows-native.md). This document records delivered code and its
-verification.
+Status, 2026-12-05: stage 1 (shared platform layer) is built on `windows-native` and verified on
+Windows 11 x64. Its Linux run is pending. No later stage has been started. Upstream base: v0.5.10
+(`5b4f5dd9`). Design intent is in [the roadmap](../roadmap/windows-native.md). This document
+records delivered code and its verification.
 
 **Nothing in this document is a support claim until its row says verified.** The support matrix
 and the unverified items below are carried over from the original port on ref `fork/windows-port`
@@ -13,7 +13,9 @@ on `windows-native`.
 
 ## What `windows-native` holds
 
-At the time of writing the branch is three commits ahead of upstream `main`, tip `f93a2dae`:
+Beyond upstream `main` the branch holds the three repository hygiene commits below, the rebuild's
+design documents (`e408eb77`, `509a9c7a`) and stage 1, whose commits are listed under its
+acceptance procedure.
 
 | Commit     | Change                                                                                                                                                         | Origin                  | Verification                                                                             |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------- |
@@ -26,14 +28,14 @@ run.
 
 ## Stages
 
-| Stage                                                          | State                              | Tests run | Platform |
-| -------------------------------------------------------------- | ---------------------------------- | --------- | -------- |
-| 1. Shared platform layer                                       | Not started                        | None      | None     |
-| 2. Terminals and process control through the runtime owners    | Not started                        | None      | None     |
-| 3. Agent adapters, execution providers and file and git routes | Not started                        | None      | None     |
-| 4. CLI and SSH                                                 | Not started                        | None      | None     |
-| 5. Web UI                                                      | Not started                        | None      | None     |
-| 6. Desktop app, packaging and CI                               | Not started (hygiene commits only) | None      | None     |
+| Stage                                                          | State                              | Tests run                               | Platform       |
+| -------------------------------------------------------------- | ---------------------------------- | --------------------------------------- | -------------- |
+| 1. Shared platform layer                                       | Built, Linux run pending           | `@puddle/shared` tests, typecheck, lint | Windows 11 x64 |
+| 2. Terminals and process control through the runtime owners    | Not started                        | None                                    | None           |
+| 3. Agent adapters, execution providers and file and git routes | Not started                        | None                                    | None           |
+| 4. CLI and SSH                                                 | Not started                        | None                                    | None           |
+| 5. Web UI                                                      | Not started                        | None                                    | None           |
+| 6. Desktop app, packaging and CI                               | Not started (hygiene commits only) | None                                    | None           |
 
 ## Support matrix carried over
 
@@ -129,10 +131,123 @@ PowerShell version, Node's version and the result.
 
 ### Stage 1: shared platform layer
 
-> **Placeholder: stage not built.** Planned checks: `pnpm test` and `pnpm lint` on Windows and on
-> Linux, the posix-invariance snapshot unchanged, every `ipcPath` user exercised against proven
-> pipes on Windows, and a home outside the profile accepted, repaired or refused as the fork
-> specified. Results: none.
+Built. Every module is in `packages/shared` and nothing in the daemon, CLI or desktop calls the new
+Windows code yet, so the stage has no user-visible behaviour.
+
+| Commit     | Change                                                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------- |
+| `a4a58e0c` | `syncPrivateDirectory` checks the directory but does not flush it on Windows                                  |
+| `f8e9ed21` | The two installation tests that assert POSIX mode bits skip only those assertions on Windows                  |
+| `6b50f674` | Platform foundation: `host-path.ts`, `environment.ts`, `executables.ts`, `rename.ts`, `windows-spawn.ts`      |
+| `c1d19274` | Task Scheduler and WMI (`windows-tasks.ts`) and Windows architectures (`windows-arch.ts`)                     |
+| `cb6d68aa` | The process table (`windows-process-table.ts`), PE subsystems and stopping process trees (`processes.ts`)     |
+| `1afb7c63` | Home ACLs (`windows-acl.ts`), HMAC pipe names, server proofs and the home check in `security.ts`              |
+| `c56eb473` | Review: a deleted account's entry is removed by SID, and the home refusal names what could not be removed     |
+| `6e069226` | Review: a home that was shared while it held anything is restricted and refused, never repaired and adopted   |
+| `9c35b653` | Review: a verified home is checked again when another folder stands at its path                               |
+| `84a88312` | Review: a runtime pipe counts as served only while a process of this user runs that runtime                   |
+| `b81a112e` | Review: the IPC key and nonce are published whole by hard link, and a failed write removes its temporary file |
+| `0f6bb0ec` | Review: the fork's design record, `docs/windows.md`, which the code comments cite                             |
+
+#### Run
+
+| Check                                           | Where                                                                      | Result                                                   |
+| ----------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `pnpm exec vitest run --project @puddle/shared` | Windows 11 Pro 10.0.26300, x64, Windows PowerShell 5.1.26100, Node 24.14.1 | 53 files passed, 1 skipped. 415 tests passed, 14 skipped |
+| `pnpm typecheck`                                | Same machine                                                               | Passed                                                   |
+| `pnpm lint`                                     | Same machine                                                               | Passed                                                   |
+
+Run on 2026-12-05 at commit `0f6bb0ec`, from Windows PowerShell. Before the review fixes the same
+suite had 51 files and 398 tests passing.
+
+The Windows-only cases change real folder permissions with `icacls` and .NET inside temporary
+folders, serve real named pipes and read this process's owner. Every other Windows tool (Task
+Scheduler, WMI process creation, the process table in the tree tests) is a recorded stand-in. No
+scheduled task was registered and no daemon, owner or desktop app was started.
+
+#### Not yet run
+
+- The Linux run of the same suite, typecheck and lint: pending, to be filled in by the coordinator.
+- The full `pnpm test` on either platform. Only the `@puddle/shared` project was run.
+- A run with a second local Windows account (a real squatter on a pipe name, or a handle held
+  from while a home was shared). These cases are covered with stand-ins only.
+- Exercising every existing `ipcPath` user against proven pipes on Windows, which needs the
+  challenge and proof wiring deferred below.
+
+#### POSIX invariance
+
+The review found no POSIX regression at `1afb7c63`. The review fixes change only Windows branches
+and Windows-only modules (`windows-acl.ts`, `windows-process-table.ts`). The bodies of
+`privatePath`, `checkIpcEndpoint`, `privateDirectory`, `initialisePrivateHome`, `atomicPrivateJson`,
+`syncPrivateDirectory`, `readPrivateJson`, `ipcPath`, `listenPrivate` and `jsonLines` were compared
+mechanically between `1afb7c63` and `0f6bb0ec` and are identical. Two functions that POSIX can
+reach changed, and neither exists on `origin/main`: `rotateIpcNonce` is now async, and `homeSecret`
+(reached through `ipcProof`) publishes by hard link. The posix-invariance snapshot of SSH commands
+is not on this branch yet (see below).
+
+#### Fork pieces deferred out of stage 1
+
+- `windows-pipes.ts`, the challenge and proof exchange on the client side.
+- `windows-supervision.ts`, the resident supervisor's shared helpers.
+- `supervisor-control.ts`, the supervisor's private pipe contract.
+- The host control challenge on `open` and `shutdown` and its proof check in `host-control.ts`.
+- Every wire schema change, including the optional `challenge` and `proof` fields of host control.
+
+#### Roadmap stage 1 items not in this build
+
+The roadmap also lists these under stage 1. None is on the branch yet: the Windows boot identity
+(`installation/boot.ts`), the Windows installation lock (`host/installation/lock.ts`), the reparse
+point refusal in `security/claims.ts` and `runtime/resources/host/storage.ts`, the daemon's home
+handling in `config.ts` and `paths.ts`, the start-up switch for `NoDefaultCurrentDirectoryInExePath`
+in the CLI, daemon and runtime entry points, the posix-invariance snapshot and the process guard's
+Windows sweep.
+
+#### Differences from the fork
+
+- **Shared homes.** The fork gave a home outside the profile that other accounts could open the
+  protected DACL, then adopted it once every entry was the user's, and replaced its IPC key and
+  nonce. Stage 1 always sets the protected DACL, even while one of the home's pipes is served,
+  but adopts the home only if Puddle created it or it is empty once restricted. Refused now and
+  accepted by the fork: an existing home outside the profile whose DACL admits other principals
+  and that holds any entry, and a home whose `unverified` marker reads `shared` from an earlier
+  repair, even once its planted entries are removed. The refusal asks the user to stop any Puddle
+  running from it, move it aside and let Puddle create it again. Homes inside the profile, homes
+  already owner-only and fork homes repaired on an earlier run are unaffected.
+- **No rekey, and no served-pipe check in the home check.** With no repair of a non-empty home
+  there is nothing to rekey. The fork's served-pipe check guarded that rekey over `host`,
+  `install`, `supervisor` and `remote`, and the port first extended it over `runtime:<id>`,
+  `remote-<profile>` and `remote-write-<profile>`. After the review it guards only
+  `rotateIpcNonce`, over the runtime endpoints.
+- **`rotateIpcNonce`.** The fork replaced the nonce unconditionally. Stage 1 keeps it while a
+  runtime owner serves its pipe, because owners outlive the daemon and keep the name they started
+  with. A served `runtime:<id>` name counts only while a process running as the current user has
+  that runtime's `--runtime <id>` on its command line, read from the process table and
+  `Win32_Process.GetOwnerSid`. It is async and keeps the nonce when it cannot tell.
+- **icacls removal.** The fork removed every foreign principal in one icacls command, which fails
+  whole on a SID that maps to no account (status 1332). Stage 1 removes each principal with its
+  own call after cutting inheritance, purges the SIDs icacls refuses through .NET by SID, and
+  names in the refusal any principal that still could not be removed.
+- **Verified homes.** The fork remembered a verified home by its path. Stage 1 remembers the
+  folder's identity (`dev:ino`) and checks again when another folder stands at the path.
+- **IPC secrets.** The fork created the key and nonce with an exclusive open and wrote them
+  afterwards, so an interrupted creator left an empty file that blocked every pipe name. Stage 1
+  publishes them whole by hard link and removes its temporary file when a write fails.
+- **`syncPrivateDirectory`** gained a Windows branch that checks the directory and skips the
+  flush. Upstream added the function after the fork point.
+- **Tests.** The owner-only fixture test makes its home owner-only first, the wire-schema case of
+  the proof test waits for the protocol change, and tests sit under `test/platform`,
+  `test/processes` and `test/security`.
+
+#### Known limitations
+
+| Limitation                                                                                                                                                                                      | Closed by                                      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| A served runtime pipe is judged by its owner process, not by a proof from the pipe server. A `TODO(stage 2)` in `security.ts` marks the check to replace                                        | Stage 2 (runtime protocol 1.3)                 |
+| No Windows runtime owner exists yet, so the check that recognises one is tested with stand-ins only                                                                                             | Stage 2                                        |
+| Windows clients do not yet check a pipe server's proof before trusting it, and callers still check endpoints with `privatePath`                                                                 | The stage that lands the deferred wire changes |
+| Nothing outside `packages/shared` uses the stage 1 helpers                                                                                                                                      | Stages 2 to 4                                  |
+| A refused shared home must be moved aside by hand                                                                                                                                               | By design                                      |
+| IPC secrets need hard links. A volume without them (FAT, exFAT) cannot hold a home outside the profile anyway, because it has no ACLs and the home check refuses it (not tried on this machine) | By design                                      |
 
 ### Stage 2: terminals and process control through the runtime owners
 
