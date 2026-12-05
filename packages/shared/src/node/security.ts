@@ -116,14 +116,20 @@ function initialiseWindowsHome(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   privatePath(path, true);
   if (!existing) restrictNewWindowsHome(path);
-  // ipcPath runs this for every pipe name: PowerShell runs once per home.
+  // ipcPath runs this for every pipe name: PowerShell runs once per home,
+  // and again whenever another folder stands at its path (an account that
+  // can rename the home could swap in one it owns). On NTFS `dev` and `ino`
+  // are the volume serial number and the file ID.
   const identity = realpathSync.native(path).toLowerCase();
-  if (verifiedWindowsHomes.has(identity)) return;
+  const st = lstatSync(path, { bigint: true });
+  const folder = `${st.dev}:${st.ino}`;
+  if (verifiedWindowsHomes.get(identity) === folder) return;
   if (!insideWindowsProfile(identity)) assertPrivateWindowsHome(path, existing === null);
-  verifiedWindowsHomes.add(identity);
+  verifiedWindowsHomes.set(identity, folder);
 }
 
-const verifiedWindowsHomes = new Set<string>();
+/** Lower-cased real path → `dev:ino` of the folder that passed the check there. */
+const verifiedWindowsHomes = new Map<string, string>();
 let windowsUserSid: string | undefined;
 let windowsAclWarned = false;
 

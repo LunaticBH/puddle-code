@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,6 +69,22 @@ describe.skipIf(process.platform !== 'win32')('Windows home checks', () => {
       `Windows would not remove ${ORPHAN} from its permissions`,
     );
     expect(acl.restricted).toEqual([[home, ORPHAN]]);
+  });
+
+  it('checks the home again when another folder now stands at its path', () => {
+    const home = existingHome();
+    writeFileSync(join(home, 'state.json'), '{}');
+    const owned = `O:${USER}D:P(A;OICI;FA;;;${USER})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`;
+    acl.sddl = owned;
+    initialisePrivateHome(home);
+    initialisePrivateHome(home);
+    // Swapped in place for a folder that others could open and write.
+    renameSync(home, `${home}-verified`);
+    mkdirSync(home);
+    writeFileSync(join(home, 'ipc-key'), 'a'.repeat(64));
+    acl.sddl = `O:${USER}D:AI(A;OICIID;0x1301bf;;;AU)(A;OICIID;FA;;;${USER})`;
+    acl.after = owned;
+    expect(() => initialisePrivateHome(home)).toThrow('move the home aside');
   });
 
   describe('a home that was shared', () => {
