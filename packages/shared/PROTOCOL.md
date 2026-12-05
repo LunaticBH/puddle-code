@@ -10,6 +10,13 @@ With `detached_fresh_chats: 1` a supporting owner can instead report a
 exact originating placement and opens the fresh tab with the existing clear event.
 The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
 
+Application **28.38** adds the profile setting `sharedAgentConfig`, a boolean that
+defaults to `false`. When it turns on, the daemon seeds the profile's shared agent
+folder and copies its files into every account of the profile.
+`GET /api/profiles/:id/settings` now always returns it, and PATCH refuses a value
+that is not a boolean with 400. Older clients ignore the key. No runtime, database or
+remote-framing version changes.
+
 Application **28.37** adds the profile setting `transcriptRetentionDays`, an
 integer from 1 to 36500 that defaults to 3650. It is the floor Puddle applies to
 each account's own transcript retention (Claude Code's `cleanupPeriodDays`).

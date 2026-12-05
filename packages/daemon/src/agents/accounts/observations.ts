@@ -7,6 +7,7 @@ import type { PtyExitEvent, PtyManager } from '../../pty/pty-manager.js';
 import { isBinaryAvailable } from '../binary.js';
 import type { AdapterRegistry } from '../registry.js';
 import { applyRetentionFloor } from './retention.js';
+import type { ProfileSharedConfig } from './shared-config.js';
 
 /** Adapter-owned auth checks, tracked through daemon shutdown without reading credentials. */
 export class AccountObservations {
@@ -20,6 +21,7 @@ export class AccountObservations {
       adapters: AdapterRegistry;
       profiles: Pick<ProfileStore, 'getSettings'>;
       paths: Pick<PuddlePaths, 'profilesDir'>;
+      sharedConfig: Pick<ProfileSharedConfig, 'applyAccountLogged'>;
       ptys: PtyManager;
       background: HostBackgroundTasks;
     },
@@ -85,6 +87,14 @@ export class AccountObservations {
           } catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
             console.warn(`account ${id}: transcript retention floor not applied: ${reason}`);
+          }
+          // The profile's shared config, when it is on (SPEC §5). After the
+          // floor, so a failure here can never leave the floor unwritten.
+          try {
+            await this.deps.sharedConfig.applyAccountLogged(account);
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            console.warn(`account ${id}: shared config not applied: ${reason}`);
           }
           // Missing binaries must not turn stored credentials into a logout.
           if (!adapter.checkLoggedIn || !isBinaryAvailable(adapter)) return;

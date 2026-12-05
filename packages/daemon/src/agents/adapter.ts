@@ -182,6 +182,53 @@ export interface ConversationShareHooks {
 }
 
 /**
+ * Kinds of shared agent config (SPEC §5, "Shared profile config"). The list is
+ * complete from the start so later kinds need no new name.
+ */
+export type SharedConfigCategory =
+  'claude_md' | 'skills' | 'agents' | 'output_styles' | 'settings' | 'mcp_servers' | 'memory';
+
+/**
+ * How one shared item compares with an account's copy. `in_sync`: the account
+ * holds the shared version. `missing`: the account lacks the current shared
+ * version (an apply writes it). `local_change`: the account copy was changed
+ * there, so upkeep leaves it alone. `extra`: the account holds an item the
+ * shared folder no longer has. `conflict`: something Puddle will not touch
+ * sits in the way, such as a symlink. `not_checked`: not compared.
+ */
+export type SharedItemState =
+  'in_sync' | 'missing' | 'local_change' | 'extra' | 'conflict' | 'not_checked';
+
+/** Names and states only, never file content. `changed` is true when this pass wrote it. */
+export interface SharedConfigItem {
+  category: SharedConfigCategory;
+  name: string;
+  state: SharedItemState;
+  changed: boolean;
+}
+
+export interface SharedConfigReport {
+  items: SharedConfigItem[];
+}
+
+/**
+ * Shared profile config hooks. The core owns when they run, the mutex and the
+ * owned-directory checks. The adapter owns which files make up its config.
+ * Both directories are already checked to lie inside the profiles tree.
+ */
+export interface SharedConfigHooks {
+  /** Writes the initial shared files once, never replacing one that exists. */
+  seed(sharedDir: string): void;
+  /**
+   * Brings the account's copies up to date with the shared folder. A copy
+   * changed in the account is left alone and reported, never overwritten.
+   */
+  apply(account: Pick<Account, 'config_dir'>, sharedDir: string): SharedConfigReport;
+  /** The same comparison as `apply`, writing nothing. */
+  inspect(account: Pick<Account, 'config_dir'>, sharedDir: string): SharedConfigReport;
+}
+
+/**
  * One adapter per coding agent (SPEC §5). ALL agent-specific behaviour —
  * flags, env vars, session-file locations, status regexes — lives in the
  * adapter; core session logic stays agent-agnostic.
@@ -350,6 +397,11 @@ export interface AgentAdapter {
    * non-shareable and does nothing. All paths returned are absolute.
    */
   conversationShare?: ConversationShareHooks;
+  /**
+   * Shared profile config hooks (SPEC §5). Absent → the agent has no shared
+   * config and `ProfileSharedConfig` does nothing for its accounts.
+   */
+  sharedConfig?: SharedConfigHooks;
   /** Native conversation catalogue metadata and watch roots (SPEC §5). */
   conversationDiscovery?: ConversationDiscoveryHooks;
   /** The adapter has an exact lifecycle channel over the nonce-gated signal route. */

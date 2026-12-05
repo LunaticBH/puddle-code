@@ -26,6 +26,7 @@ import {
 } from './transcript-files.js';
 import { claudeUsage } from './usage.js';
 import { claudeConversationShare } from './share.js';
+import { claudeSharedConfig } from './shared-config.js';
 import { installStatusHooks } from './hooks.js';
 import { applyClaudeRetentionFloor } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
@@ -283,6 +284,7 @@ export const claudeCode: AgentAdapter = {
   // profile reads the SAME conversation JSONLs through its symlink, so
   // usageStats/hasConversation report identical conversations for them all.
   conversationShare: claudeConversationShare,
+  sharedConfig: claudeSharedConfig,
 
   conversationDiscovery: {
     watchRoots: (account) => [

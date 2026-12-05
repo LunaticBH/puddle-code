@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import type { Account } from '@puddle/shared';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { AdapterRegistry } from '../../src/agents/registry.js';
+import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import { openDatabase } from '../../src/db/db.js';
 import { AccountStore } from '../../src/db/stores/accounts.js';
 import { EventStore } from '../../src/db/stores/events.js';
@@ -216,6 +217,7 @@ export interface Fixture {
   worktrees: WorktreeManager;
   service: SessionService;
   share: ConversationShare;
+  sharedConfig: ProfileSharedConfig;
   adapters: AdapterRegistry;
   onboarding: MarkerFileSync;
   ids: { profile: string; account: number; repo: number; project: string; account2?: number };
@@ -363,6 +365,13 @@ export function fixture(
     worktrees,
     service,
     share,
+    sharedConfig: new ProfileSharedConfig({
+      accounts: stores.accounts,
+      adapters,
+      profiles: stores.profiles,
+      paths,
+      mutex: new KeyedMutex(),
+    }),
     adapters,
     onboarding,
     repoPath,

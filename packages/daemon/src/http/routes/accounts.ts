@@ -9,6 +9,7 @@ import {
   type LoginResponse,
 } from '@puddle/shared';
 import { applyRetentionFloor, applyRetentionFloorLogged } from '../../agents/accounts/retention.js';
+import type { ProfileSharedConfig } from '../../agents/accounts/shared-config.js';
 import type { AgentAdapter } from '../../agents/adapter.js';
 import { assertBinaryAvailable } from '../../agents/binary.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
@@ -33,6 +34,7 @@ export interface AccountRouteDeps {
   removals: RemovalStore;
   adapters: AdapterRegistry;
   share: ConversationShare;
+  sharedConfig: Pick<ProfileSharedConfig, 'applyAccountLogged'>;
   catalogue: ConversationCatalogue;
   projects: ProjectStore;
   ptys: PtyManager;
@@ -147,6 +149,9 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       } catch (e) {
         console.warn(`account ${account.id} conversation backfill failed: ${(e as Error).message}`);
       }
+      // The profile's shared config, when it is on (SPEC §5). Best-effort for
+      // the same reason: a failure is logged and the next boot applies it.
+      await deps.sharedConfig.applyAccountLogged(account);
       deps.catalogue.reconcileWatchers();
       for (const project of deps.projects.list(account.profile_id)) {
         if (!project.archived) deps.catalogue.refreshProject(project.id);

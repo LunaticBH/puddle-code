@@ -25,6 +25,7 @@ import type { LeaseRegistry } from '../security/leases.js';
 import { proxyRoutes } from '../proxy/http.js';
 import type { ProxySocketTracker } from '../proxy/sockets.js';
 import type { ConversationShare } from '../sessions/conversation-share.js';
+import type { ProfileSharedConfig } from '../agents/accounts/shared-config.js';
 import type { ConversationCatalogue } from '../sessions/conversation-catalogue.js';
 import type { SessionService } from '../sessions/service.js';
 import type { CompilationService } from '../compilation/service.js';
@@ -81,6 +82,7 @@ export interface AppDeps {
     worktrees: WorktreeManager;
     service: SessionService;
     share: ConversationShare;
+    sharedConfig: ProfileSharedConfig;
     catalogue: ConversationCatalogue;
     scanner: PortScanner;
     tracker: ProxySocketTracker;

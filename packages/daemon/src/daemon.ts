@@ -13,6 +13,7 @@ import { WebSocketServer } from 'ws';
 import { terminalCompression } from './ws/compression.js';
 import type { AgentAdapter } from './agents/adapter.js';
 import { AccountObservations } from './agents/accounts/observations.js';
+import { ProfileSharedConfig } from './agents/accounts/shared-config.js';
 import { defaultAdapters } from './agents/defaults.js';
 import { AdapterRegistry } from './agents/registry.js';
 import { loadConfig, readConfig } from './config.js';
@@ -361,11 +362,19 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // Migration 004 rewrote config-dir paths to id-keyed; rename the dirs before
     // adapters install watches or inspect any native conversation store.
     reconcileProfileDirs(profiles.list(), paths);
+    const sharedConfig = new ProfileSharedConfig({
+      accounts,
+      adapters,
+      profiles,
+      paths,
+      mutex: new KeyedMutex(),
+    });
     const accountObservations = new AccountObservations({
       accounts,
       adapters,
       profiles,
       paths,
+      sharedConfig,
       ptys,
       background: upkeep,
     });
@@ -685,6 +694,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         worktrees,
         service,
         share,
+        sharedConfig,
         scanner,
         tracker,
         compilation,

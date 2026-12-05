@@ -34,8 +34,20 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.37 for the transcript retention profile setting', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 37 });
+  it('declares protocol 28.38 for the shared agent config profile setting', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 38 });
+  });
+
+  it('keeps shared agent config off by default and accepts only booleans', () => {
+    expect(profileSettingsSchema.parse({}).sharedAgentConfig).toBe(false);
+    for (const value of [true, false]) {
+      expect(profileSettingsSchema.parse({ sharedAgentConfig: value }).sharedAgentConfig).toBe(
+        value,
+      );
+    }
+    for (const value of ['true', 1, null]) {
+      expect(profileSettingsSchema.safeParse({ sharedAgentConfig: value }).success).toBe(false);
+    }
   });
 
   it('accepts headless mode and rejects the previous scripted name', () => {

@@ -1,0 +1,211 @@
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import type { SharedConfigCategory, SharedConfigItem, SharedConfigReport } from '../adapter.js';
+import { JsonFileError, updateJsonFile } from './json-file.js';
+import { assertNotSymlink } from './owned-dir.js';
+
+/**
+ * The account's record of what shared config Puddle last wrote there (SPEC §5,
+ * "Shared profile config"). Each copied file maps to the sha256 of the bytes
+ * Puddle wrote. A copy whose bytes no longer match was changed in the account,
+ * so upkeep leaves it alone. This keeps the adapter promise that boot upkeep
+ * never overwrites user data.
+ */
+export const LEDGER_FILE = 'puddle-shared.json';
+
+/** Larger files are not shared config. They are reported as a conflict, never read whole. */
+const MAX_SHARED_FILE_BYTES = 1024 * 1024;
+
+/** One file the shared folder supplies and the account receives as a copy. */
+export interface ManagedFile {
+  category: SharedConfigCategory;
+  /** Ledger key and report name, relative to the account directory. */
+  name: string;
+  source: string;
+  target: string;
+}
+
+type Entry =
+  | { kind: 'absent' }
+  | { kind: 'file'; digest: string; bytes: Buffer }
+  /** A symlink, directory, oversized or unreadable entry: never followed or replaced. */
+  | { kind: 'other' };
+
+/**
+ * Compares each shared file with the account's copy and, when `write` is true,
+ * copies it in under the ledger rule:
+ *
+ * - The account has no copy, or still holds the version Puddle last wrote:
+ *   write the shared version.
+ * - The account copy equals the shared version: record it.
+ * - The account copy differs from both: a local change, left alone.
+ * - The shared file is gone: the account copy stays and is reported as extra.
+ *   Nothing is deleted.
+ *
+ * Symlinks on either side are reported as a conflict and never followed. A
+ * corrupt ledger aborts before anything is written.
+ */
+export function syncManagedFiles(
+  configDir: string,
+  files: readonly ManagedFile[],
+  write: boolean,
+): SharedConfigReport {
+  const recorded = readLedger(configDir);
+  const updates = new Map<string, string>();
+  const items: SharedConfigItem[] = [];
+  try {
+    for (const file of files) {
+      const item = syncOne(file, recorded[file.name], write, updates);
+      if (item) items.push(item);
+    }
+  } finally {
+    // Files written before a failure are still recorded.
+    if (write && updates.size > 0) writeLedger(configDir, updates);
+  }
+  return { items };
+}
+
+function syncOne(
+  file: ManagedFile,
+  recorded: string | undefined,
+  write: boolean,
+  updates: Map<string, string>,
+): SharedConfigItem | null {
+  const item = (state: SharedConfigItem['state'], changed = false): SharedConfigItem => ({
+    category: file.category,
+    name: file.name,
+    state,
+    changed,
+  });
+  const source = readEntry(file.source);
+  const target = readEntry(file.target);
+  if (source.kind === 'other' || target.kind === 'other') return item('conflict');
+  if (source.kind === 'absent') return target.kind === 'absent' ? null : item('extra');
+  if (target.kind === 'file' && target.digest === source.digest) {
+    if (recorded !== source.digest) updates.set(file.name, source.digest);
+    return item('in_sync');
+  }
+  if (target.kind === 'file' && target.digest !== recorded) return item('local_change');
+  if (!write) return item('missing');
+  const expected = target.kind === 'file' ? target.digest : null;
+  if (!replaceFile(file.target, source.bytes, expected)) return item('local_change');
+  updates.set(file.name, source.digest);
+  return item('in_sync', true);
+}
+
+/** The recorded digests. A missing ledger is empty. A corrupt one throws without quoting it. */
+export function readLedger(configDir: string): Record<string, string> {
+  const file = join(configDir, LEDGER_FILE);
+  assertNotSymlink(file);
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    value = undefined;
+  }
+  const files = isObject(value) ? (value.files ?? {}) : undefined;
+  if (!isObject(files) || !Object.values(files).every((v) => typeof v === 'string')) {
+    throw new JsonFileError('corrupt', file);
+  }
+  return { ...(files as Record<string, string>) };
+}
+
+function writeLedger(configDir: string, updates: ReadonlyMap<string, string>): void {
+  updateJsonFile(
+    join(configDir, LEDGER_FILE),
+    (current) => {
+      const files = isObject(current.files) ? { ...current.files } : {};
+      for (const [name, digest] of updates) files[name] = digest;
+      return { ...current, version: 1, files };
+    },
+    { onCorrupt: 'abort' },
+  );
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sha256(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** Reads a regular file without following a symlink at its path. */
+function readEntry(path: string): Entry {
+  let stat;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'absent' };
+    return { kind: 'other' };
+  }
+  if (!stat.isFile() || stat.size > MAX_SHARED_FILE_BYTES) return { kind: 'other' };
+  let fd: number;
+  try {
+    // O_NOFOLLOW is POSIX only. On win32 the lstat above is the check.
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch {
+    return { kind: 'other' };
+  }
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.size > MAX_SHARED_FILE_BYTES) return { kind: 'other' };
+    const bytes = readFileSync(fd);
+    return { kind: 'file', digest: sha256(bytes), bytes };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Writes `bytes` to a temporary file beside `target` and renames it over.
+ * Right before the rename the target must still be what was compared
+ * (`expected`, null for absent). Otherwise someone changed it meanwhile, the
+ * write is dropped and false is returned. A symlink is never written through.
+ */
+function replaceFile(target: string, bytes: Buffer, expected: string | null): boolean {
+  const temp = join(dirname(target), `.${basename(target)}.${randomBytes(6).toString('hex')}.tmp`);
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    writeSync(fd, bytes);
+    fsyncSync(fd);
+  } catch (error) {
+    closeSync(fd);
+    rmSync(temp, { force: true });
+    throw error;
+  }
+  closeSync(fd);
+  try {
+    assertNotSymlink(target);
+    const now = readEntry(target);
+    const digest = now.kind === 'file' ? now.digest : now.kind === 'absent' ? null : undefined;
+    if (digest !== expected) {
+      rmSync(temp, { force: true });
+      return false;
+    }
+    renameSync(temp, target);
+    return true;
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}

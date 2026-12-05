@@ -20,6 +20,7 @@ Past releases: see docs/changelogs/.
 #### Added
 
 - Raise every Claude account's `cleanupPeriodDays` to the profile's `transcriptRetentionDays` floor (default 3650 days, protocol 28.37) at account creation, at startup and when the setting changes, so Claude's transcript cleanup in one account no longer deletes the conversation store all accounts share. A higher whole number is left alone, and a value Claude 2.1.303 would refuse is replaced, since one refused key disables the whole settings file.
+- Add the profile setting `sharedAgentConfig` (off by default, protocol 28.38). Turning it on seeds `profiles/<id>/shared/claude-code/CLAUDE.md` once with the standing rules and copies it into every Claude account of the profile, again for each new account and at startup. A copy changed inside one account is left alone, and nothing is ever deleted.
 
 #### Fixed
 

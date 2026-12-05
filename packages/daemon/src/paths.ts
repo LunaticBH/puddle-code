@@ -24,6 +24,12 @@ export interface PuddlePaths {
    * a different account without moving files.
    */
   profileSessionsDir(profileId: string, agentType: string): string;
+  /**
+   * Per-profile shared agent config (SPEC §5, "Shared profile config"): the
+   * files Puddle copies into every account of the (profile, agent) while the
+   * profile's `sharedAgentConfig` setting is on.
+   */
+  profileSharedDir(profileId: string, agentType: string): string;
   sessionWorktreeDir(repoId: number, sessionId: string): string;
   /** Shared per-(repo, branch) worktree for separate_branch = false sessions (SPEC §4). */
   sharedWorktreeDir(repoId: number, branchSlug: string): string;
@@ -47,6 +53,8 @@ export function resolvePaths(
       join(home, 'profiles', profileId, 'accounts', agentType, label),
     profileSessionsDir: (profileId, agentType) =>
       join(home, 'profiles', profileId, 'sessions', agentType),
+    profileSharedDir: (profileId, agentType) =>
+      join(home, 'profiles', profileId, 'shared', agentType),
     sessionWorktreeDir: (repoId, sessionId) => join(home, 'worktrees', String(repoId), sessionId),
     sharedWorktreeDir: (repoId, branchSlug) =>
       join(home, 'worktrees', String(repoId), `branch-${branchSlug}`),

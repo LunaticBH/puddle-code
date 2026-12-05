@@ -203,6 +203,13 @@ export const profileSettingsSchema = z.looseObject({
     .min(1)
     .max(MAX_TRANSCRIPT_RETENTION_DAYS)
     .default(DEFAULT_TRANSCRIPT_RETENTION_DAYS),
+  /**
+   * One shared agent config for every account of this profile (SPEC §5,
+   * "Shared profile config"). Off by default, because it changes what the
+   * agent sees in every session. Turning it on seeds the profile's shared
+   * folder and copies its files into each account.
+   */
+  sharedAgentConfig: z.boolean().default(false),
 });
 export type ProfileSettings = z.infer<typeof profileSettingsSchema>;
 

@@ -1,12 +1,21 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { accountSchema, type Account } from '@puddle/shared';
+import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
 import { AdapterRegistry } from '../../src/agents/registry.js';
+import { KeyedMutex } from '../../src/git/mutex.js';
 import { ApiError } from '../../src/http/errors.js';
 import { accountRoutes } from '../../src/http/routes/accounts.js';
 import { ConversationCatalogue } from '../../src/sessions/conversation-catalogue.js';
@@ -257,6 +266,98 @@ describe('transcript retention floor before the usage probe', () => {
       expect(response.status).toBe(200);
       expect(((await response.json()) as { subscription: unknown }).subscription).toBeNull();
       expect(probe).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('shared profile config at account creation', () => {
+  /**
+   * A new account joins the profile's shared config at once (SPEC §5), after
+   * the store is linked in, without waiting for the next startup reconcile.
+   * A failure there never fails the creation: the account row is already saved.
+   */
+  function sharedApp(order: string[]) {
+    const adapters = new AdapterRegistry([claudeCode]);
+    const sharedConfig = new ProfileSharedConfig({
+      ...fx.stores,
+      adapters,
+      paths: fx.paths,
+      mutex: new KeyedMutex(),
+    });
+    const applyAccountLogged = sharedConfig.applyAccountLogged.bind(sharedConfig);
+    sharedConfig.applyAccountLogged = async (account) => {
+      order.push('shared-config');
+      return applyAccountLogged(account);
+    };
+    const routes = new Hono();
+    routes.route(
+      '/api/accounts',
+      accountRoutes({
+        ...fx.stores,
+        ...fx,
+        catalogue: {
+          reconcileWatchers: () => {},
+          refreshProject: () => {},
+        } as unknown as ConversationCatalogue,
+        share: {
+          backfillAccount: async () => {
+            order.push('backfill');
+          },
+        } as unknown as ConversationShare,
+        adapters,
+        sharedConfig,
+      }),
+    );
+    return (profileId: string, label: string) =>
+      routes.request('/api/accounts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ profile_id: profileId, agent_type: 'claude-code', label }),
+      });
+  }
+
+  function sharedProfile(name: string, on: boolean): string {
+    const profile = fx.stores.profiles.create({ name, branch_prefix: '' });
+    fx.stores.profiles.patchSettings(profile.id, { sharedAgentConfig: on });
+    const dir = fx.paths.profileSharedDir(profile.id, 'claude-code');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'CLAUDE.md'), '# shared rules\n');
+    return profile.id;
+  }
+
+  it('copies the shared CLAUDE.md into a new account after linking the store', async () => {
+    const order: string[] = [];
+    const profileId = sharedProfile('shared-on', true);
+    const response = await sharedApp(order)(profileId, 'joined');
+    expect(response.status).toBe(201);
+    const account = accountSchema.parse(await response.json());
+    expect(readFileSync(join(account.config_dir, 'CLAUDE.md'), 'utf8')).toBe('# shared rules\n');
+    expect(order).toEqual(['backfill', 'shared-config']);
+  });
+
+  it('copies nothing while shared config is off', async () => {
+    const profileId = sharedProfile('shared-off', false);
+    const response = await sharedApp([])(profileId, 'alone');
+    expect(response.status).toBe(201);
+    const account = accountSchema.parse(await response.json());
+    expect(existsSync(join(account.config_dir, 'CLAUDE.md'))).toBe(false);
+  });
+
+  it('still creates the account when the shared config cannot be applied', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const profile = fx.stores.profiles.create({ name: 'shared-broken', branch_prefix: '' });
+      fx.stores.profiles.patchSettings(profile.id, { sharedAgentConfig: true });
+      const outside = mkdtempSync(join(tmpdir(), 'puddle-shared-outside-'));
+      mkdirSync(join(fx.paths.profilesDir, profile.id, 'shared'), { recursive: true });
+      symlinkSync(outside, fx.paths.profileSharedDir(profile.id, 'claude-code'));
+      const response = await sharedApp([])(profile.id, 'kept');
+      expect(response.status).toBe(201);
+      const account = accountSchema.parse(await response.json());
+      expect(existsSync(join(account.config_dir, 'CLAUDE.md'))).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`account ${account.id}`));
     } finally {
       warn.mockRestore();
     }

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { profileSettingsSchema, type Account } from '@puddle/shared';
 import { AccountObservations } from '../../../src/agents/accounts/observations.js';
+import type { SharedConfigReport } from '../../../src/agents/adapter.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import type { AccountStore } from '../../../src/db/stores/accounts.js';
 import { HostBackgroundTasks } from '../../../src/host/lifecycle/background.js';
@@ -17,6 +18,8 @@ function fixture(
     noCheck?: boolean;
     reconcile?: (account: Account) => void;
     floor?: (account: Pick<Account, 'config_dir'>, days: number) => void;
+    /** Stands in for ProfileSharedConfig.applyAccountLogged. */
+    shared?: (account: Account) => Promise<SharedConfigReport | null>;
     /** Place the config dir inside the profiles tree (true) or outside it. */
     owned?: boolean;
     days?: number;
@@ -59,6 +62,7 @@ function fixture(
       getSettings: () => profileSettingsSchema.parse({ transcriptRetentionDays: options.days }),
     },
     paths: { profilesDir },
+    sharedConfig: { applyAccountLogged: options.shared ?? (async () => null) },
     ptys: ptys as PtyManager,
     background,
   });
@@ -283,6 +287,66 @@ describe('account authentication observations', () => {
       expect(floor).not.toHaveBeenCalled();
       expect(f.check).toHaveBeenCalledOnce();
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('outside the Puddle profiles'));
+    } finally {
+      warn.mockRestore();
+      await f.close();
+    }
+  });
+
+  it('applies shared profile config at startup after the floor and before the login check', async () => {
+    const order: string[] = [];
+    const f = fixture({
+      owned: true,
+      reconcile: () => order.push('reconcile'),
+      floor: () => order.push('floor'),
+      shared: async (account) => {
+        order.push(`shared ${account.id}`);
+        return null;
+      },
+    });
+    f.check.mockImplementation(async () => {
+      order.push('check');
+      return true;
+    });
+    try {
+      f.observer.refresh();
+      await f.close();
+      expect(order).toEqual(['reconcile', 'floor', 'shared 1', 'check']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('applies shared config at startup only, not on login exits', async () => {
+    const shared = vi.fn(async () => null);
+    const f = fixture({ owned: true, shared, binary: '/missing/puddle-fixture-agent' });
+    try {
+      f.observer.refresh();
+      const hold = f.background.pause();
+      await hold.drain();
+      hold.release();
+      expect(shared).toHaveBeenCalledOnce();
+      f.exit();
+      await f.close();
+      expect(shared).toHaveBeenCalledOnce();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('still checks the login when applying shared config throws', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const f = fixture({
+      owned: true,
+      shared: async () => {
+        throw new Error('shared config broke');
+      },
+    });
+    try {
+      f.observer.refresh();
+      await f.close();
+      expect(f.check).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/account 1: .*shared config/));
     } finally {
       warn.mockRestore();
       await f.close();

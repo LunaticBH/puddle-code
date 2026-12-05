@@ -15,6 +15,7 @@ import {
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyRetentionFloorLogged } from '../../agents/accounts/retention.js';
+import type { ProfileSharedConfig } from '../../agents/accounts/shared-config.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStateStore } from '../../db/stores/profile-states.js';
@@ -32,6 +33,7 @@ export function profileRoutes(deps: {
   adapters: AdapterRegistry;
   removals: RemovalStore;
   paths: PuddlePaths;
+  sharedConfig: Pick<ProfileSharedConfig, 'enable'>;
 }): Hono {
   return (
     new Hono()
@@ -169,6 +171,12 @@ export function profileRoutes(deps: {
               settings.transcriptRetentionDays,
             );
           }
+        }
+        // Turning shared config on seeds the profile's shared folder once and
+        // copies it into every account (SPEC §5). Turning it off leaves the
+        // copies where they are. enable() logs its own failures.
+        if (previous.sharedAgentConfig !== true && settings.sharedAgentConfig === true) {
+          await deps.sharedConfig.enable(id);
         }
         // Opening the skip-permissions gate is the user's confirmation (SPEC §11):
         // record each skip-capable account's one-time acceptance so the flag we

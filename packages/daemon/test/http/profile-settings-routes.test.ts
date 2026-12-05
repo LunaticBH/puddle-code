@@ -1,11 +1,21 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@puddle/shared';
+import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { CLAUDE_STANDING_RULES } from '../../src/agents/claude-code/shared/standing-rules.js';
 import { AdapterRegistry } from '../../src/agents/registry.js';
+import { KeyedMutex } from '../../src/git/mutex.js';
 import { ApiError } from '../../src/http/errors.js';
 import { profileRoutes } from '../../src/http/routes/profiles.js';
 import { fixture, type Fixture } from '../helpers/daemon-fixtures.js';
@@ -28,9 +38,20 @@ beforeEach(() => {
       ? c.json({ error: { code: err.code, message: err.message } }, err.status as 400)
       : c.json({ error: { code: 'internal', message: String(err) } }, 500),
   );
+  const adapters = new AdapterRegistry([claudeCode]);
   app.route(
     '/api/profiles',
-    profileRoutes({ ...fx.stores, ...fx, adapters: new AdapterRegistry([claudeCode]) }),
+    profileRoutes({
+      ...fx.stores,
+      ...fx,
+      adapters,
+      sharedConfig: new ProfileSharedConfig({
+        ...fx.stores,
+        adapters,
+        paths: fx.paths,
+        mutex: new KeyedMutex(),
+      }),
+    }),
   );
 });
 
@@ -122,5 +143,55 @@ describe('profile transcript retention setting', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe('profile shared agent config setting', () => {
+  const sharedClaudeMd = (profileId: string) =>
+    join(fx.paths.profileSharedDir(profileId, 'claude-code'), 'CLAUDE.md');
+  const accountClaudeMd = (account: Account) => join(account.config_dir, 'CLAUDE.md');
+
+  it('seeds the shared folder and copies it into every Claude account when turned on', async () => {
+    const work = claudeAccount(fx.ids.profile, 'work');
+    const home = claudeAccount(fx.ids.profile, 'home');
+    const other = fx.stores.profiles.create({ name: 'other', branch_prefix: '' });
+    const foreign = claudeAccount(other.id, 'foreign');
+
+    const response = await patch(fx.ids.profile, { sharedAgentConfig: true });
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { sharedAgentConfig: boolean }).sharedAgentConfig).toBe(
+      true,
+    );
+    expect(readFileSync(sharedClaudeMd(fx.ids.profile), 'utf8')).toBe(CLAUDE_STANDING_RULES);
+    expect(readFileSync(accountClaudeMd(work), 'utf8')).toBe(CLAUDE_STANDING_RULES);
+    expect(readFileSync(accountClaudeMd(home), 'utf8')).toBe(CLAUDE_STANDING_RULES);
+    expect(existsSync(accountClaudeMd(foreign))).toBe(false);
+    expect(existsSync(sharedClaudeMd(other.id))).toBe(false);
+  });
+
+  it('does nothing more while it stays on, and leaves copies in place when turned off', async () => {
+    const work = claudeAccount(fx.ids.profile, 'work');
+    expect((await patch(fx.ids.profile, { sharedAgentConfig: true })).status).toBe(200);
+    unlinkSync(sharedClaudeMd(fx.ids.profile));
+    unlinkSync(accountClaudeMd(work));
+
+    expect((await patch(fx.ids.profile, { captureSessionEnv: false })).status).toBe(200);
+    expect((await patch(fx.ids.profile, { sharedAgentConfig: true })).status).toBe(200);
+    expect(existsSync(sharedClaudeMd(fx.ids.profile))).toBe(false);
+    expect(existsSync(accountClaudeMd(work))).toBe(false);
+
+    writeFileSync(accountClaudeMd(work), '# kept\n');
+    expect((await patch(fx.ids.profile, { sharedAgentConfig: false })).status).toBe(200);
+    expect(readFileSync(accountClaudeMd(work), 'utf8')).toBe('# kept\n');
+  });
+
+  it('refuses a value that is not a boolean with 400 and writes nothing', async () => {
+    claudeAccount(fx.ids.profile, 'work');
+    for (const value of ['true', 1, null]) {
+      const response = await patch(fx.ids.profile, { sharedAgentConfig: value });
+      expect(response.status).toBe(400);
+    }
+    expect(fx.stores.profiles.getSettings(fx.ids.profile).sharedAgentConfig).toBe(false);
+    expect(existsSync(sharedClaudeMd(fx.ids.profile))).toBe(false);
   });
 });
