@@ -10,7 +10,8 @@ import {
 let output: string[];
 let reader: TerminalProcessReader;
 beforeEach(() => {
-  reader = new TerminalProcessReader();
+  // The ps fixtures below are POSIX's, on every host.
+  reader = new TerminalProcessReader({ platform: 'linux' });
   output = [];
   run
     .mockReset()
@@ -150,7 +151,7 @@ it('streams one foreground ancestry path at a time and bounds deep-chain travers
   const rows = ['100 1 100 200 pts/12 Ss shell'];
   for (let index = 0; index < 1000; index++)
     rows.push(`${1000 + index} ${index ? 999 + index : 100} 200 200 pts/12 S worker`);
-  const paths = foregroundProcesses(100, parseProcessSnapshot(rows.join('\n')));
+  const paths = foregroundProcesses(100, parseProcessSnapshot(rows.join('\n')), 'linux');
   expect(paths.next().value?.map((entry) => entry.pid)).toEqual([100, 1000]);
   expect(() => [...paths]).toThrow('ancestry inspection exceeded capacity');
 });

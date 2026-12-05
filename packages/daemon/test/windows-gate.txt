@@ -130,6 +130,7 @@ packages/daemon/test/pty/status-detector.test.ts
 packages/daemon/test/pty/terminal-mouse-state.test.ts
 packages/daemon/test/pty/terminal-screen-state.test.ts
 packages/daemon/test/pty/terminal-theme.test.ts
+packages/daemon/test/pty/windows-foreground.test.ts
 packages/daemon/test/pty/windows-pty.test.ts
 packages/daemon/test/pty/ws-compression.test.ts
 packages/daemon/test/pty/ws-gateway-output.test.ts

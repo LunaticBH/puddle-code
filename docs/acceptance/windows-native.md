@@ -647,3 +647,46 @@ branch.
   Windows before S2-9). The tests load the real user's PowerShell profile, which cannot be
   redirected. Code runs, notebook kernels and headless agents started outside a PTY do not yet
   restore the current-directory search.
+
+### S2-6 Process stops without process groups, and process inspection
+
+- Built: compile commands (`compilation/process.ts`) start on Windows hidden, attached and with no
+  inherited stdio, so each has a console of its own, with `.cmd` and PATHEXT resolution and the
+  current-directory search restored for the command's children. Their stop ends that console
+  through the ConPTY helper (`terminateWindows`, on `pty/own-console.ts`), one stop at a time per
+  command, and falls back on the creation-time-checked tree only without the helper or for a GUI
+  image. `detached: false` commands keep the stop by handle, and inherited descriptors are refused
+  on Windows. `disposeCompilationCommands` and `CompilationService.dispose` resolve once the stops
+  are done (at most 5 s). Notebook bridges (`notebooks/kernel-bridge.ts`) get the same console
+  stop, run one after another, with the kernel identified by its creation time below a venv
+  redirector. On Windows the daemon's stop begins compile and kernel stops and waits for them
+  alongside its PTY teardown within 8 s of their start (`execution-stops.ts`), and notebook bridges
+  close all at once. Foreground-agent recognition (`pty/foreground-process.ts`,
+  `sessions/terminal-agent-monitor.ts`) reads the Windows process table: a terminal's processes
+  are its root and every creation-consistent descendant, the root's creation time is kept per PTY
+  generation and an agent whose pid is reused counts as exited. Port attribution
+  (`ports/process-tree.ts`, `ports/scanner.ts`) reads the table and System32's `netstat -ano`,
+  matching listeners on the foreign address, never the localised state column, and the proxy dials
+  `::1` for a port that listens on IPv6 loopback alone. POSIX keeps its spawn, signals, `ps`,
+  `lsof`, `ss` and shutdown order.
+- Run on Windows, on this machine: `compilation-stops.test.ts` (every OS, stand-in stops: one stop
+  at a time, dispose waits, inherited descriptors refused), `compilation-windows-tree.test.ts`
+  (real `cmd` and `node` trees: the console ends with its `cmd /c start /b` orphan, a `start` child,
+  a detached process and a GUI programme survive, the tree fallback without the helper, holders of
+  a closed console spared through later stops, and the built service in a host process that exits
+  as soon as dispose resolves; this case needs `tsc -b` first), `kernel-bridge-stops.test.ts` and
+  `kernel-windows-tree.test.ts` (a stand-in bridge and kernel compiled with csc, no Python, with and
+  without a redirector and the helper), `notebook-dispose.test.ts`, `host/execution-stops.test.ts`
+  (the shutdown order and bound on every OS), `pty/windows-foreground.test.ts` (injected tables on
+  every OS, and a node child of a real ConPTY root recognised), and in `network/ports.test.ts` the
+  netstat parser, the creation-checked walk and a real IPv6-only loopback listener attributed and
+  dialled at `::1`. The POSIX fixtures of `foreground-process.test.ts` and
+  `terminal-agent-monitor.test.ts` now name their platform. Seven files join the gate, which grew
+  from 203 to 210 files.
+- Not in the gate: `network/ports.test.ts` (its HTTP route block needs the fake agent's `bash`),
+  `compilation/code-provider.test.ts` (tool discovery, stage 3; its clean-up now waits for a
+  stopped command's directory) and `compilation/process.test.ts` (it reads process groups with
+  `/bin/ps`).
+- Not verified: the Linux and macOS runs of the changed files, real Jupyter kernels on Windows,
+  listeners owned by `http.sys` (pid 4, left unattributed), and a daemon shutdown on Windows with
+  compile commands and kernels running end to end.
