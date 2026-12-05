@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { SharedConfigHooks } from '../adapter.js';
+import type { SharedConfigHooks, SharedConfigReport } from '../adapter.js';
 import {
   adoptManagedFile,
   ensureRealDir,
@@ -9,6 +9,7 @@ import {
   syncManagedFiles,
   type ManagedFile,
 } from '../accounts/shared-files.js';
+import { syncLinkedFolder, type LinkedFolder } from '../accounts/shared-links.js';
 import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
 
 /**
@@ -30,11 +31,23 @@ import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
  * directly inside each folder are shared. Puddle removes only the copies its
  * ledger records as written by Puddle, so the account's own files stay, even
  * when they are identical to the shared one.
+ *
+ * Skills are one directory link per shared skill, `<config_dir>/skills/<name>`
+ * pointing at `shared/claude-code/skills/<name>` (a junction on Windows). The
+ * docs say Claude follows a link at `skills/<name>` (skills page, checked
+ * 2026-12-05, not run on the binary). The whole `skills/` folder is never
+ * linked: Claude writes each account's claude.ai skills into `skills/synced/`
+ * and moves removed ones to `skills/.trash/` (docs, skills page), so a shared
+ * folder would let one account's sync overwrite or trash the other's. Those
+ * two names are never listed, linked or touched, and an account's own skill
+ * with a shared skill's name is a conflict that stays as it is.
  */
 const MANAGED_FOLDERS = [
   { category: 'agents', folder: 'agents' },
   { category: 'output_styles', folder: 'output-styles' },
 ] as const;
+
+const SKILLS: LinkedFolder = { category: 'skills', folder: 'skills', reserved: ['synced'] };
 
 function managedFiles(configDir: string, sharedDir: string): ManagedFile[] {
   return [
@@ -63,13 +76,15 @@ export const claudeSharedConfig: SharedConfigHooks = {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
     // Empty folders for the owner to fill. An existing one is kept as it is.
-    for (const { folder } of MANAGED_FOLDERS) ensureRealDir(join(sharedDir, folder));
+    for (const folder of [...MANAGED_FOLDERS.map((f) => f.folder), SKILLS.folder]) {
+      ensureRealDir(join(sharedDir, folder));
+    }
   },
   apply(account, sharedDir) {
-    return syncManagedFiles(account.config_dir, managedFiles(account.config_dir, sharedDir), true);
+    return sync(account.config_dir, sharedDir, true);
   },
   inspect(account, sharedDir) {
-    return syncManagedFiles(account.config_dir, managedFiles(account.config_dir, sharedDir), false);
+    return sync(account.config_dir, sharedDir, false);
   },
   adopt(account, sharedDir, category, name, expected) {
     const file = findFile(account.config_dir, sharedDir, category, name);
@@ -80,6 +95,17 @@ export const claudeSharedConfig: SharedConfigHooks = {
     return file ? resetManagedFile(account.config_dir, file, expected) : null;
   },
 };
+
+/**
+ * Copies first, then skill links. Adopt and reset never name a skill: a link
+ * has no bytes to compare, and replacing an account's own skill folder would
+ * delete it.
+ */
+function sync(configDir: string, sharedDir: string, write: boolean): SharedConfigReport {
+  const files = syncManagedFiles(configDir, managedFiles(configDir, sharedDir), write);
+  const links = syncLinkedFolder(SKILLS, sharedDir, configDir, write);
+  return { items: [...files.items, ...links.items] };
+}
 
 /** Only a name a report gives is accepted, so a request can never name another path. */
 function findFile(

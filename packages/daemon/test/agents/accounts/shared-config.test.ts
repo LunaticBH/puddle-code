@@ -6,6 +6,9 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
   rmdirSync,
   symlinkSync,
   unlinkSync,
@@ -21,6 +24,7 @@ import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { CLAUDE_STANDING_RULES } from '../../../src/agents/claude-code/shared/standing-rules.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { openDatabase } from '../../../src/db/db.js';
+import { removeDirWithin } from '../../../src/http/fs-cleanup.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { ProfileStore } from '../../../src/db/stores/profiles.js';
 import { KeyedMutex } from '../../../src/git/mutex.js';
@@ -636,5 +640,261 @@ describe('agents and output-styles copies', () => {
     expect(await manager.resetItem(work, 'agents', 'agents/../CLAUDE.md')).toBeNull();
     expect(await manager.resetItem(work, 'agents', 'CLAUDE.md')).toBeNull();
     expect(await manager.resetItem(work, 'output_styles', 'agents/reviewer.md')).toBeNull();
+  });
+});
+
+describe('skill links', () => {
+  const sharedSkill = (name: string) => join(sharedDir(), 'skills', name);
+  const accountSkill = (a: Account, name: string) => join(a.config_dir, 'skills', name);
+  const isLink = (path: string) => lstatSync(path).isSymbolicLink();
+
+  /** Turns shared config on and writes one shared skill per name, with a SKILL.md. */
+  async function shareSkills(...names: string[]): Promise<void> {
+    turnOn();
+    await manager.enable(profileId);
+    for (const name of names) {
+      mkdirSync(sharedSkill(name), { recursive: true });
+      writeFileSync(join(sharedSkill(name), 'SKILL.md'), `# ${name}\n`);
+    }
+  }
+
+  async function skillItems(a: Account, write = true) {
+    const report = write ? await manager.applyAccount(a) : await manager.inspectAccount(a);
+    return (report?.items ?? []).filter((item) => item.category === 'skills');
+  }
+
+  function links(a: Account): Record<string, string> | undefined {
+    return (
+      JSON.parse(readFileSync(join(a.config_dir, LEDGER_FILE), 'utf8')) as {
+        links?: Record<string, string>;
+      }
+    ).links;
+  }
+
+  const item = (name: string, state: string, changed = false) => ({
+    category: 'skills',
+    name,
+    state,
+    changed,
+  });
+
+  it('creates the empty skills folder when shared config is turned on', async () => {
+    await shareSkills();
+    expect(lstatSync(join(sharedDir(), 'skills')).isDirectory()).toBe(true);
+  });
+
+  it('links each shared skill into every account and records the link', async () => {
+    const work = account('work');
+    const home = account('home');
+    await shareSkills('review');
+    await manager.applyProfile(profileId);
+    for (const a of [work, home]) {
+      expect(isLink(accountSkill(a, 'review'))).toBe(true);
+      expect(readlinkSync(accountSkill(a, 'review'))).toBe(sharedSkill('review'));
+      expect(readFileSync(join(accountSkill(a, 'review'), 'SKILL.md'), 'utf8')).toBe('# review\n');
+      expect(links(a)).toEqual({ 'skills/review': sharedSkill('review') });
+    }
+    // The skills folder itself is a real directory, never a link.
+    expect(lstatSync(join(work.config_dir, 'skills')).isDirectory()).toBe(true);
+    expect(await skillItems(work, false)).toEqual([item('skills/review', 'in_sync')]);
+    expect(await skillItems(work)).toEqual([item('skills/review', 'in_sync')]);
+  });
+
+  it('reports a newly linked skill as changed', async () => {
+    const work = account('work');
+    await shareSkills();
+    await manager.applyAccount(work);
+    mkdirSync(sharedSkill('review'));
+    expect(await skillItems(work, false)).toEqual([item('skills/review', 'missing')]);
+    expect(existsSync(accountSkill(work, 'review'))).toBe(false);
+    expect(await skillItems(work)).toEqual([item('skills/review', 'in_sync', true)]);
+  });
+
+  it('never touches skills/synced or skills/.trash, and never links a shared skill named synced', async () => {
+    const work = account('work');
+    mkdirSync(join(work.config_dir, 'skills', 'synced', 'theirs'), { recursive: true });
+    writeFileSync(join(work.config_dir, 'skills', 'synced', 'theirs', 'SKILL.md'), '# theirs\n');
+    mkdirSync(join(work.config_dir, 'skills', '.trash', 'old'), { recursive: true });
+    writeFileSync(join(work.config_dir, 'skills', '.trash', 'old', 'SKILL.md'), '# old\n');
+    await shareSkills('synced', '.hidden');
+    expect(await skillItems(work)).toEqual([]);
+    expect(lstatSync(join(work.config_dir, 'skills', 'synced')).isDirectory()).toBe(true);
+    expect(listFiles(join(work.config_dir, 'skills'))).toEqual([
+      '.trash/old/SKILL.md',
+      'synced/theirs/SKILL.md',
+    ]);
+    expect(links(work) ?? {}).toEqual({});
+  });
+
+  it('leaves a same-named real directory alone and reports it as a conflict', async () => {
+    const work = account('work');
+    mkdirSync(accountSkill(work, 'review'), { recursive: true });
+    writeFileSync(join(accountSkill(work, 'review'), 'SKILL.md'), '# my review\n');
+    await shareSkills('review');
+    expect(await skillItems(work)).toEqual([item('skills/review', 'conflict')]);
+    expect(isLink(accountSkill(work, 'review'))).toBe(false);
+    expect(readFileSync(join(accountSkill(work, 'review'), 'SKILL.md'), 'utf8')).toBe(
+      '# my review\n',
+    );
+    expect(links(work) ?? {}).toEqual({});
+  });
+
+  it("reports the account's own skills as extra and leaves them alone", async () => {
+    const work = account('work');
+    mkdirSync(accountSkill(work, 'mine'), { recursive: true });
+    writeFileSync(join(accountSkill(work, 'mine'), 'SKILL.md'), '# mine\n');
+    writeFileSync(join(work.config_dir, 'skills', 'notes.txt'), 'not a skill');
+    await shareSkills();
+    expect(await skillItems(work)).toEqual([item('skills/mine', 'extra')]);
+    expect(listFiles(join(work.config_dir, 'skills'))).toEqual(['mine/SKILL.md', 'notes.txt']);
+  });
+
+  it('ignores files in the shared skills folder', async () => {
+    const work = account('work');
+    await shareSkills();
+    writeFileSync(join(sharedDir(), 'skills', 'README.md'), 'notes');
+    expect(await skillItems(work)).toEqual([]);
+    expect(existsSync(join(work.config_dir, 'skills'))).toBe(false);
+  });
+
+  it('removes only its own link when a shared skill is removed', async () => {
+    const work = account('work');
+    await shareSkills('review', 'keep');
+    await manager.applyAccount(work);
+    // The owner moves the skill out of the shared folder: its files must stay.
+    const moved = mkdtempSync(join(tmpdir(), 'puddle-moved-skill-'));
+    renameSync(sharedSkill('review'), join(moved, 'review'));
+    expect(await skillItems(work, false)).toEqual([
+      item('skills/keep', 'in_sync'),
+      item('skills/review', 'extra'),
+    ]);
+    expect(isLink(accountSkill(work, 'review'))).toBe(true);
+    expect(await skillItems(work)).toEqual([
+      item('skills/keep', 'in_sync'),
+      item('skills/review', 'in_sync', true),
+    ]);
+    expect(existsSync(accountSkill(work, 'review'))).toBe(false);
+    expect(isLink(accountSkill(work, 'keep'))).toBe(true);
+    expect(listFiles(moved)).toEqual(['review/SKILL.md']);
+    expect(links(work)).toEqual({ 'skills/keep': sharedSkill('keep') });
+    expect(await skillItems(work)).toEqual([item('skills/keep', 'in_sync')]);
+  });
+
+  it('never removes a link Puddle did not record, or one pointed elsewhere since', async () => {
+    const work = account('work');
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-own-skill-'));
+    writeFileSync(join(outside, 'SKILL.md'), '# outside\n');
+    await shareSkills('review');
+    await manager.applyAccount(work);
+    // The account points its link at its own folder, and adds a dangling one.
+    unlinkSync(accountSkill(work, 'review'));
+    symlinkSync(outside, accountSkill(work, 'review'));
+    symlinkSync(join(outside, 'gone'), accountSkill(work, 'dangling'));
+    rmSync(sharedSkill('review'), { recursive: true });
+    expect(await skillItems(work)).toEqual([
+      item('skills/dangling', 'extra'),
+      item('skills/review', 'extra'),
+    ]);
+    expect(readlinkSync(accountSkill(work, 'review'))).toBe(outside);
+    expect(isLink(accountSkill(work, 'dangling'))).toBe(true);
+    expect(listFiles(outside)).toEqual(['SKILL.md']);
+  });
+
+  it('reports a foreign link with a shared skill name as a conflict and keeps it', async () => {
+    const work = account('work');
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-own-skill-'));
+    mkdirSync(join(work.config_dir, 'skills'));
+    symlinkSync(outside, accountSkill(work, 'review'));
+    await shareSkills('review');
+    expect(await skillItems(work)).toEqual([item('skills/review', 'conflict')]);
+    expect(readlinkSync(accountSkill(work, 'review'))).toBe(outside);
+  });
+
+  it('accepts an existing link to the shared skill without recreating or recording it', async () => {
+    const work = account('work');
+    await shareSkills('review');
+    mkdirSync(join(work.config_dir, 'skills'));
+    symlinkSync(sharedSkill('review'), accountSkill(work, 'review'));
+    const before = lstatSync(accountSkill(work, 'review')).ino;
+    expect(await skillItems(work)).toEqual([item('skills/review', 'in_sync')]);
+    expect(lstatSync(accountSkill(work, 'review')).ino).toBe(before);
+    expect(links(work) ?? {}).toEqual({});
+    // Puddle did not make it, so it stays when the shared skill goes.
+    rmSync(sharedSkill('review'), { recursive: true });
+    expect(await skillItems(work)).toEqual([item('skills/review', 'extra')]);
+    expect(isLink(accountSkill(work, 'review'))).toBe(true);
+  });
+
+  it('moves its own link to the current shared folder', async () => {
+    const work = account('work');
+    await shareSkills('review');
+    // A link Puddle made before the Puddle home moved, still recorded.
+    const old = mkdtempSync(join(tmpdir(), 'puddle-old-home-'));
+    mkdirSync(join(old, 'review'));
+    writeFileSync(join(old, 'review', 'SKILL.md'), '# old\n');
+    mkdirSync(join(work.config_dir, 'skills'));
+    symlinkSync(join(old, 'review'), accountSkill(work, 'review'));
+    writeFileSync(
+      join(work.config_dir, LEDGER_FILE),
+      JSON.stringify({ version: 1, files: {}, links: { 'skills/review': join(old, 'review') } }),
+    );
+    expect(await skillItems(work, false)).toEqual([item('skills/review', 'missing')]);
+    expect(await skillItems(work)).toEqual([item('skills/review', 'in_sync', true)]);
+    expect(readlinkSync(accountSkill(work, 'review'))).toBe(sharedSkill('review'));
+    expect(links(work)).toEqual({ 'skills/review': sharedSkill('review') });
+    expect(listFiles(old)).toEqual(['review/SKILL.md']);
+  });
+
+  it('reports a link inside the shared skills folder as a conflict and never links it', async () => {
+    const work = account('work');
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-planted-skill-'));
+    await shareSkills();
+    symlinkSync(outside, sharedSkill('planted'));
+    expect(await skillItems(work)).toEqual([item('skills/planted', 'conflict')]);
+    expect(existsSync(accountSkill(work, 'planted'))).toBe(false);
+  });
+
+  it('reports a symlinked skills folder on either side as a conflict and never writes through it', async () => {
+    const work = account('work');
+    const outside = mkdtempSync(join(tmpdir(), 'puddle-user-skills-'));
+    symlinkSync(outside, join(work.config_dir, 'skills'));
+    await shareSkills('review');
+    expect(await skillItems(work)).toEqual([item('skills/', 'conflict')]);
+    expect(readdirSync(outside)).toEqual([]);
+
+    const home = account('home');
+    const planted = mkdtempSync(join(tmpdir(), 'puddle-shared-skills-'));
+    mkdirSync(join(planted, 'planted'));
+    rmSync(join(sharedDir(), 'skills'), { recursive: true });
+    symlinkSync(planted, join(sharedDir(), 'skills'));
+    expect(await skillItems(home)).toEqual([item('skills/', 'conflict')]);
+    expect(existsSync(join(home.config_dir, 'skills'))).toBe(false);
+  });
+
+  it('inspects without creating the account skills folder', async () => {
+    const work = account('work');
+    await shareSkills('review');
+    expect(await skillItems(work, false)).toEqual([item('skills/review', 'missing')]);
+    expect(existsSync(join(work.config_dir, 'skills'))).toBe(false);
+  });
+
+  it('keeps the shared skill and its files when the account is deleted', async () => {
+    const work = account('work');
+    const home = account('home');
+    await shareSkills('review');
+    writeFileSync(join(sharedSkill('review'), 'helper.sh'), 'echo hi\n');
+    await manager.applyProfile(profileId);
+    removeDirWithin(paths.profilesDir, work.config_dir);
+    expect(existsSync(work.config_dir)).toBe(false);
+    expect(listFiles(sharedSkill('review'))).toEqual(['SKILL.md', 'helper.sh']);
+    expect(readFileSync(join(accountSkill(home, 'review'), 'helper.sh'), 'utf8')).toBe('echo hi\n');
+  });
+
+  it('offers no adopt or reset for a skill', async () => {
+    const work = account('work');
+    await shareSkills('review');
+    await manager.applyAccount(work);
+    expect(await manager.resetItem(work, 'skills', 'skills/review')).toBeNull();
+    expect(await manager.adoptItem(work, 'skills', 'skills/review')).toBeNull();
   });
 });

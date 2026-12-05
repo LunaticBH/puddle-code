@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b and P5 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5 and P6 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -14,7 +14,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P4a shared folder, manager, adapter hook, ledger, CLAUDE.md seed and copy | done | unit and route tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-config.ts`, `agents/accounts/shared-files.ts`, `claude-code/shared-config.ts`, `claude-code/shared/standing-rules.ts`, account and profile routes, `AccountObservations`, Settings → Sessions |
 | P4b apply, adopt and reset routes with their schemas | done | route, unit and schema tests in WSL (Linux), see Automated coverage | `http/routes/profiles.ts`, `agents/accounts/shared-config.ts`, `agents/accounts/shared-files.ts`, `claude-code/shared-config.ts`, `shared/src/api/agents/shared-config.ts` |
 | P5 agents and output-styles copies | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-files.ts` (`listManagedFolder`, removal), `claude-code/shared-config.ts` |
-| P6 skill links | not started | | |
+| P6 skill links | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/link-dir.ts`, `agents/accounts/shared-links.ts`, `agents/accounts/shared-files.ts` (ledger `links`), `claude-code/shared-config.ts` |
 | P7 settings overlay | not started | | |
 | P8 pre-launch apply | not started | | |
 | P8b per-repository shared memory | not started | needs a real signed-in account to confirm | |
@@ -163,6 +163,15 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `agents/accounts/` (all files), `http/shared-config-routes.test.ts`, `http/accounts-routes.test.ts`, `http/profile-settings-routes.test.ts`, `agents/claude-code.test.ts`, `agents/claude-retention.test.ts`. 10 files, 152 tests, with the new ones.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P6 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/accounts/shared-config.test.ts`, new `skill links` block (17 tests) with the real Claude adapter. Turning shared config on creates an empty shared `skills/`. Each shared skill is linked into every account as `skills/<name>`, a symlink whose target is the absolute shared skill folder, readable through the link, recorded under `links` in the ledger, while the account's `skills/` stays a real directory. A new shared skill is `missing` on inspect with nothing written, then `in_sync` and changed. `skills/synced/` and `skills/.trash/` in the account are never listed or touched, and shared folders named `synced` or hidden are not linked. A same-named real directory in the account is a `conflict`, kept with its files and never recorded. The account's own skill is `extra` and a file in `skills/` is ignored, as is a file in the shared `skills/`. When the owner moves a shared skill out of the shared folder, inspect reports `extra`, then the apply removes only that link, keeps the other skill's link, drops the ledger entry and leaves the moved skill's files intact. A link the account pointed elsewhere and a dangling link Puddle never made stay as `extra`, and the outside folder keeps its files. A foreign link with a shared skill's name is a `conflict` and keeps its target. A link to the shared skill found in place is accepted without being recreated or recorded, and stays when the shared skill goes. A recorded link to an old Puddle home is moved to the current shared folder and the old folder keeps its files. A link inside the shared `skills/` folder is a `conflict` and is not linked. A symlinked `skills/` folder on either side is one `conflict` item named `skills/` and nothing is written through it. Inspect never creates the account's `skills/`. Deleting an account with `removeDirWithin` leaves the shared skill and its files, and the other account's link still reads them. Adopt and reset answer null for a skill.
+- `packages/daemon/test/agents/accounts/shared-links.test.ts` (8 tests, new), with a race injected just before the next rename or symlink: a directory with a file that takes the link's name during removal is moved back with its file, reported `extra` and its ledger entry kept. A link someone else removed first counts as gone. An untouched link is removed and its entry dropped. A directory that appears just before the link is created is kept as a `conflict` and nothing is recorded. A corrupt ledger, or one whose `links` are not strings, aborts before the account's `skills/` is created. Recording a link keeps the ledger's `files` and `written`. A recorded name outside the folder (`skills/../escape`) is ignored and the link there is untouched.
+- `packages/daemon/test/agents/accounts/link-dir.test.ts` (7 tests, new): on win32 the helper asks for a junction with an absolute target, elsewhere a `dir` symlink with the target resolved, through an injected `symlink`. A real link reads through and `readLinkTarget` returns its target. An existing entry is never replaced (EEXIST). `readLinkTarget` is null for a directory, a file and a missing entry. `sameLinkTarget` compares exactly on POSIX and ignores case and the `\\?\` prefix on win32.
+- Seen failing first: 15 of the 17 manager tests failed with the adapter change reverted. The `synced`/`.trash` test and the adopt/reset test pass either way. `link-dir.test.ts` failed on the missing module. The race tests in `shared-links.test.ts` were written after the code. The directory race test failed with removal changed to a recursive delete without the target check, and passes with it restored.
+- Neighbours run green: `agents/accounts/` (all files), `http/shared-config-routes.test.ts`, `http/accounts-routes.test.ts`, `http/profile-settings-routes.test.ts`, `agents/claude-code.test.ts`, `agents/claude-retention.test.ts`, `sessions/conversation-share.test.ts`. 13 files, 214 tests, with the new ones.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -182,6 +191,16 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P6
+
+- A real Claude Code finding a skill through a `skills/<name>` link under `CLAUDE_CONFIG_DIR`. That comes from the documentation check only (fact 8 is still open) and needs a session.
+- Windows. Creating a junction, reading its target back (`readlinkSync` may return a `\\?\` path, which `sameLinkTarget` is meant to absorb), removing it with `unlinkSync`, renaming it to a backup name, and whether `lstat` reports it as a symbolic link were not run. Neither was a recursive `rmSync` of an account folder holding a junction: on Linux it unlinks the link without following it, which the test pins, but on Windows that was not checked. The win32 branch is tested only through the injected platform.
+- Claude's own `skills/synced/` sync and `.trash` moves while Puddle links skills. The tests use hand-made folders and need a signed-in account.
+- A real process replacing a link with a directory while Puddle removes it. The move-back is tested with a change injected before the rename, not with a real process. A change landing between the check of the renamed entry and its `unlink` would remove whatever link then sits at the private name, never a directory or file, since `unlink` refuses a directory and the name is Puddle's own.
+- A case-insensitive file system with `Review` shared and `review` in the account. They would be listed as two names for one folder, so the account's folder would be reported as `extra` and the link as a `conflict`.
+- A shared folder on a network path, which Claude does not follow according to the docs. Puddle keeps the shared folder under the Puddle home, which is expected to be local.
+- No UI. The items appear in the parity panel (P15b).
 
 ### P5
 

@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b and P5 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5 and P6 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -553,3 +553,14 @@ Taken 2026-12-05.
 - Still no ledger version change. A ledger without `written` reads as an empty list, which only makes fewer copies removable. Copies written by a P5 build before this fix are therefore no longer removed when their shared file goes. They stay and are reported as `extra`.
 - A ledger entry whose files are gone on both sides is now dropped by an apply. Before, it stayed, and a copy the user restored later with the same bytes was removed. `listManagedFolder` lists names the ledger still records under the folder, so the entry is reached even when neither folder has the file. That listing reads the ledger, so a corrupt ledger now aborts while the items are listed rather than when they are synced, with the same error.
 - A folder that `readdir` cannot list (for example EACCES) is now one `conflict` item like a symlinked folder. Before, the error escaped while listing and `CLAUDE.md` stopped syncing for the whole account.
+
+2026-12-05, P6:
+
+- Puddle records only the links it created, in a new `links` field of `puddle-shared.json` (link name to absolute target). A link to the shared skill that Puddle finds already in place is reported in sync but not recorded, so it is never removed, the same rule P5 applies to copies found equal. No ledger version change: an older build keeps the field through its read-modify-write and ignores it.
+- A link Puddle recorded whose target is an older shared path, for example after the Puddle home moved, is replaced with the current one. The design did not cover this case.
+- Removal does not just `lstat` then `unlink`. The link is first renamed to a private hidden name in the account's `skills/` folder, checked to still be a link to its recorded target, and only then unlinked. A directory or file that took the name between the check and the rename is moved back, never deleted. This is the same backup swap the copies use.
+- States: an account entry with a shared skill's name that is not a link to it (the account's own directory, a file, a link pointing elsewhere) is `conflict`, as is a link inside the shared `skills/` folder. The account's own skill directories and links with no shared skill are `extra`. A missing link is `missing` on inspect. Report items for skills carry no digests, since a link has no bytes Puddle compares.
+- Adopt and reset are not offered for skills (404). Reset would have to delete the account's own skill folder to put a link in its place, and adopt would need a recursive copy into the shared folder. Neither is in P6's scope. The parity panel (P15b) should show skill conflicts and extras as information only.
+- Only real directories directly inside the shared `skills/` folder are skills. Files there are ignored. Puddle does not check for a `SKILL.md` inside. Hidden names and `synced` are never listed on either side, so a shared folder named `synced` is not linked.
+- `linkDirectory` takes injectable `platform` and `symlink`, and the win32 test checks only that a junction with an absolute target is requested. `readLinkTarget` and `sameLinkTarget` were added beside it. `sameLinkTarget` ignores case and the `\\?\` prefix on win32, reusing the now exported `stripLongPathPrefix` from `owned-dir.ts`.
+- Account deletion needed no change. Node's recursive `rmSync` unlinks a symlink without following it, which the new test pins on Linux.

@@ -41,7 +41,8 @@ export function isPathWithin(
   return descends(posix, posix.resolve(root), posix.resolve(target));
 }
 
-function stripLongPathPrefix(value: string): string {
+/** Drops the win32 `\\?\` long-path prefix, which spells the same path another way. */
+export function stripLongPathPrefix(value: string): string {
   if (value.startsWith('\\\\?\\UNC\\')) return `\\\\${value.slice(8)}`;
   if (value.startsWith('\\\\?\\')) return value.slice(4);
   return value;

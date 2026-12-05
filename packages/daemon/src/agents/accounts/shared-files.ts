@@ -32,7 +32,9 @@ import { ForeignPathError, assertNotSymlink } from './owned-dir.js';
  * alone. This keeps the adapter promise that boot upkeep never overwrites
  * user data. `written` lists the copies whose recorded bytes Puddle itself
  * wrote. Only those may ever be removed, so a file the account had before it
- * was shared is never deleted.
+ * was shared is never deleted. `links` maps each directory link Puddle
+ * created (a shared skill, `shared-links.ts`) to its target, and only a link
+ * still pointing there may be removed.
  */
 export const LEDGER_FILE = 'puddle-shared.json';
 
@@ -404,6 +406,8 @@ export interface Ledger {
   files: Record<string, string>;
   /** The copies whose recorded bytes Puddle wrote, the only ones it may remove. */
   written: Set<string>;
+  /** The target of each link Puddle created (a shared skill), the only links it may remove. */
+  links: Record<string, string>;
 }
 
 /** Ledger changes: a digest to record and whether Puddle wrote it, or null to drop the entry. */
@@ -418,7 +422,7 @@ export function readLedger(configDir: string): Ledger {
     raw = readFileSync(file, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { files: {}, written: new Set() };
+      return { files: {}, written: new Set(), links: {} };
     }
     throw error;
   }
@@ -430,14 +434,34 @@ export function readLedger(configDir: string): Ledger {
   }
   const files = isObject(value) ? (value.files ?? {}) : undefined;
   const written = isObject(value) ? (value.written ?? []) : undefined;
-  if (
-    !isObject(files) ||
-    !Object.values(files).every((v) => typeof v === 'string') ||
-    !isStringArray(written)
-  ) {
+  const links = isObject(value) ? (value.links ?? {}) : undefined;
+  if (!isStringRecord(files) || !isStringArray(written) || !isStringRecord(links)) {
     throw new JsonFileError('corrupt', file);
   }
-  return { files: { ...(files as Record<string, string>) }, written: new Set(written) };
+  return { files: { ...files }, written: new Set(written), links: { ...links } };
+}
+
+/**
+ * Records the target of each link Puddle created, or drops the entry when its
+ * update is null. Other ledger fields are kept as they are.
+ */
+export function writeLedgerLinks(configDir: string, updates: Map<string, string | null>): void {
+  updateJsonFile(
+    join(configDir, LEDGER_FILE),
+    (current) => {
+      const links = isStringRecord(current.links) ? { ...current.links } : {};
+      for (const [name, target] of updates) {
+        if (target === null) delete links[name];
+        else links[name] = target;
+      }
+      return { ...current, version: 1, links };
+    },
+    { onCorrupt: 'abort' },
+  );
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isObject(value) && Object.values(value).every((v) => typeof v === 'string');
 }
 
 /**
