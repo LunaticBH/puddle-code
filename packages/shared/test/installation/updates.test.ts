@@ -51,7 +51,8 @@ it('reads without application/database writes, migrates owned legacy permissions
   chmodSync(f.home, 0o755);
   const before = readFileSync(f.file);
   expect(readHostUpdateLedger(f.home)).toEqual(f.ledger);
-  expect(statSync(f.home).mode & 0o777).toBe(0o700);
+  // Windows has no mode bits to migrate: a home's privacy there is its DACL.
+  if (process.platform !== 'win32') expect(statSync(f.home).mode & 0o777).toBe(0o700);
   expect(readFileSync(f.file)).toEqual(before);
   expect(existsSync(join(f.home, 'puddle.db'))).toBe(false);
   const missing = join(f.home, 'missing');
@@ -59,9 +60,11 @@ it('reads without application/database writes, migrates owned legacy permissions
   expect(existsSync(missing)).toBe(false);
 });
 
-it.each(['home', 'directory', 'file', 'size', 'corrupt', 'digest'] as const)(
+it.for(['home', 'directory', 'file', 'size', 'corrupt', 'digest'] as const)(
   'refuses unsafe or invalid %s evidence',
-  (kind) => {
+  (kind, { skip }) => {
+    // chmod cannot share a Windows home; its DACL checks have their own tests.
+    if (kind === 'home' && process.platform === 'win32') skip();
     const f = fixture();
     if (kind === 'home') chmodSync(f.home, 0o777);
     else if (kind === 'directory') {

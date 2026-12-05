@@ -58,7 +58,9 @@ it('ignores the bounded cancelled archive after the active record has been moved
   requireNoHostRemoval(f.home);
 });
 
-it.each(['linked', 'shared'] as const)('refuses an unsafe %s removal parent', (kind) => {
+it.for(['linked', 'shared'] as const)('refuses an unsafe %s removal parent', (kind, { skip }) => {
+  // chmod cannot share a Windows directory: there privacy is the home's DACL.
+  if (kind === 'shared' && process.platform === 'win32') skip();
   const f = fixture();
   if (kind === 'linked') symlinkSync(join(f.home, 'missing'), join(f.home, 'installation'));
   else {
