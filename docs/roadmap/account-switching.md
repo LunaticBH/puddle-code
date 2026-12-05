@@ -606,3 +606,4 @@ Taken 2026-12-05.
 2026-12-05, P8 review:
 
 - The note above was wrong for runtime restart. Restart stopped the live owner and recorded `killed` before its resume ran the step, so a refused floor left the agent stopped. Restart now runs the step itself after the login check and before the stop, and the resume it hands over to skips it. A refusal leaves the owner running with no `killed` event.
+- Create emitted the failed-apply notice inside the step, before the placement row existed. The gateway drops a notice for profile-scoped viewers when its session row is missing, and a create that failed later left local viewers a warning about a session that never existed. Create now keeps the error and raises the notice right after the row is inserted. Resume, restart and migrate raise it at once, since their row exists.

@@ -160,6 +160,35 @@ describe('pre-launch apply', () => {
     ]);
   });
 
+  it('raises the create notice only once the session row exists', async () => {
+    const { f, notices, create } = setup({
+      apply: () => {
+        throw new Error('/somewhere/puddle-shared.json: corrupt');
+      },
+    });
+    const rowAtNotice: boolean[] = [];
+    f.service.on('notice', (notice: NoticeEvent) => {
+      rowAtNotice.push(f.stores.sessions.list().some(({ id }) => id === notice.session));
+    });
+    await create();
+    expect(notices).toHaveLength(1);
+    expect(rowAtNotice).toEqual([true]);
+  });
+
+  it('raises no notice when create fails after a failed shared config apply', async () => {
+    const { f, launch, notices, create } = setup({
+      apply: () => {
+        throw new Error('/somewhere/puddle-shared.json: corrupt');
+      },
+    });
+    vi.spyOn(f.stores.sessions, 'create').mockImplementation(() => {
+      throw new Error('placement insert failed');
+    });
+    await expect(create()).rejects.toThrow('placement insert failed');
+    expect(launch).not.toHaveBeenCalled();
+    expect(notices).toEqual([]);
+  });
+
   it('refuses create when the floor cannot be confirmed, before any placement or launch', async () => {
     const { f, steps, launch, create } = setup({
       floor: () => {

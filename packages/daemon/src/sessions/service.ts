@@ -514,7 +514,8 @@ export class SessionService extends EventEmitter {
     const separateWorktree = input.separate_worktree !== false; // agents: own dir by default
     const sessionId = randomUUID();
     // Before the worktree and the placement exist, so a refused floor leaves nothing behind.
-    await this.prepareLaunch(sessionId, account, adapter);
+    // The notice waits for the row: a create that fails later raises none.
+    const sharedConfigError = await this.prepareLaunchQuietly(sessionId, account, adapter);
     const worktree = await this.resolveSessionWorktree({
       repo,
       profile,
@@ -544,6 +545,7 @@ export class SessionService extends EventEmitter {
       this.deps.runtimeLauncher ? programme : undefined,
       creation,
     );
+    this.raisePreLaunchNotice(sessionId, account, sharedConfigError);
 
     // Every freshly created worktree onboards — and only those (SPEC §4).
     // Attaching to an existing shared worktree is a reuse, like a hand-off:
@@ -1344,15 +1346,38 @@ export class SessionService extends EventEmitter {
   /**
    * The pre-launch step for the account that is about to launch (SPEC §5,
    * "Pre-launch apply"). Throws 409 `retention_unconfirmed` when the floor
-   * cannot be confirmed. A failed shared config apply only raises a notice.
+   * cannot be confirmed. A failed shared config apply only raises a notice,
+   * at once, so this form is for a session whose row already exists.
    */
   private async prepareLaunch(
     sessionId: string,
     account: Account,
     adapter: AgentAdapter,
   ): Promise<void> {
-    if (!this.deps.preLaunch) return;
+    const sharedConfigError = await this.prepareLaunchQuietly(sessionId, account, adapter);
+    this.raisePreLaunchNotice(sessionId, account, sharedConfigError);
+  }
+
+  /** The pre-launch step without its notice: returns the shared config error, or null. */
+  private async prepareLaunchQuietly(
+    sessionId: string,
+    account: Account,
+    adapter: AgentAdapter,
+  ): Promise<string | null> {
+    if (!this.deps.preLaunch) return null;
     const { sharedConfigError } = await this.deps.preLaunch.prepare(sessionId, account, adapter);
+    return sharedConfigError;
+  }
+
+  /**
+   * The warning for a failed shared config apply. Profile-scoped viewers only
+   * receive a notice whose session row exists, so create raises it after the insert.
+   */
+  private raisePreLaunchNotice(
+    sessionId: string,
+    account: Account,
+    sharedConfigError: string | null,
+  ): void {
     if (sharedConfigError === null) return;
     this.emit('notice', {
       level: 'warning',
