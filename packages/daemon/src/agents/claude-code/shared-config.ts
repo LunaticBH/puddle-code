@@ -27,8 +27,9 @@ import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
  * both folders from the config directory (docs, sub-agents and output-styles
  * pages, checked 2026-12-05, not run on the binary). Whole-folder links are
  * undocumented, and a copy behaves the same on every platform. Only files
- * directly inside each folder are shared. Puddle adds, updates and removes
- * only the copies its ledger recorded, so the account's own files stay.
+ * directly inside each folder are shared. Puddle removes only the copies its
+ * ledger records as written by Puddle, so the account's own files stay, even
+ * when they are identical to the shared one.
  */
 const MANAGED_FOLDERS = [
   { category: 'agents', folder: 'agents' },

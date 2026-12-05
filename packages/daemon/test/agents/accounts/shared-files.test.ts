@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import {
   LEDGER_FILE,
   SharedItemRefusal,
   adoptManagedFile,
+  listManagedFolder,
   resetManagedFile,
   syncManagedFiles,
   type ManagedFile,
@@ -21,6 +22,8 @@ const race = vi.hoisted(() => ({
   before: null as null | (() => void),
   /** Runs every time a ledger write creates its temporary file, after it read the ledger. */
   ledgerTemp: null as null | (() => void),
+  /** Throws for a directory listing whose path ends with this suffix. */
+  unreadable: null as null | string,
 }));
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -44,12 +47,21 @@ vi.mock('node:fs', async (importOriginal) => {
     fire();
     actual.linkSync(existing, created);
   };
+  const readdirSync = ((path: Parameters<typeof actual.readdirSync>[0], ...rest: unknown[]) => {
+    if (race.unreadable !== null && String(path).endsWith(race.unreadable)) {
+      throw Object.assign(new Error(`EACCES: permission denied, scandir '${String(path)}'`), {
+        code: 'EACCES',
+      });
+    }
+    return (actual.readdirSync as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof actual.readdirSync;
   return {
     ...actual,
-    default: { ...actual, renameSync, linkSync, openSync },
+    default: { ...actual, renameSync, linkSync, openSync, readdirSync },
     renameSync,
     linkSync,
     openSync,
+    readdirSync,
   };
 });
 
@@ -62,6 +74,7 @@ let file: ManagedFile;
 beforeEach(() => {
   race.before = null;
   race.ledgerTemp = null;
+  race.unreadable = null;
   const root = mkdtempSync(join(tmpdir(), 'puddle-shared-files-'));
   configDir = join(root, 'account');
   sharedDir = join(root, 'shared');
@@ -128,7 +141,11 @@ describe('removing an account copy during a concurrent write', () => {
     writeFileSync(agent().target, '# reviewer\n');
     writeFileSync(
       join(configDir, LEDGER_FILE),
-      JSON.stringify({ version: 1, files: { 'agents/reviewer.md': sha256('# reviewer\n') } }),
+      JSON.stringify({
+        version: 1,
+        files: { 'agents/reviewer.md': sha256('# reviewer\n') },
+        written: ['agents/reviewer.md'],
+      }),
     );
   });
 
@@ -152,8 +169,10 @@ describe('removing an account copy during a concurrent write', () => {
     expect(report.items[0]).toMatchObject({ state: 'in_sync', changed: true });
     const ledger = JSON.parse(readFileSync(join(configDir, LEDGER_FILE), 'utf8')) as {
       files: Record<string, string>;
+      written: string[];
     };
     expect(ledger.files).toEqual({});
+    expect(ledger.written).toEqual([]);
   });
 
   it('never removes a copy that is not removable', () => {
@@ -295,5 +314,128 @@ describe('owner actions whose ledger write fails after the file was replaced', (
       warn.mockRestore();
     }
     expect(readFileSync(file.source, 'utf8')).toBe('# edited in the account\n');
+  });
+});
+
+describe('removing only copies Puddle wrote', () => {
+  const REVIEWER = '# reviewer\n';
+  const agents = () => listManagedFolder('agents', 'agents', sharedDir, configDir);
+  const target = () => join(configDir, 'agents', 'reviewer.md');
+  const source = () => join(sharedDir, 'agents', 'reviewer.md');
+
+  beforeEach(() => {
+    mkdirSync(join(configDir, 'agents'));
+    mkdirSync(join(sharedDir, 'agents'));
+  });
+
+  it('keeps an identical copy the account already had when the shared file goes', () => {
+    writeFileSync(target(), REVIEWER);
+    writeFileSync(source(), REVIEWER);
+    expect(syncManagedFiles(configDir, agents(), true).items[0]).toMatchObject({
+      state: 'in_sync',
+      changed: false,
+    });
+    rmSync(source());
+    const report = syncManagedFiles(configDir, agents(), true);
+    expect(readFileSync(target(), 'utf8')).toBe(REVIEWER);
+    expect(report.items).toEqual([expect.objectContaining({ state: 'extra', changed: false })]);
+  });
+
+  it('keeps the account copy that was made the shared version when the shared file goes', () => {
+    writeFileSync(target(), REVIEWER);
+    const origin = agents()[0];
+    if (!origin) throw new Error('expected the account file to be listed');
+    adoptManagedFile(configDir, origin);
+    expect(readFileSync(source(), 'utf8')).toBe(REVIEWER);
+    rmSync(source());
+    syncManagedFiles(configDir, agents(), true);
+    expect(readFileSync(target(), 'utf8')).toBe(REVIEWER);
+  });
+
+  it('still removes a copy it wrote', () => {
+    writeFileSync(source(), REVIEWER);
+    syncManagedFiles(configDir, agents(), true);
+    expect(readFileSync(target(), 'utf8')).toBe(REVIEWER);
+    rmSync(source());
+    expect(syncManagedFiles(configDir, agents(), true).items[0]).toMatchObject({
+      state: 'in_sync',
+      changed: true,
+    });
+    expect(readdirSync(join(configDir, 'agents'))).toEqual([]);
+  });
+
+  it('still removes a copy "Use shared" wrote', () => {
+    writeFileSync(source(), REVIEWER);
+    writeFileSync(target(), '# edited in the account\n');
+    const item = agents()[0];
+    if (!item) throw new Error('expected the file to be listed');
+    resetManagedFile(configDir, item);
+    rmSync(source());
+    syncManagedFiles(configDir, agents(), true);
+    expect(readdirSync(join(configDir, 'agents'))).toEqual([]);
+  });
+
+  it('forgets a copy it wrote once the account copy is changed to the next shared version', () => {
+    writeFileSync(source(), REVIEWER);
+    syncManagedFiles(configDir, agents(), true);
+    // The owner edits the shared file and copies the same text into the account by hand.
+    writeFileSync(source(), '# reviewer, revised\n');
+    writeFileSync(target(), '# reviewer, revised\n');
+    syncManagedFiles(configDir, agents(), true);
+    rmSync(source());
+    syncManagedFiles(configDir, agents(), true);
+    expect(readFileSync(target(), 'utf8')).toBe('# reviewer, revised\n');
+  });
+});
+
+describe('a ledger entry whose files are gone on both sides', () => {
+  const REVIEWER = '# reviewer\n';
+  const agents = () => listManagedFolder('agents', 'agents', sharedDir, configDir);
+  const target = () => join(configDir, 'agents', 'reviewer.md');
+  const source = () => join(sharedDir, 'agents', 'reviewer.md');
+
+  it('is dropped, so a copy restored later is never removed', () => {
+    mkdirSync(join(sharedDir, 'agents'));
+    writeFileSync(source(), REVIEWER);
+    syncManagedFiles(configDir, agents(), true);
+    rmSync(source());
+    rmSync(target());
+    expect(syncManagedFiles(configDir, agents(), true).items).toEqual([]);
+    const ledger = JSON.parse(readFileSync(join(configDir, LEDGER_FILE), 'utf8')) as {
+      files: Record<string, string>;
+    };
+    expect(ledger.files).toEqual({});
+    // The user restores the file from a backup.
+    writeFileSync(target(), REVIEWER);
+    const report = syncManagedFiles(configDir, agents(), true);
+    expect(readFileSync(target(), 'utf8')).toBe(REVIEWER);
+    expect(report.items).toEqual([expect.objectContaining({ state: 'extra' })]);
+  });
+
+  it('is kept when only inspecting', () => {
+    mkdirSync(join(sharedDir, 'agents'));
+    writeFileSync(source(), REVIEWER);
+    syncManagedFiles(configDir, agents(), true);
+    rmSync(source());
+    rmSync(target());
+    expect(syncManagedFiles(configDir, agents(), false).items).toEqual([]);
+    const ledger = JSON.parse(readFileSync(join(configDir, LEDGER_FILE), 'utf8')) as {
+      files: Record<string, string>;
+    };
+    expect(Object.keys(ledger.files)).toEqual(['agents/reviewer.md']);
+  });
+});
+
+describe('an unreadable managed folder', () => {
+  it('is one conflict item and leaves CLAUDE.md to sync', () => {
+    mkdirSync(join(configDir, 'agents'));
+    race.unreadable = join('account', 'agents');
+    const files = [file, ...listManagedFolder('agents', 'agents', sharedDir, configDir)];
+    const report = syncManagedFiles(configDir, files, true);
+    expect(report.items).toEqual([
+      expect.objectContaining({ category: 'claude_md', state: 'in_sync', changed: true }),
+      expect.objectContaining({ category: 'agents', name: 'agents/', state: 'conflict' }),
+    ]);
+    expect(readFileSync(file.target, 'utf8')).toBe('# revised shared rules\n');
   });
 });

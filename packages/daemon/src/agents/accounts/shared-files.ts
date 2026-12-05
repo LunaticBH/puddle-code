@@ -26,10 +26,13 @@ import { ForeignPathError, assertNotSymlink } from './owned-dir.js';
 
 /**
  * The account's record of what shared config Puddle last wrote there (SPEC §5,
- * "Shared profile config"). Each copied file maps to the sha256 of the bytes
- * Puddle wrote. A copy whose bytes no longer match was changed in the account,
- * so upkeep leaves it alone. This keeps the adapter promise that boot upkeep
- * never overwrites user data.
+ * "Shared profile config"). `files` maps each settled copy to the sha256 of
+ * its bytes, whether Puddle wrote it or found it already equal. A copy whose
+ * bytes no longer match was changed in the account, so upkeep leaves it
+ * alone. This keeps the adapter promise that boot upkeep never overwrites
+ * user data. `written` lists the copies whose recorded bytes Puddle itself
+ * wrote. Only those may ever be removed, so a file the account had before it
+ * was shared is never deleted.
  */
 export const LEDGER_FILE = 'puddle-shared.json';
 
@@ -64,9 +67,11 @@ const MAX_MANAGED_NAME = 200;
  * inside the shared folder or the account folder, sorted by name. Hidden
  * names (Puddle's own temporary and backup files among them) and other
  * extensions are left out, and subfolders are not entered. Report names are
- * `<folder>/<file>`. When either folder is a symlink or not a directory, the
- * folder itself is the one item, blocked, and nothing inside it is listed.
- * A missing folder lists nothing.
+ * `<folder>/<file>`. When either folder is a symlink, not a directory or
+ * unreadable, the folder itself is the one item, blocked, and nothing inside
+ * it is listed. A missing folder lists nothing. Names the account's ledger
+ * still records are listed too, so an entry whose files are gone on both
+ * sides can be dropped.
  */
 export function listManagedFolder(
   category: SharedConfigCategory,
@@ -78,6 +83,11 @@ export function listManagedFolder(
   const accountFolder = join(configDir, folder);
   const shared = folderNames(sharedFolder);
   const account = folderNames(accountFolder);
+  const prefix = `${folder}/`;
+  const recorded = Object.keys(readLedger(configDir).files)
+    .filter((name) => name.startsWith(prefix))
+    .map((name) => name.slice(prefix.length))
+    .filter((name) => !name.includes('/') && isManagedName(name));
   if (shared === null || account === null) {
     return [
       {
@@ -89,7 +99,7 @@ export function listManagedFolder(
       },
     ];
   }
-  return [...new Set([...shared, ...account])].sort().map((file) => ({
+  return [...new Set([...shared, ...account, ...recorded])].sort().map((file) => ({
     category,
     name: `${folder}/${file}`,
     source: join(sharedFolder, file),
@@ -98,7 +108,7 @@ export function listManagedFolder(
   }));
 }
 
-/** Managed names in `dir`. Null when it is a symlink or not a directory. */
+/** Managed names in `dir`. Null when it is a symlink, not a directory or unreadable. */
 function folderNames(dir: string): string[] | null {
   let stat;
   try {
@@ -108,9 +118,16 @@ function folderNames(dir: string): string[] | null {
     return null;
   }
   if (stat.isSymbolicLink() || !stat.isDirectory()) return null;
-  return readdirSync(dir).filter(
-    (name) => name.endsWith('.md') && !name.startsWith('.') && name.length <= MAX_MANAGED_NAME,
-  );
+  try {
+    // A folder that cannot be listed blocks only itself, never the other items.
+    return readdirSync(dir).filter(isManagedName);
+  } catch {
+    return null;
+  }
+}
+
+function isManagedName(name: string): boolean {
+  return name.endsWith('.md') && !name.startsWith('.') && name.length <= MAX_MANAGED_NAME;
 }
 
 /**
@@ -150,9 +167,11 @@ type Entry =
  * - The account copy equals the shared version: record it.
  * - The account copy differs from both: a local change, left alone.
  * - The shared file is gone: the account copy stays and is reported as extra.
- *   For a `removable` file, a copy that still holds the recorded version is
- *   removed instead, and its ledger entry dropped. A copy the ledger never
- *   recorded is the account's own and is never removed.
+ *   For a `removable` file, a copy that still holds the version Puddle wrote
+ *   is removed instead, and its ledger entry dropped. A copy Puddle did not
+ *   write (the account's own, or one it found already equal) is never removed.
+ * - Both are gone: a ledger entry left behind is dropped, so a copy restored
+ *   later counts as the account's own.
  *
  * Symlinks on either side, and blocked folders, are reported as a conflict and
  * never followed. A corrupt ledger aborts before anything is written.
@@ -162,13 +181,15 @@ export function syncManagedFiles(
   files: readonly ManagedFile[],
   write: boolean,
 ): SharedConfigReport {
-  const recorded = readLedger(configDir);
-  /** Ledger changes: a digest to record, or null to drop the entry. */
-  const updates = new Map<string, string | null>();
+  const ledger = readLedger(configDir);
+  const updates: LedgerUpdates = new Map();
   const items: SharedConfigItem[] = [];
   try {
     for (const file of files) {
-      const item = syncOne(file, recorded[file.name], write, updates);
+      const digest = ledger.files[file.name];
+      const recorded =
+        digest === undefined ? undefined : { digest, written: ledger.written.has(file.name) };
+      const item = syncOne(file, recorded, write, updates);
       if (item) items.push(item);
     }
   } finally {
@@ -180,9 +201,9 @@ export function syncManagedFiles(
 
 function syncOne(
   file: ManagedFile,
-  recorded: string | undefined,
+  recorded: { digest: string; written: boolean } | undefined,
   write: boolean,
-  updates: Map<string, string | null>,
+  updates: LedgerUpdates,
 ): SharedConfigItem | null {
   if (file.blocked) return itemOf(file, 'conflict', false, undefined, undefined);
   const source = readEntry(file.source);
@@ -194,20 +215,32 @@ function syncOne(
   ): SharedConfigItem => itemOf(file, state, changed, account, digestOf(source));
   if (source.kind === 'other' || target.kind === 'other') return item('conflict');
   if (source.kind === 'absent') {
-    if (target.kind === 'absent') return null;
-    if (!file.removable || recorded === undefined || target.digest !== recorded || !write) {
+    if (target.kind === 'absent') {
+      if (write && recorded !== undefined) updates.set(file.name, null);
+      return null;
+    }
+    if (
+      !file.removable ||
+      recorded === undefined ||
+      !recorded.written ||
+      target.digest !== recorded.digest ||
+      !write
+    ) {
       return item('extra');
     }
     // A refused removal kept a newer copy whose digest was not read, so it is left out.
-    if (!removeFile(file.target, recorded)) return item('extra', false, undefined);
+    if (!removeFile(file.target, recorded.digest)) return item('extra', false, undefined);
     updates.set(file.name, null);
     return item('in_sync', true, null);
   }
   if (target.kind === 'file' && target.digest === source.digest) {
-    if (recorded !== source.digest) updates.set(file.name, source.digest);
+    // Found equal, not written: Puddle never removes these bytes.
+    if (recorded?.digest !== source.digest) {
+      updates.set(file.name, { digest: source.digest, written: false });
+    }
     return item('in_sync');
   }
-  if (target.kind === 'file' && target.digest !== recorded) return item('local_change');
+  if (target.kind === 'file' && target.digest !== recorded?.digest) return item('local_change');
   if (!write) return item('missing');
   const expected = target.kind === 'file' ? target.digest : null;
   if (expected === null) ensureRealDir(dirname(file.target));
@@ -215,7 +248,7 @@ function syncOne(
   if (!replaceFile(file.target, source.bytes, expected)) {
     return item('local_change', false, undefined);
   }
-  updates.set(file.name, source.digest);
+  updates.set(file.name, { digest: source.digest, written: true });
   return item('in_sync', true, source.digest);
 }
 
@@ -286,7 +319,7 @@ export function resetManagedFile(
   file: ManagedFile,
   expected: SharedItemExpectation = {},
 ): SharedConfigItem {
-  readLedger(configDir); // a corrupt ledger aborts before anything is written
+  const ledger = readLedger(configDir); // a corrupt ledger aborts before anything is written
   if (file.blocked) throw new SharedItemRefusal('conflict', file.name);
   const source = readEntry(file.source);
   const target = readEntry(file.target);
@@ -303,8 +336,16 @@ export function resetManagedFile(
     }
     changed = true;
   }
-  recordSettled(configDir, file.name, source.digest);
+  recordSettled(configDir, file.name, source.digest, changed || keepsWritten(ledger, file, source));
   return itemOf(file, 'in_sync', changed, source.digest, source.digest);
+}
+
+/**
+ * True when the bytes left in place are the ones the ledger says Puddle wrote.
+ * Anything else was not written by Puddle, so it must never become removable.
+ */
+function keepsWritten(ledger: Ledger, file: ManagedFile, settled: Entry): boolean {
+  return ledger.files[file.name] === digestOf(settled) && ledger.written.has(file.name);
 }
 
 /**
@@ -320,7 +361,7 @@ export function adoptManagedFile(
   file: ManagedFile,
   expected: SharedItemExpectation = {},
 ): SharedConfigItem {
-  readLedger(configDir);
+  const ledger = readLedger(configDir);
   if (file.blocked) throw new SharedItemRefusal('conflict', file.name);
   const source = readEntry(file.source);
   const target = readEntry(file.target);
@@ -329,13 +370,16 @@ export function adoptManagedFile(
   }
   checkExpected(file, expected, target, source);
   if (target.kind === 'absent') throw new SharedItemRefusal('absent', file.name);
+  // The account copy is the origin here, so it stays the account's own unless
+  // Puddle wrote exactly these bytes.
+  const written = keepsWritten(ledger, file, target);
   if (digestOf(source) !== target.digest) {
     if (source.kind === 'absent') ensureRealDir(dirname(file.source));
     if (!replaceFile(file.source, target.bytes, digestOf(source) ?? null)) {
       throw new SharedItemRefusal('changed', file.name);
     }
   }
-  recordSettled(configDir, file.name, target.digest);
+  recordSettled(configDir, file.name, target.digest, written);
   return itemOf(file, 'in_sync', false, target.digest, target.digest);
 }
 
@@ -345,24 +389,37 @@ export function adoptManagedFile(
  * refusal would claim nothing was written. Equal copies need no ledger to stay
  * safe, and the next apply records them (the `in_sync` branch of `syncOne`).
  */
-function recordSettled(configDir: string, name: string, digest: string): void {
+function recordSettled(configDir: string, name: string, digest: string, written: boolean): void {
   try {
-    writeLedger(configDir, new Map([[name, digest]]));
+    writeLedger(configDir, new Map([[name, { digest, written }]]));
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     console.warn(`${name}: written, but not yet recorded in ${LEDGER_FILE}: ${why}`);
   }
 }
 
+/** What an account's ledger holds. */
+export interface Ledger {
+  /** The recorded digest of each settled copy. */
+  files: Record<string, string>;
+  /** The copies whose recorded bytes Puddle wrote, the only ones it may remove. */
+  written: Set<string>;
+}
+
+/** Ledger changes: a digest to record and whether Puddle wrote it, or null to drop the entry. */
+type LedgerUpdates = Map<string, { digest: string; written: boolean } | null>;
+
 /** The recorded digests. A missing ledger is empty. A corrupt one throws without quoting it. */
-export function readLedger(configDir: string): Record<string, string> {
+export function readLedger(configDir: string): Ledger {
   const file = join(configDir, LEDGER_FILE);
   assertNotSymlink(file);
   let raw: string;
   try {
     raw = readFileSync(file, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { files: {}, written: new Set() };
+    }
     throw error;
   }
   let value: unknown;
@@ -372,26 +429,46 @@ export function readLedger(configDir: string): Record<string, string> {
     value = undefined;
   }
   const files = isObject(value) ? (value.files ?? {}) : undefined;
-  if (!isObject(files) || !Object.values(files).every((v) => typeof v === 'string')) {
+  const written = isObject(value) ? (value.written ?? []) : undefined;
+  if (
+    !isObject(files) ||
+    !Object.values(files).every((v) => typeof v === 'string') ||
+    !isStringArray(written)
+  ) {
     throw new JsonFileError('corrupt', file);
   }
-  return { ...(files as Record<string, string>) };
+  return { files: { ...(files as Record<string, string>) }, written: new Set(written) };
 }
 
-/** Records each digest, and drops each entry whose update is null. */
-function writeLedger(configDir: string, updates: ReadonlyMap<string, string | null>): void {
+/**
+ * Records each digest, marking or unmarking it as written, and drops each
+ * entry whose update is null. A `written` name without a digest is dropped.
+ */
+function writeLedger(configDir: string, updates: LedgerUpdates): void {
   updateJsonFile(
     join(configDir, LEDGER_FILE),
     (current) => {
       const files = isObject(current.files) ? { ...current.files } : {};
-      for (const [name, digest] of updates) {
-        if (digest === null) delete files[name];
-        else files[name] = digest;
+      const written = new Set(isStringArray(current.written) ? current.written : []);
+      for (const [name, update] of updates) {
+        if (update === null) {
+          delete files[name];
+          written.delete(name);
+        } else {
+          files[name] = update.digest;
+          if (update.written) written.add(name);
+          else written.delete(name);
+        }
       }
-      return { ...current, version: 1, files };
+      const kept = [...written].filter((name) => files[name] !== undefined).sort();
+      return { ...current, version: 1, files, written: kept };
     },
     { onCorrupt: 'abort' },
   );
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === 'string');
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
