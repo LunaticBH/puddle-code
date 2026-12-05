@@ -1,7 +1,7 @@
 # Native Windows hosts and clients
 
 Status: design, 2026-12-05. This is the plan for rebuilding the native Windows port on the branch
-`enzo/windows`, on top of upstream `main` at v0.5.10 (`5b4f5dd9`). It is not a claim that any of
+`windows-native`, on top of upstream `main` at v0.5.10 (`5b4f5dd9`). It is not a claim that any of
 the behaviour below exists. What has actually been delivered and verified is recorded in
 [`docs/acceptance/windows-native.md`](../acceptance/windows-native.md), and nothing here is a
 support claim until a row there says verified.
@@ -22,8 +22,8 @@ behaviour ships. This roadmap stays the design intent.
   from upstream at `bd695ae9`, v0.3.14). Its design record is `docs/windows.md` on that ref, and
   its list of what was never run for real is `docs/reports/2026-11-06-windows-port-status.md`.
   Both are cited below as "the fork's design" and "the fork's status report".
-- The reconciliation of every fork commit against v0.5.10: 120 Windows commits carry over, 109
-  must be rebuilt on the new structure, 3 are general fixes for `enzo/fork-reconcile`, 1 is
+- The reconciliation of every fork commit against v0.5.10: 121 Windows commits carry over, 109
+  must be rebuilt on the new structure, 2 are general fixes for `fork-reconcile`, 1 is
   covered upstream and 7 are obsolete. The stage plan below follows those verdicts, with one
   deliberate change noted under stage 2.
 - Upstream at v0.5.10, chiefly the runtime-owner architecture in `packages/daemon/src/runtime/**`
@@ -83,7 +83,7 @@ Two rules apply to every stage:
   command a POSIX host receives come over in stage 1, before any transport change, and are
   extended rather than updated whenever a stage touches SSH.
 - **Test hygiene.** The fork's process guard (every process a suite starts is stopped, and the run
-  fails if one outlives it) is partly a general fix landing on `enzo/fork-reconcile` (`3b5911dc`).
+  fails if one outlives it) is partly a general fix landing on `fork-reconcile` (`3b5911dc`).
   Its Windows sweep comes over in stage 1, so later stages cannot leak ConPTY or PowerShell
   processes on CI.
 
@@ -430,8 +430,10 @@ Reused as is from the fork, all behind a Windows host or Windows client check:
 
 Rebuilt on upstream seams:
 
-- `lib/client-platform.ts` and the non-Mac labels and AltGr guard land first as a general fix on
-  `enzo/fork-reconcile` (`c945c53d`). Stage 5 builds the Windows-only parts on top of it.
+- `lib/client-platform.ts`, the spelled-out labels, the AltGr guard, the Ctrl defaults and the
+  terminal rule are keyed on Windows browsers only, as the fork's follow-up `52b7da54` decided.
+  Linux and macOS clients keep upstream's behaviour. This is built and tested as one commit on
+  the `windows-keyboard` branch (`15ef5504`) and is picked onto this branch in stage 5.
 - `features/explorer/explorer-context.tsx` was reduced upstream into
   `use-explorer-{navigation,actions,interaction,target}.ts`. The fork's explorer path changes are
   re-applied there.
@@ -475,7 +477,7 @@ Rebuilt on upstream seams:
 - Keep the Windows helper out of `scripts/install-cli.sh`'s required assets, as the fork learned
   (`e60f02ce`): older releases lack it.
 
-Already landed on `enzo/windows`: `.gitattributes` keeping LF in every checkout (fork `fa074e9f`)
+Already landed on `windows-native`: `.gitattributes` keeping LF in every checkout (fork `fa074e9f`)
 and `AGENTS.md` in `.prettierignore` (fork `0b27422c`). The reconciliation filed both under this
 stage.
 
@@ -588,21 +590,21 @@ Linux and macOS behaviour staying unchanged.
 
 The decision between these options is Enzo's. This document does not make it.
 
-| Option                                     | What it means                                                                                                                                                                                                                                               | Costs                                                                                                                                                                                                                                                                             |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A. Keep them separate                      | Rebuild the native port on `enzo/windows` as planned. Upstream pursues WSL independently.                                                                                                                                                                   | Two Windows clients diverge in the shared files above, and every upstream change there is a merge conflict for the fork. Upstream review of a native port is unlikely while SPEC lists native hosting as a non-goal.                                                              |
-| B. One Windows client with both host kinds | A typed target model in which "This computer" means the native Windows host, and WSL distributions are a further target kind beside SSH. Stages 1, 5 and 6 (security, web, askpass, NSIS, updates) are built once for both.                                 | Requires upstream to accept native hosting, or at least the target model, which means changing SPEC's non-goal. The desktop host picker, reopen migration and identity cache must handle three kinds. More review surface and more acceptance (both host kinds on real machines). |
-| C. Client first, hosting later             | Offer upstream the client pieces the two plans share (stage 1 client security, stage 5, stage 6 desktop and askpass, Windows CI for the client) shaped to fit windows-frontend.md, and keep native hosting on `enzo/windows` as a later, separate proposal. | Native hosting, and with it Claude in Chrome for Windows sessions and Windows toolchains, waits. The client pieces must be reworked to upstream's target model before the host work can reuse them. The stage order here changes.                                                 |
-| D. Native only, offered upstream as is     | Propose the native port to upstream in place of the WSL plan.                                                                                                                                                                                               | Contradicts upstream's draft and SPEC directly. Users who want Linux toolchains on Windows lose the WSL route unless it is built later. Highest chance of rejection.                                                                                                              |
+| Option                                     | What it means                                                                                                                                                                                                                                                 | Costs                                                                                                                                                                                                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Keep them separate                      | Rebuild the native port on `windows-native` as planned. Upstream pursues WSL independently.                                                                                                                                                                   | Two Windows clients diverge in the shared files above, and every upstream change there is a merge conflict for the fork. Upstream review of a native port is unlikely while SPEC lists native hosting as a non-goal.                                                              |
+| B. One Windows client with both host kinds | A typed target model in which "This computer" means the native Windows host, and WSL distributions are a further target kind beside SSH. Stages 1, 5 and 6 (security, web, askpass, NSIS, updates) are built once for both.                                   | Requires upstream to accept native hosting, or at least the target model, which means changing SPEC's non-goal. The desktop host picker, reopen migration and identity cache must handle three kinds. More review surface and more acceptance (both host kinds on real machines). |
+| C. Client first, hosting later             | Offer upstream the client pieces the two plans share (stage 1 client security, stage 5, stage 6 desktop and askpass, Windows CI for the client) shaped to fit windows-frontend.md, and keep native hosting on `windows-native` as a later, separate proposal. | Native hosting, and with it Claude in Chrome for Windows sessions and Windows toolchains, waits. The client pieces must be reworked to upstream's target model before the host work can reuse them. The stage order here changes.                                                 |
+| D. Native only, offered upstream as is     | Propose the native port to upstream in place of the WSL plan.                                                                                                                                                                                                 | Contradicts upstream's draft and SPEC directly. Users who want Linux toolchains on Windows lose the WSL route unless it is built later. Highest chance of rejection.                                                                                                              |
 
 Whichever option is chosen, three pieces of work are the same and can start without the decision:
 stage 1's Windows security layer (both plans need it), the Windows askpass programme, and the
-general fixes on `enzo/fork-reconcile`.
+general fixes on `fork-reconcile`.
 
 ## 5. Open questions for Enzo
 
 1. **Which alignment option (section 4)?** Recommendation: B as the long-term target, reached by
-   keeping this plan's stage order. Build stages 1 to 6 on `enzo/windows`, but write stage 1
+   keeping this plan's stage order. Build stages 1 to 6 on `windows-native`, but write stage 1
    security, the askpass programme and the desktop installer so a WSL target can use them unchanged,
    and open the conversation with upstream about SPEC's non-goal before stage 6, citing Claude in
    Chrome and Windows toolchains.

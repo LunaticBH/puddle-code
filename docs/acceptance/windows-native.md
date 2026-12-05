@@ -1,6 +1,6 @@
 # Native Windows hosts and clients
 
-Status, 2026-12-05: no stage of the native rebuild has been built on `enzo/windows`. The branch
+Status, 2026-12-05: no stage of the native rebuild has been built on `windows-native`. The branch
 holds repository hygiene only. Upstream base: v0.5.10 (`5b4f5dd9`). Design intent is in
 [the roadmap](../roadmap/windows-native.md). This document records delivered code and its
 verification.
@@ -9,17 +9,17 @@ verification.
 and the unverified items below are carried over from the original port on ref `fork/windows-port`
 (`docs/windows.md` and `docs/reports/2026-11-06-windows-port-status.md` on that ref) as a ledger
 of what has to be re-established. What the fork implemented or tested does not count as verified
-on `enzo/windows`.
+on `windows-native`.
 
-## What `enzo/windows` holds
+## What `windows-native` holds
 
 At the time of writing the branch is three commits ahead of upstream `main`, tip `f93a2dae`:
 
-| Commit     | Change                                                                                                                                                         | Origin                | Verification                                                                             |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------- |
-| `d7b141a5` | `.gitattributes` keeps LF in every checkout (CRLF only for `.cmd` and `.bat`) and marks binary assets                                                          | fork `fa074e9f`       | Not recorded here                                                                        |
-| `8ba6c522` | `AGENTS.md` added to `.prettierignore`, since a Windows checkout without symlink support writes the link as a one-line text file                               | fork `0b27422c`       | Not recorded here                                                                        |
-| `f93a2dae` | `packages/web/scripts/check-chrome-colours.mjs` compares paths with `/` separators so `check-tokens` passes on a Windows development machine, with a unit test | new on `enzo/windows` | The commit message reports `check-tokens` before and after. Not re-run for this document |
+| Commit     | Change                                                                                                                                                         | Origin                  | Verification                                                                             |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------- |
+| `d7b141a5` | `.gitattributes` keeps LF in every checkout (CRLF only for `.cmd` and `.bat`) and marks binary assets                                                          | fork `fa074e9f`         | Not recorded here                                                                        |
+| `8ba6c522` | `AGENTS.md` added to `.prettierignore`, since a Windows checkout without symlink support writes the link as a one-line text file                               | fork `0b27422c`         | Not recorded here                                                                        |
+| `f93a2dae` | `packages/web/scripts/check-chrome-colours.mjs` compares paths with `/` separators so `check-tokens` passes on a Windows development machine, with a unit test | new on `windows-native` | The commit message reports `check-tokens` before and after. Not re-run for this document |
 
 No stage below depends on these commits being verified, but stage 6 should confirm them in its CI
 run.
@@ -38,20 +38,20 @@ run.
 ## Support matrix carried over
 
 The fork's support matrix, as `docs/windows.md` on `fork/windows-port` stated it. The "Fork status"
-column is the fork's own claim, kept for reference. It is not a claim for `enzo/windows`.
+column is the fork's own claim, kept for reference. It is not a claim for `windows-native`.
 
-| Area                                    | Fork status                                                                                    | Stage   | Re-verified on `enzo/windows` |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------- | ------- | ----------------------------- |
-| Local host (`puddle launch` on Windows) | Supported                                                                                      | 2 to 4  | No                            |
-| SSH to a Windows host                   | Supported through the host's OpenSSH server, whatever its default shell (key auth recommended) | 4       | No                            |
-| CLI as an SSH client                    | Supported (Windows OpenSSH has no ControlMaster: use key auth)                                 | 4       | No                            |
-| Session shells                          | PowerShell 7, else Windows PowerShell 5.1                                                      | 2       | No                            |
-| Daemon autostart and crash restart      | Supported: a per-user logon task starts a resident supervisor                                  | 2 and 4 | No                            |
-| Remote access connector                 | Supported locally and over SSH, run by the supervisor                                          | 4       | No                            |
-| Desktop app                             | Supported (NSIS per-user installers, x64 and arm64)                                            | 6       | No                            |
-| Standalone CLI installer                | `install.ps1`                                                                                  | 6       | No                            |
-| Architectures                           | Native x64 and arm64 assets, chosen by the operating system's architecture                     | 6       | No                            |
-| Code signing                            | Authenticode when the release repository configures it, otherwise unsigned                     | 6       | No                            |
+| Area                                    | Fork status                                                                                    | Stage   | Re-verified on `windows-native` |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------- | ------- | ------------------------------- |
+| Local host (`puddle launch` on Windows) | Supported                                                                                      | 2 to 4  | No                              |
+| SSH to a Windows host                   | Supported through the host's OpenSSH server, whatever its default shell (key auth recommended) | 4       | No                              |
+| CLI as an SSH client                    | Supported (Windows OpenSSH has no ControlMaster: use key auth)                                 | 4       | No                              |
+| Session shells                          | PowerShell 7, else Windows PowerShell 5.1                                                      | 2       | No                              |
+| Daemon autostart and crash restart      | Supported: a per-user logon task starts a resident supervisor                                  | 2 and 4 | No                              |
+| Remote access connector                 | Supported locally and over SSH, run by the supervisor                                          | 4       | No                              |
+| Desktop app                             | Supported (NSIS per-user installers, x64 and arm64)                                            | 6       | No                              |
+| Standalone CLI installer                | `install.ps1`                                                                                  | 6       | No                              |
+| Architectures                           | Native x64 and arm64 assets, chosen by the operating system's architecture                     | 6       | No                              |
+| Code signing                            | Authenticode when the release repository configures it, otherwise unsigned                     | 6       | No                              |
 
 The fork's "Known limitations" list in the same document also carries over unchanged. Each
 limitation is restated here only once the stage that owns it is rebuilt and the limitation is
@@ -94,15 +94,15 @@ be verified" column is the plan, not a result.
 ### What the fork did run for real
 
 The fork's status report records these real runs. They were on fork code, so each must be
-repeated on `enzo/windows` before it counts.
+repeated on `windows-native` before it counts.
 
-| Real run on the fork                                                                                                                                   | Stage | Re-run on `enzo/windows` |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | ------------------------ |
-| The full test suite on Windows (from PowerShell) and on Linux                                                                                          | All   | No                       |
-| Claude Code on a Windows host                                                                                                                          | 3     | No                       |
-| The per-home scheduled task registered, run, crash-restarted and removed                                                                               | 4     | No                       |
-| The real-server SSH test against Windows OpenSSH 9.5 with a Windows client, cmd.exe as the default shell, an administrator account, the user signed in | 4     | No                       |
-| Unsigned builds working                                                                                                                                | 6     | No                       |
+| Real run on the fork                                                                                                                                   | Stage | Re-run on `windows-native` |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- | -------------------------- |
+| The full test suite on Windows (from PowerShell) and on Linux                                                                                          | All   | No                         |
+| Claude Code on a Windows host                                                                                                                          | 3     | No                         |
+| The per-home scheduled task registered, run, crash-restarted and removed                                                                               | 4     | No                         |
+| The real-server SSH test against Windows OpenSSH 9.5 with a Windows client, cmd.exe as the default shell, an administrator account, the user signed in | 4     | No                         |
+| Unsigned builds working                                                                                                                                | 6     | No                         |
 
 ### Added by the rebuild
 
