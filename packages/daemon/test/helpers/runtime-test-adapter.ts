@@ -150,7 +150,8 @@ export const runtimeTestAdapter: AgentAdapter = {
   resumeArgs: () => [],
   loginArgs: () => [],
   resolveSessionRef: async () => 'unused',
-  statusPatterns: { waitingInput: [] },
+  // A fixed token, so owner tests can raise a screen limit from the shell.
+  statusPatterns: { waitingInput: [], limitReached: [/RUNTIME_LIMIT_REACHED/] },
   prepareLifecycleLaunch: async (context) =>
     context.env?.['PUDDLE_TEST_CODEX_NATIVE'] === '1'
       ? {

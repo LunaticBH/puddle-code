@@ -5,6 +5,7 @@ import { atomicPrivateJson } from '@puddle/shared/node';
 import { AdapterRegistry } from '../../src/agents/registry.js';
 import { RuntimeHost } from '../../src/runtime/host.js';
 import { RuntimeJournal } from '../../src/runtime/state/journal.js';
+import { RuntimeLimitState } from '../../src/runtime/state/limit.js';
 import {
   runtimeTestAdapter,
   runtimePresetTestAdapter,
@@ -13,6 +14,30 @@ import {
 import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
 
 const args = process.argv.slice(2);
+// The limit condition is owner-internal until the daemon observes it, so the
+// fixture records host.limitCondition() after every change for tests to read.
+let started: RuntimeHost | null = null;
+for (const method of ['reached', 'clear'] as const) {
+  const original = RuntimeLimitState.prototype[method] as (
+    this: RuntimeLimitState,
+    ...rest: unknown[]
+  ) => void;
+  Object.defineProperty(RuntimeLimitState.prototype, method, {
+    configurable: true,
+    writable: true,
+    value: function (this: RuntimeLimitState, ...rest: unknown[]) {
+      const before = JSON.stringify(this.get());
+      original.apply(this, rest);
+      const condition = started?.limitCondition() ?? this.get();
+      if (JSON.stringify(condition) === before) return;
+      try {
+        atomicPrivateJson(join(args[1]!, 'limit-condition.json'), { condition });
+      } catch {
+        // A test home removed during shutdown must not disturb the owner.
+      }
+    },
+  });
+}
 // Installed-default tests stage this fixture inside an immutable release tree.
 const versionFile = join(dirname(fileURLToPath(import.meta.url)), '..', 'VERSION');
 const host = await RuntimeHost.start(
@@ -26,6 +51,7 @@ const host = await RuntimeHost.start(
     runtimeMigrationTestAdapter,
   ]),
 );
+started = host;
 // Deterministically yield journal admission after the fixture controller's
 // command has entered the host. No gate exists in ordinary fixture runs.
 const flush = RuntimeJournal.prototype.flush;
