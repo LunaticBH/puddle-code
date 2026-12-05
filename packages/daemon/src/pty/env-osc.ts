@@ -15,6 +15,8 @@
  * carry buffer holds partial state between pushes.
  */
 
+import { isQualifiedHostPath, normaliseHostPath } from '@puddle/shared';
+
 export interface EnvDelta {
   op: 'set' | 'unset';
   name: string;
@@ -47,6 +49,9 @@ export class EnvOscFilter {
   private state: State = 'pass';
   private carry = '';
   private discarded = 0;
+
+  /** `platform` decides which cwd reports are host paths (see hostCwd). */
+  constructor(private readonly platform: NodeJS.Platform = process.platform) {}
 
   /** Filter a chunk: returns cleaned text plus any complete shell reports parsed from it. */
   push(chunk: string): { data: string; deltas: ShellReport[] } {
@@ -82,7 +87,7 @@ export class EnvOscFilter {
             s = '';
           }
         } else {
-          const delta = parsePayload(s.slice(0, end.at));
+          const delta = parsePayload(s.slice(0, end.at), this.platform);
           if (delta) deltas.push(delta);
           s = s.slice(end.at + end.len);
           this.state = 'pass';
@@ -130,7 +135,7 @@ function lastCharIfEsc(s: string): string {
 }
 
 /** Parse a private shell report; anything malformed is dropped (null). */
-function parsePayload(payload: string): ShellReport | null {
+function parsePayload(payload: string, platform: NodeJS.Platform): ShellReport | null {
   const parts = payload.split(';');
   const op = parts[0];
   if (op === 'set' && parts.length === 3) {
@@ -146,11 +151,23 @@ function parsePayload(payload: string): ShellReport | null {
   }
   if (op === 'cwd' && parts.length === 2) {
     const path = decodeB64(parts[1]!);
-    if (path === null || !path.startsWith('/') || path.includes('\0')) return null;
-    if (Buffer.byteLength(path) > MAX_SEQ_BYTES / 2) return null;
-    return { op: 'cwd', path };
+    const cwd = path === null ? null : hostCwd(path, platform);
+    if (cwd === null || Buffer.byteLength(cwd) > MAX_SEQ_BYTES / 2) return null;
+    return { op: 'cwd', path: cwd };
   }
   return null;
+}
+
+/**
+ * A reported directory as a host path, or null, by the runtime protocol's own
+ * rule (`isQualifiedHostPath`): off win32 exactly the `/`-rooted rule. On
+ * win32 a drive (`C:\x`, `C:/x`) or UNC path, normalised to `\` separators
+ * and an upper-case drive; a Git Bash `/c/x` or any other `/`-rooted report is
+ * refused, never translated.
+ */
+function hostCwd(path: string, platform: NodeJS.Platform): string | null {
+  if (!isQualifiedHostPath(path, platform)) return null;
+  return platform === 'win32' ? normaliseHostPath(path) : path;
 }
 
 function validName(name: string): boolean {

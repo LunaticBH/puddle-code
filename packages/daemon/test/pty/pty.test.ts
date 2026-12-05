@@ -302,7 +302,8 @@ describe('EnvOscFilter', () => {
   });
 
   it('parses an absolute cwd report and rejects unsafe paths', () => {
-    const f = new EnvOscFilter();
+    // POSIX rule; the Windows rule is covered by env-osc-host-paths.test.ts.
+    const f = new EnvOscFilter('linux');
     const { data, deltas } = pushAll(f, [
       `a${seq('cwd', '/worktree/nested')}b${seq('cwd', 'relative/path')}c`,
     ]);

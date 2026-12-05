@@ -98,6 +98,7 @@ packages/daemon/test/pty/conpty-helper-exe.test.ts
 packages/daemon/test/pty/conpty-helper.test.ts
 packages/daemon/test/pty/conpty-teardown.test.ts
 packages/daemon/test/pty/device-replies.test.ts
+packages/daemon/test/pty/env-osc-host-paths.test.ts
 packages/daemon/test/pty/foreground-process.test.ts
 packages/daemon/test/pty/own-console.test.ts
 packages/daemon/test/pty/screen/allowance.test.ts
