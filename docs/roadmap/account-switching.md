@@ -480,3 +480,8 @@ Taken 2026-12-05.
 - `PATCH /api/profiles/:id/settings` now answers any invalid merged result with 400 `invalid_request`. Before, a value the schema refused (for example a bad `hostColour`) surfaced as a 500.
 - The setting has a row in Settings → Sessions. The design mentions the UI note about disk use but P2 listed no UI work. It was not checked in the preview.
 
+2026-12-05, P2 review fixes:
+
+- The floor keeps any whole number at or above it, including values beyond `Number.MAX_SAFE_INTEGER` such as `1e16`. Before, the safe-integer check in `settings-rules.ts` called those refused and lowered them to the floor. Claude 2.1.303 was only seen to accept values up to 99999999999, so whether it accepts larger ones is not verified. The rule in `settings-rules.ts` stays strict, because it guards values Puddle itself writes.
+- For P7: the overlay validates user values through that same strict rule, so an overlay `cleanupPeriodDays` above the safe integer range is refused. That is deliberate while Claude's handling of such values is unverified. P7 should keep the rule strict for writes, or verify the larger values on a throwaway config dir first.
+

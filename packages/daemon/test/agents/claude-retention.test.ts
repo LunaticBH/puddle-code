@@ -68,6 +68,14 @@ describe('Claude transcript retention floor', () => {
     expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe(original);
   });
 
+  it('leaves a whole number above the safe integer range alone', () => {
+    const dir = tempDir();
+    const original = '{"cleanupPeriodDays":10000000000000000}\n';
+    writeFileSync(join(dir, 'settings.json'), original);
+    applyFloor(dir, 3650);
+    expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe(original);
+  });
+
   it('uses the profile floor it is given', () => {
     const dir = tempDir();
     writeSettings(dir, { cleanupPeriodDays: 3650 });
