@@ -35,6 +35,7 @@ interface LaunchOptions {
 /** No restart policy or dependency on puddled: each owner has its own service lifetime. */
 export function runtimeServiceDefinition(home: string, record: RuntimeSupervisor): string {
   if (record.kind === 'detached') throw new Error('Detached runtime has no service definition');
+  if (record.kind === 'windows') throw new Error('Windows runtime has no service definition');
   validServicePath(record.node_path);
   validServicePath(record.entry_path);
   return independentServiceDefinition({
@@ -74,6 +75,9 @@ export async function startRuntimeService(
   opts: LaunchOptions,
 ): Promise<RuntimeSupervisor> {
   const directory = runtimeDirectory(home, identity.runtime_id);
+  // Refused before any record: dispatch through the Windows supervisor arrives with S2-9.
+  if (opts.kind === 'windows')
+    throw new Error('Windows runtime supervisor dispatch is not available yet');
   validServicePath(home);
   validServicePath(opts.nodePath);
   validServicePath(opts.entryPath);
@@ -116,6 +120,7 @@ export async function startRuntimeService(
     // Persist before invoking the supervisor, so a lost reply never retries launch.
     atomicPrivateJson(file, record);
     if (record.kind === 'detached') await dispatchDetachedRuntime(home, record, opts.environment);
+    else if (record.kind === 'windows') throw new Error('Windows runtime dispatch is unavailable');
     else await dispatchService(home, { ...record, kind: record.kind }, definition, opts.run);
     record.state = 'dispatched';
     atomicPrivateJson(file, record);
@@ -187,6 +192,8 @@ export async function removeRuntimeService(
       if (record.state !== 'removed') atomicPrivateJson(file, { ...record, state: 'removed' });
       return 'removed';
     }
+    // serviceIsRemoved refuses a Windows target until the supervisor can answer (S2-9).
+    if (record.kind === 'windows') throw new Error('Windows runtime removal is unconfirmed');
     if (record.kind === 'systemd') {
       try {
         await execute('systemctl', ['--user', 'stop', record.name]);

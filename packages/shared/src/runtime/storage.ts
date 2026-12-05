@@ -79,7 +79,7 @@ export type RuntimeControllerRecord = z.infer<typeof runtimeControllerSchema>;
 export const runtimeSupervisorSchema = z.object({
   format: z.literal(1),
   identity: runtimeIdentitySchema,
-  kind: z.enum(['systemd', 'launchd', 'detached']),
+  kind: z.enum(['systemd', 'launchd', 'detached', 'windows']),
   name: z
     .string()
     .regex(

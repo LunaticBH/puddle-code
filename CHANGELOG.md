@@ -29,6 +29,7 @@ Past releases: see docs/changelogs/.
 #### Added
 
 - Runtime protocol 1.3: Windows clients make a runtime owner prove it can read the Puddle home before sending it the launch secret, and any holder of the launch secret can stop an owner gracefully with the new `shutdown` request, which waits for an owner that is still starting to finish starting. On Windows hosts its launch records and host paths take drive and UNC paths (`C:\repo`, `\\server\share\repo`), as do the shell's directory reports there, and other hosts keep the `/`-rooted rule.
+- Give Windows hosts a kernel boot identity, derived from the installation's `MachineGuid` and the memory manager's `BootId`, so a Windows runtime owner without a service manager is fenced by boot like a Linux or macOS one, and record the owner supervision kind `windows` (runtime protocol 1.3) for owners the Windows supervisor will parent.
 
 #### Changed
 

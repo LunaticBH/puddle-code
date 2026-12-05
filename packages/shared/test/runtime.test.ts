@@ -16,6 +16,7 @@ import {
   runtimeHostPathSchema,
   runtimeLifecycleSchema,
   withRuntimeHostPlatform,
+  runtimeSupervisorSchema,
 } from '../src/index.js';
 
 const placement = { segment_id: randomUUID(), session_id: randomUUID() };
@@ -380,5 +381,37 @@ describe('runtime host paths (1.3)', () => {
     ).toThrow('inside');
     expect(runtimeHostPathSchema.safeParse(foreign).success).toBe(false);
     expect(runtimeHostPathSchema.safeParse(native).success).toBe(true);
+  });
+});
+
+describe('runtime supervisor record', () => {
+  const identity = {
+    runtime_id: randomUUID(),
+    incarnation: randomUUID(),
+    launch_id: randomUUID(),
+    profile_id: 'a'.repeat(10),
+    project_id: 'b'.repeat(10),
+    session_id: randomUUID(),
+    canonical_worktree_path: 'C:\\repo',
+  };
+  const record = (kind: string, name = `puddler-0123abcd-${identity.runtime_id}.process`) => ({
+    format: 1,
+    identity,
+    kind,
+    name,
+    domain: null,
+    node_path: 'C:\\puddle\\bin\\versions\\1~0\\bin\\node.exe',
+    entry_path: 'C:\\puddle\\bin\\versions\\1~0\\daemon\\puddler.mjs',
+    state: 'dispatching',
+  });
+  const parses = (value: unknown) =>
+    withRuntimeHostPlatform('win32', () => runtimeSupervisorSchema.safeParse(value).success);
+
+  it('records an owner the Windows supervisor parents under kind windows', () => {
+    expect(parses(record('windows'))).toBe(true);
+    expect(parses(record('detached'))).toBe(true);
+    // The name rule is unchanged: a windows owner is a `.process`, never a unit or a label.
+    expect(parses(record('windows', `puddler-0123abcd-${identity.runtime_id}.task`))).toBe(false);
+    expect(parses(record('scheduled-task'))).toBe(false);
   });
 });

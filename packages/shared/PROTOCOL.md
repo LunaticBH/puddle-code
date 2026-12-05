@@ -21,7 +21,13 @@ inventory's `node_path`) on Windows hosts only: there a host path is a drive pat
 (`C:\x`, either separator) or a UNC path with a server and a share, and `/x`, `\x`,
 `C:`, `C:x`, device paths (`\\?\`, `\\.\`) and relative paths are refused. Off Windows
 the rule is unchanged (`/`-rooted, no NUL), so a POSIX owner refuses every Windows path.
-The rule follows the platform the record is parsed on. Compatibility
+The rule follows the platform the record is parsed on. 1.3 also adds the owner
+supervision kind `windows` to the private `supervisor.json` record
+(`runtimeSupervisorSchema.kind`), for an owner the resident Windows supervisor
+parents. Its name keeps the `.process` suffix that any kind other than systemd or
+launchd takes, and its domain is null. Nothing records that kind yet: dispatch and
+removal through the supervisor arrive later, and until then a `windows` record is
+refused for dispatch, and its removal is never taken as proven. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
 remote framing and database versions are unchanged.
 
