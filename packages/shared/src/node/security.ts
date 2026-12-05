@@ -7,6 +7,7 @@ import {
   fchmodSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -502,21 +503,62 @@ async function liveWindowsRuntimeOwners(
   return live;
 }
 
-/** Write a new random value over a home secret, atomically. */
+/**
+ * Write a new random value over a home secret, atomically. As in
+ * atomicPrivateJson, a failure removes only this call's temporary file and
+ * the first error is the one thrown.
+ */
 function replaceHomeSecret(path: string, bytes: number): void {
-  const tmp = `${path}.${secret()}.tmp`;
-  const fd = openSync(tmp, 'wx', 0o600);
-  try {
-    writeFileSync(fd, randomBytes(bytes).toString('hex'));
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
+  const tmp = writeTemporarySecret(path, randomBytes(bytes).toString('hex'));
+  let temporary = true;
+  let failure: { error: unknown } | undefined;
   try {
     renameWithRetrySync(tmp, path);
+    temporary = false;
+  } catch (error) {
+    failure = { error };
   } finally {
-    rmSync(tmp, { force: true });
+    if (temporary) {
+      try {
+        rmSync(tmp, { force: true });
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
   }
+  if (failure) throw failure.error;
+}
+
+/**
+ * `value` in a new private file beside `path`, written and flushed; its
+ * name. A failed write removes it again, keeping the first error.
+ */
+function writeTemporarySecret(path: string, value: string): string {
+  const tmp = `${path}.${secret()}.tmp`;
+  // A failed exclusive open owns nothing and must not unlink another writer's file.
+  const fd = openSync(tmp, 'wx', 0o600);
+  let failure: { error: unknown } | undefined;
+  try {
+    writeFileSync(fd, value);
+    fsyncSync(fd);
+  } catch (error) {
+    failure = { error };
+  } finally {
+    try {
+      closeSync(fd);
+    } catch (error) {
+      failure ??= { error };
+    }
+  }
+  if (failure) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // The write's own error says more.
+    }
+    throw failure.error;
+  }
+  return tmp;
 }
 
 /** A fresh challenge for a pipe server to answer with `ipcProof`. */
@@ -550,33 +592,42 @@ export function checkIpcProof(
   );
 }
 
-/** Random hex in the home, created exclusively by whichever process needs it first. */
+/**
+ * Random hex in the home, created exclusively by whichever process needs it
+ * first. The value is written and flushed under a temporary name, then
+ * published by a hard link, which fails if the name exists: a reader never
+ * sees an empty or partial secret, and a creator that dies leaves at most a
+ * temporary file, never a secret that blocks every later pipe name.
+ */
 function homeSecret(path: string, bytes: number, name: string): string {
   const created = randomBytes(bytes).toString('hex');
+  const tmp = writeTemporarySecret(path, created);
+  let published = false;
+  let failure: { error: unknown } | undefined;
   try {
-    const fd = openSync(path, 'wx', 0o600);
-    try {
-      writeFileSync(fd, created);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    return created;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    linkSync(tmp, path);
+    published = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') failure = { error };
   }
-  const pattern = new RegExp(`^[0-9a-f]{${bytes * 2}}$`);
-  for (let attempt = 0; ; attempt++) {
-    const st = lstatSync(path);
-    if (st.isSymbolicLink() || !st.isFile()) {
-      throw new Error(`Puddle ${name} must be a regular file: ${path}`);
-    }
-    const value = readFileSync(path, 'utf8');
-    if (pattern.test(value)) return value;
-    // A concurrent creator may not have written it yet.
-    if (value !== '' || attempt >= 50) throw new Error(`Puddle ${name} is malformed: ${path}`);
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  try {
+    rmSync(tmp, { force: true });
+  } catch {
+    // A leftover temporary file names nothing and is never read.
   }
+  if (failure) throw failure.error;
+  if (published) return created;
+  const st = lstatSync(path);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`Puddle ${name} must be a regular file: ${path}`);
+  }
+  const value = readFileSync(path, 'utf8');
+  if (new RegExp(`^[0-9a-f]{${bytes * 2}}$`).test(value)) return value;
+  // An empty one is left by an earlier version interrupted while creating it.
+  throw new Error(
+    `Puddle ${name} is malformed${value === '' ? ' (empty)' : ''}, so no Puddle can be using ` +
+      `it: delete it and run Puddle again: ${path}`,
+  );
 }
 
 export async function listenPrivate(
