@@ -30,7 +30,7 @@ import {
 } from '../../scripts/build-conpty-helper.mjs';
 import { guardConsoleListKill } from '../../src/pty/conpty-console-list.js';
 import { conptyHelperPath } from '../../src/pty/conpty-helper-path.js';
-import { CONPTY_HELPER_GREETING, inheritedJob } from '../../src/pty/conpty-jobs.js';
+import { CONPTY_HELPER_GREETING, ConptyHelper, inheritedJob } from '../../src/pty/conpty-jobs.js';
 import { CONPTY_HELPER_CACHE, prepareConptyHelper } from '../helpers/conpty-helper.global.js';
 import { waitUntil } from '../helpers/process-trees.js';
 
@@ -307,6 +307,31 @@ describe.skipIf(process.platform !== 'win32')('the ConPTY helper executable on W
       '4 unknown',
       '5 error usage',
     ]);
+    helper.child.stdin!.end();
+    expect(await helper.exited).toBe(0);
+  });
+
+  it('names its parent’s creation as Windows records it, and no other process’s', async () => {
+    const helper = speak(conptyHelperPath(), []);
+    expect(await helper.line(0)).toBe(CONPTY_HELPER_GREETING);
+    helper.child.stdin!.write(`1 created ${process.pid}\n2 created ${process.ppid}\n3 created\n`);
+    const replies = await Promise.all([1, 2, 3].map((index) => helper.line(index)));
+    const own = replies.find((reply) => reply.startsWith('1 '))!;
+    const table = await listWindowsProcesses({ fresh: true });
+    const created = table.find((entry) => entry.pid === process.pid)!.createdAtMs!;
+    expect(own).toMatch(/^1 ok \d+$/);
+    expect(Math.abs(Number(own.split(' ')[2]) - created)).toBeLessThanOrEqual(1);
+    expect(replies.filter((reply) => !reply.startsWith('1 ')).sort()).toEqual([
+      '2 unknown',
+      '3 error usage',
+    ]);
+    // And through ConptyHelper, as a runtime owner asks for its roots record.
+    const asked = new ConptyHelper();
+    try {
+      expect(await asked.created()).toBe(Number(own.split(' ')[2]));
+    } finally {
+      if (asked.pid !== undefined) process.kill(asked.pid);
+    }
     helper.child.stdin!.end();
     expect(await helper.exited).toBe(0);
   });

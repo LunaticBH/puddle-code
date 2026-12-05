@@ -266,6 +266,14 @@ describe('ConptyHelper', () => {
     );
   });
 
+  it('names this process’s creation, and nothing when the helper cannot', async () => {
+    // The stand-in answers for its parent only, which is always this process.
+    expect(await fakeHelper('serve').helper.created()).toBe(1_700_000_000_000);
+    expect(await fakeHelper('fail').helper.created()).toBeNull();
+    expect(await fakeHelper('stale').helper.created()).toBeNull();
+    expect(await fakeHelper('mute', { startMs: 300 }).helper.created()).toBeNull();
+  });
+
   it('reads the job a detached helper was started in', async () => {
     const worker = { file: process.execPath, args: [fake, 'serve'] };
     expect(await inheritedJob({ worker })).toEqual({

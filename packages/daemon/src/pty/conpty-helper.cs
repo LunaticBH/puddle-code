@@ -119,7 +119,7 @@ public static class PuddleConsoles
     static readonly int self = System.Diagnostics.Process.GetCurrentProcess().Id;
     // The first line the helper writes: a client refuses any other, so an
     // executable built from an older source is never spoken to.
-    public const string Greeting = "ready 2";
+    public const string Greeting = "ready 3";
     static CtrlHandler ignore;
     static StreamWriter output;
 
@@ -168,7 +168,21 @@ public static class PuddleConsoles
         if (f.Length >= 3 && f[1] == "classify") return Classify(f[2], f, 3);
         if (f.Length == 3 && f[1] == "job") return Job(int.Parse(f[2]));
         if (f.Length == 7 && f[1] == "own") return Own(f[2], int.Parse(f[3]), long.Parse(f[4]), long.Parse(f[5]), int.Parse(f[6]));
+        if (f.Length == 3 && f[1] == "created") return Created(int.Parse(f[2]));
         return "error usage";
+    }
+
+    // The creation time of 'pid', which must be this helper's parent (the
+    // process that asks, alive while it does): with its pid it names that
+    // process for whoever confirms its death later (pty-roots.ts).
+    static string Created(int pid)
+    {
+        if (pid <= 4 || ParentOf(self, Table()) != pid) return "unknown";
+        IntPtr handle = OpenProcess(QUERY_LIMITED, false, pid);
+        if (handle == IntPtr.Zero) return "unknown";
+        long created = CreatedMs(handle);
+        CloseHandle(handle);
+        return created > 0 ? "ok " + created : "unknown";
     }
 
     static long CreatedMs(IntPtr handle)

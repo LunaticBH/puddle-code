@@ -127,6 +127,13 @@ export interface ConptyJobs {
   ): Promise<ConptyConsole | null>;
   /** Resolves once the helper can take requests, or cannot start; never rejects. */
   ready(): Promise<boolean>;
+  /**
+   * This process's creation time (Unix ms, as Windows records it), which
+   * with its pid names it in the owner's roots record (pty-roots.ts); null
+   * when the helper is not available, did not answer or could not show it.
+   * Optional, so that test stand-ins may leave it out.
+   */
+  created?(): Promise<number | null>;
 }
 
 /** A process the supervisor asked about (ConsoleInspector.classify). */
@@ -169,7 +176,7 @@ export interface ConsoleInspector {
  * otherwise (an executable built from an older source) is refused, as one
  * that cannot start is (conpty-helper.cs, `Greeting`).
  */
-export const CONPTY_HELPER_GREETING = 'ready 2';
+export const CONPTY_HELPER_GREETING = 'ready 3';
 
 /** Windows paths compare without case, whichever separator they use. */
 const windowsPath = (path: string) =>
@@ -453,6 +460,14 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector {
       this.started = null;
     }
     return (this.started ??= this.start());
+  }
+
+  async created(): Promise<number | null> {
+    // The helper answers only for its parent, which is always this process.
+    const reply = await this.ask(`created ${process.pid}`);
+    const match = /^ok ([1-9][0-9]*)$/.exec(reply ?? '');
+    const value = match ? Number(match[1]) : NaN;
+    return Number.isSafeInteger(value) ? value : null;
   }
 
   async track(

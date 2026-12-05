@@ -5,7 +5,7 @@
 //
 // Modes: `serve` answers every request; `fail` exits before it is ready, as
 // an executable a policy blocks does; `mute` never becomes ready; `stale`
-// greets as an executable built from an older source does (`ready 1`) and
+// greets as an executable built from an older source does (`ready 2`) and
 // would answer every request; `unknown-job` cannot show the caller's job;
 // `quit-after-track` exits once it has answered its first claim; `slow-scan`
 // never answers a scan.
@@ -22,7 +22,8 @@
 // A classify answers pids below 1000 as console programmes on console 7000,
 // from 1000 as GUI programmes, from 2000 as detached, and leaves out those
 // from 3000 (no longer running). A job (given the caller's pid) answers a job
-// that kills on close and allows no breakaway.
+// that kills on close and allows no breakaway. A created (given the caller's
+// pid) answers 1700000000000 for its parent and unknown for anyone else.
 import { createInterface } from 'node:readline';
 
 const mode = process.argv[2] ?? 'serve';
@@ -33,7 +34,7 @@ if (mode === 'fail') {
 if (mode === 'mute') {
   setInterval(() => {}, 1e9);
 } else {
-  process.stdout.write(mode === 'stale' ? 'ready 1\n' : 'ready 2\n');
+  process.stdout.write(mode === 'stale' ? 'ready 2\n' : 'ready 3\n');
   const held = new Map();
   createInterface({ input: process.stdin }).on('line', (line) => {
     const [seq, verb, ...args] = line.split(' ');
@@ -83,6 +84,10 @@ if (mode === 'mute') {
       const rootHeld = root !== '0' && Number(root) < 1000;
       held.set(id, { root: rootHeld, host: true });
       reply(pid === '7000' ? `ok ${created} ${rootHeld ? rootCreated : 0}` : 'gone');
+    } else if (verb === 'created') {
+      // The creation time of its parent, the process that asks.
+      if (args.length !== 1 || !/^[1-9][0-9]*$/.test(args[0])) reply('error usage');
+      else reply(Number(args[0]) === process.ppid ? 'ok 1700000000000' : 'unknown');
     } else if (verb === 'job') {
       if (args.length !== 1 || !/^[1-9][0-9]*$/.test(args[0])) reply('error usage');
       else reply(mode === 'unknown-job' ? 'unknown' : 'ok 1 1 0');
