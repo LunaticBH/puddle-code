@@ -7,6 +7,7 @@ import {
 } from '@puddle/shared/node/platform';
 import { isConptyHelper as isConptyHelperIn } from '../../src/pty/conpty-jobs.js';
 import { CONPTY_HELPER_CACHE } from './conpty-helper.global.js';
+import { onTeardown } from './teardowns.js';
 
 /**
  * Keeps the daemon test suite from leaving processes behind (docs/windows.md,
@@ -28,6 +29,47 @@ import { CONPTY_HELPER_CACHE } from './conpty-helper.global.js';
  */
 
 export { onTeardown, report, runTeardowns, teardownsRegistered } from './teardowns.js';
+
+/** What stopPtys needs of a PtyManager (structural, so this module never loads node-pty). */
+export interface PtyOwner {
+  killAll(stream?: string, signal?: string): void;
+  liveCount(): number;
+  /** Windows: the teardowns that outlasted their PTYs' deadlines. */
+  settleTeardowns?(ms: number): Promise<void>;
+}
+
+async function drained(ptys: PtyOwner, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (ptys.liveCount() > 0) {
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return true;
+}
+
+/**
+ * Closes every live PTY as daemon shutdown does, then forces what remains;
+ * on Windows each PTY reports its exit only once what was attached to its
+ * console is stopped.
+ */
+export async function stopPtys(ptys: PtyOwner): Promise<void> {
+  if (ptys.liveCount() > 0) {
+    ptys.killAll();
+    if (!(await drained(ptys, 5000))) {
+      ptys.killAll(undefined, 'SIGKILL');
+      await drained(ptys, 15_000);
+    }
+  }
+  await ptys.settleTeardowns?.(15_000);
+}
+
+/** stopPtys after this test file; `before` runs first (a service's beginShutdown). */
+export function stopPtysAfterFile(ptys: PtyOwner, before?: () => void): void {
+  onTeardown(async () => {
+    before?.();
+    await stopPtys(ptys);
+  });
+}
 
 /** The daemon package's built binaries, where the prebuilt ConPTY helper lands. */
 const DIST_BIN = fileURLToPath(new URL('../../dist/bin', import.meta.url));

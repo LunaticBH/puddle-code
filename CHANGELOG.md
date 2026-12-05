@@ -25,6 +25,7 @@ Past releases: see docs/changelogs/.
 #### Changed
 
 - Rename a Windows home's pipes away from a squatter only after asking each served runtime pipe for its proof, instead of reading the process table.
+- Run every Windows terminal (in a runtime owner and in the daemon) through one ConPTY lifecycle: stopping a terminal ends what is attached to its console and nothing that left it (a `Start-Process` child, a detached process or a GUI programme run on), reports the exit within 4.5 s of a stop and 250 ms of a forced kill, never passes a signal to node-pty, and never re-applies a size the pseudoconsole already has. A Windows runtime owner refuses terminals when its ConPTY helper cannot start, records its live consoles with its own identity in a private `pty-roots.json`, and does not report the executable-path title ConPTY gives every new console as a terminal title.
 
 #### Fixed
 

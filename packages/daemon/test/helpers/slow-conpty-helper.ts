@@ -35,6 +35,20 @@ export function slowHelper(ms: number): ConptyJobs {
   };
 }
 
+/**
+ * The real helper, still starting for `ms`, as after one was lost: nothing is
+ * held before then. (The prebuilt helper itself starts in well under a
+ * second, too soon for a test to read the process table meanwhile.)
+ */
+export function startingHelper(ms: number): ConptyJobs {
+  const inner = new ConptyHelper();
+  const started = new Promise<void>((resolve) => setTimeout(resolve, ms));
+  return {
+    ready: () => started.then(() => inner.ready()),
+    track: (pid, window) => started.then(() => inner.track(pid, window)),
+  };
+}
+
 /** A scan PtyManager asked for: when, how, and what the helper answered. */
 export interface AskedScan {
   atMs: number;

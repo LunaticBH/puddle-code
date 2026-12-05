@@ -27,3 +27,12 @@ it('bounds partial titles, ignores empty/non-title OSCs and resets deduplication
   expect(titles.read('\u001b]0;second\u0007')).toBe('second');
   expect(titles.read('\u001b]0;' + 'x'.repeat(200) + '\u0007')).toBe('x'.repeat(80));
 });
+
+it('never reports the title Windows ConPTY sets by itself, and reports it elsewhere', () => {
+  const own = '\u001b]0;C:\\Program Files\\nodejs\\node.exe\u0007';
+  const windows = new RuntimeTitles('win32');
+  expect(windows.read(own)).toBeNull();
+  expect(windows.read('\u001b]0;claude: fix the build\u0007')).toBe('claude: fix the build');
+  // POSIX keeps every title, as before.
+  expect(new RuntimeTitles('linux').read(own)).toBe('C:\\Program Files\\nodejs\\node.exe');
+});

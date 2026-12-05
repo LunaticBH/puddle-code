@@ -17,6 +17,7 @@ import {
 } from '../../src/runtime/ownership/discovery.js';
 import { acquireHostClaim, HostClaimBusy } from '../../src/security/claims.js';
 import { readRuntimeJournal } from '../../src/runtime/state/journal.js';
+import { ptyRootsFile, readPtyRoots } from '../../src/pty/pty-roots.js';
 import {
   acquireRuntimeController,
   acquireRuntimeControllerWhenAvailable,
@@ -36,6 +37,16 @@ import {
   prepare,
   admitFixtureOwner,
 } from '../helpers/runtime-fixture.js';
+
+/**
+ * A line typed into the fixture's main command (runtime-fixture.ts): `/bin/sh`
+ * on POSIX, as before, and Node's REPL on Windows, ended by Enter. Each
+ * Windows line prints its marker by concatenation, so that the REPL's echo of
+ * the line never contains it.
+ */
+function line(posix: string, windows: string): string {
+  return process.platform === 'win32' ? `${windows}\r` : posix;
+}
 
 /** Raw frames over one connection to an owner's pipe; the replies to them, in order. */
 async function exchange(home: string, launch: RuntimeLaunch, requests: unknown[]) {
@@ -74,7 +85,10 @@ describe('isolated runtime host', () => {
       term: 'agent',
       generation: original.generation,
       source: 'human',
-      data: 'stty -echo; state=survived; printf \'before-%s\\n\' "$state"\n',
+      data: line(
+        'stty -echo; state=survived; printf \'before-%s\\n\' "$state"\n',
+        "var state = 'survived'; console.log('before-' + state)",
+      ),
     });
     await waitForSnapshot(client, original.generation, 'before-survived');
     controller.release();
@@ -88,7 +102,7 @@ describe('isolated runtime host', () => {
         term: 'agent',
         generation: original.generation,
         source: 'human',
-        data: 'state=lost\n',
+        data: line('state=lost\n', "state = 'lost'"),
       }),
     ).rejects.toMatchObject({ code: 'fenced' });
     const next = await RuntimeClient.open(home, launch, replacement.record);
@@ -100,7 +114,7 @@ describe('isolated runtime host', () => {
       term: 'agent',
       generation: original.generation,
       source: 'human',
-      data: 'printf \'after-%s\\n\' "$state"\n',
+      data: line('printf \'after-%s\\n\' "$state"\n', "console.log('after-' + state)"),
     });
     await waitForSnapshot(next, original.generation, 'after-survived');
   });
@@ -114,7 +128,10 @@ describe('isolated runtime host', () => {
       term: 'agent',
       generation: original.generation,
       source: 'human',
-      data: "stty -echo; sleep 0.1; printf 'unattended-output\\n'\n",
+      data: line(
+        "stty -echo; sleep 0.1; printf 'unattended-output\\n'\n",
+        "setTimeout(() => console.log('unattended' + '-output'), 100)",
+      ),
     });
     client.close();
     const next = await RuntimeClient.open(home, launch, controller.record);
@@ -162,7 +179,13 @@ describe('isolated runtime host', () => {
       placement: placement(client),
       t: 'spawn-shell',
       term: 'shell-1',
-      command: { ...launch.main, args: ['-c', 'sleep 0.1; exit 7'] },
+      command: {
+        ...launch.main,
+        args:
+          process.platform === 'win32'
+            ? ['-e', 'setTimeout(() => process.exit(7), 100)']
+            : ['-c', 'sleep 0.1; exit 7'],
+      },
     });
     client.close();
     const next = await RuntimeClient.open(home, launch, controller.record);
@@ -206,29 +229,35 @@ describe('isolated runtime host', () => {
     expect(terminal(replacement.state).pid).toBe(terminal(client.state).pid);
   });
 
-  it('refuses to retire a live owner and imports its final state after exit', async () => {
-    const { home, launch, client, owner } = await setup();
-    let applied: RuntimeState | null = null;
-    const retired = retireMissingRuntime(home, launch.identity, (state) => {
-      applied = state;
-    });
-    expect(retired).toBe('owned');
-    expect(applied).toBeNull();
-    const exited = once(owner.child, 'exit');
-    await client.request({ placement: placement(client), t: 'stop' });
-    await exited;
-    expect(
-      retireMissingRuntime(home, launch.identity, (state, journal) => {
+  // Skipped on Windows until S2-7/S2-9 (owner retirement on Windows): the
+  // retirement proof fsyncs its fence through a read-only handle, which
+  // Windows refuses with EPERM (resources/host/retirement-proof.ts).
+  it.skipIf(process.platform === 'win32')(
+    'refuses to retire a live owner and imports its final state after exit',
+    async () => {
+      const { home, launch, client, owner } = await setup();
+      let applied: RuntimeState | null = null;
+      const retired = retireMissingRuntime(home, launch.identity, (state) => {
         applied = state;
-        expect(journal?.events.at(-1)).toMatchObject({ t: 'exit', term: 'agent' });
-      }),
-    ).toBe('retired');
-    expect(applied).toMatchObject({ state: 'exited', identity: launch.identity });
-    const late = launchOwner(home, launch.identity.runtime_id);
-    const [code] = await once(late.child, 'exit');
-    expect(code).not.toBe(0);
-    expect(late.errors()).toContain('Runtime launch was retired');
-  });
+      });
+      expect(retired).toBe('owned');
+      expect(applied).toBeNull();
+      const exited = once(owner.child, 'exit');
+      await client.request({ placement: placement(client), t: 'stop' });
+      await exited;
+      expect(
+        retireMissingRuntime(home, launch.identity, (state, journal) => {
+          applied = state;
+          expect(journal?.events.at(-1)).toMatchObject({ t: 'exit', term: 'agent' });
+        }),
+      ).toBe('retired');
+      expect(applied).toMatchObject({ state: 'exited', identity: launch.identity });
+      const late = launchOwner(home, launch.identity.runtime_id);
+      const [code] = await once(late.child, 'exit');
+      expect(code).not.toBe(0);
+      expect(late.errors()).toContain('Runtime launch was retired');
+    },
+  );
 
   it('fences a dispatched launch that has not started before confirmed absence is committed', async () => {
     const { home, launch, directory } = await setup();
@@ -285,7 +314,10 @@ describe('isolated runtime host', () => {
       term: 'agent',
       generation: original.generation,
       source: 'human',
-      data: 'stty -echo; state=retained; printf \'ready-%s\\n\' "$state"\n',
+      data: line(
+        'stty -echo; state=retained; printf \'ready-%s\\n\' "$state"\n',
+        "var state = 'retained'; console.log('ready-' + state)",
+      ),
     });
     await waitForSnapshot(client, original.generation, 'ready-retained');
     client.close();
@@ -324,7 +356,7 @@ describe('isolated runtime host', () => {
       term: 'agent',
       generation: original.generation,
       source: 'human',
-      data: 'printf \'crash-%s\\n\' "$state"\n',
+      data: line('printf \'crash-%s\\n\' "$state"\n', "console.log('crash-' + state)"),
     });
     await waitForSnapshot(next, original.generation, 'crash-retained');
   });
@@ -343,19 +375,35 @@ describe('isolated runtime host', () => {
     ).rejects.toMatchObject({ code: 'unauthorised' });
   });
 
-  it('refuses a pipe challenge on POSIX without creating the home’s ipc-key', async () => {
-    const { home, launch, client } = await setup();
-    const [reply] = await exchange(home, launch, [
-      { t: 'challenge', id: randomUUID(), challenge: ipcChallenge() },
-    ]);
-    expect(reply).toMatchObject({ t: 'error', code: 'invalid_request' });
-    expect(existsSync(join(home, 'ipc-key'))).toBe(false);
-    // The owner and its controller connection carry on.
-    await expect(client.request({ t: 'inspect' })).resolves.toMatchObject({ t: 'state' });
-  });
+  // POSIX only, by design: on Windows the challenge is the handshake itself,
+  // covered by the Windows handshake case below and by the gate's real runs.
+  it.skipIf(process.platform === 'win32')(
+    'refuses a pipe challenge on POSIX without creating the home’s ipc-key',
+    async () => {
+      const { home, launch, client } = await setup();
+      const [reply] = await exchange(home, launch, [
+        { t: 'challenge', id: randomUUID(), challenge: ipcChallenge() },
+      ]);
+      expect(reply).toMatchObject({ t: 'error', code: 'invalid_request' });
+      expect(existsSync(join(home, 'ipc-key'))).toBe(false);
+      // The owner and its controller connection carry on.
+      await expect(client.request({ t: 'inspect' })).resolves.toMatchObject({ t: 'state' });
+    },
+  );
 
   it('stops on a launch-secret shutdown: final events reach the controller, then a disconnect', async () => {
-    const { home, launch, client, owner } = await setup();
+    const { home, launch, client, owner, directory } = await setup();
+    const roots = ptyRootsFile(directory);
+    if (process.platform === 'win32') {
+      // The owner records its consoles, named by its own pid (pty-roots.ts).
+      expect(readPtyRoots(roots)).toMatchObject({
+        owner: { pid: owner.child.pid },
+        roots: [{ pid: terminal(client.state).pid }],
+      });
+    } else {
+      // POSIX has a hang-up: no record is ever written.
+      expect(existsSync(roots)).toBe(false);
+    }
     const events: string[] = [];
     client.on('event', (event: { t: string }) => events.push(event.t));
     const disconnected = once(client, 'disconnected');
@@ -370,6 +418,10 @@ describe('isolated runtime host', () => {
         readRuntimeJson(join(runtimeDirectory(home, launch.identity.runtime_id), 'state.json')),
       ).state,
     ).toBe('exited');
+    // Its close leaves the owner named and no console behind it.
+    if (process.platform === 'win32') {
+      expect(readPtyRoots(roots)).toMatchObject({ owner: { pid: owner.child.pid }, roots: [] });
+    } else expect(existsSync(roots)).toBe(false);
   });
 
   it('refuses a shutdown without the launch secret or incarnation, with no effect', async () => {

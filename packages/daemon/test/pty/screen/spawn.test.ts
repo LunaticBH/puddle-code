@@ -10,7 +10,11 @@ afterEach(() => vi.clearAllMocks());
 function manager(capacity?: number) {
   const f = screenContention(capacity);
   const health = vi.fn();
-  const ptys = new PtyManager({} as LogStore, undefined, undefined, health, f.allowance);
+  // The POSIX path on every host: on Windows the ConPTY teardown would end
+  // the fake child's pid, which may name a real process there.
+  const ptys = new PtyManager({} as LogStore, undefined, undefined, health, f.allowance, {
+    platform: 'linux',
+  });
   const child = { pid: 123, onData: vi.fn(), onExit: vi.fn(), kill: vi.fn() };
   spawn.mockReturnValue(child);
   const start = (current = () => true) =>

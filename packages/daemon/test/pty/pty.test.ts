@@ -382,15 +382,21 @@ describe('PtyManager shell reports', () => {
     const deltas: PtyEnvDeltaEvent[] = [];
     ptys.on('cwd', (e) => cwds.push(e));
     ptys.on('env-delta', (e: PtyEnvDeltaEvent) => deltas.push(e));
+    // A report in the host's own path form: b64("/tmp/nested"), or on a
+    // Windows host b64("C:\tmp\nested"), whose directory reports are drive paths.
+    const [report, cwd] =
+      process.platform === 'win32'
+        ? ['QzpcdG1wXG5lc3RlZA==', 'C:\\tmp\\nested']
+        : ['L3RtcC9uZXN0ZWQ=', '/tmp/nested'];
     ptys.spawn(
       's10',
       'shell-1',
       'bash',
-      ['-c', String.raw`printf '\033]7733;cwd;L3RtcC9uZXN0ZWQ=\007'; cat`],
+      ['-c', String.raw`printf '\033]7733;cwd;` + report + String.raw`\007'; cat`],
       { cwd: tmpdir() },
     );
     await waitFor(() => cwds.length === 1);
-    expect(cwds).toEqual([{ stream: 's10', term: 'shell-1', cwd: '/tmp/nested' }]);
+    expect(cwds).toEqual([{ stream: 's10', term: 'shell-1', cwd }]);
     expect(deltas).toEqual([]);
     ptys.kill('s10', 'shell-1');
   });
@@ -405,7 +411,9 @@ describe('LogStore', () => {
     expect(logs.readTail('sid', 'agent')).toBe('aaaaaaaaaaaaaaaa'); // capped at 16 bytes
     expect(logs.readTail('sid', 'missing')).toBe('');
     expect(logs.listTerms('sid').sort()).toEqual(['agent', 'shell-1']);
-    expect(logs.historyFile('sid')).toMatch(/\/sid\/shell-history$/);
+    expect(logs.historyFile('sid')).toMatch(
+      process.platform === 'win32' ? /\\sid\\shell-history$/ : /\/sid\/shell-history$/,
+    );
     expect(logs.listTerms('sid').sort()).toEqual(['agent', 'shell-1']);
   });
 

@@ -992,6 +992,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
             }
             await new Promise((r) => setTimeout(r, 25));
           }
+          // Windows: what the consoles still held is ended (at once on POSIX).
+          await ptys.settleTeardowns(5000);
           await ptys.closeTerminalStates();
           logs.closeAll();
           // Proxied WebSocket sockets (client + outbound upstream) are not covered

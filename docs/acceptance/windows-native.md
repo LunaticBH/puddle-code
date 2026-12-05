@@ -489,3 +489,51 @@ passed every time.
   test fixtures keep POSIX paths and are parsed under the POSIX rule, because huddles are refused on
   Windows hosts. The application API's own host path rules are unchanged (see the plan's
   deviations for stage 3).
+
+### S2-4 PtyManager Windows seam, in puddled and in each puddler
+
+- Built: `packages/daemon/src/pty/conpty-lifecycle.ts`, the fork's Windows ConPTY state machine
+  rebuilt as a seam (`ConptyPtys`) that `PtyManager` calls only on win32 (an injectable `platform`,
+  defaulting to the host's). On win32 `spawn`, `kill`, `killAll`, `resize` and `redraw` go through
+  it: `planPtySpawn` (`.cmd` unwrapping, one `Path` spelling, the 32,767-character limit), the
+  helper's hold on the root and console host, a stop that closes the console and ends what is left
+  after its grace, SIGKILL that ends the root at once, the 4.5 s and 250 ms exit bounds, a held
+  output flush before the exit, and no size re-applied that the pseudoconsole already has. No signal
+  reaches node-pty on Windows. `settleTeardowns(ms)` waits for teardowns that outlast their exit
+  (at once on POSIX), and `RuntimeHost.close` and the daemon's shutdown await it before the journal
+  seal and claim release. Each runtime owner writes `<runtimeDir>\pty-roots.json`
+  (`src/pty/pty-roots.ts`, format 1) with its own pid and creation time first, then each live root,
+  written with `atomicPrivateJson` on every change and empty after a close. The owner's creation
+  time comes from a new helper verb, `created <parent pid>`, which answers only for the helper's
+  parent (greeting now `ready 3`). An owner refuses terminals when its helper cannot start, naming
+  the cause. The daemon writes no record and keeps the fork's degraded console close. The headless
+  screen mirror sets xterm's `windowsPty` on win32, and a runtime owner drops the executable-path
+  title ConPTY gives every new console. Every esbuild bundle of daemon code (the release tarball and
+  the test fixtures) gained the `@puddle/shared/node/platform` alias, which the daemon's import
+  graph now reaches on every platform. The runtime test fixture gives its bundled owners the test
+  run's helper on Windows and tolerates Windows' shared pipe namespace.
+- Run on Windows, on this machine: `test/pty/pty-manager-seam.test.ts` (new, every OS: a fake
+  lifecycle under injected `win32` and the POSIX path under injected `linux` with node-pty
+  replaced, including spawn arguments and environment, signals by PTY and by stream, resize,
+  redraw, held output across a rebind and a refused prepared spawn), `pty-roots.test.ts`,
+  `windows-pty.test.ts` (real ConPTYs: arguments, `.cmd` shims, `Path`, the length limit, SIGKILL
+  sparing a detached child, an unchanged size not re-applied, and new cases for a stop reported
+  within 4.5 s and a SIGKILL within 250 ms, also during a stop, of a root that ignores its console's
+  close), `windows-pty-teardown.test.ts` (24 real cases with `cmd.exe`, `powershell.exe` and `node`
+  roots: console children and orphans end, `Start-Process`, detached and GUI programmes survive,
+  slow, silent and refused helpers, the roots record written, updated and empty at the end, and the
+  owner's recorded creation matching the process table), the helper suites with the `created` verb,
+  and `test/runtime/host.test.ts` with real out-of-process owners on ConPTYs (S2-2's deferred
+  Windows cases, and a close that leaves an owner record naming the owner with no roots). The gate
+  grew from 176 to 196 files: the seam, roots and `pty.test.ts` (Git Bash in a ConPTY), `host.test.ts`,
+  `host-startup`, ten `runtime/controller` and `programmes` files, `execution/agent-capacity`,
+  `lifecycle/default-launch`, `lifecycle/terminal-migration`, `ownership/claims` and
+  `updates/worker/daemon/stop`. Some of those may have passed before this package. Typecheck, lint,
+  the shared tests and the gate in three shards passed, and no test process was left running.
+- Not in the shared gate: `windows-pty-teardown.test.ts` passes alone (about two minutes) but its
+  timing cases flake when the gate's other files load the machine, so it is S2-4's own gate and is
+  run on its own. `host.test.ts` skips two cases on Windows, each with its reason: the POSIX-only
+  challenge refusal, and retirement, whose proof fsyncs a read-only handle (S2-7/S2-9).
+- Not verified: the Linux and macOS runs of the changed files (the POSIX path runs here under an
+  injected platform only), a real `notepad.exe` (the fork's compiled GUI stand-in is used), an
+  owner on a host where the helper is blocked by policy, and the arm64 helper.

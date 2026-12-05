@@ -1,12 +1,20 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import { build, type Plugin } from 'esbuild';
 import { puddlangEntryPoints } from '../../../../scripts/lib/puddlang-build.mjs';
 import { afterAll, afterEach, beforeAll } from 'vitest';
 import {
@@ -91,12 +99,16 @@ beforeAll(async () => {
       '@puddle/shared/node/host-control': fileURLToPath(
         new URL('../../../shared/src/node/host-control.ts', import.meta.url),
       ),
+      '@puddle/shared/node/platform': fileURLToPath(
+        new URL('../../../shared/src/node/platform.ts', import.meta.url),
+      ),
       '@puddle/shared/node': fileURLToPath(
         new URL('../../../shared/src/node/security.ts', import.meta.url),
       ),
       '@puddle/shared': fileURLToPath(new URL('../../../shared/src/index.ts', import.meta.url)),
     },
     define: { __PUDDLER_VERSION__: JSON.stringify('runtime-test') },
+    plugins: conptyHelperFixture(),
     banner: {
       js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
     },
@@ -115,6 +127,38 @@ beforeAll(async () => {
     },
   });
 });
+/**
+ * Windows: the bundled owners start the test run's compiled ConPTY helper
+ * (test/helpers/conpty-helper.global.ts). A release finds it in `bin\` beside
+ * its modules (src/pty/conpty-helper-path.ts), which this bundle has not, and
+ * production code reads no environment variable for it, so the bundle's copy
+ * of that module is given the path instead. Off Windows the bundle is built
+ * as before.
+ */
+function conptyHelperFixture(): Plugin[] {
+  const helper = process.env.PUDDLE_TEST_CONPTY_HELPER;
+  if (process.platform !== 'win32' || !helper) return [];
+  return [
+    {
+      name: 'puddle-test-conpty-helper',
+      setup(build) {
+        build.onLoad({ filter: /[\\/]pty[\\/]conpty-helper-path\.ts$/ }, (args) => {
+          const source = readFileSync(args.path, 'utf8');
+          const unset = 'let override: string | null = null;';
+          if (!source.includes(unset)) throw new Error(`${args.path} no longer has ${unset}`);
+          return {
+            contents: source.replace(
+              unset,
+              `let override: string | null = ${JSON.stringify(helper)};`,
+            ),
+            loader: 'ts',
+          };
+        });
+      },
+    },
+  ];
+}
+
 afterAll(() => {
   if (!retainBundle) rmSync(bundleDir, { recursive: true, force: true });
 });
@@ -124,9 +168,21 @@ afterEach(async () => {
     if (child.exitCode === null && child.signalCode === null) await stopFixtureProcess(child);
   }
   for (const controller of controllers.splice(0)) controller.release();
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
-  for (const directory of socketDirectories.keys())
-    rmSync(directory, { recursive: true, force: true });
+  for (const home of homes.splice(0)) {
+    try {
+      rmSync(home, { recursive: true, force: true });
+    } catch (error) {
+      // An in-process owner keeps its runtime memory claim open until this
+      // worker exits, and Windows cannot delete an open file. The test run's
+      // guard removes the run's temporary directory, and this home in it.
+      if (process.platform !== 'win32') throw error;
+    }
+  }
+  // Windows pipes live in no directory of their own (`\\.\pipe` is shared).
+  if (process.platform !== 'win32') {
+    for (const directory of socketDirectories.keys())
+      rmSync(directory, { recursive: true, force: true });
+  }
   socketDirectories.clear();
 });
 

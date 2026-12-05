@@ -10,7 +10,16 @@ describe('terminal shutdown admission', () => {
     const child = { onData: vi.fn(), onExit: vi.fn(), kill: vi.fn() };
     spawn.mockReturnValue(child);
     const logs = { append: vi.fn(), close: vi.fn() };
-    const manager = new PtyManager(logs as unknown as LogStore);
+    // The POSIX path on every host: a fake child stands in for node-pty's, and
+    // the Windows seam's stops are covered by pty-manager-seam.test.ts.
+    const manager = new PtyManager(
+      logs as unknown as LogStore,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { platform: 'linux' },
+    );
     try {
       manager.spawn('session-1', 'agent', '/fake/agent', [], { cwd: '/fake' });
       manager.beginShutdown();

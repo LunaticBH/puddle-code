@@ -1,4 +1,5 @@
 import { extractOscTitle } from '../../pty/ansi.js';
+import { isConsoleHostTitle } from '../../pty/windows-console.js';
 
 // eslint-disable-next-line no-control-regex
 const PARTIAL_TITLE = /^\u001b\](?:[012](?:;[^\u0007\u001b]*(?:\u001b)?)?)?$/;
@@ -7,6 +8,13 @@ const PARTIAL_TITLE = /^\u001b\](?:[012](?:;[^\u0007\u001b]*(?:\u001b)?)?)?$/;
 export class RuntimeTitles {
   private carry = '';
   private last: string | null = null;
+
+  /**
+   * `platform`: the host's, process.platform by default. Windows' inbox
+   * ConPTY titles every new console with its executable's path, which names
+   * no session, so on Windows that title is never reported.
+   */
+  constructor(private readonly platform: NodeJS.Platform = process.platform) {}
 
   read(data: string): string | null {
     const text = this.carry + data;
@@ -21,6 +29,7 @@ export class RuntimeTitles {
           ? '\u001b'
           : '';
     if (title === null || title === this.last) return null;
+    if (this.platform === 'win32' && isConsoleHostTitle(title)) return null;
     this.last = title;
     return title;
   }

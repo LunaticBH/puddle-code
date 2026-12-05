@@ -81,9 +81,10 @@ describe('runtime host paths on this host', () => {
     atomicPrivateJson(join(directory, 'launch.json'), launch);
     reserveRuntimeLaunchMemory(home, launch.identity, Buffer.byteLength(JSON.stringify(launch)));
 
-    // The PTY is S2-4's seam: stand in for the agent spawn, so everything
+    // Stand in for the agent spawn, so that this case covers only what comes
     // before it (launch parse, memory, lifetime, the private pipe, consumed
-    // intent and the journal) runs for real on this host.
+    // intent and the journal) on this host; host.test.ts starts real owners
+    // with real PTYs (ConPTYs on Windows).
     const prototype = RuntimeHost.prototype as unknown as {
       spawn(...args: unknown[]): Promise<void>;
     };

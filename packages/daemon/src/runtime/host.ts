@@ -45,6 +45,7 @@ import { defaultAdapters } from '../agents/defaults.js';
 import { RuntimeObservations } from './state/observations.js';
 import { RuntimeSegments } from './state/segments.js';
 import { TerminalTheme } from '../pty/terminal-theme.js';
+import { ptyRootsFile } from '../pty/pty-roots.js';
 import { RuntimeAttentionState } from './state/attention.js';
 import { TerminalAgentMonitor } from '../sessions/terminal-agent-monitor.js';
 import { TerminalProcessReader } from '../pty/foreground-process.js';
@@ -173,6 +174,9 @@ export class RuntimeHost {
         join(this.directory, 'screens'),
         persistenceHealth,
         memory.allowance,
+        // Windows: the owner records its consoles for whoever confirms its
+        // death, and refuses terminals it could not end safely.
+        { rootsFile: ptyRootsFile(this.directory), requireHelper: true },
       );
       this.ptys.on('data', (event: PtyDataEvent) => this.output(event));
       this.ptys.on('exit', (event: PtyExitEvent) => this.exited(event));
@@ -1038,6 +1042,9 @@ export class RuntimeHost {
       // Reap before closing the journal so final exit events cannot arrive after
       // it has been sealed or after a replacement daemon claims owner absence.
       while (this.ptys.liveCount()) await new Promise((resolve) => setTimeout(resolve, 20));
+      // Windows: what the consoles still held is ended before the claim goes
+      // (resolves at once on POSIX).
+      await this.ptys.settleTeardowns(5000);
       await this.closeAgent();
       await this.segments.drain();
       await this.ptys.closeTerminalStates();

@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pty from 'node-pty';
 import type { LogStore } from '../logs/log-store.js';
+import { ConptyLifecycle, type ConptyPtys, type ConptyTerminal } from './conpty-lifecycle.js';
+import type { ConptyJobs } from './conpty-jobs.js';
 import { EnvOscFilter, type EnvDelta } from './env-osc.js';
 import { TerminalScreenStateStore } from './terminal-screen-state.js';
 import { findColourQueries, QUERY_CARRY, type TerminalTheme } from './terminal-theme.js';
@@ -48,6 +50,22 @@ interface Live {
   quiesced: string[] | null;
   /** Chunk-boundary carry for the OSC colour-query scanner (terminal-theme.ts). */
   queryTail: string;
+  /** Windows only (null elsewhere): the ConPTY's lifecycle (conpty-lifecycle.ts). */
+  conpty: ConptyTerminal | null;
+}
+
+/** PtyManager's Windows options; every one is ignored on POSIX. */
+export interface PtyManagerWindowsOptions {
+  /** The host platform; process.platform by default. */
+  platform?: NodeJS.Platform;
+  /** Where a runtime owner records its live ConPTYs (pty-roots.ts); the daemon passes none. */
+  rootsFile?: string;
+  /** The ConPTY helper: this process's shared one by default; null runs without one. */
+  jobs?: ConptyJobs | null;
+  /** Refuse prepared PTYs when the ConPTY helper cannot start (runtime owners). */
+  requireHelper?: boolean;
+  /** The Windows seam itself (tests); built from the options above by default. */
+  conpty?: ConptyPtys;
 }
 
 /**
@@ -80,6 +98,8 @@ export class PtyManager extends EventEmitter {
    * a screen that wasn't there — a TUI wrapped or short of the pane it sits in.
    */
   private readonly sizes = new Map<string, { cols: number; rows: number }>();
+  /** Windows only (null elsewhere): how ConPTYs start, are sized and end. */
+  private readonly conpty: ConptyPtys | null;
 
   constructor(
     private readonly logs: LogStore,
@@ -93,9 +113,20 @@ export class PtyManager extends EventEmitter {
     stateDir?: string,
     onScreenHealth?: (degraded: boolean) => void,
     allowance?: RuntimeByteAllowance & RuntimeRetainedAllowance,
+    windows: PtyManagerWindowsOptions = {},
   ) {
     super();
-    this.screens = new TerminalScreenStateStore(stateDir, onScreenHealth, { allowance });
+    const platform = windows.platform ?? process.platform;
+    this.screens = new TerminalScreenStateStore(stateDir, onScreenHealth, { allowance, platform });
+    this.conpty =
+      platform !== 'win32'
+        ? null
+        : (windows.conpty ??
+          new ConptyLifecycle({
+            rootsFile: windows.rootsFile,
+            jobs: windows.jobs,
+            requireHelper: windows.requireHelper,
+          }));
   }
 
   spawn(
@@ -131,6 +162,8 @@ export class PtyManager extends EventEmitter {
     let preparedSize: { cols: number; rows: number } | undefined;
     this.preparing.add(key);
     try {
+      // Windows: the ConPTY helper (and an owner's roots record) first.
+      if (this.conpty) await this.conpty.prepare();
       await this.screens.prepare(stream, term, size.cols, size.rows);
       if (this.closing || !current()) throw new Error('Terminal launch was cancelled');
       preparedSize = { ...size };
@@ -162,13 +195,16 @@ export class PtyManager extends EventEmitter {
     if (this.live.has(key)) throw new Error(`pty ${key} already live`);
     const record = opts.record ?? true;
     const size = this.sizes.get(key) ?? DEFAULT_SIZE;
-    const proc = pty.spawn(file, args, {
-      name: 'xterm-256color',
-      cols: size.cols,
-      rows: size.rows,
-      cwd: opts.cwd,
-      env: { ...process.env, ...opts.env } as Record<string, string>,
-    });
+    const spawned = this.conpty?.spawn(file, args, opts, size);
+    const proc =
+      spawned?.proc ??
+      pty.spawn(file, args, {
+        name: 'xterm-256color',
+        cols: size.cols,
+        rows: size.rows,
+        cwd: opts.cwd,
+        env: { ...process.env, ...opts.env } as Record<string, string>,
+      });
     const filter = new EnvOscFilter();
     const live: Live = {
       instance: randomUUID(),
@@ -179,9 +215,21 @@ export class PtyManager extends EventEmitter {
       term,
       quiesced: null,
       queryTail: '',
+      conpty: null,
     };
+    if (spawned) {
+      live.conpty = this.conpty!.attach(spawned, size, {
+        size: () => {
+          const current = this.key(live.stream, live.term);
+          return this.live.get(current) === live ? this.sizes.get(current) : undefined;
+        },
+        exited: (exitCode) => this.exited(live, exitCode),
+      });
+    }
     this.live.set(key, live);
     proc.onData((raw) => {
+      // Windows: what the console still writes once the exit is reported goes nowhere.
+      if (live.conpty && !live.conpty.data()) return;
       if (live.quiesced !== null) {
         live.quiesced.push(raw);
         return;
@@ -189,23 +237,32 @@ export class PtyManager extends EventEmitter {
       this.handleData(live, raw);
     });
     proc.onExit(({ exitCode }) => {
-      // A lifecycle rebind may be freezing the old segment when the process
-      // exits. Flush every held byte against whichever placement currently
-      // owns the runtime before closing its log/screen.
-      const held = live.quiesced;
-      live.quiesced = null;
-      for (const raw of held ?? []) this.handleData(live, raw);
-      const currentStream = live.stream;
-      const currentTerm = live.term;
-      if (record) this.logs.close(currentStream, currentTerm);
-      this.live.delete(this.key(currentStream, currentTerm));
-      this.emit('exit', {
-        stream: currentStream,
-        term: currentTerm,
-        exitCode,
-      } satisfies PtyExitEvent);
-      void this.screens.release(currentStream, currentTerm);
+      // Windows: the exit is reported once the console's teardown is over.
+      if (live.conpty) {
+        live.conpty.drained(exitCode);
+        return;
+      }
+      this.exited(live, exitCode);
     });
+  }
+
+  private exited(live: Live, exitCode: number): void {
+    // A lifecycle rebind may be freezing the old segment when the process
+    // exits. Flush every held byte against whichever placement currently
+    // owns the runtime before closing its log/screen.
+    const held = live.quiesced;
+    live.quiesced = null;
+    for (const raw of held ?? []) this.handleData(live, raw);
+    const currentStream = live.stream;
+    const currentTerm = live.term;
+    if (live.record) this.logs.close(currentStream, currentTerm);
+    this.live.delete(this.key(currentStream, currentTerm));
+    this.emit('exit', {
+      stream: currentStream,
+      term: currentTerm,
+      exitCode,
+    } satisfies PtyExitEvent);
+    void this.screens.release(currentStream, currentTerm);
   }
 
   statusOutput(stream: string): Promise<string> {
@@ -287,6 +344,7 @@ export class PtyManager extends EventEmitter {
     const live = this.live.get(key);
     if (!live) return;
     const size = this.sizes.get(key) ?? DEFAULT_SIZE;
+    if (live.conpty) return live.conpty.redraw(size.cols, size.rows);
     try {
       live.proc.resize(size.cols + 1, size.rows);
       live.proc.resize(size.cols, size.rows);
@@ -308,6 +366,9 @@ export class PtyManager extends EventEmitter {
   resize(stream: string, term: string, cols: number, rows: number): void {
     if (cols > 0 && rows > 0) this.sizes.set(this.key(stream, term), { cols, rows });
     this.screens.resize(stream, term, cols, rows);
+    // Windows: a ConPTY not yet ready, closed or torn down is never resized.
+    const conpty = this.live.get(this.key(stream, term))?.conpty;
+    if (conpty) return conpty.resize(cols, rows);
     try {
       this.live.get(this.key(stream, term))?.proc.resize(cols, rows);
     } catch {
@@ -370,16 +431,35 @@ export class PtyManager extends EventEmitter {
     await this.screens.closeAll();
   }
 
+  /**
+   * Windows: waits, up to `ms`, for the teardowns still ending what exited
+   * PTYs' consoles held (their exits were reported at their deadlines).
+   * Resolves at once on POSIX.
+   */
+  async settleTeardowns(ms: number): Promise<void> {
+    if (this.conpty) await this.conpty.settle(ms);
+  }
+
+  /**
+   * POSIX delivers `signal` (node-pty's default is SIGHUP). On Windows no
+   * signal reaches node-pty: SIGKILL ends the root at once, and anything
+   * else closes the console, ending what is attached to it and nothing
+   * else (conpty-lifecycle.ts).
+   */
   kill(stream: string, term: string, signal?: string): boolean {
     const rec = this.live.get(this.key(stream, term));
     if (!rec) return false;
-    rec.proc.kill(signal);
+    if (rec.conpty) rec.conpty.stop(signal);
+    else rec.proc.kill(signal);
     return true;
   }
 
   killAll(stream?: string, signal?: string): void {
     for (const [key, rec] of this.live) {
-      if (stream === undefined || key.startsWith(`${stream} `)) rec.proc.kill(signal);
+      if (stream === undefined || key.startsWith(`${stream} `)) {
+        if (rec.conpty) rec.conpty.stop(signal);
+        else rec.proc.kill(signal);
+      }
     }
   }
 
