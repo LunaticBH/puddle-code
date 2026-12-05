@@ -690,3 +690,32 @@ branch.
 - Not verified: the Linux and macOS runs of the changed files, real Jupyter kernels on Windows,
   listeners owned by `http.sys` (pid 4, left unattributed), and a daemon shutdown on Windows with
   compile commands and kernels running end to end.
+
+### Re-checks of S2-4b, S2-5 and S2-6 (2026-12-05)
+
+Linux, Ubuntu 24.04 under WSL2 with Node 22.23.5, after each package's review fixes: install,
+typecheck, lint, build, then the whole test suite in five shards. Typecheck, lint and build passed
+every time.
+
+| Package | Tip        | Test files                       | Failing files not in the upstream baseline                |
+| ------- | ---------- | -------------------------------- | --------------------------------------------------------- |
+| S2-4b   | `7ef4edad` | 746 passed, 4 failed, 18 skipped | none                                                      |
+| S2-5    | `04dc5465` | 750 passed, 5 failed, 15 skipped | none                                                      |
+| S2-6    | `b7583e22` | 5 failed (file totals not kept) | `huddle/controller/adoption`, `huddle/operations/two-agents` |
+
+- Both S2-6 files failed with `SqliteError: database is locked`, the upstream race described under
+  the earlier re-checks. Each was measured with six runs alone on each tip. `adoption` passed 6 of 6
+  on `04dc5465` and 5 of 6 on `b7583e22`. `two-agents` passed 5 of 6 on `04dc5465` and 6 of 6 on
+  `b7583e22`. Neither is a regression.
+
+Windows, on this machine at `b7583e22`, run again after the three packages: typecheck, lint and
+build pass. The shared tests pass (53 files, 437 tests). The daemon gate passes in three parts (210
+files, 1449 tests passed, 27 skipped). The two gate lists are identical.
+
+The open case from the last re-check is closed. `windows-pty-teardown.test.ts`, run alone at
+`b7583e22`, passes all 24 cases. The file is still outside the shared gate because it takes about
+two and a half minutes, so it is run alone at each batch boundary.
+
+Still not run for real on this machine: PowerShell 7 (`pwsh.exe` is not installed, so its five
+real-shell cases skip), a host in ConstrainedLanguage mode, and a PowerShell session inside a
+running Windows owner, which needs S2-9.
