@@ -277,6 +277,21 @@ Each package adds its test files, the harness and the result here.
 - The seventh, `huddle/operations/spawns/feedback.test.ts`, failed once under load and passed 5 of 5 runs alone. It is a timing flake.
 - `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
 
+### Browser check of the limit badge (2026-12-05, UI-only preview)
+
+- Run with `vite --mode ui-preview` from the Linux clone on the fixture page `test/dev/session-limit-fixture.html`, in a 1280 by 800 window, dark and light.
+- A session at its limit shows the gauge badge in the warning colour at the right of its row. A session within its limit shows none. The badge has no border or backing and reads clearly in both themes.
+- The session menu of the limited Claude session reads "Continue on…". The console stayed free of errors.
+- Hovering a row swaps the badge for the ellipsis, as with the other row badges.
+- Not covered: the tooltip appearing on a real pointer hover (the check read its accessible name instead), the real workspace sidebar, the collapsed rail and the mobile rail.
+
+### Batch run after P9a, P9b and P10 (2026-12-05, same clone)
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 718 test files passed, 3 failed and 16 skipped. 5475 tests passed, 5 failed and 33 skipped.
+- The failing files are in the recorded baseline or its database-locked class: `legacy-transition`, `executable`, `spawns/retention` and `huddle/controller/removal`.
+- `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
