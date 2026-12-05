@@ -397,8 +397,8 @@ export function SessionsSection() {
           label="Share agent config between accounts"
           description={
             settings.data?.sharedAgentConfig === true
-              ? 'Every Claude account of this profile gets the CLAUDE.md kept in the profile folder under shared/claude-code. A copy changed inside one account is left alone.'
-              : 'Each account keeps its own CLAUDE.md. Turning this on creates a shared one, seeded with standing rules for sessions that move between accounts.'
+              ? 'Every Claude account of this profile gets the CLAUDE.md, agents, output styles, skills, settings and memory kept in the profile folder under shared/claude-code. Anything changed inside one account is left alone.'
+              : 'Each account keeps its own CLAUDE.md, agents, output styles, skills and memory. Turning this on creates a shared set, seeded with standing rules for sessions that move between accounts.'
           }
           htmlFor="shared-agent-config"
         >

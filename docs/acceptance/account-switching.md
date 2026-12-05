@@ -219,6 +219,22 @@ Each package adds its test files, the harness and the result here.
 - Neighbours green: `test/agents/` with `sessions/terminal-agent-monitor.test.ts` (46 files passed, 4 skipped, 1 failed), and `sessions/pre-launch`, `shared-sessions`, `conversation-share`, `session-service`, `sessions/migration/`, `http/shared-config-routes` and `http/accounts-routes` (8 files, 154 tests). The one failure is again `agents/claude-code/transcript-io.test.ts`, which fails alone in this clone at `69c35909` too, before P8b.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### Browser check of Settings → Sessions (2026-12-05, UI-only preview)
+
+- Run with `vite --mode ui-preview` from the Linux clone, sample data and no daemon, in a 1280 by 800 window, dark and light.
+- "Keep agent transcripts for at least" shows 3650. Typing 0 commits 1 through the shared number field.
+- "Share agent config between accounts" is off, turns on, and its description changes. Both rows sit and read like their neighbours in both themes. The console stayed free of errors.
+- At 375 pixels wide the desktop Settings dialogue is cramped for every row, old and new.
+- Not covered: a real host, so the switch never ran an apply, and the "Shared agent config not applied" notice was not raised.
+
+### Batch run after P7, P8 and P8b (2026-12-05, same clone)
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 609 test files passed, 7 failed and 12 skipped. 5417 tests passed, 10 failed and 38 skipped.
+- Six failing files are in the recorded baseline for this clone: `legacy-transition`, `executable`, `retention`, `agent-launch`, `transcript-io` and `adoption` (database is locked).
+- The seventh, `huddle/operations/spawns/feedback.test.ts`, failed once under load and passed 5 of 5 runs alone. It is a timing flake.
+- `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -302,7 +318,7 @@ Each package lists here what it could not verify and why.
 
 - A real Claude Code reading the copied `<config_dir>/CLAUDE.md` as its user memory under `CLAUDE_CONFIG_DIR`. That comes from the documentation check, not a run on the binary, and needs a session.
 - Claude editing the account's `CLAUDE.md` while Puddle copies it. The write rechecks the target right before the rename and drops the copy when it changed, but the check and the rename are not one atomic step.
-- The Settings → Sessions toggle was not checked in the preview or a browser, in either theme. Only its sync entry has a test.
+- The Settings → Sessions toggle has no web test of its own, only one for its sync entry. It was checked by hand in the preview (see the browser check above), without a host behind it.
 - Windows. The copy renames over the account file and opens with `O_NOFOLLOW`, which does not exist there (the `lstat` check stands in). A rename over a `CLAUDE.md` that a live Claude holds open can fail with EPERM or EBUSY. Left to the `integration` branch.
 - The pre-launch apply was P8 and is now built: an owner edit of the shared file also reaches an account before each launch on it.
 
@@ -319,7 +335,7 @@ Each package lists here what it could not verify and why.
 - Claude actually keeping transcripts for the written `cleanupPeriodDays`. No sweep was run. The accepted range comes from the native Windows build (fact 15 is still open for the Linux build).
 - The pre-launch check that refuses a launch when the floor cannot be confirmed was P8 and is now built. A `claude` started outside Puddle still runs with whatever value the account holds.
 - A `claude` started outside Puddle against an account folder, and headless or interactive launches, rely on the value on disk only. P8b adds the per-launch copy, but only while shared config is on.
-- The Settings → Sessions row was not checked in the preview or a browser, in either theme. There is no web test for the row itself, only for its sync entry.
+- There is no web test for the Settings → Sessions row itself, only for its sync entry. It was checked by hand in the preview (see the browser check above).
 - Lowering the setting never lowers an account's value, by design. There is no way in Puddle to shorten retention again. An owner who wants that edits the account's `settings.json` by hand.
 - The owned-directory check on win32 and the owner process's plain turn-hook writer racing the floor, as in P1.
 
