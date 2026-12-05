@@ -587,3 +587,9 @@ Taken 2026-12-05.
 - Values are compared by the sha256 of their JSON with object keys sorted, so Claude or an editor rewriting the file with another key order or spacing is not a local change. The ledger field is `settings: { "<key>": { "sha256", "written" } }`. No ledger version change: older builds keep the field through their read-modify-write.
 - Keys the account has that neither the overlay nor the ledger names are not listed. Listing them as `extra` would report every key of every account.
 - Adopt and reset are not offered for settings keys (404). The digests on settings items let a later package add them without a wire change.
+
+2026-12-05, P7 review fixes:
+
+- The settings ledger field is now checked at the start of Claude's sync, before CLAUDE.md, the copies and the skill links are written. Before, `readLedger` in `shared-files.ts` ignored `settings`, so a malformed field failed the account only after the other categories had written, on every pass.
+- An account `settings.json` that is a directory, unreadable or not replaceable (EISDIR, EACCES, EPERM, ELOOP) is one `settings.json` conflict item, like a corrupt one, instead of failing the account.
+- The design wrote the ledger after `settings.json`. A failed ledger write then left a value Puddle wrote recorded later as found equal, so dropping the key never removed it. Each written key is now recorded first as an unfinished write, `{ sha256, written: true, prior }`, where `prior` is the entry it replaces or null. The next pass settles it by the account's value. The final ledger write is logged on failure, as `recordSettled` already does for copies. No ledger version change: the field is optional and older builds keep it through their read-modify-write. The copies in `shared-files.ts` still write the file before the ledger, so the same gap remains there for a copy whose ledger write fails. That is outside these findings and not changed here.

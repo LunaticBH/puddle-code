@@ -83,10 +83,45 @@ export function checkKeyLedger(configDir: string, overlay: KeyOverlay): void {
   readRecorded(configDir, overlay.ledgerField);
 }
 
-/** One recorded key: the digest of the value Puddle last settled and whether Puddle wrote it. */
-interface Recorded {
+/** The digest of the value Puddle last settled for a key and whether Puddle wrote it. */
+interface Settled {
   sha256: string;
   written: boolean;
+}
+
+/**
+ * One recorded key. `prior` is present while a write is unfinished: Puddle
+ * records the value it is about to write before it changes the account's
+ * file, with the entry that write replaces (null when there was none). The
+ * next pass settles it by the account's value (`settle`), so a write whose
+ * final ledger update failed is still known as Puddle's, and one that never
+ * landed keeps the entry it would have replaced.
+ */
+interface Recorded extends Settled {
+  prior?: Settled | null;
+}
+
+/**
+ * The entry a key's rule works from. An unfinished write landed when the
+ * account holds its value, and otherwise never happened.
+ */
+function settle(
+  entry: Recorded | undefined,
+  current: JsonObject,
+  key: string,
+): Settled | undefined {
+  if (entry === undefined) return undefined;
+  if (entry.prior === undefined) return { sha256: entry.sha256, written: entry.written };
+  const account = Object.hasOwn(current, key) ? digestOf(current[key]) : null;
+  if (account === entry.sha256) return { sha256: entry.sha256, written: true };
+  return entry.prior ?? undefined;
+}
+
+/** Carries a failed intent write out of the account file's update, so it is not a conflict. */
+class IntentNotRecorded extends Error {
+  constructor(readonly reason: unknown) {
+    super('ledger intent not recorded');
+  }
 }
 
 /**
@@ -109,6 +144,10 @@ interface Recorded {
  * one conflict item (the offending key, or the overlay's file name). A corrupt,
  * symlinked or unreadable account file is one conflict item named after it and
  * is left as it is. A corrupt ledger throws before anything is written.
+ *
+ * Each value Puddle writes is recorded in the ledger as an unfinished write
+ * before the account's file changes, so a failed ledger update afterwards is
+ * only logged: the next pass settles the entry (`Recorded.prior`).
  */
 export function syncKeyOverlay(
   configDir: string,
@@ -133,28 +172,39 @@ export function syncKeyOverlay(
         // Reruns from scratch when another writer changed the file meanwhile.
         items = [];
         updates = new Map();
+        const intents = new Map<string, Recorded>();
         let dirty = false;
         for (const key of names) {
-          const result = syncKey(
-            key,
-            current,
-            read.keys,
-            shared.get(key),
-            recorded.get(key),
-            write,
-          );
+          const entry = recorded.get(key);
+          const settled = settle(entry, current, key);
+          const result = syncKey(key, current, read.keys, shared.get(key), settled, write);
           if (result.item) items.push({ category: overlay.category, name: key, ...result.item });
-          if (result.update !== undefined) updates.set(key, result.update);
+          let update = result.update;
+          // An unfinished write is settled now: its entry loses the marker.
+          if (update === undefined && entry?.prior !== undefined) update = settled ?? null;
+          if (update !== undefined) updates.set(key, update);
           if (result.apply) {
             result.apply(current);
             dirty = true;
+            if (update?.written) intents.set(key, { ...update, prior: settled ?? null });
           }
         }
-        return write && dirty ? current : undefined;
+        if (!write || !dirty) return undefined;
+        // Intent first: once the account's file holds a value Puddle wrote,
+        // the ledger already says so, even when the update below fails.
+        if (intents.size > 0) {
+          try {
+            writeRecorded(configDir, overlay.ledgerField, intents);
+          } catch (error) {
+            throw new IntentNotRecorded(error);
+          }
+        }
+        return current;
       },
       { onCorrupt: 'abort' },
     );
   } catch (error) {
+    if (error instanceof IntentNotRecorded) throw error.reason;
     if (
       error instanceof ForeignPathError ||
       (error instanceof JsonFileError && error.code === 'corrupt') ||
@@ -164,14 +214,25 @@ export function syncKeyOverlay(
     }
     throw error;
   }
-  if (write && updates.size > 0) writeRecorded(configDir, overlay.ledgerField, updates);
+  if (write && updates.size > 0) {
+    try {
+      writeRecorded(configDir, overlay.ledgerField, updates);
+    } catch (error) {
+      // Logged, not thrown: the file may already be written, and every key
+      // written carries its intent, so the next pass settles it.
+      const why = error instanceof Error ? error.message : String(error);
+      console.warn(
+        `${basename(overlay.target)}: merged, but not yet recorded in ${LEDGER_FILE}: ${why}`,
+      );
+    }
+  }
   return items;
 }
 
 interface KeyResult {
   item: Omit<SharedConfigItem, 'category' | 'name'> | null;
   /** The ledger change this key needs once the file is written. */
-  update?: Recorded | null;
+  update?: Settled | null;
   /** The change to the account's object, made only when writing. */
   apply?: (settings: JsonObject) => void;
 }
@@ -181,7 +242,7 @@ function syncKey(
   current: JsonObject,
   overlay: Map<string, unknown>,
   shared: string | undefined,
-  recorded: Recorded | undefined,
+  recorded: Settled | undefined,
   write: boolean,
 ): KeyResult {
   const account = Object.hasOwn(current, key) ? digestOf(current[key]) : null;
@@ -307,7 +368,10 @@ function readRecorded(configDir: string, field: string): Map<string, Recorded> {
   const recorded = new Map<string, Recorded>();
   for (const [key, entry] of Object.entries(entries)) {
     if (!isRecorded(entry)) throw new JsonFileError('corrupt', file);
-    if (key !== '__proto__') recorded.set(key, { sha256: entry.sha256, written: entry.written });
+    if (key === '__proto__') continue;
+    const settled = { sha256: entry.sha256, written: entry.written };
+    const prior = entry.prior && { sha256: entry.prior.sha256, written: entry.prior.written };
+    recorded.set(key, prior === undefined ? settled : { ...settled, prior });
   }
   return recorded;
 }
@@ -335,6 +399,13 @@ function writeRecorded(
 }
 
 function isRecorded(value: unknown): value is Recorded {
+  return (
+    isSettled(value) &&
+    (value.prior === undefined || value.prior === null || isSettled(value.prior))
+  );
+}
+
+function isSettled(value: unknown): value is Settled & Record<string, unknown> {
   return isObject(value) && typeof value.sha256 === 'string' && typeof value.written === 'boolean';
 }
 
