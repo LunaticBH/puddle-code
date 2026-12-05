@@ -15,6 +15,8 @@ Past releases: see docs/changelogs/.
 
 - Refuse a duplicate account label before touching the filesystem, so the 409 no longer deletes (or, on import, overwrites) the existing account's config directory, and give an account created under a renamed account's old label its own directory instead of sharing that account's login and settings.
 - Write each Claude account's `settings.json` atomically, rerun the change when another writer got there first, and never follow a symlinked `settings.json` out of the account folder.
+- Import a Claude config directory whose `settings.json` is a symlink (for example into a dotfiles repository) by writing a regular copy into the account folder, and repair accounts imported earlier the same way at startup.
+- Keep refreshing an account's login state at startup when preparing its config directory fails, and log the failure.
 
 ### Runtime
 

@@ -460,6 +460,12 @@ Taken 2026-12-05.
 2026-12-05, P1:
 
 - `updateJsonFile` detects another writer by comparing the file's bytes at rename time with the bytes it read, not by size and mtime. Two writes in the same millisecond with the same size would pass an mtime check unnoticed. The cost is one extra read of a small file.
-- `updateJsonFile` itself refuses an existing symlink at the file's path, so the three existing `settings.json` writers now refuse a symlinked `settings.json` too. Before, they wrote through it, which could change a file outside the account folder. A planted link now makes those installers throw. At boot that error is caught per account and leaves the login flag alone (`observations.ts`), and at account creation the directory is always fresh.
+- `updateJsonFile` itself refuses an existing symlink at the file's path, so the three existing `settings.json` writers now refuse a symlinked `settings.json` too. Before, they wrote through it, which could change a file outside the account folder. A planted link now makes those installers throw. (Corrected in the review fixes below: the original claim here that the account directory is always fresh at creation was wrong for imports, and the boot path skipped the login check.)
 - `installClaudeTurnHooks` now treats a missing `settings.json` or a missing `hooks` key as empty instead of failing. It still aborts on a corrupt file, as before.
 - The mutation returns the object to write, or `undefined` to write nothing. The status line installer needs that to leave a foreign status line alone without touching the file.
+
+2026-12-05, P1 review fixes:
+
+- An import is not a fresh directory. `fs.promises.cp` copies a symlinked `settings.json` as a link, so after P1 importing a config directory whose `settings.json` points into a dotfiles repository failed with a 500. `importConfigDir` now replaces that link with a regular 0600 copy of its target (`claude-code/settings-link.ts`). The target is only read. A dangling link is removed. A link to a directory, a file over 1 MiB or a `.credentials.json` is refused and stays in place.
+- Accounts imported before P1 can still hold such a link. `reconcileConfigDir` applies the same repair at every boot, which also restores full native sync for the owner's turn and `StopFailure` hooks on those accounts. A link the repair refuses leaves the installers throwing, and interactive launches on that account then run with `native_sync: fallback`.
+- At boot a failure inside `reconcileConfigDir` skipped the login probe. It is now caught on its own, logged with the account id and the error message (a path at most), and the probe still runs.

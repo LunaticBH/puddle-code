@@ -22,6 +22,7 @@ import { discoverClaudeRef, transcriptFiles, transcriptHead } from './transcript
 import { claudeUsage } from './usage.js';
 import { claudeConversationShare } from './share.js';
 import { installStatusHooks } from './hooks.js';
+import { materialiseSettingsLink } from './settings-link.js';
 import { installStatusLine, readLiveUsage } from './statusline.js';
 import { fetchSubscriptionUsage } from './usage-cli.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
@@ -148,6 +149,8 @@ export const claudeCode: AgentAdapter = {
     }
     state['hasCompletedOnboarding'] = true;
     writeFileSync(stateFile, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    // cp keeps a symlinked settings.json as a link; Puddle writes a regular copy.
+    materialiseSettingsLink(configDir);
     installStatusLine(configDir); // respects an imported account's own statusLine
     installStatusHooks(configDir); // additive beside any imported hooks
   },
@@ -300,6 +303,9 @@ export const claudeCode: AgentAdapter = {
     // Bring pre-existing accounts up to the current setup (idempotent, and
     // it never clobbers a status line or hooks the account already defines).
     if (existsSync(account.config_dir)) {
+      // Accounts imported before the link guard can still hold a symlinked
+      // settings.json; replace it so the installers and turn hooks can write.
+      materialiseSettingsLink(account.config_dir);
       installStatusLine(account.config_dir);
       installStatusHooks(account.config_dir);
     }

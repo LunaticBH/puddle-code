@@ -64,7 +64,14 @@ export class AccountObservations {
         const account = this.deps.accounts.get(id);
         const adapter = this.deps.adapters.get(account.agent_type);
         if (startup) {
-          adapter.reconcileConfigDir?.(account);
+          try {
+            adapter.reconcileConfigDir?.(account);
+          } catch (error) {
+            // A refused or failed setup write must not skip the login probe.
+            // The message names a path at most, never file content.
+            const reason = error instanceof Error ? error.message : String(error);
+            console.warn(`account ${id}: config directory reconcile failed: ${reason}`);
+          }
           // Missing binaries must not turn stored credentials into a logout.
           if (!adapter.checkLoggedIn || !isBinaryAvailable(adapter)) return;
         }

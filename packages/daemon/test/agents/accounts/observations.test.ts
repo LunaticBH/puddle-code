@@ -8,7 +8,9 @@ import { HostBackgroundTasks } from '../../../src/host/lifecycle/background.js';
 import type { PtyManager } from '../../../src/pty/pty-manager.js';
 import { fakeAdapter } from '../../helpers/daemon-fixtures.js';
 
-function fixture(options: { binary?: string; noCheck?: boolean } = {}) {
+function fixture(
+  options: { binary?: string; noCheck?: boolean; reconcile?: (account: Account) => void } = {},
+) {
   const account: Account = {
     id: 1,
     profile_id: 'fixture',
@@ -23,6 +25,7 @@ function fixture(options: { binary?: string; noCheck?: boolean } = {}) {
   const adapter = {
     ...fakeAdapter({ binary: options.binary ?? '/bin/sh' }),
     checkLoggedIn: options.noCheck ? undefined : check,
+    ...(options.reconcile ? { reconcileConfigDir: options.reconcile } : {}),
   };
   const save = vi.fn((_id: number, value: boolean) => {
     account.logged_in = value;
@@ -145,6 +148,25 @@ describe('account authentication observations', () => {
       expect(f.save).not.toHaveBeenCalled();
       expect(f.account.logged_in).toBe(true);
     } finally {
+      await f.close();
+    }
+  });
+
+  it('still refreshes the login flag at startup when reconciling the config directory fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const f = fixture({
+      reconcile: () => {
+        throw new Error('refusing /fixture/settings.json: is a symlink Puddle did not create');
+      },
+    });
+    try {
+      f.observer.refresh();
+      await f.close();
+      expect(f.check).toHaveBeenCalledOnce();
+      expect(f.account.logged_in).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('account 1'));
+    } finally {
+      warn.mockRestore();
       await f.close();
     }
   });
