@@ -14,6 +14,7 @@ Past releases: see docs/changelogs/.
 #### Added
 
 - Add "Keep agent transcripts for at least" to Settings → Sessions, a per-profile retention floor in days that syncs between machines.
+- Add "Share agent config between accounts" to Settings → Sessions, which turns on one shared CLAUDE.md for every Claude account of the profile and syncs between machines.
 
 ### Daemon
 

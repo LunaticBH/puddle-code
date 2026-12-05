@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1 and P2 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3 and P4a built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -11,7 +11,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P1 owned-path guard and safe JSON update | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/owned-dir.ts`, `agents/accounts/json-file.ts`, the three `settings.json` writers |
 | P2 retention floor | done | unit and route tests in WSL (Linux), see Automated coverage | `claude-code/retention.ts`, `claude-code/settings-rules.ts`, `agents/accounts/retention.ts`, account and profile routes, `AccountObservations`, Settings → Sessions |
 | P3 memory-safe store merge | done | unit tests in WSL (Linux), see Automated coverage | `sessions/conversation-share.ts` (`mergeDirInto`) |
-| P4a shared folder, manager, adapter hook, ledger, CLAUDE.md seed and copy | not started | | |
+| P4a shared folder, manager, adapter hook, ledger, CLAUDE.md seed and copy | done | unit and route tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-config.ts`, `agents/accounts/shared-files.ts`, `claude-code/shared-config.ts`, `claude-code/shared/standing-rules.ts`, account and profile routes, `AccountObservations`, Settings → Sessions |
 | P4b apply, adopt and reset routes with their schemas | not started | | |
 | P5 agents and output-styles copies | not started | | |
 | P6 skill links | not started | | |
@@ -133,6 +133,18 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `agents/claude-code/` (all files), `http/accounts-routes.test.ts`, `sessions/migration/service.test.ts`, `sessions/conversation-catalogue.test.ts`, `integration/e2e.test.ts`. The usage test `invalidates replacement, same-size rewrite…` in `transcript-io.test.ts` fails about one run in three, with or without this change (seen failing on the unchanged tree too). It touches neither the merge nor ref discovery.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P4a (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/accounts/shared-config.test.ts` (20 tests, new): the seed is 4505 bytes with the pinned sha256 and no CR. `paths.profileSharedDir` is `profiles/<id>/shared/<agent>`. Turning shared config on seeds the standing rules, and turning it on again never replaces an owner edit or writes through a planted link. No folder is made for an agent without the hook. The copy reaches every Claude account of the profile and no other, with its digest in `puddle-shared.json`. Nothing is written while the setting is off or for an agent without the hook. A deleted copy is repaired. An owner edit of the shared file reaches copies that still match the ledger. A copy edited in the account, or one the account had before Puddle managed it, is left alone and reported as `local_change`, and inspect reports the same without writing. A copy that already matches is recorded without a rewrite. Removing the shared file keeps the copies and reports `extra`. A planted account link is reported as `conflict` and never followed. A corrupt ledger aborts that account with nothing written. An account outside the profiles tree is skipped and logged while the others are written, and a symlinked shared folder is refused.
+- `packages/daemon/test/http/accounts-routes.test.ts`, 3 new tests with the real Claude adapter: a new account gets the shared copy after `backfillAccount`, nothing is copied while the setting is off, and a shared config that cannot be applied is logged and the account is still created (201).
+- `packages/daemon/test/agents/accounts/observations.test.ts`, 3 new tests: at startup shared config runs after reconcile and the floor and before the login check, only at startup and not on login exits, and a throw there is logged while the login is still checked.
+- `packages/daemon/test/http/profile-settings-routes.test.ts`, 3 new tests: turning the setting on seeds the folder and copies it into every Claude account of the profile and no other, a PATCH while it stays on does nothing more and turning it off leaves the copies, and a non-boolean value is a 400 with nothing written.
+- `packages/shared/test/api.test.ts`: protocol 28.38 and the `sharedAgentConfig` default of false, booleans only.
+- `packages/web/test/lib/settings/settings-sync-manifest.test.ts`: the setting is exported with the Sessions group.
+- Each new test was seen failing first: the manager tests by the missing module, the shared schema and manifest tests by assertion, and the route, startup and PATCH tests with the call sites reverted (7 failing). The negative cases (setting off, non-boolean) pass either way.
+- Neighbours run green: `agents/accounts/` (all files), `agents/claude-code.test.ts`, `agents/claude-retention.test.ts`, `sessions/conversation-share.test.ts`, `http/app.test.ts`, the rest of `web/test/lib/settings/`.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -152,6 +164,14 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P4a
+
+- A real Claude Code reading the copied `<config_dir>/CLAUDE.md` as its user memory under `CLAUDE_CONFIG_DIR`. That comes from the documentation check, not a run on the binary, and needs a session.
+- Claude editing the account's `CLAUDE.md` while Puddle copies it. The write rechecks the target right before the rename and drops the copy when it changed, but the check and the rename are not one atomic step.
+- The Settings → Sessions toggle was not checked in the preview or a browser, in either theme. Only its sync entry has a test.
+- Windows. The copy renames over the account file and opens with `O_NOFOLLOW`, which does not exist there (the `lstat` check stands in). A rename over a `CLAUDE.md` that a live Claude holds open can fail with EPERM or EBUSY. Left to the `integration` branch.
+- The apply route and the pre-launch apply are P4b and P8. Until then an owner edit of the shared file reaches the accounts only at the next startup, when an account is created or when the setting is turned on. A launch does not wait for it.
 
 ### P1
 

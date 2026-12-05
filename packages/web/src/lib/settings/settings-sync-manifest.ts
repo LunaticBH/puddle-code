@@ -80,6 +80,7 @@ export const SYNC_GROUPS: SyncGroup[] = [
       { key: 'allowSkipPermissions', store: 'profileSettings' },
       { key: 'captureSessionEnv', store: 'profileSettings' },
       { key: 'transcriptRetentionDays', store: 'profileSettings' },
+      { key: 'sharedAgentConfig', store: 'profileSettings' },
     ],
   },
   {

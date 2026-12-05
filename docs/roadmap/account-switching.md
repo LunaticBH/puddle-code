@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2 and P3 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3 and P4a built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -500,3 +500,16 @@ Taken 2026-12-05.
 - The review said `claude --resume <ref>.work` fails Claude's UUID check. That was not confirmed: the documentation check lists `--resume <id|name>`, so Claude may treat it as a session name instead. The fix does not depend on either answer.
 - A real dir is now moved into a private staging dir (`profiles/<id>/sessions/.merging/<agent>/<label>.<random>/<key>/`) and the account is linked to the canonical dir before the merge starts, in adoption and in mirroring alike. A failed merge leaves the account linked, and boot reconcile finishes what is left in staging. Staging sits outside the store root, so key scans, backfill and archive never see it. The small window between the move and the link is still there: an agent that creates the dir again in that instant makes the link fail, and the moved dir waits in staging for reconcile.
 - Windows: a rename of a file that a live agent holds open can still fail there. The swap limits that to files waiting in staging. A bounded retry on EPERM and EBUSY, or merging only with the agent stopped, is left to the `integration` branch with the other Windows work.
+
+2026-12-05, P4a:
+
+- The seed ships as a TypeScript module, `claude-code/shared/standing-rules.ts`, not as `standing-rules.md`. The daemon is bundled with esbuild without a text loader, so a separate asset would not reach the installed daemon. The test pins the same 4505 bytes and sha256.
+- The seed is written when the setting turns on, and only when no shared `CLAUDE.md` exists. A later apply never writes it. So a shared `CLAUDE.md` the owner deletes stays deleted until the setting is turned off and on again.
+- When the shared `CLAUDE.md` is gone, the account copies stay and are reported as `extra`. Nothing is deleted, even a copy that still matches the ledger. The design did not say what removal does, and deleting every account copy at once could lose the only remaining text. P5 decides removal for agents and output styles on its own.
+- The hooks are `seed(sharedDir)`, `apply(account, sharedDir)` and `inspect(account, sharedDir)`. The design's `settings` argument is left out until P7 needs it. The report types (category, state, `changed`) are TypeScript types in `agents/adapter.ts` for now. P4b turns them into the zod schema.
+- `missing` also covers a copy that still holds an older shared version, which an apply would update. `extra` covers a copy whose shared file is gone.
+- The ledger is `{ "version": 1, "files": { "<name>": "<sha256>" } }`. A corrupt ledger aborts that account. A shared or account file over 1 MiB, a symlink or a directory is a `conflict` and is never read whole or followed.
+- The shared folder is created one level at a time with `lstat` checks, so a symlinked `shared/` or `shared/<agent>` is refused before anything is created through it.
+- At startup shared config runs after the retention floor and before the login probe, in the same per-account task. A PATCH that turns the setting on applies it before the reply.
+- Turning the setting off leaves the account copies in place.
+- Settings → Sessions has a toggle for the setting. The design listed no UI for P4a. It was not checked in the preview.

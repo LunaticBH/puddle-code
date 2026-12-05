@@ -71,6 +71,14 @@ describe('collectExport', () => {
     expect(doc.sessions).toMatchObject({ transcriptRetentionDays: 5000 });
   });
 
+  it('carries the shared agent config toggle with the session settings', () => {
+    const doc = collectExport(
+      ['sessions'],
+      sources({ profileSettings: { sharedAgentConfig: true } }),
+    );
+    expect(doc.sessions).toMatchObject({ sharedAgentConfig: true });
+  });
+
   it('exports only profile-scoped scratchpad entries, content only', () => {
     const doc = collectExport(
       ['scratchpad'],
