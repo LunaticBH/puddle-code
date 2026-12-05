@@ -152,16 +152,18 @@ export interface ConsoleInspector {
   /**
    * Holds the console host a crashed daemon `parentPid` recorded, if it
    * still is that process (`createdAtMs`, a headless conhost.exe child of
-   * that daemon); null when it has exited, or on no answer. With it the
-   * PTY's `root`, while it still is the process recorded (the console's
-   * `rootCreatedAtMs` says whether it is held).
+   * that daemon); `'gone'` when the helper answered that it no longer is;
+   * null on no answer (or a request it could not make), which never says
+   * that the host has gone. With it the PTY's `root`, while it still is the
+   * process recorded (the console's `rootCreatedAtMs` says whether it is
+   * held).
    */
   adopt(host: {
     pid: number;
     createdAtMs: number;
     parentPid: number;
     root?: { pid: number; createdAtMs: number };
-  }): Promise<ConptyConsole | null>;
+  }): Promise<ConptyConsole | 'gone' | null>;
   /**
    * Holds each process still running as created then and says what it is,
    * for `terminate` on the returned console; null on no answer.
@@ -527,7 +529,7 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector {
     createdAtMs: number;
     parentPid: number;
     root?: { pid: number; createdAtMs: number };
-  }): Promise<ConptyConsole | null> {
+  }): Promise<ConptyConsole | 'gone' | null> {
     const positive = (value: number) => Number.isSafeInteger(value) && value > 0;
     const values = [host.pid, host.createdAtMs, host.parentPid];
     if (!values.every(positive)) return null;
@@ -537,10 +539,11 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector {
     const reply = await this.ask(
       `adopt ${id} ${values.join(' ')} ${root?.pid ?? 0} ${root?.createdAtMs ?? 0}`,
     );
-    if (!reply?.startsWith('ok ')) {
-      if (reply === 'gone') void this.ask(`release ${id}`);
-      return null;
+    if (reply === 'gone') {
+      void this.ask(`release ${id}`);
+      return 'gone';
     }
+    if (!reply?.startsWith('ok ')) return null;
     const [, hostCreated, rootCreated] = reply.split(' ').map(Number);
     return this.console(id, root && positive(rootCreated!) ? rootCreated! : null, {
       pid: host.pid,

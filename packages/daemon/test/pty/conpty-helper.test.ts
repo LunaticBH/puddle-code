@@ -16,6 +16,7 @@ import {
   inheritedJob,
   isConptyHelper,
   noteConptySpawn,
+  type ConptyConsole,
 } from '../../src/pty/conpty-jobs.js';
 import { endConsole } from '../../src/pty/conpty-teardown.js';
 import { onTeardown } from '../helpers/process-guard.js';
@@ -35,6 +36,12 @@ import {
  * stand-in on any OS, then the real one on Windows, which names what is
  * attached to a PTY's console, holds it open and ends only that.
  */
+
+/** An adoption the helper answered with a hold (or no answer), never `'gone'`. */
+function holding(adopted: ConptyConsole | 'gone' | null): ConptyConsole | null {
+  expect(adopted).not.toBe('gone');
+  return adopted === 'gone' ? null : adopted;
+}
 
 const fake = fileURLToPath(new URL('../helpers/fake-conpty-helper.mjs', import.meta.url));
 const helpers: ConptyHelper[] = [];
@@ -216,18 +223,19 @@ describe('ConptyHelper', () => {
 
   it('adopts a recorded console host only while it is that process, and classifies', async () => {
     const { helper } = fakeHelper('serve');
-    expect(await helper.adopt({ pid: 7001, createdAtMs: 5, parentPid: 4000 })).toBeNull();
-    const host = await helper.adopt({ pid: 7000, createdAtMs: 5, parentPid: 4000 });
+    // Answered: no longer that process, which is not "no answer".
+    expect(await helper.adopt({ pid: 7001, createdAtMs: 5, parentPid: 4000 })).toBe('gone');
+    const host = holding(await helper.adopt({ pid: 7000, createdAtMs: 5, parentPid: 4000 }));
     expect(host?.host).toEqual({ pid: 7000, createdAtMs: 5 });
     expect(host?.rootCreatedAtMs).toBeNull();
     // With the PTY's root, while it is still the one recorded.
     const root = { pid: 10, createdAtMs: 4 };
-    const held = await helper.adopt({ pid: 7000, createdAtMs: 5, parentPid: 4000, root });
+    const held = holding(await helper.adopt({ pid: 7000, createdAtMs: 5, parentPid: 4000, root }));
     expect(held).toMatchObject({ rootCreatedAtMs: 4, host: { pid: 7000, createdAtMs: 5 } });
     expect(await held!.alive()).toEqual({ root: true, host: true });
     const other = { pid: 1010, createdAtMs: 4 };
     expect(
-      (await helper.adopt({ pid: 7000, createdAtMs: 5, parentPid: 4000, root: other }))
+      holding(await helper.adopt({ pid: 7000, createdAtMs: 5, parentPid: 4000, root: other }))
         ?.rootCreatedAtMs,
     ).toBeNull();
     const classified = await helper.classify([
@@ -523,9 +531,9 @@ describe.skipIf(process.platform !== 'win32')('the ConPTY helper on Windows', ()
     const other = await helper.track(child.pid!, { fromMs: now + 60_000, toMs: now + 70_000 });
     expect(other).toMatchObject({ rootCreatedAtMs: null, host: null });
     other!.release();
-    expect(
-      await helper.adopt({ pid: child.pid!, createdAtMs: now, parentPid: process.pid }),
-    ).toBeNull();
+    expect(await helper.adopt({ pid: child.pid!, createdAtMs: now, parentPid: process.pid })).toBe(
+      'gone',
+    );
     child.kill();
   });
 
@@ -548,16 +556,20 @@ describe.skipIf(process.platform !== 'win32')('the ConPTY helper on Windows', ()
     const [first, second] = [new ConptyHelper(), new ConptyHelper()];
     helpers.push(first, second);
     // Created at another time: another process's pid.
-    const later = await first.adopt({
-      ...recorded,
-      root: { pid: proc.pid, createdAtMs: root.createdAtMs! + 1000 },
-    });
+    const later = holding(
+      await first.adopt({
+        ...recorded,
+        root: { pid: proc.pid, createdAtMs: root.createdAtMs! + 1000 },
+      }),
+    );
     expect(later?.host?.pid).toBe(host!.pid);
     expect(later?.rootCreatedAtMs).toBeNull();
-    const held = await second.adopt({
-      ...recorded,
-      root: { pid: proc.pid, createdAtMs: root.createdAtMs! },
-    });
+    const held = holding(
+      await second.adopt({
+        ...recorded,
+        root: { pid: proc.pid, createdAtMs: root.createdAtMs! },
+      }),
+    );
     expect(Math.abs(held!.rootCreatedAtMs! - root.createdAtMs!)).toBeLessThanOrEqual(1);
     expect(await held!.alive()).toEqual({ root: true, host: true });
     // Held, it is ended as the root; then its host, which node-pty no longer closes.

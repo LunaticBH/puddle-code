@@ -124,7 +124,7 @@ function world(initial: Process[]) {
     ready: async () => true,
     adopt: async ({ pid, createdAtMs, parentPid, root }) => {
       const host = find(pid, createdAtMs);
-      if (!host || host.ppid !== parentPid || host.name !== 'conhost.exe') return null;
+      if (!host || host.ppid !== parentPid || host.name !== 'conhost.exe') return 'gone';
       const held = root ? find(root.pid, root.createdAtMs) : undefined;
       // As the helper's scan: what names the host and was created after it.
       return hold(
@@ -401,6 +401,70 @@ describe('reapOwnerConsoles', () => {
     }
     expect(w.terminated).toEqual([]);
     expect(readPtyRoots(rootsFile)).not.toBeNull();
+  });
+
+  it('keeps the record when the helper stops answering part way', async () => {
+    const attached = () => [conhost(30, 100, 2005), entry(11, 10, 2100, { consoleHost: 30 })];
+    // No answer to the adoption of a recorded host, or to the classification
+    // below a root whose host was never told apart: never taken for "gone".
+    const silent = (w: ReturnType<typeof world>): ConsoleInspector[] => [
+      { ...w.inspector, adopt: async () => null },
+      { ...w.inspector, classify: async () => null },
+    ];
+    for (const which of [0, 1]) {
+      const w = world(attached());
+      const rootsFile = record([which === 0 ? root : untold]);
+      const result = await reap(rootsFile, w, { consoles: silent(w)[which] });
+      expect(result.outcome).toBe('incomplete');
+      expect(readPtyRoots(rootsFile)).not.toBeNull();
+      // Another reap, answered, ends what is left and removes the record.
+      expect((await reap(rootsFile, w)).outcome).toBe('reaped');
+      expect(w.terminated).toContain(11);
+      expect(existsSync(rootsFile)).toBe(false);
+    }
+  });
+
+  it('keeps the record when the helper lets go of an adopted console before the end', async () => {
+    const w = world([conhost(30, 100, 2005), entry(11, 10, 2100, { consoleHost: 30 })]);
+    const rootsFile = record([root]);
+    const lost: ConsoleInspector = {
+      ...w.inspector,
+      adopt: async (host) => {
+        const held = await w.inspector.adopt(host);
+        return held === null || held === 'gone' ? held : { ...held, alive: async () => null };
+      },
+    };
+    expect((await reap(rootsFile, w, { consoles: lost })).outcome).toBe('incomplete');
+    expect(readPtyRoots(rootsFile)).not.toBeNull();
+  });
+
+  it('drops a record from an earlier boot without ending anything', async () => {
+    const attached = () => [conhost(30, 100, 2005), entry(11, 10, 2100, { consoleHost: 30 })];
+    const w = world(attached());
+    const rootsFile = record([root]);
+    const result = await reap(rootsFile, w, {
+      ownerBoot: 'boot-a',
+      currentBoot: async () => 'boot-b',
+    });
+    expect(result).toEqual({ outcome: 'reaped', ended: 0 });
+    expect(w.terminated).toEqual([]);
+    expect(w.tables()).toBe(0);
+    expect(existsSync(rootsFile)).toBe(false);
+    // The same boot, or one that cannot be read, is reaped as before.
+    for (const current of ['boot-a', null]) {
+      const again = world(attached());
+      const file = record([root]);
+      expect(
+        await reap(file, again, { ownerBoot: 'boot-a', currentBoot: async () => current }),
+      ).toEqual({ outcome: 'reaped', ended: 2 });
+    }
+  });
+
+  it('needs no helper for a dead owner that recorded no PTY', async () => {
+    const w = world([]);
+    const rootsFile = record([]);
+    expect(await reap(rootsFile, w, { consoles: null })).toEqual({ outcome: 'reaped', ended: 0 });
+    expect(existsSync(rootsFile)).toBe(false);
   });
 
   it('does nothing without a record, or with a malformed one', async () => {

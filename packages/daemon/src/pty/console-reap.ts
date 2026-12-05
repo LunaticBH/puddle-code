@@ -1,4 +1,5 @@
 import { unlinkSync } from 'node:fs';
+import { readHostBootIdentity } from '@puddle/shared/node/host-control';
 import {
   listWindowsProcesses,
   windowsProcessTree,
@@ -47,6 +48,15 @@ export interface ConsoleReapDeps {
   consoleCloseMs?: number;
   /** When the owner's death is confirmed, which dates it; `Date.now` by default (tests). */
   now?: () => number;
+  /**
+   * The kernel boot the owner ran in (its launch's `boot_id`, which the
+   * owner checks before it starts any work), when known. With it a record
+   * from an earlier boot is dropped without ending anything: nothing of that
+   * boot still runs, and the pids it names are new processes' now.
+   */
+  ownerBoot?: string | null;
+  /** This boot (`readHostBootIdentity`), asked only with `ownerBoot`; tests substitute it. */
+  currentBoot?: () => Promise<string | null>;
 }
 
 export type ConsoleReapOutcome =
@@ -56,7 +66,15 @@ export type ConsoleReapOutcome =
   | 'running'
   /** No helper could tell the owner's consoles apart: nothing ended, the record kept. */
   | 'unavailable'
-  /** The record was acted on and removed. */
+  /**
+   * The helper stopped answering part way: what it could end was ended,
+   * and the record is kept for another reap, which finds only what still runs.
+   */
+  | 'incomplete'
+  /**
+   * The record was acted on and removed, or dropped as one from an earlier
+   * boot (nothing ended).
+   */
   | 'reaped';
 
 export interface ConsoleReapResult {
@@ -102,9 +120,14 @@ const sameCreation = (a: number | null, b: number) => a !== null && Math.abs(a -
  * this confirms it, the latest it can have happened, so a root still
  * handling the close may get longer than Windows would give it, never less.
  *
- * Idempotent: the record is removed once acted on, and a reap interrupted
- * half way finds only what is still running when run again. Windows only:
- * no POSIX owner writes a record.
+ * A record from an earlier kernel boot than this one (`ownerBoot`) is
+ * dropped without ending anything: its pids and console hosts are other
+ * processes' now. A dead owner that recorded no PTY needs no helper.
+ *
+ * Idempotent: the record is removed once acted on, and only once the
+ * helper answered every request (else `incomplete`, the record kept); a
+ * reap interrupted half way finds only what is still running when run
+ * again. Windows only: no POSIX owner writes a record.
  */
 export async function reapOwnerConsoles(
   rootsFile: string,
@@ -112,11 +135,16 @@ export async function reapOwnerConsoles(
 ): Promise<ConsoleReapResult> {
   const record = readPtyRoots(rootsFile);
   if (record === null) return { outcome: 'none', ended: 0 };
+  if (deps.ownerBoot) {
+    // Only a boot both sides name tells: an unknown one is never another.
+    const current = await (deps.currentBoot ?? readHostBootIdentity)();
+    if (current !== null && current !== deps.ownerBoot) {
+      removeRecord(rootsFile);
+      return { outcome: 'reaped', ended: 0 };
+    }
+  }
   const processes = deps.processes ?? listWindowsProcesses;
   const now = deps.now ?? Date.now;
-  const consoles = deps.consoles === undefined ? sharedConptyJobs() : deps.consoles;
-  const helper = consoles && (await consoles.ready()) ? consoles : null;
-  if (helper === null) return { outcome: 'unavailable', ended: 0 };
   const table = await processes({ fresh: true });
   const holder = table.find((entry) => entry.pid === record.owner.pid);
   // A holder the table cannot date may be the owner: unknown is never dead.
@@ -125,28 +153,48 @@ export async function reapOwnerConsoles(
     (holder.createdAtMs === null || sameCreation(holder.createdAtMs, record.owner.createdAtMs))
   )
     return { outcome: 'running', ended: 0 };
+  // A dead owner that recorded no PTY left nothing to end: no helper is needed.
+  if (record.roots.length === 0) {
+    removeRecord(rootsFile);
+    return { outcome: 'reaped', ended: 0 };
+  }
+  const consoles = deps.consoles === undefined ? sharedConptyJobs() : deps.consoles;
+  const helper = consoles && (await consoles.ready()) ? consoles : null;
+  if (helper === null) return { outcome: 'unavailable', ended: 0 };
   const exitedAtMs = now();
-  const ended = await reapRecorded(record.owner, record.roots, exitedAtMs, helper, {
+  const { ended, answered } = await reapRecorded(record.owner, record.roots, exitedAtMs, helper, {
     processes,
     closedBy: exitedAtMs + (deps.consoleCloseMs ?? CONSOLE_CLOSE_MS),
   });
+  // A helper that did not answer every request may have left some of them.
+  if (!answered) return { outcome: 'incomplete', ended };
+  removeRecord(rootsFile);
+  return { outcome: 'reaped', ended };
+}
+
+function removeRecord(rootsFile: string): void {
   try {
     unlinkSync(rootsFile);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  return { outcome: 'reaped', ended };
 }
 
+/**
+ * Ends what the record's roots left (reapOwnerConsoles); `answered` is
+ * false when the helper failed to answer whether a recorded host is still
+ * the one recorded, or to classify what runs below the roots.
+ */
 async function reapRecorded(
   owner: PtyRootsOwner,
   roots: readonly PtyRootRecord[],
   exitedAtMs: number,
   helper: ConsoleInspector,
   options: { processes: WindowsProcessSource; closedBy: number },
-): Promise<number> {
+): Promise<{ ended: number; answered: boolean }> {
   const { processes, closedBy } = options;
-  const adopted = await Promise.all(
+  let answered = true;
+  const asked = await Promise.all(
     roots.map((root) =>
       root.host
         ? helper.adopt({
@@ -157,14 +205,20 @@ async function reapRecorded(
               ? { root: { pid: root.pid, createdAtMs: root.createdAtMs } }
               : {}),
           })
-        : null,
+        : ('gone' as const),
     ),
   );
+  // No answer is not "gone": what runs below that root is still judged
+  // below (its recorded host names it), but the record is kept.
+  if (asked.some((held) => held === null)) answered = false;
+  const adopted = asked.map((held) => (held === null || held === 'gone' ? null : held));
   const untold = roots.filter((_, index) => !adopted[index]);
   const told = adopted.map(async (held, index) => {
     if (!held) return 0;
     try {
-      return await endRecordedConsole(roots[index]!.pid, held, closedBy);
+      const result = await endRecordedConsole(roots[index]!.pid, held, closedBy);
+      if (!result.answered) answered = false;
+      return result.ended;
     } finally {
       held.release();
     }
@@ -174,7 +228,7 @@ async function reapRecorded(
     const trees = belowRoots(await processes({ fresh: true }), exitedAtMs, untold).map(
       (tree, index) => ({ tree, root: untold[index]! }),
     );
-    return endConsolePrograms(
+    const ended = await endConsolePrograms(
       helper,
       trees,
       async () =>
@@ -182,9 +236,14 @@ async function reapRecorded(
         consoleKinds(await processes({ fresh: true }), owner, exitedAtMs),
       (facts) => rootsExited(processes, facts, closedBy),
     );
+    if (ended === null) {
+      answered = false;
+      return 0;
+    }
+    return ended;
   };
   const counts = await Promise.all([...told, below()]);
-  return counts.reduce((sum, each) => sum + each, 0);
+  return { ended: counts.reduce((sum, each) => sum + each, 0), answered };
 }
 
 /**
@@ -196,14 +255,16 @@ async function endRecordedConsole(
   root: number,
   held: ConptyConsole,
   closedBy: number,
-): Promise<number> {
+): Promise<{ ended: number; answered: boolean }> {
   const options = { host: false, attach: false };
   let ended = (await endConsole(root, held, { ...options, root: false })).ended;
   if (held.rootCreatedAtMs !== null) {
     while (Date.now() < closedBy && (await held.alive())?.root === true) await sleep(50);
   }
   ended += (await endConsole(root, held, { ...options, root: true, host: true })).ended;
-  return ended;
+  // A helper that stopped answering (or exited, letting go of the hold)
+  // may have ended none of it: the caller keeps the record.
+  return { ended, answered: (await held.alive()) !== null };
 }
 
 /** Resolves once none of `facts` runs as created (by the process table), or at `closedBy`. */
@@ -354,14 +415,15 @@ export function consolePrograms(
 /**
  * Ends each tree's console programmes (consolePrograms), held by the
  * helper, each by its PTY's recorded console host, if any; a tree's root,
- * still running (the tree's head), only once `rootsExited` resolves.
+ * still running (the tree's head), only once `rootsExited` resolves. Null
+ * when the helper did not answer the classification: nothing was ended.
  */
 async function endConsolePrograms(
   helper: ConsoleInspector,
   trees: readonly { tree: readonly WindowsProcess[]; root: PtyRootRecord }[],
   kinds: () => Promise<(fact: ClassifiedProcess, recorded: PtyRootRecord['host']) => ConsoleKind>,
   rootsExited: (roots: readonly ClassifiedProcess[]) => Promise<void>,
-): Promise<number> {
+): Promise<number | null> {
   const all = trees.flatMap(({ tree }) => tree);
   if (all.length === 0) return 0;
   const result = await helper.classify(
@@ -369,7 +431,7 @@ async function endConsolePrograms(
       entry.createdAtMs === null ? [] : [{ pid: entry.pid, createdAtMs: entry.createdAtMs }],
     ),
   );
-  if (!result) return 0;
+  if (!result) return null;
   try {
     const kindOf = await kinds();
     const targets = trees.flatMap(({ tree, root }) => {
