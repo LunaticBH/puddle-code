@@ -1,9 +1,10 @@
 import type { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { disableCurrentDirectorySearch } from '@puddle/shared/node/platform';
 import {
   disposeCompilationCommands,
   runCompilationCommand,
@@ -24,6 +25,8 @@ type Child = ReturnType<typeof spawn>;
 const stopped = new Set<Child>();
 /** Each test's held stops, finished once it is done, failed or not. */
 const unfinished = new Set<() => void>();
+/** Each test's working directories, removed once its commands have closed. */
+const directories: string[] = [];
 
 afterEach(async () => {
   unfinished.forEach((finish) => finish());
@@ -38,6 +41,18 @@ afterEach(async () => {
       return closed;
     }),
   );
+  for (const directory of directories.splice(0)) {
+    // Windows keeps a working directory busy for a moment after its command has gone.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rmSync(directory, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (process.platform !== 'win32' || attempt >= 50) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  }
 });
 
 /**
@@ -75,10 +90,12 @@ const within = (promise: Promise<unknown>, ms: number) =>
 
 /** A command that runs until it is ended, timed out at 100 ms. */
 function longCommand() {
+  const cwd = mkdtempSync(join(tmpdir(), 'puddle-stops-'));
+  directories.push(cwd);
   return {
     file: process.execPath,
     args: ['-e', 'setInterval(() => {}, 1000)'],
-    cwd: mkdtempSync(join(tmpdir(), 'puddle-stops-')),
+    cwd,
     timeoutMs: 100,
   };
 }
@@ -126,5 +143,19 @@ describe('a compile command’s Windows spawn', () => {
     expect(() => windowsCompilationSpawn({ ...longCommand(), inheritedFds: [3] })).toThrow(
       /Inherited descriptors are not supported on Windows/,
     );
+  });
+
+  it('keeps the daemon’s current-directory guard unless a provider’s compile asks', () => {
+    const env: NodeJS.ProcessEnv = { PATH: '' };
+    disableCurrentDirectorySearch(env, 'win32');
+    // A fully qualified .exe path is spawned as given, on any OS.
+    const command = { ...longCommand(), file: 'C:\tools\build.exe', env };
+    const guarded = windowsCompilationSpawn(command).options.env;
+    expect(guarded?.NoDefaultCurrentDirectoryInExePath).toBe('puddle');
+    const compile = windowsCompilationSpawn({ ...command, searchWorkingDirectory: true }).options
+      .env;
+    expect(compile?.NoDefaultCurrentDirectoryInExePath).toBeUndefined();
+    // The caller's environment is never changed.
+    expect(env.NoDefaultCurrentDirectoryInExePath).toBe('puddle');
   });
 });
