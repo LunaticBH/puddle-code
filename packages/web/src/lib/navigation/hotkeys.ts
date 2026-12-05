@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { CLIENT_PLATFORM, type ClientPlatform } from '../client-platform';
 import { desktopBridge } from '../desktop';
 
 /**
@@ -18,7 +19,9 @@ import { desktopBridge } from '../desktop';
  * Two default sets (SPEC §11): the web defaults avoid combos browser chrome
  * would swallow; the DESKTOP shell — no chrome competing for keys — forks the
  * few where a native gesture is more intuitive (`desktopBinding`). Only the
- * defaults fork: a per-profile override applies in both shells.
+ * defaults fork: a per-profile override applies in both shells. A Windows
+ * client reads either set with Ctrl for ⌘ (`shellDefaultBinding`), and there a
+ * focused terminal keeps plain Ctrl+letter chords (`terminalKeepsChord`).
  */
 export interface HotkeyAction {
   id: string;
@@ -226,15 +229,47 @@ const ACTION_BY_ID = new Map(HOTKEY_ACTIONS.map((a) => [a.id, a]));
  */
 const IS_DESKTOP = typeof window !== 'undefined' && desktopBridge() !== undefined;
 
-/** The shell's default binding for an action: the desktop fork when in the shell, else the web-safe one. */
-export function shellDefaultBinding(action: HotkeyAction, desktop: boolean = IS_DESKTOP): string {
-  return desktop && action.desktopBinding ? action.desktopBinding : action.defaultBinding;
+const MODIFIER_ORDER = ['ctrl', 'alt', 'shift', 'meta'];
+
+/** A binding written for ⌘ moved onto Ctrl, keeping the canonical modifier order. */
+function metaAsCtrl(binding: string): string {
+  const parts = binding.split('+');
+  const code = parts.pop() ?? '';
+  const mods = new Set(parts.map((m) => (m === 'meta' ? 'ctrl' : m)));
+  return [...MODIFIER_ORDER.filter((m) => mods.has(m)), code].join('+');
 }
 
-/** The canonical binding a keydown maps to, or null for a bare modifier press. */
-export function eventBinding(e: KeyboardEvent): string | null {
+/**
+ * The shell's default binding for an action: the desktop fork when in the
+ * shell, else the web-safe one. On a Windows client every `meta` becomes
+ * `ctrl`: Windows reserves the Windows key's combinations (Win+K, Win+S,
+ * Win+Alt+…) for itself, so a default written for ⌘ would never reach the
+ * page. Mac and Linux clients keep the defaults exactly as written, and a
+ * profile override is always taken literally.
+ */
+export function shellDefaultBinding(
+  action: HotkeyAction,
+  desktop: boolean = IS_DESKTOP,
+  client: ClientPlatform = CLIENT_PLATFORM,
+): string {
+  const binding = desktop && action.desktopBinding ? action.desktopBinding : action.defaultBinding;
+  return client === 'windows' ? metaAsCtrl(binding) : binding;
+}
+
+/**
+ * The canonical binding a keydown maps to, or null for a bare modifier press.
+ * On a Windows client AltGr is a character key, not a modifier: Windows
+ * reports it as Ctrl+Alt, so AltGr+E typing `€` on a German layout must not
+ * fire a Ctrl+Alt+E shortcut. Mac and Linux clients read every keydown as
+ * before.
+ */
+export function eventBinding(
+  e: KeyboardEvent,
+  client: ClientPlatform = CLIENT_PLATFORM,
+): string | null {
   const code = e.code;
   if (!code || /^(Control|Alt|Shift|Meta)(Left|Right)$/.test(code)) return null;
+  if (client === 'windows' && e.getModifierState?.('AltGraph')) return null;
   const parts: string[] = [];
   if (e.ctrlKey) parts.push('ctrl');
   if (e.altKey) parts.push('alt');
@@ -267,13 +302,41 @@ function codeLabel(code: string): string {
   return CODE_LABEL[code] ?? code;
 }
 
-/** A binding string as its Mac glyphs, e.g. `meta+shift+KeyE` → `⌘⇧E`. */
-export function formatBinding(binding: string): string {
+/** Windows names for the modifiers, and for keys whose Mac glyph means nothing there. */
+const WINDOWS_MODIFIER_LABEL: Record<string, string> = {
+  ctrl: 'Ctrl',
+  alt: 'Alt',
+  shift: 'Shift',
+  meta: 'Win',
+};
+const WINDOWS_CODE_LABEL: Record<string, string> = { Space: 'Space', Enter: 'Enter', Tab: 'Tab' };
+
+/**
+ * A binding string as the client spells shortcuts: spelled-out keys on a
+ * Windows client (`ctrl+alt+KeyW` → `Ctrl+Alt+W`, `meta` named `Win`), and
+ * Mac glyphs everywhere else (`shift+meta+KeyE` → `⇧⌘E`), as before.
+ */
+export function formatBinding(binding: string, client: ClientPlatform = CLIENT_PLATFORM): string {
   if (!binding) return '—';
   const parts = binding.split('+');
   const code = parts.pop() ?? '';
-  const mods = parts.map((m) => SYMBOL[m] ?? m).join('');
-  return mods + codeLabel(code);
+  if (client !== 'windows') return parts.map((m) => SYMBOL[m] ?? m).join('') + codeLabel(code);
+  return [
+    ...parts.map((m) => WINDOWS_MODIFIER_LABEL[m] ?? m),
+    WINDOWS_CODE_LABEL[code] ?? codeLabel(code),
+  ].join('+');
+}
+
+/**
+ * The label of a FIXED shortcut written for ⌘ (the explorer's ⌘C, ⌥⌘C, …),
+ * whose handlers accept Ctrl as well: Ctrl on a Windows client, the ⌘ glyphs
+ * everywhere else.
+ */
+export function formatPrimaryShortcut(
+  binding: string,
+  client: ClientPlatform = CLIENT_PLATFORM,
+): string {
+  return formatBinding(client === 'windows' ? metaAsCtrl(binding) : binding, client);
 }
 
 // --- runtime handler registry (components register on mount) ---
@@ -331,13 +394,57 @@ export function actionForBinding(binding: string): string | undefined {
 }
 
 /**
- * An action's effective binding as Mac glyphs (`⌘K`), re-rendering when the
- * profile rebinds it. Every place that NAMES a shortcut in UI copy — the top
- * bar's palette hint, an empty pane, an empty session list, the homescreen, the
- * draft-save prompts — reads it from here rather than hard-coding the default,
- * so a rebind is honest everywhere at once (SPEC §11). Actions deliberately
- * left out of the registry (filetree ops, terminal line-edits) still spell
- * their fixed keys literally; those cannot be rebound.
+ * Whether a focused terminal keeps a chord even though an app shortcut uses
+ * it. On a Windows client the defaults written for ⌘ use Ctrl, so a plain
+ * Ctrl+letter (Ctrl+K, Ctrl+W, Ctrl+T, Ctrl+B, Ctrl+N…) would otherwise take
+ * the control characters shells and agents read: readline's Ctrl+K and
+ * Ctrl+W, PSReadLine's Ctrl+R, an agent's Ctrl+T or Ctrl+B. Those chords stay
+ * with the terminal; app shortcuts with Shift or Alt still win, as anywhere
+ * else in the app. Mac and Linux clients keep every rule as before.
+ */
+export function terminalKeepsChord(
+  binding: string,
+  client: ClientPlatform = CLIENT_PLATFORM,
+): boolean {
+  return client === 'windows' && /^ctrl\+Key[A-Z]$/.test(binding);
+}
+
+/** Whether a focused terminal keeps `action`'s chord: a terminal-owned action, or `terminalKeepsChord`. */
+export function yieldsToTerminal(
+  action: HotkeyAction,
+  binding: string,
+  client: ClientPlatform = CLIENT_PLATFORM,
+): boolean {
+  return action.deferInTerminal === true || terminalKeepsChord(binding, client);
+}
+
+/**
+ * The app action a keydown in a focused terminal runs instead of reaching the
+ * PTY, when "App shortcuts in terminals" is on (SPEC §11): a registered,
+ * non-editor action the terminal does not keep (`yieldsToTerminal`), else
+ * undefined and the terminal receives the key.
+ */
+export function terminalAppShortcut(
+  binding: string | null,
+  client: ClientPlatform = CLIENT_PLATFORM,
+): string | undefined {
+  if (binding === null) return undefined;
+  const id = actionForBinding(binding);
+  const action = id !== undefined ? ACTION_BY_ID.get(id) : undefined;
+  if (id === undefined || action === undefined || action.editor) return undefined;
+  if (yieldsToTerminal(action, binding, client)) return undefined;
+  return handlers.has(id) ? id : undefined;
+}
+
+/**
+ * An action's effective binding in the client's notation (`⌘K`, `Ctrl+K`),
+ * re-rendering when the profile rebinds it. Every place that NAMES a shortcut
+ * in UI copy — the top bar's palette hint, an empty pane, an empty session
+ * list, the homescreen, the draft-save prompts — reads it from here rather
+ * than hard-coding the default, so a rebind is honest everywhere at once
+ * (SPEC §11). Actions deliberately left out of the registry (filetree ops,
+ * terminal line-edits) still spell their fixed keys (`formatPrimaryShortcut`);
+ * those cannot be rebound.
  */
 export function useHotkeyLabel(id: string): string {
   return formatBinding(useHotkeyBindings()[id] ?? '');
