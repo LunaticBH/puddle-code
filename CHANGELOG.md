@@ -13,7 +13,7 @@ Past releases: see docs/changelogs/.
 
 #### Added
 
-- Run Windows session terminals, shell tabs and the home shell in PowerShell 7 (on `Path` or from the Microsoft Store), else Windows PowerShell 5.1, with Puddle's hook: directory reports, environment capture under a case-insensitive Windows denylist, and session history kept apart from the user's own through PSReadLine. Each runtime owner pins its own copy of the hook, and a pinned tree with a file missing or added is refused. A PowerShell host in ConstrainedLanguage mode (AppLocker or WDAC) is refused with a clear message before anything starts, and command terminals stay unavailable on Windows hosts for now.
+- Run Windows session terminals, shell tabs and the home shell in PowerShell 7 (on `Path` or from the Microsoft Store), else Windows PowerShell 5.1, with Puddle's hook: directory reports, environment capture under a case-insensitive Windows denylist, and session history kept apart from the user's own through PSReadLine. Each runtime owner pins its own copy of the hook, and a pinned tree with a file missing or added is refused. A PowerShell host in ConstrainedLanguage mode (AppLocker or WDAC) is refused with a clear message before anything starts (a language check that could not run is retried once, so sessions resuming together at boot are not all refused by one slow PowerShell start), and command terminals stay unavailable on Windows hosts for now, refused without leaving a session behind.
 
 #### Changed
 

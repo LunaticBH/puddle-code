@@ -48,9 +48,13 @@ export class PowerShellLanguageError extends Error {
 }
 
 /**
- * Caches a successful reading per shell path. A failed probe (the shell did not
- * start, or timed out) is not cached, so a later launch asks again; it still
- * refuses the launch it was asked for.
+ * Caches a successful reading per shell path. A probe that could not read the
+ * mode (the shell did not start, or timed out) is retried once before the
+ * launch is refused: concurrent launches, such as boot auto-resume, share the
+ * in-flight probe, so one slow cold start must not refuse them all together.
+ * A failure that survives the retry is not cached, so a later launch asks
+ * again. A mode that was read and is not FullLanguage is a definite refusal
+ * and is never retried.
  */
 export class PowerShellLanguageGate {
   private readonly modes = new Map<string, Promise<string>>();
@@ -60,7 +64,7 @@ export class PowerShellLanguageGate {
   async require(shell: string): Promise<void> {
     let mode = this.modes.get(shell);
     if (!mode) {
-      mode = this.probe(shell);
+      mode = this.probe(shell).catch(() => this.probe(shell));
       this.modes.set(shell, mode);
       mode.catch(() => {
         if (this.modes.get(shell) === mode) this.modes.delete(shell);

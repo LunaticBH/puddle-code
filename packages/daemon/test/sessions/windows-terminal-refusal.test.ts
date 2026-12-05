@@ -23,6 +23,26 @@ describe('Windows terminal refusals', () => {
     return { f, probed };
   }
 
+  /** A fixture whose language probes wait until the test answers them. */
+  function heldProbeFixture() {
+    const pending: Array<{ resolve: (mode: string) => void; reject: (error: Error) => void }> = [];
+    const f = fixture({
+      platform: 'win32',
+      powershellLanguage: () =>
+        new Promise<string>((resolve, reject) => pending.push({ resolve, reject })),
+    });
+    stopPtysAfterFile(f.ptys);
+    return { f, pending };
+  }
+
+  async function until(condition: () => boolean): Promise<void> {
+    const deadline = Date.now() + 5000;
+    while (!condition()) {
+      if (Date.now() > deadline) throw new Error('condition not reached');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+
   function spawnFailures(f: ReturnType<typeof fixture>, id: string): string[] {
     return f.stores.events
       .list(id)
@@ -30,22 +50,22 @@ describe('Windows terminal refusals', () => {
       .map((event) => String((event.payload as { message?: unknown }).message));
   }
 
-  it('refuses a command terminal, naming stage 3', async () => {
+  it('refuses a command terminal, naming stage 3, without creating a session', async () => {
     const { f, probed } = windowsFixture('FullLanguage');
-    const before = new Set(f.service.list().map((session) => session.id));
+    const before = f.service.list().map((session) => session.id);
     await expect(
       f.service.createCommandTerminal(
         { project_id: f.ids.project, kind: 'terminal' },
         { cwd: f.paths.home, commands: [{ file: 'node', args: ['--version'] }] },
       ),
-    ).rejects.toMatchObject({ code: 'spawn_failed' });
-    const [created] = f.service.list().filter((session) => !before.has(session.id));
-    expect(created).toBeDefined();
-    expect(f.service.get(created!.id).status).toBe('exited');
-    expect(spawnFailures(f, created!.id).join('\n')).toContain(
-      'Command terminals are not available on Windows hosts until stage 3',
-    );
-    expect(f.ptys.has(created!.id, 'agent')).toBe(false);
+    ).rejects.toMatchObject({
+      code: 'spawn_failed',
+      message: expect.stringContaining(
+        'Command terminals are not available on Windows hosts until stage 3',
+      ),
+    });
+    // No exited "Run <file>" row is left behind, so none can resume as a shell.
+    expect(f.service.list().map((session) => session.id)).toEqual(before);
     // Refused before the shell is even considered.
     expect(probed).toEqual([]);
   });
@@ -63,5 +83,44 @@ describe('Windows terminal refusals', () => {
     expect(f.ptys.has(created!.id, 'agent')).toBe(false);
     expect(probed).toHaveLength(1);
     expect(probed[0]).toMatch(/(?:pwsh|powershell)\.exe$/i);
+  });
+
+  it('does not launch a terminal archived while its shell was being checked', async () => {
+    const { f, pending } = heldProbeFixture();
+    const before = new Set(f.service.list().map((session) => session.id));
+    const creation = f.service.create({ project_id: f.ids.project, kind: 'terminal' });
+    creation.catch(() => undefined);
+    await until(() => pending.length === 1);
+    const [created] = f.service.list().filter((session) => !before.has(session.id));
+    expect(created).toBeDefined();
+    await f.service.archive(created!.id);
+    pending[0]!.resolve('FullLanguage');
+    await expect(creation).rejects.toMatchObject({ code: 'session_changed' });
+    expect(f.service.get(created!.id).status).toBe('archived');
+    expect(f.ptys.liveTerms(created!.id)).toEqual([]);
+  });
+
+  it('does not open a shell in a session archived while its shell was being checked', async () => {
+    const { f, pending } = heldProbeFixture();
+    const before = new Set(f.service.list().map((session) => session.id));
+    // Both probe attempts fail: the session is created, refused and exited,
+    // and nothing is cached, so the next launch probes again.
+    const creation = f.service.create({ project_id: f.ids.project, kind: 'terminal' });
+    creation.catch(() => undefined);
+    await until(() => pending.length === 1);
+    pending[0]!.reject(new Error('timed out'));
+    await until(() => pending.length === 2);
+    pending[1]!.reject(new Error('timed out'));
+    await expect(creation).rejects.toMatchObject({ code: 'spawn_failed' });
+    const [created] = f.service.list().filter((session) => !before.has(session.id));
+    expect(f.service.get(created!.id).status).toBe('exited');
+
+    const shell = f.service.spawnShell(created!.id);
+    shell.catch(() => undefined);
+    await until(() => pending.length === 3);
+    await f.service.archive(created!.id);
+    pending[2]!.resolve('FullLanguage');
+    await expect(shell).rejects.toMatchObject({ code: 'session_archived' });
+    expect(f.ptys.liveTerms(created!.id)).toEqual([]);
   });
 });

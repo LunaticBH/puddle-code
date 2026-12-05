@@ -137,6 +137,8 @@ export interface SessionSwitchEvent {
 }
 
 const LIVE_STATUSES: SessionStatus[] = ['starting', 'running', 'waiting_input'];
+const WINDOWS_COMMAND_TERMINAL_REFUSAL =
+  'Command terminals are not available on Windows hosts until stage 3 of the Windows port';
 
 /**
  * Orchestrates the session state machine (SPEC §4). SQLite rows are the
@@ -707,6 +709,11 @@ export class SessionService extends EventEmitter {
     input: CreateSessionRequest,
     command: TerminalCommand,
   ): Promise<Session> {
+    // Certain on Windows, so refused before a worktree or session row exists:
+    // a refused run must not leave an exited (and shell-resumable) session.
+    // refuseWindowsTerminal keeps the same check as a backstop.
+    if ((this.deps.platform ?? process.platform) === 'win32')
+      throw new ApiError(500, 'spawn_failed', WINDOWS_COMMAND_TERMINAL_REFUSAL);
     const project = this.deps.projects.get(input.project_id);
     return this.createTerminal(
       { ...input, kind: 'terminal' },
@@ -810,8 +817,22 @@ export class SessionService extends EventEmitter {
     beforeLaunch?: RuntimeLaunchGuard,
   ): Promise<void> {
     this.assertLegacyRuntime(sessionId);
-    if ((this.deps.platform ?? process.platform) === 'win32')
+    if ((this.deps.platform ?? process.platform) === 'win32') {
+      const before = this.deps.sessions.get(sessionId).status;
       await this.refuseWindowsTerminal(sessionId, command);
+      // The first probe starts PowerShell (up to two 20 s attempts) outside
+      // any lock: a kill or archive in that window must not be overtaken by
+      // a launch into a stopped session or a removed worktree.
+      this.assertLegacyRuntime(sessionId);
+      const after = this.deps.sessions.get(sessionId);
+      if (after.status !== before)
+        throw ApiError.conflict(
+          'session_changed',
+          'The session changed while its shell was being checked.',
+        );
+      if (!existsSync(after.worktree_path))
+        throw ApiError.conflict('worktree_missing', 'worktree is gone');
+    }
     if (this.launchBackend.kind === 'independent') {
       try {
         await this.launchBackend.launcher.launch(
@@ -855,10 +876,7 @@ export class SessionService extends EventEmitter {
    */
   private async refuseWindowsTerminal(sessionId: string, command?: TerminalCommand): Promise<void> {
     try {
-      if (command)
-        throw new Error(
-          'Command terminals are not available on Windows hosts until stage 3 of the Windows port',
-        );
+      if (command) throw new Error(WINDOWS_COMMAND_TERMINAL_REFUSAL);
       await this.environment.requireUsableShell();
     } catch (error) {
       if (!this.shuttingDown && this.deps.sessions.get(sessionId).status !== 'archived') {
@@ -1295,6 +1313,15 @@ export class SessionService extends EventEmitter {
   async spawnShell(sessionId: string, authorised: () => boolean = () => true): Promise<string> {
     if (this.deps.sessions.get(sessionId).kind === 'huddle')
       throw ApiError.conflict('huddle_control_required', 'Huddles do not own terminal shells');
+    // Windows: the first language probe starts PowerShell, so it runs before
+    // the state checks below; an archive while it runs is then still seen.
+    if ((this.deps.platform ?? process.platform) === 'win32') {
+      try {
+        await this.environment.requireUsableShell();
+      } catch (error) {
+        throw new ApiError(500, 'spawn_failed', (error as Error).message);
+      }
+    }
     const external = this.deps.runtimes?.ownerOf(sessionId);
     if (external && !this.deps.runtimeControls) this.assertLegacyRuntime(sessionId);
     const session = this.deps.sessions.get(sessionId);
@@ -1303,13 +1330,6 @@ export class SessionService extends EventEmitter {
     }
     if (!existsSync(session.worktree_path)) {
       throw ApiError.conflict('worktree_missing', 'worktree is gone');
-    }
-    if ((this.deps.platform ?? process.platform) === 'win32') {
-      try {
-        await this.environment.requireUsableShell();
-      } catch (error) {
-        throw new ApiError(500, 'spawn_failed', (error as Error).message);
-      }
     }
     if (external) {
       const { shell, args, env } = this.environment.shellSpawnParts(sessionId, false);

@@ -611,7 +611,11 @@ branch.
   under `<runtime>\shell-hooks\powershell`, and `readRuntimeShellHooks` refuses a Windows tree with
   a file missing or added. A PowerShell host in ConstrainedLanguage mode is refused through
   `spawn_failed` before any launch intent (`pty/powershell-language.ts`, one `-NoProfile` probe per
-  shell path, a failed probe not cached), and so is a command terminal, until stage 3. Stored
+  shell path; a probe that could not read the mode is retried once, so concurrent launches such as
+  boot auto-resume are not refused together by one slow cold start, and a failure is not cached).
+  The probe runs before `spawnShell`'s state checks, and a terminal launch re-reads the session
+  after it, so a kill or archive during the probe is never overtaken. A command terminal is refused
+  until stage 3 before any worktree or session row exists, so no exited `Run <file>` row is left. Stored
   terminal `cwd` values are `/`-separated on every host. The daemon and runtime owner entry points
   call `disableCurrentDirectorySearch()` at start-up. zsh and bash are unchanged.
 - Run on Windows, on this machine: `test/pty/shell.test.ts` (every OS, shell choice with injected
