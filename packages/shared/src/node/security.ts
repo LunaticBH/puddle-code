@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
@@ -24,8 +24,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve, win32 } from 'node:path';
 import { CONTROL_MAX_BYTES } from '../api/connection/connection-auth.js';
 import { normaliseHostPath } from '../host-path.js';
-import { runtimeIdentitySchema } from '../runtime/protocol.js';
-import type { WindowsProcessSource } from './processes.js';
+import { runtimeIdentitySchema, runtimeResponseSchema } from '../runtime/protocol.js';
 import { renameWithRetrySync } from './rename.js';
 import {
   currentWindowsUserSid,
@@ -35,7 +34,6 @@ import {
   trustedOwners,
   windowsAclProblem,
 } from './windows-acl.js';
-import { listWindowsProcesses, windowsProcessOwnerSid } from './windows-process-table.js';
 
 export const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 export const secret = (prefix = ''): string => prefix + randomBytes(32).toString('hex');
@@ -424,10 +422,8 @@ function windowsServedScopes(home: string, scopes: readonly string[]): string[] 
 }
 
 export interface RotateIpcNonceOptions {
-  /** Windows: the process table; the shared worker's (listWindowsProcesses) by default. */
-  processes?: WindowsProcessSource;
-  /** Windows: the SID a process runs as, null when Windows will not say; windowsProcessOwnerSid by default. */
-  processOwner?: (pid: number) => Promise<string | null>;
+  /** Windows: how a runtime pipe is probed; proveRuntimePipe by default. */
+  prove?: (home: string, runtimeId: string) => Promise<RuntimePipeState>;
 }
 
 /**
@@ -467,16 +463,12 @@ export async function rotateIpcNonce(
  * The runtimes of the home whose pipe a live owner serves now. Any local
  * user can list pipe names and create one it saw once its server stops, and
  * a stopped runtime keeps its `<home>\runtimes\<id>` directory, so a served
- * name proves nothing alone: it counts only while a process running as the
- * current user carries that runtime's `--runtime <id>` on its command line,
- * as `puddler --home <home> --runtime <id>` does. Another account can
- * neither run a process as this user nor, unless elevated, read this user's
- * command lines.
- *
- * TODO(stage 2): once runtime owners answer a challenge on `runtime:<id>`
- * with `ipcProof` (runtime protocol 1.3, roadmap section 3), count a runtime
- * pipe as served only when it answers with a valid proof, and drop this
- * process-table check.
+ * name proves nothing alone: it counts only when its server answers a
+ * challenge with the home's proof (runtime protocol 1.3), which only a
+ * process that can read the home can give. A server that answers without
+ * that proof is a squatter. One that does not answer at all (a busy or
+ * stopping owner refuses the connection) cannot be told apart from a live
+ * owner, so it keeps the nonce.
  */
 async function liveWindowsRuntimeOwners(
   home: string,
@@ -485,22 +477,94 @@ async function liveWindowsRuntimeOwners(
   const served = windowsServedScopes(home, windowsRuntimeScopes(home)).map((scope) =>
     scope.slice('runtime:'.length),
   );
-  if (served.length === 0) return [];
-  const table = await (options.processes ?? listWindowsProcesses)();
-  const ownerOf = options.processOwner ?? windowsProcessOwnerSid;
-  windowsUserSid ??= currentWindowsUserSid();
+  const prove = options.prove ?? ((at: string, id: string) => proveRuntimePipe(at, id));
   const live: string[] = [];
   for (const id of served) {
-    const argument = new RegExp(`(?:^|\\s)--runtime\\s+"?${id}"?(?:\\s|$)`, 'i');
-    for (const entry of table) {
-      if (entry.commandLine === null || !argument.test(entry.commandLine)) continue;
-      if ((await ownerOf(entry.pid)) === windowsUserSid) {
-        live.push(id);
-        break;
-      }
-    }
+    const state = await prove(home, id);
+    if (state === 'unavailable') throw new Error(`runtime ${id} does not answer on its pipe`);
+    if (state === 'proven') live.push(id);
   }
   return live;
+}
+
+/**
+ * What serves a runtime's pipe. `proven`: a server that answered a challenge
+ * with the home's proof, so it can read the home. `foreign`: one that
+ * answered without that proof, whatever it said: a squatter, never the
+ * owner. `unavailable`: no answer in time, or the connection closed or
+ * failed before one (an owner at its connection limit, or stopping, closes
+ * at once). `absent`: no pipe of that name.
+ */
+export type RuntimePipeState = 'proven' | 'foreign' | 'unavailable' | 'absent';
+
+/** The longest reply a probe reads: a `proven` frame is about 150 bytes. */
+const PROBE_FRAME_BYTES = 4096;
+
+/**
+ * Probe a runtime owner's pipe with a fresh challenge over the runtime
+ * framing (a four-byte big-endian length, then one JSON value). It sends
+ * nothing else, so no secret or controller authority reaches the server,
+ * and it closes the connection once it has the answer: the owner accepts
+ * at most 16 connections.
+ */
+export function proveRuntimePipe(
+  home: string,
+  runtimeId: string,
+  timeoutMs = 3000,
+): Promise<RuntimePipeState> {
+  const scope = `runtime:${runtimeId}`;
+  const challenge = ipcChallenge();
+  const id = randomUUID();
+  return new Promise((resolvePipe) => {
+    const path = ipcPath(home, scope);
+    try {
+      checkIpcEndpoint(path);
+    } catch (err) {
+      resolvePipe((err as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unavailable');
+      return;
+    }
+    const socket = connect(path);
+    let settled = false;
+    const settle = (state: RuntimePipeState) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolvePipe(state);
+    };
+    let buffer = Buffer.alloc(0);
+    socket.setTimeout(timeoutMs, () => settle('unavailable'));
+    socket.once('error', (err: NodeJS.ErrnoException) =>
+      settle(err.code === 'ENOENT' ? 'absent' : 'unavailable'),
+    );
+    socket.once('close', () => settle('unavailable'));
+    socket.on('data', (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (buffer.length < 4) return;
+      const length = buffer.readUInt32BE(0);
+      if (length === 0 || length > PROBE_FRAME_BYTES) return settle('foreign');
+      if (buffer.length < 4 + length) return;
+      let reply: ReturnType<typeof runtimeResponseSchema.safeParse>;
+      try {
+        reply = runtimeResponseSchema.safeParse(
+          JSON.parse(buffer.subarray(4, 4 + length).toString('utf8')),
+        );
+      } catch {
+        return settle('foreign');
+      }
+      const proof =
+        reply.success && reply.data.t === 'proven' && reply.data.id === id
+          ? reply.data.proof
+          : undefined;
+      settle(checkIpcProof(home, scope, challenge, proof) ? 'proven' : 'foreign');
+    });
+    socket.once('connect', () => {
+      const json = JSON.stringify({ t: 'challenge', id, challenge });
+      const frame = Buffer.alloc(4 + Buffer.byteLength(json));
+      frame.writeUInt32BE(Buffer.byteLength(json), 0);
+      frame.write(json, 4, 'utf8');
+      socket.write(frame);
+    });
+  });
 }
 
 /**

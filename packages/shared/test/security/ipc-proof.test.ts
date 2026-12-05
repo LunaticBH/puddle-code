@@ -1,14 +1,17 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkIpcProof,
   initialisePrivateHome,
   ipcChallenge,
   ipcProof,
+  proveRuntimePipe,
   rotateIpcNonce,
 } from '../../src/node/security.js';
+import { runtimePipeServer, type RuntimePipeBehaviour } from '../helpers/runtime-pipe-server.js';
 
 const temporary: string[] = [];
 afterEach(() => {
@@ -61,5 +64,54 @@ describe('IPC server proofs', () => {
     expect(rotated).toMatch(/^[0-9a-f]{32}$/);
     expect(rotated).not.toBe('0'.repeat(32));
     expect(readdirSync(a).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+});
+
+/**
+ * The probe the installer uses before renaming a home's pipes (rotateIpcNonce)
+ * speaks the runtime framing over the real endpoint: a named pipe on Windows,
+ * a Unix socket elsewhere.
+ */
+describe('runtime pipe probe', () => {
+  it.each<[RuntimePipeBehaviour, string]>([
+    ['prove', 'proven'],
+    ['wrong-proof', 'foreign'],
+    ['error', 'foreign'],
+    ['garbage', 'foreign'],
+    ['close', 'unavailable'],
+    ['silent', 'unavailable'],
+  ])('reads a server that answers %s as %s', async (behaviour, expected) => {
+    const a = home();
+    const runtime = randomUUID();
+    const server = await runtimePipeServer(a, runtime, behaviour);
+    try {
+      expect(await proveRuntimePipe(a, runtime, 500)).toBe(expected);
+      // Only the challenge frame was sent: no hello, no secret.
+      const received = server.received();
+      if (received.length > 0) {
+        const body = JSON.parse(received.subarray(4).toString()) as Record<string, unknown>;
+        expect(received.length).toBe(4 + received.readUInt32BE(0));
+        expect(Object.keys(body).sort()).toEqual(['challenge', 'id', 't']);
+        expect(body.t).toBe('challenge');
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('reads a runtime nothing serves as absent', async () => {
+    expect(await proveRuntimePipe(home(), randomUUID(), 500)).toBe('absent');
+  });
+
+  it('does not take another home’s proof', async () => {
+    const a = home();
+    const runtime = randomUUID();
+    // The server knows a's pipe name but can read only home b.
+    const server = await runtimePipeServer(a, runtime, 'prove', home());
+    try {
+      expect(await proveRuntimePipe(a, runtime, 500)).toBe('foreign');
+    } finally {
+      await server.close();
+    }
   });
 });

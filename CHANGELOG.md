@@ -20,3 +20,7 @@ Past releases: see docs/changelogs/.
 #### Added
 
 - Runtime protocol 1.3: Windows clients make a runtime owner prove it can read the Puddle home before sending it the launch secret, and any holder of the launch secret can stop an owner gracefully with the new `shutdown` request.
+
+#### Changed
+
+- Rename a Windows home's pipes away from a squatter only after asking each served runtime pipe for its proof, instead of reading the process table.
