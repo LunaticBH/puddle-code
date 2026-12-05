@@ -112,7 +112,11 @@ export async function inspectHostLocally(home: string): Promise<HostInspection |
       ).length,
     });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ECONNREFUSED') return inspectLegacyHost(home);
+    const code = (err as NodeJS.ErrnoException).code;
+    // A named pipe is never checked before connecting, so on Windows an absent
+    // host pipe first shows up here as ENOENT.
+    if (code === 'ECONNREFUSED' || (process.platform === 'win32' && code === 'ENOENT'))
+      return inspectLegacyHost(home);
     throw err;
   } finally {
     socket.destroy();
