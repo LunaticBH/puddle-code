@@ -22,6 +22,7 @@ import { discoverClaudeRef, transcriptFiles, transcriptHead } from './transcript
 import { claudeUsage } from './usage.js';
 import { claudeConversationShare } from './share.js';
 import { installStatusHooks } from './hooks.js';
+import { applyClaudeRetentionFloor } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
 import { installStatusLine, readLiveUsage } from './statusline.js';
 import { fetchSubscriptionUsage } from './usage-cli.js';
@@ -73,6 +74,13 @@ const execFileAsync = promisify(execFile);
  * - Additive SessionStart/SessionEnd hooks carry session_id, cwd, source, and
  *   fork parent where present (payload names verified against 2.1.238). They
  *   coexist with Puddle's status hooks and any user hooks.
+ * - `cleanupPeriodDays` in the config dir's settings.json accepts any whole
+ *   number from 1 upwards (3650 through 99999999999 load, 0, -1 and strings
+ *   are refused), and ONE refused key drops the whole file, hooks included
+ *   (verified against 2.1.303, native Windows build). applyTranscriptRetention
+ *   raises it to the profile's floor, validated by settings-rules.ts first,
+ *   because the shared conversation store makes any account's sweep delete
+ *   everyone's transcripts.
  * - `CLAUDE_CONFIG_DIR` relocates all state: conversation JSONL lands at
  *   `<config_dir>/projects/<escaped-realpath-cwd>/<uuid>.jsonl`. For a git
  *   WORKTREE cwd the project dir is escaped from the MAIN repository root,
@@ -309,6 +317,10 @@ export const claudeCode: AgentAdapter = {
       installStatusLine(account.config_dir);
       installStatusHooks(account.config_dir);
     }
+  },
+
+  applyTranscriptRetention(account, days) {
+    applyClaudeRetentionFloor(account.config_dir, days);
   },
 
   launchArgs(opts) {

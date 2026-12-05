@@ -63,6 +63,14 @@ describe('collectExport', () => {
     });
   });
 
+  it('carries the transcript retention floor with the session settings', () => {
+    const doc = collectExport(
+      ['sessions'],
+      sources({ profileSettings: { transcriptRetentionDays: 5000 } }),
+    );
+    expect(doc.sessions).toMatchObject({ transcriptRetentionDays: 5000 });
+  });
+
   it('exports only profile-scoped scratchpad entries, content only', () => {
     const doc = collectExport(
       ['scratchpad'],

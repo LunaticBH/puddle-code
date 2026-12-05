@@ -1,6 +1,9 @@
 import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { Account } from '@puddle/shared';
+import { profileSettingsSchema, type Account } from '@puddle/shared';
 import { AccountObservations } from '../../../src/agents/accounts/observations.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import type { AccountStore } from '../../../src/db/stores/accounts.js';
@@ -9,14 +12,29 @@ import type { PtyManager } from '../../../src/pty/pty-manager.js';
 import { fakeAdapter } from '../../helpers/daemon-fixtures.js';
 
 function fixture(
-  options: { binary?: string; noCheck?: boolean; reconcile?: (account: Account) => void } = {},
+  options: {
+    binary?: string;
+    noCheck?: boolean;
+    reconcile?: (account: Account) => void;
+    floor?: (account: Pick<Account, 'config_dir'>, days: number) => void;
+    /** Place the config dir inside the profiles tree (true) or outside it. */
+    owned?: boolean;
+    days?: number;
+  } = {},
 ) {
+  const home = mkdtempSync(join(tmpdir(), 'puddle-observations-'));
+  const profilesDir = join(home, 'profiles');
+  const configDir = options.owned
+    ? join(profilesDir, 'fixture', 'accounts', 'fake', 'fixture')
+    : join(home, 'elsewhere');
+  mkdirSync(profilesDir, { recursive: true });
+  mkdirSync(configDir, { recursive: true });
   const account: Account = {
     id: 1,
     profile_id: 'fixture',
     agent_type: 'fake',
     label: 'fixture',
-    config_dir: '/fixture',
+    config_dir: configDir,
     skip_permissions_default: false,
     logged_in: false,
     created_at: '2026-01-01T00:00:00Z',
@@ -26,6 +44,7 @@ function fixture(
     ...fakeAdapter({ binary: options.binary ?? '/bin/sh' }),
     checkLoggedIn: options.noCheck ? undefined : check,
     ...(options.reconcile ? { reconcileConfigDir: options.reconcile } : {}),
+    ...(options.floor ? { applyTranscriptRetention: options.floor } : {}),
   };
   const save = vi.fn((_id: number, value: boolean) => {
     account.logged_in = value;
@@ -36,6 +55,10 @@ function fixture(
   const observer = new AccountObservations({
     accounts: accounts as unknown as AccountStore,
     adapters: new AdapterRegistry([adapter]),
+    profiles: {
+      getSettings: () => profileSettingsSchema.parse({ transcriptRetentionDays: options.days }),
+    },
+    paths: { profilesDir },
     ptys: ptys as PtyManager,
     background,
   });
@@ -156,7 +179,7 @@ describe('account authentication observations', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const f = fixture({
       reconcile: () => {
-        throw new Error('refusing /fixture/settings.json: is a symlink Puddle did not create');
+        throw new Error('refusing settings.json: is a symlink Puddle did not create');
       },
     });
     try {
@@ -165,6 +188,101 @@ describe('account authentication observations', () => {
       expect(f.check).toHaveBeenCalledOnce();
       expect(f.account.logged_in).toBe(true);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('account 1'));
+    } finally {
+      warn.mockRestore();
+      await f.close();
+    }
+  });
+
+  it('applies the profile retention floor at startup after reconcile and before the login check', async () => {
+    const order: string[] = [];
+    const f = fixture({
+      owned: true,
+      days: 5000,
+      reconcile: () => order.push('reconcile'),
+      floor: (_account, days) => order.push(`floor ${days}`),
+    });
+    f.check.mockImplementation(async () => {
+      order.push('check');
+      return true;
+    });
+    try {
+      f.observer.refresh();
+      await f.close();
+      expect(order).toEqual(['reconcile', 'floor 5000', 'check']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('applies the floor even when the binary is missing, and not on login exits', async () => {
+    const floor = vi.fn();
+    const f = fixture({ owned: true, floor, binary: '/missing/puddle-fixture-agent' });
+    try {
+      f.observer.refresh();
+      const hold = f.background.pause();
+      await hold.drain();
+      hold.release();
+      expect(floor).toHaveBeenCalledOnce();
+      expect(floor).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), 3650);
+      f.exit();
+      await f.close();
+      expect(floor).toHaveBeenCalledOnce();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('still applies the floor and checks the login when reconcile fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const floor = vi.fn();
+    const f = fixture({
+      owned: true,
+      floor,
+      reconcile: () => {
+        throw new Error('reconcile failed');
+      },
+    });
+    try {
+      f.observer.refresh();
+      await f.close();
+      expect(floor).toHaveBeenCalledOnce();
+      expect(f.check).toHaveBeenCalledOnce();
+    } finally {
+      warn.mockRestore();
+      await f.close();
+    }
+  });
+
+  it('logs a failed floor by account and still checks the login', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const f = fixture({
+      owned: true,
+      floor: () => {
+        throw new Error('settings.json: not a valid JSON object');
+      },
+    });
+    try {
+      f.observer.refresh();
+      await f.close();
+      expect(f.check).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/account 1: .*retention/));
+    } finally {
+      warn.mockRestore();
+      await f.close();
+    }
+  });
+
+  it('never applies the floor to a config dir outside the profiles tree', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const floor = vi.fn();
+    const f = fixture({ owned: false, floor });
+    try {
+      f.observer.refresh();
+      await f.close();
+      expect(floor).not.toHaveBeenCalled();
+      expect(f.check).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('outside the Puddle profiles'));
     } finally {
       warn.mockRestore();
       await f.close();

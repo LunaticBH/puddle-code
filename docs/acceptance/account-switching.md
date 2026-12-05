@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1 and P2 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -9,7 +9,7 @@ This document records what actually shipped and how it was verified. Each work p
 | Package | State | How it was verified | Where |
 | --- | --- | --- | --- |
 | P1 owned-path guard and safe JSON update | done | unit tests in WSL (Linux), see Automated coverage | `agents/accounts/owned-dir.ts`, `agents/accounts/json-file.ts`, the three `settings.json` writers |
-| P2 retention floor | not started | | |
+| P2 retention floor | done | unit and route tests in WSL (Linux), see Automated coverage | `claude-code/retention.ts`, `claude-code/settings-rules.ts`, `agents/accounts/retention.ts`, account and profile routes, `AccountObservations`, Settings → Sessions |
 | P3 memory-safe store merge | not started | | |
 | P4a shared folder, manager, adapter hook, ledger, CLAUDE.md seed and copy | not started | | |
 | P4b apply, adopt and reset routes with their schemas | not started | | |
@@ -106,6 +106,17 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `claude-statusline.test.ts`, `claude-code.test.ts`, `interactive-agents.test.ts`, `accounts/observations.test.ts`, `runtime/execution/provider-status.test.ts`, `opencode-gemini.test.ts`, `http/accounts-routes.test.ts`. `claude-code/native-jobs.test.ts` and `opencode/native-switch.test.ts` skip themselves in this environment.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P2 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/claude-retention.test.ts` (12 tests): a fresh config dir gets 3650 with its status line and hooks intact, a lower value is raised and other keys kept, a higher value is left alone byte for byte, the given floor is used, a value Claude would refuse (0, negative, string, fraction, null) is replaced, a floor Claude would refuse throws and writes nothing, a corrupt file aborts unchanged, the boot reconcile's repair of a corrupt file still ends with the floor, an imported low value is raised while the source stays as it was, and a symlinked `settings.json` is refused. The rules table accepts 1 to 99999999999 and refuses 0, negative numbers, strings, fractions, null and infinity, and reports an unknown key as not validated.
+- `packages/daemon/test/agents/accounts/observations.test.ts`, 5 new tests: at startup the floor runs after reconcile and before the login check with the profile's value, it runs even when the binary is missing and not on login exits, a failed reconcile still gets the floor and the login check, a failed floor is logged by account and the login is still checked, and a config dir outside the profiles tree is never written.
+- `packages/daemon/test/http/accounts-routes.test.ts`, 5 new tests with the real Claude adapter: the profile's floor is on disk when `backfillAccount` runs, for a fresh directory and for an import, an account whose floor cannot be written is refused and its new directory removed, and `GET /api/accounts/:id/usage` raises the floor before the usage probe and skips the probe when the floor cannot be confirmed.
+- `packages/daemon/test/http/profile-settings-routes.test.ts` (4 tests, new): a changed floor reaches every Claude account of the profile and no other, raising only, an out-of-range value is a 400 `invalid_request` with nothing written, an unrelated change leaves account files alone, and an account outside the profiles tree is skipped and logged while the others are updated.
+- `packages/shared/test/api.test.ts`: protocol 28.37, the default of 3650 and the 1 to 36500 whole-number range.
+- `packages/web/test/lib/settings/settings-sync-manifest.test.ts`: the setting is exported with the Sessions group.
+- Neighbours run green: `claude-code.test.ts`, `claude-hooks.test.ts`, `claude-statusline.test.ts`, `claude-settings-link.test.ts`, `accounts/` (owned-dir, json-file), `interactive-agents.test.ts`, `opencode-gemini.test.ts`, `runtime/execution/provider-status.test.ts`, `runtime/controller/session-controls.test.ts`, `runtime/lifecycle/launcher.test.ts`, `sessions/session-service.test.ts`, `sessions/migration/service.test.ts`, `test/db/`, `integration/e2e.test.ts`, the rest of `web/test/lib/settings/`.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -133,3 +144,12 @@ Each package lists here what it could not verify and why.
 - The three existing writers take only a directory, not `PuddlePaths`, so they do not call `assertPuddleOwnedConfigDir`. Their directories come from the account row as before. New writers in later packages call the guard first.
 - A `settings.json` symlink that the repair refuses (a link to a directory, a file over 1 MiB or a `.credentials.json`) keeps the installers throwing. Interactive launches on that account then run with `native_sync: fallback`, so the turn and `StopFailure` hooks are missing. This was reasoned from `runtime/execution/agent.ts`, not run end to end.
 - The import repair was tested on the adapter directly, not through `POST /api/accounts`: the route tests use the fake adapter.
+
+### P2
+
+- Claude actually keeping transcripts for the written `cleanupPeriodDays`. No sweep was run. The accepted range comes from the native Windows build (fact 15 is still open for the Linux build).
+- The pre-launch check that refuses a launch when the floor cannot be confirmed belongs to P8 and is not built. Until then a session started before the startup reconcile reaches its account, or on an account whose floor failed, launches with whatever value the account has. The failure is logged.
+- A `claude` started outside Puddle against an account folder, and headless or interactive launches, rely on the value on disk only. P8b adds the per-launch copy.
+- The Settings → Sessions row was not checked in the preview or a browser, in either theme. There is no web test for the row itself, only for its sync entry.
+- Lowering the setting never lowers an account's value, by design. There is no way in Puddle to shorten retention again. An owner who wants that edits the account's `settings.json` by hand.
+- The owned-directory check on win32 and the owner process's plain turn-hook writer racing the floor, as in P1.

@@ -1,9 +1,12 @@
 import type { AccountStore } from '../../db/stores/accounts.js';
+import type { ProfileStore } from '../../db/stores/profiles.js';
 import { KeyedMutex } from '../../git/mutex.js';
 import type { HostBackgroundTasks } from '../../host/lifecycle/background.js';
+import type { PuddlePaths } from '../../paths.js';
 import type { PtyExitEvent, PtyManager } from '../../pty/pty-manager.js';
 import { isBinaryAvailable } from '../binary.js';
 import type { AdapterRegistry } from '../registry.js';
+import { applyRetentionFloor } from './retention.js';
 
 /** Adapter-owned auth checks, tracked through daemon shutdown without reading credentials. */
 export class AccountObservations {
@@ -15,6 +18,8 @@ export class AccountObservations {
     private readonly deps: {
       accounts: AccountStore;
       adapters: AdapterRegistry;
+      profiles: Pick<ProfileStore, 'getSettings'>;
+      paths: Pick<PuddlePaths, 'profilesDir'>;
       ptys: PtyManager;
       background: HostBackgroundTasks;
     },
@@ -71,6 +76,15 @@ export class AccountObservations {
             // The message names a path at most, never file content.
             const reason = error instanceof Error ? error.message : String(error);
             console.warn(`account ${id}: config directory reconcile failed: ${reason}`);
+          }
+          // After the installers have repaired a corrupt settings file, and
+          // before any login or usage probe can start the agent's sweep.
+          try {
+            const { transcriptRetentionDays } = this.deps.profiles.getSettings(account.profile_id);
+            applyRetentionFloor(this.deps.paths, adapter, account, transcriptRetentionDays);
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            console.warn(`account ${id}: transcript retention floor not applied: ${reason}`);
           }
           // Missing binaries must not turn stored credentials into a logout.
           if (!adapter.checkLoggedIn || !isBinaryAvailable(adapter)) return;

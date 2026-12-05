@@ -364,6 +364,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     const accountObservations = new AccountObservations({
       accounts,
       adapters,
+      profiles,
+      paths,
       ptys,
       background: upkeep,
     });

@@ -9,10 +9,21 @@ Past releases: see docs/changelogs/.
 
 ## [Unreleased]
 
+### Frontend
+
+#### Added
+
+- Add "Keep agent transcripts for at least" to Settings → Sessions, a per-profile retention floor in days that syncs between machines.
+
 ### Daemon
+
+#### Added
+
+- Raise every Claude account's `cleanupPeriodDays` to the profile's `transcriptRetentionDays` floor (default 3650 days, protocol 28.37) at account creation, at startup and when the setting changes, so Claude's transcript cleanup in one account no longer deletes the conversation store all accounts share. A higher value is left alone, and a value Claude 2.1.303 would refuse is replaced, since one refused key disables the whole settings file.
 
 #### Fixed
 
+- Refuse an invalid profile settings change with 400 instead of an internal error.
 - Refuse a duplicate account label before touching the filesystem, so the 409 no longer deletes (or, on import, overwrites) the existing account's config directory, and give an account created under a renamed account's old label its own directory instead of sharing that account's login and settings.
 - Write each Claude account's `settings.json` atomically, rerun the change when another writer got there first, and never follow a symlinked `settings.json` out of the account folder.
 - Import a Claude config directory whose `settings.json` is a symlink (for example into a dotfiles repository) by writing a regular copy into the account folder, and repair accounts imported earlier the same way at startup.

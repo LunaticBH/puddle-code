@@ -1,12 +1,16 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Hono } from 'hono';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { accountSchema, type Account } from '@puddle/shared';
+import type { AgentAdapter } from '../../src/agents/adapter.js';
+import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { AdapterRegistry } from '../../src/agents/registry.js';
 import { ApiError } from '../../src/http/errors.js';
 import { accountRoutes } from '../../src/http/routes/accounts.js';
 import { ConversationCatalogue } from '../../src/sessions/conversation-catalogue.js';
+import type { ConversationShare } from '../../src/sessions/conversation-share.js';
 import { fixture, type Fixture } from '../helpers/daemon-fixtures.js';
 
 /**
@@ -98,5 +102,163 @@ describe('account config directories', () => {
     // Every account in the profile still owns a distinct directory.
     const dirs = fx.stores.accounts.list(fx.ids.profile).map((a) => resolve(a.config_dir));
     expect(new Set(dirs).size).toBe(dirs.length);
+  });
+});
+
+describe('transcript retention floor at account creation', () => {
+  /**
+   * The shared conversation store is linked into a new account by
+   * backfillAccount, and Claude's sweep in that account would delete the
+   * shared transcripts. So the floor must already be on disk when the link
+   * appears, for a fresh directory and for an import alike.
+   */
+  function claudeApp(seen: Array<number | undefined>, adapter: AgentAdapter = claudeCode) {
+    const share = {
+      backfillAccount: async (account: Account) => {
+        const settings = JSON.parse(
+          readFileSync(join(account.config_dir, 'settings.json'), 'utf8'),
+        ) as { cleanupPeriodDays?: number };
+        seen.push(settings.cleanupPeriodDays);
+      },
+    } as unknown as ConversationShare;
+    const routes = new Hono();
+    routes.onError((err, c) =>
+      c.json({ error: { message: String(err) } }, err instanceof ApiError ? 400 : 500),
+    );
+    routes.route(
+      '/api/accounts',
+      accountRoutes({
+        ...fx.stores,
+        ...fx,
+        // The real catalogue only knows the fixture's adapters.
+        catalogue: {
+          reconcileWatchers: () => {},
+          refreshProject: () => {},
+        } as unknown as ConversationCatalogue,
+        share,
+        adapters: new AdapterRegistry([adapter]),
+      }),
+    );
+    return (label: string, extra: Record<string, unknown> = {}) =>
+      routes.request('/api/accounts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          profile_id: fx.ids.profile,
+          agent_type: adapter.id,
+          label,
+          ...extra,
+        }),
+      });
+  }
+
+  it("writes the profile's floor into a fresh directory before linking the store", async () => {
+    fx.stores.profiles.patchSettings(fx.ids.profile, { transcriptRetentionDays: 4000 });
+    const seen: Array<number | undefined> = [];
+    const response = await claudeApp(seen)('retention-fresh');
+    expect(response.status).toBe(201);
+    expect(seen).toEqual([4000]);
+  });
+
+  it('raises a low value an imported directory brought along before linking the store', async () => {
+    fx.stores.profiles.patchSettings(fx.ids.profile, { transcriptRetentionDays: 3650 });
+    const source = mkdtempSync(join(tmpdir(), 'puddle-import-source-'));
+    writeFileSync(join(source, 'settings.json'), JSON.stringify({ cleanupPeriodDays: 14 }));
+    const seen: Array<number | undefined> = [];
+    const response = await claudeApp(seen)('retention-import', { import_dir: source });
+    expect(response.status).toBe(201);
+    expect(seen).toEqual([3650]);
+    expect(JSON.parse(readFileSync(join(source, 'settings.json'), 'utf8'))).toEqual({
+      cleanupPeriodDays: 14,
+    });
+  });
+
+  it('refuses the account and removes only its own directory when the floor cannot be written', async () => {
+    const seen: Array<number | undefined> = [];
+    const adapter: AgentAdapter = {
+      ...claudeCode,
+      applyTranscriptRetention: () => {
+        throw new Error('settings.json: not a valid JSON object');
+      },
+    };
+    const response = await claudeApp(seen, adapter)('retention-broken');
+    expect(response.status).toBe(500);
+    expect(seen).toEqual([]);
+    expect(fx.stores.accounts.list(fx.ids.profile).map((a) => a.label)).not.toContain(
+      'retention-broken',
+    );
+    const dir = fx.paths.accountConfigDir(fx.ids.profile, 'claude-code', 'retention-broken');
+    expect(existsSync(dir)).toBe(false);
+  });
+});
+
+describe('transcript retention floor before the usage probe', () => {
+  /**
+   * `claude -p /usage` is a plain print-mode run, so it starts Claude's
+   * transcript sweep too. A browser can ask for usage before the startup
+   * reconcile reaches an account, so the route confirms the floor first.
+   */
+  function usageApp(adapter: AgentAdapter) {
+    const routes = new Hono();
+    routes.route(
+      '/api/accounts',
+      accountRoutes({ ...fx.stores, ...fx, catalogue, adapters: new AdapterRegistry([adapter]) }),
+    );
+    return routes;
+  }
+
+  function loggedInClaude(label: string): Account {
+    const dir = fx.paths.accountConfigDir(fx.ids.profile, 'claude-code', label);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ cleanupPeriodDays: 30 }));
+    const account = fx.stores.accounts.create({
+      profile_id: fx.ids.profile,
+      agent_type: 'claude-code',
+      label,
+      config_dir: dir,
+      skip_permissions_default: false,
+    });
+    fx.stores.accounts.setLoggedIn(account.id, true);
+    return account;
+  }
+
+  it('raises the floor before asking the agent for usage', async () => {
+    fx.stores.profiles.patchSettings(fx.ids.profile, { transcriptRetentionDays: 3650 });
+    const account = loggedInClaude('usage-floor');
+    const seen: unknown[] = [];
+    const adapter: AgentAdapter = {
+      ...claudeCode,
+      usageStats: () => null,
+      liveUsage: () => null,
+      subscriptionUsage: async (a) => {
+        const raw = readFileSync(join(a.config_dir, 'settings.json'), 'utf8');
+        seen.push((JSON.parse(raw) as { cleanupPeriodDays?: unknown }).cleanupPeriodDays);
+        return [];
+      },
+    };
+    const response = await usageApp(adapter).request(`/api/accounts/${account.id}/usage`);
+    expect(response.status).toBe(200);
+    expect(seen).toEqual([3650]);
+  });
+
+  it('skips the usage probe when the floor cannot be confirmed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const account = loggedInClaude('usage-broken');
+      writeFileSync(join(account.config_dir, 'settings.json'), '{ not json');
+      const probe = vi.fn(async () => []);
+      const adapter: AgentAdapter = {
+        ...claudeCode,
+        usageStats: () => null,
+        liveUsage: () => null,
+        subscriptionUsage: probe,
+      };
+      const response = await usageApp(adapter).request(`/api/accounts/${account.id}/usage`);
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as { subscription: unknown }).subscription).toBeNull();
+      expect(probe).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

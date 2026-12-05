@@ -74,6 +74,15 @@ export const PROFILE_ICON_COLOURS = [
   'cyan',
 ] as const;
 
+/**
+ * Retention floor for agent transcripts, in days (SPEC §5). Every account of a
+ * profile reads one shared conversation store, so the agent's own cleanup in
+ * any account deletes the shared copy. Puddle raises each account's setting to
+ * at least this many days. 36500 is Puddle's own cap, not the agent's.
+ */
+export const DEFAULT_TRANSCRIPT_RETENTION_DAYS = 3650;
+export const MAX_TRANSCRIPT_RETENTION_DAYS = 36500;
+
 export const profileSchema = z.object({
   id: profileId,
   name: fsSafeName,
@@ -183,6 +192,17 @@ export const profileSettingsSchema = z.looseObject({
    * the web owns the action registry and the binding format.
    */
   hotkeys: z.record(z.string(), z.string()).optional(),
+  /**
+   * Minimum transcript retention in days for every account of this profile
+   * (SPEC §5). Puddle raises an account's own setting (Claude Code's
+   * `cleanupPeriodDays`) to this floor and leaves a higher value alone.
+   */
+  transcriptRetentionDays: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_TRANSCRIPT_RETENTION_DAYS)
+    .default(DEFAULT_TRANSCRIPT_RETENTION_DAYS),
 });
 export type ProfileSettings = z.infer<typeof profileSettingsSchema>;
 

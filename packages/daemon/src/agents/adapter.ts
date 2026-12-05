@@ -301,6 +301,17 @@ export interface AgentAdapter {
    * (e.g. the live-usage status line). Must never overwrite user data.
    */
   reconcileConfigDir?(account: Account): void;
+  /**
+   * Raises the account's own transcript retention to at least `days` and
+   * leaves a higher value alone (SPEC §5). Every account of a profile reads one
+   * shared conversation store, so the agent's cleanup in any account deletes
+   * the shared copy. The core calls this after prepareConfigDir/importConfigDir
+   * (before the store is linked in), after reconcileConfigDir at boot and when
+   * the profile's floor changes, always after `assertPuddleOwnedConfigDir`.
+   * Throws when the value cannot be confirmed on disk. Absent → the agent has
+   * no transcript expiry to raise.
+   */
+  applyTranscriptRetention?(account: Pick<Account, 'config_dir'>, days: number): void;
   launchArgs(opts: LaunchOpts): string[];
   resumeArgs(ref: string, opts: LaunchOpts): string[];
   loginArgs(): string[];

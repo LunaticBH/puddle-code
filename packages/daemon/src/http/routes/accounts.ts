@@ -4,9 +4,12 @@ import { Hono } from 'hono';
 import {
   createAccountRequestSchema,
   patchAccountRequestSchema,
+  type Account,
   type AccountUsage,
   type LoginResponse,
 } from '@puddle/shared';
+import { applyRetentionFloor, applyRetentionFloorLogged } from '../../agents/accounts/retention.js';
+import type { AgentAdapter } from '../../agents/adapter.js';
 import { assertBinaryAvailable } from '../../agents/binary.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import type { ConversationShare } from '../../sessions/conversation-share.js';
@@ -60,6 +63,12 @@ function createFreshConfigDir(base: string, taken: ReadonlySet<string>): string 
   throw new Error(`no free account config directory beside ${base}`);
 }
 
+/** Applies the profile's retention floor; false (logged) when it cannot be confirmed. */
+function floorConfirmed(deps: AccountRouteDeps, adapter: AgentAdapter, account: Account): boolean {
+  const { transcriptRetentionDays } = deps.profiles.getSettings(account.profile_id);
+  return applyRetentionFloorLogged(deps.paths, adapter, account, transcriptRetentionDays);
+}
+
 export function accountRoutes(deps: AccountRouteDeps): Hono {
   return new Hono()
     .get('/', (c) => {
@@ -99,6 +108,15 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       try {
         if (source !== undefined) await adapter.importConfigDir?.(source, configDir);
         else adapter.prepareConfigDir?.(configDir);
+        // Before backfillAccount links the shared store in below: the agent's
+        // own transcript sweep in this account would otherwise delete it.
+        const { transcriptRetentionDays } = deps.profiles.getSettings(profile.id);
+        applyRetentionFloor(
+          deps.paths,
+          adapter,
+          { config_dir: configDir },
+          transcriptRetentionDays,
+        );
         account = deps.accounts.create({
           profile_id: body.profile_id,
           agent_type: body.agent_type,
@@ -194,8 +212,10 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       const counts = deps.sessions.usageForAccount(account.id);
       // Subscription windows come from the agent's own CLI (credential-free);
       // only a logged-in account can answer, and the adapter caches fetches.
+      // The probe is a print-mode agent run, which can start the agent's own
+      // transcript sweep, so the floor must be on disk first (SPEC §5).
       const windows =
-        account.logged_in && adapter.subscriptionUsage
+        account.logged_in && adapter.subscriptionUsage && floorConfirmed(deps, adapter, account)
           ? await adapter.subscriptionUsage(account)
           : null;
       return c.json<AccountUsage>({

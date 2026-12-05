@@ -6,6 +6,8 @@ import {
   DEFAULT_ONBOARDING_TEMPLATE,
   DEFAULT_RESTART_TEMPLATE,
   DEFAULT_TAB_TITLE_TEMPLATE,
+  DEFAULT_TRANSCRIPT_RETENTION_DAYS,
+  MAX_TRANSCRIPT_RETENTION_DAYS,
   TAB_TITLE_VARIABLES,
   type ProfileSettings,
   type SessionDefaults,
@@ -366,6 +368,23 @@ export function SessionsSection() {
           disabled={patch.isPending}
           onCheckedChange={(v) =>
             patch.mutate({ captureSessionEnv: v }, { onError: (e) => toastError(e) })
+          }
+        />
+      </SettingRow>
+      <SettingRow
+        label="Keep agent transcripts for at least"
+        description="Days, for every account of this profile. The accounts share one conversation store, so a shorter limit in any account deletes them for all. File history and task lists are kept as long, which uses disk space."
+        htmlFor="transcript-retention"
+      >
+        <NumberField
+          id="transcript-retention"
+          min={1}
+          max={MAX_TRANSCRIPT_RETENTION_DAYS}
+          step={1}
+          className="w-28 tabular-nums"
+          value={settings.data?.transcriptRetentionDays ?? DEFAULT_TRANSCRIPT_RETENTION_DAYS}
+          onCommit={(transcriptRetentionDays) =>
+            patch.mutate({ transcriptRetentionDays }, { onError: (e) => toastError(e) })
           }
         />
       </SettingRow>

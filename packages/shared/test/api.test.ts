@@ -18,6 +18,8 @@ import {
   latexSynctexRequestSchema,
   latexSynctexResponseSchema,
   profileSettingsSchema,
+  DEFAULT_TRANSCRIPT_RETENTION_DAYS,
+  MAX_TRANSCRIPT_RETENTION_DAYS,
   PROTOCOL_VERSION,
   puddlangSpawnSchema,
   sessionEnvResponseSchema,
@@ -32,8 +34,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.36 for profile-scoped desktop notifications', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 36 });
+  it('declares protocol 28.37 for the transcript retention profile setting', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 37 });
   });
 
   it('accepts headless mode and rejects the previous scripted name', () => {
@@ -58,6 +60,20 @@ describe('shared API schemas', () => {
     const s = profileSettingsSchema.parse({ theme: 'dark' });
     expect(s.allowSkipPermissions).toBe(false);
     expect((s as Record<string, unknown>).theme).toBe('dark');
+  });
+
+  it('defaults transcript retention to ten years and accepts whole days from 1 to 36500', () => {
+    expect(profileSettingsSchema.parse({}).transcriptRetentionDays).toBe(3650);
+    expect(DEFAULT_TRANSCRIPT_RETENTION_DAYS).toBe(3650);
+    expect(MAX_TRANSCRIPT_RETENTION_DAYS).toBe(36500);
+    for (const days of [1, 30, 3650, 36500]) {
+      const parsed = profileSettingsSchema.parse({ transcriptRetentionDays: days });
+      expect(parsed.transcriptRetentionDays).toBe(days);
+    }
+    for (const days of [0, -1, 36501, 1.5, '3650', null]) {
+      const parsed = profileSettingsSchema.safeParse({ transcriptRetentionDays: days });
+      expect(parsed.success).toBe(false);
+    }
   });
 
   it('accepts six-digit custom host accents and keeps other CSS values out', () => {

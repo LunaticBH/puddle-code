@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1 and P2 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -469,3 +469,14 @@ Taken 2026-12-05.
 - An import is not a fresh directory. `fs.promises.cp` copies a symlinked `settings.json` as a link, so after P1 importing a config directory whose `settings.json` points into a dotfiles repository failed with a 500. `importConfigDir` now replaces that link with a regular 0600 copy of its target (`claude-code/settings-link.ts`). The target is only read. A dangling link is removed. A link to a directory, a file over 1 MiB or a `.credentials.json` is refused and stays in place.
 - Accounts imported before P1 can still hold such a link. `reconcileConfigDir` applies the same repair at every boot, which also restores full native sync for the owner's turn and `StopFailure` hooks on those accounts. A link the repair refuses leaves the installers throwing, and interactive launches on that account then run with `native_sync: fallback`.
 - At boot a failure inside `reconcileConfigDir` skipped the login probe. It is now caught on its own, logged with the account id and the error message (a path at most), and the probe still runs.
+
+2026-12-05, P2:
+
+- The floor is a dedicated optional adapter hook, `applyTranscriptRetention(account, days)`, that the core calls. It is not written inside `prepareConfigDir`, `importConfigDir` or `reconcileConfigDir`. Those hooks know neither the profile's value nor `PuddlePaths`, so they could not run the owned-directory check. The core calls the hook right after them, in the same request or per-account startup task, so the ordering the design asks for holds. The adapter tests live in a new `claude-retention.test.ts` instead of `claude-code.test.ts`.
+- At startup the floor runs after `reconcileConfigDir`, not before the installers. The floor aborts on a corrupt file, and the installers are what repair one, so running it first would leave a corrupt file without a floor.
+- A value Claude would refuse (0, a string, a fraction) is replaced by the floor even when it is not lower. Such a value already disables the whole file.
+- `GET /api/accounts/:id/usage` also applies the floor before its `claude -p /usage` probe and skips the probe when the floor cannot be confirmed. A browser can ask for usage before the startup batch reaches an account, and the probe starts Claude's sweep. The design listed only creation, boot and pre-launch.
+- A failure to write the floor at account creation refuses the account (500) and removes its new directory, like any other setup failure there.
+- `PATCH /api/profiles/:id/settings` now answers any invalid merged result with 400 `invalid_request`. Before, a value the schema refused (for example a bad `hostColour`) surfaced as a 500.
+- The setting has a row in Settings → Sessions. The design mentions the UI note about disk use but P2 listed no UI work. It was not checked in the preview.
+

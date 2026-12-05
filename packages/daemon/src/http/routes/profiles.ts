@@ -4,6 +4,7 @@ import {
   createProfileRequestSchema,
   patchProfileRequestSchema,
   patchProfileSettingsRequestSchema,
+  profileSettingsSchema,
   putUiStateRequestSchema,
   putUntitledRequestSchema,
   untitledNameSchema,
@@ -13,6 +14,7 @@ import {
 } from '@puddle/shared';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { applyRetentionFloorLogged } from '../../agents/accounts/retention.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStateStore } from '../../db/stores/profile-states.js';
@@ -140,8 +142,34 @@ export function profileRoutes(deps: {
       .patch('/:id/settings', async (c) => {
         const id = hexIdParam(c);
         const patch = await parseBody(c, patchProfileSettingsRequestSchema);
-        const wasOpen = deps.profiles.getSettings(id).allowSkipPermissions === true;
+        const previous = deps.profiles.getSettings(id);
+        // Refuse an invalid merge as 400 here rather than as a parse failure in the store.
+        const checked = profileSettingsSchema.safeParse({ ...previous, ...patch });
+        if (!checked.success) {
+          const detail = checked.error.issues
+            .map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`)
+            .join('; ');
+          throw ApiError.badRequest('invalid_request', detail);
+        }
+        const wasOpen = previous.allowSkipPermissions === true;
         const settings = deps.profiles.patchSettings(id, patch);
+        // A changed retention floor protects the shared store now, not at the next boot.
+        if (settings.transcriptRetentionDays !== previous.transcriptRetentionDays) {
+          for (const account of deps.accounts.list(id)) {
+            let adapter;
+            try {
+              adapter = deps.adapters.get(account.agent_type);
+            } catch {
+              continue; // an account of an agent this daemon no longer knows
+            }
+            applyRetentionFloorLogged(
+              deps.paths,
+              adapter,
+              account,
+              settings.transcriptRetentionDays,
+            );
+          }
+        }
         // Opening the skip-permissions gate is the user's confirmation (SPEC §11):
         // record each skip-capable account's one-time acceptance so the flag we
         // pass at launch actually takes effect (e.g. Claude's bypass disclaimer).

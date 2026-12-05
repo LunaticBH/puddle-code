@@ -388,7 +388,8 @@
 // 28.34: optional display-only node labels in huddle layout metadata.
 // 28.35: compact project catalogues avoid transferring full session lists for dashboard counts.
 // 28.36: optional desktop profile registration and profile-scoped notification claims.
-export const PROTOCOL_VERSION = { major: 28, minor: 36 } as const;
+// 28.37: profile setting transcriptRetentionDays, the agent transcript retention floor.
+export const PROTOCOL_VERSION = { major: 28, minor: 37 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(
