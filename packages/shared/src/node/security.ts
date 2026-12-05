@@ -220,6 +220,17 @@ function assertPrivateWindowsHome(path: string, created: boolean): void {
         'then run Puddle again',
     );
   }
+  if (problem === 'shared') {
+    // What even a purge by SID could not remove: named, so the user can.
+    const left = foreignPrincipals(inspection.acl, windowsUserSid!);
+    throw refuse(
+      'Puddle home must not be shared with other users' +
+        (left.length > 0
+          ? `, and Windows would not remove ${left.join(', ')} from its permissions: ` +
+            'remove them in the folder’s Security properties'
+          : ''),
+    );
+  }
   if (problem !== null) {
     throw refuse('Puddle home must be owned by the current user and not shared with other users');
   }

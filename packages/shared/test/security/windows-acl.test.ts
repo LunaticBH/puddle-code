@@ -1,15 +1,19 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  currentWindowsUserSid,
   foreignPrincipals,
   INSPECTION_LIMIT,
   inspectWindowsDirectory,
   parseInspection,
   parseSddl,
+  restrictWindowsDirectory,
   trustedOwners,
   windowsAclProblem,
+  type WindowsAclTools,
 } from '../../src/node/windows-acl.js';
 
 /** Security descriptors as Get-Acl prints them (docs/windows.md, decision 2); any OS. */
@@ -116,7 +120,6 @@ describe('Windows home inspections', () => {
   it('trusts entries of the user, SYSTEM and Administrators only', () => {
     expect(trustedOwners(USER)).toEqual([USER, 'S-1-5-18', 'S-1-5-32-544']);
   });
-
   describe.skipIf(process.platform !== 'win32')('through PowerShell', () => {
     const temporary: string[] = [];
     afterEach(() => {
@@ -154,5 +157,118 @@ describe('Windows home inspections', () => {
         path: join(dir, 'bin', 'versions', '测试'),
       });
     });
+  });
+});
+
+describe('Windows home DACL restriction', () => {
+  // A deleted account's SID, which icacls cannot map to a name (status 1332).
+  const ORPHAN = 'S-1-5-21-1111111111-2222222222-3333333333-4444';
+  /** Records what restrictWindowsDirectory runs; icacls refuses the SIDs in `refused`. */
+  const recorder = (refused: readonly string[] = [], purgeFails = false) => {
+    const icacls: string[][] = [];
+    const purged: string[][] = [];
+    const tools: WindowsAclTools = {
+      icacls(path, args) {
+        icacls.push([path, ...args]);
+        if (args[0] === '/remove:g' && refused.includes(args[1]!.slice(1))) {
+          throw new Error('No mapping between account names and security IDs was done.');
+        }
+      },
+      purge(path, sids) {
+        purged.push([path, ...sids]);
+        if (purgeFails) throw new Error('Set-Acl failed');
+      },
+    };
+    return { tools, icacls, purged };
+  };
+
+  it('cuts inheritance and grants the three principals first, then removes each other one alone', () => {
+    const { tools, icacls, purged } = recorder();
+    restrictWindowsDirectory('D:\\puddle', USER, ['S-1-5-11', OTHER], tools);
+    expect(icacls).toEqual([
+      [
+        'D:\\puddle',
+        '/inheritance:r',
+        '/grant:r',
+        `*${USER}:(OI)(CI)F`,
+        '*S-1-5-18:(OI)(CI)F',
+        '*S-1-5-32-544:(OI)(CI)F',
+      ],
+      ['D:\\puddle', '/remove:g', '*S-1-5-11'],
+      ['D:\\puddle', '/remove:g', `*${OTHER}`],
+    ]);
+    expect(purged).toEqual([]);
+  });
+
+  it('purges the SIDs icacls refuses by SID, after trying every other one', () => {
+    const { tools, icacls, purged } = recorder([ORPHAN]);
+    restrictWindowsDirectory('D:\\puddle', USER, [ORPHAN, 'S-1-5-11'], tools);
+    expect(icacls.slice(1)).toEqual([
+      ['D:\\puddle', '/remove:g', `*${ORPHAN}`],
+      ['D:\\puddle', '/remove:g', '*S-1-5-11'],
+    ]);
+    expect(purged).toEqual([['D:\\puddle', ORPHAN]]);
+  });
+
+  it('leaves an entry nothing could remove to the caller’s next inspection', () => {
+    const { tools, purged } = recorder([ORPHAN], true);
+    expect(() => restrictWindowsDirectory('D:\\puddle', USER, [ORPHAN], tools)).not.toThrow();
+    expect(purged).toEqual([['D:\\puddle', ORPHAN]]);
+  });
+
+  it('throws when the protected DACL itself cannot be set', () => {
+    const tools: WindowsAclTools = {
+      icacls() {
+        throw new Error('Access is denied.');
+      },
+      purge() {},
+    };
+    expect(() => restrictWindowsDirectory('D:\\puddle', USER, [], tools)).toThrow('denied');
+  });
+
+  describe.skipIf(process.platform !== 'win32')('on a real folder', () => {
+    const temporary: string[] = [];
+    afterEach(() => {
+      for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
+    });
+
+    it(
+      'removes an explicit entry for a deleted account beside a live one',
+      { timeout: 60_000 },
+      () => {
+        const dir = mkdtempSync(join(tmpdir(), 'puddle-orphan-'));
+        temporary.push(dir);
+        // icacls cannot even grant an orphaned SID, so .NET writes the entry.
+        execFileSync(
+          join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+          [
+            '-NoLogo',
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            [
+              "$ErrorActionPreference = 'Stop'",
+              '$item = Get-Item -LiteralPath $env:DIR',
+              "$acl = $item.GetAccessControl('Access')",
+              "foreach ($s in @($env:ORPHAN, 'S-1-1-0')) {",
+              '  $sid = New-Object Security.Principal.SecurityIdentifier $s',
+              "  $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'Read', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))",
+              '}',
+              '$item.SetAccessControl($acl)',
+            ].join('\n'),
+          ],
+          { env: { ...process.env, DIR: dir, ORPHAN }, windowsHide: true, stdio: 'ignore' },
+        );
+        const user = currentWindowsUserSid();
+        const before = inspectWindowsDirectory(dir).acl;
+        expect(foreignPrincipals(before, user)).toEqual(
+          expect.arrayContaining([ORPHAN, 'S-1-1-0']),
+        );
+        restrictWindowsDirectory(dir, user, foreignPrincipals(before, user));
+        const after = inspectWindowsDirectory(dir).acl;
+        expect(foreignPrincipals(after, user)).toEqual([]);
+        expect(windowsAclProblem(after, user)).toBeNull();
+      },
+    );
   });
 });

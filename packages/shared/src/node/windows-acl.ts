@@ -190,41 +190,90 @@ export function parseInspection(output: string): WindowsDirectoryInspection {
   return { acl, untrusted: { kind: match[1] as 'owner' | 'link', path: match[2]! } };
 }
 
+/** What restrictWindowsDirectory runs. Tests substitute a recording stand-in. */
+export interface WindowsAclTools {
+  /** `icacls.exe <path> <args…>`; throws when icacls fails. */
+  icacls(path: string, args: readonly string[]): void;
+  /** Removes every entry naming one of `sids` from the DACL of `path`; throws on failure. */
+  purge(path: string, sids: readonly string[]): void;
+}
+
+/**
+ * Drops entries by SID through .NET, which never maps a SID to an account
+ * name. Only the DACL section is read and written, so the owner is left as
+ * it is. The path and SIDs travel in the environment.
+ */
+const PURGE = [
+  "$ErrorActionPreference = 'Stop'",
+  '$item = Get-Item -LiteralPath $env:PUDDLE_ACL_PATH -Force',
+  "$acl = $item.GetAccessControl('Access')",
+  "foreach ($sid in $env:PUDDLE_ACL_REMOVE -split ';') {",
+  '  $acl.PurgeAccessRules([Security.Principal.SecurityIdentifier]$sid)',
+  '}',
+  '$item.SetAccessControl($acl)',
+].join('\n');
+
+export const windowsAclTools: WindowsAclTools = {
+  icacls(path, args) {
+    execFileSync(system32Path('icacls.exe'), [path, ...args], {
+      windowsHide: true,
+      timeout: 10_000,
+      stdio: 'ignore',
+    });
+  },
+  purge(path, sids) {
+    execFileSync(
+      system32Path(win32.join('WindowsPowerShell', 'v1.0', 'powershell.exe')),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', PURGE],
+      {
+        env: { ...process.env, PUDDLE_ACL_PATH: path, PUDDLE_ACL_REMOVE: sids.join(';') },
+        windowsHide: true,
+        timeout: 60_000,
+        stdio: 'ignore',
+      },
+    );
+  },
+};
+
 /**
  * Give `path` a protected DACL for the user, SYSTEM and Administrators,
  * inherited by everything inside. Replacing grants keeps other principals'
  * explicit entries, so `remove` names those to drop as well.
  *
  * icacls refuses a whole command naming a SID that no longer maps to an
- * account (a deleted user's, often inherited from a parent folder), so each
- * removal runs on its own after the inheritance is cut, which already drops
- * every inherited entry. A removal icacls refuses is left to the caller's
- * next inspection, which still finds the entry if it was explicit.
+ * account (a deleted user's, often inherited from a parent folder; status
+ * 1332), so each removal runs on its own after the inheritance is cut,
+ * which already drops every inherited entry. The SIDs icacls refuses are
+ * then purged through PowerShell, which needs no account. A removal that
+ * fails there too is left to the caller's next inspection, which still
+ * finds the entry and refuses the home naming it.
  */
 export function restrictWindowsDirectory(
   path: string,
   user: string,
   remove: readonly string[] = [],
+  tools: WindowsAclTools = windowsAclTools,
 ): void {
-  const icacls = (args: string[]) =>
-    execFileSync(system32Path('icacls.exe'), [path, ...args], {
-      windowsHide: true,
-      timeout: 10_000,
-      stdio: 'ignore',
-    });
-  icacls([
+  tools.icacls(path, [
     '/inheritance:r',
     '/grant:r',
     `*${user}:(OI)(CI)F`,
     '*S-1-5-18:(OI)(CI)F',
     '*S-1-5-32-544:(OI)(CI)F',
   ]);
+  const refused: string[] = [];
   for (const sid of remove) {
     try {
-      icacls(['/remove:g', `*${sid}`]);
+      tools.icacls(path, ['/remove:g', `*${sid}`]);
     } catch {
-      // See above: the caller inspects the DACL again.
+      refused.push(sid);
     }
+  }
+  if (refused.length === 0) return;
+  try {
+    tools.purge(path, refused);
+  } catch {
+    // See above: the caller inspects the DACL again.
   }
 }
 
