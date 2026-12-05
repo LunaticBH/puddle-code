@@ -11,6 +11,7 @@ import {
   matchesMcpServer,
   parseElapsed,
   parseProcessTable,
+  redactCommand,
   type ProcessRow,
 } from '../../../src/sessions/migration/preflight.js';
 
@@ -104,14 +105,9 @@ describe('migration preflight', () => {
     expect(preflight.reason).toBeNull();
     expect(preflight.omitted).toBe(0);
     expect(preflight.processes).toEqual([
-      {
-        pid: 101,
-        term: 'agent',
-        command: 'node /opt/mcp/server.js --stdio',
-        kind: 'mcp',
-        elapsed_seconds: 800,
-      },
-      { pid: 102, term: 'agent', command: 'python helper.py', kind: 'mcp', elapsed_seconds: 800 },
+      // MCP entries name only the executable: their arguments can carry credentials.
+      { pid: 101, term: 'agent', command: 'node', kind: 'mcp', elapsed_seconds: 800 },
+      { pid: 102, term: 'agent', command: 'python', kind: 'mcp', elapsed_seconds: 800 },
       { pid: 103, term: 'agent', command: 'sleep 600', kind: 'process', elapsed_seconds: 600 },
       { pid: 106, term: 'agent', command: 'git status', kind: 'process', elapsed_seconds: 2 },
       { pid: 201, term: 'shell-1', command: 'npm run dev', kind: 'process', elapsed_seconds: 700 },
@@ -157,6 +153,72 @@ describe('migration preflight', () => {
   it('cannot list processes on win32 and says so', async () => {
     const preflight = await fixture().compute({ platform: 'win32' });
     expect(preflight).toMatchObject({ processes: null, reason: 'unsupported_platform' });
+  });
+
+  it('gives the platform as the reason on win32 for a live session without an owner', async () => {
+    const f = fixture();
+    const compute = () =>
+      computeMigrationPreflight(
+        { session: f.session, owner: null, state: null, mcp: [] },
+        { platform: 'win32', readProcesses: async () => new Map() },
+      );
+    expect(await compute()).toMatchObject({ processes: null, reason: 'unsupported_platform' });
+    // Nothing is live, so nothing would be stopped and no process table is needed.
+    f.session.status = 'exited';
+    expect(await compute()).toMatchObject({ processes: [], reason: null });
+  });
+
+  it('redacts credentials from listed commands and still fingerprints the full command', async () => {
+    const f = fixture();
+    const secrets = [
+      'sk-live-0123456789',
+      'hunter2',
+      'eyJhbGciOiJIUzI1NiJ9',
+      'pg-pass',
+      'ghp_abcdef',
+      'mcp-arg-token',
+    ];
+    const jobs = [
+      'some-cli --api-key sk-live-0123456789 serve',
+      'deploy --password=hunter2',
+      "curl -H 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9' https://example.test",
+      'psql postgres://admin:pg-pass@db.internal/app',
+      'env GITHUB_TOKEN=ghp_abcdef make release',
+    ];
+    const table = (first = jobs[0]!) => [
+      ...f.rows.filter(({ pid }) => pid !== 101),
+      { pid: 101, parent: 100, elapsed: 800, command: 'node /opt/mcp/server.js --stdio' },
+      {
+        pid: 120,
+        parent: 101,
+        elapsed: 800,
+        command: 'node /opt/mcp/server.js --key mcp-arg-token',
+      },
+      ...jobs.map((command, index) => ({
+        pid: 130 + index,
+        parent: 200,
+        elapsed: 100,
+        command: index === 0 ? first : command,
+      })),
+    ];
+    f.setTable(table());
+    const preflight = await f.compute();
+    const reply = JSON.stringify(preflight);
+    for (const secret of secrets) expect(reply).not.toContain(secret);
+    const jobPids = ({ pid }: { pid: number }) => pid >= 130 && pid < 140;
+    expect(preflight.processes!.filter(jobPids).map((p) => p.command)).toEqual([
+      'some-cli --api-key [redacted] serve',
+      'deploy --password=[redacted]',
+      "curl -H 'Authorization: [redacted]' https://example.test",
+      'psql postgres://[redacted]@db.internal/app',
+      'env GITHUB_TOKEN=[redacted] make release',
+    ]);
+    expect(preflight.processes!.find(({ pid }) => pid === 120)?.command).toBe('node');
+    // The fingerprint still binds the unredacted command.
+    f.setTable(table('some-cli --api-key sk-live-9999999999 serve'));
+    expect((await f.compute()).fingerprint).not.toBe(preflight.fingerprint);
+    f.setTable(table());
+    expect((await f.compute()).fingerprint).toBe(preflight.fingerprint);
   });
 
   it('reports a failed or incomplete process table instead of an empty list', async () => {
@@ -231,6 +293,27 @@ describe('process table parsing', () => {
     expect(parseElapsed('2-00:00:01')).toBe(172801);
     expect(parseElapsed('-')).toBeNull();
     expect(parseElapsed('7')).toBeNull();
+  });
+});
+
+describe('command redaction', () => {
+  it.each([
+    ['tool --token abc123 run', 'tool --token [redacted] run'],
+    ['tool --access-token=abc123', 'tool --access-token=[redacted]'],
+    ['tool --client-secret abc123', 'tool --client-secret [redacted]'],
+    ['tool --auth abc123', 'tool --auth [redacted]'],
+    ['tool --passwd abc123', 'tool --passwd [redacted]'],
+    ['tool -H "authorization:Basic abc123"', 'tool -H "authorization:[redacted]"'],
+    ['tool --header Bearer abc123', 'tool --header Bearer [redacted]'],
+    ['git clone https://user:abc123@host/repo', 'git clone https://[redacted]@host/repo'],
+    [
+      'API_KEY=abc123 db_password=abc123 node x',
+      'API_KEY=[redacted] db_password=[redacted] node x',
+    ],
+    ['make watch', 'make watch'],
+    ['node server.js --port 3000', 'node server.js --port 3000'],
+  ])('%s', (command, redacted) => {
+    expect(redactCommand(command)).toBe(redacted);
   });
 });
 

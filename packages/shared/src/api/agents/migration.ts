@@ -10,6 +10,8 @@ export const migrationPreflightFingerprintSchema = z.string().regex(/^[0-9a-f]{6
  * One process that stopping the session's runtime owner would end: a descendant
  * of one of its live terminals. `mcp` marks a configured MCP server, which the
  * agent starts again on the other account. Puddle's own helpers are never listed.
+ * `command` never holds a command line as it ran: an `mcp` entry names only its
+ * executable, and a `process` entry has credential-like values redacted.
  */
 export const migrationPreflightProcessSchema = z
   .object({

@@ -37,7 +37,8 @@ older daemon applies without the check.
 Application **28.42** adds the local/SSH route `GET /api/sessions/:id/migrate/preflight`,
 answered with `migrationPreflightSchema`: `busy`, `processes` (at most 64 entries of
 `{pid, term, command, kind, elapsed_seconds}`, `kind` one of `mcp` or `process`, commands
-cut to 200 characters), `omitted`, `reason` (`unsupported_platform`, `runtime_unavailable`,
+with credential-like values replaced by `[redacted]`, MCP entries reduced to the executable
+name, cut to 200 characters), `omitted`, `reason` (`unsupported_platform`, `runtime_unavailable`,
 `inspection_failed` or null, set exactly when `processes` is null) and a sha256
 `fingerprint`. `POST /api/sessions/:id/migrate` accepts an optional `expected_preflight`
 holding that fingerprint. The daemon recomputes it inside the stop review and answers 409

@@ -106,6 +106,37 @@ export function matchesMcpServer(command: string, server: McpServerCommand): boo
   return args.length === 0 ? basename(head[0]!) === name : head.some((t) => basename(t) === name);
 }
 
+const REDACTED = '[redacted]';
+const SECRET_NAME = String.raw`[\w.-]*(?:token|secret|passw(?:or)?d|key|auth|credential)[\w.-]*`;
+const REDACTIONS: ReadonlyArray<[RegExp, string]> = [
+  // `scheme://user:password@host`: the whole userinfo part.
+  [/([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi, `$1${REDACTED}@`],
+  // An `Authorization:` header value, with its scheme word.
+  [/(authorization\s*:\s*)(?:(?:bearer|basic|token|digest)\s+)?[^\s'"]+/gi, `$1${REDACTED}`],
+  [/(\bbearer\s+)(?!\[redacted\])[^\s'"]+/gi, `$1${REDACTED}`],
+  // `--api-key value`, `--password=value` and similar flags.
+  [new RegExp(String.raw`(\s--?${SECRET_NAME})(=|\s+)[^\s'"]+`, 'gi'), `$1$2${REDACTED}`],
+  // `GITHUB_TOKEN=value` and similar assignments.
+  [new RegExp(String.raw`((?:^|[\s'"])${SECRET_NAME})=[^\s'"]+`, 'gi'), `$1=${REDACTED}`],
+];
+
+/**
+ * A command line with credential-looking values replaced by `[redacted]`, so a
+ * token passed on the command line never reaches a route reply. It errs towards
+ * hiding: a flag such as `--author` loses its value too.
+ */
+export function redactCommand(command: string): string {
+  return REDACTIONS.reduce(
+    (text, [pattern, replacement]) => text.replace(pattern, replacement),
+    command,
+  );
+}
+
+/** What the reply shows of a command: an MCP entry names only its executable. */
+function shown(command: string, mcp: boolean): string {
+  return cut(mcp ? basename(tokens(command)[0] ?? '') : redactCommand(command));
+}
+
 function cut(command: string): string {
   if (command.length <= MIGRATION_PREFLIGHT_LIMITS.command) return command;
   let text = command.slice(0, MIGRATION_PREFLIGHT_LIMITS.command);
@@ -115,15 +146,19 @@ function cut(command: string): string {
 
 interface Listed extends MigrationPreflightProcess {
   long: boolean;
+  /** The unredacted command, hashed into the fingerprint and never sent. */
+  raw: string;
 }
 
 type Inventory = { processes: Listed[] } | { reason: NonNullable<MigrationPreflight['reason']> };
 
 async function inventory(input: PreflightInput, options: PreflightOptions): Promise<Inventory> {
   const { session, owner, state } = input;
-  if (!owner)
-    return LIVE.includes(session.status) ? { reason: 'runtime_unavailable' } : { processes: [] };
+  const live = LIVE.includes(session.status);
+  if (!owner && !live) return { processes: [] };
+  // Before the owner checks, so a Windows host always names the platform as the cause.
   if ((options.platform ?? process.platform) === 'win32') return { reason: 'unsupported_platform' };
+  if (!owner) return { reason: 'runtime_unavailable' };
   if (
     !state ||
     state.state !== 'running' ||
@@ -166,10 +201,11 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
       listed.push({
         pid: row.pid,
         term: root.term,
-        command: cut(row.command),
+        command: shown(row.command, mcp),
         kind: mcp ? 'mcp' : 'process',
         elapsed_seconds: row.elapsed,
         long: row.elapsed === null || row.elapsed >= young,
+        raw: row.command,
       });
       for (const child of [...(children.get(row.pid) ?? [])].reverse())
         stack.push({ row: child, mcp });
@@ -219,7 +255,7 @@ export async function computeMigrationPreflight(
       processes:
         listed
           ?.filter((entry) => entry.long && entry.kind === 'process')
-          .map(({ term, pid, command }) => ({ term, pid, command }))
+          .map(({ term, pid, raw }) => ({ term, pid, command: raw }))
           .sort((a, b) => a.pid - b.pid) ?? null,
     }),
   );
