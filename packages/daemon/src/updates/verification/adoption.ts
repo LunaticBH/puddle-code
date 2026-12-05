@@ -9,7 +9,7 @@ import {
   type HostUpdateOperation,
 } from '@puddle/shared';
 import { HostControlClient } from '@puddle/shared/node/host-control';
-import { ipcPath, privatePath } from '@puddle/shared/node';
+import { ipcPath, checkIpcEndpoint } from '@puddle/shared/node';
 import { readRuntimeController } from '../../runtime/ownership/storage.js';
 import { readRuntime } from '../../runtime-file.js';
 import { resolvePaths } from '../../paths.js';
@@ -42,7 +42,7 @@ export async function verifyHostUpdateAdoption(
   if (!stage) throw new Error('Daemon adoption requires an executing verification operation');
   const authority = new HostControlClient(async () => {
     const path = ipcPath(home, 'host');
-    privatePath(path);
+    checkIpcEndpoint(path);
     const socket = connect(path);
     socket.setTimeout(5000, () =>
       socket.destroy(new Error('Adoption authority inspection timed out')),

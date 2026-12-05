@@ -6,7 +6,7 @@ import {
   ipcPath,
   jsonLines,
   listenPrivate,
-  privatePath,
+  checkIpcEndpoint,
   readPrivateJson,
   secret,
 } from '@puddle/shared/node';
@@ -52,7 +52,7 @@ export async function requestInvitation(home: string, path: string): Promise<str
   if (process.platform === 'win32') {
     const stored = readPrivateJson(secretFile(home, path)) as { secret: string };
     pipeSecret = stored.secret;
-  } else privatePath(path);
+  } else checkIpcEndpoint(path);
   return new Promise((resolve, reject) => {
     const socket = connect(path);
     socket.setTimeout(5000, () => socket.destroy(new Error('Launcher did not answer')));

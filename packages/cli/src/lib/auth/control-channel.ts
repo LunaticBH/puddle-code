@@ -6,7 +6,7 @@ import { connect } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ipcPath, privatePath } from '@puddle/shared/node';
+import { ipcPath, checkIpcEndpoint } from '@puddle/shared/node';
 import {
   CONTROL_MAX_BYTES,
   controlResponseSchema,
@@ -66,7 +66,7 @@ fs.renameSync(tmp, dest);`;
 export async function openControlChannel(transport: Transport): Promise<Duplex> {
   if (transport.kind === 'local') {
     const path = ipcPath(clientHome(), 'host');
-    privatePath(path);
+    checkIpcEndpoint(path);
     return connect(path);
   }
   if (!transport.openChannel) throw new Error('Transport has no bidirectional control channel');

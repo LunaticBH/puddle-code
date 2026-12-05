@@ -5,7 +5,7 @@ import {
   hostUpdateControlRequestSchema,
   serializeHostUpdateCommand,
 } from '@puddle/shared';
-import { ipcPath, jsonLines, privatePath } from '@puddle/shared/node';
+import { ipcPath, jsonLines, checkIpcEndpoint } from '@puddle/shared/node';
 import { clientHome } from './lib/paths.js';
 import { inspectHostLocally } from './lib/auth/host-inspection.js';
 import { inspectStoredHostUpdate } from './lib/host/updates/inspection.js';
@@ -45,7 +45,7 @@ if (process.argv.length === 3 && process.argv[2] === '--participating-update') {
   process.stdout.write(JSON.stringify(inspection ?? { t: 'error', code: 'unavailable' }) + '\n');
 } else {
   const path = ipcPath(clientHome(), 'host');
-  privatePath(path);
+  checkIpcEndpoint(path);
   const socket = connect(path);
   const stop = () => {
     socket.destroy();

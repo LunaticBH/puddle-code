@@ -13,6 +13,7 @@ Past releases: see docs/changelogs/.
 
 #### Changed
 
+- Check Puddle's private pipe and socket endpoints through one shared check, so Windows clients no longer inspect a named pipe as if it were a file.
 - Refuse huddle launch and recovery on Windows hosts with `huddle_runtime_unavailable` before anything is dispatched or connected to.
 
 ### Runtime

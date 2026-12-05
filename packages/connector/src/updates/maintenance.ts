@@ -4,7 +4,7 @@ import {
   type HostMaintenanceCommand,
   type RemoteMaintenanceClaim,
 } from '@puddle/shared';
-import { ipcPath, privatePath } from '@puddle/shared/node';
+import { ipcPath, checkIpcEndpoint } from '@puddle/shared/node';
 import { HostControlClient } from '@puddle/shared/node/host-control';
 
 /** Each request owns a manual child channel; browser participation alone renews it. */
@@ -32,7 +32,7 @@ export class RemoteMaintenance {
     const child = new HostControlClient(
       async () => {
         const path = ipcPath(this.home, 'host');
-        privatePath(path);
+        checkIpcEndpoint(path);
         return connect(path);
       },
       false,

@@ -1,5 +1,5 @@
 import { connect } from 'node:net';
-import { ipcPath, jsonLines, privatePath } from '@puddle/shared/node';
+import { ipcPath, jsonLines, checkIpcEndpoint } from '@puddle/shared/node';
 import { readFile } from 'node:fs/promises';
 import { CliError } from '../types.js';
 import { join } from 'node:path';
@@ -69,7 +69,7 @@ export async function inspectLegacyHost(home: string): Promise<HostInspection | 
 export async function inspectHostLocally(home: string): Promise<HostInspection | null> {
   const path = ipcPath(home, 'host');
   try {
-    privatePath(path);
+    checkIpcEndpoint(path);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return inspectLegacyHost(home);
     throw err;
