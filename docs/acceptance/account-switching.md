@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3 and P4a built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a and P4b built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -12,7 +12,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P2 retention floor | done | unit and route tests in WSL (Linux), see Automated coverage | `claude-code/retention.ts`, `claude-code/settings-rules.ts`, `agents/accounts/retention.ts`, account and profile routes, `AccountObservations`, Settings → Sessions |
 | P3 memory-safe store merge | done | unit tests in WSL (Linux), see Automated coverage | `sessions/conversation-share.ts` (`mergeDirInto`) |
 | P4a shared folder, manager, adapter hook, ledger, CLAUDE.md seed and copy | done | unit and route tests in WSL (Linux), see Automated coverage | `agents/accounts/shared-config.ts`, `agents/accounts/shared-files.ts`, `claude-code/shared-config.ts`, `claude-code/shared/standing-rules.ts`, account and profile routes, `AccountObservations`, Settings → Sessions |
-| P4b apply, adopt and reset routes with their schemas | not started | | |
+| P4b apply, adopt and reset routes with their schemas | done | route, unit and schema tests in WSL (Linux), see Automated coverage | `http/routes/profiles.ts`, `agents/accounts/shared-config.ts`, `agents/accounts/shared-files.ts`, `claude-code/shared-config.ts`, `shared/src/api/agents/shared-config.ts` |
 | P5 agents and output-styles copies | not started | | |
 | P6 skill links | not started | | |
 | P7 settings overlay | not started | | |
@@ -145,6 +145,16 @@ Each package adds its test files, the harness and the result here.
 - Neighbours run green: `agents/accounts/` (all files), `agents/claude-code.test.ts`, `agents/claude-retention.test.ts`, `sessions/conversation-share.test.ts`, `http/app.test.ts`, the rest of `web/test/lib/settings/`.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P4b (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/http/shared-config-routes.test.ts` (14 tests, new), with the real Claude adapter and a fake agent without hooks. Every 200 reply is parsed with the shared schema and checked to hold none of the file text. Apply copies the shared `CLAUDE.md` into every Claude account of the profile, not into another profile's or the fake agent's, and reports each with `in_sync` and `changed`. Apply leaves a local change alone and reports it, and an account with a corrupt ledger gets an error and no items while the others are written. Adopt makes one account's copy the shared file and carries it to an account still matching its ledger, while a third account's local change stays. Adopt creates the shared file when the folder has none. Adopt refuses an account with no copy (409 `shared_item_absent`) and a symlinked account copy (409 `shared_item_conflict`, the link untouched). Reset overwrites one account's local change, leaves the other accounts alone and records the ledger, so a later apply reports it in sync without writing. Reset refuses when the shared file is gone (409 `shared_item_absent`). For both: an unknown category or a missing name is 400, and an account of another profile, an unknown account, an account of an agent without hooks, `../CLAUDE.md`, `.credentials.json` and a category the adapter does not manage are 404, with nothing written. All three routes answer 409 `shared_config_off` while the setting is off and create no shared folder. An unknown profile is 404.
+- `packages/daemon/test/agents/accounts/shared-files.test.ts`, 3 new tests: reset keeps a write to the account copy that lands after the checks and refuses as `changed`, adopt keeps an owner edit of the shared file that lands meanwhile, and both abort on a corrupt ledger without writing.
+- `packages/shared/test/shared-config.test.ts` (3 tests, new): the category and state lists, the item request (unknown category, id 0, string id, empty or 256-character name and a missing name refused), and a report that parses while an item with an added `content` field does not.
+- `packages/shared/test/api.test.ts`: protocol 28.39.
+- Seen failing first: the route tests with 404 from the missing routes (13 of 14, the unknown-profile test passes either way), the schema tests by the missing exports and the version assertion. The two race tests in `shared-files.test.ts` were written after the code. They were seen failing with the backup comparison in `swapIn` switched off, together with the existing P4a race test, and pass with it restored.
+- Neighbours run green: `agents/accounts/` (all files), `http/profile-settings-routes.test.ts`, `http/accounts-routes.test.ts`, `http/app.test.ts`, `agents/claude-code.test.ts`, `agents/claude-retention.test.ts`, `shared/test/protocol.test.ts`, `web/test/settings/shared-agent-config.test.ts`, `web/test/lib/settings/`. 18 files, 186 tests.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -165,13 +175,22 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 
 Each package lists here what it could not verify and why.
 
+### P4b
+
+- No UI calls the routes yet. The parity panel (P15b) is where "Use shared" and "Make this the shared version" appear, so nothing was checked in a browser.
+- The routes were tested through Hono in process, not through a running daemon or the CLI gateway. That they stay off the remote allowlist follows from `connector/src/policy.ts` denying anything it does not list, and was not run through a connector.
+- A live Claude editing the account's `CLAUDE.md` during a reset, or the owner's editor saving the shared file during an adopt. The refusal is tested with a write injected at the first rename or link, not with a real process.
+- Adopt replaces the shared file by rename, so an editor holding the shared file open keeps its old inode. Whether a given editor then saves over the new version was not checked.
+- Windows, as for P4a: rename and hard link of a file another process holds open, and the missing `O_NOFOLLOW`.
+- An apply only covers `CLAUDE.md` until P5, P6 and P7 add their categories. Adopt and reset answer 404 for those categories until then.
+
 ### P4a
 
 - A real Claude Code reading the copied `<config_dir>/CLAUDE.md` as its user memory under `CLAUDE_CONFIG_DIR`. That comes from the documentation check, not a run on the binary, and needs a session.
 - Claude editing the account's `CLAUDE.md` while Puddle copies it. The write rechecks the target right before the rename and drops the copy when it changed, but the check and the rename are not one atomic step.
 - The Settings → Sessions toggle was not checked in the preview or a browser, in either theme. Only its sync entry has a test.
 - Windows. The copy renames over the account file and opens with `O_NOFOLLOW`, which does not exist there (the `lstat` check stands in). A rename over a `CLAUDE.md` that a live Claude holds open can fail with EPERM or EBUSY. Left to the `integration` branch.
-- The apply route and the pre-launch apply are P4b and P8. Until then an owner edit of the shared file reaches the accounts only at the next startup, when an account is created or when the setting is turned on. A launch does not wait for it.
+- The pre-launch apply is P8. The apply route now exists (P4b), but until P8 an owner edit of the shared file reaches the accounts only through that route, at the next startup, when an account is created or when the setting is turned on. A launch does not wait for it.
 
 ### P1
 

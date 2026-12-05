@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3 and P4a built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a and P4b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -519,3 +519,15 @@ Taken 2026-12-05.
 - The P4a note above that a later apply never writes the seed no longer holds. Settings sync can store the setting as on in a daemon older than 28.38, which keeps the unknown key and does nothing. After that host upgrades, no PATCH transition ever comes, so `enable()` never ran and no account got the standing rules. Now any apply that has to create the final `shared/<agent>` folder seeds it under the same mutex. A shared `CLAUDE.md` the owner deletes from an existing folder still stays deleted. If the seed fails, the new empty folder is removed so the next apply retries.
 - The Settings switch is shown only when the host reports application 28.38 or later (`features/settings/sections/shared-agent-config.ts`). Settings sync can still write the key to an older host, which is why the seeding fix above is needed as well.
 - An account copy is no longer replaced by a check followed by a rename. A missing copy is put in place with a hard link, which fails if a file appeared meanwhile. An existing copy is first renamed to a private `.CLAUDE.md.<random>.puddle-backup` and hashed, and the shared version goes in only when the backup holds what the ledger recorded. Otherwise the backup is moved back, or left beside the target when a new file took the name, and the item is reported as `local_change`. A write that reaches the backup through an open handle after it was hashed also keeps the backup. So a memory edit by a live Claude is never discarded, though it can leave a backup file next to `CLAUDE.md`. For P5: the hard link needs a filesystem with hard links (NTFS has them, FAT does not), and Windows rename and link behaviour with a file a live agent holds open was not checked.
+
+2026-12-05, P4b:
+
+- The reply is `{ accounts: [{ account_id, agent_type, items, error }] }` for all three routes. The design named only `sharedConfigApplyResponseSchema`. Apply and adopt list every account whose agent has shared config. Reset lists only the account it changed. A failed account in an apply carries the error message (a path at most) and no items, and the request still answers 200.
+- Its objects are strict zod objects, so an item that carried file content would fail to parse. Request bodies stay ordinary objects.
+- All three routes answer 409 `shared_config_off` while the setting is off. The design did not say. An apply there would otherwise create a shared folder for a profile that never turned the feature on.
+- "Unknown categories are refused" is split in two. A value outside the category enum is a 400 from the schema. A valid category the adapter does not manage yet (for example `skills` until P6), or a name no report gives, is a 404. Adopt and reset look the item up in the adapter's own list, so a request can never name another path.
+- An account of another profile is a 404, the same answer as an unknown account, rather than a 400.
+- Refusals are 409 with `shared_item_absent` (nothing to copy from), `shared_item_conflict` (a symlink, directory or oversized entry on either side), `shared_item_changed` (a side changed during the replacement), `foreign_config_dir` and `corrupt_ledger`.
+- `SharedConfigHooks` gained required `adopt` and `reset` hooks. The adapter's category, state and item types are now inferred from the shared schemas, as the P4a note said they would be.
+- Adopt writes the account's bytes over the shared file with the same rename-and-hash replacement as an apply, then records them in that account's ledger and applies the profile. Reset replaces the account copy whatever the ledger says, but only while it still holds the bytes it compared.
+- No UI. The actions appear in the parity panel (P15b).

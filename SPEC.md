@@ -2746,9 +2746,9 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            POST /api/profiles/:id/shared-config/apply                              # (28.39) apply the shared folder to every account now → {accounts: [{account_id, agent_type, items: [{category, name, state, changed}], error}]}
            POST /api/profiles/:id/shared-config/adopt {account_id, category, name} # "Make this the shared version": copy that account's item into the shared folder, then apply → same reply, every account
            POST /api/profiles/:id/shared-config/reset {account_id, category, name} # "Use shared": overwrite that account's item with the shared version → same reply, that account only
-           # names and states only, never content; 409 shared_config_off while the setting is off; 404 for an account of another profile or an item the agent does not manage;
+           # names and states only, never content. 409 shared_config_off while the setting is off. 404 for an account of another profile or an item the agent does not manage.
            # 409 shared_item_absent (nothing to copy from), shared_item_conflict (a symlink, directory or oversized entry), shared_item_changed (a side changed meanwhile, nothing discarded),
-           # foreign_config_dir and corrupt_ledger; local/SSH only, not on the remote allowlist (§5)
+           # foreign_config_dir and corrupt_ledger. Local/SSH only, not on the remote allowlist (§5)
            GET  /api/profiles/:id/state      PUT (the profile's ui_state JSON — one workspace shared across its projects; debounced writes; 404 no_state until first write, no cross-profile seeding — §11)
            POST /api/profiles/:id/untitled   # new worktree-agnostic draft in profiles/<id>/untitled/ → {name: untitled-<n>.md} (10.3, §8)
            GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # draft content round-trip; the name pattern is the traversal guard
