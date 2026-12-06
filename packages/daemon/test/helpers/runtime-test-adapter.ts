@@ -108,6 +108,9 @@ async function prepare(context: LifecycleLaunchContext) {
     {
       env: sidecarEnv(context.account.config_dir),
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      // A Windows owner may have no console of its own: without this the
+      // sidecar gets a visible console window.
+      windowsHide: true,
     },
   );
   const [ready] = (await once(child, 'message')) as [{ port: number }];
