@@ -1326,3 +1326,56 @@ here, so its install shape on Windows, the real app-server and `--remote` TUI un
 remain manual checks with a signed-in account. `agents/codex/native-switch` and
 `agents/codex/native-tui` need a real Codex (`PUDDLE_NATIVE_CODEX_TEST=1`) and stay out of the
 gate.
+
+### Re-checks of S3-4, S3-5 and S3-6 (2026-12-06)
+
+Windows, on this machine at `35252f66`, run again after the three packages and their review fixes:
+
+- Typecheck, lint and build pass. The shared tests pass (54 files, 445 tests).
+- The two gate lists are identical and sorted (300 files).
+- The daemon gate passes in three parts, each on its first run: 300 files, 2221 tests passed, 98
+  skipped, none failed, and no leftover process reported.
+- `windows-pty-teardown.test.ts` alone passes 24 of 24.
+- The window watcher (it logs every console window that becomes visible, with its process chain)
+  logged nothing during these runs. Its last entry is from 12:03, before `b6e114ab` hid the
+  runtime-test sidecar. Before that fix it had logged 39 Windows Terminal windows, all from that
+  sidecar.
+
+Linux, Ubuntu 24.04 under WSL2 with Node 22.23.5. After each package's review fixes: install,
+typecheck, lint, build, then the whole test suite in five shards. Typecheck, lint and build passed
+every time.
+
+| Package | Tip        | Test files                       | Failing files not in the upstream baseline                |
+| ------- | ---------- | -------------------------------- | --------------------------------------------------------- |
+| S3-4    | `b4bfbaed` | 775 passed, 5 failed, 25 skipped | none                                                      |
+| S3-5    | `2c3540ee` | 775 passed, 6 failed, 25 skipped | `huddle/controller/removal`, `huddle/controller/adoption` |
+| S3-6    | `35252f66` | 776 passed, 8 failed, 26 skipped | `huddle/operations/two-agents`                            |
+
+- All three extra files failed with `SqliteError: database is locked`, the upstream race recorded
+  under the earlier re-checks. Alone, `removal` passed 5 of 6 runs on `2c3540ee` and 6 of 6 on the
+  tip before it. `adoption` and `two-agents` passed 6 of 6 on both tips.
+- A second run at `35252f66`: typecheck, lint and build pass, and the batch's own test files pass
+  (the Claude job and recognition tests, the headless folder, the Codex folder and stop tests, and
+  the three runtime owner files: 24 files passed, 212 tests, with the 3 Windows-only files skipped).
+
+Seen during the batch and not explained:
+
+- `runtime/execution/codex.test.ts` failed twice in a row on Windows with
+  `SqliteError: database is locked`, once in a combined run and once alone straight after. It then
+  passed alone four times, once with the package's changes stashed.
+- `runtime/windows-daemon.test.ts` failed once in gate part 3 and passed alone and in the rerun.
+  No package in this batch touched it.
+- Before the sidecar fix, gate part 2 failed twice on files no package touched
+  (`pty/conpty-helper`, `runtime/controller/terminal-gateway`, then a `git init` timeout in
+  `huddle/triggers/git/watches`). Each passed alone. The visible windows were loading the desktop
+  at the time.
+
+Known gap from S3-5: if an owner crashes during a headless turn, the driver ends the CLI by its
+handle only. Processes the CLI left on its own console keep running, where a POSIX driver ends the
+whole process group. The owner's crash reap knows terminal consoles only. A clean cancel, an owner
+stop and a driver exit all run the console stop.
+
+Still open: product code can show a console window when it is started from a process with no
+console (the desktop app, a scheduled task, a detached frontend). The gates do not reproduce that,
+because their owners get a hidden console. Package S3-W hides every such site and adds a lint
+check.
