@@ -386,7 +386,7 @@ describe('auto-continue target selection', () => {
     expect(result.target?.account_id).toBe(recovered.id);
   });
 
-  it('excludes an account whose retention floor cannot be confirmed, before any /usage probe', async () => {
+  it('excludes an account whose retention floor cannot be confirmed, before starting Claude', async () => {
     const p = profile();
     const source = account(p, 'source');
     const corrupt = account(p, 'corrupt', { usage: ['Current session: 1% used'] });
@@ -396,7 +396,34 @@ describe('auto-continue target selection', () => {
 
     expect(result.target).toBeNull();
     expect(result.candidates[0]?.outcome).toBe('retention_unconfirmed');
-    expect(calls(corrupt)).toEqual(['auth status']);
+    // Any start of Claude in the directory, the login check included, may start its sweep.
+    expect(calls(corrupt)).toEqual([]);
+  });
+
+  it('fails closed for a candidate whose check throws, and still answers for the others', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const broken = account(p, 'broken', { usage: ['Current session: 1% used'] });
+    const fine = account(p, 'fine', { usage: ['Current session: 70% used'] });
+    const throwing = new AdapterRegistry([
+      {
+        ...claudeCode,
+        async subscriptionUsage(target: Account) {
+          if (target.id === broken.id) throw new Error('probe failed');
+          return claudeCode.subscriptionUsage!(target);
+        },
+      },
+    ]);
+
+    const result = await selectContinueTarget({ ...deps(), adapters: throwing }, source.id);
+
+    expect(result.target?.account_id).toBe(fine.id);
+    expect(result.candidates.find((c) => c.account_id === broken.id)).toEqual({
+      account_id: broken.id,
+      outcome: 'check_failed',
+      remaining_percentage: null,
+      usage_source: null,
+    });
   });
 
   it('writes the retention floor before it probes /usage', async () => {

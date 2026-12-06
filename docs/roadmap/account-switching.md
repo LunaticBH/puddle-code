@@ -751,3 +751,8 @@ Taken 2026-12-05.
 - The retention floor is applied before each candidate's `/usage` probe, as the P2 note requires of every probe, and an account whose floor cannot be confirmed is excluded as `retention_unconfirmed`. The pre-launch step would refuse to launch on it anyway.
 - Ties go to the lowest account id.
 - Not built: each account's remaining capacity in the manual dialog, which the P11b note left to the parity work or P14a. It needs a route, so it stays with P15a and P15b.
+
+2026-12-05, P14a review:
+
+- The note above on the retention floor was wrong about the order. The floor was applied after the login check, but `claude auth status` is a start of Claude in the account directory too, and section 3.2 treats any start as able to begin the sweep. The floor now comes before the login check, as `agents/accounts/observations.ts` already does. A candidate whose floor cannot be confirmed starts nothing.
+- A candidate whose adapter hook throws is now excluded as `check_failed`, and the other candidates still answer. Before, one throw rejected the whole selection. The log line names the error kind only, never its message, since a message may hold command output.

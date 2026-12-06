@@ -45,6 +45,7 @@ export type ContinueCandidateOutcome =
   | 'logged_out'
   | 'retention_unconfirmed'
   | 'usage_unknown'
+  | 'check_failed'
   | 'exhausted'
   | 'recently_limited';
 
@@ -90,13 +91,26 @@ export async function selectContinueTarget(
     new Date(now - RECENT_LIMIT_MS).toISOString(),
   );
   const { transcriptRetentionDays } = deps.profiles.getSettings(source.profile_id);
-  const candidates = await mapBounded(others, CHECK_CONCURRENCY, (account) =>
-    evaluate(deps, adapter, account, {
-      now,
-      recentlyLimited: recentlyLimited.has(account.id),
-      retentionDays: transcriptRetentionDays,
-    }),
-  );
+  const candidates = await mapBounded(others, CHECK_CONCURRENCY, async (account) => {
+    try {
+      return await evaluate(deps, adapter, account, {
+        now,
+        recentlyLimited: recentlyLimited.has(account.id),
+        retentionDays: transcriptRetentionDays,
+      });
+    } catch (error) {
+      // Adapter hooks may throw. That candidate fails closed and the others
+      // still answer. The message is not logged: it may hold command output.
+      const kind = error instanceof Error ? error.name : typeof error;
+      console.warn(`account ${account.id}: continue target check failed (${kind})`);
+      return {
+        account_id: account.id,
+        outcome: 'check_failed',
+        remaining_percentage: null,
+        usage_source: null,
+      } satisfies ContinueCandidate;
+    }
+  });
 
   let best: ContinueCandidate | null = null;
   for (const candidate of candidates) {
@@ -125,12 +139,13 @@ async function evaluate(
     usage_source: source,
   });
 
+  // Any start of the agent in this directory, the login check included, may
+  // start its transcript sweep, so the floor must hold first.
+  if (!applyRetentionFloorLogged(deps.paths, adapter, account, context.retentionDays))
+    return result('retention_unconfirmed');
   // A live check only: a stored flag can be stale, and no check means unknown.
   if (!adapter.checkLoggedIn || !(await adapter.checkLoggedIn(account)))
     return result('logged_out');
-  // The probe starts the agent's transcript sweep, so the floor must hold first.
-  if (!applyRetentionFloorLogged(deps.paths, adapter, account, context.retentionDays))
-    return result('retention_unconfirmed');
 
   const live = freshWindows(adapter.liveRateLimits?.(account) ?? null, context.now);
   const probed = (await adapter.subscriptionUsage?.(account)) ?? null;
