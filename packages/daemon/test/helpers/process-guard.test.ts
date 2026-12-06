@@ -8,6 +8,7 @@ import * as platform from '@puddle/shared/node/platform';
 import type { WindowsProcess } from '@puddle/shared/node/platform';
 import { startRunGuard } from './process-guard.global.js';
 import {
+  describeProcess,
   isConptyHelper,
   isWorkerHelper,
   names,
@@ -306,10 +307,20 @@ describe('the run directory', () => {
       stopNaming: async (directory) => [proc(42, 1, `node.exe leak.js ${directory}`)],
     });
     await expect(teardown!()).rejects.toThrow(
-      /1 process\(es\) started by this test run outlived it \(stopped now\):\n {2}42 node\.exe leak\.js /,
+      /1 process\(es\) started by this test run outlived it \(stopped now\):\n {2}42 parent 1 node\.exe leak\.js /,
     );
     expect(fail).toHaveBeenCalledTimes(1);
     expect(existsSync(env.PUDDLE_TEST_RUN_DIR!)).toBe(false);
+  });
+
+  it('keeps enough of a long command line to name the temporary directory inside it', () => {
+    const directory = 'C:\\Temp\\puddle-run-abc\\puddle-session-test-xyz';
+    const line = `powershell.exe -NoLogo -NoExit -Command "${'x'.repeat(300)} '${directory}\\hook.ps1'"`;
+    expect(describeProcess(proc(7, 3, line))).toBe(`7 parent 3 ${line}`);
+    const cut = describeProcess(proc(7, 3, `${line} ${'y'.repeat(600)}`));
+    expect(cut).toContain(directory);
+    expect(cut.endsWith('...')).toBe(true);
+    expect(cut).toHaveLength('7 parent 3 '.length + 600);
   });
 
   it('fails the run and still removes the directory when the process table cannot be read', async () => {

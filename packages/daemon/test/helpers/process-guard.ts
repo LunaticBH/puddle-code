@@ -118,9 +118,13 @@ export function isWorkerHelper(entry: WindowsProcess, directories?: HelperDirect
   );
 }
 
+/**
+ * One line naming a leftover process. Long enough to keep the temporary
+ * directory inside the command line, which names the test that started it.
+ */
 export function describeProcess(entry: WindowsProcess): string {
   const line = (entry.commandLine ?? entry.name).replace(/\s+/g, ' ');
-  return `${entry.pid} ${line.length > 160 ? `${line.slice(0, 157)}...` : line}`;
+  return `${entry.pid} parent ${entry.ppid} ${line.length > 600 ? `${line.slice(0, 597)}...` : line}`;
 }
 
 /** Where the guard reads the process table and how it ends a process; tests substitute both. */

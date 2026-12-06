@@ -1070,3 +1070,47 @@ cases) are to be run there. No real Claude Code or Gemini CLI ran a hook: which 
 2.1.303 picks for the status line, exec-form hooks during real turns, and Gemini's real hook shell
 remain manual checks with signed-in accounts. PowerShell 7 is not installed here, so `pwsh` as the
 outer shell was not run.
+
+### Re-checks of S3-1, S3-2 and S3-3 (2026-12-06)
+
+Linux, Ubuntu 24.04 under WSL2 with Node 22.23.5, after each package's review fixes: install,
+typecheck, lint, build, then the whole test suite in five shards. Typecheck, lint and build passed
+every time. This covers the every-OS cases each package listed as not run on Linux.
+
+| Package | Tip        | Test files                       | Failing files not in the upstream baseline              |
+| ------- | ---------- | -------------------------------- | ------------------------------------------------------- |
+| S3-1    | `5518ba00` | 764 passed, 6 failed, 24 skipped | none                                                    |
+| S3-2    | `b1dc6fc1` | 769 passed, 5 failed, 24 skipped | none                                                    |
+| S3-3    | `626a9350` | 773 passed, 4 failed, 24 skipped | `runtime/attached/lifetime`, `huddle/controller/adoption` |
+
+- `lifetime` timed out once waiting for a viewer replay under full-suite load. It passed 6 of 6
+  runs alone on `b1dc6fc1` and 6 of 6 on `626a9350`. It is a timing flake.
+- `adoption` failed with `SqliteError: database is locked`, the upstream race described under the
+  earlier re-checks. Alone it passed 5 of 6 runs on `626a9350` and 6 of 6 on `b1dc6fc1`.
+- The error lines of the four failing files at `626a9350` were read in the shard logs.
+
+Windows, on this machine at `626a9350`, run again after the three packages while another build was
+loading the machine:
+
+- Typecheck, lint and build pass. The shared tests pass (54 files, 445 tests).
+- `windows-pty-teardown.test.ts` alone passes 24 of 24.
+- The two gate lists are identical and sorted (282 files).
+- Gate part 3 passed (94 files, 642 tests passed, 41 skipped).
+- Gate part 1: all 94 files passed, but the run guard found one Windows PowerShell session shell
+  still running after the run and stopped it, which fails the run. The second run of part 1 was
+  clean (94 files, 645 tests passed, 38 skipped).
+- Gate part 2: one case in `pty/conpty-helper.test.ts` failed ("ends what stays attached once the
+  root has gone, never a GUI programme, then the host"). It found one of the two processes that had
+  left the console instead of both. The file then passed alone three times (24 of 24 each) and the
+  second run of part 2 passed (94 files, 771 tests passed, 16 skipped). No package in this batch
+  touched that file.
+
+Open after this re-check:
+
+- The leftover session shell is not explained. The guard's report cut the command line before the
+  temporary directory that names the test, so the test that started it is unknown. The per-file
+  guard did not catch it, which points at a shell started by a runtime owner, not by the test
+  worker. The guard now prints 600 characters and the parent pid, so the next occurrence names its
+  test. Until then, treat a shell that outlives its owner under load as possible.
+- The `conpty-helper` case can lose one of its two stand-in processes under load. It has not been
+  measured over many runs.
