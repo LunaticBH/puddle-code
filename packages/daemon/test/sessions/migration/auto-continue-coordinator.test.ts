@@ -510,6 +510,56 @@ describe('auto-continue coordinator', () => {
     expect(f.notices[0]!.detail).toBe('The profile has no other account of this agent.');
   });
 
+  it('decides a limit that arrives during a pass without another change', async () => {
+    const f = setup();
+    let finish!: () => void;
+    f.deps.migrate.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const coordinator = f.start();
+    const first = f.limit();
+    void coordinator.flush();
+    await vi.waitFor(() => expect(f.deps.migrate).toHaveBeenCalledTimes(1));
+
+    // The owner reports a second limit while the first switch is still running.
+    const second = f.limit();
+    f.reconciler.emit('changed', f.session.project_id);
+    finish();
+    await vi.waitFor(() => expect(f.decision(first)?.outcome).toBe('switched'));
+    // No further change arrives: the change seen during the pass is enough.
+    await vi.waitFor(() => expect(f.decision(second)?.outcome).toBe('guard_interval'));
+  });
+
+  it('expires a limit whose reads keep failing, with one log line', async () => {
+    const f = setup();
+    const limit = f.limit();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const coordinator = f.start({
+        profiles: {
+          getSettings: () => {
+            throw new SyntaxError('unreadable settings');
+          },
+        },
+      });
+      await coordinator.flush();
+      await coordinator.flush();
+      expect(f.decision(limit)).toBeNull();
+
+      f.tick(LIMIT_MAX_AGE_MS + 1);
+      await coordinator.flush();
+      expect(f.decision(limit)?.outcome).toBe('expired');
+      expect(f.deps.migrate).not.toHaveBeenCalled();
+      expect(f.notices).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('joins maintenance pause and drain', async () => {
     const f = setup();
     let finish!: () => void;

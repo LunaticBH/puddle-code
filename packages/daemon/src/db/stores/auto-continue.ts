@@ -17,7 +17,8 @@ export type AutoContinueOutcome =
 const ATTEMPTED: readonly AutoContinueOutcome[] = ['switching', 'switched', 'failed'];
 /** Claims older than this no longer feed any guard and are pruned. */
 const KEPT_MS = 2 * 24 * 60 * 60_000;
-const PAGE = 32;
+/** Rows `pending` returns at most, by default. */
+export const PENDING_PAGE = 32;
 
 /** An open limit the coordinator has not decided on yet. */
 export interface PendingAutoContinue {
@@ -77,7 +78,7 @@ export class AutoContinueStore {
   constructor(private readonly db: Db) {}
 
   /** Undecided eligible limits after `after` (a runtime id), in runtime order. */
-  pending(after = '', limit = PAGE): PendingAutoContinue[] {
+  pending(after = '', limit = PENDING_PAGE): PendingAutoContinue[] {
     return (
       this.db
         .prepare(`SELECT ${COLUMNS} ${ELIGIBLE} AND l.runtime_id > ? ORDER BY l.runtime_id LIMIT ?`)

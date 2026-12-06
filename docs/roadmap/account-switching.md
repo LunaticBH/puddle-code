@@ -774,3 +774,9 @@ Taken 2026-12-05.
 - The coordinator closes at the start of daemon shutdown, with the synchronous closes, and a migration in progress then fails its authority check. In maintenance it pauses in the same layer as programmes, before the session service it calls, and drain waits for an active switch.
 - The tests are in a new `auto-continue-coordinator.test.ts`, beside P14a's `auto-continue.test.ts`, because they need the runtime database fixture and its cleanup rather than that file's fake `claude`.
 - Settings → Sessions has the switch and a "Continue on another account" launch text, shown from 28.43. P14b listed no UI work. It was not checked in the preview.
+
+2026-12-05, P14b review:
+
+- A change that arrived during a pass was dropped, and a pass that decided every row it listed scheduled nothing more. A limit observed while another session's switch was running could then wait for an unrelated change and expire without a notice. The coordinator now remembers a change seen during a pass and starts another pass when it ends. A full page of pending rows also schedules the next poll, so rows after the first page are not left until a change.
+- A row whose session, account or profile settings could not be read was polled every two seconds until the limit cleared, with a log line each time, because the age check came after those reads. It is now recorded as `expired` once its deadline passes, with no notice, and the log line is written once per limit.
+- The full-page poll has no test of its own: it would need 32 sessions with open limits in the fixture.

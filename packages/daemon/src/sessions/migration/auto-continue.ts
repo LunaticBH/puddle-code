@@ -9,6 +9,7 @@ import type {
   AutoContinueStore,
   PendingAutoContinue,
 } from '../../db/stores/auto-continue.js';
+import { PENDING_PAGE } from '../../db/stores/auto-continue.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
@@ -79,9 +80,13 @@ export class AutoContinue {
   private timer: NodeJS.Timeout | null = null;
   private active: Promise<void> | null = null;
   private waiting = false;
+  /** A change arrived that the current pass may not have seen. */
+  private dirty = false;
   private after = '';
   /** Limits seen while their turn was still running, within `LIMIT_MAX_AGE_MS`. */
   private readonly wrapping = new Set<string>();
+  /** Limits whose reads failed, logged once each. */
+  private readonly unreadable = new Set<string>();
 
   constructor(private readonly deps: AutoContinueDeps) {
     deps.reconciler.on('changed', this.onChanged);
@@ -92,7 +97,11 @@ export class AutoContinue {
     return this.deps.now?.() ?? Date.now();
   }
 
-  private readonly onChanged = (): void => this.schedule();
+  private readonly onChanged = (): void => {
+    // A change during a pass is remembered, so the pass that ends looks again.
+    this.dirty = true;
+    this.schedule();
+  };
 
   private schedule(delay = 25): void {
     if (this.closed || this.paused || this.timer || this.active) return;
@@ -108,6 +117,7 @@ export class AutoContinue {
     if (this.closed || this.paused) return Promise.resolve();
     if (this.active) return this.active;
     this.waiting = false;
+    this.dirty = false;
     this.active = this.admission
       .run(() => this.drain())
       .catch((error: unknown) => {
@@ -117,7 +127,8 @@ export class AutoContinue {
       })
       .finally(() => {
         this.active = null;
-        if (this.waiting) this.schedule(this.deps.pollMs ?? POLL_MS);
+        if (this.dirty) this.schedule();
+        else if (this.waiting) this.schedule(this.deps.pollMs ?? POLL_MS);
       });
     return this.active;
   }
@@ -130,19 +141,42 @@ export class AutoContinue {
     }
     // Limits that wait for their turn must not occupy the first page forever.
     this.after = pending.at(-1)?.runtimeId ?? '';
+    // A full page may have rows after it, which the next poll reads.
+    if (pending.length >= PENDING_PAGE) this.waiting = true;
     for (const row of pending) {
       if (this.closed || this.paused) return;
       let decision: Decision;
       try {
         decision = this.deps.ready(row.runtimeId) ? await this.decide(row) : 'waiting';
       } catch (error) {
-        // A row that cannot be read (its session just went away) is looked at again.
-        const kind = error instanceof Error ? error.name : typeof error;
-        console.warn(`auto-continue: limit of runtime ${row.runtimeId} not decided (${kind})`);
-        decision = 'waiting';
+        decision = this.failed(row, error);
       }
       if (decision === 'waiting') this.waiting = true;
-      else this.wrapping.delete(key(row));
+      else {
+        this.wrapping.delete(key(row));
+        this.unreadable.delete(key(row));
+      }
+    }
+  }
+
+  /**
+   * A row that cannot be read (its session just went away, or its profile's
+   * settings no longer parse) is looked at again until its deadline, then
+   * recorded as expired like any old limit, so the poll has an end.
+   */
+  private failed(row: PendingAutoContinue, error: unknown): Decision {
+    if (!this.unreadable.has(key(row))) {
+      this.unreadable.add(key(row));
+      const kind = error instanceof Error ? error.name : typeof error;
+      console.warn(`auto-continue: limit of runtime ${row.runtimeId} not decided (${kind})`);
+    }
+    const age = this.now() - Date.parse(row.observedAt);
+    const deadline = this.wrapping.has(key(row)) ? WRAP_UP_MAX_MS : LIMIT_MAX_AGE_MS;
+    if (Number.isFinite(age) && age <= deadline) return 'waiting';
+    try {
+      return this.record(row, 'expired');
+    } catch {
+      return 'waiting';
     }
   }
 
