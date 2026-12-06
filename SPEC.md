@@ -255,7 +255,7 @@ consoles in its private `pty-roots.json` (never a GUI programme, a `Start-Proces
 child or a detached process), only once its recorded pid and creation time no longer
 run and only for an owner of this boot; a record the reap must keep (the helper
 unavailable or silent) holds that retirement for at most ten minutes. Runtime storage records the supervision kind `windows` for owners the Windows
-supervisor will parent; nothing dispatches it yet. Runtime protocol compatibility covers both live IPC
+supervisor will parent. That supervisor (`windows-supervisor.js --home <home>`, on its proof-checked private pipe, PROTOCOL.md) starts each dispatched `windows` owner once as a detached hidden child, never restarts one, relays the runtime `shutdown` request, ends what an exited owner left on its consoles and re-adopts live owners after its own restart; nothing starts it or dispatches through it yet. Runtime protocol compatibility covers both live IPC
 and retained state, with supported majors advertised by each candidate daemon.
 Host archives carry `HOST_CAPABILITIES.json`, generated through the built daemon's
 passive `--host-capabilities` command. Update preflight reads bounded metadata from

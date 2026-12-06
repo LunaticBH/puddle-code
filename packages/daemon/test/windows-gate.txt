@@ -198,6 +198,9 @@ packages/daemon/test/storage/log-storage-full.test.ts
 packages/daemon/test/storage/snapshot-storage-full.test.ts
 packages/daemon/test/storage/storage-probe.test.ts
 packages/daemon/test/storage/storage.test.ts
+packages/daemon/test/supervision/windows/owners.test.ts
+packages/daemon/test/supervision/windows/supervisor-windows.test.ts
+packages/daemon/test/supervision/windows/supervisor.test.ts
 packages/daemon/test/updates/catalogue/inventory.test.ts
 packages/daemon/test/updates/catalogue/releases.test.ts
 packages/daemon/test/updates/coordinator.test.ts

@@ -20,13 +20,15 @@ import {
  */
 
 /**
- * `node agent.mjs <marker> <gui.exe> [orphans]`: starts processes attached
+ * `node agent.mjs <marker> <gui.exe> [orphans] [ignoring]`: starts processes attached
  * to its console (a child that inherits it, and a grandchild through a
  * `cmd /c` that inherits it too) and processes that left it (a detached
  * child, and a GUI programme through `cmd /c start`); with `orphans`, also
  * three through intermediates that exit at once: one that stays on the
  * console (`cmd /c start /b`), a detached one (through a short-lived node)
- * and one in a console of its own (PowerShell's Start-Process). Then it
+ * and one in a console of its own (PowerShell's Start-Process); with
+ * `ignoring`, also one through a `cmd /c` that stays on the console and
+ * ignores its close (CTRL_CLOSE_EVENT is Node's SIGHUP on Windows). Then it
  * prints READY and waits; Ctrl-D ends it.
  *
  * Node puts each child it starts without `detached` in a kill-on-close job
@@ -39,7 +41,8 @@ import {
 const AGENT = `
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-const [marker, gui, orphans] = process.argv.slice(2);
+const [marker, gui, ...flags] = process.argv.slice(2);
+const orphans = flags.includes('orphans') ? 'orphans' : undefined;
 const node = process.execPath;
 const keep = 'setInterval(()=>{},1e9)';
 const env = { ...process.env, M: marker, PUDDLE_TREE_MARKER: marker };
@@ -54,6 +57,9 @@ spawn(node, ['-e', keep, marker + ':inherit'], { stdio: 'ignore' });
 cmd('""' + node + '" -e "' + keep + '" "%M%:grandchild""');
 spawn(node, ['-e', keep, marker + ':detached'], { stdio: 'ignore', detached: true, windowsHide: true }).unref();
 cmd('start "" "' + gui + '" 120 "%M%:gui"', { windowsHide: true });
+if (flags.includes('ignoring')) {
+  cmd('""' + node + '" -e "process.on(\\'SIGHUP\\',()=>{});' + keep + '" "%M%:ignoring""');
+}
 if (orphans === 'orphans') {
   cmd('start "" /b "' + node + '" -e "' + keep + '" "%M%:orphan-attached"');
   const detach = "require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)', process.env.PUDDLE_TREE_MARKER + ':orphan-detached'], { detached: true, stdio: 'ignore', windowsHide: true }).unref()";
@@ -89,12 +95,24 @@ export interface TreeAgent {
   left: string[];
 }
 
-export async function writeTreeAgent(options: { orphans?: boolean } = {}): Promise<TreeAgent> {
+export async function writeTreeAgent(
+  options: { orphans?: boolean; ignoring?: boolean } = {},
+): Promise<TreeAgent> {
   const marker = mkdtempSync(join(tmpdir(), 'puddle-tree-'));
   const script = join(marker, 'agent.mjs');
   writeFileSync(script, AGENT);
-  const args = [script, marker, await guiProgram(), ...(options.orphans ? ['orphans'] : [])];
-  const attached = [...ATTACHED, ...(options.orphans ? ORPHANS_ATTACHED : [])];
+  const args = [
+    script,
+    marker,
+    await guiProgram(),
+    ...(options.orphans ? ['orphans'] : []),
+    ...(options.ignoring ? ['ignoring'] : []),
+  ];
+  const attached = [
+    ...ATTACHED,
+    ...(options.orphans ? ORPHANS_ATTACHED : []),
+    ...(options.ignoring ? ['ignoring'] : []),
+  ];
   const left = [...LEFT, ...(options.orphans ? ORPHANS_LEFT : [])];
   return { marker, script, args, size: attached.length + left.length, attached, left };
 }

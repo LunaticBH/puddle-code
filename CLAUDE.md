@@ -12,6 +12,7 @@ packages/
 │              # truth for API shapes) + PROTOCOL_VERSION — read its PROTOCOL.md before schema changes
 ├── daemon/    # puddled: Hono HTTP/WS server, PTY manager, worktree manager, SQLite
 │   ├── src/storage/      # capacity monitoring, admission checks and bounded runtime persistence recovery
+│   ├── src/supervision/windows/ # resident Windows supervisor core: owner start/stop/reap/re-adoption on its proven pipe
 │   ├── src/security/     # private host control, process claims, connection leases and resource revocation
 │   ├── src/updates/operations/ # durable host-update state, exact approval/dispatch and bounded history
 │   ├── src/updates/worker/ # pinned one-shot updater and exact component activation

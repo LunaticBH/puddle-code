@@ -88,6 +88,8 @@ beforeAll(async () => {
       'fake-codex': join(packageRoot, 'test/helpers/runtime-codex.ts'),
       'daemon-owner': join(packageRoot, 'test/helpers/runtime-daemon.ts'),
       'memory-owner': join(packageRoot, 'test/helpers/runtime-memory-owner.ts'),
+      // The resident Windows supervisor (S2-8), allowed to start this bundle's owners.
+      supervisor: join(packageRoot, 'test/helpers/windows-supervisor-entry.ts'),
     },
     outdir: bundleDir,
     outExtension: { '.js': '.mjs' },
