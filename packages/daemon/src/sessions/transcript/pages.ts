@@ -1,4 +1,9 @@
-import type { TranscriptEntry, TranscriptTail } from '@puddle/shared';
+import {
+  TRANSCRIPT_LIMITS,
+  TRANSCRIPT_PAGE_LIMITS,
+  type TranscriptEntry,
+  type TranscriptTail,
+} from '@puddle/shared';
 import { backwardChain, forwardChain, type ChainLine, type ChainResult } from './chain.js';
 import type { TranscriptChainLink } from './chain.js';
 import {
@@ -35,17 +40,39 @@ import { computeTail } from './tail.js';
  * `after` at that cursor.
  *
  * Bounds: at most `limit` entries (1 to 200) except that a page always holds
- * at least one line, a reply of at most 256 KiB, and per page at most 8 MiB
+ * at least one line, a page that leaves the service room for its events and
+ * conflict copies within the 256 KiB reply, and per page at most 8 MiB
  * of backward scanning plus 8 MiB of line reading (one line may run on to
  * 8 MiB plus a chunk, see `readLines`), and for a page that reaches the end
  * 1 MiB each of tail scanning and reading. A line whose entries alone would
  * break the entry or byte bound becomes one `oversized` entry, never a silent
  * gap. Reads yield to the event loop between lines.
  */
+/** JSON bytes of one string character at worst: a control character or a lone surrogate. */
+const ESCAPED_CHAR_BYTES = 6;
+
+/**
+ * The most bytes the transcript service adds to a page: 50 events, each with
+ * a 64-character time and two 64-character account labels escaped at worst,
+ * and eight conflict copy labels likewise, plus their keys. The page builder
+ * leaves this room, so the service never has to drop an event to keep the
+ * reply within 256 KiB.
+ */
+const SERVICE_BYTES =
+  TRANSCRIPT_PAGE_LIMITS.events *
+    (128 +
+      ESCAPED_CHAR_BYTES *
+        (TRANSCRIPT_LIMITS.timestampChars + 2 * TRANSCRIPT_PAGE_LIMITS.eventLabelChars)) +
+  TRANSCRIPT_PAGE_LIMITS.conflictCopies *
+    (8 + ESCAPED_CHAR_BYTES * TRANSCRIPT_PAGE_LIMITS.conflictLabelChars) +
+  256;
+
 export const PAGE_LIMITS = Object.freeze({
   defaultLimit: 50,
   maxLimit: 200,
   replyBytes: 256 * 1024,
+  /** Room left in the reply for the service's events and conflict copies (`SERVICE_BYTES`). */
+  serviceBytes: SERVICE_BYTES,
   /**
    * Room left in the reply for everything that is not an entry: `chain` up to
    * 12 KiB, two cursors of 1 KiB, the tail, 33 hidden labels of at most 64
@@ -143,7 +170,9 @@ interface Context {
   placeholder: string;
 }
 
-const ENTRY_BYTES = PAGE_LIMITS.replyBytes - PAGE_LIMITS.reserveBytes;
+/** The page alone, leaving room for what the service adds. */
+const PAGE_BYTES = PAGE_LIMITS.replyBytes - PAGE_LIMITS.serviceBytes;
+const ENTRY_BYTES = PAGE_BYTES - PAGE_LIMITS.reserveBytes;
 /** Line reads hash the bytes before each line boundary as cursors do. */
 const BOUNDARY = { bytes: CURSOR_LIMITS.hashBytes, hash: cursorHash };
 
@@ -482,12 +511,13 @@ function capChain(chain: readonly string[]): string[] {
 }
 
 /**
- * The reply bound, checked on the finished page. The entry budget and the
- * reserve keep a page within it, so this only drops older `chain` uuids if
- * escaped text made the other fields larger than the reserve allows.
+ * The page bound (the reply bound less the service's room), checked on the
+ * finished page. The entry budget and the reserve keep a page within it, so
+ * this only drops older `chain` uuids if escaped text made the other fields
+ * larger than the reserve allows.
  */
 function fitReply(page: TranscriptPage): TranscriptPage {
-  let excess = Buffer.byteLength(JSON.stringify(page), 'utf8') - PAGE_LIMITS.replyBytes;
+  let excess = Buffer.byteLength(JSON.stringify(page), 'utf8') - PAGE_BYTES;
   let drop = 0;
   while (excess > 0 && drop < page.chain.length) {
     excess -= Buffer.byteLength(JSON.stringify(page.chain[drop]), 'utf8') + 1;

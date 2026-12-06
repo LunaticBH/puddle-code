@@ -547,6 +547,26 @@ describe('active chain', () => {
 });
 
 describe('bounds', () => {
+  // The page leaves the service room for its events and conflict copies.
+  const pageBytes = PAGE_LIMITS.replyBytes - PAGE_LIMITS.serviceBytes;
+
+  it('leaves room for fifty events and eight conflict copies escaped at worst', () => {
+    const label = '\u0001'.repeat(64);
+    const event = {
+      id: Number.MAX_SAFE_INTEGER,
+      at: '\u0001'.repeat(64),
+      marker: 'account_switch',
+      from: label,
+      to: label,
+    };
+    const extra = {
+      events: Array.from({ length: 50 }, () => event),
+      conflict_copies: Array.from({ length: 8 }, () => '\ud800'.repeat(71)),
+      conflict_copies_truncated: false,
+    };
+    expect(Buffer.byteLength(JSON.stringify(extra))).toBeLessThanOrEqual(PAGE_LIMITS.serviceBytes);
+  });
+
   it('holds a reply under 256 KiB', async () => {
     const t = new ClaudeTranscriptBuilder();
     for (let index = 0; index < 30; index += 1) t.user(`${index} ${'y'.repeat(60 * 1024)}`);
@@ -554,7 +574,7 @@ describe('bounds', () => {
     const ids: string[] = [];
     let result = await page({ limit: 200 });
     for (;;) {
-      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(PAGE_LIMITS.replyBytes);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(pageBytes);
       ids.unshift(...result.entries.map((entry) => entry.id));
       if (!result.older) break;
       result = await page({ limit: 200, before: result.older });
@@ -569,7 +589,7 @@ describe('bounds', () => {
     // 128-character uuids fill `chain`, and entries sit just under the entry budget per line.
     for (let index = 0; index < 400; index += 1) {
       const uuid = `${String(index).padStart(6, '0')}${'u'.repeat(122)}`;
-      t.user(`${index} ${'y'.repeat(700)}`, { uuid });
+      t.user(`${index} ${'y'.repeat(400)}`, { uuid });
     }
     await t.write(file);
     let result = await buildTranscriptPage(claudeChatTranscript, {
@@ -580,7 +600,7 @@ describe('bounds', () => {
     });
     expect(result.entries.length).toBeGreaterThan(100);
     for (let step = 0; step < 3; step += 1) {
-      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(PAGE_LIMITS.replyBytes);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(pageBytes);
       if (!result.older) break;
       result = await buildTranscriptPage(claudeChatTranscript, {
         path: file,

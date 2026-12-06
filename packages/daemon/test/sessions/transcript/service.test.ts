@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { transcriptEntrySchema, type Account } from '@puddle/shared';
+import {
+  TRANSCRIPT_PAGE_LIMITS,
+  transcriptEntrySchema,
+  transcriptPageSchema,
+  type Account,
+} from '@puddle/shared';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { claudeChatTranscript } from '../../../src/agents/claude-code/transcript/hooks.js';
@@ -308,9 +313,11 @@ describe('TranscriptService', () => {
     expect(page.events.at(-1)!.at).toBe('2026-12-06T11:00:59.000Z');
   });
 
-  it('drops the far side of the events when they would push the reply over 256 KiB', async () => {
-    await writeTranscript(1);
-    // A label of control characters is escaped to six bytes each in JSON.
+  it('keeps all fifty events and eight copies beside a page that fills its entry budget', async () => {
+    const builder = new ClaudeTranscriptBuilder(REF);
+    for (let index = 0; index < 30; index += 1) builder.user(`${index} ${'y'.repeat(56 * 1024)}`);
+    await builder.write(join(storeDir, `${REF}.jsonl`));
+    // Labels of control characters and lone surrogates escape to six bytes each.
     accounts.set(3, { config_dir: configDir, label: '\u0001'.repeat(64) });
     for (let index = 0; index < 60; index += 1)
       recordAt(
@@ -319,47 +326,68 @@ describe('TranscriptService', () => {
         { from_account: 3, to_account: 3 },
         new Date(Date.parse('2026-12-06T11:00:00.000Z') + index * 1000).toISOString(),
       );
-    // A page whose entries already fill the page builder's own budget.
-    const full = (page: TranscriptPage, olderCursor: string | null): TranscriptPage => ({
-      ...page,
-      older: olderCursor,
-      entries: Array.from({ length: 4 }, (_, index) => ({
-        ...page.entries[0]!,
-        id: `big-${index}`,
-        at: '2026-12-06T10:30:00.000Z',
-        kind: 'message' as const,
-        role: 'assistant' as const,
-        parts: [
-          { type: 'text' as const, text: 'x'.repeat(58 * 1024), bytes: 58 * 1024, cut: false },
-        ],
-        message_id: null,
-        model: null,
-        stop_reason: null,
-        thinking_ms: null,
-      })),
-    });
-    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-    const newestBuild: typeof buildTranscriptPage = async (projector, request) =>
-      full(await buildTranscriptPage(projector, request), null);
-    const newest = await new TranscriptService(deps({ build: newestBuild })).page(SESSION, {});
-    expect(bytes(newest)).toBeLessThanOrEqual(256 * 1024);
-    expect(newest.events.length).toBeGreaterThan(0);
-    expect(newest.events.length).toBeLessThan(50);
-    // The newest page keeps the newest events.
-    expect(newest.events.at(-1)!.at).toBe('2026-12-06T11:00:59.000Z');
-    expect(newest.events[0]).toMatchObject({ marker: 'account_switch', from: '\u0001'.repeat(64) });
-
-    // An older page that does not reach the end keeps its oldest events.
-    const olderBuild: typeof buildTranscriptPage = async (projector, request) => {
-      const page = await buildTranscriptPage(projector, { ...request, before: undefined });
-      return { ...full(page, 'eyJ2IjoxfQ'), tail: null };
+    const wide: AgentAdapter = {
+      ...claudeCode,
+      id: 'wide-agent',
+      chatTranscript: {
+        ...claudeChatTranscript,
+        conflictCopyLabel: (entry) => {
+          const match = /\.c([0-9])\.conflict$/.exec(entry);
+          return match ? `${'\ud800'.repeat(70)}${match[1]}` : null;
+        },
+      },
     };
-    const older = await new TranscriptService(deps({ build: olderBuild })).page(SESSION, {
-      before: 'eyJ2IjoxfQ',
-    });
+    for (let index = 0; index < 8; index += 1)
+      await writeFile(join(storeDir, `${REF}.jsonl.c${index}.conflict`), '');
+    sessions.set(SESSION, session(SESSION, { agent_type: 'wide-agent' }));
+    const service = new TranscriptService(
+      deps({ adapters: new AdapterRegistry([claudeCode, wide]) }),
+    );
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+    const newest = await service.page(SESSION, {});
+    expect(newest.entries.length).toBeGreaterThan(1);
+    expect(newest.older).not.toBeNull();
+    expect(newest.events).toHaveLength(50);
+    expect(newest.conflict_copies).toHaveLength(8);
+    expect(newest.conflict_copies_truncated).toBe(false);
+    expect(bytes(newest)).toBeLessThanOrEqual(256 * 1024);
+
+    // An older page keeps the oldest fifty of its window, and none is trimmed for size.
+    const older = await service.page(SESSION, { before: newest.older! });
+    expect(older.tail).toBeNull();
+    expect(older.events).toHaveLength(50);
+    expect(older.events.at(-1)!.at).toBe('2026-12-06T11:00:49.000Z');
     expect(bytes(older)).toBeLessThanOrEqual(256 * 1024);
-    expect(older.events.length).toBeGreaterThan(0);
-    expect(older.events[0]!.at).toBe('2026-12-06T11:00:00.000Z');
+  });
+
+  it('leaves out a conflict copy label the shared schema would refuse', async () => {
+    await writeTranscript(2);
+    const odd: AgentAdapter = {
+      ...claudeCode,
+      id: 'odd-agent',
+      chatTranscript: {
+        ...claudeChatTranscript,
+        conflictCopyLabel: (entry) =>
+          entry.endsWith('.a.conflict')
+            ? 'home'
+            : entry.endsWith('.b.conflict')
+              ? 'bad\u0001label'
+              : entry.endsWith('.c.conflict')
+                ? 'l'.repeat(TRANSCRIPT_PAGE_LIMITS.conflictLabelChars + 1)
+                : entry.endsWith('.d.conflict')
+                  ? 'a label with spaces'
+                  : null,
+      },
+    };
+    for (const tag of ['a', 'b', 'c', 'd'])
+      await writeFile(join(storeDir, `${REF}.jsonl.${tag}.conflict`), '');
+    sessions.set(SESSION, session(SESSION, { agent_type: 'odd-agent' }));
+    const page = await new TranscriptService(
+      deps({ adapters: new AdapterRegistry([claudeCode, odd]) }),
+    ).page(SESSION, {});
+    expect(page.conflict_copies).toEqual(['a label with spaces', 'home']);
+    expect(transcriptPageSchema.safeParse(page).success).toBe(true);
   });
 
   it('lists conflict copies beside the transcript on the newest page only', async () => {

@@ -39,7 +39,8 @@ answers with `transcriptPageSchema`: one page of the session's chat history with
 (the `transcriptEntrySchema` union, including `tool_call.subagent` and `tool_result.agent_id`),
 `older` and `newer` cursors, `pending`, the leaf, the page's chain uuids, hidden counts by
 label, newer record versions, `events` (`transcriptEventSchema`), the `tail`, the conflict
-copy labels and `rebranch`. The query is `transcriptPageQuerySchema`: at most one of `before`
+copy labels (`transcriptConflictLabelSchema`: 1 to 71 characters with no control characters,
+in the adapter's own form) and `rebranch`. The query is `transcriptPageQuerySchema`: at most one of `before`
 and `after` (opaque cursors of at most 1 KiB) and a decimal `limit` from 1 to 200. Any other
 or repeated key is 400 `transcript_invalid_request`. Errors are 404 `transcript_unsupported`
 (no transcript reader for the session), 404 `transcript_unavailable`, 409

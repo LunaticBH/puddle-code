@@ -353,12 +353,25 @@ export const TRANSCRIPT_PAGE_LIMITS = Object.freeze({
   events: 50,
   eventLabelChars: 64,
   conflictCopies: 8,
+  /** A conflict copy label, in any adapter's own form. */
+  conflictLabelChars: 71,
   refChars: 128,
   /** The whole reply, measured as UTF-8 JSON. */
   replyBytes: 256 * 1024,
 });
 
 const P = TRANSCRIPT_PAGE_LIMITS;
+
+/**
+ * A conflict copy label. The form belongs to the agent adapter, so the shared
+ * schema bounds it only: 1 to 71 characters and no control characters.
+ */
+export const transcriptConflictLabelSchema = z
+  .string()
+  .min(1)
+  .max(P.conflictLabelChars)
+  // eslint-disable-next-line no-control-regex -- Labels are shown as text, never control codes.
+  .regex(/^[^\u0000-\u001f\u007f-\u009f]+$/);
 
 /**
  * A placement event the chat shows as a marker: where a native switch came
@@ -412,9 +425,7 @@ export const transcriptPageSchema = z.object({
     }),
   events: z.array(transcriptEventSchema).max(P.events),
   tail: transcriptTailSchema.nullable(),
-  conflict_copies: z
-    .array(z.string().regex(/^[A-Za-z0-9._-]{1,64}(?:-[0-9]{1,6})?$/))
-    .max(P.conflictCopies),
+  conflict_copies: z.array(transcriptConflictLabelSchema).max(P.conflictCopies),
   conflict_copies_truncated: z.boolean(),
   rebranch: z.boolean(),
 });

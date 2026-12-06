@@ -2,6 +2,7 @@ import { opendir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import {
   TRANSCRIPT_PAGE_LIMITS,
+  transcriptConflictLabelSchema,
   type Account,
   type Session,
   type TranscriptEvent,
@@ -221,15 +222,12 @@ export class TranscriptService {
         newest(query) && !page.pending
           ? await conflictCopies(hooks, target.path, ref)
           : { labels: [], truncated: false };
-      return fitReply(
-        {
-          ...page,
-          events,
-          conflict_copies: copies.labels,
-          conflict_copies_truncated: copies.truncated,
-        },
-        newest(query) || page.tail !== null,
-      );
+      return checkReply({
+        ...page,
+        events,
+        conflict_copies: copies.labels,
+        conflict_copies_truncated: copies.truncated,
+      });
     }
   }
 
@@ -375,24 +373,15 @@ const newest = (query: TranscriptPageQuery) =>
 const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 /**
- * The page builder holds the page itself to the 256 KiB reply bound, but the
- * events and conflict copies come on top of it. When they would pass the
- * bound, events are dropped from the far side (the oldest on a page that keeps
- * the newest, else the newest), then the copies, which are marked truncated.
- * It takes a page that fills its own budget and many events. An event dropped
- * here may still show on the neighbouring page, because event windows overlap.
+ * The page builder leaves room in the 256 KiB reply for the most events and
+ * conflict copies the service can add (`PAGE_LIMITS.serviceBytes`), so no
+ * event is ever dropped to fit. A reply over the bound would be a bug in that
+ * sum, and it is refused rather than trimmed, so nothing goes missing silently.
  */
-function fitReply(page: TranscriptServicePage, keepNewest: boolean): TranscriptServicePage {
-  let over = jsonBytes(page) - TRANSCRIPT_PAGE_LIMITS.replyBytes;
-  if (over <= 0) return page;
-  const events = [...page.events];
-  while (over > 0 && events.length) {
-    const dropped = keepNewest ? events.shift() : events.pop();
-    // The event and the comma beside it, when one is left.
-    over -= jsonBytes(dropped) + (events.length ? 1 : 0);
-  }
-  if (over <= 0) return { ...page, events };
-  return { ...page, events, conflict_copies: [], conflict_copies_truncated: true };
+function checkReply(page: TranscriptServicePage): TranscriptServicePage {
+  if (jsonBytes(page) <= TRANSCRIPT_PAGE_LIMITS.replyBytes) return page;
+  console.warn('transcript page failed (reply over its bound)');
+  throw new TranscriptServiceError('transcript_unavailable');
 }
 
 /**
@@ -419,7 +408,10 @@ async function conflictCopies(
           break;
         }
         const label = hooks.conflictCopyLabel(entry.name, ref);
-        if (label !== null) found.push(label);
+        // A label the shared schema would refuse is left out, so one odd name
+        // never makes a browser reject the whole page.
+        if (label !== null && transcriptConflictLabelSchema.safeParse(label).success)
+          found.push(label);
       }
     } finally {
       await dir.close().catch(() => undefined);

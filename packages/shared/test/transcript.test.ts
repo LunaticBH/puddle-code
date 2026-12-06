@@ -248,9 +248,25 @@ describe('transcript page (protocol 28.45)', () => {
     expect(refused({ ...page, hidden_types: types })).toBe(true);
     expect(refused({ ...page, hidden_types: { ['t'.repeat(65)]: 1 } })).toBe(true);
     expect(refused({ ...page, hidden_types: { 'frame-link': -1 } })).toBe(true);
-    expect(refused({ ...page, conflict_copies: ['../home'] })).toBe(true);
+    expect(refused({ ...page, conflict_copies: [''] })).toBe(true);
+    expect(refused({ ...page, conflict_copies: ['bad\u0001label'] })).toBe(true);
+    expect(refused({ ...page, conflict_copies: ['l'.repeat(L.conflictLabelChars + 1)] })).toBe(
+      true,
+    );
     expect(refused({ ...page, agent_session_ref: 'r'.repeat(L.refChars + 1) })).toBe(true);
     expect(refused({ ...page, older: 'not a cursor' })).toBe(true);
+  });
+
+  it('accepts conflict copy labels in any adapter form within the generic bound', () => {
+    const L = TRANSCRIPT_PAGE_LIMITS;
+    for (const label of [
+      'a label with spaces',
+      'rollout~home-1234567',
+      'l'.repeat(L.conflictLabelChars),
+    ])
+      expect(transcriptPageSchema.safeParse({ ...page, conflict_copies: [label] }).success).toBe(
+        true,
+      );
   });
 
   it('refuses events that carry ids or an unknown marker', () => {
