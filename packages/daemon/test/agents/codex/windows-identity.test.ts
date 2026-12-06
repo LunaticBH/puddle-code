@@ -66,6 +66,25 @@ describe('Codex rollouts on Windows', () => {
     expect((await rolloutsFor(cfg, 'C:/Users/a/wt', 'win32')).map((r) => r.id)).toEqual([UUID]);
     expect(await rolloutsFor(cfg, 'C:/Users/a/wt', 'linux')).toEqual([]);
   });
+
+  it('passes over a rollout whose recorded directory is not a string, keeping the rest', async () => {
+    const cfg = scratch();
+    const day = join(cfg, 'sessions', '2026', '12', '06');
+    mkdirSync(day, { recursive: true });
+    const other = '019a0000-0000-7000-8000-000000000002';
+    const third = '019a0000-0000-7000-8000-000000000003';
+    // Written by another tool or torn: a number and a null where a path belongs.
+    const rollout = (time: string, id: string, cwd: unknown) =>
+      writeFileSync(
+        join(day, `rollout-2026-12-06T${time}-${id}.jsonl`),
+        JSON.stringify({ type: 'session_meta', payload: { id, cwd } }) + '\n',
+      );
+    rollout('09-00-00', other, 42);
+    rollout('09-30-00', third, null);
+    rollout('10-00-00', UUID, 'C:\\Users\\A\\WT');
+    expect((await rolloutsFor(cfg, 'C:/Users/a/wt', 'win32')).map((r) => r.id)).toEqual([UUID]);
+    expect(await rolloutsFor(cfg, 'C:/Users/a/wt', 'linux')).toEqual([]);
+  });
 });
 
 describe('Codex foreground thread start on Windows', () => {

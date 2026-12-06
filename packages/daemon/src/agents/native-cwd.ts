@@ -14,6 +14,10 @@ export function sameNativeCwd(
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   if (platform !== 'win32') return recorded === worktreePath;
+  // An agent's store is not ours: a header written by another tool, or torn,
+  // may hold a number or null where a path belongs. It names no worktree, as
+  // `===` already says on POSIX; one such record must not throw for the rest.
+  if (typeof (recorded as unknown) !== 'string') return false;
   return sameHostPath(
     withoutVerbatimPrefix(recorded),
     withoutVerbatimPrefix(worktreePath),
