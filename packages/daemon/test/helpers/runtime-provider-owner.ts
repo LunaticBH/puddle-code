@@ -12,6 +12,7 @@ import {
   runtimeTerminalTestAdapter,
 } from './runtime-test-adapter.js';
 import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
+import { runtimeContinueTestAdapter } from './runtime-continue-adapter.js';
 
 const args = process.argv.slice(2);
 // The fixture records host.limitCondition() after every change, so tests can
@@ -49,6 +50,7 @@ const host = await RuntimeHost.start(
     runtimePresetTestAdapter,
     runtimeTerminalTestAdapter,
     runtimeMigrationTestAdapter,
+    runtimeContinueTestAdapter,
   ]),
 );
 started = host;

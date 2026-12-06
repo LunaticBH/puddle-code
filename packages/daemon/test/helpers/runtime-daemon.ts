@@ -15,6 +15,7 @@ import {
   runtimeTerminalTestAdapter,
 } from './runtime-test-adapter.js';
 import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
+import { runtimeContinueTestAdapter } from './runtime-continue-adapter.js';
 
 // Only the isolated test home and sanitised fixture environment are used.
 const home = process.argv[3]!;
@@ -72,6 +73,7 @@ const daemon = await startDaemon({
     runtimePresetTestAdapter,
     runtimeTerminalTestAdapter,
     runtimeMigrationTestAdapter,
+    runtimeContinueTestAdapter,
   ],
   runtime,
 });

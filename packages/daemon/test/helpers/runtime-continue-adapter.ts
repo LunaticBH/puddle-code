@@ -1,0 +1,79 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { atomicPrivateJson, privateDirectory } from '@puddle/shared/node';
+import type { AgentAdapter, LifecycleLaunchContext } from '../../src/agents/adapter.js';
+import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { runtimeTestAdapter } from './runtime-test-adapter.js';
+import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
+
+/** One store key for the whole fixture, like every worktree of one repository. */
+export const CONTINUE_STORE_KEY = 'continue-fixture-repo';
+
+const storeParent = (configDir: string) => join(configDir, 'projects');
+export const continueTranscript = (configDir: string, ref: string) =>
+  join(storeParent(configDir), CONTINUE_STORE_KEY, `${ref}.jsonl`);
+
+/**
+ * The agent's shell writes its transcript into the account's store directory on
+ * a fresh launch and requires it on resume. It records the arguments the owner
+ * built, so a test can see the resume prompt, then runs a plain shell.
+ */
+async function prepare(context: LifecycleLaunchContext) {
+  const config = context.account.config_dir;
+  privateDirectory(config);
+  const ref = context.resumeRef ?? context.opts.sessionId;
+  const transcript = continueTranscript(config, ref);
+  if (context.resumeRef) {
+    if (!existsSync(transcript))
+      throw new Error('The fixture transcript is not visible from this account');
+  } else {
+    mkdirSync(dirname(transcript), { recursive: true, mode: 0o700 });
+    writeFileSync(transcript, '{"type":"user","text":"fixture"}\n', { mode: 0o600 });
+  }
+  atomicPrivateJson(join(config, `${context.opts.sessionId}.launch-args.json`), {
+    args: context.args,
+    resumed: !!context.resumeRef,
+  });
+  // The provider control follows native turn signals, as Claude's hooks drive it.
+  const resource = await runtimeTestAdapter.prepareLifecycleLaunch!({
+    ...context,
+    env: { ...context.env, PUDDLE_TEST_NATIVE_TURNS: '1' },
+  });
+  return { ...resource, binary: '/bin/sh', args: [] };
+}
+
+/**
+ * Two accounts of this provider share one conversation store through the
+ * daemon's `ConversationShare`, and nothing copies a conversation between them.
+ * Login and usage are Claude's own checks (`claude auth status`, `claude -p
+ * /usage`), so a test answers them with a fake `claude` on the daemon's PATH.
+ * A failed turn is classified with Claude's `limitFailure` patterns.
+ */
+export const runtimeContinueTestAdapter: AgentAdapter = {
+  ...runtimeMigrationTestAdapter,
+  id: 'runtime-continue-test',
+  displayName: 'Runtime continue test',
+  binary: 'claude',
+  statusPatterns: {
+    ...runtimeTestAdapter.statusPatterns,
+    limitFailure: claudeCode.statusPatterns.limitFailure!,
+  },
+  resumeArgs: (ref, opts) => ['--resume', ref, ...(opts.prompt !== undefined ? [opts.prompt] : [])],
+  checkLoggedIn: (account) => claudeCode.checkLoggedIn!(account),
+  subscriptionUsage: (account) => claudeCode.subscriptionUsage!(account),
+  hasConversation: (ref, account) => existsSync(continueTranscript(account.config_dir, ref)),
+  migrateSession: undefined,
+  conversationShare: {
+    storeParent: (account) => storeParent(account.config_dir),
+    locateStoreDir: (ref, account) =>
+      existsSync(continueTranscript(account.config_dir, ref))
+        ? join(storeParent(account.config_dir), CONTINUE_STORE_KEY)
+        : null,
+    sessionFiles: (ref, storeDir) => ({
+      inStore: [join(storeDir, `${ref}.jsonl`)],
+      perAccount: [],
+    }),
+  },
+  prepareLifecycleLaunch: prepare,
+  prepareHeadlessLaunch: undefined,
+};

@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a and P14b built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b and P14c built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -27,7 +27,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P13 status line rate limits | done. P14a's target selection reads the windows. Needs a real signed-in payload to confirm | unit tests in WSL (Linux) that run the helper on fixed payloads, see Automated coverage. Window shape read from the strings of the 2.1.303 binary, nothing run | `claude-code/statusline.ts` (`CLAUDE_STATUSLINE_SOURCE`, `readLiveRateLimits`) |
 | P14a target selection | done. The P14b coordinator calls it. Needs real accounts at their limits to confirm | unit tests in WSL (Linux) with the real Claude adapter and a fake `claude` on a PATH that holds nothing else, see Automated coverage | `sessions/migration/target.ts` (`selectContinueTarget`), `db/stores/runtime-limits.ts` (`accountsLimitedSince`), `agents/adapter.ts` (`liveRateLimits`), `claude-code/index.ts` |
 | P14b auto-continue coordinator with claim and guards | done. Off by default. Needs real accounts at their limits and a captured `StopFailure` payload to confirm (fact 2) | unit tests in WSL (Linux) against a real database with target selection, preflight and migration injected, plus the strict review in the migration service and the maintenance order, see Automated coverage | `sessions/migration/auto-continue.ts` (`AutoContinue`), `db/stores/auto-continue.ts`, `db/migrations/054-auto-continue.ts`, `sessions/migration/service.ts` (`refuseInterruption`, `preflightInterrupts`), `updates/maintenance/daemon.ts`, `daemon.ts`, `shared/src/api/profiles.ts` (`autoContinue`, `autoContinueTemplate`, `continuePromptRefusal`), `http/routes/profiles.ts`, `web/src/features/settings/sections/sessions.tsx` |
-| P14c owner-level run with two fake accounts | not started | | |
+| P14c owner-level run with two fake accounts | done. Test only, no behaviour change. Proves the path against a fake `StopFailure`-shaped signal, so a captured payload is still needed (fact 2) | owner-process test in WSL (Linux): a real daemon process, real independent runtime owners, a real conversation store shared by two accounts and a fake `claude` on a PATH without the real binary, see Automated coverage | `test/sessions/migration/auto-continue-owner.test.ts`, `test/helpers/runtime-continue-adapter.ts`, `test/helpers/runtime-migration-daemon.ts` (harness taken out of `owner.test.ts`), `test/helpers/runtime-daemon.ts` and `runtime-provider-owner.ts` (fixture registered) |
 | P15a parity route | not started | | |
 | P15b parity panel | not started | | |
 | P16 MCP server sync | not started | | |
@@ -371,6 +371,15 @@ Each package adds its test files, the harness and the result here.
 - Neighbours: every file in `sessions/migration/`, `sessions/pre-launch.test.ts`, `sessions/handoff.test.ts`, `updates/maintenance/`, `db/`, `http/profile-settings-routes.test.ts`, `runtime/controller/session-limit.test.ts`, `sessions/notification-limit.test.ts`, `host/lifecycle/shutdown.test.ts`, `agents/agent-not-installed.test.ts` and `sessions/migration/owner.test.ts`, which start a real daemon with the coordinator wired in. All passed. No adapter changed, so `test/agents/` and `terminal-agent-monitor.test.ts` were not rerun.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P14c (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/sessions/migration/auto-continue-owner.test.ts` (2 tests, new). Each starts the test daemon as its own process (`daemon-owner.mjs`) with the independent runtime launcher, so the session runs in a real runtime owner process. Two accounts of a new fixture provider, `runtime-continue-test`, share one conversation store through the daemon's real `ConversationShare`. The fixture has no `migrateSession`, so nothing copies the conversation. The provider's login and usage checks are Claude's own `checkLoggedIn` and `subscriptionUsage`, answered by a fake `claude` that logs each call. It is first on the daemon's PATH, and the test checks that `/usr/bin`, `/bin`, `/usr/sbin` and `/sbin` hold no `claude` before the daemon starts. A failed turn is classified with Claude's `limitFailure` patterns. The test posts a `turn_start` and then a `turn_failed` with `error: "rate_limit"` to the owner's signal endpoint, the request Claude's turn hook sends for a `StopFailure`.
+- Case one, auto-continue on: the owner records a `hook` limit, and the daemon claims it once as `switched` with the other account as target. It records one `migrated` event, stops the source owner and resumes the same conversation in a new owner on the target account. That owner's `launch.json` carries the default continue message as `provider.prompt`, and the owner built `--resume <ref> <message>`. The transcript sits in the profile's canonical store and both accounts' store entries are links to it. The fake `claude` was asked `auth status` and `-p /usage` for the target, and never `/usage` for the source.
+- Case two, auto-continue off: the limit is claimed as `disabled`, the session keeps its account and owner, nothing is migrated and no `/usage` probe runs.
+- Seen failing: the test was written after P14b, so it passed on its first run. Two deliberate changes to the code made it fail, and it passed again once each was undone. Dropping the prompt in the coordinator failed case one on the `launch.json` prompt. Recording a failed turn as `screen` evidence instead of `hook` failed both cases, since the coordinator never lists screen rows.
+- Neighbours: every file in `sessions/migration/` (including `owner.test.ts`, whose harness moved into `helpers/runtime-migration-daemon.ts`), `runtime/execution/limit-owner.test.ts`, `runtime/controller/session-controls.test.ts` and `runtime/controller/notifications.test.ts` (11 files, 123 tests passed). The fixture registry gained an adapter, so the whole `test/agents/` folder and `sessions/terminal-agent-monitor.test.ts` ran too (49 files passed and 4 skipped, 552 tests passed and 9 skipped). `claude-code/transcript-io.test.ts`, in the recorded baseline, passed in this run.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -391,10 +400,19 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 
 Each package lists here what it could not verify and why.
 
+### P14c
+
+- Claude itself. The fixture runs a plain shell in the agent terminal, not `claude`, and the test posts the limit signal straight to the owner's signal endpoint. Claude's turn hook script (`puddle-turn.mjs`) reading a real `StopFailure` payload is not part of the run, and that payload is still unknown (fact 2).
+- The retention floor, shared config and the per-launch `--settings` file. The fixture provider has none of those hooks, and its config directories sit outside the profiles tree, so the pre-launch step does nothing for it. P2, P8 and P8b cover them on their own.
+- Target selection from a live status line report. The fake `claude` answers `/usage` only, and no `puddle-status.json` is written. P14a covers the report.
+- A refusal through the owner path: background commands, a running turn, the guards and the switch-back rule. The coordinator test covers them with injected parts, and `owner.test.ts` covers a live preflight refusal for a manual move.
+- That the resumed agent starts a turn with the message. The fixture only records the arguments it was given (fact 11).
+- Windows and macOS. Only Linux ran the test.
+
 ### P14b
 
 - A real limit. The coordinator acts only on `hook` and `status_row` rows. Nothing produces `status_row` yet (P9a), and the hook source depends on the `StopFailure` payload, which was never captured on a signed-in account (fact 2). Until it is, auto-continue may never fire on a real limit, or may fire on a transient 429 that Claude also reports as `rate_limit` (P9a note). The guards bound the second case.
-- The whole path through a running daemon and runtime owner. The coordinator test injects target selection, the preflight and the migration, and the daemon start-up tests only show it is wired in and closes cleanly. P14c covers the owner-level run.
+- The whole path through a running daemon and runtime owner. The coordinator test injects target selection, the preflight and the migration, and the daemon start-up tests only show it is wired in and closes cleanly. P14c now covers the owner-level run with a fake provider.
 - That Claude submits the continue message as the first turn after `--resume` on 2.1.303 (fact 11, pinned at 2.1.208 only).
 - That Claude's own wait-and-continue does not also act once Puddle has moved the session.
 - The Settings switch and message in a browser. Only the version gate has a unit test. The preview was not opened.

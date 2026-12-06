@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a and P14b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b and P14c built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -780,3 +780,13 @@ Taken 2026-12-05.
 - A change that arrived during a pass was dropped, and a pass that decided every row it listed scheduled nothing more. A limit observed while another session's switch was running could then wait for an unrelated change and expire without a notice. The coordinator now remembers a change seen during a pass and starts another pass when it ends. A full page of pending rows also schedules the next poll, so rows after the first page are not left until a change.
 - A row whose session, account or profile settings could not be read was polled every two seconds until the limit cleared, with a log line each time, because the age check came after those reads. It is now recorded as `expired` once its deadline passes, with no notice, and the log line is written once per limit.
 - The full-page poll has no test of its own: it would need 32 sessions with open limits in the fixture.
+
+2026-12-05, P14c:
+
+- The provider in the run is a test adapter, `runtime-continue-test`, not the Claude adapter. Its agent terminal runs a plain shell, and the test posts the native turn signals to the owner's signal endpoint itself. Claude's turn hook script never runs, so the `StopFailure` payload it would read is assumed, as the design says (fact 2). The adapter takes from Claude what decides the switch: `limitFailure`, `checkLoggedIn` and `subscriptionUsage`. The last two are answered by a fake `claude` on the daemon's PATH.
+- "Two fake accounts that share a store" is the daemon's real `ConversationShare`. The fixture provider has share hooks and no `migrateSession`, so the store is adopted and linked into the target during the migration, and nothing copies the conversation.
+- The pre-launch step does nothing for this provider. It has no retention, shared config or launch settings hooks, and its config directories are outside the profiles tree, where those hooks would refuse to write.
+- A second case runs with auto-continue off and checks the limit is claimed as `disabled`, with no switch and no `/usage` probe. The design listed only the switch.
+- The daemon harness of `owner.test.ts` moved into `test/helpers/runtime-migration-daemon.ts`, with options for the provider and the daemon's PATH, so both files share it.
+- The test passed on its first run, because P14b already built the behaviour. Two deliberate code changes showed it fails for the right reasons.
+- Nothing in the design turned out wrong in this run. The run depends on one rule the design leaves implicit: a `turn_failed` counts only when the provider control accepted the turn start for the conversation the owner already knows, here the preset ref bound at launch.
