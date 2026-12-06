@@ -180,6 +180,23 @@ describe('a windows owner through the supervisor', () => {
     }
   });
 
+  it('waits for start-runtime past the client default, within the supervisor answer bound', async () => {
+    // The supervisor answers only once its serial launch queue reaches this
+    // owner (each launch queries the process table), so the 5 s client
+    // default would turn an accepted, queued start into `unavailable`.
+    const f = fixture();
+    const timeouts: Array<number | undefined> = [];
+    const ask = vi.fn<WindowsSupervisorClient>(async (_home, _verb, options) => {
+      timeouts.push(options?.timeoutMs);
+      return reply({ outcome: 'accepted' });
+    });
+    await start(f, ask);
+    expect(timeouts).toHaveLength(1);
+    expect(timeouts[0]).toBeGreaterThanOrEqual(30_000);
+    // The supervisor keeps an answering socket open for 120 s.
+    expect(timeouts[0]).toBeLessThan(120_000);
+  });
+
   it.each([
     ['refused', reply({ outcome: 'refused', message: 'contained' })],
     ['foreign', { kind: 'foreign' } as const],

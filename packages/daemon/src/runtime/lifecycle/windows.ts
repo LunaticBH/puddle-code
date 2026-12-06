@@ -24,6 +24,15 @@ export type WindowsSupervisorClient = (
 const ask: WindowsSupervisorClient = (home, verb, options) =>
   supervisorRequest(home, verb, { platform: 'win32', ...options });
 
+/**
+ * A `start-runtime` is answered only once the supervisor's serial launch queue
+ * reaches this owner, and each launch before it queries the process table
+ * (up to 8 s), so a restored window or an auto-resume can queue several. The
+ * 5 s client default would turn an accepted, queued start into `unavailable`.
+ * It stays below the supervisor's 120 s answering bound.
+ */
+const START_TIMEOUT_MS = 60_000;
+
 /** A `stop-runtime` waits for the owner's graceful stop (20 s), its end by handle and the reap. */
 const STOP_TIMEOUT_MS = 60_000;
 
@@ -64,7 +73,10 @@ export async function startWindowsRuntime(
   id: string,
   client: WindowsSupervisorClient = ask,
 ): Promise<void> {
-  const answer = await client(home, 'start-runtime', { runtimeId: id });
+  const answer = await client(home, 'start-runtime', {
+    runtimeId: id,
+    timeoutMs: START_TIMEOUT_MS,
+  });
   const reply = proven(answer);
   if (!reply) throw new Error(`The Windows supervisor is ${answer.kind}`);
   if (reply.outcome !== 'accepted' && reply.outcome !== 'already')
