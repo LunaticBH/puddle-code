@@ -1114,3 +1114,29 @@ Open after this re-check:
   test. Until then, treat a shell that outlives its owner under load as possible.
 - The `conpty-helper` case can lose one of its two stand-in processes under load. It has not been
   measured over many runs.
+
+### Merge of upstream `0a8fd1f0` (2026-12-06)
+
+Upstream added three commits after v0.5.11: lower SSH bandwidth use, terminal fitting when a
+divider drag ends, and terminals that stay responsive during release cleanup. They are merged in
+`653fcb15`. Two files conflicted. `CHANGELOG.md` keeps both sides. In
+`packages/cli/src/lib/auth/control-channel.ts` upstream moved the staged helper into
+`host-control-helper.ts`, and this branch keeps its `checkIpcEndpoint` call on the local host pipe.
+The application protocol stays 28.36 and the runtime protocol 1.3.
+
+At `653fcb15`:
+
+- Windows: typecheck, lint and build pass. The shared tests pass (54 files, 445 tests). The daemon
+  gate passes in three parts on the first run (282 files, 2061 tests passed, 95 skipped, none
+  failed, no leftover process). `windows-pty-teardown.test.ts` alone passes 24 of 24.
+- Linux: typecheck, lint and build pass. The whole suite in five shards: 772 test files passed, 6
+  failed and 24 skipped. 5667 tests passed, 7 failed and 212 skipped.
+  - `huddle/authoring/executable` and `updates/continuity/legacy-transition` are in the upstream
+    baseline.
+  - `web test/ports/forward-link.test.ts` is a new upstream failure. Upstream added an `accept`
+    header in `packages/web/src/lib/transport/api.ts` and its test still expects the old headers.
+    This branch does not differ from upstream in either file, and the file fails alone.
+  - `huddle/controller/removal` and `huddle/controller/adoption` failed with
+    `SqliteError: database is locked`, and `runtime/lifecycle/agent-launch` with a wait timeout.
+    These are the timing classes recorded under the earlier re-checks.
+  - The error line of each failing file was read in the shard logs.
