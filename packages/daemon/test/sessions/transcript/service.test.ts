@@ -628,6 +628,25 @@ describe('TranscriptService', () => {
     expect(asked).not.toHaveBeenCalled();
   });
 
+  it('gives an after page that reaches the end the newest events, before its lines or with none', async () => {
+    const builder = await writeTranscript(2);
+    const service = new TranscriptService(deps());
+    const first = await service.page(SESSION, {});
+    // A switch recorded with no new line, as on the old placement of a /clear.
+    recordAt(SESSION, 'native_switched_away', { cause: 'clear' }, '2026-12-06T10:00:05.500Z');
+    const empty = await service.page(SESSION, { after: first.newer! });
+    expect(empty.entries).toEqual([]);
+    expect(empty.events.map((event) => event.marker)).toEqual(['switched_to']);
+    // A migration recorded before the next lines, which are newer than it.
+    recordAt(SESSION, 'migrated', { from_account: 1, to_account: 2 }, '2026-12-06T10:00:06.500Z');
+    builder.user('later question', { at: '2026-12-06T10:00:30.000Z' });
+    builder.assistant([textBlock('later answer')], { at: '2026-12-06T10:00:31.000Z' });
+    await builder.write(join(storeDir, `${REF}.jsonl`));
+    const next = await service.page(SESSION, { after: first.newer! });
+    expect(next.entries).toHaveLength(2);
+    expect(next.events.map((event) => event.marker)).toEqual(['switched_to', 'account_switch']);
+  });
+
   it('frees a slot when a build fails', async () => {
     let calls = 0;
     const build: typeof buildTranscriptPage = async () => {
@@ -639,6 +658,33 @@ describe('TranscriptService', () => {
     for (let round = 0; round < 40; round += 1)
       await expect(service.page(SESSION, {})).rejects.toThrow();
     expect(calls).toBe(40);
+  });
+});
+
+describe('EventStore.onRecord', () => {
+  it('tells listeners the session and type of each inserted event, never the payload', () => {
+    const heard: unknown[][] = [];
+    const stop = events.onRecord((...args) => heard.push(args));
+    events.onRecord(() => {
+      throw new Error('synthetic listener failure');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      events.record(SESSION, 'resumed', { secret: 'synthetic payload' });
+      expect(events.recordOnce(SESSION, 'auto', { n: 1 })).toBe(true);
+      expect(events.recordOnce(SESSION, 'auto', { n: 1 })).toBe(false);
+      expect(heard).toEqual([
+        [SESSION, 'resumed'],
+        [SESSION, 'auto'],
+      ]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('synthetic listener failure');
+      stop();
+      events.record(SESSION, 'migrated', {});
+      expect(heard).toHaveLength(2);
+      expect(events.list(SESSION)).toHaveLength(3);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

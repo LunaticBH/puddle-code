@@ -2,9 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
   transcriptPageSchema,
   type TranscriptEntry,
+  type TranscriptEvent,
   type TranscriptPageResponse,
 } from '@puddle/shared';
-import { chatEntry as e, previewTranscriptReply, transcriptPage } from '../../src/dev/preview/chat';
+import {
+  chatEntry as e,
+  fixtureAt,
+  previewTranscriptReply,
+  transcriptPage,
+} from '../../src/dev/preview/chat';
 import {
   ChatStore,
   type ChatPageQuery,
@@ -15,6 +21,8 @@ import {
 function fakeDaemon(initial: TranscriptEntry[]) {
   const daemon = {
     entries: [...initial],
+    /** Placement events, oldest first, as the daemon's audit rows. */
+    events: [] as TranscriptEvent[],
     ref: 'preview-ref',
     calls: [] as ChatPageQuery[],
     /** Replies to send instead of a page, consumed in order. */
@@ -31,7 +39,7 @@ function fakeDaemon(initial: TranscriptEntry[]) {
       if (query.before) search.set('before', query.before);
       if (query.after) search.set('after', query.after);
       search.set('limit', String(query.limit));
-      const response = previewTranscriptReply(daemon.entries, search);
+      const response = previewTranscriptReply(daemon.entries, search, daemon.events);
       const body = await response.json();
       if (!response.ok) throw apiError(response.status, body.error.code);
       return transcriptPageSchema.parse({ ...body, agent_session_ref: daemon.ref });
@@ -110,6 +118,29 @@ describe('chat store', () => {
     );
     await chat.pullNewer();
     expect(ids(chat)).toEqual([...before, 'u6', 'a7', 'u8', 'u9-late']);
+  });
+
+  it('shows a marker recorded without a new line, and none from before its window (C12)', async () => {
+    const daemon = fakeDaemon(conversation(25));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    expect(chat.getSnapshot().older).not.toBeNull();
+    expect(chat.getSnapshot().events).toEqual([]);
+    // A resume long before the window and a /clear just now, with no new line.
+    daemon.events.push(
+      { id: 1, at: fixtureAt(2.5), marker: 'resumed' },
+      { id: 2, at: fixtureAt(30), marker: 'switched_to', cause: 'clear' },
+    );
+    await chat.pullNewer();
+    expect(ids(chat)).toEqual(conversation(10, 15).map((entry) => entry.id));
+    expect(chat.getSnapshot().events.map((event) => event.id)).toEqual([2]);
+    // Once the start is shown, the earlier marker is in the window and stays.
+    await chat.loadOlder();
+    await chat.loadOlder();
+    expect(chat.getSnapshot().older).toBeNull();
+    expect(chat.getSnapshot().events.map((event) => event.id)).toEqual([1, 2]);
+    await chat.pullNewer();
+    expect(chat.getSnapshot().events.map((event) => event.id)).toEqual([1, 2]);
   });
 
   it('counts each replaced window, and not a pull that extends it', async () => {

@@ -84,6 +84,11 @@ export type FollowerResetReason = 'truncated' | 'replaced' | 'missing';
 export type FollowerEvent =
   /** Complete lines were appended. `end` is the end of the complete lines now. */
   | { type: 'changed'; end: number }
+  /**
+   * A switch, migration or resume of the session was recorded (chat-mode C12).
+   * The file may not have grown, but a page pulled now carries the new marker.
+   */
+  | { type: 'marked' }
   /** What was read before no longer holds: reload the newest page. */
   | { type: 'reset'; reason: FollowerResetReason };
 
@@ -274,6 +279,30 @@ export class TranscriptFollower {
    */
   wake(): void {
     this.hint();
+  }
+
+  /**
+   * Find the transcript again on the next pass, brought forward as a hint is
+   * (no sooner than 100 ms after the last pass started), for a change that may
+   * have moved it: a session list change of its project, or a recorded switch
+   * or migration. Unlike `refresh()` it keeps any backoff for later passes, so
+   * a burst of such changes costs at most one pass per 100 ms.
+   */
+  recheck(): void {
+    if (this.disposed || this.listeners.size === 0) return;
+    this.resolveDue = true;
+    this.hint();
+  }
+
+  /**
+   * A switch, migration or resume of the session was recorded: find the
+   * transcript again soon, and tell subscribers to pull, since the page's
+   * markers changed although the file may not have.
+   */
+  mark(): void {
+    if (this.disposed || this.listeners.size === 0) return;
+    this.recheck();
+    this.emit({ type: 'marked' });
   }
 
   /** Resolves when no pass is running. */
@@ -800,6 +829,21 @@ export class TranscriptFollowers {
   /** Bring a followed session's next pass forward, after a status change. */
   wake(sessionId: string): void {
     this.entries.get(sessionId)?.follower.wake();
+  }
+
+  /** Find a followed session's transcript again soon (`TranscriptFollower.recheck`). */
+  recheck(sessionId: string): void {
+    this.entries.get(sessionId)?.follower.recheck();
+  }
+
+  /** A followed session's markers changed (`TranscriptFollower.mark`). */
+  mark(sessionId: string): void {
+    this.entries.get(sessionId)?.follower.mark();
+  }
+
+  /** The followed session ids, at most 64. */
+  followed(): string[] {
+    return [...this.entries.keys()];
   }
 
   dispose(): void {

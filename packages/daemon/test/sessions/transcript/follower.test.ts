@@ -642,6 +642,60 @@ describe('TranscriptFollower', () => {
     registry.dispose();
   });
 
+  it('finds the transcript again on a recheck no sooner than the hint floor', async () => {
+    status = 'waiting_input';
+    let calls = 0;
+    let found = false;
+    const subject = follower({
+      resolve: async () => {
+        calls += 1;
+        return found ? targetOf() : null;
+      },
+    });
+    const events: FollowerEvent[] = [];
+    subject.subscribe(record(events));
+    await subject.idle();
+    expect(calls).toBe(1);
+    // Missing: the next lookup waits out the backoff.
+    expect(timers.pending()).toEqual([2 * FOLLOWER_LIMITS.idleMs]);
+    found = true;
+    subject.recheck();
+    subject.recheck();
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.hintMs]);
+    timers.advance(FOLLOWER_LIMITS.hintMs);
+    await subject.idle();
+    expect(calls).toBe(2);
+    expect(events).toEqual([{ type: 'changed', end: await size() }]);
+    subject.dispose();
+  });
+
+  it('tells subscribers of a recorded marker and looks again, only while followed', async () => {
+    status = 'waiting_input';
+    let calls = 0;
+    const subject = follower({
+      resolve: async () => {
+        calls += 1;
+        return targetOf();
+      },
+    });
+    const events: FollowerEvent[] = [];
+    const release = subject.subscribe(record(events));
+    await subject.idle();
+    subject.mark();
+    expect(events).toEqual([{ type: 'marked' }]);
+    timers.advance(FOLLOWER_LIMITS.hintMs);
+    await subject.idle();
+    expect(calls).toBe(2);
+    // The same file again: nothing more to say.
+    expect(events).toEqual([{ type: 'marked' }]);
+    release();
+    subject.mark();
+    subject.recheck();
+    expect(events).toEqual([{ type: 'marked' }]);
+    expect(timers.pending()).toEqual([]);
+    subject.dispose();
+  });
+
   it('runs another pass when a hint arrives during one', async () => {
     let calls = 0;
     const hold: { gate?: () => void } = {};
@@ -687,9 +741,15 @@ describe('TranscriptFollowers', () => {
     expect(created).toEqual([SESSION]);
     releaseA();
     expect(registry.size).toBe(1);
+    expect(registry.followed()).toEqual([SESSION]);
     releaseB();
     expect(registry.size).toBe(0);
+    expect(registry.followed()).toEqual([]);
     releaseB();
+    expect(registry.size).toBe(0);
+    // Marks and rechecks of a session nobody follows do nothing.
+    registry.mark(SESSION);
+    registry.recheck(SESSION);
     expect(registry.size).toBe(0);
 
     const releases = [];

@@ -299,6 +299,9 @@ function tailOf(entries: readonly TranscriptEntry[]): TranscriptTail {
   };
 }
 
+/** Events on one page, as the daemon's `TRANSCRIPT_SERVICE_LIMITS.events`. */
+const PREVIEW_PAGE_EVENTS = 50;
+
 const errorReply = (status: number, code: string, message: string) =>
   Response.json({ error: { code, message } }, { status });
 
@@ -365,12 +368,18 @@ export function previewTranscriptReply(
       ? cursorLine(lines[at]![0]!.cursor)!
       : (cursorLine(lines.at(-1)?.[0]?.cursor ?? null) ?? -1) + 1;
   const first = page[0]?.at ?? null;
+  // As the daemon does (C12): an `after` page that reaches the end carries the
+  // newest events whatever its lines, since one may be older than they are.
+  const windowed =
+    after !== null && end
+      ? events.slice(-PREVIEW_PAGE_EVENTS)
+      : events.filter((event) => first === null || from === 0 || event.at >= first);
   return Response.json(
     transcriptPage(page, {
       older: from > 0 ? lineCursor(lineAt(from)) : null,
       newer: lineCursor(lineAt(to)),
       tail: end && before === null ? tailOf(entries) : null,
-      events: events.filter((event) => first === null || from === 0 || event.at >= first),
+      events: windowed,
     }),
   );
 }

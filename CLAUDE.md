@@ -32,7 +32,8 @@ packages/
 │   ├── src/sessions/     # placement service, shared environment/identity and watched conversation catalogue
 │   │   ├── legacy/       # daemon-owned PTYs, nonce/conversation indexes, signals and exit handling
 │   │   └── transcript/   # agent-neutral bounded transcript line reader, bounded JSON, pages, cursors,
-│   │                     # active chain, tail and the guarded page service (chat mode), with Claude's projection and
+│   │                     # active chain, tail, the guarded page service, live followers and switch continuity
+│   │                     # (chat mode), with Claude's projection and
 │   │                     # `chatTranscript` hook in agents/claude-code/transcript/
 │   ├── src/runtime/      # puddler entry point and owner composition (standard backend for 0.4.0)
 │   │   ├── ownership/   # claims, private records and owner discovery/retirement

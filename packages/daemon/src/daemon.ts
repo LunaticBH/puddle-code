@@ -68,6 +68,7 @@ import { reconcilePass } from './sessions/reconcile.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
 import { SessionService, type SessionSwitchEvent } from './sessions/service.js';
 import { TranscriptService, type TranscriptRing } from './sessions/transcript/service.js';
+import { followTranscriptContinuity } from './sessions/transcript/continuity.js';
 import { TranscriptFollowers } from './sessions/transcript/follower.js';
 import { RuntimeStore } from './db/stores/runtimes.js';
 import { hostReleaseCapabilities } from '@puddle/shared';
@@ -691,6 +692,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       },
     });
     failedStartup.push(() => transcriptFollowers.dispose());
+    // Switches, migrations and resumes reach the live chat as they are
+    // recorded, and a project's session changes find moved transcripts (C12).
+    const stopTranscriptContinuity = followTranscriptContinuity({
+      events,
+      followers: transcriptFollowers,
+      changes: [service, catalogue],
+      projectOf: (id) => {
+        try {
+          return sessions.get(id).project_id;
+        } catch {
+          return null;
+        }
+      },
+    });
+    failedStartup.push(stopTranscriptContinuity);
     const gateway = new WsGateway({
       admission,
       terminalIO,
@@ -1050,6 +1066,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           authority.dispose();
           await closeControl();
           await catalogue.dispose();
+          stopTranscriptContinuity();
           transcriptFollowers.dispose();
           compilation.dispose();
           await notebooks.dispose();

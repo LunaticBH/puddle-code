@@ -17,9 +17,26 @@ function parsePayload(payload: string | null): unknown {
   }
 }
 
+/** Told the session and type of each recorded event, never its payload. */
+export type EventRecordListener = (sessionId: string, type: string) => void;
+
 /** Lifecycle audit trail (SPEC §3): created|resumed|interrupted|exited|killed|archived|… */
 export class EventStore {
+  private readonly listeners = new Set<EventRecordListener>();
+
   constructor(private readonly db: Db) {}
+
+  /**
+   * Listen for recorded events (chat-mode C12: the live chat learns of a
+   * switch, migration or resume). A listener runs synchronously after the
+   * insert, possibly inside the caller's transaction, so one that acts on the
+   * event should defer the work. A transaction that rolls back afterwards has
+   * still told its listeners. A listener that throws is skipped.
+   */
+  onRecord(listener: EventRecordListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
 
   record(sessionId: string, type: string, payload?: unknown): void {
     this.db
@@ -30,12 +47,13 @@ export class EventStore {
         payload === undefined ? null : JSON.stringify(payload),
         new Date().toISOString(),
       );
+    this.recorded(sessionId, type);
   }
 
   /** Claim one exact automatic lifecycle action before dispatch, without replay. */
   recordOnce(sessionId: string, type: string, payload: unknown): boolean {
     const value = JSON.stringify(payload);
-    return (
+    const inserted =
       this.db
         .prepare(
           `INSERT INTO events (session_id, type, payload, created_at)
@@ -43,8 +61,21 @@ export class EventStore {
         SELECT 1 FROM events WHERE session_id = ? AND type = ? AND payload = ?
       )`,
         )
-        .run(sessionId, type, value, new Date().toISOString(), sessionId, type, value).changes === 1
-    );
+        .run(sessionId, type, value, new Date().toISOString(), sessionId, type, value).changes ===
+      1;
+    if (inserted) this.recorded(sessionId, type);
+    return inserted;
+  }
+
+  private recorded(sessionId: string, type: string): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(sessionId, type);
+      } catch (error) {
+        // A listener never changes what was recorded. Only the name is logged.
+        console.warn(`event listener failed (${error instanceof Error ? error.name : 'unknown'})`);
+      }
+    }
   }
 
   /** The most rows `listTypes` returns, whatever limit it is given. */

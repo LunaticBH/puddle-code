@@ -339,10 +339,17 @@ export class TranscriptService {
    * lost: an event there shows on the older page, and a duplicate on two
    * pages shares one `id`. The newest page and a page that reaches the end
    * keep the newest events, others the oldest.
+   *
+   * An `after` page that reaches the end has no lower bound (chat-mode C12):
+   * a switch, migration or resume recorded since the browser's last page may
+   * be older than the lines appended after it, or come with no new line at
+   * all, as on the old placement of a `/clear`. The browser drops events
+   * from before its window and duplicates by `id`.
    */
   private events(sessionId: string, page: TranscriptPage, newest: boolean): TranscriptEvent[] {
+    const reachesEnd = !newest && page.tail !== null;
     let since: string | undefined;
-    if (page.older !== null) {
+    if (page.older !== null && !reachesEnd) {
       const times = page.entries
         .map((entry) => (entry.at === null ? NaN : Date.parse(entry.at)))
         .filter((time) => Number.isFinite(time));

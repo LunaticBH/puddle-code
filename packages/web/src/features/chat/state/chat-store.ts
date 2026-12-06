@@ -506,6 +506,7 @@ export class ChatStore {
     };
     if (added.length > 0) this.retries = 0;
     next = current.reading === 'newest' ? this.trimOldest(next) : this.trimNewest(next);
+    next = { ...next, events: eventsInWindow(next) };
     this.snapshot = { ...next, ...this.releaseCounts(next.entries) };
     this.emit();
     return added.length;
@@ -641,6 +642,18 @@ function uniqueEntries(entries: readonly TranscriptEntry[], seen: Set<string>): 
     out.push(entry);
   }
   return out;
+}
+
+/**
+ * The window's events without those from before its first entry while older
+ * entries exist (C12). A page that reaches the end carries the newest events
+ * whatever its lines, so a pull can bring one from far above the window, which
+ * would otherwise show at its top as if it happened there.
+ */
+function eventsInWindow(snapshot: ChatStoreSnapshot): readonly TranscriptEvent[] {
+  const from = Date.parse(snapshot.entries[0]?.at ?? '');
+  if (snapshot.older === null || Number.isNaN(from)) return snapshot.events;
+  return snapshot.events.filter((event) => !(Date.parse(event.at) < from));
 }
 
 function sortEvents(events: readonly TranscriptEvent[]): TranscriptEvent[] {

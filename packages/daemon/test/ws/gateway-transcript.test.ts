@@ -128,6 +128,19 @@ describe('WS transcript subscriptions', () => {
     browser.close();
   });
 
+  it('turns a recorded marker into one transcript-changed, coalesced with appends (C12)', () => {
+    vi.useFakeTimers();
+    const { followers, socket } = fixture();
+    const browser = socket();
+    browser.receive({ t: 'subscribe-transcript', session: SESSION });
+    browser.send.mockClear();
+    followers.emit(SESSION, { type: 'marked' });
+    followers.emit(SESSION, { type: 'changed', end: 100 });
+    vi.advanceTimersByTime(TRANSCRIPT_HINT_MS);
+    expect(browser.messages()).toEqual([{ t: 'transcript-changed', session: SESSION }]);
+    browser.close();
+  });
+
   it('coalesces ten appends in 50 ms into one hint, and a reset wins over changes', () => {
     vi.useFakeTimers();
     const { followers, socket } = fixture();
