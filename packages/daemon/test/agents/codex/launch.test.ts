@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LifecycleLaunchContext } from '../../../src/agents/adapter.js';
 import { prepareCodexLaunch } from '../../../src/agents/codex/launch.js';
 import { AgentLaunchError } from '../../../src/agents/launch-error.js';
-import { writeFakeExecutable } from '../../helpers/fake-executable.js';
+import { assertFakeExecutable, writeFakeExecutable } from '../../helpers/fake-executable.js';
 
 const homes: string[] = [];
 afterEach(() => {
@@ -46,12 +46,15 @@ esac
       { mode: 0o700 },
     );
   }
+  // Windows: node beside the CLI, as the npm shim looks it up on PATH.
+  const path = process.platform === 'win32' ? `${home};${dirname(process.execPath)}` : home;
+  // Node's directory can hold a real npm-installed codex.cmd: never reach it.
+  if (process.platform === 'win32') assertFakeExecutable('codex', path, home);
   return {
     account: { config_dir: home },
     opts: { sessionId: 'fixture', worktreePath: home, skipPermissions: false },
     args,
-    // Windows: node beside the CLI, as the npm shim looks it up on PATH.
-    env: { PATH: process.platform === 'win32' ? `${home};${dirname(process.execPath)}` : home },
+    env: { PATH: path },
     signalUrl: 'http://127.0.0.1:1',
     signalNonce: 'fixture',
     reportLifecycleUnavailable: vi.fn(),

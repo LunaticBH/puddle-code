@@ -7,6 +7,7 @@ import { RuntimeClient } from '../../../src/runtime/transport/client.js';
 import { acquireRuntimeControllerWhenAvailable } from '../../../src/runtime/ownership/storage.js';
 import { readNativeTurnJournal } from '../../../src/runtime/state/native-turns/records.js';
 import { writeCodexFixture } from '../../helpers/agents/codex.js';
+import { assertFakeExecutable } from '../../helpers/fake-executable.js';
 import {
   clients,
   controllers,
@@ -27,6 +28,8 @@ it('retains external Codex turns without a controller and exact huddle attributi
           pathListDelimiter(),
         )
       : `${f.home}:/usr/bin:/bin`;
+  // Node's directory can hold a real npm-installed codex.cmd: never reach it.
+  if (process.platform === 'win32') assertFakeExecutable('codex', f.launch.main.env.PATH, f.home);
   atomicPrivateJson(join(f.directory, 'launch.json'), f.launch);
   const owner = launchOwner(f.home, f.launch.identity.runtime_id, 'provider-owner.mjs');
   await waitForOwner(owner, f.directory);

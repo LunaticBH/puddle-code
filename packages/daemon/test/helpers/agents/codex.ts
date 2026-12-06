@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
-import { pathListDelimiter } from '@puddle/shared/node/platform';
+import { pathListDelimiter, system32Path } from '@puddle/shared/node/platform';
 import { WebSocket } from 'ws';
 import type { AgentNativeTurn, AgentSignalRequest } from '@puddle/shared';
-import { writeFakeExecutable } from '../fake-executable.js';
+import { assertFakeExecutable, writeFakeExecutable } from '../fake-executable.js';
 import type { RuntimeByteAllowance } from '../../../src/runtime/resources/budget.js';
 import { prepareCodexLifecycle } from '../../../src/agents/codex/lifecycle.js';
 
@@ -15,6 +15,15 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
   const directory = mkdtempSync(join(tmpdir(), 'puddle-codex-bridge-'));
   const nonce = randomUUID();
   writeCodexFixture(directory);
+  // Windows: the fake codex.cmd, node for it and System32, never the inherited
+  // PATH, whose Node directory can hold a real npm-installed codex.cmd.
+  const path =
+    process.platform === 'win32'
+      ? [directory, dirname(process.execPath), dirname(system32Path('cmd.exe'))].join(
+          pathListDelimiter(),
+        )
+      : `${directory}${pathListDelimiter()}${process.env['PATH']}`;
+  if (process.platform === 'win32') assertFakeExecutable('codex', path, directory);
   const signals: AgentSignalRequest[] = [];
   const events: Array<{ event: AgentNativeTurn; bound: string | null }> = [];
   const gaps: Array<[string, string]> = [];
@@ -25,7 +34,7 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
       account: { config_dir: directory },
       opts: { sessionId: randomUUID(), worktreePath: directory, skipPermissions: false },
       args: [],
-      env: { PATH: `${directory}${pathListDelimiter()}${process.env['PATH']}` },
+      env: { PATH: path },
       signalUrl: 'http://127.0.0.1:1/unused-direct-delivery',
       signalNonce: nonce,
       bufferAllowance: allowance,
