@@ -136,13 +136,14 @@ describe('selectRuntimeSupervisor on Windows', () => {
 });
 
 describe('a windows owner through the supervisor', () => {
-  const start = (f: ReturnType<typeof fixture>, ask: WindowsSupervisorClient) =>
+  const start = (f: ReturnType<typeof fixture>, ask: WindowsSupervisorClient, uid?: number) =>
     startRuntimeService(f.home, f.identity, {
       kind: 'windows',
       nodePath: process.execPath,
       entryPath: f.entryPath,
       platform: 'win32',
       supervisor: ask,
+      ...(uid === undefined ? {} : { uid }),
     });
 
   it('records the attempt before one start-runtime, without a uid or definition file', async () => {
@@ -155,29 +156,25 @@ describe('a windows owner through the supervisor', () => {
       expect((readRuntimeJson(file) as { state: string }).state).toBe('dispatching');
       return reply({ outcome: 'accepted' });
     });
-    // Windows has no getuid: dispatch must not need one.
-    const getuid = Object.getOwnPropertyDescriptor(process, 'getuid');
-    Object.defineProperty(process, 'getuid', { value: undefined, configurable: true });
-    try {
-      const record = await start(f, ask);
-      expect(record).toMatchObject({
-        kind: 'windows',
-        domain: null,
-        state: 'dispatched',
-        name: runtimeServiceName(f.home, f.identity, 'windows'),
-      });
-      expect(seen).toEqual([`start-runtime:${f.identity.runtime_id}`]);
-      expect(runtimeSupervisorSchema.parse(readRuntimeJson(file)).state).toBe('dispatched');
-      // A repeated call returns the recorded attempt and asks nothing.
-      expect(await start(f, ask)).toEqual(record);
-      expect(ask).toHaveBeenCalledOnce();
-      expect(
-        existsSync(join(runtimeDirectory(f.home, f.identity.runtime_id), 'runtime.plist')),
-      ).toBe(false);
-    } finally {
-      if (getuid) Object.defineProperty(process, 'getuid', getuid);
-      else delete (process as { getuid?: unknown }).getuid;
-    }
+    // Windows has no getuid: dispatch must not need one. An unusable uid
+    // stands in for the missing one on every OS, so POSIX-only helpers this
+    // test reaches (the private home check) keep the real process.getuid.
+    const noUser = -1;
+    const record = await start(f, ask, noUser);
+    expect(record).toMatchObject({
+      kind: 'windows',
+      domain: null,
+      state: 'dispatched',
+      name: runtimeServiceName(f.home, f.identity, 'windows'),
+    });
+    expect(seen).toEqual([`start-runtime:${f.identity.runtime_id}`]);
+    expect(runtimeSupervisorSchema.parse(readRuntimeJson(file)).state).toBe('dispatched');
+    // A repeated call returns the recorded attempt and asks nothing.
+    expect(await start(f, ask, noUser)).toEqual(record);
+    expect(ask).toHaveBeenCalledOnce();
+    expect(
+      existsSync(join(runtimeDirectory(f.home, f.identity.runtime_id), 'runtime.plist')),
+    ).toBe(false);
   });
 
   it('waits for start-runtime past the client default, within the supervisor answer bound', async () => {
