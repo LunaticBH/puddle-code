@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b and P12 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12 and P13 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -729,3 +729,11 @@ Taken 2026-12-05.
 
 - The fourth P12 note is settled for the continue prompt. `migrateSessionAccount` refuses a prompt whose first non-whitespace character is `-` with 400 `invalid_continue_prompt`, before the preflight, the stop or the account change. `continue-prompt.test.ts` pins it. Emitting `--` before the prompt was not chosen, since checking it needs the real binary and these tests never run it.
 - For P14b: the refusal covers only the migration prompt. The restart note and the task prompt of a new session still reach Claude as a final positional argument unchecked. P14b, which owns the profile settings, should refuse an `autoContinueTemplate` (and could refuse a `restartTemplate`) that starts with `-` when it is saved, so a bad template fails in Settings and not at the first limit.
+
+2026-12-05, P13:
+
+- The windows are read through a new `readLiveRateLimits(configDir)` beside `readLiveUsage`, not added to it. `readLiveUsage` feeds `live_usage` in `GET /api/accounts/:id/usage`, so it keeps its four fields and the reply does not change. No adapter hook reaches the reader yet. P14a adds one, and must then run `terminal-agent-monitor.test.ts` and `test/agents/` as neighbours.
+- The file keeps `resets_at` in epoch seconds as Claude sends it, and the reader returns an ISO time. A window with a usable percentage but no believable reset time (missing, not a number, at most 0 or past the year 5138) is kept with `resets_at` null. A window without a percentage from 0 to 100 is dropped. Other keys inside a window and the gateway `spend_limit` window are not stored.
+- The 2.1.303 binary's strings agree with the documentation on the shape: each window is built as `{ used_percentage, resets_at }`, `resets_at` is multiplied by 1000 where Claude reads it, and `rate_limits` is added only when a window exists. This was read without running the binary. No signed-in payload was captured.
+- The terminal line the helper prints is unchanged.
+- Something in the design is weaker than it reads. Each status update rewrites the whole snapshot, and every session on the account writes the same file. A second session that updates before its first API response leaves the account with no windows until the next response, which only falls back to `/usage`. More important for P14a: `captured_at` is when the helper ran, not when Claude last heard from the API. The status line also runs on idle refreshes, so a snapshot under ten minutes old can carry windows from a much older response, and another session on the account may have used more since. P14a should treat a window whose `resets_at` has passed as unknown, and should not read a fresh `captured_at` as fresh usage on its own. Taking the lower capacity of the snapshot and a `/usage` reading of the same age, or preferring `/usage` when both exist, would fail closed.

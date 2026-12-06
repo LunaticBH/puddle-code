@@ -12,7 +12,11 @@ import { tmpdir } from 'node:os';
 import { execPath } from 'node:process';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { installStatusLine, readLiveUsage } from '../../src/agents/claude-code/statusline.js';
+import {
+  installStatusLine,
+  readLiveRateLimits,
+  readLiveUsage,
+} from '../../src/agents/claude-code/statusline.js';
 import { claudeRuntimeAssets } from '../../src/agents/claude-code/runtime-assets.js';
 import { pinRuntimeAssets } from '../../src/runtime/execution/assets.js';
 
@@ -177,6 +181,146 @@ describe('claude-code status line capture', () => {
     const f = fixture();
     expect(f.run(JSON.stringify({ model: { display_name: '模型\u001b\n\u0007' } }))).toBe('模型');
     expect(readLiveUsage(f.dir)?.model).toBe('模型');
+  });
+
+  describe('rate limits', () => {
+    const resets = 1_765_000_000;
+
+    it('records both windows when the payload carries them', () => {
+      const f = fixture();
+      f.run(
+        JSON.stringify({
+          context_window: { used_percentage: 10 },
+          rate_limits: {
+            five_hour: { used_percentage: 37.5, resets_at: resets },
+            seven_day: { used_percentage: 81, resets_at: resets + 86_400 },
+          },
+        }),
+      );
+      const limits = readLiveRateLimits(f.dir);
+      expect(limits).toEqual({
+        captured_at: expect.any(String),
+        five_hour: {
+          used_percentage: 37.5,
+          resets_at: new Date(resets * 1000).toISOString(),
+        },
+        seven_day: {
+          used_percentage: 81,
+          resets_at: new Date((resets + 86_400) * 1000).toISOString(),
+        },
+      });
+      expect(limits?.captured_at).toBe(readLiveUsage(f.dir)?.captured_at);
+      // The usage route's object keeps its four fields: no wire change.
+      expect(Object.keys(readLiveUsage(f.dir) ?? {}).sort()).toEqual([
+        'captured_at',
+        'context_used_percentage',
+        'model',
+        'total_cost_usd',
+      ]);
+    });
+
+    it('records the one window a payload carries', () => {
+      const f = fixture();
+      f.run(
+        JSON.stringify({ rate_limits: { seven_day: { used_percentage: 4, resets_at: resets } } }),
+      );
+      expect(readLiveRateLimits(f.dir)).toMatchObject({
+        five_hour: null,
+        seven_day: { used_percentage: 4 },
+      });
+      const stored = JSON.parse(readFileSync(join(f.dir, 'puddle-status.json'), 'utf8')) as {
+        rate_limits?: Record<string, unknown>;
+      };
+      expect(Object.keys(stored.rate_limits ?? {})).toEqual(['seven_day']);
+    });
+
+    it('records no rate limits when the payload has none', () => {
+      const f = fixture();
+      f.run(
+        JSON.stringify({
+          rate_limits: { five_hour: { used_percentage: 50, resets_at: resets } },
+        }),
+      );
+      expect(readLiveRateLimits(f.dir)).not.toBeNull();
+      // A later update without them (a new session before its first API
+      // response) leaves no stale windows behind.
+      f.run(JSON.stringify({ context_window: { used_percentage: 3 } }));
+      const stored = JSON.parse(readFileSync(join(f.dir, 'puddle-status.json'), 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      expect('rate_limits' in stored).toBe(false);
+      expect(readLiveRateLimits(f.dir)).toBeNull();
+      expect(readLiveUsage(f.dir)?.context_used_percentage).toBe(3);
+      for (const rateLimits of [null, {}, 'x', [], { five_hour: null, seven_day: 'x' }]) {
+        f.run(JSON.stringify({ rate_limits: rateLimits }));
+        expect(readLiveRateLimits(f.dir)).toBeNull();
+      }
+    });
+
+    it.each([
+      { used_percentage: 101, resets_at: resets },
+      { used_percentage: -1, resets_at: resets },
+      { used_percentage: '50', resets_at: resets },
+      { used_percentage: null, resets_at: resets },
+      { resets_at: resets },
+    ])('drops a window without a usable percentage: %j', (window) => {
+      const f = fixture();
+      f.run(
+        JSON.stringify({
+          rate_limits: { five_hour: window, seven_day: { used_percentage: 1, resets_at: resets } },
+        }),
+      );
+      expect(readLiveRateLimits(f.dir)).toMatchObject({
+        five_hour: null,
+        seven_day: { used_percentage: 1 },
+      });
+    });
+
+    it('keeps a window with an unusable reset time and stores only bounded fields', () => {
+      const f = fixture();
+      for (const resetsAt of ['soon', -5, 0, 1e15, null, { at: 1 }, undefined]) {
+        f.run(
+          JSON.stringify({
+            rate_limits: {
+              five_hour: { used_percentage: 20, resets_at: resetsAt, extra: 'x'.repeat(3000) },
+              spend_limit: { used_percentage: 5 },
+            },
+          }),
+        );
+        expect(readLiveRateLimits(f.dir)).toMatchObject({
+          five_hour: { used_percentage: 20, resets_at: null },
+          seven_day: null,
+        });
+        const raw = readFileSync(join(f.dir, 'puddle-status.json'), 'utf8');
+        expect(raw).not.toContain('extra');
+        expect(raw).not.toContain('spend_limit');
+        expect(raw.length).toBeLessThan(4096);
+      }
+    });
+
+    it('refuses malformed stored rate limits without losing the rest of the snapshot', () => {
+      const f = fixture();
+      const file = join(f.dir, 'puddle-status.json');
+      const base = {
+        captured_at: new Date().toISOString(),
+        context_used_percentage: 9,
+        total_cost_usd: null,
+        model: null,
+      };
+      for (const rateLimits of [
+        { five_hour: { used_percentage: 200, resets_at: resets } },
+        { five_hour: { used_percentage: 10, resets_at: 'x' } },
+        { five_hour: { used_percentage: 10, resets_at: 1e15 } },
+        { seven_day: [] },
+        'x',
+        {},
+      ]) {
+        writeFileSync(file, JSON.stringify({ ...base, rate_limits: rateLimits }));
+        expect(readLiveRateLimits(f.dir)).toBeNull();
+        expect(readLiveUsage(f.dir)?.context_used_percentage).toBe(9);
+      }
+    });
   });
 
   it('refuses oversized or malformed stored metadata without returning unchecked fields', () => {

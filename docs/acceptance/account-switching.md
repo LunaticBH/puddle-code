@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b and P12 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12 and P13 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -24,7 +24,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P11a preflight in the daemon | done. The dialog is P11b | schema, unit, owner-process and daemon e2e tests in WSL (Linux), see Automated coverage | `shared/src/api/agents/migration.ts`, `shared/src/api/agents/sessions.ts` (`expected_preflight`), `sessions/migration/preflight.ts`, `sessions/migration/service.ts`, `sessions/service.ts`, `http/routes/sessions.ts`, `runtime/controller/controls.ts` (async stop review), `agents/managed-helpers.ts` (`isManagedHelperCommand`), `agents/adapter.ts` (`mcpServerCommands`), `claude-code/mcp-commands.ts` |
 | P11b preflight dialog | done. Needs a real session with background work to confirm end to end | web unit test and a browser fixture script against the UI-only preview in WSL (Linux), see Automated coverage | `web/src/features/workspace/sessions/migration/MigrateDialog.tsx`, `migration/preflight.ts`, `workspace/sessions/SessionActions.tsx`, `lib/queries/queries.ts` (`useMigrateSession`), `lib/transport/protocol-support.ts` (`migrationPreflightSupported`) |
 | P12 continue prompt and the "Continue on…" label | done. No caller sends a prompt until P14b. Needs a real signed-in account to confirm the prompt starts a turn | unit and in-process daemon tests and browser fixture scripts against the UI-only preview in WSL (Linux), see Automated coverage | `sessions/migration/service.ts` (`prompt` option, `Operations.resume`), `sessions/service.ts` (`migrate` options, `resumeSpawn`), `http/routes/sessions.ts`, `web/src/features/workspace/sessions/SessionActions.tsx`, `migration/MigrateDialog.tsx` |
-| P13 status line rate limits | not started | | |
+| P13 status line rate limits | done. Nothing reads the windows until P14a. Needs a real signed-in payload to confirm | unit tests in WSL (Linux) that run the helper on fixed payloads, see Automated coverage. Window shape read from the strings of the 2.1.303 binary, nothing run | `claude-code/statusline.ts` (`CLAUDE_STATUSLINE_SOURCE`, `readLiveRateLimits`) |
 | P14a target selection | not started | | |
 | P14b auto-continue coordinator with claim and guards | not started | | |
 | P14c owner-level run with two fake accounts | not started | | |
@@ -66,7 +66,7 @@ Run each check with `claude --version` recorded, in a scratch `CLAUDE_CONFIG_DIR
 10. The default directory name under `tasks/` for a session's list, whether it equals the session id, and whether `todos/` is still written at all. P17 depends on this. (login)
 11. Whether a positional prompt after `--resume <id>` is still submitted as the first turn (pinned only at 2.1.208, `index.ts:39-41`). P12 and auto-continue depend on this. (login)
 12. Whether `claude -p /usage` output still matches the `Current <label>: <n>% used` lines pinned at 2.1.209 (`packages/daemon/src/agents/claude-code/usage-cli.ts:31`). (login)
-13. Whether the status line payload carries `rate_limits.five_hour` and `rate_limits.seven_day` with `used_percentage` and `resets_at` on the installed version. P13 depends on this. (login)
+13. Whether a real signed-in status line payload carries `rate_limits.five_hour` and `rate_limits.seven_day` with `used_percentage` and `resets_at`, and how fresh they are when the session sits idle. Since P13 the strings of the 2.1.303 binary show the status line building each window as `{ used_percentage, resets_at }` with `resets_at` in seconds, and adding `rate_limits` only when a window exists, but no payload was captured. P13 records them and P14a will rely on them. (login)
 14. Whether a running Claude rewrites `.claude.json`, which would race MCP sync if Puddle wrote it during a live session. The design avoids that case either way. (login)
 15. The confirmed facts above came from the native Windows build. Re-check `auth status`, the `mcpServers` key and `cleanupPeriodDays` validation on the Linux build used in WSL.
 
@@ -344,6 +344,14 @@ Each package adds its test files, the harness and the result here.
 - Two more failed once under load: `huddle/operations/dispatcher` passed 2 of 2 runs alone, and `huddle/operations/spawns/feedback` passed 3 of 4 runs alone. Both are timing flakes in code this branch does not touch.
 - `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
 
+### P13 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/claude-statusline.test.ts` (10 tests new, 19 in all). Each runs the installed helper with Node on a fixed payload, as Claude would. A payload with both `rate_limits` windows records both, and `readLiveRateLimits` returns their percentages, ISO reset times and the snapshot's `captured_at`, while `readLiveUsage` still returns exactly its four fields. A payload with one window records only that one. A payload without them records none, and a later update without them removes the windows an earlier one wrote. `rate_limits` that is null, empty, a string, an array or holds no usable window records none. A window whose percentage is above 100, negative, a string, null or missing is dropped while the other window stays (five cases). A window with an unusable reset time (a string, negative, 0, 1e15, null, an object, missing) keeps its percentage with `resets_at` null, and extra keys in the window and a `spend_limit` window are not stored, with the file under 4096 bytes. A stored file whose `rate_limits` is malformed gives no rate limits but `readLiveUsage` still reads the rest.
+- Seen failing first: all 10 new cases, with `readLiveRateLimits is not a function`, before the helper and reader changed.
+- Neighbours: the whole `test/agents/` folder with `sessions/terminal-agent-monitor.test.ts`, `runtime/execution/assets.test.ts`, `sessions/migration/preflight.test.ts` and `http/accounts-routes.test.ts` (51 files passed, 1 failed and 4 skipped, 589 tests passed, 1 failed and 9 skipped). The failure is `claude-code/transcript-io.test.ts`, in the recorded baseline. The adapter object did not change.
+- Read without running: the strings of the installed 2.1.303 `claude.exe`, which build each window as `{ used_percentage, resets_at }` with `resets_at` in seconds and add `rate_limits` only when a window exists.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -363,6 +371,12 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P13
+
+- A real status line payload. Nothing was run on a signed-in `claude`, so the presence of `rate_limits` on the owner's plans, its exact numbers and how stale the windows get while a session sits idle are not confirmed (fact 13 in "Still to confirm").
+- The pinned helper inside a real runtime owner. The tests run the account copy of the helper directly with Node. The existing first test still runs the pinned copy through the hook dispatcher, but only with a context payload.
+- Two sessions on one account writing the snapshot in turn. The tests run one helper at a time.
 
 ### P12
 
