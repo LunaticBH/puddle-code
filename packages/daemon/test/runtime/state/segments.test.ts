@@ -93,9 +93,11 @@ describe('runtime history segments', () => {
     const term = `agent.${f.terminal.generation}`;
     expect(f.logs.readTail(first.segment.id, term)).toBe('old-output');
     expect(f.logs.readTail(next.segment.id, term)).toBe('new-output');
-    expect(
-      statSync(join(f.directory, 'segments', `${first.segment.id}.${term}.json`)).mode & 0o777,
-    ).toBe(0o600);
+    // Windows has no POSIX permission bits: a writable file reads as 0o666 there.
+    if (process.platform !== 'win32')
+      expect(
+        statSync(join(f.directory, 'segments', `${first.segment.id}.${term}.json`)).mode & 0o777,
+      ).toBe(0o600);
     await expect(f.history.read('../escape', 'agent', f.terminal.generation)).rejects.toThrow();
     await expect(f.history.read(first.segment.id, 'agent', randomUUID())).rejects.toThrow();
   });

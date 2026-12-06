@@ -88,8 +88,11 @@ it('shares exact absolute revisioned grants across connections and reopens', () 
   a.close();
   b.close();
   expect(f.open().readGrant(owner)).toEqual({ revision: 2, bytes: 30 });
-  expect(statSync(f.file).mode & 0o777).toBe(0o600);
-  expect(statSync(f.seal).mode & 0o777).toBe(0o600);
+  // Windows has no POSIX permission bits: a writable file reads as 0o666 there.
+  if (process.platform !== 'win32') {
+    expect(statSync(f.file).mode & 0o777).toBe(0o600);
+    expect(statSync(f.seal).mode & 0o777).toBe(0o600);
+  }
 });
 
 it('recovers failure between database commit and seal publication without replacing its identity', () => {
@@ -200,29 +203,34 @@ it('retains the same failed seal writer when its first error hides an uncertain 
   }
 });
 
-it('fences repeated opens after uncertain directory close following seal publication', () => {
-  const f = fixture();
-  const failure = Object.assign(new Error('directory close uncertain'), {
-    code: 'EIO',
-    syscall: 'close',
-  });
-  let descriptor: number | undefined;
-  vi.mocked(closeSync).mockImplementation((fd) => {
-    if (realFs.fstatSync(fd).isDirectory() && realFs.existsSync(f.seal)) {
-      descriptor = fd;
-      throw failure;
+// Windows: POSIX only, by design. Windows atomic writers skip the directory flush
+// Windows refuses (S2-7), so there is no directory sync failure to observe.
+it.skipIf(process.platform === 'win32')(
+  'fences repeated opens after uncertain directory close following seal publication',
+  () => {
+    const f = fixture();
+    const failure = Object.assign(new Error('directory close uncertain'), {
+      code: 'EIO',
+      syscall: 'close',
+    });
+    let descriptor: number | undefined;
+    vi.mocked(closeSync).mockImplementation((fd) => {
+      if (realFs.fstatSync(fd).isDirectory() && realFs.existsSync(f.seal)) {
+        descriptor = fd;
+        throw failure;
+      }
+      realFs.closeSync(fd);
+    });
+    try {
+      expect(() => f.open()).toThrow(failure);
+      const calls = vi.mocked(closeSync).mock.calls.length;
+      for (let attempt = 0; attempt < 8; attempt++) expect(() => f.open()).toThrow(failure);
+      expect(closeSync).toHaveBeenCalledTimes(calls);
+    } finally {
+      if (descriptor !== undefined) realFs.closeSync(descriptor);
     }
-    realFs.closeSync(fd);
-  });
-  try {
-    expect(() => f.open()).toThrow(failure);
-    const calls = vi.mocked(closeSync).mock.calls.length;
-    for (let attempt = 0; attempt < 8; attempt++) expect(() => f.open()).toThrow(failure);
-    expect(closeSync).toHaveBeenCalledTimes(calls);
-  } finally {
-    if (descriptor !== undefined) realFs.closeSync(descriptor);
-  }
-});
+  },
+);
 
 it('shares real durable capacity between owner caches and independent child domains', () => {
   const f = fixture(),
@@ -368,40 +376,51 @@ it('never recreates a sealed missing ledger or seals rows whose grants already e
   expect(() => f.open()).toThrow(/ledger is missing/);
 });
 
-it('refuses inode replacement on existing connections and future opens', () => {
-  const f = fixture(),
-    ledger = f.open(),
-    owner = identity();
-  ledger.compareGrant(owner, 0, 20);
-  renameSync(f.file, f.file + '.old');
-  writeFileSync(f.file, readFileSync(f.file + '.old'), { mode: 0o600 });
-  expect(() => ledger.readGrant(owner)).toThrow(/identity changed/);
-  expect(() => ledger.compareGrant(owner, 1, 30)).toThrow(/identity changed/);
-  expect(() => f.open()).toThrow(/seal changed/);
-});
+// Windows: POSIX only. Windows refuses to rename an open SQLite file (EBUSY); a
+// replaced ledger is refused there by its file id (S2-7, storage.ts).
+it.skipIf(process.platform === 'win32')(
+  'refuses inode replacement on existing connections and future opens',
+  () => {
+    const f = fixture(),
+      ledger = f.open(),
+      owner = identity();
+    ledger.compareGrant(owner, 0, 20);
+    renameSync(f.file, f.file + '.old');
+    writeFileSync(f.file, readFileSync(f.file + '.old'), { mode: 0o600 });
+    expect(() => ledger.readGrant(owner)).toThrow(/identity changed/);
+    expect(() => ledger.compareGrant(owner, 1, 30)).toThrow(/identity changed/);
+    expect(() => f.open()).toThrow(/seal changed/);
+  },
+);
 
-it('retains grants across mount device renumbering but fences changes during an open connection', () => {
-  const f = fixture(),
-    ledger = f.open(),
-    owner = identity();
-  const instance = ledger.instanceId;
-  ledger.compareGrant(owner, 0, 60);
-  const seal = readFileSync(f.seal, 'utf8');
-  vi.mocked(lstatSync).mockImplementation((...args: Parameters<typeof lstatSync>) => {
-    const stat = realFs.lstatSync(...args);
-    return Object.assign(stat, { dev: Number(stat.dev) + 2 });
-  });
-  expect(() => ledger.readGrant(owner)).toThrow(/identity changed/);
-  ledger.close();
-  const reopened = f.open();
-  expect(reopened.instanceId).toBe(instance);
-  expect(reopened.readGrant(owner)).toEqual({ revision: 1, bytes: 60 });
-  expect(reopened.compareGrant(identity(), 0, 41)).toBeNull();
-  expect(reopened.compareGrant(owner, 1, 70)).toEqual({ revision: 2, bytes: 70 });
-  expect(readFileSync(f.seal, 'utf8')).toBe(seal);
-  vi.mocked(lstatSync).mockImplementation(realFs.lstatSync);
-  expect(() => reopened.readGrant(owner)).toThrow(/identity changed/);
-});
+// Windows: POSIX only, by design. The case fakes an unlinked or replaced file
+// through a mocked lstat; on Windows the opened file is compared by volume and file
+// id (S2-7), which refuses the mocked observation as a reparse point first.
+it.skipIf(process.platform === 'win32')(
+  'retains grants across mount device renumbering but fences changes during an open connection',
+  () => {
+    const f = fixture(),
+      ledger = f.open(),
+      owner = identity();
+    const instance = ledger.instanceId;
+    ledger.compareGrant(owner, 0, 60);
+    const seal = readFileSync(f.seal, 'utf8');
+    vi.mocked(lstatSync).mockImplementation((...args: Parameters<typeof lstatSync>) => {
+      const stat = realFs.lstatSync(...args);
+      return Object.assign(stat, { dev: Number(stat.dev) + 2 });
+    });
+    expect(() => ledger.readGrant(owner)).toThrow(/identity changed/);
+    ledger.close();
+    const reopened = f.open();
+    expect(reopened.instanceId).toBe(instance);
+    expect(reopened.readGrant(owner)).toEqual({ revision: 1, bytes: 60 });
+    expect(reopened.compareGrant(identity(), 0, 41)).toBeNull();
+    expect(reopened.compareGrant(owner, 1, 70)).toEqual({ revision: 2, bytes: 70 });
+    expect(readFileSync(f.seal, 'utf8')).toBe(seal);
+    vi.mocked(lstatSync).mockImplementation(realFs.lstatSync);
+    expect(() => reopened.readGrant(owner)).toThrow(/identity changed/);
+  },
+);
 
 it('rejects a ledger with a different instance even when its inode is unchanged', () => {
   const f = fixture();

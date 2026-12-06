@@ -28,7 +28,8 @@ vi.mock('../../../../src/security/claims.js', () => ({
 vi.mock('../../../../src/runtime/ownership/storage.js', () => ({
   runtimeDirectory: () => '/isolated/runtime',
   readRuntimeJson: (file: string) => {
-    if (file.endsWith('/launch.json')) return state.launch;
+    // The production code joins with the host separator (`\` on Windows).
+    if (/[\\/]launch\.json$/.test(file)) return state.launch;
     throw Object.assign(new Error('No retirement fence'), { code: 'ENOENT' });
   },
 }));
@@ -44,6 +45,8 @@ vi.mock('../../../../src/runtime/resources/host/ledger.js', () => ({
 const busy = () => Object.assign(new Error('Temporary writer contention'), { code: 'SQLITE_BUSY' });
 let owner: import('../../../../src/runtime/resources/host/owner.js').RuntimeOwnerMemory;
 let essential: number;
+// An absolute host path; Windows host paths are drive-rooted (S2-3b).
+const isolated = process.platform === 'win32' ? 'C:\\isolated' : '/isolated';
 const read = () => ({ ...state.grant! });
 const compare = (_identity: HostMemoryIdentity, revision: number, bytes: number) => {
   if (revision !== state.grant!.revision) return null;
@@ -62,10 +65,10 @@ beforeEach(async () => {
       profile_id: '1111111111',
       project_id: '2222222222',
       session_id: randomUUID(),
-      canonical_worktree_path: '/isolated',
+      canonical_worktree_path: isolated,
     },
     secret: 'a'.repeat(64),
-    main: { file: '/bin/sh', args: [], cwd: '/isolated', env: {}, cols: 80, rows: 24 },
+    main: { file: '/bin/sh', args: [], cwd: isolated, env: {}, cols: 80, rows: 24 },
   };
   essential = runtimeEssentialMemoryBytes(Buffer.byteLength(JSON.stringify(state.launch)));
   state.grant = { revision: 1, bytes: essential };
@@ -73,7 +76,7 @@ beforeEach(async () => {
   state.compare.mockReset().mockImplementation(compare);
   state.close.mockReset();
   const { RuntimeOwnerMemory } = await import('../../../../src/runtime/resources/host/owner.js');
-  owner = await RuntimeOwnerMemory.open('/isolated', state.launch.identity.runtime_id);
+  owner = await RuntimeOwnerMemory.open(isolated, state.launch.identity.runtime_id);
 });
 afterEach(() => {
   owner?.close();

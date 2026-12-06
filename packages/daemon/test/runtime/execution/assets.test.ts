@@ -61,8 +61,14 @@ describe('runtime helper ownership', () => {
       },
     });
     expect(env['PUDDLE_AGENT_HELPER_NODE']).toBe(record.node_path);
-    expect(statSync(join(home, 'helpers/puddle-signal.mjs')).mode & 0o777).toBe(0o400);
-    expect(statSync(join(home, 'hook-state')).mode & 0o777).toBe(0o700);
+    // Windows has no POSIX permission bits: a pinned helper is read-only there (0o444)
+    // and a directory reads as 0o666, so only the missing write bits are checked.
+    if (process.platform === 'win32') {
+      expect(statSync(join(home, 'helpers/puddle-signal.mjs')).mode & 0o222).toBe(0);
+    } else {
+      expect(statSync(join(home, 'helpers/puddle-signal.mjs')).mode & 0o777).toBe(0o400);
+      expect(statSync(join(home, 'hook-state')).mode & 0o777).toBe(0o700);
+    }
     expect(() => pinRuntimeAssets(home, { 'puddle-signal.mjs': 'replacement' })).toThrow(
       'already pinned',
     );
@@ -86,39 +92,45 @@ describe('runtime helper ownership', () => {
     expect(existsSync(join(empty, 'helpers'))).toBe(false);
   });
 
-  it('dispatches two builds from one updated account, preserving literal paths and arguments', () => {
-    const home = directory();
-    const account = directory(home, "account ' `touch unwanted` $(touch unwanted) $HOME");
-    const args = ["quote'", '$(touch unwanted)', '`touch unwanted`', 'with spaces'];
-    const source = (version: string) =>
-      `process.stdout.write(JSON.stringify({version:${JSON.stringify(version)}, args:process.argv.slice(2), node:process.execPath}));`;
-    const old = pinRuntimeAssets(directory(home, 'old'), { 'puddle-signal.mjs': source('old') });
-    const next = pinRuntimeAssets(directory(home, 'new'), { 'puddle-signal.mjs': source('new') });
-    installHookDispatcher(account);
-    writeManagedHelper(join(account, 'puddle-signal.mjs'), source('shared replacement'));
-    installHookDispatcher(account);
-    const command = managedHookCommand(account, 'puddle-signal.mjs', ...args);
-    for (const [version, env] of [
-      ['old', old],
-      ['new', next],
-    ] as const) {
-      expect(JSON.parse(run(command, env, home))).toEqual({
-        version,
+  // Windows: stage 3 (agent hooks). The hook dispatcher runs through /bin/sh.
+  it.skipIf(process.platform === 'win32')(
+    'dispatches two builds from one updated account, preserving literal paths and arguments',
+    () => {
+      const home = directory();
+      const account = directory(home, "account ' `touch unwanted` $(touch unwanted) $HOME");
+      const args = ["quote'", '$(touch unwanted)', '`touch unwanted`', 'with spaces'];
+      const source = (version: string) =>
+        `process.stdout.write(JSON.stringify({version:${JSON.stringify(version)}, args:process.argv.slice(2), node:process.execPath}));`;
+      const old = pinRuntimeAssets(directory(home, 'old'), { 'puddle-signal.mjs': source('old') });
+      const next = pinRuntimeAssets(directory(home, 'new'), { 'puddle-signal.mjs': source('new') });
+      installHookDispatcher(account);
+      writeManagedHelper(join(account, 'puddle-signal.mjs'), source('shared replacement'));
+      installHookDispatcher(account);
+      const command = managedHookCommand(account, 'puddle-signal.mjs', ...args);
+      for (const [version, env] of [
+        ['old', old],
+        ['new', next],
+      ] as const) {
+        expect(JSON.parse(run(command, env, home))).toEqual({
+          version,
+          args,
+          node: realpathSync(process.execPath),
+        });
+      }
+      expect(JSON.parse(run(command, {}, home))).toMatchObject({
+        version: 'shared replacement',
         args,
-        node: realpathSync(process.execPath),
       });
-    }
-    expect(JSON.parse(run(command, {}, home))).toMatchObject({
-      version: 'shared replacement',
-      args,
-    });
-    expect(() => run(command, { ...old, PUDDLE_AGENT_HELPER_NODE: '' }, home)).toThrow();
-    expect(() => run(command, { ...old, PUDDLE_AGENT_HELPER_NODE: '/bin/false' }, home)).toThrow();
-    expect(() =>
-      run(command, { ...old, PUDDLE_AGENT_HELPER_DIR: join(home, 'missing') }, home),
-    ).toThrow();
-    expect(existsSync(join(home, 'unwanted'))).toBe(false);
-  });
+      expect(() => run(command, { ...old, PUDDLE_AGENT_HELPER_NODE: '' }, home)).toThrow();
+      expect(() =>
+        run(command, { ...old, PUDDLE_AGENT_HELPER_NODE: '/bin/false' }, home),
+      ).toThrow();
+      expect(() =>
+        run(command, { ...old, PUDDLE_AGENT_HELPER_DIR: join(home, 'missing') }, home),
+      ).toThrow();
+      expect(existsSync(join(home, 'unwanted'))).toBe(false);
+    },
+  );
 
   it('loads each runtime’s OpenCode plugin even after the account plugin is reinstalled', () => {
     const home = directory();

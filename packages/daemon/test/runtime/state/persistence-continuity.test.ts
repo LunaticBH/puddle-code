@@ -12,7 +12,9 @@ import {
   waitForSnapshot,
 } from '../../helpers/runtime-fixture.js';
 
-it.each(['journal', 'state'] as const)(
+// Windows: stage 2 follow-up. The fixture types POSIX sh (stty, printf, $var) into
+// the owner's main terminal, which is PowerShell on Windows.
+it.skipIf(process.platform === 'win32').each(['journal', 'state'] as const)(
   'keeps the same shell and human input across controller replacement while its %s slot is uncertain',
   async (kind) => {
     const { home, launch, directory, controller, client } = await setup();

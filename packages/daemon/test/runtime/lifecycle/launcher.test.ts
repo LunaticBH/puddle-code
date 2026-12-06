@@ -199,40 +199,45 @@ it('refuses native background attachment on an older pinned runtime before recor
   }
 });
 
-it('pins the installed build before command construction can change the default', async () => {
-  const run = vi.fn<CompilationCommandRunner>(async (command) => {
-    const directory = dirname(command.args[2]!);
-    const record = readRuntimeJson(join(directory, 'supervisor.json')) as {
-      node_path: string;
-      entry_path: string;
-    };
-    expect(record.node_path).toBe(join(first.release, 'bin', 'node'));
-    expect(record.entry_path).toBe(join(first.release, 'daemon', 'puddler.mjs'));
-    expect(f.runtimes.ownerOf(f.session.id)).toMatchObject({
-      build: '1.2.3',
-      protocol_major: 1,
-      protocol_minor: 9,
-      release_path: first.release,
+// Windows: POSIX only. The fixture launches through the launchd kind, a bash shell
+// and a symlinked release selector; Windows launches are in windows-daemon.test.ts.
+it.skipIf(process.platform === 'win32')(
+  'pins the installed build before command construction can change the default',
+  async () => {
+    const run = vi.fn<CompilationCommandRunner>(async (command) => {
+      const directory = dirname(command.args[2]!);
+      const record = readRuntimeJson(join(directory, 'supervisor.json')) as {
+        node_path: string;
+        entry_path: string;
+      };
+      expect(record.node_path).toBe(join(first.release, 'bin', 'node'));
+      expect(record.entry_path).toBe(join(first.release, 'daemon', 'puddler.mjs'));
+      expect(f.runtimes.ownerOf(f.session.id)).toMatchObject({
+        build: '1.2.3',
+        protocol_major: 1,
+        protocol_minor: 9,
+        release_path: first.release,
+      });
+      void f.launcher.close(); // End an intentionally unconfirmed fake dispatch.
+      return { exitCode: 0, stdout: '', stderr: '' };
     });
-    void f.launcher.close(); // End an intentionally unconfirmed fake dispatch.
-    return { exitCode: 0, stdout: '', stderr: '' };
-  });
-  const f = fixture(run, true);
-  const first = runtimeRelease(f.home, '1.2.3', '1.9');
-  const second = runtimeRelease(f.home, '2.3.4');
-  first.select();
-  try {
-    await expect(
-      f.launcher.launch(f.session.id, () => {
-        second.select();
-        return f.launch.main;
-      }),
-    ).rejects.toMatchObject({ code: 'runtime_launch_unconfirmed' });
-    expect(run).toHaveBeenCalledOnce();
-  } finally {
-    await f.close();
-  }
-});
+    const f = fixture(run, true);
+    const first = runtimeRelease(f.home, '1.2.3', '1.9');
+    const second = runtimeRelease(f.home, '2.3.4');
+    first.select();
+    try {
+      await expect(
+        f.launcher.launch(f.session.id, () => {
+          second.select();
+          return f.launch.main;
+        }),
+      ).rejects.toMatchObject({ code: 'runtime_launch_unconfirmed' });
+      expect(run).toHaveBeenCalledOnce();
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 it('refuses an incompatible installed default before preparing intent or dispatching', async () => {
   const run = vi.fn<CompilationCommandRunner>();
@@ -249,221 +254,243 @@ it('refuses an incompatible installed default before preparing intent or dispatc
   }
 });
 
-it('persists launch intent before one supervisor dispatch and adopts after a lost dispatch reply', async () => {
-  const run = vi.fn<CompilationCommandRunner>(async (command) => {
-    const directory = dirname(command.args[2]!);
-    const launch = runtimeLaunchSchema.parse(readRuntimeJson(join(directory, 'launch.json')));
-    expect(f.runtimes.get(launch.identity.runtime_id)?.state).toBe('prepared');
-    expect(
-      retireMissingRuntime(f.home, launch.identity, () => {
-        throw new Error('Must not retire active launch');
-      }),
-    ).toBe('owned');
-    expect(await removeRuntimeService(f.home, launch.identity, run)).toBe('owned');
-    const owner = launchOwner(f.home, launch.identity.runtime_id);
-    await waitForOwner(owner, directory);
-    throw new Error('Supervisor acknowledgement lost');
-  });
-  const f = fixture(run);
-  try {
-    f.profiles.patchSettings(f.profile.id, { captureSessionEnv: true });
-    f.sessions.mergeEnv(f.session.id, { CAPTURED: 'current' }, []);
-    await f.launcher.launch(f.session.id, (hooks) => {
-      const config = hooks.spawnConfig('/bin/bash', {
-        captureEnv: true,
-        historyFile: join(f.home, 'history'),
+// Windows: POSIX only. The fixture launches through the launchd kind, a bash shell
+// and a symlinked release selector; Windows launches are in windows-daemon.test.ts.
+it.skipIf(process.platform === 'win32')(
+  'persists launch intent before one supervisor dispatch and adopts after a lost dispatch reply',
+  async () => {
+    const run = vi.fn<CompilationCommandRunner>(async (command) => {
+      const directory = dirname(command.args[2]!);
+      const launch = runtimeLaunchSchema.parse(readRuntimeJson(join(directory, 'launch.json')));
+      expect(f.runtimes.get(launch.identity.runtime_id)?.state).toBe('prepared');
+      expect(
+        retireMissingRuntime(f.home, launch.identity, () => {
+          throw new Error('Must not retire active launch');
+        }),
+      ).toBe('owned');
+      expect(await removeRuntimeService(f.home, launch.identity, run)).toBe('owned');
+      const owner = launchOwner(f.home, launch.identity.runtime_id);
+      await waitForOwner(owner, directory);
+      throw new Error('Supervisor acknowledgement lost');
+    });
+    const f = fixture(run);
+    try {
+      f.profiles.patchSettings(f.profile.id, { captureSessionEnv: true });
+      f.sessions.mergeEnv(f.session.id, { CAPTURED: 'current' }, []);
+      await f.launcher.launch(f.session.id, (hooks) => {
+        const config = hooks.spawnConfig('/bin/bash', {
+          captureEnv: true,
+          historyFile: join(f.home, 'history'),
+        });
+        return {
+          file: '/bin/bash',
+          args: config.args,
+          env: config.env,
+          cwd: f.home,
+          cols: 90,
+          rows: 30,
+        };
       });
-      return {
-        file: '/bin/bash',
-        args: config.args,
-        env: config.env,
-        cwd: f.home,
-        cols: 90,
-        rows: 30,
-      };
-    });
-    expect(run).toHaveBeenCalledTimes(1);
-    const owner = f.runtimes.ownerOf(f.session.id)!;
-    const client = f.connections.get(owner.runtime_id)!;
-    const main = terminal(client.state);
-    await client.request({
-      t: 'input',
-      placement: placement(client),
-      term: 'agent',
-      generation: main.generation,
-      source: 'human',
-      data: 'stty -echo; printf "launch-%s-%s\\n" "$SURVIVING_BASE" "$CAPTURED"\n',
-    });
-    await waitForSnapshot(client, main.generation, 'launch-original-current');
-    const directory = runtimeDirectory(f.home, owner.runtime_id);
-    const hooks = readRuntimeShellHooks(directory)!;
-    expect(hooks.spawnConfig('/bin/bash').args).toEqual([
-      '--rcfile',
-      join(directory, 'shell-hooks/bash/bashrc.bash'),
-    ]);
-    expect(readFileSync(join(directory, 'shell-hooks/bash/bashrc.bash'), 'utf8')).toContain(
-      'PUDDLE_',
-    );
-    await expect(f.launcher.launch(f.session.id, () => f.launch.main)).rejects.toMatchObject({
-      code: 'runtime_owned',
-    });
-    expect(run).toHaveBeenCalledTimes(1);
-    await client.request({ t: 'stop', placement: placement(client) });
-  } finally {
-    await f.close();
-  }
-});
-
-it('leaves an uncertain launch recorded on shutdown without dispatching it again', async () => {
-  let release!: () => void;
-  const run = vi.fn<CompilationCommandRunner>(
-    () =>
-      new Promise((resolve) => {
-        release = () => resolve({ exitCode: 0, stdout: '', stderr: '' });
-      }),
-  );
-  const f = fixture(run);
-  try {
-    const pending = f.launcher.launch(f.session.id, () => f.launch.main);
-    const rejected = expect(pending).rejects.toMatchObject({ code: 'runtime_launch_unconfirmed' });
-    await vi.waitFor(() => expect(release).toBeDefined());
-    const closing = f.launcher.close();
-    release();
-    await closing;
-    await rejected;
-    expect(f.runtimes.ownerOf(f.session.id)?.state).toBe('prepared');
-    const owner = f.runtimes.ownerOf(f.session.id)!;
-    const directory = runtimeDirectory(f.home, owner.runtime_id);
-    rmSync(join(directory, 'shell-hooks'), { recursive: true });
-    expect(() => readRuntimeShellHooks(directory)).toThrow(
-      'Pinned runtime shell hooks are missing',
-    );
-    expect(run).toHaveBeenCalledTimes(1);
-    await f.connections.connect();
-    expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
-    expect(run).toHaveBeenCalledTimes(1);
-  } finally {
-    await f.close();
-  }
-});
-
-it('collects a confirmed provider startup failure without replaying its launch', async () => {
-  const run = vi.fn<CompilationCommandRunner>(async (command) => {
-    const directory = dirname(command.args[2]!);
-    const launch = runtimeLaunchSchema.parse(readRuntimeJson(join(directory, 'launch.json')));
-    const owner = launchOwner(command.cwd, launch.identity.runtime_id);
-    await once(owner.child, 'exit');
-    return { exitCode: 0, stdout: '', stderr: '' };
-  });
-  const f = fixture(run);
-  try {
-    const account = new AccountStore(f.db).create({
-      profile_id: f.profile.id,
-      agent_type: 'missing-provider',
-      label: 'missing',
-      config_dir: f.home,
-      skip_permissions_default: false,
-    });
-    f.db
-      .prepare(
-        "UPDATE sessions SET kind = 'agent', agent_type = 'missing-provider', account_id = ? WHERE id = ?",
-      )
-      .run(account.id, f.session.id);
-    f.sessions.setAgentSessionRef(f.session.id, f.session.id);
-    await expect(
-      f.launcher.launch(f.session.id, () => f.launch.main, {
-        provider: {
-          id: 'missing-provider',
-          config_dir: f.home,
-          mode: 'interactive',
-          skip_permissions: false,
-          initial_ref: f.session.id,
-        },
-      }),
-    ).rejects.toMatchObject({ code: 'runtime_launch_failed' });
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(f.runtimes.selectedOwner(f.session.id)?.state).toBe('failed');
-    expect(f.sessions.get(f.session.id).status).toBe('exited');
-  } finally {
-    await f.close();
-  }
-});
-
-it('lets an admitted launch finish before pausing runtime observation and resumes without replay', async () => {
-  let allow!: () => void;
-  const waiting = new Promise<void>((resolve) => {
-    allow = resolve;
-  });
-  const run = vi.fn<CompilationCommandRunner>(async (command) => {
-    await waiting;
-    const directory = dirname(command.args[2]!);
-    const launch = runtimeLaunchSchema.parse(readRuntimeJson(join(directory, 'launch.json')));
-    const owner = launchOwner(command.cwd, launch.identity.runtime_id);
-    await waitForOwner(owner, directory);
-    return { exitCode: 0, stdout: '', stderr: '' };
-  });
-  const f = fixture(run);
-  const pause = new HostUpdatePause([[f.launcher], [f.connections], [f.reconciler]]);
-  let hold: Awaited<ReturnType<HostUpdatePause['acquire']>> | undefined;
-  let pausing: ReturnType<HostUpdatePause['acquire']> | undefined;
-  try {
-    const launching = f.launcher.launch(f.session.id, () => f.launch.main);
-    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
-    pausing = pause.acquire();
-    await expect(f.launcher.launch(f.session.id, () => f.launch.main)).rejects.toMatchObject({
-      code: 'host_maintenance',
-    });
-    let drained = false;
-    const draining = pausing.then((held) => {
-      hold = held;
-      drained = true;
-    });
-    await Promise.resolve();
-    expect(drained).toBe(false);
-    allow();
-    await launching;
-    await draining;
-    const owner = f.runtimes.ownerOf(f.session.id)!;
-    const client = f.connections.get(owner.runtime_id)!;
-    const pid = terminal(client.state).pid!;
-    process.kill(pid, 0);
-    const cursor = f.runtimes.get(owner.runtime_id)!.event_cursor;
-    const main = terminal(client.state);
-    await client.request({
-      t: 'input',
-      placement: placement(client),
-      term: 'agent',
-      generation: main.generation,
-      source: 'human',
-      data: 'stty -echo; printf "\\033]0;maintenance-title\\007maintenance-live\\n"\n',
-    });
-    await waitForSnapshot(client, main.generation, 'maintenance-live');
-    expect(f.runtimes.get(owner.runtime_id)!.event_cursor).toBe(cursor);
-    expect(f.sessions.get(f.session.id).osc_title).not.toBe('maintenance-title');
-    hold!.release();
-    await vi.waitFor(() =>
-      expect(f.sessions.get(f.session.id).osc_title).toBe('maintenance-title'),
-    );
-    expect(run).toHaveBeenCalledOnce();
-    await expect(f.launcher.launch(f.session.id, () => f.launch.main)).rejects.toMatchObject({
-      code: 'runtime_owned',
-    });
-    hold = await pause.acquire();
-    await f.launcher.close();
-    hold.release();
-    await expect(f.launcher.launch(f.session.id, () => f.launch.main)).rejects.toMatchObject({
-      code: 'host_maintenance',
-    });
-    process.kill(pid, 0);
-    await client.request({ t: 'stop', placement: placement(client) });
-  } finally {
-    allow();
-    hold?.release();
-    if (pausing && !hold)
-      await pausing.then(
-        (held) => held.release(),
-        () => {},
+      expect(run).toHaveBeenCalledTimes(1);
+      const owner = f.runtimes.ownerOf(f.session.id)!;
+      const client = f.connections.get(owner.runtime_id)!;
+      const main = terminal(client.state);
+      await client.request({
+        t: 'input',
+        placement: placement(client),
+        term: 'agent',
+        generation: main.generation,
+        source: 'human',
+        data: 'stty -echo; printf "launch-%s-%s\\n" "$SURVIVING_BASE" "$CAPTURED"\n',
+      });
+      await waitForSnapshot(client, main.generation, 'launch-original-current');
+      const directory = runtimeDirectory(f.home, owner.runtime_id);
+      const hooks = readRuntimeShellHooks(directory)!;
+      expect(hooks.spawnConfig('/bin/bash').args).toEqual([
+        '--rcfile',
+        join(directory, 'shell-hooks/bash/bashrc.bash'),
+      ]);
+      expect(readFileSync(join(directory, 'shell-hooks/bash/bashrc.bash'), 'utf8')).toContain(
+        'PUDDLE_',
       );
-    await f.close();
-  }
-});
+      await expect(f.launcher.launch(f.session.id, () => f.launch.main)).rejects.toMatchObject({
+        code: 'runtime_owned',
+      });
+      expect(run).toHaveBeenCalledTimes(1);
+      await client.request({ t: 'stop', placement: placement(client) });
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+// Windows: POSIX only. The fixture launches through the launchd kind, a bash shell
+// and a symlinked release selector; Windows launches are in windows-daemon.test.ts.
+it.skipIf(process.platform === 'win32')(
+  'leaves an uncertain launch recorded on shutdown without dispatching it again',
+  async () => {
+    let release!: () => void;
+    const run = vi.fn<CompilationCommandRunner>(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ exitCode: 0, stdout: '', stderr: '' });
+        }),
+    );
+    const f = fixture(run);
+    try {
+      const pending = f.launcher.launch(f.session.id, () => f.launch.main);
+      const rejected = expect(pending).rejects.toMatchObject({
+        code: 'runtime_launch_unconfirmed',
+      });
+      await vi.waitFor(() => expect(release).toBeDefined());
+      const closing = f.launcher.close();
+      release();
+      await closing;
+      await rejected;
+      expect(f.runtimes.ownerOf(f.session.id)?.state).toBe('prepared');
+      const owner = f.runtimes.ownerOf(f.session.id)!;
+      const directory = runtimeDirectory(f.home, owner.runtime_id);
+      rmSync(join(directory, 'shell-hooks'), { recursive: true });
+      expect(() => readRuntimeShellHooks(directory)).toThrow(
+        'Pinned runtime shell hooks are missing',
+      );
+      expect(run).toHaveBeenCalledTimes(1);
+      await f.connections.connect();
+      expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+// Windows: POSIX only. The fixture launches through the launchd kind, a bash shell
+// and a symlinked release selector; Windows launches are in windows-daemon.test.ts.
+it.skipIf(process.platform === 'win32')(
+  'collects a confirmed provider startup failure without replaying its launch',
+  async () => {
+    const run = vi.fn<CompilationCommandRunner>(async (command) => {
+      const directory = dirname(command.args[2]!);
+      const launch = runtimeLaunchSchema.parse(readRuntimeJson(join(directory, 'launch.json')));
+      const owner = launchOwner(command.cwd, launch.identity.runtime_id);
+      await once(owner.child, 'exit');
+      return { exitCode: 0, stdout: '', stderr: '' };
+    });
+    const f = fixture(run);
+    try {
+      const account = new AccountStore(f.db).create({
+        profile_id: f.profile.id,
+        agent_type: 'missing-provider',
+        label: 'missing',
+        config_dir: f.home,
+        skip_permissions_default: false,
+      });
+      f.db
+        .prepare(
+          "UPDATE sessions SET kind = 'agent', agent_type = 'missing-provider', account_id = ? WHERE id = ?",
+        )
+        .run(account.id, f.session.id);
+      f.sessions.setAgentSessionRef(f.session.id, f.session.id);
+      await expect(
+        f.launcher.launch(f.session.id, () => f.launch.main, {
+          provider: {
+            id: 'missing-provider',
+            config_dir: f.home,
+            mode: 'interactive',
+            skip_permissions: false,
+            initial_ref: f.session.id,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'runtime_launch_failed' });
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(f.runtimes.selectedOwner(f.session.id)?.state).toBe('failed');
+      expect(f.sessions.get(f.session.id).status).toBe('exited');
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+// Windows: POSIX only. The fixture launches through the launchd kind, a bash shell
+// and a symlinked release selector; Windows launches are in windows-daemon.test.ts.
+it.skipIf(process.platform === 'win32')(
+  'lets an admitted launch finish before pausing runtime observation and resumes without replay',
+  async () => {
+    let allow!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      allow = resolve;
+    });
+    const run = vi.fn<CompilationCommandRunner>(async (command) => {
+      await waiting;
+      const directory = dirname(command.args[2]!);
+      const launch = runtimeLaunchSchema.parse(readRuntimeJson(join(directory, 'launch.json')));
+      const owner = launchOwner(command.cwd, launch.identity.runtime_id);
+      await waitForOwner(owner, directory);
+      return { exitCode: 0, stdout: '', stderr: '' };
+    });
+    const f = fixture(run);
+    const pause = new HostUpdatePause([[f.launcher], [f.connections], [f.reconciler]]);
+    let hold: Awaited<ReturnType<HostUpdatePause['acquire']>> | undefined;
+    let pausing: ReturnType<HostUpdatePause['acquire']> | undefined;
+    try {
+      const launching = f.launcher.launch(f.session.id, () => f.launch.main);
+      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+      pausing = pause.acquire();
+      await expect(f.launcher.launch(f.session.id, () => f.launch.main)).rejects.toMatchObject({
+        code: 'host_maintenance',
+      });
+      let drained = false;
+      const draining = pausing.then((held) => {
+        hold = held;
+        drained = true;
+      });
+      await Promise.resolve();
+      expect(drained).toBe(false);
+      allow();
+      await launching;
+      await draining;
+      const owner = f.runtimes.ownerOf(f.session.id)!;
+      const client = f.connections.get(owner.runtime_id)!;
+      const pid = terminal(client.state).pid!;
+      process.kill(pid, 0);
+      const cursor = f.runtimes.get(owner.runtime_id)!.event_cursor;
+      const main = terminal(client.state);
+      await client.request({
+        t: 'input',
+        placement: placement(client),
+        term: 'agent',
+        generation: main.generation,
+        source: 'human',
+        data: 'stty -echo; printf "\\033]0;maintenance-title\\007maintenance-live\\n"\n',
+      });
+      await waitForSnapshot(client, main.generation, 'maintenance-live');
+      expect(f.runtimes.get(owner.runtime_id)!.event_cursor).toBe(cursor);
+      expect(f.sessions.get(f.session.id).osc_title).not.toBe('maintenance-title');
+      hold!.release();
+      await vi.waitFor(() =>
+        expect(f.sessions.get(f.session.id).osc_title).toBe('maintenance-title'),
+      );
+      expect(run).toHaveBeenCalledOnce();
+      await expect(f.launcher.launch(f.session.id, () => f.launch.main)).rejects.toMatchObject({
+        code: 'runtime_owned',
+      });
+      hold = await pause.acquire();
+      await f.launcher.close();
+      hold.release();
+      await expect(f.launcher.launch(f.session.id, () => f.launch.main)).rejects.toMatchObject({
+        code: 'host_maintenance',
+      });
+      process.kill(pid, 0);
+      await client.request({ t: 'stop', placement: placement(client) });
+    } finally {
+      allow();
+      hold?.release();
+      if (pausing && !hold)
+        await pausing.then(
+          (held) => held.release(),
+          () => {},
+        );
+      await f.close();
+    }
+  },
+);

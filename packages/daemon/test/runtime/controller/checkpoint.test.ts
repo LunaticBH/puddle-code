@@ -12,55 +12,60 @@ import {
 } from '../../helpers/runtime-fixture.js';
 import { placement } from '../../helpers/runtime-placement.js';
 
-it('freezes committed cursors while the owner continues, then catches up without replay', async () => {
-  const f = runtimeDatabase();
-  let hold: ReturnType<typeof f.reconciler.pause> | undefined;
-  try {
-    const owner = launchOwner(f.home, f.binding.runtime_id);
-    await waitForOwner(owner, f.directory);
-    const client = await RuntimeClient.open(f.home, f.launch, f.controller.record);
-    clients.push(client);
-    await f.reconciler.attach(f.binding.runtime_id, client);
-    const main = terminal(client.state);
-    const input = (data: string) =>
-      client.request({
-        t: 'input',
-        placement: placement(client),
-        term: 'agent',
-        generation: main.generation,
-        source: 'human',
-        data,
-      });
-    await input("stty -echo; counter=1; printf 'checkpoint-ready\\n'\n");
-    await waitForSnapshot(client, main.generation, 'checkpoint-ready');
-    hold = f.reconciler.pause();
-    await hold.drain();
-    const cursor = f.runtimes.get(f.binding.runtime_id)!.event_cursor;
-    await input(
-      'counter=$((counter+1)); printf \'\\033]0;paused-title\\007during-pause-%s\\n\' "$counter"\n',
-    );
-    await waitForSnapshot(client, main.generation, 'during-pause-2');
-    const inspected = await client.request({ t: 'inspect' });
-    if (inspected.t !== 'state') throw new Error('Owner omitted state');
-    expect(inspected.state.journal.cursor).toBeGreaterThan(cursor);
-    expect(terminal(inspected.state).pid).toBe(main.pid);
-    await expect(f.reconciler.refresh(f.binding.runtime_id)).rejects.toThrow(/paused/);
-    expect(f.reconciler.settled(f.binding.runtime_id)).toBe(false);
-    expect(f.runtimes.get(f.binding.runtime_id)!.event_cursor).toBe(cursor);
-    expect(f.sessions.get(f.session.id).osc_title).not.toBe('paused-title');
-    hold.release();
-    await vi.waitFor(() => expect(f.sessions.get(f.session.id).osc_title).toBe('paused-title'));
-    expect(f.runtimes.get(f.binding.runtime_id)!.event_cursor).toBeGreaterThanOrEqual(
-      inspected.state.journal.cursor,
-    );
-    await input('printf \'after-checkpoint-%s\\n\' "$counter"\n');
-    await waitForSnapshot(client, main.generation, 'after-checkpoint-2');
-  } finally {
-    hold?.release();
-    await f.reconciler.close();
-    f.db.close();
-  }
-});
+// Windows: stage 2 follow-up. The fixture types POSIX sh (stty, printf, $var) into
+// the owner's main terminal, which is PowerShell on Windows.
+it.skipIf(process.platform === 'win32')(
+  'freezes committed cursors while the owner continues, then catches up without replay',
+  async () => {
+    const f = runtimeDatabase();
+    let hold: ReturnType<typeof f.reconciler.pause> | undefined;
+    try {
+      const owner = launchOwner(f.home, f.binding.runtime_id);
+      await waitForOwner(owner, f.directory);
+      const client = await RuntimeClient.open(f.home, f.launch, f.controller.record);
+      clients.push(client);
+      await f.reconciler.attach(f.binding.runtime_id, client);
+      const main = terminal(client.state);
+      const input = (data: string) =>
+        client.request({
+          t: 'input',
+          placement: placement(client),
+          term: 'agent',
+          generation: main.generation,
+          source: 'human',
+          data,
+        });
+      await input("stty -echo; counter=1; printf 'checkpoint-ready\\n'\n");
+      await waitForSnapshot(client, main.generation, 'checkpoint-ready');
+      hold = f.reconciler.pause();
+      await hold.drain();
+      const cursor = f.runtimes.get(f.binding.runtime_id)!.event_cursor;
+      await input(
+        'counter=$((counter+1)); printf \'\\033]0;paused-title\\007during-pause-%s\\n\' "$counter"\n',
+      );
+      await waitForSnapshot(client, main.generation, 'during-pause-2');
+      const inspected = await client.request({ t: 'inspect' });
+      if (inspected.t !== 'state') throw new Error('Owner omitted state');
+      expect(inspected.state.journal.cursor).toBeGreaterThan(cursor);
+      expect(terminal(inspected.state).pid).toBe(main.pid);
+      await expect(f.reconciler.refresh(f.binding.runtime_id)).rejects.toThrow(/paused/);
+      expect(f.reconciler.settled(f.binding.runtime_id)).toBe(false);
+      expect(f.runtimes.get(f.binding.runtime_id)!.event_cursor).toBe(cursor);
+      expect(f.sessions.get(f.session.id).osc_title).not.toBe('paused-title');
+      hold.release();
+      await vi.waitFor(() => expect(f.sessions.get(f.session.id).osc_title).toBe('paused-title'));
+      expect(f.runtimes.get(f.binding.runtime_id)!.event_cursor).toBeGreaterThanOrEqual(
+        inspected.state.journal.cursor,
+      );
+      await input('printf \'after-checkpoint-%s\\n\' "$counter"\n');
+      await waitForSnapshot(client, main.generation, 'after-checkpoint-2');
+    } finally {
+      hold?.release();
+      await f.reconciler.close();
+      f.db.close();
+    }
+  },
+);
 
 it('drains an in-flight event request without committing its late reply', async () => {
   const f = runtimeDatabase();

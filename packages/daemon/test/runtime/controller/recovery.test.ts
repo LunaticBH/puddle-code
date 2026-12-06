@@ -29,86 +29,91 @@ async function until(check: () => boolean, message: string) {
   }
 }
 
-it('reconnects a lost control stream without replaying work, then retires the owner after natural exit', async () => {
-  const f = runtimeDatabase();
-  let connections: RuntimeConnections | undefined;
-  try {
-    const owner = launchOwner(f.home, f.binding.runtime_id);
-    await waitForOwner(owner, f.directory);
-    f.controller.release();
-    connections = new RuntimeConnections(
-      f.home,
-      f.runtimes,
-      {
-        connected: (id, client) => f.reconciler.attach(id, client),
-        missing: (id) => f.reconciler.retire(id),
-      },
-      await acquireRuntimeControllerWhenAvailable(f.home),
-    );
-    await connections.connect();
-    const first = connections.get(f.binding.runtime_id)!;
-    const main = terminal(first.state);
-    await first.request({
-      t: 'input',
-      placement: placement(first),
-      term: 'agent',
-      generation: main.generation,
-      source: 'human',
-      data: "stty -echo; survived=once; printf 'recovery-%s\\n' ready\n",
-    });
-    await waitForSnapshot(first, main.generation, 'recovery-ready');
-    expect(await f.reconciler.retire(f.binding.runtime_id)).toBe(false);
-    first.close();
-    await until(
-      () => !!connections!.get(f.binding.runtime_id),
-      'Control connection was not recovered',
-    );
-    const next = connections.get(f.binding.runtime_id)!;
-    await f.reconciler.refresh(f.binding.runtime_id);
-    expect(next).not.toBe(first);
-    expect(terminal(next.state).pid).toBe(main.pid);
-    expect(f.reconciler.pendingIds()).toEqual([]);
-    expect(f.events.list(f.session.id)).toEqual([]);
-    await next.request({
-      t: 'input',
-      placement: placement(next),
-      term: 'agent',
-      generation: main.generation,
-      source: 'human',
-      data: 'printf \'survived-%s\\n\' "$survived"\n',
-    });
-    await waitForSnapshot(next, main.generation, 'survived-once');
-    const exited = once(owner.child, 'exit');
-    await next.request({
-      t: 'input',
-      placement: placement(next),
-      term: 'agent',
-      generation: main.generation,
-      source: 'human',
-      data: 'exit 7\n',
-    });
-    await exited;
-    await until(
-      () => f.runtimes.get(f.binding.runtime_id)?.state === 'exited',
-      'Final owner observations were not retired',
-    );
-    expect(f.sessions.get(f.session.id).status).toBe('exited');
-    expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
-    expect(f.reconciler.autoResumeIds()).toEqual([]);
-    expect(f.events.list(f.session.id).map((event) => event.type)).toEqual(['exited']);
-    expect(f.reconciler.observations.get(f.binding.runtime_id)?.terminals[0]).toMatchObject({
-      pid: null,
-      exit_code: 7,
-    });
-    expect(readRuntimeJson(join(f.directory, 'retired.json'))).toMatchObject({
-      identity: f.launch.identity,
-    });
-  } finally {
-    await f.reconciler.close();
-    await connections?.close();
-    f.db.close();
-  }
-});
+// Windows: stage 2 follow-up. The fixture types POSIX sh (stty, printf, $var) into
+// the owner's main terminal, which is PowerShell on Windows.
+it.skipIf(process.platform === 'win32')(
+  'reconnects a lost control stream without replaying work, then retires the owner after natural exit',
+  async () => {
+    const f = runtimeDatabase();
+    let connections: RuntimeConnections | undefined;
+    try {
+      const owner = launchOwner(f.home, f.binding.runtime_id);
+      await waitForOwner(owner, f.directory);
+      f.controller.release();
+      connections = new RuntimeConnections(
+        f.home,
+        f.runtimes,
+        {
+          connected: (id, client) => f.reconciler.attach(id, client),
+          missing: (id) => f.reconciler.retire(id),
+        },
+        await acquireRuntimeControllerWhenAvailable(f.home),
+      );
+      await connections.connect();
+      const first = connections.get(f.binding.runtime_id)!;
+      const main = terminal(first.state);
+      await first.request({
+        t: 'input',
+        placement: placement(first),
+        term: 'agent',
+        generation: main.generation,
+        source: 'human',
+        data: "stty -echo; survived=once; printf 'recovery-%s\\n' ready\n",
+      });
+      await waitForSnapshot(first, main.generation, 'recovery-ready');
+      expect(await f.reconciler.retire(f.binding.runtime_id)).toBe(false);
+      first.close();
+      await until(
+        () => !!connections!.get(f.binding.runtime_id),
+        'Control connection was not recovered',
+      );
+      const next = connections.get(f.binding.runtime_id)!;
+      await f.reconciler.refresh(f.binding.runtime_id);
+      expect(next).not.toBe(first);
+      expect(terminal(next.state).pid).toBe(main.pid);
+      expect(f.reconciler.pendingIds()).toEqual([]);
+      expect(f.events.list(f.session.id)).toEqual([]);
+      await next.request({
+        t: 'input',
+        placement: placement(next),
+        term: 'agent',
+        generation: main.generation,
+        source: 'human',
+        data: 'printf \'survived-%s\\n\' "$survived"\n',
+      });
+      await waitForSnapshot(next, main.generation, 'survived-once');
+      const exited = once(owner.child, 'exit');
+      await next.request({
+        t: 'input',
+        placement: placement(next),
+        term: 'agent',
+        generation: main.generation,
+        source: 'human',
+        data: 'exit 7\n',
+      });
+      await exited;
+      await until(
+        () => f.runtimes.get(f.binding.runtime_id)?.state === 'exited',
+        'Final owner observations were not retired',
+      );
+      expect(f.sessions.get(f.session.id).status).toBe('exited');
+      expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
+      expect(f.reconciler.autoResumeIds()).toEqual([]);
+      expect(f.events.list(f.session.id).map((event) => event.type)).toEqual(['exited']);
+      expect(f.reconciler.observations.get(f.binding.runtime_id)?.terminals[0]).toMatchObject({
+        pid: null,
+        exit_code: 7,
+      });
+      expect(readRuntimeJson(join(f.directory, 'retired.json'))).toMatchObject({
+        identity: f.launch.identity,
+      });
+    } finally {
+      await f.reconciler.close();
+      await connections?.close();
+      f.db.close();
+    }
+  },
+);
 
 it('atomically imports an offline exit and retries a failed final commit without duplicate events', async () => {
   const f = runtimeDatabase();

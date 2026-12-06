@@ -863,12 +863,22 @@ running Windows owner, which needs S2-9.
   the selection, dispatch and removal (re-check on Linux), PowerShell 7 terminals (pwsh is not
   installed here), a WMI-started owner end to end through a real daemon (the fixture's detached
   owners use a local spawn, and the real WMI dispatch is covered only by the opt-in stand-in case),
-  logoff, reboot and Fast Startup, a second-account squatter, and the stage labels the plan asks for
-  on the other runtime test files. All 45 other files under `daemon/test/runtime` still fail on
-  Windows, each only in part for most: the runtime-test fake agent (`File not found`, stage 3),
-  fixtures that type POSIX `sh` commands into the main terminal (checkpoint, recovery,
-  daemon-ownership, persistence-continuity, shell-observations, theme, connections), the attached
-  SSH lifetime (`/usr/bin/tar`, stage 4), POSIX mode bits (`438` against `384` in journal, segments,
-  persistence and ledger), the upstream service-manager fixtures (launchd and systemd fakes in
-  supervisor, lifetime and launcher) and the real-daemon suites that expect a POSIX shell. They
-  carry no skips yet.
+  logoff, reboot and Fast Startup, and a second-account squatter.
+- Runtime test triage (after review): the 46 other files under `daemon/test/runtime` now pass on
+  Windows. The 17 with cases that run there joined the Windows gate list; the other 29 skip every
+  case on Windows and stay out of it, since they guard nothing there and their imports alone slowed
+  a gate third enough to time out an unrelated 5 s `git init`. Of the 122 failing cases (plus the
+  attached suite's three, which failed in setup), 10 now pass and the rest carry a per-case
+  `skipIf(process.platform === 'win32')` (or a per-row skip) whose comment names its cause, so the
+  passing cases in the same files are guarded: the runtime-test fake agent, fake provider CLIs,
+  puddlang's Unix runner socket and the `/bin/sh` hook dispatcher (stage 3); the attached SSH
+  lifetime and the release fixture's symlinked selector (stage 4); fixtures that type POSIX `sh`
+  into the main terminal, or stop a test daemon or memory owner with SIGTERM/SIGUSR1 (stage 2
+  follow-ups); and POSIX-only cases by design (systemd/launchd registration without a host uid,
+  POSIX lifetime markers, the local detached spawn, directory flush failures, and mocked-lstat
+  journal and ledger races the Windows file-id check refuses first). Mode-bit assertions are skipped
+  per assertion on Windows (a pinned helper is checked read-only there instead), and two fixtures
+  now use drive-rooted host paths on Windows. The `host.test.ts` retirement case, skipped until the
+  retirement-fence fix, now runs on Windows and passes. One case is an open question, not a known
+  limitation: `state/theme.test.ts` never sees the owner's OSC 10/11 colour reply through ConPTY
+  (not yet diagnosed).

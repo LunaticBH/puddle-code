@@ -12,7 +12,9 @@ import { launchOwner } from '../../helpers/runtime-fixture.js';
 import { sh } from '../../helpers/git-fixtures.js';
 import { waitFor } from '../../helpers/daemon-fixtures.js';
 
-it.each(['interactive', 'headless'] as const)(
+// Windows: stage 2 follow-up. The fixture stops its test daemon with SIGTERM,
+// which ends a Windows process without a graceful exit (exit code null).
+it.skipIf(process.platform === 'win32').each(['interactive', 'headless'] as const)(
   'retains an accepted %s programme turn across daemon replacement without replaying its programme',
   async (mode) => {
     const f = runtimeDatabase(mode);
