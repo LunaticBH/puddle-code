@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b and P14c built (2026-12-05), P15a, P15b, P16 and P17 built (2026-12-06), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b and P14c built (2026-12-05), P15a, P15b, P16, P17 and P18 built (2026-12-06). The manual script waits for the owner. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -32,7 +32,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P15b parity panel | done, including the target's remaining capacity in the move dialog. Needs a real host with two signed-in accounts to confirm end to end | web unit test and two browser fixture scripts against the UI-only preview in WSL (Linux), see Automated coverage | `web/src/features/settings/sections/parity/` (`ParityPanel.tsx`, `parity.ts`, `queries.ts`), `settings/sections/accounts.tsx`, `lib/queries/parity-queries.ts`, `workspace/sessions/migration/MigrateDialog.tsx` |
 | P16 MCP server sync | done. Needs a real host with two signed-in accounts to confirm that Claude starts the merged servers and keeps them through its own rewrites of `.claude.json` | unit and route tests in WSL (Linux), see Automated coverage | `claude-code/shared-mcp.ts`, `claude-code/shared-config.ts`, `agents/accounts/shared-keys.ts`, `agents/accounts/shared-config.ts`, `sessions/account-activity.ts`, `sessions/pre-launch.ts`, `web/src/features/settings/sections/parity/` |
 | P17 task carry-over | built, open. Needs a real signed-in account to confirm the task list's folder name (fact 10), and the owner's explicit acceptance of building it before that check (roadmap Deviations, P17). Release notes must not call the list carried until fact 10 is confirmed | unit and in-process daemon tests in WSL (Linux) with fake config dirs, see Automated coverage. The folder name was read from the strings of the 2.1.303 binary, nothing run | `agents/accounts/carry-files.ts`, `claude-code/carry.ts`, `agents/adapter.ts` (`carryAccountState`), `sessions/migration/carry.ts`, `sessions/migration/service.ts`, `sessions/service.ts`, `daemon.ts` |
-| P18 acceptance doc, manual script and "not tested" list | not started | | |
+| P18 acceptance doc, manual script and "not tested" list | done. The manual script has not been run: it needs the owner, two signed-in accounts and the `integration` branch | unit tests of the environment check and the hook recorder in WSL (Linux), plus the check run by hand in the WSL clone, see Automated coverage | this document (Manual script), `scripts/acceptance/account-switching.mjs`, `packages/cli/test/acceptance/account-switching-script.test.ts` |
 
 ## Claude Code facts
 
@@ -473,25 +473,112 @@ Each package adds its test files, the harness and the result here.
 - `legacy-transition` and `executable` are in the recorded baseline. `huddle/operations/spawns/feedback` failed once under load and passed 3 of 3 runs alone. It is the timing flake recorded after P7.
 - `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
 
+### P18 (2026-12-06, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/cli/test/acceptance/account-switching-script.test.ts` (19 tests, new) for `scripts/acceptance/account-switching.mjs`. The environment check passes a Linux terminal with a throwaway `HOME`, `PUDDLE_HOME` inside it and every probe answering safe, names the `claude` it found and resolves no path that holds `credentials`. It refuses, each with its own id: `CLAUDECODE`, `CLAUDE_CODE_*` and `PUDDLE_AGENT_*` (names listed, values never printed), `ANTHROPIC_API_KEY` and a set `CLAUDE_CONFIG_DIR` (no value printed), `HOME` that is the real home, a link to it, a folder holding it, missing or unset, a `PUDDLE_HOME` that is unset or not `$HOME/.puddle`, a reachable systemd user manager on Linux (never asked on Windows), macOS (naming the launchd job), a taken port (naming only that port) and no `claude` on `PATH`. On Windows it requires `USERPROFILE` to name the same folder as `HOME`, compared without case. A missing `DISABLE_AUTOUPDATER` is a note, not a refusal. The default port probe reports a port taken while a server listens and free after it closes. The `PATH` lookup skips a `claude` that is not executable. Run as a command in an agent shell it exits 1 and prints the variable's name without its value. The recorder keeps a payload's key names and its `hook_event_name`, `error`, `error_details`, `notification_type` and `message`, never the session id, paths or the assistant's reply, cuts text to 500 characters, records unparsable input as such and never throws. The printed hook groups call it with absolute, quoted paths and refuse a relative one. `install-recorder` appends the groups after the account's own hooks, keeps every other key, adds nothing twice, and refuses unchanged a folder outside `$PUDDLE_HOME/profiles`, a linked, corrupt or missing `settings.json`.
+- Seen failing first: the whole file failed on the missing module, then the two `install-recorder` cases failed (not a function) before it was written.
+- Run by hand in the WSL clone, not as a test: the check refused the clone's own shell (real `HOME`, `PUDDLE_HOME` outside it, no `claude`) and passed a throwaway `HOME` with a fake `claude` on `PATH`. This WSL's systemd user manager was not reachable from that shell ("Failed to connect to bus"), so the `systemd_user` refusal was seen only through the injected probe.
+- Neighbour: `packages/cli/test/installation/install-script.test.ts` (with the new file, 2 files and 50 tests passed). No daemon, adapter or web code changed, so `test/agents/` and `terminal-agent-monitor.test.ts` were not rerun.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
-Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
+For the parts that need real logins. It runs last, on the `integration` branch, in WSL or natively on Windows (roadmap D11). The owner does every login and runs every command. No step reads a credential file. Record structure only: key names, file and folder names, states and the exact limit and error texts. Never record conversation text. Each step says which account must be signed in and which facts from "Still to confirm" it settles.
 
-1. Record `claude --version` and the Puddle commit.
-2. Create a test profile with accounts A and B. The owner signs in both.
-3. Turn on shared config, add a skill, an agent, an output style, an overlay key and one stdio MCP server, apply, and check parity and each account's view.
-4. Check the retention floor in both accounts.
-5. Run the connector check.
-6. On A, store a memory fact and run one subagent, noting its id.
-7. Start a background command and check the preflight lists it, then a detached job that it does not.
-8. Continue on B manually and check history, memory, subagent resume, CLAUDE.md, skills, MCP servers and tasks.
-9. Turn on auto-continue, run a session to its limit, record the limit text and `StopFailure` payload, and check the automatic switch and continue message.
-10. With both accounts exhausted, check one notice and no switching back and forth.
-11. Record mismatches here with the Claude version.
+### Why the set-up is this strict
+
+- `scripts/install.sh` writes its systemd unit under `$HOME`, but runs `systemctl --user enable --now puddled` and `restart puddled` against the real user manager whatever `HOME` says. On a host that already runs the owner's daemon under systemd, that restarts the real daemon. So the run hides the user manager (`XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` unset). The installer then takes its `nohup` branch, and runtime owners run as limited `host_session` owners, as on any host without a service manager.
+- On macOS the installer loads the launchd job `dev.puddle.puddled`, the same name as an installed daemon's, and restarts it. The run is not set up for macOS.
+- The UI port 7433 and the daemon port 7434 must be free, so the real daemon and frontend are stopped first.
+- A throwaway `HOME` hides `~/.local/bin`, so `claude` must be on `PATH`.
+- A coding agent's variables (`CLAUDECODE`, `CLAUDE_CODE_*`) reach every agent the daemon starts and stop Claude writing a resumable transcript. A Puddle terminal's `PUDDLE_AGENT_*` variables do the same harm. API keys would make the login checks describe the key, not the subscription.
+
+`node scripts/acceptance/account-switching.mjs check` refuses each of these. It starts nothing, reads no credential file and prints variable names, never values. Run it right before the launch, in the shell the launch uses.
+
+### Set-up in WSL or Linux
+
+Stop the real daemon and frontend from your usual terminal first (`systemctl --user stop puddled` for a systemd install, then close any `puddle launch`). Then, in a plain terminal that no agent started:
+
+```sh
+cd <puddle checkout>                      # on the integration branch
+pnpm install && pnpm build && pnpm build:tarball
+scratch=$(mktemp -d) && echo "$scratch"   # note this path
+env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS \
+  HOME="$scratch" PUDDLE_HOME="$scratch/.puddle" DISABLE_AUTOUPDATER=1 \
+  bash --noprofile --norc
+node scripts/acceptance/account-switching.mjs check
+node packages/cli/dist/index.js launch --tarball dist-release/puddled-v*.tar.gz --foreground --no-upgrade
+```
+
+Open the address the launch prints. Keep this terminal open. For the commands in the steps, open a second plain terminal, `cd` to the checkout and enter the same shell with the same `env -u … bash --noprofile --norc` line, using the noted path.
+
+### Set-up natively on Windows (integration branch only)
+
+`chat-mode` has no native Windows daemon. In a plain PowerShell window, with the real daemon stopped:
+
+```powershell
+pnpm install; if ($?) { pnpm build }; if ($?) { pnpm build:tarball }
+$scratch = Join-Path $env:TEMP ("puddle-accept-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Force $scratch | Out-Null
+$env:USERPROFILE = $scratch; $env:HOME = $scratch; $env:PUDDLE_HOME = Join-Path $scratch '.puddle'
+$env:DISABLE_AUTOUPDATER = '1'
+node scripts\acceptance\account-switching.mjs check
+$tarball = (Get-ChildItem dist-release\puddled-v*.tar.gz | Select-Object -First 1).FullName
+node packages\cli\dist\index.js launch --tarball $tarball --foreground --no-upgrade
+```
+
+Whether every Puddle and Claude path honours `USERPROFILE` on win32 is not checked, so step 1 records where `.puddle` landed. The shell commands below are written for WSL. On Windows use the same paths with PowerShell.
+
+### Steps
+
+In the second terminal, after step 2, set `P` to the test profile's folder (`ls "$PUDDLE_HOME/profiles"`), `A` and `B` to the two account folders (`ls "$P/accounts/claude-code"`) and `S` to `$P/sessions/claude-code`.
+
+1. **Versions.** No login. Record `claude --version`, `git rev-parse HEAD` and `ls -d "$PUDDLE_HOME"`.
+2. **Facts that need no login.** No login. Fact 15: `CLAUDE_CONFIG_DIR="$HOME/fact-15" claude auth status` prints JSON with `loggedIn: false`. `CLAUDE_CONFIG_DIR="$HOME/fact-15" claude mcp add-json --scope user probe '{"type":"stdio","command":"true"}'` adds `mcpServers.probe` to `$HOME/fact-15/.claude.json`. Fact 7: make a test repository with one commit and a linked worktree (`git worktree add`), set `git config user.name` and `user.email` inside it, then run `CLAUDE_CONFIG_DIR="$HOME/fact-7" claude -p hi` in the worktree. It prints "Not logged in". Expected: `ls "$HOME/fact-7/projects"` shows the main repository's real path with every character other than a letter or digit replaced by `-`. Record the name.
+3. **Two accounts.** The owner signs in both. In Settings → Accounts create Claude Code accounts A and B in a new profile and sign each in through the login dialog. Expected: both read logged in. "Compare accounts" shows "Logged in", a capacity in percent (fact 12, a parsed `/usage`) and 3650 days for both. `grep cleanupPeriodDays "$A/settings.json" "$B/settings.json"` shows 3650 in both.
+4. **Shared config.** Both signed in. Turn on shared config in Settings → Sessions. Expected: `$P/shared/claude-code/CLAUDE.md` holds the standing rules. Add `skills/accept-skill/SKILL.md` (a name and a one-line description in its front matter), `agents/accept-agent.md`, `output-styles/accept-style.md`, a `settings.json` with `{"spinnerTipsEnabled": false}` and an `mcp.json` with `{"mcpServers": {"accept-idle": {"type": "stdio", "command": "node", "args": ["-e", "setInterval(() => {}, 1e9)"]}}}`. With no session running, press "Apply shared config" in Compare accounts. Expected: every item in sync in both accounts. Start one session on each account in the test repository. Expected in each: `/memory` lists the shared `CLAUDE.md` as user memory, `/agents` lists `accept-agent`, `/output-style` lists `accept-style`, `/mcp` lists `accept-idle` (it fails to connect, which is fine), the skill appears in the skill list (fact 8), and the status line and the sidebar status keep working (fact 5, Puddle's hooks still in effect with the per-launch `--settings` file). Record `stat -c %Y "$A/.claude.json"` before and after one turn (fact 14). Record whether `$A/skills/synced` and `$B/skills/synced` exist and differ (fact 9, Puddle never shares that folder). Stop both sessions.
+5. **Connectors.** Both signed in. Press "Check connectors". Expected: each account's claude.ai connectors by name, missing ones linked to claude.ai, or a line saying to check the Claude app (fact 4). Record which.
+6. **Memory, subagent, task list.** A signed in. Start a session on A in the test repository. Ask Claude to remember a short made-up fact. Expected: a new file under `$P/shared/claude-code/memory/<store key>/` (fact 6), where the store key is the name from step 2 for this repository. Ask for one subagent search and note the agent id it reports. Expected: `ls "$S"/*/*/subagents/` lists `agent-<id>.jsonl`. Ask Claude to make a three-item task list. Expected: `ls "$A/tasks"` shows one folder named like the newest `<ref>.jsonl` in `$S/<store key>/` (fact 10). Record whether `$A/todos` gained a file. Record the key names in `$A/puddle-status.json` and whether its `rate_limits` windows carry a `resets_at` in the future (fact 13).
+7. **Preflight.** A signed in. Ask Claude to run `sleep 600` as a background command. In a terminal tab of the same session run `sleep 700 &` and `setsid nohup sleep 900 >/dev/null 2>&1 &`. Open the session menu, "Continue on…" B. Expected: the dialog lists `sleep 600` and `sleep 700`, not `sleep 900`. Choose Wait. Nothing changes. Ask Claude to stop its background command and run `kill %1` in the tab. Open the dialog again. Expected: nothing to weigh.
+8. **Manual switch.** Both signed in. Choose "Move session". Expected: the session resumes on B with its full history in the terminal and the store's `<ref>.jsonl` keeps growing (no new file). Ask what fact you asked it to remember: it answers from the shared memory. Ask it to send a message to the subagent by its id through `SendMessage`: the subagent answers. `/memory`, `/agents`, `/output-style`, `/mcp` and the skill list match step 4. `ls "$B/tasks/<ref>"` shows the task files and the list shows in the session (fact 10). `pgrep -a sleep` still shows `sleep 900`.
+9. **Auto-continue.** Both signed in, one of them near its usage limit. With no session running, add the recorder to both accounts: `node scripts/acceptance/account-switching.mjs install-recorder "$A" "$HOME/hooks.jsonl"`, then the same for `$B`. It appends one `StopFailure` and one `Notification` hook group to each `settings.json` and keeps every other key. It records each payload's key names, `hook_event_name`, `error`, `error_details`, `notification_type` and `message`, cut to 500 characters, and nothing else. Turn on "Continue on another account at a usage limit" in Settings → Sessions. Work in a session on the account nearer its limit until it is reached. Record the exact limit line on screen (fact 1), the `StopFailure` line in `$HOME/hooks.jsonl` (fact 2), and whether Claude shows "Continuing automatically at …" and a `Notification` line with a `quota_auto_resume` type (fact 3). Expected: a limit badge on the session's sidebar row. Once the turn ends, the session moves to the other account by itself, the continue message is its first prompt there and Claude starts working on it (fact 11). Claude's own countdown does not act afterwards. If nothing moves within a minute of the turn ending, record the notice ("Auto-continue did not switch" and its reason) and the `StopFailure` line. Auto-continue acts only on the hook's classification, so a payload Puddle does not recognise leaves the session where it is, and that payload is the finding.
+10. **Guards.** Both accounts at their limits. Expected: one "Auto-continue did not switch" notice per limit, and no switching back and forth. Within 30 minutes of a switch, no second automatic switch of the same session.
+11. **Report.** Record each fact's result in "Still to confirm" with the Claude version, and mismatches under the package they concern. Pattern or payload fixes go into the Claude adapter comment.
+12. **Tear down.** Archive the sessions in the UI, press Ctrl+C in the launch terminal, then stop the daemon with `kill "$(cat "$PUDDLE_HOME/puddled.pid")"`. `pgrep -af "$HOME"` must list nothing of the run before you delete the throwaway folder. The folder holds both test logins, so delete it yourself when done (`rm -rf "$scratch"`, or `Remove-Item -Recurse $scratch` on Windows). Start the real daemon again.
+
+### Facts and steps
+
+| Fact | Step | Account |
+| --- | --- | --- |
+| 1 limit text | 9 | the account nearer its limit |
+| 2 `StopFailure` payload | 9 | the account nearer its limit |
+| 3 Claude's own auto-continue | 9 | the account nearer its limit |
+| 4 connectors in `claude mcp list` | 5 | both |
+| 5 `--settings` merges with user settings | 4 | both |
+| 6 `autoMemoryDirectory` honoured | 6 | A |
+| 7 store key rule | 2 | none |
+| 8 skill links followed | 4 | both |
+| 9 `skills/synced` per account | 4 | both |
+| 10 task list folder name | 6 and 8 | A, then B |
+| 11 continue message submitted after `--resume` | 9 | both |
+| 12 `/usage` output | 3 | both |
+| 13 status line `rate_limits` | 6 | A |
+| 14 Claude rewrites `.claude.json` | 4 | A |
+| 15 Linux build re-check | 2 | none |
 
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P18
+
+- The manual script itself. Nobody has run it. It needs the owner, two signed-in accounts, one of them near its limit, and the `integration` branch. Every fact in "Still to confirm" stays open until then.
+- A launch with the user manager hidden. That the installer then takes its `nohup` branch, and that the daemon starts runtime owners as `host_session` owners, was read from `scripts/install.sh` and `runtime/lifecycle/lifetime.ts`, not run, because no agent may launch the daemon. The run therefore does not cover systemd-supervised runtime owners on the owner's own host.
+- The `systemd_user` refusal on a host whose user manager answers. The WSL clone's manager did not answer from the test shell, so only the injected probe refused.
+- Windows. The check's win32 branch ran only with injected paths on Linux. That `os.userInfo().homedir` names the real profile when `USERPROFILE` is changed, and that Puddle and Claude honour `USERPROFILE` and `HOME`, were not checked. The recorder's hook command uses POSIX quoting and was not run by Claude on Windows.
+- Claude running the recorder hook. That 2.1.303 accepts the added `StopFailure` and `Notification` groups beside Puddle's, and which fields its payloads carry, is what step 9 finds out.
+- `install-recorder` racing Puddle's own writers. It does an atomic rename but no change detection, so the script runs it while no session runs on that account.
+- The step texts on a real host: menu names, notices and the Compare accounts panel were taken from the code and the fixture checks, not from a running daemon.
 
 ### P17
 

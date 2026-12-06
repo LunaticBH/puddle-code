@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a, P15b, P16 and P17 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a, P15b, P16, P17 and P18 built. The manual run waits for the owner. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -391,7 +391,7 @@ Starts only after the installed version confirms the `tasks/` directory name (ac
 
 ## 9. Manual acceptance outline (two real accounts)
 
-Not ready to hand to the owner. `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a systemd host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and the daemon port 7434 and UI port 7433 may collide. So the run uses a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped, and happens last, on the `integration` branch, on the owner's Windows machine or in WSL. P18 makes the script safe before it is handed over.
+Superseded by the manual script in the acceptance document (P18), which adds the set-up that makes it safe and a check that refuses an unsafe terminal. The outline below is kept as the design's first draft. `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a systemd host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and the daemon port 7434 and UI port 7433 may collide. So the run uses a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped, and happens last, on the `integration` branch, on the owner's Windows machine or in WSL. P18 makes the script safe before it is handed over.
 
 Setup, in a plain terminal, never from an agent shell (check with `ps eww <pid> | tr ' ' '\n' | grep CLAUDE`). Outline only, to be made safe in P18:
 
@@ -865,3 +865,13 @@ Taken 2026-12-05.
 - The source's `tasks/`, `tasks/<id>/` and `todos/` folders are now checked part by part with `lstat`, so a linked parent folder is never read through. The P17 code checked only the list folder itself.
 - `todos/` is shared by every session of the account, so the 4096-entry bound for one list no longer applies to it. It is read up to 262144 entries, and past that the todos count as skipped, which raises the warning. Before, a crowded `todos/` dropped the session's todos with no notice.
 - P17 shipped enabled before fact 10 was confirmed on a signed-in account, against the design's precondition. This stays a deviation the owner has to accept explicitly. The acceptance row stays open, and release notes must not call the task list carried until fact 10 is confirmed (P18's manual script should include it).
+
+2026-12-06, P18:
+
+- Section 9 and D11 were wrong that a throwaway `HOME` and `PUDDLE_HOME` make the run safe. `scripts/install.sh` writes its unit under `$HOME` but runs `systemctl --user enable --now` and `restart puddled` against the real user manager, which uses the owner's real home for `%h`. On a host whose daemon is installed under systemd, that restarts the real daemon. The script hides the user manager (`XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` unset), so the installer takes its `nohup` branch and runtime owners run as `host_session` owners. The manual run therefore does not exercise systemd-supervised owners.
+- macOS is refused. The launchd branch loads `dev.puddle.puddled`, the same job name as an installed daemon's, and kickstarts it. D11 already placed the run on Windows or WSL.
+- The script's safety is enforced, not only written down: `scripts/acceptance/account-switching.mjs check` refuses an agent or Puddle shell, API keys, a set `CLAUDE_CONFIG_DIR`, a `HOME` that is or holds the real home, a `PUDDLE_HOME` other than `$HOME/.puddle`, a reachable systemd user manager, taken ports 7433 and 7434, macOS and a missing `claude`. P18's entry named only the document. CLAUDE.md's repo map names the script.
+- A throwaway `HOME` also hides `~/.local/bin`, the first folder of the default `agentPath`, so the daemon finds `claude` only through the inherited `PATH`. The check requires `claude` on `PATH` and the set-up sets `DISABLE_AUTOUPDATER` so the recorded version holds for the run.
+- Section 9 asked for the `StopFailure` payload "from the hook log". No such log exists: the turn hook forwards only `error_details || error`. The script adds a recorder (`install-recorder`) that appends a `StopFailure` and a `Notification` group to an account's `settings.json` beside Puddle's, and records key names plus the error and notification fields only, for facts 1 to 3.
+- The fact list's ids are kept. The script maps each to a step and the account it needs. No fact was confirmed in P18.
+- No CHANGELOG line: nothing a user of Puddle sees changed. No SPEC change, for the same reason.
