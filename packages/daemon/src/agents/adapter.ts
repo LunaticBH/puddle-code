@@ -17,6 +17,16 @@ export interface SubscriptionUsageWindow {
   used_percentage: number;
   /** The agent's own reset phrasing ("Jul 20 at 4am"), shown verbatim. */
   resets: string | null;
+  /** ISO time the probe that read this window ran, when the adapter records it. */
+  captured_at?: string;
+}
+
+/** An agent's own connector listing, run only on request (SPEC §5, "Profile parity"). */
+export interface ConnectorHooks {
+  /** Where the owner adds connectors, since the agent CLI cannot. */
+  manageUrl: string;
+  /** Connector names the account's agent lists, or null when the listing failed. */
+  list(account: Account): Promise<string[] | null>;
 }
 
 export interface LiveRateLimitWindow {
@@ -259,6 +269,12 @@ export interface SharedLaunchContext {
  * Both directories are already checked to lie inside the profiles tree.
  */
 export interface SharedConfigHooks {
+  /**
+   * The categories `compare` covers, so the parity check can tell an empty
+   * category from one the agent does not compare yet. Absent → the categories
+   * that appear in a report.
+   */
+  readonly categories?: readonly SharedConfigCategory[];
   /** Writes the initial shared files and folders once, never replacing one that exists. */
   seed(sharedDir: string): void;
   /**
@@ -396,6 +412,14 @@ export interface AgentAdapter {
    */
   checkLoggedIn?(account: Account): Promise<boolean>;
   /**
+   * Like `checkLoggedIn`, but asks about the account's own subscription login
+   * only, ignoring API credentials the daemon's environment may carry (SPEC §5,
+   * "Profile parity"). Used by the parity check and continue target selection,
+   * never to refuse a launch: an owner who runs on an API key is logged out by
+   * this check and still launches. Absent → those callers use `checkLoggedIn`.
+   */
+  checkSubscriptionLogin?(account: Account): Promise<boolean>;
+  /**
    * Agent-native refs already present for this working directory. Adapters that
    * mint their own ids expose this snapshot so a new launch cannot mistake an
    * older conversation for the one it just created.
@@ -480,6 +504,16 @@ export interface AgentAdapter {
    * no transcript expiry to raise.
    */
   applyTranscriptRetention?(account: Pick<Account, 'config_dir'>, days: number): void;
+  /**
+   * The account's effective transcript retention in days, read without
+   * writing or following a link. Null when unset or unreadable.
+   */
+  transcriptRetentionDays?(account: Pick<Account, 'config_dir'>): number | null;
+  /**
+   * The agent's connector listing for the parity check (SPEC §5). Absent → the
+   * agent has no connectors to compare.
+   */
+  connectors?: ConnectorHooks;
   launchArgs(opts: LaunchOpts): string[];
   resumeArgs(ref: string, opts: LaunchOpts): string[];
   loginArgs(): string[];

@@ -1,3 +1,4 @@
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { updateJsonFile } from '../accounts/json-file.js';
 import { claudeSettingProblem } from './settings-rules.js';
@@ -36,4 +37,36 @@ export function applyClaudeRetentionFloor(configDir: string, days: number): bool
     },
     { onCorrupt: 'abort' },
   );
+}
+
+/** A settings file larger than this is not read for the retention value. */
+const MAX_SETTINGS_BYTES = 1024 * 1024;
+
+/**
+ * The account's effective `cleanupPeriodDays`, for the parity check. Read-only:
+ * a symlinked, oversized, corrupt or absent file, or a value that is not a
+ * whole number, reads as null. The file is opened without following a link.
+ */
+export function readClaudeRetention(configDir: string): number | null {
+  const file = join(configDir, 'settings.json');
+  try {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > MAX_SETTINGS_BYTES) return null;
+    // O_NOFOLLOW is POSIX only. On win32 the lstat above is the check.
+    const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    let raw: string;
+    try {
+      const opened = fstatSync(fd);
+      if (!opened.isFile() || opened.size > MAX_SETTINGS_BYTES) return null;
+      raw = readFileSync(fd, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
+    const settings: unknown = JSON.parse(raw);
+    if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) return null;
+    const value = (settings as Record<string, unknown>)[KEY];
+    return typeof value === 'number' && Number.isInteger(value) ? value : null;
+  } catch {
+    return null; // absent, unreadable or not JSON; parse messages are never kept
+  }
 }

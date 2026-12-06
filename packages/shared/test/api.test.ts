@@ -36,8 +36,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.43 for the auto-continue settings', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 43 });
+  it('declares protocol 28.44 for the profile parity routes', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 44 });
   });
 
   it('keeps auto-continue off by default with an optional continue message', () => {

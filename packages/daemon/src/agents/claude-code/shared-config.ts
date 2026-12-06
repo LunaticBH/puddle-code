@@ -96,6 +96,8 @@ function managedFiles(configDir: string, sharedDir: string): ManagedFile[] {
 }
 
 export const claudeSharedConfig: SharedConfigHooks = {
+  // MCP servers (P16) and per-repository memory are not compared yet.
+  categories: ['claude_md', 'skills', 'agents', 'output_styles', 'settings'],
   seed(sharedDir) {
     // Exclusive create: an existing file, or a link planted in its place, is
     // never replaced. After this the shared CLAUDE.md is the owner's.

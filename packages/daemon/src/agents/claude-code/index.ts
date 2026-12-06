@@ -30,7 +30,9 @@ import { claudeSharedConfig } from './shared-config.js';
 import { installStatusHooks } from './hooks.js';
 import { launchSettingsArgs } from './launch-settings.js';
 import { claudeMcpServerCommands } from './mcp-commands.js';
-import { applyClaudeRetentionFloor } from './retention.js';
+import { CLAUDE_CONNECTORS_URL, listClaudeConnectors } from './connectors.js';
+import { scrubbedClaudeEnv } from './env.js';
+import { applyClaudeRetentionFloor, readClaudeRetention } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
 import { installStatusLine, readLiveRateLimits, readLiveUsage } from './statusline.js';
 import { fetchSubscriptionUsage } from './usage-cli.js';
@@ -234,6 +236,24 @@ export const claudeCode: AgentAdapter = {
     }
   },
 
+  async checkSubscriptionLogin(account) {
+    // `auth status` with the usage probe's scrubbed environment, so an API key
+    // in the daemon's environment cannot describe the wrong login (D9).
+    // checkLoggedIn keeps the daemon's environment for owners who launch on a key.
+    try {
+      const { stdout } = await execFileAsync('claude', ['auth', 'status'], {
+        env: scrubbedClaudeEnv(account.config_dir),
+        timeout: 15_000,
+      });
+      const status = JSON.parse(stdout) as { loggedIn?: boolean };
+      return status.loggedIn === true;
+    } catch {
+      return false;
+    }
+  },
+
+  connectors: { manageUrl: CLAUDE_CONNECTORS_URL, list: listClaudeConnectors },
+
   discoverSessionRef(worktreePath, account) {
     return discoverClaudeRef(account.config_dir, worktreePath);
   },
@@ -373,6 +393,10 @@ export const claudeCode: AgentAdapter = {
 
   applyTranscriptRetention(account, days) {
     applyClaudeRetentionFloor(account.config_dir, days);
+  },
+
+  transcriptRetentionDays(account) {
+    return readClaudeRetention(account.config_dir);
   },
 
   launchArgs(opts) {

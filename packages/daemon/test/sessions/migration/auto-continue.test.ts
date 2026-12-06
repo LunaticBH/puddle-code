@@ -71,6 +71,8 @@ afterEach(() => {
 
 interface FakeAccount {
   loggedIn?: boolean;
+  /** `auth status` reports a login only while an API key is in the environment. */
+  keyLogin?: boolean;
   /** Lines `claude -p /usage` prints, or none for an unrecognised answer. */
   usage?: string[];
   /** Status line snapshot written to `puddle-status.json`. */
@@ -89,7 +91,9 @@ function account(profileId: string, label: string, fake: FakeAccount = {}): Acco
     join(dir, 'fake-claude.sh'),
     [
       'case "$1" in',
-      `  auth) printf '{"loggedIn": ${fake.loggedIn ?? true}}\\n' ;;`,
+      fake.keyLogin
+        ? `  auth) if [ -n "$ANTHROPIC_API_KEY" ]; then printf '{"loggedIn": true}\\n'; else printf '{"loggedIn": false}\\n'; fi ;;`
+        : `  auth) printf '{"loggedIn": ${fake.loggedIn ?? true}}\\n' ;;`,
       `  -p) printf '${usage}\\n' ;;`,
       'esac',
       '',
@@ -260,6 +264,20 @@ describe('auto-continue target selection', () => {
     expect(result.target?.account_id).toBe(fine.id);
     expect(result.candidates.find((c) => c.account_id === out.id)?.outcome).toBe('logged_out');
     expect(calls(out)).toEqual(['auth status']);
+  });
+
+  it('checks the login without an API key from the daemon environment', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-test-key');
+    const p = profile();
+    const source = account(p, 'source');
+    const keyOnly = account(p, 'key-only', { keyLogin: true, usage: ['Current session: 1% used'] });
+    const fine = account(p, 'fine', { usage: ['Current session: 70% used'] });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target?.account_id).toBe(fine.id);
+    expect(result.candidates.find((c) => c.account_id === keyOnly.id)?.outcome).toBe('logged_out');
+    expect(calls(keyOnly).some((line) => line.startsWith('-p'))).toBe(false);
   });
 
   it('excludes accounts whose usage is unknown, and fails closed when none is known', async () => {

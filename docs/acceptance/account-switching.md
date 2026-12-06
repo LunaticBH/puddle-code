@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b and P14c built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b and P14c built (2026-12-05), P15a built (2026-12-06), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -28,7 +28,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P14a target selection | done. The P14b coordinator calls it. Needs real accounts at their limits to confirm | unit tests in WSL (Linux) with the real Claude adapter and a fake `claude` on a PATH that holds nothing else, see Automated coverage | `sessions/migration/target.ts` (`selectContinueTarget`), `db/stores/runtime-limits.ts` (`accountsLimitedSince`), `agents/adapter.ts` (`liveRateLimits`), `claude-code/index.ts` |
 | P14b auto-continue coordinator with claim and guards | done. Off by default. Needs real accounts at their limits and a captured `StopFailure` payload to confirm (fact 2) | unit tests in WSL (Linux) against a real database with target selection, preflight and migration injected, plus the strict review in the migration service and the maintenance order, see Automated coverage | `sessions/migration/auto-continue.ts` (`AutoContinue`), `db/stores/auto-continue.ts`, `db/migrations/054-auto-continue.ts`, `sessions/migration/service.ts` (`refuseInterruption`, `preflightInterrupts`), `updates/maintenance/daemon.ts`, `daemon.ts`, `shared/src/api/profiles.ts` (`autoContinue`, `autoContinueTemplate`, `continuePromptRefusal`), `http/routes/profiles.ts`, `web/src/features/settings/sections/sessions.tsx` |
 | P14c owner-level run with two fake accounts | done. Test only, no behaviour change. Proves the path against a fake `StopFailure`-shaped signal, so a captured payload is still needed (fact 2) | owner-process test in WSL (Linux): a real daemon process, real independent runtime owners, a real conversation store shared by two accounts and a fake `claude` that is the only `claude` on the daemon's PATH, with the test's `agentPath` limited to the fake's folder, see Automated coverage | `test/sessions/migration/auto-continue-owner.test.ts`, `test/helpers/runtime-continue-adapter.ts`, `test/helpers/runtime-migration-daemon.ts` (harness taken out of `owner.test.ts`), `test/helpers/runtime-daemon.ts` and `runtime-provider-owner.ts` (fixture registered) |
-| P15a parity route | not started | | |
+| P15a parity route | done. Connector names from `claude mcp list` are parsed from an assumed line shape (fact 6) | unit and route tests in WSL (Linux) with a fake `claude` on a PATH holding nothing else, see Automated coverage | `agents/accounts/parity.ts`, `agents/accounts/account-checks.ts` (shared with `sessions/migration/target.ts`), `http/routes/parity.ts`, `claude-code/env.ts`, `claude-code/connectors.ts`, `claude-code/retention.ts`, `shared/src/api/agents/parity.ts` |
 | P15b parity panel | not started | | |
 | P16 MCP server sync | not started | | |
 | P17 task carry-over | not started | | |
@@ -396,6 +396,16 @@ Each package adds its test files, the harness and the result here.
 - The failing files are `legacy-transition` and `executable` from the recorded baseline, `agent-launch` in its timing class, and `huddle/controller/adoption` with "database is locked", the known flake class. None was counted as new, so none was run again alone.
 - `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
 
+### P15a (2026-12-06, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/shared/test/parity.test.ts` (6 tests, new): a full reply parses, every shared config category is required, a field that could carry a value (file content, a command) is refused, an account whose checks did not run parses with nulls, the connectors reply, and the query needs an agent. `test/api.test.ts` asserts 28.44.
+- `packages/daemon/test/http/parity-routes.test.ts` (12 tests, new). The real Claude adapter runs against a fake `claude` that is the only file on the test's PATH, and every call it logs records whether `ANTHROPIC_API_KEY` reached it. The test sets that key in the environment. Cases: the live login check never sees the key, a positive answer sets the stored flag and a negative one leaves it, and a logged-out account is never asked for usage. Usage windows with the probe time, the fresh live report, remaining capacity 55 and source `both`. The retention floor is written before any call and the effective value is reported (3650 and 9000). A symlinked `settings.json` gives `retention_unconfirmed` and no `claude` call for that account while the other still answers. A missing binary gives `not_installed` and no call. With shared config on, every category is listed, `mcp_servers` and `memory` unchecked, `CLAUDE.md` `in_sync` in one account and `local_change` with its digest in the other, and the GET leaves the edited copy alone. With it off nothing is checked. Connectors stay `not_checked` and `mcp list` never runs on GET. A usage probe that throws for one account leaves that account's capacity null, the other answered, and the log line without the message. A missing agent is 400, an unknown agent or profile 404, and an agent with no accounts answers an empty list. The connectors POST lists `claude.ai Gmail` for one account, `not_listed` with it missing for another, `logged_out` with no `mcp list` call for a third, all with the key scrubbed. Every reply is checked for the secret in a server line and for file content.
+- `packages/daemon/test/agents/claude-parity.test.ts` (8 tests, new): the subscription login check and the connectors list run without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDECODE`, the list runs in the account folder, connector lines are parsed once each with server lines dropped, a failed list is null, the retention reader returns the value and null for an absent, corrupt, non-integer or symlinked file, the shared config categories, and `/usage` windows carry the probe time.
+- `packages/daemon/test/sessions/migration/auto-continue.test.ts` (1 test added): a candidate whose `auth status` reports a login only while an API key is present is `logged_out` with the key in the daemon environment, and is never probed for usage.
+- Seen failing: the shared schema tests failed on the missing exports. The adapter test failed on the missing `connectors.ts`. The new selection test failed with the key-only account selected. The route test was written after the parity module, so it failed first on a bug it found (the connectors state held a function, not its value). Afterwards, using `checkLoggedIn` in place of the scrubbed check and dropping the floor from the parity login failed four cases, and they passed again once both were undone.
+- Neighbours: the whole `test/agents/` folder, `sessions/terminal-agent-monitor.test.ts`, the whole `test/http/` folder and every file in `sessions/migration/` (81 files, 76 passed, 4 skipped and 1 failed: 950 tests passed, 9 skipped, 1 failed). The failure is `claude-code/transcript-io.test.ts`, the same-size rewrite check in the recorded baseline. The whole `@puddle/shared` project passed (44 files, 238 tests).
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -415,6 +425,15 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P15a
+
+- Whether `claude mcp list` shows claude.ai connectors, and as `claude.ai <Name>: …` lines (fact 6). The parser keeps only lines of that shape, so a different shape lists every account as `not_listed`, which tells the owner to check the Claude app. It never invents a connector.
+- That `claude auth status` with the scrubbed environment answers the same as unscrubbed for a subscription login on 2.1.303. The fake answers whatever its script says.
+- The panel and the move dialog, which are P15b. Nothing in the frontend calls the routes yet.
+- That `claude mcp list` run in the account folder starts no project server. The folder holds no `.mcp.json`, so none should start, but this was not run on the binary.
+- Real usage numbers and real reset prose, as for P14a.
+- Windows and macOS. Only Linux ran the tests.
 
 ### P14c
 
@@ -439,7 +458,7 @@ Each package lists here what it could not verify and why.
 
 - Real accounts at their limits. The usage numbers came from fixed fake answers and hand-written status snapshots. Whether a real `/usage` reading and a real status line payload agree, and how stale a snapshot gets while a session sits idle (fact 13), is not known.
 - A caller. Nothing ran the selection until P14b. P14b's coordinator test injects it, so the selection itself still has no test through the daemon or a runtime owner.
-- The login check with an `ANTHROPIC_API_KEY` in the daemon environment. Claude's `checkLoggedIn` passes that environment through, so `auth status` may describe the key. The scrubbed check is P15a's.
+- The login check with an `ANTHROPIC_API_KEY` in the daemon environment. Claude's `checkLoggedIn` passes that environment through, so `auth status` may describe the key. Since P15a, selection uses the scrubbed `checkSubscriptionLogin`, and `auto-continue.test.ts` covers it with a fake.
 - Clock skew between the daemon and Claude's `resets_at`. The tests use the daemon's own clock for both.
 - macOS. Only Linux ran the tests.
 

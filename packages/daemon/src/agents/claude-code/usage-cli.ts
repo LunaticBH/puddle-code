@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Account } from '@puddle/shared';
 import type { SubscriptionUsageWindow } from '../adapter.js';
+import { scrubbedClaudeEnv } from './env.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -14,9 +15,7 @@ const execFileAsync = promisify(execFile);
  *
  * Gotcha (verified 2.1.209): an ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN in
  * the environment takes auth precedence over the subscription login and the
- * windows are silently omitted — so those are scrubbed, along with the
- * CLAUDECODE / CLAUDE_CODE_* nested-session markers a development daemon may
- * have inherited.
+ * windows are silently omitted — so the probe runs with `scrubbedClaudeEnv`.
  *
  * Every fetch spawns a claude process, so results are cached per account:
  * successes for 5 minutes, failures for 1 minute. Any failure — missing
@@ -59,17 +58,6 @@ interface CacheEntry {
 const cache = new Map<number, CacheEntry>();
 const inFlight = new Map<number, Promise<SubscriptionUsageWindow[] | null>>();
 
-function scrubbedEnv(configDir: string): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  delete env['ANTHROPIC_API_KEY'];
-  delete env['ANTHROPIC_AUTH_TOKEN'];
-  for (const key of Object.keys(env)) {
-    if (key === 'CLAUDECODE' || key.startsWith('CLAUDE_CODE_')) delete env[key];
-  }
-  env['CLAUDE_CONFIG_DIR'] = configDir;
-  return env;
-}
-
 export async function fetchSubscriptionUsage(
   account: Account,
 ): Promise<SubscriptionUsageWindow[] | null> {
@@ -82,10 +70,13 @@ export async function fetchSubscriptionUsage(
     let windows: SubscriptionUsageWindow[] | null;
     try {
       const { stdout } = await execFileAsync('claude', ['-p', '/usage'], {
-        env: scrubbedEnv(account.config_dir),
+        env: scrubbedClaudeEnv(account.config_dir),
         timeout: 30_000,
       });
-      windows = parseUsageOutput(stdout);
+      // Dated when the probe ran, since the cache can answer for five minutes.
+      const capturedAt = new Date().toISOString();
+      windows =
+        parseUsageOutput(stdout)?.map((window) => ({ ...window, captured_at: capturedAt })) ?? null;
     } catch {
       windows = null; // no binary / timeout / non-zero exit → unavailable
     }

@@ -234,7 +234,17 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
         agent_usage: (await adapter.usageStats?.(account)) ?? null,
         // Live per-session signal captured during runs (context fill, cost).
         live_usage: adapter.liveUsage?.(account) ?? null,
-        subscription: windows ? { windows } : null,
+        // Only the declared window fields: the probe's capture time is the parity reply's.
+        subscription: windows
+          ? {
+              windows: windows.map(({ key, label, used_percentage, resets }) => ({
+                key,
+                label,
+                used_percentage,
+                resets,
+              })),
+            }
+          : null,
       });
     });
 }

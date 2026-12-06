@@ -43,6 +43,7 @@ import { notebookRoutes } from './routes/execution/notebooks.js';
 import { compilationRoutes } from './routes/execution/compilation.js';
 import { fsRoutes } from './routes/fs.js';
 import { hostRoutes } from './routes/host.js';
+import { parityRoutes } from './routes/parity.js';
 import { profileRoutes } from './routes/profiles.js';
 import { projectRoutes } from './routes/projects.js';
 import { repoRoutes } from './routes/repos.js';
@@ -141,6 +142,7 @@ export function buildApp(deps: AppDeps): Hono {
     const api = deps.api;
     if (api.storage) app.get('/api/storage', (c) => c.json(api.storage!.status()));
     app.route('/api/profiles', profileRoutes(api));
+    app.route('/api/profiles', parityRoutes(api));
     app.route('/api/accounts', accountRoutes(api));
     app.route('/api/agents', agentRoutes(api));
     app.route('/api/repos', repoRoutes(api));

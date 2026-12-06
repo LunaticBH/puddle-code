@@ -34,6 +34,19 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.44** adds two local/SSH routes. `GET /api/profiles/:id/parity?agent=<id>`
+answers with `profileParitySchema`: per account of that agent in the profile, `logged_in` and
+`login_check` from a live login check that ignores API credentials in the daemon's environment,
+run only after the transcript retention floor is confirmed, `retention_days`, `usage` (the
+`/usage` windows with the time the probe ran, the fresh live report, `remaining_percentage` and
+`source`), `config` with every shared config category as `{checked, items}` (names, states and
+digests only), and `connectors` (`not_checked`). `POST /api/profiles/:id/parity/connectors?agent=<id>`
+answers with `connectorsCheckResponseSchema`: per account a connectors state, the connector names
+and the names another account has and this one lacks. Both carry `connectors_url`, null for an
+agent without connectors. Every object is strict. A missing `agent` is 400, an unknown profile or
+agent 404. An older daemon answers 404 on both routes, so a client gates them on 28.44. Neither is
+in the remote allowlist. No runtime, database or remote-framing version changes.
+
 Application **28.43** adds two profile settings. `autoContinue` (boolean, default false)
 turns on auto-continue for the profile on this host. `autoContinueTemplate` (string,
 optional) is the message a session moved by auto-continue receives. Absent means the
