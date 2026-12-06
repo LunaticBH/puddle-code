@@ -4,8 +4,10 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { pathListDelimiter } from '@puddle/shared/node/platform';
 import { WebSocket } from 'ws';
 import type { AgentNativeTurn, AgentSignalRequest } from '@puddle/shared';
+import { writeFakeExecutable } from '../fake-executable.js';
 import type { RuntimeByteAllowance } from '../../../src/runtime/resources/budget.js';
 import { prepareCodexLifecycle } from '../../../src/agents/codex/lifecycle.js';
 
@@ -23,7 +25,7 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
       account: { config_dir: directory },
       opts: { sessionId: randomUUID(), worktreePath: directory, skipPermissions: false },
       args: [],
-      env: { PATH: `${directory}:${process.env['PATH']}` },
+      env: { PATH: `${directory}${pathListDelimiter()}${process.env['PATH']}` },
       signalUrl: 'http://127.0.0.1:1/unused-direct-delivery',
       signalNonce: nonce,
       bufferAllowance: allowance,
@@ -71,12 +73,14 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
   }
 }
 
-/** Pinned native-protocol fixture executable; never calls an installed provider. */
+/**
+ * Pinned native-protocol fixture executable; never calls an installed provider.
+ * POSIX runs it through its shebang; Windows through an npm-style `codex.cmd`
+ * (writeFakeExecutable), as an ES module with the same behaviour.
+ */
 export function writeCodexFixture(directory: string): void {
   const ws = createRequire(import.meta.url).resolve('ws');
-  writeFileSync(
-    join(directory, 'codex'),
-    `#!${process.execPath}
+  const body = `
     if (process.argv.includes('--version')) { console.log('codex-cli 0.166.0'); process.exit(0); }
     const { WebSocketServer, WebSocket } = require(${JSON.stringify(ws)});
     if (process.argv.includes('--remote')) {
@@ -93,8 +97,7 @@ export function writeCodexFixture(directory: string): void {
       }, 20);
       socket.on('close', () => { clearInterval(timer); process.exit(0); });
       socket.on('error', () => process.exit(1));
-      return;
-    }
+    } else {
     const url = new URL(process.argv[process.argv.indexOf('--listen') + 1]);
     const server = new WebSocketServer({ host: '127.0.0.1', port: Number(url.port), perMessageDeflate: false });
     let serial = 0;
@@ -113,7 +116,22 @@ export function writeCodexFixture(directory: string): void {
         }
       }
     }));
-  `,
-    { mode: 0o700 },
-  );
+    }
+  `;
+  if (process.platform === 'win32') {
+    writeFakeExecutable(
+      directory,
+      'codex',
+      [
+        "import { createRequire } from 'node:module';",
+        "import { dirname } from 'node:path';",
+        "import { fileURLToPath } from 'node:url';",
+        'const require = createRequire(import.meta.url);',
+        'const __dirname = dirname(fileURLToPath(import.meta.url));',
+        body,
+      ].join('\n'),
+    );
+    return;
+  }
+  writeFileSync(join(directory, 'codex'), `#!${process.execPath}${body}`, { mode: 0o700 });
 }

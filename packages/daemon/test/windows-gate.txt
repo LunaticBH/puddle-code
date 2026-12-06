@@ -13,13 +13,17 @@ packages/daemon/test/agents/claude-statusline.test.ts
 packages/daemon/test/agents/claude-usage-cli.test.ts
 packages/daemon/test/agents/codex-control.test.ts
 packages/daemon/test/agents/codex-notifications.test.ts
+packages/daemon/test/agents/codex-windows-stop.test.ts
 packages/daemon/test/agents/codex.test.ts
+packages/daemon/test/agents/codex/launch.test.ts
 packages/daemon/test/agents/codex/lifecycle/buffers.test.ts
 packages/daemon/test/agents/codex/lifecycle/control-budget.test.ts
 packages/daemon/test/agents/codex/lifecycle/messages.test.ts
+packages/daemon/test/agents/codex/lifecycle/native-observation.test.ts
 packages/daemon/test/agents/codex/lifecycle/signals.test.ts
 packages/daemon/test/agents/codex/native-turns.test.ts
 packages/daemon/test/agents/codex/threads-contention.test.ts
+packages/daemon/test/agents/codex/windows-identity.test.ts
 packages/daemon/test/agents/fake-executable.test.ts
 packages/daemon/test/agents/gemini-history.test.ts
 packages/daemon/test/agents/headless-agents.test.ts
@@ -187,6 +191,8 @@ packages/daemon/test/runtime/daemon-adoption.test.ts
 packages/daemon/test/runtime/execution/agent-capacity.test.ts
 packages/daemon/test/runtime/execution/agent.test.ts
 packages/daemon/test/runtime/execution/assets.test.ts
+packages/daemon/test/runtime/execution/codex-native-turns.test.ts
+packages/daemon/test/runtime/execution/codex.test.ts
 packages/daemon/test/runtime/execution/headless-native-turns.test.ts
 packages/daemon/test/runtime/execution/native-turns.test.ts
 packages/daemon/test/runtime/execution/provider-status.test.ts

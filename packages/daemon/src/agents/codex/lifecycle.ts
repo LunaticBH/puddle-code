@@ -1,6 +1,6 @@
-import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { createServer } from 'node:net';
-import { once } from 'node:events';
+import { childProcessTree } from '@puddle/shared/node/platform';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
 import {
@@ -12,6 +12,8 @@ import {
 import { CodexForkViewer } from './lifecycle/fork-viewer.js';
 import { CodexControl } from './control.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
+import { agentEnv, spawnAgent } from '../agent-process.js';
+import { stopCodexAppServer, type CodexAppServer } from './lifecycle/stop.js';
 import { CodexBridgeBudgets, CODEX_BRIDGE_LIMITS } from './lifecycle/limits.js';
 import { guardCodexReceiver, type CodexReceiverFlow } from './lifecycle/receiver.js';
 import { CodexSocketWrites, type CodexPacket } from './lifecycle/writes.js';
@@ -55,11 +57,16 @@ export async function prepareCodexLifecycle(
   const unloadArgs = immediateUnload ? ['-c', unloadConfig] : [];
   const appPort = await freePort();
   const appUrl = `ws://127.0.0.1:${appPort}`;
-  const appServer = spawn(
+  const startedAtMs = Date.now();
+  const appServer = spawnAgent(
     'codex',
     ['app-server', '--listen', appUrl, ...unloadArgs],
     codexAppServerSpawnOptions(context),
   );
+  const server: CodexAppServer = {
+    child: appServer,
+    tree: childProcessTree(appServer, startedAtMs),
+  };
   let errorTail = '';
   appServer.once('error', (error) => {
     errorTail = `${errorTail}${error.message}`.slice(-2_000);
@@ -70,7 +77,7 @@ export async function prepareCodexLifecycle(
   try {
     await waitForWebSocket(appUrl, appServer, () => errorTail);
   } catch (error) {
-    await stopProcess(appServer);
+    await stopCodexAppServer(server);
     throw error;
   }
 
@@ -91,13 +98,13 @@ export async function prepareCodexLifecycle(
     });
   } catch (error) {
     proxy.close();
-    await stopProcess(appServer);
+    await stopCodexAppServer(server);
     throw error;
   }
   const address = proxy.address();
   if (address === null || typeof address === 'string') {
     proxy.close();
-    await stopProcess(appServer);
+    await stopCodexAppServer(server);
     throw new Error('Codex lifecycle proxy did not bind a TCP port');
   }
   const proxyPort = address.port;
@@ -106,8 +113,11 @@ export async function prepareCodexLifecycle(
     context.bufferAllowance,
     scriptedTurns && context.receiveSignal ? context : undefined,
   );
+  // The fork viewer is a /bin/sh programme; the adapter never asks for one on
+  // Windows (detachedForks), so a request from elsewhere is ignored there.
   const forkViewer =
     context.detachedFork &&
+    process.platform !== 'win32' &&
     (await lifecycleVersionAtLeast('codex', ['--version'], [0, 172, 0], context.env))
       ? new CodexForkViewer(context.detachedFork)
       : null;
@@ -565,7 +575,7 @@ export async function prepareCodexLifecycle(
       for (const socket of sockets) socket.terminate();
       await Promise.all([...deliveries].map((delivery) => delivery.close()));
       proxy.close();
-      await stopProcess(appServer);
+      await stopCodexAppServer(server);
     },
   };
 }
@@ -581,10 +591,13 @@ export function codexRemoteArgs(
 /** Load-bearing spawn context for the remote Codex workspace. */
 export function codexAppServerSpawnOptions(
   context: Pick<LifecycleLaunchContext, 'account' | 'opts' | 'env'>,
+  platform: NodeJS.Platform = process.platform,
 ): SpawnOptions {
   return {
     cwd: context.opts.worktreePath,
-    env: { ...process.env, ...context.env, CODEX_HOME: context.account.config_dir },
+    // No inherited stdio: on Windows the hidden server then has a console of
+    // its own, which its stop ends (lifecycle/stop.ts).
+    env: agentEnv({ ...context.env, CODEX_HOME: context.account.config_dir }, platform),
     stdio: ['ignore', 'ignore', 'pipe'],
   };
 }
@@ -636,19 +649,5 @@ async function waitForWebSocket(
     }
     await new Promise((resolve) => setTimeout(resolve, delay));
     delay = Math.min(delay * 2, 100);
-  }
-}
-
-async function stopProcess(process: ChildProcess): Promise<void> {
-  if (!process.pid || process.exitCode !== null || process.signalCode !== null) return;
-  const exited = once(process, 'exit');
-  process.kill('SIGTERM');
-  const force = setTimeout(() => process.kill('SIGKILL'), 1500);
-  try {
-    // The runtime must not release conversation ownership while its app-server
-    // is still executing tools. Sending a signal alone does not establish exit.
-    await exited;
-  } finally {
-    clearTimeout(force);
   }
 }

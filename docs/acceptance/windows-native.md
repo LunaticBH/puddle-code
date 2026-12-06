@@ -1265,3 +1265,64 @@ Not verified: the every-OS cases on Linux and macOS are to be run there. No real
 headless here (Claude Code `-p` with a signed-in account, and Codex, Gemini CLI and OpenCode,
 which are not installed). `runtime/lifecycle/programme-launch` and `programme-spawn` keep their
 stage 2 follow-up skip (their fixtures stop owners with SIGTERM).
+
+### S3-6 Codex in Windows owners
+
+Built on top of `2c3540ee`:
+
+- The lifecycle app-server (`agents/codex/lifecycle.ts`) starts through `spawnAgent` on an
+  `agentEnv` environment: on Windows the CLI is resolved from absolute `Path` entries only (an
+  npm `codex.cmd` runs as `node.exe codex.js`), started hidden with no inherited standard streams,
+  so it has a console of its own, and Puddle's working-directory search setting is taken out of
+  its environment, since it runs the agent's commands. POSIX keeps `{...process.env, ...env,
+CODEX_HOME}` and the bare name.
+- The stop moved to `agents/codex/lifecycle/stop.ts` (`stopCodexAppServer`). POSIX is unchanged:
+  SIGTERM to the launcher, SIGKILL after 1.5 s, then the wait for its exit. On Windows it runs
+  stage 2's `stopOwnConsole` on the launcher's pid and the creation window recorded around its
+  spawn (`childProcessTree`): the launcher ends by its handle and what the ConPTY helper finds
+  attached to its console ends with it. Without the helper, or when the helper finds no console of
+  the launcher's, npm's node launcher has its direct native child ended by pid, only while the
+  launcher runs and has not been ended, then the launcher. A native `codex.exe` ends alone. The
+  launcher is ended by its handle once 1.5 s have passed whatever the console stop is doing, and
+  the stop resolves only once the launcher has exited and the console stop has settled. The rules
+  and cases are the fork's `windows-stop.ts`, rebuilt on `pty/own-console.ts`.
+- `codexThreadIndex` (`codex/threads.ts`), `rolloutsFor` (`codex/rollout.ts`) and
+  `foregroundStart` (`codex/lifecycle/thread-kind.ts`) compare working directories through
+  `sameNativeCwd` on Windows (the state index is read without the SQL `cwd` filter there and
+  filtered after). POSIX keeps exact identity and the SQL filter.
+- The Codex adapter sets `detachedForks: process.platform !== 'win32'`, so a Windows daemon never
+  asks for detached forks and fresh chats (the viewer is a `/bin/sh` programme), and the lifecycle
+  also ignores such a request on Windows. The `SSH_TTY` rule stays, recorded as unverified there.
+
+Tests:
+
+- Every OS, `test/agents/codex-windows-stop.test.ts`: the fork's stand-in cases (console members
+  ended and nothing else, children started meanwhile, a pid the table cannot vouch for, no table,
+  the npm and native launchers without the helper, the helper losing the console's host, a
+  launcher on another console), the POSIX SIGTERM and SIGKILL deadline, and the Windows deadline
+  ending the launcher by its handle while the console stop is still reading the table, after which
+  nothing is ended by pid. `test/agents/codex/windows-identity.test.ts`: the thread index,
+  rollouts and thread start for one directory spelt differently, POSIX exact identity, and the
+  POSIX spawn options as a plain spread with no Windows options.
+- Windows, real: the same file's three spared-tree cases (an npm-style launcher whose native child
+  runs the tree, with and without the helper, and a compiled native launcher without the helper).
+  `runtime/execution/codex.test.ts` and `runtime/execution/codex-native-turns.test.ts` lost their
+  stage 3 skips and pass in real runtime owners with the fake CLI as an npm cmd shim (made by
+  `writeFakeExecutable`) on a `PATH` of the test bin, Node's directory and System32.
+  `agents/codex/launch.test.ts` and `agents/codex/lifecycle/native-observation.test.ts` pass with
+  the same kind of fake (`writeCodexFixture` writes an ES module twin on Windows).
+
+Run on Windows: typecheck and lint pass, the shared tests pass (54 files, 445 tests), the gate
+passed in three parts on the first run (300 files, 2220 tests passed, 98 skipped, none failed)
+with no leftover process reported and no window logged by the window watcher, and
+`pty/windows-pty-teardown.test.ts` passed 24 of 24. Six files joined the gate:
+`agents/codex-windows-stop`, `agents/codex/launch`, `agents/codex/lifecycle/native-observation`,
+`agents/codex/windows-identity`, `runtime/execution/codex` and
+`runtime/execution/codex-native-turns`.
+
+Not verified: the every-OS cases on Linux and macOS are to be run there. Codex is not installed
+here, so its install shape on Windows, the real app-server and `--remote` TUI under ConPTY,
+`codex login status`, clipboard behaviour without `SSH_TTY` and the shared daemon's retention
+remain manual checks with a signed-in account. `agents/codex/native-switch` and
+`agents/codex/native-tui` need a real Codex (`PUDDLE_NATIVE_CODEX_TEST=1`) and stay out of the
+gate.

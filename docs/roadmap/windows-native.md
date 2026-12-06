@@ -340,8 +340,10 @@ lifecycle.ts` and its `lifecycle/` split, `agents/gemini-cli/index.ts`, `agents/
 - Headless turns: done in stage 3 (S3-5). The Windows driver
   (`WINDOWS_HEADLESS_TERMINAL_SOURCE`) uses a token-gated pipe, and the runtime owner ends the
   CLI's own console. The POSIX driver still kills with `process.kill(-pid)`.
-- The Codex app-server stop (`stopProcess()` in `agents/codex/lifecycle.ts`), ending its console,
-  never its whole live tree, and the shutdown wait for it.
+- The Codex app-server stop: done in stage 3 (S3-6). `stopCodexAppServer()` in
+  `agents/codex/lifecycle/stop.ts` ends its console, never its whole live tree, and the runtime
+  waits for the launcher's exit. Detached Codex forks stay off on Windows hosts until a Node
+  viewer exists.
 - The interactive first prompt budget (`prompt_too_long`) on session creation, which upstream moved
   into the placement service (`sessions/service.ts`) and `sessions/native-creation.ts`.
 - `GET /api/host` (`http/routes/host.ts`, `shared/src/api/connection/host.ts`): add `platform` and

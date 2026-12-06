@@ -63,7 +63,9 @@ const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
  * `409 migration_unsupported`; tier-2 hand-off still works).
  */
 export const codex: AgentAdapter = {
-  detachedForks: true,
+  // The detached fork viewer is a /bin/sh programme; Windows hosts keep forks
+  // and fresh chats in the main terminal until a Node viewer exists.
+  detachedForks: process.platform !== 'win32',
   scriptedTurns: true,
   prepareHeadlessLaunch: prepareCodexHeadless,
   id: 'codex',
@@ -86,6 +88,8 @@ export const codex: AgentAdapter = {
     // viewing terminal. An empty presence-only marker invents no SSH endpoint
     // or tty path; preserve an actual inherited SSH_TTY when one exists.
     // The separate lifecycle app-server does not receive this marker.
+    // Windows hosts keep the same rule; whether Codex there skips OSC 52 the
+    // same way is unverified (no live Codex was available to check).
     return { CODEX_HOME: account.config_dir, SSH_TTY: process.env['SSH_TTY'] ?? '' };
   },
 

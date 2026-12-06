@@ -1,3 +1,4 @@
+import { sameNativeCwd } from '../../native-cwd.js';
 import type { JsonRpcMessage, PendingRequest } from './observations.js';
 
 /** Only a primary user conversation can change the Puddle terminal binding. */
@@ -29,8 +30,14 @@ export function foregroundFork(message: JsonRpcMessage, parent: string | null): 
   );
 }
 
-export function foregroundStart(message: JsonRpcMessage, active: string | null, cwd: string) {
+export function foregroundStart(
+  message: JsonRpcMessage,
+  active: string | null,
+  cwd: string,
+  platform: NodeJS.Platform = process.platform,
+) {
   const params = message.params;
+  const requested = params?.['cwd'];
   return (
     !!active &&
     uuid.test(active) &&
@@ -38,7 +45,10 @@ export function foregroundStart(message: JsonRpcMessage, active: string | null, 
     message.id !== undefined &&
     !!params &&
     !auxiliaryCodexThread(params) &&
-    (!params['cwd'] || params['cwd'] === cwd)
+    // Windows spells one directory several ways (sameNativeCwd); POSIX is exact.
+    (!requested ||
+      requested === cwd ||
+      (typeof requested === 'string' && sameNativeCwd(requested, cwd, platform)))
   );
 }
 

@@ -165,7 +165,10 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
    itself has crashed, see Known limitations) and the Codex
    app-server stop end their console the same way, never a
    whole live tree; without the helper, only npm's node launcher has its direct console child (the
-   native server) ended by pid, and a native `codex.exe` launcher ends alone. Compile commands and
+   native server) ended by pid, and a native `codex.exe` launcher ends alone. The Codex stop
+   (`agents/codex/lifecycle/stop.ts`) ends the launcher by its handle once 1.5 s have passed, as
+   POSIX sends SIGKILL then, and resolves only once the launcher has exited and the console stop
+   has settled, so the runtime keeps conversation ownership until the server has gone. Compile commands and
    notebook bridges start hidden with no inherited standard streams, so each has a console of its
    own, standing for its POSIX process group. Their stops end that console the same way — the
    command or bridge by its handle, then whatever the helper finds attached to it, including
@@ -323,6 +326,11 @@ install/upgrade desktop` runs them silently and `puddle remove desktop` runs the
   lets the CLI's children break away, whereas a POSIX driver signals the CLI's whole process
   group. The owner's `pty-roots.json` records its terminals' consoles, not a headless CLI's, so
   the crash reap does not reach it.
+- Codex forks and fresh chats stay in the session's main terminal on Windows hosts: the Codex
+  adapter does not ask for detached forks there, since the detached fork viewer is a `/bin/sh`
+  programme. A Node viewer is a follow-up. Whether Codex on Windows skips OSC 52 after a native
+  clipboard write without an `SSH_TTY` marker, as it does on POSIX, is unverified, so the adapter
+  keeps the POSIX rule there.
 - Interrupting a notebook cell blocked in `time.sleep` takes effect when the call returns.
 - File watchers held by live compilation targets can make pruning their worktree answer
   `worktree_busy` until the target stops.

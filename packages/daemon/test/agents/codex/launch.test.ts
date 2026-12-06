@@ -1,10 +1,11 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LifecycleLaunchContext } from '../../../src/agents/adapter.js';
 import { prepareCodexLaunch } from '../../../src/agents/codex/launch.js';
 import { AgentLaunchError } from '../../../src/agents/launch-error.js';
+import { writeFakeExecutable } from '../../helpers/fake-executable.js';
 
 const homes: string[] = [];
 afterEach(() => {
@@ -15,22 +16,42 @@ afterEach(() => {
 function fixture(version: string, args: string[]): LifecycleLaunchContext {
   const home = mkdtempSync(join(tmpdir(), 'puddle-codex-fallback-'));
   homes.push(home);
-  writeFileSync(
-    join(home, 'codex'),
-    `#!/bin/sh
+  if (process.platform === 'win32') {
+    // The same CLI as an npm-style codex.cmd around node (writeFakeExecutable).
+    writeFakeExecutable(
+      home,
+      'codex',
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "if (process.argv[2] === '--version') console.log('codex-cli ' + " +
+          JSON.stringify(version) +
+          ');',
+        "else if (process.argv[2] === 'app-server') {",
+        "  writeFileSync('sidecar.pid', String(process.pid));",
+        "  process.stderr.write('fixture startup failure\\n');",
+        '  process.exit(42);',
+        '} else process.exit(99);',
+      ].join('\n'),
+    );
+  } else {
+    writeFileSync(
+      join(home, 'codex'),
+      `#!/bin/sh
 case "$1" in
   --version) printf 'codex-cli ${version}\\n';;
   app-server) printf '%s' "$$" > sidecar.pid; printf 'fixture startup failure\\n' >&2; exit 42;;
   *) exit 99;;
 esac
 `,
-    { mode: 0o700 },
-  );
+      { mode: 0o700 },
+    );
+  }
   return {
     account: { config_dir: home },
     opts: { sessionId: 'fixture', worktreePath: home, skipPermissions: false },
     args,
-    env: { PATH: home },
+    // Windows: node beside the CLI, as the npm shim looks it up on PATH.
+    env: { PATH: process.platform === 'win32' ? `${home};${dirname(process.execPath)}` : home },
     signalUrl: 'http://127.0.0.1:1',
     signalNonce: 'fixture',
     reportLifecycleUnavailable: vi.fn(),
