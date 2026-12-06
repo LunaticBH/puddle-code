@@ -329,6 +329,21 @@ Each package adds its test files, the harness and the result here.
 - Neighbours: the whole `test/sessions/migration/` and `test/sessions/runtime/` folders, `pre-launch.test.ts`, `terminal-agent-monitor.test.ts`, `notification-limit.test.ts`, `handoff.test.ts` and `integration/e2e.test.ts` (12 files, 162 tests), the whole `test/agents/` folder (47 files passed and 4 skipped, 509 tests passed and 9 skipped, with `claude-code/transcript-io.test.ts` failing as in the recorded baseline) and the web `test/workspace/sessions/` folder (6 files, 45 tests).
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### Browser check of the move dialog (2026-12-05, UI-only preview)
+
+- Run with `vite --mode ui-preview` from the Linux clone on the fixture page `test/dev/migration-preflight-fixture.html`, in a 1280 by 800 window, dark and light.
+- The session menu reads "Continue on…" and lists the other accounts. Choosing one opens "Continue on personal?".
+- For the busy session the dialog shows the turn warning in the warning colour, the two background processes with their terminal and age, the `--api-key` value as `[redacted]`, the line naming the MCP server that starts again, and the buttons Wait, Refresh and Switch anyway. It reads clearly in both themes. The console stayed free of errors.
+- Not covered by hand: the phone width (the fixture page has no viewport tag, so the phone preset laid it out 980 pixels wide; the browser script covers a 375 pixel window), the 409 path, the other three fixture sessions, and a real host.
+
+### Batch run after P11a, P11b and P12 (2026-12-05, same clone)
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 742 test files passed, 5 failed and 16 skipped. 5532 tests passed, 7 failed and 43 skipped.
+- Three failing files are in the recorded baseline (`transcript-io`, `executable`, `legacy-transition`) and `agent-launch` is in its timing class.
+- Two more failed once under load: `huddle/operations/dispatcher` passed 2 of 2 runs alone, and `huddle/operations/spawns/feedback` passed 3 of 4 runs alone. Both are timing flakes in code this branch does not touch.
+- `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
