@@ -93,6 +93,9 @@ import { resolveInstalledRuntimeRelease } from './runtime/lifecycle/release.js';
 import { RuntimeConnections } from './runtime/transport/connections.js';
 import { RuntimeReconciler } from './runtime/controller/reconcile.js';
 import { RuntimeNotifications } from './runtime/controller/notifications.js';
+import { AutoContinueStore } from './db/stores/auto-continue.js';
+import { AutoContinue } from './sessions/migration/auto-continue.js';
+import { selectContinueTarget } from './sessions/migration/target.js';
 import { RuntimeServiceCleanup } from './runtime/lifecycle/service-cleanup.js';
 import { RuntimeServiceCleanupStore } from './db/stores/runtime-service-cleanup.js';
 import { notificationContent } from './sessions/notification-content.js';
@@ -732,16 +735,17 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     writeRuntime(paths, { port, pid: process.pid });
     // Agent spawns from here on carry the /agent-signal env pair (SPEC §4).
     service.setSignalPort(port);
+    const ownerSettled = (id: string) =>
+      runtimeReconciler.settled(id) &&
+      (!!runtimeConnections.get(id) ||
+        !['prepared', 'running'].includes(runtimes.get(id)?.state ?? ''));
     const runtimeNotifications = new RuntimeNotifications({
       store: runtimeReconciler.attention,
       runtimes,
       sessions,
       accounts,
       reconciler: runtimeReconciler,
-      ready: (id) =>
-        runtimeReconciler.settled(id) &&
-        (!!runtimeConnections.get(id) ||
-          !['prepared', 'running'].includes(runtimes.get(id)?.state ?? '')),
+      ready: ownerSettled,
       content: (session, row) =>
         notificationContent(
           session,
@@ -752,6 +756,26 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       emit: (event) => service.emit('agent-notification', event),
     });
     failedStartup.push(() => runtimeNotifications.close());
+    // Auto-continue (SPEC §5): moves a session at its usage limit to another account
+    // of the profile, only while the profile's autoContinue setting is on.
+    const autoContinue = new AutoContinue({
+      store: new AutoContinueStore(db),
+      sessions,
+      accounts,
+      profiles,
+      reconciler: runtimeReconciler,
+      ready: ownerSettled,
+      selectTarget: (accountId) =>
+        selectContinueTarget(
+          { accounts, adapters, profiles, limits: runtimeReconciler.limits, paths },
+          accountId,
+        ),
+      preflight: (id) => service.migrationPreflight(id, () => true),
+      migrate: (id, target, authorised, options) =>
+        service.migrate(id, target, authorised, options),
+      notice: (event) => service.emit('notice', event),
+    });
+    failedStartup.push(() => autoContinue.close());
     const runtimeServiceCleanup = new RuntimeServiceCleanup({
       home: paths.home,
       store: new RuntimeServiceCleanupStore(db),
@@ -854,6 +878,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       controls: runtimeControls,
       notebooks,
       notifications: runtimeNotifications,
+      autoContinue,
       cleanup: runtimeServiceCleanup,
       connections: runtimeConnections,
       reconciler: runtimeReconciler,
@@ -964,6 +989,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         admission.close();
         upkeep.beginShutdown();
         accountObservations.close();
+        autoContinue.close();
         clearInterval(fetchTimer);
         updateCoordinator?.close();
         releaseChecks.close();

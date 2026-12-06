@@ -146,3 +146,37 @@ it('drains completion delivery before pausing downstream runtime observation', a
   controls.assertOpen();
   connections.assertOpen();
 });
+
+it('drains an automatic account switch before pausing the session service it calls', async () => {
+  const autoContinue = new HostAdmission(),
+    sessions = new HostAdmission();
+  const endSwitch = autoContinue.enter();
+  const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
+  const pause = daemonUpdatePause({
+    clients: inert,
+    upkeep: inert,
+    retention: inert,
+    programmes: inert,
+    autoContinue,
+    compilation: inert,
+    catalogue: inert,
+    markers: inert,
+    sessions,
+    controls: inert,
+    notebooks: inert,
+    notifications: inert,
+    cleanup: inert,
+    connections: { ...inert, controllerIdentity: () => ({ id: 'fixture', epoch: 1 }) },
+    reconciler: inert,
+    refreshAccounts: () => {},
+  });
+  const pending = pause();
+  await vi.waitFor(() => expect(() => autoContinue.assertOpen()).toThrow('maintenance'));
+  sessions.assertOpen();
+  endSwitch();
+  const held = await pending;
+  expect(() => sessions.assertOpen()).toThrow('maintenance');
+  held.release();
+  autoContinue.assertOpen();
+  sessions.assertOpen();
+});

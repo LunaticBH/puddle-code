@@ -1,0 +1,325 @@
+import {
+  continuePromptRefusal,
+  DEFAULT_AUTO_CONTINUE_TEMPLATE,
+  type MigrationPreflight,
+  type Session,
+} from '@puddle/shared';
+import type {
+  AutoContinueOutcome,
+  AutoContinueStore,
+  PendingAutoContinue,
+} from '../../db/stores/auto-continue.js';
+import type { AccountStore } from '../../db/stores/accounts.js';
+import type { ProfileStore } from '../../db/stores/profiles.js';
+import type { SessionStore } from '../../db/stores/sessions.js';
+import { ApiError } from '../../http/errors.js';
+import { HostAdmission } from '../../host/lifecycle/admission.js';
+import { canContinueElsewhere } from '../notification-content.js';
+import type { NoticeEvent } from '../service.js';
+import { preflightInterrupts } from './service.js';
+import type { ContinueTargetSelection } from './target.js';
+
+/**
+ * The auto-continue coordinator (SPEC §5, "Auto-continue"). It reads the usage
+ * limits runtime owners reported (`runtime_limits`), and when the profile turned
+ * `autoContinue` on, moves a limited session to the account `selectContinueTarget`
+ * picks, with the profile's continue message.
+ *
+ * It never acts on a plain screen match, waits until the limited turn has ended
+ * (`waiting_input` or `exited`), and never stops anything the migration
+ * preflight lists: any background command, whatever its age, a process table it
+ * cannot read, or a platform without one. Each limit is decided once. The claim
+ * is written before anything acts, so a restart never repeats a switch or a
+ * notice. A refusal emits one notice and leaves the session alone.
+ */
+
+/** A limit older than this is not acted on, as attention (`notifications.ts`). */
+export const LIMIT_MAX_AGE_MS = 5 * 60_000;
+/** A limit first seen while its turn was still wrapping up may wait this long. */
+export const WRAP_UP_MAX_MS = 30 * 60_000;
+/** At most one automatic switch per session in this window... */
+export const SWITCH_INTERVAL_MS = 30 * 60_000;
+/** ...and at most this many per session in a day. */
+export const SWITCHES_PER_DAY = 3;
+const DAY_MS = 24 * 60 * 60_000;
+const FUTURE_SKEW_MS = 60_000;
+/** How often limits that are waiting for their turn to end are looked at again. */
+const POLL_MS = 2_000;
+
+type Decision = 'decided' | 'waiting';
+
+export interface AutoContinueDeps {
+  store: AutoContinueStore;
+  sessions: Pick<SessionStore, 'get'>;
+  accounts: Pick<AccountStore, 'get' | 'list'>;
+  profiles: Pick<ProfileStore, 'getSettings'>;
+  reconciler: {
+    on(event: 'changed', listener: () => void): unknown;
+    off(event: 'changed', listener: () => void): unknown;
+  };
+  /** Whether the owner's observations are settled, as for notifications. */
+  ready(runtimeId: string): boolean;
+  selectTarget(sourceAccountId: number): Promise<ContinueTargetSelection>;
+  preflight(sessionId: string): Promise<MigrationPreflight>;
+  migrate(
+    sessionId: string,
+    targetAccountId: number,
+    authorised: () => boolean,
+    options: { expectedPreflight: string; prompt?: string; refuseInterruption: true },
+  ): Promise<unknown>;
+  notice(event: NoticeEvent): void;
+  now?: () => number;
+  pollMs?: number;
+}
+
+export class AutoContinue {
+  private closed = false;
+  private paused = false;
+  private readonly admission = new HostAdmission();
+  private timer: NodeJS.Timeout | null = null;
+  private active: Promise<void> | null = null;
+  private waiting = false;
+  private after = '';
+  /** Limits seen while their turn was still running, within `LIMIT_MAX_AGE_MS`. */
+  private readonly wrapping = new Set<string>();
+
+  constructor(private readonly deps: AutoContinueDeps) {
+    deps.reconciler.on('changed', this.onChanged);
+    this.schedule();
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  private readonly onChanged = (): void => this.schedule();
+
+  private schedule(delay = 25): void {
+    if (this.closed || this.paused || this.timer || this.active) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush();
+    }, delay);
+    this.timer.unref();
+  }
+
+  /** Decides every eligible limit once. Resolves when the pass is over. */
+  flush(): Promise<void> {
+    if (this.closed || this.paused) return Promise.resolve();
+    if (this.active) return this.active;
+    this.waiting = false;
+    this.active = this.admission
+      .run(() => this.drain())
+      .catch((error: unknown) => {
+        const kind = error instanceof Error ? error.name : typeof error;
+        console.warn(`auto-continue pass failed (${kind})`);
+        this.waiting = true;
+      })
+      .finally(() => {
+        this.active = null;
+        if (this.waiting) this.schedule(this.deps.pollMs ?? POLL_MS);
+      });
+    return this.active;
+  }
+
+  private async drain(): Promise<void> {
+    let pending = this.deps.store.pending(this.after);
+    if (!pending.length && this.after) {
+      this.after = '';
+      pending = this.deps.store.pending();
+    }
+    // Limits that wait for their turn must not occupy the first page forever.
+    this.after = pending.at(-1)?.runtimeId ?? '';
+    for (const row of pending) {
+      if (this.closed || this.paused) return;
+      let decision: Decision;
+      try {
+        decision = this.deps.ready(row.runtimeId) ? await this.decide(row) : 'waiting';
+      } catch (error) {
+        // A row that cannot be read (its session just went away) is looked at again.
+        const kind = error instanceof Error ? error.name : typeof error;
+        console.warn(`auto-continue: limit of runtime ${row.runtimeId} not decided (${kind})`);
+        decision = 'waiting';
+      }
+      if (decision === 'waiting') this.waiting = true;
+      else this.wrapping.delete(key(row));
+    }
+  }
+
+  private async decide(row: PendingAutoContinue): Promise<Decision> {
+    const session = this.deps.sessions.get(row.sessionId);
+    const account = this.deps.accounts.get(row.accountId);
+    const settings = this.deps.profiles.getSettings(account.profile_id);
+    if (!settings.autoContinue) return this.record(row, 'disabled');
+
+    const now = this.now();
+    const age = now - Date.parse(row.observedAt);
+    const running = session.status === 'starting' || session.status === 'running';
+    if (running && age <= LIMIT_MAX_AGE_MS) this.wrapping.add(key(row));
+    const deadline = this.wrapping.has(key(row)) ? WRAP_UP_MAX_MS : LIMIT_MAX_AGE_MS;
+    // Old limits are dropped without a notice, so a restart never raises a backlog.
+    if (!Number.isFinite(age) || age < -FUTURE_SKEW_MS || age > deadline)
+      return this.record(row, 'expired');
+    // Claude may keep "wrapping up" after the limit text. Never cut that turn short.
+    if (session.status !== 'waiting_input' && session.status !== 'exited') return 'waiting';
+
+    const template = settings.autoContinueTemplate ?? DEFAULT_AUTO_CONTINUE_TEMPLATE;
+    if (continuePromptRefusal(template))
+      return this.refuse(
+        row,
+        session,
+        'invalid_template',
+        'The continue message starts with "-", which the agent could read as an option. Change it in Settings, Sessions.',
+      );
+    if (this.deps.store.attemptsSince(session.id, new Date(now - SWITCH_INTERVAL_MS)) > 0)
+      return this.refuse(
+        row,
+        session,
+        'guard_interval',
+        'This session already moved to another account in the last 30 minutes.',
+      );
+    if (this.deps.store.attemptsSince(session.id, new Date(now - DAY_MS)) >= SWITCHES_PER_DAY)
+      return this.refuse(
+        row,
+        session,
+        'guard_daily',
+        `This session already moved ${SWITCHES_PER_DAY} times today.`,
+      );
+
+    let preflight: MigrationPreflight;
+    try {
+      preflight = await this.deps.preflight(session.id);
+    } catch {
+      return this.refuse(
+        row,
+        session,
+        'blocked',
+        'Puddle could not check for background processes, so it did not switch.',
+      );
+    }
+    if (preflight.busy && preflight.reason === null) return 'waiting';
+    if (preflightInterrupts(preflight))
+      return this.refuse(row, session, 'blocked', blocked(preflight));
+
+    let selection: ContinueTargetSelection;
+    try {
+      selection = await this.deps.selectTarget(account.id);
+    } catch {
+      selection = { target: null, reason: 'no_eligible', candidates: [] };
+    }
+    if (!selection.target)
+      return this.refuse(row, session, 'no_target', noTarget(selection.reason));
+
+    // The session may have moved on while the checks ran (a new turn clears its limit).
+    if (this.closed || this.paused) return 'waiting';
+    if (!this.deps.store.isPending(row)) return 'decided';
+    const target = selection.target.account_id;
+    if (!this.deps.store.claim(row, 'switching', target, new Date(this.now()))) return 'decided';
+    const prompt = template.trim() ? template : undefined;
+    try {
+      await this.deps.migrate(session.id, target, () => !this.closed, {
+        expectedPreflight: preflight.fingerprint,
+        ...(prompt !== undefined ? { prompt } : {}),
+        refuseInterruption: true,
+      });
+      this.deps.store.settle(row, 'switched');
+    } catch (error) {
+      this.deps.store.settle(row, 'failed');
+      // ApiError messages are fixed text. Anything else may hold a path or output.
+      const reason =
+        error instanceof ApiError && error.code === 'migration_review_changed'
+          ? 'Something started running before the switch, so nothing was stopped.'
+          : error instanceof ApiError
+            ? error.message
+            : 'The move failed.';
+      this.notify(this.currentOr(session), 'Auto-continue could not move the session', reason);
+    }
+    return 'decided';
+  }
+
+  private record(row: PendingAutoContinue, outcome: AutoContinueOutcome): Decision {
+    this.deps.store.claim(row, outcome, null, new Date(this.now()));
+    return 'decided';
+  }
+
+  private refuse(
+    row: PendingAutoContinue,
+    session: Session,
+    outcome: AutoContinueOutcome,
+    detail: string,
+  ): Decision {
+    // The claim comes first, so a restart never repeats the notice.
+    if (this.deps.store.claim(row, outcome, null, new Date(this.now())))
+      this.notify(session, 'Auto-continue did not switch', detail);
+    return 'decided';
+  }
+
+  private notify(session: Session, title: string, detail: string): void {
+    // Name the manual action only where the session menu offers it.
+    const offer = canContinueElsewhere(session, this.deps.accounts)
+      ? ' Choose Continue on… to move it yourself.'
+      : '';
+    this.deps.notice({ level: 'warning', title, detail: detail + offer, session: session.id });
+  }
+
+  private currentOr(session: Session): Session {
+    try {
+      return this.deps.sessions.get(session.id);
+    } catch {
+      return session;
+    }
+  }
+
+  /** Decide nothing while maintenance checkpoints application state. */
+  pause(): ReturnType<HostAdmission['pause']> {
+    const hold = this.admission.pause();
+    this.paused = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    let released = false;
+    return {
+      drain: (timeoutMs) => hold.drain(timeoutMs),
+      release: () => {
+        if (released) return;
+        released = true;
+        hold.release();
+        this.paused = false;
+        this.schedule();
+      },
+    };
+  }
+
+  close(): void {
+    this.closed = true;
+    this.admission.close();
+    this.deps.reconciler.off('changed', this.onChanged);
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+}
+
+const key = (row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>) =>
+  `${row.runtimeId}\u0000${row.limitId}`;
+
+function blocked(preflight: MigrationPreflight): string {
+  if (preflight.reason === 'unsupported_platform')
+    return 'Puddle cannot list background processes on this platform, so it does not switch by itself.';
+  if (preflight.reason !== null)
+    return 'Puddle could not check for background processes, so it did not switch.';
+  if (preflight.busy) return 'A turn is still in progress.';
+  const count =
+    (preflight.processes ?? []).filter((entry) => entry.kind === 'process').length +
+    preflight.omitted;
+  return `${count} background ${count === 1 ? 'command is' : 'commands are'} still running. Switching would end ${count === 1 ? 'it' : 'them'}.`;
+}
+
+function noTarget(reason: ContinueTargetSelection['reason']): string {
+  switch (reason) {
+    case 'not_installed':
+      return 'The agent is not installed on this host.';
+    case 'no_candidates':
+      return 'The profile has no other account of this agent.';
+    default:
+      return 'No other account is signed in with capacity left.';
+  }
+}

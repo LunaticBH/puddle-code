@@ -48,9 +48,7 @@ describe('shared API schemas', () => {
     for (const value of ['true', 1, null]) {
       expect(profileSettingsSchema.safeParse({ autoContinue: value }).success).toBe(false);
     }
-    expect(profileSettingsSchema.parse({ autoContinueTemplate: '' }).autoContinueTemplate).toBe(
-      '',
-    );
+    expect(profileSettingsSchema.parse({ autoContinueTemplate: '' }).autoContinueTemplate).toBe('');
     expect(profileSettingsSchema.safeParse({ autoContinueTemplate: 5 }).success).toBe(false);
     expect(DEFAULT_AUTO_CONTINUE_TEMPLATE).toBe(
       'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',

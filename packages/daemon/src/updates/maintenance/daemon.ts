@@ -24,6 +24,8 @@ export function daemonUpdatePause(deps: {
   controls: Participant;
   notebooks: Participant;
   notifications: Participant;
+  /** Auto-continue calls the session service, so it pauses before it. */
+  autoContinue?: Participant;
   cleanup: Participant;
   connections: Participant & Pick<RuntimeConnections, 'controllerIdentity'>;
   reconciler: Participant;
@@ -33,6 +35,7 @@ export function daemonUpdatePause(deps: {
     [deps.clients, deps.upkeep, deps.retention],
     [
       deps.programmes,
+      ...(deps.autoContinue ? [deps.autoContinue] : []),
       ...(deps.huddles ? [deps.huddles] : []),
       ...(deps.huddleSessions ? [deps.huddleSessions] : []),
       ...(deps.huddleCompletions ? [deps.huddleCompletions] : []),

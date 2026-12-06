@@ -1,0 +1,548 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { MigrationPreflight, RuntimeLimit } from '@puddle/shared';
+import { AccountStore } from '../../../src/db/stores/accounts.js';
+import { AutoContinueStore } from '../../../src/db/stores/auto-continue.js';
+import { ApiError } from '../../../src/http/errors.js';
+import {
+  AutoContinue,
+  LIMIT_MAX_AGE_MS,
+  type AutoContinueDeps,
+} from '../../../src/sessions/migration/auto-continue.js';
+import type { NoticeEvent } from '../../../src/sessions/service.js';
+import type { ContinueTargetSelection } from '../../../src/sessions/migration/target.js';
+import { runtimeDatabase } from '../../helpers/runtime-database.js';
+
+/**
+ * The auto-continue coordinator (SPEC §5, "Auto-continue") against a real
+ * database: limits come from `runtime_limits` through the reconciler's store,
+ * the claims are migration 054's table. Target selection, the preflight and the
+ * migration are injected, since each has its own tests.
+ */
+
+const MINUTE = 60_000;
+const NOW = Date.parse('2026-12-05T12:00:00.000Z');
+
+type Fixture = ReturnType<typeof setup>;
+const open: Fixture[] = [];
+afterEach(async () => {
+  for (const f of open.splice(0)) {
+    f.coordinator?.close();
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
+const nothing = (change: Partial<MigrationPreflight> = {}): MigrationPreflight => ({
+  busy: false,
+  processes: [],
+  omitted: 0,
+  reason: null,
+  fingerprint: 'f'.repeat(64),
+  ...change,
+});
+
+function setup(settings: Record<string, unknown> = { autoContinue: true }) {
+  const f = runtimeDatabase('interactive');
+  const accounts = new AccountStore(f.db);
+  const directory = join(f.home, 'target');
+  mkdirSync(directory);
+  const target = accounts.create({
+    profile_id: f.profile.id,
+    agent_type: 'runtime-test',
+    label: 'target',
+    config_dir: directory,
+    skip_permissions_default: false,
+  });
+  f.profiles.patchSettings(f.profile.id, settings);
+  f.db
+    .prepare("UPDATE runtime_bindings SET state = 'running' WHERE runtime_id = ?")
+    .run(f.binding.runtime_id);
+  f.sessions.setStatus(f.session.id, 'waiting_input');
+  const store = new AutoContinueStore(f.db);
+  const notices: NoticeEvent[] = [];
+  let clock = NOW;
+  const selected: ContinueTargetSelection = {
+    target: {
+      account_id: target.id,
+      outcome: 'selected',
+      remaining_percentage: 80,
+      usage_source: 'usage',
+    },
+    reason: 'selected',
+    candidates: [],
+  };
+  const deps = {
+    store,
+    sessions: f.sessions,
+    accounts,
+    profiles: f.profiles,
+    reconciler: f.reconciler,
+    ready: vi.fn((_id: string) => true),
+    selectTarget: vi.fn(async (_id: number) => selected),
+    preflight: vi.fn(async (_id: string) => nothing()),
+    migrate: vi.fn<AutoContinueDeps['migrate']>(async () => {}),
+    notice: (event: NoticeEvent) => notices.push(event),
+    now: () => clock,
+    pollMs: 60_000,
+  } satisfies AutoContinueDeps;
+  const fixture = {
+    ...f,
+    accounts,
+    target,
+    store,
+    notices,
+    deps,
+    coordinator: null as AutoContinue | null,
+    tick: (ms: number) => {
+      clock += ms;
+    },
+    limit(source: RuntimeLimit['source'] = 'hook', ageMs = 0): RuntimeLimit {
+      const limit = {
+        id: randomUUID(),
+        segment_id: f.binding.active_segment_id!,
+        observed_at: new Date(clock - ageMs).toISOString(),
+        source,
+      };
+      f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, limit);
+      return limit;
+    },
+    start(overrides: Partial<AutoContinueDeps> = {}) {
+      fixture.coordinator = new AutoContinue({ ...deps, ...overrides });
+      return fixture.coordinator;
+    },
+    decision: (limit: RuntimeLimit) =>
+      store.outcome({ runtimeId: f.binding.runtime_id, limitId: limit.id }),
+  };
+  open.push(fixture);
+  return fixture;
+}
+
+describe('auto-continue coordinator', () => {
+  it('is off by default and decides the limit without switching', async () => {
+    const f = setup({});
+    expect(f.profiles.getSettings(f.profile.id).autoContinue).toBe(false);
+    const limit = f.limit();
+    await f.start().flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.deps.selectTarget).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('disabled');
+    expect(f.notices).toEqual([]);
+  });
+
+  it('moves a limited session to the selected account with the continue message', async () => {
+    const f = setup();
+    const limit = f.limit();
+    f.deps.migrate.mockImplementation(async () => {
+      // The claim is durable before the migration starts.
+      expect(f.decision(limit)).toEqual({ outcome: 'switching', target_account_id: f.target.id });
+    });
+    await f.start().flush();
+    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id);
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    const [id, target, authorised, options] = f.deps.migrate.mock.calls[0]!;
+    expect(id).toBe(f.session.id);
+    expect(target).toBe(f.target.id);
+    expect(authorised()).toBe(true);
+    expect(options).toEqual({
+      expectedPreflight: 'f'.repeat(64),
+      prompt:
+        'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
+      refuseInterruption: true,
+    });
+    expect(f.decision(limit)?.outcome).toBe('switched');
+    expect(f.notices).toEqual([]);
+  });
+
+  it('sends the profile template, and no prompt when it is blank', async () => {
+    const f = setup({ autoContinue: true, autoContinueTemplate: 'Keep going.' });
+    f.limit();
+    await f.start().flush();
+    expect(f.deps.migrate.mock.calls[0]![3].prompt).toBe('Keep going.');
+
+    const g = setup({ autoContinue: true, autoContinueTemplate: '  ' });
+    g.limit();
+    await g.start().flush();
+    expect(g.deps.migrate.mock.calls[0]![3]).not.toHaveProperty('prompt');
+  });
+
+  it('ignores a plain screen match and acts on stronger evidence that replaces it', async () => {
+    const f = setup();
+    f.limit('screen');
+    const coordinator = f.start();
+    await coordinator.flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.deps.preflight).not.toHaveBeenCalled();
+    expect(f.db.prepare('SELECT COUNT(*) AS n FROM auto_continue_attempts').get()).toEqual({
+      n: 0,
+    });
+
+    const hook = f.limit('hook');
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.decision(hook)?.outcome).toBe('switched');
+  });
+
+  it('acts on a status row match', async () => {
+    const f = setup();
+    f.limit('status_row');
+    await f.start().flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits while the limited turn is still running, then switches once it waits for input', async () => {
+    const f = setup();
+    f.sessions.setStatus(f.session.id, 'running');
+    const limit = f.limit();
+    const coordinator = f.start();
+    await coordinator.flush();
+    expect(f.deps.preflight).not.toHaveBeenCalled();
+    expect(f.decision(limit)).toBeNull();
+
+    f.sessions.setStatus(f.session.id, 'waiting_input');
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+  });
+
+  it('also switches a session whose agent exited after the limit', async () => {
+    const f = setup();
+    f.sessions.setStatus(f.session.id, 'exited');
+    f.db
+      .prepare("UPDATE runtime_bindings SET state = 'exited' WHERE runtime_id = ?")
+      .run(f.binding.runtime_id);
+    f.limit();
+    await f.start().flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits while the preflight still sees a turn running', async () => {
+    const f = setup();
+    const limit = f.limit();
+    f.deps.preflight.mockResolvedValueOnce(nothing({ busy: true }));
+    const coordinator = f.start();
+    await coordinator.flush();
+    expect(f.decision(limit)).toBeNull();
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses when the preflight lists a background command, with one notice', async () => {
+    const f = setup();
+    const limit = f.limit();
+    f.deps.preflight.mockResolvedValue(
+      nothing({
+        processes: [
+          { pid: 7, term: 'main', command: 'sleep 600', kind: 'process', elapsed_seconds: 1 },
+          { pid: 8, term: 'main', command: 'node', kind: 'mcp', elapsed_seconds: 90 },
+          { pid: 9, term: 'shell-1', command: 'make', kind: 'process', elapsed_seconds: 400 },
+        ],
+      }),
+    );
+    const coordinator = f.start();
+    await coordinator.flush();
+    await coordinator.flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.deps.selectTarget).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('blocked');
+    expect(f.notices).toEqual([
+      {
+        level: 'warning',
+        title: 'Auto-continue did not switch',
+        detail:
+          '2 background commands are still running. Switching would end them. Choose Continue on… to move it yourself.',
+        session: f.session.id,
+      },
+    ]);
+  });
+
+  it.each([
+    ['unsupported_platform', /cannot list background processes on this platform/],
+    ['inspection_failed', /could not check for background processes/],
+    ['runtime_unavailable', /could not check for background processes/],
+  ] as const)('refuses when the preflight answers %s, with one notice', async (reason, text) => {
+    const f = setup();
+    const limit = f.limit();
+    f.deps.preflight.mockResolvedValue(nothing({ processes: null, reason }));
+    const coordinator = f.start();
+    await coordinator.flush();
+    await coordinator.flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('blocked');
+    expect(f.notices).toHaveLength(1);
+    expect(f.notices[0]!.detail).toMatch(text);
+  });
+
+  it('refuses entries past the list bound, whose kind is unknown', async () => {
+    const f = setup();
+    f.limit();
+    f.deps.preflight.mockResolvedValue(nothing({ omitted: 3 }));
+    await f.start().flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.notices[0]!.detail).toMatch(/^3 background commands are still running/);
+  });
+
+  it('claims before acting, so a restart does not switch twice', async () => {
+    const f = setup();
+    const limit = f.limit();
+    // The daemon dies during the migration: the call never settles.
+    f.deps.migrate.mockImplementation(() => new Promise(() => {}));
+    const first = f.start();
+    void first.flush();
+    await vi.waitFor(() => expect(f.deps.migrate).toHaveBeenCalledTimes(1));
+    first.close();
+
+    const restarted = f.start();
+    await restarted.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.decision(limit)?.outcome).toBe('switching');
+    expect(f.notices).toEqual([]);
+  });
+
+  it('allows one automatic switch per session per 30 minutes', async () => {
+    const f = setup();
+    f.limit();
+    const coordinator = f.start();
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+
+    f.tick(20 * MINUTE);
+    const second = f.limit();
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.decision(second)?.outcome).toBe('guard_interval');
+    expect(f.notices).toHaveLength(1);
+    expect(f.notices[0]!.detail).toMatch(/already moved to another account in the last 30 minutes/);
+
+    f.tick(11 * MINUTE);
+    f.limit();
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows at most three automatic switches per session in a day, failed ones included', async () => {
+    const f = setup();
+    const coordinator = f.start();
+    f.deps.migrate.mockRejectedValueOnce(ApiError.conflict('session_changed', 'changed'));
+    for (let i = 0; i < 3; i++) {
+      f.limit();
+      await coordinator.flush();
+      f.tick(40 * MINUTE);
+    }
+    expect(f.deps.migrate).toHaveBeenCalledTimes(3);
+    const fourth = f.limit();
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(3);
+    expect(f.decision(fourth)?.outcome).toBe('guard_daily');
+    expect(f.notices.at(-1)!.detail).toMatch(/already moved 3 times today/);
+
+    // A day after the first attempt, one more is allowed.
+    f.tick(23 * 60 * MINUTE);
+    f.limit();
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not switch back and forth when no account qualifies, with one notice', async () => {
+    // The switch-back guard itself (an account limited in the last hour) is
+    // part of target selection, tested in auto-continue.test.ts.
+    const f = setup();
+    const limit = f.limit();
+    f.deps.selectTarget.mockResolvedValue({
+      target: null,
+      reason: 'no_eligible',
+      candidates: [
+        {
+          account_id: f.target.id,
+          outcome: 'recently_limited',
+          remaining_percentage: 5,
+          usage_source: 'usage',
+        },
+      ],
+    });
+    const coordinator = f.start();
+    await coordinator.flush();
+    await coordinator.flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('no_target');
+    expect(f.notices).toHaveLength(1);
+    expect(f.notices[0]!.detail).toMatch(/No other account is signed in with capacity left/);
+  });
+
+  it('reports a failed move once and leaves the session to its owner', async () => {
+    const f = setup();
+    const limit = f.limit();
+    f.deps.migrate.mockRejectedValue(
+      ApiError.conflict('migration_review_changed', 'What the switch would interrupt changed.'),
+    );
+    const coordinator = f.start();
+    await coordinator.flush();
+    await coordinator.flush();
+    expect(f.decision(limit)?.outcome).toBe('failed');
+    expect(f.notices).toEqual([
+      {
+        level: 'warning',
+        title: 'Auto-continue could not move the session',
+        detail:
+          'Something started running before the switch, so nothing was stopped. Choose Continue on… to move it yourself.',
+        session: f.session.id,
+      },
+    ]);
+  });
+
+  it('never repeats the text of an unexpected error', async () => {
+    const f = setup();
+    f.limit();
+    f.deps.migrate.mockRejectedValue(new Error('/home/someone/secret path'));
+    await f.start().flush();
+    expect(f.notices[0]!.detail).not.toMatch(/secret/);
+  });
+
+  it('refuses a stored continue message that starts with a dash', async () => {
+    const f = setup();
+    // Only an older host could have stored it: the settings route refuses it.
+    f.profiles.patchSettings(f.profile.id, { autoContinueTemplate: '--model x' });
+    const limit = f.limit();
+    await f.start().flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('invalid_template');
+    expect(f.notices[0]!.detail).toMatch(/starts with "-"/);
+  });
+
+  it('drops a limit older than five minutes without a notice', async () => {
+    const f = setup();
+    const limit = f.limit('hook', LIMIT_MAX_AGE_MS + 1);
+    await f.start().flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('expired');
+    expect(f.notices).toEqual([]);
+  });
+
+  it('gives a turn it saw wrapping up more time, but not forever', async () => {
+    const f = setup();
+    f.sessions.setStatus(f.session.id, 'running');
+    f.limit('hook', MINUTE);
+    const coordinator = f.start();
+    await coordinator.flush();
+    f.tick(10 * MINUTE);
+    await coordinator.flush();
+    f.sessions.setStatus(f.session.id, 'waiting_input');
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+
+    const g = setup();
+    g.sessions.setStatus(g.session.id, 'running');
+    const stuck = g.limit('hook', MINUTE);
+    const other = g.start();
+    await other.flush();
+    g.tick(30 * MINUTE);
+    await other.flush();
+    expect(g.decision(stuck)?.outcome).toBe('expired');
+  });
+
+  it.each(['interrupted', 'failed'])(
+    'ignores the open limit of an owner that is %s',
+    async (state) => {
+      const f = setup();
+      f.limit();
+      f.db
+        .prepare('UPDATE runtime_bindings SET state = ? WHERE runtime_id = ?')
+        .run(state, f.binding.runtime_id);
+      await f.start().flush();
+      expect(f.deps.migrate).not.toHaveBeenCalled();
+      expect(f.deps.preflight).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ignores a limit after a deliberate stop was requested', async () => {
+    const f = setup();
+    f.limit();
+    f.runtimes.requestStop(f.binding.runtime_id, f.session.id, f.binding.active_segment_id!);
+    await f.start().flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+  });
+
+  it('waits for the owner observations to settle', async () => {
+    const f = setup();
+    f.limit();
+    f.deps.ready.mockReturnValue(false);
+    const coordinator = f.start();
+    await coordinator.flush();
+    expect(f.deps.preflight).not.toHaveBeenCalled();
+    f.deps.ready.mockReturnValue(true);
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not switch when the limit cleared while the checks ran', async () => {
+    const f = setup();
+    f.limit();
+    f.deps.selectTarget.mockImplementation(async () => {
+      // A new turn started meanwhile and cleared the condition.
+      f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null);
+      return {
+        target: {
+          account_id: f.target.id,
+          outcome: 'selected',
+          remaining_percentage: 50,
+          usage_source: 'usage',
+        },
+        reason: 'selected',
+        candidates: [],
+      };
+    });
+    await f.start().flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+  });
+
+  it('names Continue on… only where the session menu offers it', async () => {
+    const f = setup();
+    // The target runs another agent, so the session menu offers no account item.
+    f.db.prepare('UPDATE accounts SET agent_type = ? WHERE id = ?').run('other', f.target.id);
+    f.limit();
+    f.deps.selectTarget.mockResolvedValue({
+      target: null,
+      reason: 'no_candidates',
+      candidates: [],
+    });
+    await f.start().flush();
+    expect(f.notices[0]!.detail).toBe('The profile has no other account of this agent.');
+  });
+
+  it('joins maintenance pause and drain', async () => {
+    const f = setup();
+    let finish!: () => void;
+    f.deps.migrate.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const coordinator = f.start();
+    const first = f.limit();
+    void coordinator.flush();
+    await vi.waitFor(() => expect(f.deps.migrate).toHaveBeenCalledTimes(1));
+
+    const hold = coordinator.pause();
+    let drained = false;
+    const drain = hold.drain(5_000).then(() => {
+      drained = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(drained).toBe(false);
+    finish();
+    await drain;
+    expect(f.decision(first)?.outcome).toBe('switched');
+
+    // Nothing is decided while paused.
+    f.tick(40 * MINUTE);
+    const second = f.limit();
+    await coordinator.flush();
+    expect(f.decision(second)).toBeNull();
+    hold.release();
+    f.deps.migrate.mockResolvedValue(undefined);
+    await coordinator.flush();
+    expect(f.decision(second)?.outcome).toBe('switched');
+  });
+});
