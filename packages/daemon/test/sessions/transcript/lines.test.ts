@@ -8,6 +8,7 @@ import {
   TranscriptLinesError,
   findLineStarts,
   readLines,
+  readSpans,
   type LineFiles,
   type ReadLinesOptions,
   type ReadLinesResult,
@@ -404,5 +405,37 @@ describe('findLineStarts', () => {
     await expect(
       findLineStarts(file, { before: size, scannedFrom: size + 1, count: 1 }),
     ).rejects.toMatchObject({ code: 'invalid_range' });
+  });
+});
+
+describe('readSpans', () => {
+  it('reads short ranges through one handle and cuts a range at the end', async () => {
+    await writeFile(file, 'abcdefghij');
+    const counter = countingFiles();
+    const { size, buffers } = await readSpans(
+      file,
+      [
+        { position: 0, length: 3 },
+        { position: 8, length: 5 },
+        { position: 12, length: 2 },
+      ],
+      { files: counter.files },
+    );
+    expect(size).toBe(10);
+    expect(buffers.map((buffer) => buffer.toString())).toEqual(['abc', 'ij', '']);
+    expect(counter.total()).toBe(5);
+  });
+
+  it('refuses a long span, a negative position and a swapped file', async () => {
+    await writeFile(file, 'abc');
+    await expect(readSpans(file, [{ position: 0, length: 4097 }])).rejects.toMatchObject({
+      code: 'invalid_range',
+    });
+    await expect(readSpans(file, [{ position: -1, length: 1 }])).rejects.toMatchObject({
+      code: 'invalid_range',
+    });
+    await expect(
+      readSpans(file, [{ position: 0, length: 1 }], { identity: { dev: 0, ino: 0 } }),
+    ).rejects.toMatchObject({ code: 'replaced' });
   });
 });

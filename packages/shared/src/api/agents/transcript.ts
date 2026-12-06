@@ -285,3 +285,57 @@ function degradeUnknownKind(input: unknown): unknown {
 export const transcriptEntrySchema = z.preprocess(degradeUnknownKind, knownEntrySchema);
 export type TranscriptEntry = z.infer<typeof knownEntrySchema>;
 export type TranscriptEntryKind = TranscriptEntry['kind'];
+
+/** Bounds of a page's `tail`. */
+export const TRANSCRIPT_TAIL_LIMITS = Object.freeze({
+  /** Records the tail looks at, newest first. */
+  records: 32,
+  openTools: 8,
+});
+
+/**
+ * What the newest entry is, for the chat's working line: a user message, an
+ * assistant reply whose last part is text, one whose last part is thinking,
+ * or another entry kind. `other` covers unknown and oversized lines.
+ */
+export const transcriptTailKindSchema = z.enum([
+  'user_message',
+  'assistant_text',
+  'thinking',
+  'tool_call',
+  'tool_result',
+  'command',
+  'marker',
+  'error',
+  'notice',
+  'other',
+]);
+export type TranscriptTailKind = z.infer<typeof transcriptTailKindSchema>;
+
+/**
+ * The state of the conversation's newest records (roadmap chat-mode 3.3),
+ * read from the newest 32 records that yield entries. `open_tools` are calls
+ * with no result among them, newest last. `last_error` is the newest error
+ * when no assistant message came after it.
+ */
+export const transcriptTailSchema = z.object({
+  last_kind: transcriptTailKindSchema.nullable(),
+  last_at: nullableText(L.timestampChars),
+  open_tools: z
+    .array(
+      z.object({
+        tool_id: z.string().max(L.uuidChars),
+        name: z.string().max(L.nameChars),
+        at: nullableText(L.timestampChars),
+      }),
+    )
+    .max(TRANSCRIPT_TAIL_LIMITS.openTools),
+  last_error: z
+    .object({
+      error: z.enum(['rate_limit', 'server_error', 'authentication_failed', 'other']),
+      resets_at: nullableText(L.timestampChars),
+      at: nullableText(L.timestampChars),
+    })
+    .nullable(),
+});
+export type TranscriptTail = z.infer<typeof transcriptTailSchema>;

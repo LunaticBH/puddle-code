@@ -2,6 +2,7 @@ import type { AgentNativeTurn, AgentTurnContext } from '@puddle/shared';
 import type { Account, AgentTurnSignal, AgentSignalRequest } from '@puddle/shared';
 import type { SharedConfigCategory, SharedConfigItem, SharedConfigItemState } from '@puddle/shared';
 import type { RuntimeByteAllowance } from '../runtime/resources/budget.js';
+import type { TranscriptProjector } from '../sessions/transcript/pages.js';
 
 export interface AgentUsage {
   input_tokens: number;
@@ -379,6 +380,17 @@ export interface McpServerCommand {
  * flags, env vars, session-file locations, status regexes — lives in the
  * adapter; core session logic stays agent-agnostic.
  */
+/**
+ * Chat transcript reading (roadmap chat-mode 3.2). The core pages the file
+ * through `sessions/transcript/` and never parses agent records itself.
+ */
+export interface ChatTranscriptHooks extends TranscriptProjector {
+  /** The transcript of conversation `ref` in this account folder, found without blocking. */
+  locate(ref: string, account: Pick<Account, 'config_dir'>): Promise<string | null>;
+  /** The file of subagent `agentId` beside a transcript, or null for an unsafe id. */
+  subagentPath(transcriptPath: string, agentId: string): string | null;
+}
+
 export interface AgentAdapter {
   /** Can leave the source bound while opening a released native fork in another placement. */
   detachedForks?: boolean;
@@ -483,6 +495,12 @@ export interface AgentAdapter {
   sessionTitle?(ref: string, account: Account): string | null;
   /** Bounded, exact-conversation last assistant reply for an attention preview. */
   notificationOutput?(ref: string, account: Account): Promise<string | null>;
+  /**
+   * The agent's own transcript as chat entries (roadmap chat-mode). Not named
+   * `inspect`, because the test formatter calls methods of that name. Absent →
+   * the session has no chat view.
+   */
+  chatTranscript?: ChatTranscriptHooks;
   /**
    * When the agent last recorded real work for conversation `ref` — for
    * Claude Code, the transcript's mtime (a cached stat). Distinct from PTY

@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   TRANSCRIPT_ENTRY_KINDS,
   TRANSCRIPT_LIMITS,
+  TRANSCRIPT_TAIL_LIMITS,
   transcriptCursorSchema,
   transcriptEntrySchema,
+  transcriptTailSchema,
 } from '../src/index.js';
 
 /**
@@ -148,5 +150,30 @@ describe('transcriptEntrySchema', () => {
     const parse = (entry: unknown) => transcriptEntrySchema.safeParse(entry);
     expect(parse({ ...common, cursor: '', kind: 'poll' }).success).toBe(false);
     expect(parse({ ...common, kind: 'poll', bytes: -1 }).data).toMatchObject({ bytes: 0 });
+  });
+});
+
+describe('transcript tail', () => {
+  const tool = { tool_id: 'toolu_1', name: 'Bash', at: '2026-12-06T10:00:00.000Z' };
+  const tail = {
+    last_kind: 'tool_call',
+    last_at: '2026-12-06T10:00:00.000Z',
+    open_tools: [tool],
+    last_error: { error: 'rate_limit', resets_at: '2026-12-06T15:00:00.000Z', at: null },
+  };
+
+  it('parses a tail and an empty one', () => {
+    expect(transcriptTailSchema.parse(tail)).toEqual(tail);
+    const empty = { last_kind: null, last_at: null, open_tools: [], last_error: null };
+    expect(transcriptTailSchema.parse(empty)).toEqual(empty);
+  });
+
+  it('refuses too many open tools, an unknown kind and an unknown error', () => {
+    const parse = (value: unknown) => transcriptTailSchema.safeParse(value).success;
+    const many = Array.from({ length: TRANSCRIPT_TAIL_LIMITS.openTools + 1 }, () => tool);
+    expect(parse({ ...tail, open_tools: many })).toBe(false);
+    expect(parse({ ...tail, last_kind: 'poll' })).toBe(false);
+    expect(parse({ ...tail, last_error: { ...tail.last_error, error: 'quota' } })).toBe(false);
+    expect(parse({ ...tail, open_tools: [{ ...tool, name: 'n'.repeat(129) }] })).toBe(false);
   });
 });

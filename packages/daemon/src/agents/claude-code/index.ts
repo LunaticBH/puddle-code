@@ -14,7 +14,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { cp, open, readdir, stat } from 'node:fs/promises';
+import { cp, open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentAdapter } from '../adapter.js';
@@ -41,6 +41,13 @@ import { fetchSubscriptionUsage } from './usage-cli.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { lastJsonlOutput } from '../notification-output.js';
+import { claudeChatTranscript } from './transcript/hooks.js';
+import {
+  cachedTranscriptPath,
+  locateClaudeTranscript,
+  rememberTranscriptPath,
+} from './transcript/locate.js';
+import { claudeContentText } from './transcript/records.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -302,37 +309,19 @@ export const claudeCode: AgentAdapter = {
   },
 
   async notificationOutput(ref, account) {
-    // Prefer the exact cached path; discovery remains metadata-only.
-    let path = transcriptCache.get(`${account.config_dir}:${ref}`)?.path;
-    if (!path) {
-      const root = join(account.config_dir, 'projects');
-      for (const dir of await readdir(root).catch(() => [])) {
-        const candidate = join(root, dir, `${ref}.jsonl`);
-        if (await stat(candidate).catch(() => null)) {
-          path = candidate;
-          break;
-        }
-      }
-    }
+    // The shared asynchronous lookup; discovery remains metadata-only.
+    const path = await locateClaudeTranscript(account.config_dir, ref);
     if (!path) return null;
     return lastJsonlOutput(path, (record) => {
-      const message = record.message as
-        { content?: string | { type?: string; text?: string }[] } | undefined;
-      const content = message?.content;
-      const text =
-        typeof content === 'string'
-          ? content
-          : Array.isArray(content)
-            ? content
-                .filter((part) => part.type === 'text' && typeof part.text === 'string')
-                .map((part) => part.text)
-                .join('\n')
-            : '';
+      const message = record.message as { content?: unknown } | undefined;
+      const text = claudeContentText(message?.content);
       if (record.type === 'assistant' && text) return text;
       if (record.type === 'user' && text) return null;
       return undefined;
     });
   },
+
+  chatTranscript: claudeChatTranscript,
 
   async exportTranscript(ref, account) {
     const projectsDir = join(account.config_dir, 'projects');
@@ -491,11 +480,17 @@ interface TranscriptEntry {
 const transcriptCache = new Map<string, TranscriptEntry>();
 
 function findTranscript(configDir: string, ref: string): string | null {
+  // The path cache is shared with the asynchronous `locateClaudeTranscript`.
+  const known = cachedTranscriptPath(configDir, ref);
+  if (known && existsSync(known)) return known;
   const projectsDir = join(configDir, 'projects');
   if (!existsSync(projectsDir)) return null;
   for (const dir of readdirSync(projectsDir)) {
     const path = join(projectsDir, dir, `${ref}.jsonl`);
-    if (existsSync(path)) return path;
+    if (existsSync(path)) {
+      rememberTranscriptPath(configDir, ref, path);
+      return path;
+    }
   }
   return null;
 }

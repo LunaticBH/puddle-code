@@ -166,6 +166,30 @@ export function timestamp(value: unknown): string | null {
     : null;
 }
 
+/**
+ * The text of a message's content: the string itself, or its text blocks
+ * joined by newlines. Shared by the attention preview so it agrees with what
+ * the chat shows as the message's text.
+ */
+export function claudeContentText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  return items(content)
+    .filter((block): block is JsonObject => isObject(block) && block.type === 'text')
+    .map((block) => block.text)
+    .filter((text): text is string => typeof text === 'string')
+    .join('\n');
+}
+
+/**
+ * The leaf a `last-prompt` record names as the newest record of the active
+ * chain (`leafUuid`, `transcript-format.md` sections 8 and 9). Null for any
+ * other record.
+ */
+export function claudeLeafUuid(value: unknown): string | null {
+  if (!isObject(value) || value.type !== 'last-prompt') return null;
+  return ident(value.leafUuid, UUID_CHARS);
+}
+
 /** The roles the active-chain walk distinguishes. */
 export type ClaudeChainRole = 'user' | 'assistant' | 'tool_result' | 'attachment' | 'system';
 

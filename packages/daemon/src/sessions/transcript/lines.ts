@@ -407,6 +407,51 @@ export async function readLines(
   }
 }
 
+export interface ReadSpansOptions {
+  /** Refuse with `replaced` unless the opened file has this device and inode. */
+  identity?: LineFileIdentity;
+  files?: LineFiles;
+}
+
+/** At most this many bytes per span, so a caller cannot ask for a whole file. */
+export const SPAN_MAX_BYTES = 4 * 1024;
+
+/**
+ * Read a few short byte ranges through one open handle, such as the bytes a
+ * page cursor hashes. A range past the end comes back shorter. At most 4096
+ * spans of at most 4 KiB each.
+ */
+export async function readSpans(
+  path: string,
+  spans: readonly { position: number; length: number }[],
+  options: ReadSpansOptions = {},
+): Promise<{ size: number; buffers: Buffer[] }> {
+  if (
+    spans.length > LINE_LIMITS.maxLines ||
+    spans.some(
+      (span) =>
+        !isOffset(span.position) ||
+        !Number.isSafeInteger(span.length) ||
+        span.length < 0 ||
+        span.length > SPAN_MAX_BYTES,
+    )
+  )
+    throw new TranscriptLinesError('invalid_range');
+  const { file, size } = await openFile(options.files ?? nodeFiles, path, options.identity);
+  try {
+    const buffers: Buffer[] = [];
+    for (const span of spans) {
+      const length = Math.max(0, Math.min(span.length, size - span.position));
+      const buffer = Buffer.alloc(length);
+      const bytesRead = length ? await readChunk(file, buffer, length, span.position) : 0;
+      buffers.push(buffer.subarray(0, bytesRead));
+    }
+    return { size, buffers };
+  } finally {
+    await file.close().catch(() => undefined);
+  }
+}
+
 export interface FindLineStartsOptions {
   /** A line start or the end of the complete lines. Only starts below it are returned. */
   before: number;
