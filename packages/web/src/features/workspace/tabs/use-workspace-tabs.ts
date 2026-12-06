@@ -6,7 +6,13 @@ import { huddleSourcePaths } from '@puddle/shared';
 import { tabKind } from '../../editor/tabs/editor-tabs';
 import { wsManager } from '../../../lib/transport/ws';
 import { rememberClosedTab, takeClosedTab } from './closed-tabs';
-import { allLeaves, findLeaf, tabRefKey, type DropEdge } from '../layout/layout-tree';
+import {
+  allLeaves,
+  findLeaf,
+  tabRefKey,
+  terminalViewOf,
+  type DropEdge,
+} from '../layout/layout-tree';
 import type { LayoutController } from '../layout/useLayoutTree';
 import type { UiStateHandle } from '../use-ui-state';
 import { desktopWindowContext } from '../../windows/window-context';
@@ -111,6 +117,9 @@ export function useWorkspaceTabs({
             {
               preview: !creation,
               ...(creation ? { keepSession: event.source_session } : {}),
+              // The conversation continues in the target, so its tab keeps
+              // the view the owner was reading it in (chat or terminal).
+              view: terminalViewOf(layoutRef.current.tree, event.source_session),
             },
           );
         }

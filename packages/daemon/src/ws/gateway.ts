@@ -6,6 +6,7 @@ import type { WSContext } from 'hono/ws';
 import {
   HOME_STREAM,
   wsClientMessageSchema,
+  wsTerminalSizeSchema,
   type Account,
   type AgentNotification,
   type WsServerMessage,
@@ -258,7 +259,9 @@ export class WsGateway {
             if (!set) this.viewers.set(key, (set = new Set()));
             set.add(ws);
             attached.add(key);
-            this.responders.set(key, ws);
+            // Device replies follow the size the PTY has. An observer claims no
+            // size, so it answers only when no other viewer does.
+            if (!msg.observe || !this.responders.has(key)) this.responders.set(key, ws);
             if (external) {
               this.externalViews.get(key)?.get(ws)?.dispose();
               let views = this.externalViews.get(key);
@@ -544,24 +547,35 @@ export class WsGateway {
     key: string,
     stream: string,
     term: string,
-    cols: number,
-    rows: number,
+    cols: number | undefined,
+    rows: number | undefined,
     ws: WSContext,
     pending: PendingAttach,
     attached: Set<string>,
   ): Promise<void> {
     try {
+      // An observer (28.46) gets the screen as it is and never resizes the PTY.
+      const observe = cols === undefined || rows === undefined;
       const snapshot = await this.deps.ptys.snapshot(stream, term, cols, rows);
       if (this.pendingAttaches.get(key)?.get(ws) !== pending) return;
       if (!this.viewers.get(key)?.has(ws) || !this.resources.get(ws)?.valid()) return;
       this.assertStream(stream);
-      this.send(ws, { t: 'replay', session: stream, term, data: snapshot });
+      const size = observe
+        ? wsTerminalSizeSchema.safeParse(this.deps.ptys.size(stream, term))
+        : null;
+      this.send(ws, {
+        t: 'replay',
+        session: stream,
+        term,
+        data: snapshot,
+        ...(size?.success ? size.data : {}),
+      });
       this.pendingAttaches.get(key)?.delete(ws);
       if (this.pendingAttaches.get(key)?.size === 0) this.pendingAttaches.delete(key);
       for (const message of pending.messages) this.send(ws, message);
       // A genuine PTY resize now asks a full-screen TUI for a fresh frame. It
       // occurs after the snapshot boundary and is therefore ordinary output.
-      this.deps.ptys.resize(stream, term, cols, rows);
+      if (cols !== undefined && rows !== undefined) this.deps.ptys.resize(stream, term, cols, rows);
     } catch (error) {
       if (this.pendingAttaches.get(key)?.get(ws) !== pending) return;
       this.dropViewer(key, ws);

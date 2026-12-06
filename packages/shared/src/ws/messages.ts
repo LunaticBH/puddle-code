@@ -18,6 +18,33 @@ const dims = {
   rows: z.number().int().min(2).max(500),
 };
 
+/** A terminal grid as the WS messages bound it. */
+export const wsTerminalSizeSchema = z.object(dims);
+export type WsTerminalSize = z.infer<typeof wsTerminalSizeSchema>;
+
+/**
+ * An attach either claims the PTY's size with `cols` and `rows`, or, since
+ * 28.46, observes with `observe: true` and no size. An observer gets the replay
+ * and live output but never resizes the PTY, so a hidden viewer that was never
+ * fitted cannot shrink it for every other viewer.
+ */
+const attachMessageSchema = z
+  .object({
+    t: z.literal('attach'),
+    session: z.string(),
+    term: termId,
+    cols: dims.cols.optional(),
+    rows: dims.rows.optional(),
+    observe: z.literal(true).optional(),
+  })
+  .refine(
+    (message) =>
+      message.observe
+        ? message.cols === undefined && message.rows === undefined
+        : message.cols !== undefined && message.rows !== undefined,
+    'An attach either observes with no size or carries both cols and rows',
+  );
+
 /**
  * `session` addresses a PTY stream: a puddle session uuid, `login-<accountId>`
  * for account-login PTYs (which attach "like a session", SPEC §6), or `home`
@@ -32,7 +59,7 @@ export const wsClientMessageSchema = z.discriminatedUnion('t', [
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
   }),
-  z.object({ t: z.literal('attach'), session: z.string(), term: termId, ...dims }),
+  attachMessageSchema,
   z.object({ t: z.literal('stdin'), session: z.string(), term: termId, data: z.string() }),
   z.object({ t: z.literal('resize'), session: z.string(), term: termId, ...dims }),
   z.object({ t: z.literal('detach'), session: z.string(), term: termId }),
@@ -63,7 +90,23 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
   agentNotificationSchema,
   z.object({ t: z.literal('authenticated') }),
   z.object({ t: z.literal('shell-spawned'), session: z.string(), term: z.string() }),
-  z.object({ t: z.literal('replay'), session: z.string(), term: z.string(), data: z.string() }),
+  /**
+   * `cols` and `rows` (28.46) are the PTY's size when the daemon knows it, so a
+   * viewer that has not fitted yet can show the screen at the size it was drawn.
+   */
+  z
+    .object({
+      t: z.literal('replay'),
+      session: z.string(),
+      term: z.string(),
+      data: z.string(),
+      cols: dims.cols.optional(),
+      rows: dims.rows.optional(),
+    })
+    .refine(
+      (message) => (message.cols === undefined) === (message.rows === undefined),
+      'A replay carries both cols and rows or neither',
+    ),
   z.object({ t: z.literal('output'), session: z.string(), term: z.string(), data: z.string() }),
   z.object({
     t: z.literal('status'),

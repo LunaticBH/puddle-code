@@ -50,8 +50,11 @@ export interface SessionsChangedEvent {
 }
 
 export interface TerminalHandlers {
-  /** Called for both the initial replay chunk and live output. */
-  onData(data: string, kind: 'replay' | 'output'): void;
+  /**
+   * Called for both the initial replay chunk and live output. A replay that
+   * answers an observe attach carries the PTY's size when the daemon knows it.
+   */
+  onData(data: string, kind: 'replay' | 'output', size?: { cols: number; rows: number }): void;
   onExit?(code: number): void;
 }
 
@@ -60,10 +63,22 @@ interface Registration {
   term: string;
   cols: number;
   rows: number;
+  /**
+   * Attach without claiming the PTY's size (28.46). True until the viewer's
+   * first real fit, and again after it yields its size by being hidden.
+   */
+  observe: boolean;
   handlers: TerminalHandlers;
   ready: boolean;
   live: boolean;
   pendingResize: boolean;
+}
+
+function attachMessage(registration: Registration): WsClientMessage {
+  const { session, term, cols, rows } = registration;
+  return registration.observe
+    ? { t: 'attach', session, term, observe: true }
+    : { t: 'attach', session, term, cols, rows };
 }
 
 type ConnectionListener = (connected: boolean) => void;
@@ -102,19 +117,25 @@ export class WsManager {
     Array<{ resolve(term: string): void; reject(error: Error): void }>
   >();
 
-  /** Registers a terminal and attaches it (now, or on the next connect). */
+  /**
+   * Registers a terminal and attaches it (now, or on the next connect). With
+   * `observe` (a 28.46 host only) it attaches without claiming the PTY's size
+   * until its first `resize`.
+   */
   attach(
     session: string,
     term: string,
     cols: number,
     rows: number,
     handlers: TerminalHandlers,
+    options: { observe?: boolean } = {},
   ): () => void {
     const registration: Registration = {
       session,
       term,
       cols,
       rows,
+      observe: options.observe === true,
       handlers,
       ready: false,
       live: false,
@@ -122,7 +143,7 @@ export class WsManager {
     };
     this.terminals.set(key(session, term), registration);
     this.ensureConnected();
-    if (this.open) this.send({ t: 'attach', session, term, cols, rows });
+    if (this.open) this.send(attachMessage(registration));
     return () => this.detach(session, term);
   }
 
@@ -146,8 +167,21 @@ export class WsManager {
     if (!registration) return;
     registration.cols = cols;
     registration.rows = rows;
+    registration.observe = false;
     if (this.open && registration.ready) this.send({ t: 'resize', session, term, cols, rows });
     else registration.pendingResize = true;
+  }
+
+  /**
+   * A hidden viewer gives up the PTY's size: its next attach (after a
+   * reconnect or resume) observes, and a resize still waiting for a replay is
+   * dropped. Sends nothing now. Only for a 28.46 host.
+   */
+  yieldSize(session: string, term: string): void {
+    const registration = this.terminals.get(key(session, term));
+    if (!registration) return;
+    registration.observe = true;
+    registration.pendingResize = false;
   }
 
   spawnShell(session: string): Promise<string> {
@@ -286,8 +320,7 @@ export class WsManager {
         for (const registration of this.terminals.values()) {
           registration.ready = false;
           registration.pendingResize = false;
-          const { session, term, cols, rows } = registration;
-          this.send({ t: 'attach', session, term, cols, rows });
+          this.send(attachMessage(registration));
         }
         for (const listener of this.connectionListeners) listener(true);
       } else if (this.open) this.handle(message);
@@ -348,7 +381,11 @@ export class WsManager {
           const { session, term, cols, rows } = registration;
           this.send({ t: 'resize', session, term, cols, rows });
         }
-        registration.handlers.onData(msg.data, msg.t);
+        const size =
+          msg.cols !== undefined && msg.rows !== undefined
+            ? { cols: msg.cols, rows: msg.rows }
+            : undefined;
+        registration.handlers.onData(msg.data, msg.t, size);
         break;
       }
       case 'output':
@@ -376,8 +413,7 @@ export class WsManager {
             // A resume must resolve a new attachment, even on the same socket.
             registration.ready = false;
             registration.pendingResize = false;
-            const { session, term, cols, rows } = registration;
-            this.send({ t: 'attach', session, term, cols, rows });
+            this.send(attachMessage(registration));
           }
           registration.live = live;
         }

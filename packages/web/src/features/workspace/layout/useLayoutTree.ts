@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sessionTabRef } from '@puddle/shared';
-import type { CompilationMode, LayoutLeaf, LayoutNode, TabRef } from '@puddle/shared';
+import type {
+  CompilationMode,
+  LayoutLeaf,
+  LayoutNode,
+  TabRef,
+  TerminalTabView,
+} from '@puddle/shared';
 import { tabKind, type EditorTab, type EditorView } from '../../editor/tabs/editor-tabs';
 import type { UiStateHandle } from '../use-ui-state';
 import { transferHuddleDropView } from '../../huddle/view/transfer';
@@ -29,7 +35,10 @@ import {
   retargetFollowingTabs,
   sourceTabLocation,
   setTabView,
+  setTerminalView,
+  storedTerminalView,
   tabRefKey,
+  withTerminalView,
   updateTabInLeaf,
   type DropSpec,
   type PaneDropSpec,
@@ -61,9 +70,25 @@ export interface LayoutController {
   ): string;
   /** Persist one provider-backed source's mode across every duplicate tab. */
   setCompileMode(tab: EditorTab, mode: CompilationMode): void;
+  /**
+   * `view`, when the key is present, is the stored terminal tab view to give
+   * the session's tab (undefined removes it): a native switch passes the
+   * source tab's view so the chat follows the conversation (28.46).
+   */
   ensureSession(
     session: { id: string; kind: string },
-    opts?: { preview?: boolean; keepSession?: string },
+    opts?: { preview?: boolean; keepSession?: string; view?: TerminalTabView | undefined },
+  ): void;
+  /**
+   * Show ONE pane's session tab as chat or terminal (28.46). Choosing
+   * `defaultView` removes the stored field, so the tab follows the client
+   * setting. The tab key, active tab and preview tab are unchanged.
+   */
+  setTerminalView(
+    leafId: string,
+    ref: TabRef,
+    view: TerminalTabView,
+    defaultView: TerminalTabView,
   ): void;
   /** Promote a preview tab to permanent (double-click), wherever it lives. */
   promote(ref: TabRef): void;
@@ -247,7 +272,10 @@ export function useLayoutTree(uiState: UiStateHandle, scopeKey = 'profile'): Lay
       },
       ensureSession: (session, opts) => {
         const base = opts?.keepSession ? promoteTab(tree, `term:${opts.keepSession}`) : tree;
-        const ref = sessionTabRef(session);
+        const viewed = opts !== undefined && 'view' in opts;
+        const ref = viewed
+          ? withTerminalView(sessionTabRef(session), opts?.view)
+          : sessionTabRef(session);
         const key = tabRefKey(ref);
         const existing = leafContainingKey(base, key);
         if (existing) {
@@ -256,8 +284,9 @@ export function useLayoutTree(uiState: UiStateHandle, scopeKey = 'profile'): Lay
           // A PERMANENT ensure promotes an existing preview tab — double-click
           // on a sidebar session pins it, exactly like double-click on a file.
           const needsPromote = !opts?.preview && existing.previewKey === key;
-          if (needsFocus || needsPromote || base !== tree) {
-            let next = base;
+          const withView = viewed ? setTerminalView(base, existing.id, key, opts?.view) : base;
+          if (needsFocus || needsPromote || withView !== tree) {
+            let next = withView;
             if (needsFocus) next = focusTab(next, existing.id, key);
             if (needsPromote) next = promoteTab(next, key);
             persist(next);
@@ -267,6 +296,15 @@ export function useLayoutTree(uiState: UiStateHandle, scopeKey = 'profile'): Lay
           setFocusedLeafId(target);
           persist(opts?.preview ? openPreview(base, target, ref) : addTabToLeaf(base, target, ref));
         }
+      },
+      setTerminalView: (leafId, ref, view, defaultView) => {
+        const next = setTerminalView(
+          tree,
+          leafId,
+          tabRefKey(ref),
+          storedTerminalView(view, defaultView),
+        );
+        if (next !== tree) persist(next);
       },
       promote: (ref) => persist(promoteTab(tree, tabRefKey(ref))),
       setView: (leafId, ref, view) => {

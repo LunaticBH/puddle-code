@@ -98,6 +98,17 @@ describe('remote surface', () => {
       'stdin',
     );
   });
+  it('allows an observe attach, which carries no size and so never resizes the PTY', () => {
+    const observe = { t: 'attach', session: id, term: 'agent', observe: true };
+    expect(permittedTerminal(observe)).toEqual(observe);
+    for (const refused of [
+      { ...observe, cols: 80, rows: 24 },
+      { ...observe, session: 'home' },
+      { ...observe, session: 'login-1' },
+      { t: 'attach', session: id, term: 'agent' },
+    ])
+      expect(() => permittedTerminal(refused)).toThrow();
+  });
   it('allows bounded directory and text reads at an explicit host root, without raw previews or writes', () => {
     const target = '00000000-0000-0000-0000-000000000000';
     for (const operation of ['tree', 'file', 'resolve', 'preview-asset']) {

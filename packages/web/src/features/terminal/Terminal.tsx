@@ -5,7 +5,7 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon, type ISearchOptions } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
-import { HOME_STREAM, type SessionStatus } from '@puddle/shared';
+import { HOME_STREAM, supportsApplicationFeature, type SessionStatus } from '@puddle/shared';
 import { useClientSettings } from '../../lib/settings/client-settings';
 import {
   actionForBinding,
@@ -30,7 +30,8 @@ import {
   xtermVisualOptionsFromCss,
 } from '../../lib/appearance/theme';
 import { cn } from '../../lib/utils';
-import { wsManager } from '../../lib/transport/ws';
+import { wsManager, type TerminalHandlers } from '../../lib/transport/ws';
+import { attachGeometry, replayGrid } from './attach-geometry';
 import { registerDynamicColourQueries } from './osc-colour';
 import { terminalClipboard, writeTerminalClipboard } from './clipboard/clipboard';
 import { terminalSelectionText } from './clipboard/copy-text';
@@ -261,7 +262,19 @@ function TerminalView({
   // agent spawn, before any viewer attaches — see protocol-support); this
   // viewer must then stay silent or the agent gets two replies. Optimistic
   // while the version query is in flight, like every gate.
-  const daemonAnswersColours = daemonAnswersColourQueries(useDaemonVersion().data?.protocol);
+  const daemonProtocol = useDaemonVersion().data?.protocol;
+  const daemonAnswersColours = daemonAnswersColourQueries(daemonProtocol);
+  // ≥28.46 a viewer whose container has no size (a warm terminal parked
+  // behind its chat) attaches as an observer and never claims the PTY's size
+  // until its first real fit. A ref: the attach reads it without re-attaching
+  // when the version query settles. Off while the query is in flight.
+  const observeSupportedRef = useRef(false);
+  observeSupportedRef.current = supportsApplicationFeature(daemonProtocol, {
+    major: 28,
+    minor: 46,
+  });
+  // True while this viewer's attachment observes rather than owns the size.
+  const observingRef = useRef(false);
   // Whether app shortcuts win over the terminal — a PROFILE setting living
   // with the hotkeys it governs (Settings → Hotkeys), default on. A ref so the
   // live xterm's key handler reads the current choice; absent/loading reads
@@ -352,6 +365,7 @@ function TerminalView({
     if (!activeRef.current) return;
     const xterm = fitPreservingScroll();
     if (!xterm) return;
+    observingRef.current = false;
     wsManager.resize(stream, term, xterm.cols, xterm.rows);
   }, [fitPreservingScroll, stream, term]);
 
@@ -632,6 +646,11 @@ function TerminalView({
       if (box && box.width > 0 && box.height > 0) {
         surface.style.setProperty('--terminal-fit-width', `${box.width}px`);
         surface.style.setProperty('--terminal-fit-height', `${box.height}px`);
+      } else if (box && observeSupportedRef.current) {
+        // Hidden again (parked behind a chat): a later re-attach must not
+        // claim the size this viewer last had while another viewer owns it.
+        observingRef.current = true;
+        wsManager.yieldSize(stream, term);
       }
       refit();
     });
@@ -693,6 +712,10 @@ function TerminalView({
     if (container && container.clientWidth > 0 && container.clientHeight > 0) {
       fitPreservingScroll();
     }
+    // A container with no size cannot know the grid; observe instead of
+    // claiming xterm's default one for the shared PTY.
+    const { observe } = attachGeometry(observeSupportedRef.current, container);
+    observingRef.current = observe;
     // Keep xterm's built-in renderer. WebGL context loss (and backing-store
     // eviction without a context-loss event) repeatedly left working Codex
     // terminals blank; recreating the same renderer on reload reproduced the
@@ -737,8 +760,8 @@ function TerminalView({
         outputFrame = requestAnimationFrame(flushOutput);
       }
     };
-    const detach = wsManager.attach(stream, term, xterm.cols, xterm.rows, {
-      onData: (data, kind) => {
+    const handlers: TerminalHandlers = {
+      onData: (data, kind, size) => {
         if (kind === 'replay') {
           // A replay is the complete daemon snapshot at the attach boundary;
           // discard an old attachment's unpainted frame rather than duplicate it.
@@ -759,6 +782,11 @@ function TerminalView({
           replayingRef.current = true;
           const guard = resizeScrollGuardRef.current;
           guard.beginManagedScroll();
+          // An observer has never been fitted: show the screen at the PTY's
+          // own grid, so it reads as drawn. The first real fit resizes it.
+          const grid = replayGrid(observingRef.current, size);
+          if (grid && (grid.cols !== xterm.cols || grid.rows !== xterm.rows))
+            xterm.resize(grid.cols, grid.rows);
           xterm.reset();
           xterm.write(data, () => {
             try {
@@ -787,7 +815,8 @@ function TerminalView({
         queueOutput(data);
       },
       onExit: (code) => onExitRef.current?.(code),
-    });
+    };
+    const detach = wsManager.attach(stream, term, xterm.cols, xterm.rows, handlers, { observe });
     return () => {
       if (outputFrame !== 0) cancelAnimationFrame(outputFrame);
       clipboardRef.current?.reset();

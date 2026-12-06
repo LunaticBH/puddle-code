@@ -176,6 +176,93 @@ describe('WsManager', () => {
     });
   });
 
+  it('observes without a size until the first real fit, across reconnects', async () => {
+    const ws = await manager();
+    const received: unknown[][] = [];
+    ws.attach(
+      'session-1',
+      'agent',
+      80,
+      24,
+      { onData: (...args) => received.push(args) },
+      { observe: true },
+    );
+    const first = FakeWebSocket.instances[0]!;
+    const send = (socket: FakeWebSocket, msg: unknown) =>
+      socket.emit('message', { data: JSON.stringify(msg) });
+    first.emit('open', {});
+    send(first, { t: 'authenticated' });
+    expect(first.messages.filter((m) => m.t === 'attach')).toEqual([
+      { t: 'attach', session: 'session-1', term: 'agent', observe: true },
+    ]);
+    send(first, {
+      t: 'replay',
+      session: 'session-1',
+      term: 'agent',
+      data: 'screen',
+      cols: 132,
+      rows: 43,
+    });
+    expect(received).toEqual([['screen', 'replay', { cols: 132, rows: 43 }]]);
+    expect(first.messages.filter((m) => m.t === 'resize')).toEqual([]);
+
+    // Still hidden after a reconnect: the re-attach observes again.
+    first.close();
+    vi.advanceTimersByTime(600);
+    const second = FakeWebSocket.instances[1]!;
+    second.emit('open', {});
+    send(second, { t: 'authenticated' });
+    expect(second.messages.filter((m) => m.t === 'attach')).toEqual([
+      { t: 'attach', session: 'session-1', term: 'agent', observe: true },
+    ]);
+
+    // The first real fit claims the size once, after the replay.
+    ws.resize('session-1', 'agent', 100, 30);
+    expect(second.messages.filter((m) => m.t === 'resize')).toEqual([]);
+    send(second, { t: 'replay', session: 'session-1', term: 'agent', data: '' });
+    expect(received.at(-1)).toEqual(['', 'replay', undefined]);
+    expect(second.messages.filter((m) => m.t === 'resize')).toEqual([
+      { t: 'resize', session: 'session-1', term: 'agent', cols: 100, rows: 30 },
+    ]);
+
+    // A resumed agent re-attaches with that size now it has been fitted.
+    send(second, { t: 'status', session: 'session-1', status: 'exited', last_activity_at: null });
+    send(second, { t: 'status', session: 'session-1', status: 'starting', last_activity_at: null });
+    expect(second.messages.filter((m) => m.t === 'attach').at(-1)).toEqual({
+      t: 'attach',
+      session: 'session-1',
+      term: 'agent',
+      cols: 100,
+      rows: 30,
+    });
+
+    // Hidden again: it yields the size, so the next attach observes.
+    ws.yieldSize('session-1', 'agent');
+    send(second, { t: 'status', session: 'session-1', status: 'exited', last_activity_at: null });
+    send(second, { t: 'status', session: 'session-1', status: 'starting', last_activity_at: null });
+    expect(second.messages.filter((m) => m.t === 'attach').at(-1)).toEqual({
+      t: 'attach',
+      session: 'session-1',
+      term: 'agent',
+      observe: true,
+    });
+  });
+
+  it('drops a resize still waiting for a replay when the viewer yields its size', async () => {
+    const ws = await manager();
+    ws.attach('session-1', 'agent', 80, 24, { onData: () => undefined });
+    const socket = FakeWebSocket.instances[0]!;
+    socket.emit('open', {});
+    socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+    ws.resize('session-1', 'agent', 100, 30);
+    ws.yieldSize('session-1', 'agent');
+    socket.emit('message', {
+      data: JSON.stringify({ t: 'replay', session: 'session-1', term: 'agent', data: '' }),
+    });
+    expect(socket.messages.filter((m) => m.t === 'resize')).toEqual([]);
+    ws.yieldSize('absent', 'agent');
+  });
+
   it('gives identical socket errors the same notification id and distinct errors their own', async () => {
     const ws = await manager();
     const { toast } = await import('sonner');

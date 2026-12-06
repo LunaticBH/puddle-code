@@ -5,6 +5,7 @@ import type {
   LayoutNode,
   LayoutSplit,
   TabRef,
+  TerminalTabView,
   UiStateSnapshot,
 } from '@puddle/shared';
 import { tabKey, tabKind, type EditorTab, type EditorView } from '../../editor/tabs/editor-tabs';
@@ -589,6 +590,48 @@ export function setTabView(
       previewKey: leaf.previewKey === key ? (collided ? null : newKey) : (leaf.previewKey ?? null),
     };
   }) as LayoutNode;
+}
+
+/**
+ * The `view` a terminal tab stores for a chosen view (28.46): nothing when it
+ * is the default, so a tab left at the default follows the client setting.
+ */
+export function storedTerminalView(
+  view: TerminalTabView,
+  defaultView: TerminalTabView,
+): TerminalTabView | undefined {
+  return view === defaultView ? undefined : view;
+}
+
+/** A session tab ref carrying `view`, or none when `view` is undefined. Editors pass through. */
+export function withTerminalView(ref: TabRef, view: TerminalTabView | undefined): TabRef {
+  if (ref.type !== 'terminal') return ref;
+  return view === undefined ? { type: 'terminal', session: ref.session } : { ...ref, view };
+}
+
+/**
+ * Rewrite the terminal tab `key` IN ONE LEAF with `view` (chat or terminal),
+ * removing the field when `view` is undefined. The view is not part of tab
+ * identity, so the key, the active tab and the preview tab are unchanged. A
+ * missing tab or an editor key leaves the tree as it was.
+ */
+export function setTerminalView(
+  tree: LayoutNode,
+  leafId: string,
+  key: string,
+  view: TerminalTabView | undefined,
+): LayoutNode {
+  const leaf = findLeaf(tree, leafId);
+  const current = leaf?.tabs.find((tab) => tab.type === 'terminal' && tabRefKey(tab) === key);
+  if (current?.type !== 'terminal' || current.view === view) return tree;
+  return updateTabInLeaf(tree, leafId, withTerminalView(current, view));
+}
+
+/** The view stored on `session`'s terminal tab, from the first pane holding it. */
+export function terminalViewOf(tree: LayoutNode, session: string): TerminalTabView | undefined {
+  const key = `term:${session}`;
+  const tab = leafContainingKey(tree, key)?.tabs.find((candidate) => tabRefKey(candidate) === key);
+  return tab?.type === 'terminal' ? tab.view : undefined;
 }
 
 /** Whether an editor tab points at the live buffer a filesystem rename moves. */

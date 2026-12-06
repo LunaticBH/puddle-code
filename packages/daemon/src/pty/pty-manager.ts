@@ -316,6 +316,15 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
+   * The size of a (stream, term): the last one set, the default for a live PTY
+   * that was never resized, or null when nothing is known.
+   */
+  size(stream: string, term: string): { cols: number; rows: number } | null {
+    const key = this.key(stream, term);
+    return this.sizes.get(key) ?? (this.live.has(key) ? DEFAULT_SIZE : null);
+  }
+
+  /**
    * Drop the remembered sizes for a stream — its session is gone for good, so no
    * later PTY can want them (an archive is NOT gone: it resumes at its size).
    */
@@ -331,11 +340,12 @@ export class PtyManager extends EventEmitter {
    * have only a raw log, so import that once as a compatibility seed; all new
    * output is parsed continuously and persisted by TerminalScreenStateStore.
    */
-  async snapshot(stream: string, term: string, cols: number, rows: number): Promise<string> {
+  async snapshot(stream: string, term: string, cols?: number, rows?: number): Promise<string> {
     // Reflow the saved screen to the attaching viewer before serialising it.
     // The real PTY is resized only after replay, so its resulting redraw is
-    // unambiguously live output after the snapshot boundary.
-    this.screens.resize(stream, term, cols, rows);
+    // unambiguously live output after the snapshot boundary. An observer
+    // (no size) gets the screen at the size it already has.
+    if (cols !== undefined && rows !== undefined) this.screens.resize(stream, term, cols, rows);
     try {
       let snapshot = await this.screens.snapshot(stream, term);
       if (snapshot !== null) return snapshot;

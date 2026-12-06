@@ -48,6 +48,55 @@ it('delivers snapshot plus later output exactly once and resizes only after repl
   }
 });
 
+it('replays an observer with the PTY size and never resizes for it', async () => {
+  const f = fixture();
+  try {
+    const start = f.view.start();
+    f.finish();
+    await start;
+    expect(f.send.mock.calls.map(([m]) => m)).toEqual([
+      {
+        t: 'replay',
+        session: f.session.id,
+        term: 'agent',
+        data: 'snapshot-through-five',
+        cols: 80,
+        rows: 24,
+      },
+    ]);
+    expect(f.client.request.mock.calls.map(([request]) => request.t)).toEqual(['snapshot']);
+    // An observer still types like any viewer; only geometry is left alone.
+    await f.view.input('typed');
+    expect(f.client.request.mock.calls.map(([request]) => request.t)).toEqual([
+      'snapshot',
+      'input',
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('replays a later observer at the size another viewer last set', async () => {
+  const f = fixture();
+  try {
+    const start = f.view.start(120, 40);
+    f.finish();
+    await start;
+    const observer = f.open();
+    await observer.view.start();
+    expect(observer.send).toHaveBeenCalledWith(
+      expect.objectContaining({ t: 'replay', cols: 120, rows: 40 }),
+    );
+    expect(f.client.request.mock.calls.map(([request]) => request.t)).toEqual([
+      'snapshot',
+      'resize',
+      'snapshot',
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
 it('rechecks viewer authority after snapshot work and before mutations', async () => {
   const f = fixture();
   try {

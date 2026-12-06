@@ -21,6 +21,7 @@ Past releases: see docs/changelogs/.
 - Add "Compare accounts" under each agent in Settings → Accounts on hosts with application 28.44 or later. It shows one island per account with its live login state, remaining capacity, transcript retention and the shared config items that need a look, offers "Use shared" and "Make this the shared version" where the daemon accepts them, and has Refresh, "Apply shared config" and "Check connectors". It is read only when opened or refreshed, because each read starts the agent for every account, and an item that changed since it was shown is read again instead of being sent twice. A login, an account added, renamed or deleted, or a profile settings change makes the next opening read afresh.
 - Show the target account's remaining capacity, or that it has no subscription login, in the "Continue on <account>?" dialog on hosts with application 28.44 or later.
 - Offer "Make this the shared version" for a Claude account's own MCP servers in "Compare accounts", and list shared MCP servers that have not reached an account yet.
+- Keep a session tab's chat or terminal view in the layout (protocol 28.46), and keep the terminal of a pane's chat tab attached while it is hidden, so it is ready the moment it is shown. A native clear, resume or fork opens the new tab in the same view.
 
 #### Changed
 
@@ -31,6 +32,7 @@ Past releases: see docs/changelogs/.
 
 - Group identical WebSocket errors into a single notification.
 - Fit terminal grids when a workspace divider drag ends so Codex and other terminal apps keep their screen stable while the divider moves.
+- Stop a hidden terminal that was never shown from shrinking the shared PTY to xterm's default grid when it attaches, on hosts with application 28.46 or later. It now observes until it is fitted, and shows the screen at the PTY's own size meanwhile.
 
 ### Daemon
 
@@ -52,6 +54,7 @@ Past releases: see docs/changelogs/.
 - Share Claude user-scope MCP servers between the accounts of a profile while shared agent config is on: the servers in `profiles/<id>/shared/claude-code/mcp.json` are merged by name into the `mcpServers` key of each account's existing `.claude.json`, only while no session and no login, usage or connectors check of Puddle's own runs on that account, and otherwise at the next launch there. Every other key of `.claude.json` is kept as it was, a missing one is never created, one over 16 MiB is reported as blocked and not read, servers the account added itself are left alone, and "Make this the shared version" adds one of them to `mcp.json`. No `claude` command runs, and reports name servers only.
 - Carry a Claude session's task list (`tasks/<session id>/`, and legacy `todos/` files) into the target account when it moves to another account, after the source has stopped and before the session resumes. Nothing is moved or deleted in the source, a newer file in the target is kept, and a list that cannot be carried raises one warning while the move goes on. On a move back to an account the session used before, a task deleted meanwhile is removed there too, when Puddle's record shows the leftover file unchanged since the last move. Any other target list with tasks the source lacks is left as it was. Links on the way to the list are never followed. The task list's location was read from the Claude Code 2.1.303 binary and is not yet confirmed with a signed-in account, so this carry-over is unconfirmed until then.
 - Add `GET /api/sessions/:id/transcript` (protocol 28.45), which returns one bounded page of a Claude session's chat history: the newest with no cursor, older with `before`, newer with `after`, at most `limit` entries (1 to 200, default 50) in a reply of at most 256 KiB, with the placement's switch, account switch and resume markers. It reads only a transcript whose real path lies in Puddle's profiles folder. Errors are 404 `transcript_unsupported` and `transcript_unavailable`, 409 `transcript_cursor_stale`, 503 `transcript_busy` and 400 for a malformed cursor or query. The route is local and SSH only.
+- Accept an observe attach on the WebSocket (protocol 28.46): `{t: 'attach', session, term, observe: true}` with no size replays the terminal with the PTY's size when known and never resizes the PTY, on the legacy path and through an independent owner. An observer answers device queries only when no sized viewer is attached. Remote devices may observe.
 
 #### Changed
 

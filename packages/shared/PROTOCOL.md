@@ -34,6 +34,20 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.46** adds three optional fields for chat mode. A terminal tab ref
+(`tabRefSchema`, so also `ui_state` layout trees) may carry `view`, `chat` or `terminal`
+(`terminalTabViewSchema`). It is not part of tab identity. An older daemon or desktop shell
+strips it, and the tab reopens in the client's default view. The WS `attach` may observe:
+`{t: 'attach', session, term, observe: true}` with no `cols` or `rows`. An attach must carry
+either `observe: true` and no size or both `cols` and `rows`. The daemon never resizes the
+PTY for an observer, and the observer answers device queries only when no sized viewer is
+attached. An older daemon refuses an attach without a size, so a client sends one only to a
+28.46 host. A `replay` may carry `cols` and `rows` together (`wsTerminalSizeSchema`), and the
+daemon sends them on the replay that answers an observe attach when it knows the PTY's size.
+Remote leases may observe, since observing is narrower than a sized attach. No runtime,
+database or remote-framing version changes: the resize is skipped by the daemon's terminal
+controller, not the owner.
+
 Application **28.45** adds the local/SSH route `GET /api/sessions/:id/transcript`, which
 answers with `transcriptPageSchema`: one page of the session's chat history with its entries
 (the `transcriptEntrySchema` union, including `tool_call.subagent` and `tool_result.agent_id`),

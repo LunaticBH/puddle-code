@@ -1,4 +1,10 @@
-import { RUNTIME_LIMITS, type RuntimeEvent, type WsServerMessage } from '@puddle/shared';
+import {
+  RUNTIME_LIMITS,
+  wsTerminalSizeSchema,
+  type RuntimeEvent,
+  type WsServerMessage,
+  type WsTerminalSize,
+} from '@puddle/shared';
 import type { RuntimeStore, RuntimeSegmentBinding } from '../../db/stores/runtimes.js';
 import type { RuntimeObservationStore } from '../../db/stores/runtime-observations.js';
 import { ApiError } from '../../http/errors.js';
@@ -15,6 +21,8 @@ import {
 } from './terminals/buffers.js';
 
 type Address = RuntimeSegmentBinding & { generation: string; term: string };
+const MAX_REMEMBERED_SIZES = 1024;
+const sizeKey = (address: Address) => `${address.runtime_id} ${address.term} ${address.generation}`;
 interface Viewer {
   valid(): boolean;
   send(message: WsServerMessage): void;
@@ -29,6 +37,13 @@ const unavailable = () =>
 /** Multiplex private owner events; viewers retain exact immutable addresses. */
 export class RuntimeTerminals {
   private readonly views = new Set<RuntimeTerminalView>();
+  /**
+   * The last size this controller gave each live terminal generation. The
+   * owner reports sizes only in its state replies, which a resize does not
+   * refresh, so an observer's replay reads this first. Bounded by the
+   * terminals that exist: an entry goes when its runtime disconnects.
+   */
+  private readonly sizes = new Map<string, WsTerminalSize>();
   constructor(
     private readonly home: string,
     readonly runtimes: RuntimeStore,
@@ -45,9 +60,38 @@ export class RuntimeTerminals {
       client.once('disconnected', () => client.off('event', listen));
     });
     connections.on('disconnected', (id: string) => {
+      for (const key of [...this.sizes.keys()])
+        if (key.startsWith(`${id} `)) this.sizes.delete(key);
       for (const view of [...this.views])
         if (view.address.runtime_id === id && view.client) view.disconnected();
     });
+  }
+
+  /** Remember a size the owner accepted for one terminal generation. */
+  resized(address: Address, size: WsTerminalSize): void {
+    const key = sizeKey(address);
+    this.sizes.delete(key);
+    // Ended generations of a still-connected owner linger; drop the oldest.
+    const oldest = this.sizes.keys().next();
+    if (this.sizes.size >= MAX_REMEMBERED_SIZES && !oldest.done) this.sizes.delete(oldest.value);
+    this.sizes.set(key, size);
+  }
+
+  /**
+   * The PTY size an observer's replay reports: the last size this controller
+   * set, else the owner's live state, else the recorded observation. Null when
+   * none is known or the size lies outside what the WS messages allow.
+   */
+  sizeOf(address: Address, client: RuntimeClient | null): WsTerminalSize | null {
+    const same = (term: { term: string; generation: string }) =>
+      term.term === address.term && term.generation === address.generation;
+    const candidate =
+      this.sizes.get(sizeKey(address)) ??
+      client?.state?.terminals.find(same) ??
+      this.observations.get(address.runtime_id)?.terminals.find(same);
+    if (!candidate) return null;
+    const parsed = wsTerminalSizeSchema.safeParse({ cols: candidate.cols, rows: candidate.rows });
+    return parsed.success ? parsed.data : null;
   }
 
   hasSession(sessionId: string): boolean {
@@ -169,20 +213,26 @@ export class RuntimeTerminalView {
     this.invalidate();
   }
 
-  async start(cols: number, rows: number): Promise<void> {
+  /**
+   * Replay the terminal, then size the PTY to this viewer. Without `cols` and
+   * `rows` the viewer only observes (28.46): its replay reports the PTY's size
+   * and no resize is sent, so a hidden viewer never claims the geometry.
+   */
+  async start(cols?: number, rows?: number): Promise<void> {
     if (!this.valid()) {
       this.dispose();
       return;
     }
     if (this.started) return;
     this.started = true;
+    const observe = cols === undefined || rows === undefined;
     const release = this.owner.buffers.snapshots.reserve(TERMINAL_SNAPSHOT_BYTES);
     if (!release) {
       this.invalidate();
       return;
     }
     try {
-      await this.replay();
+      await this.replay(observe);
     } catch (error) {
       this.invalidate();
       throw error;
@@ -190,7 +240,7 @@ export class RuntimeTerminalView {
       // A disposed view still owns its pending read until it settles.
       release();
     }
-    if (!this.valid()) return;
+    if (!this.valid() || observe) return;
     if (
       this.client &&
       !this.ended &&
@@ -206,7 +256,7 @@ export class RuntimeTerminalView {
       await this.resize(cols, rows);
   }
 
-  private async replay(): Promise<void> {
+  private async replay(observe: boolean): Promise<void> {
     let data: string;
     if (this.client) {
       const response = await this.client.request({
@@ -229,11 +279,13 @@ export class RuntimeTerminalView {
       this.dispose();
       return;
     }
+    const size = observe ? this.owner.sizeOf(this.address, this.client) : null;
     this.viewer.send({
       t: 'replay',
       session: this.address.session_id,
       term: this.address.term,
       data,
+      ...(size ?? {}),
     });
     if (!this.valid()) {
       this.dispose();
@@ -446,6 +498,7 @@ export class RuntimeTerminalView {
           cols,
           rows,
         });
+        this.owner.resized(this.address, { cols, rows });
       },
       true,
       true,

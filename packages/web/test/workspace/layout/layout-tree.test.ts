@@ -26,6 +26,10 @@ import {
   resizeSplit,
   sameRef,
   setTabView,
+  setTerminalView,
+  storedTerminalView,
+  terminalViewOf,
+  withTerminalView,
   sourceTabLocation,
   splitLeaf,
   setCompileMode,
@@ -672,6 +676,86 @@ describe('preview tabs (VSCode-style ephemeral tabs)', () => {
     const closed = leafWith(closeTab(withPreview, l.id, keyOf(ed('b.ts'))), ed('a.ts'));
     expect(closed.previewKey).toBeNull();
     expect(closed.tabs.map(keyOf)).toEqual([keyOf(ed('a.ts'))]);
+  });
+});
+
+describe('terminal tab view (28.46)', () => {
+  const setup = () => {
+    const tree = makeLeaf([ed('a.ts'), term('s1'), term('s2')], tabRefKey(term('s1')));
+    tree.previewKey = tabRefKey(term('s2'));
+    return tree;
+  };
+
+  it('sets chat without changing the key, the active tab or the preview tab', () => {
+    const tree = setup();
+    const next = setTerminalView(tree, tree.id, tabRefKey(term('s1')), 'chat');
+    const leaf = findLeaf(next, tree.id)!;
+    expect(leaf.tabs[1]).toEqual({ type: 'terminal', session: 's1', view: 'chat' });
+    expect(tabRefKey(leaf.tabs[1]!)).toBe('term:s1');
+    expect(leaf.activeKey).toBe('term:s1');
+    expect(leaf.previewKey).toBe('term:s2');
+    expect(leaf.tabs[2]).toEqual(term('s2'));
+  });
+
+  it('removes the field when the view is the default', () => {
+    expect(storedTerminalView('chat', 'chat')).toBeUndefined();
+    expect(storedTerminalView('terminal', 'chat')).toBe('terminal');
+    expect(storedTerminalView('chat', 'terminal')).toBe('chat');
+    const tree = setup();
+    const chat = setTerminalView(tree, tree.id, 'term:s1', 'chat');
+    const back = setTerminalView(chat, tree.id, 'term:s1', storedTerminalView('chat', 'chat'));
+    expect(findLeaf(back, tree.id)!.tabs[1]).toEqual({ type: 'terminal', session: 's1' });
+    expect('view' in findLeaf(back, tree.id)!.tabs[1]!).toBe(false);
+  });
+
+  it('leaves editor tabs untouched', () => {
+    const tree = setup();
+    expect(setTerminalView(tree, tree.id, tabRefKey(ed('a.ts')), 'chat')).toBe(tree);
+    expect(setTerminalView(tree, 'no-such-leaf', 'term:s1', 'chat')).toEqual(tree);
+  });
+
+  const chatTree = () => {
+    const tree = setup();
+    return setTerminalView(tree, tree.id, 'term:s1', 'chat');
+  };
+
+  it('reads the view a session tab stores and gives it to a new tab', () => {
+    const tree = chatTree();
+    expect(terminalViewOf(tree, 's1')).toBe('chat');
+    expect(terminalViewOf(tree, 's2')).toBeUndefined();
+    expect(terminalViewOf(tree, 'absent')).toBeUndefined();
+    expect(withTerminalView(term('s3'), 'chat')).toEqual({
+      type: 'terminal',
+      session: 's3',
+      view: 'chat',
+    });
+    expect(withTerminalView(term('s3'), undefined)).toEqual(term('s3'));
+    expect(withTerminalView(ed('a.ts'), 'chat')).toEqual(ed('a.ts'));
+  });
+
+  it('lets a native switch carry the source view into the new tab', () => {
+    const chat = chatTree();
+    const leafId = allLeaves(chat)[0]!.id;
+    const switched = addTabToLeaf(
+      chat,
+      leafId,
+      withTerminalView(term('s9'), terminalViewOf(chat, 's1')),
+    );
+    expect(leafContainingKey(switched, 'term:s9')!.tabs.at(-1)).toEqual({
+      type: 'terminal',
+      session: 's9',
+      view: 'chat',
+    });
+    expect(leafContainingKey(switched, 'term:s9')!.activeKey).toBe('term:s9');
+  });
+
+  it('round-trips a chat tab through the snapshot schema', () => {
+    const s = crypto.randomUUID();
+    const leaf = makeLeaf([term(s)]);
+    const tree = setTerminalView(leaf, leaf.id, `term:${s}`, 'chat');
+    const parsed = uiStateSnapshotSchema.parse({ layout_tree: tree }).layout_tree!;
+    expect(parsed).toEqual(tree);
+    expect(terminalViewOf(parsed, s)).toBe('chat');
   });
 });
 

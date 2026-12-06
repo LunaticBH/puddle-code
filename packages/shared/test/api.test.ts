@@ -32,12 +32,14 @@ import {
   transferEntryRequestSchema,
   uiStateSnapshotSchema,
   uploadResponseSchema,
+  tabRefSchema,
   wsClientMessageSchema,
+  wsServerMessageSchema,
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.45 for the session transcript route', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 45 });
+  it('declares protocol 28.46 for the terminal tab view and observe attaches', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 46 });
   });
 
   it('keeps auto-continue off by default with an optional continue message', () => {
@@ -460,5 +462,63 @@ describe('shared API schemas', () => {
       wsClientMessageSchema.safeParse({ t: 'stdin', session: 'x', term: 'nope', data: 'y' })
         .success,
     ).toBe(false);
+  });
+
+  it('attaches as an observer with no size, and never with half a size', () => {
+    const observe = { t: 'attach', session: 'x', term: 'agent', observe: true };
+    expect(wsClientMessageSchema.parse(observe)).toEqual(observe);
+    // A sized attach still claims the PTY's geometry exactly as before 28.46.
+    const sized = wsClientMessageSchema.parse({
+      t: 'attach',
+      session: 'x',
+      term: 'agent',
+      cols: 80,
+      rows: 24,
+    });
+    expect(sized).toEqual({ t: 'attach', session: 'x', term: 'agent', cols: 80, rows: 24 });
+    for (const refused of [
+      { t: 'attach', session: 'x', term: 'agent' },
+      { t: 'attach', session: 'x', term: 'agent', cols: 80 },
+      { t: 'attach', session: 'x', term: 'agent', observe: true, cols: 80, rows: 24 },
+      { t: 'attach', session: 'x', term: 'agent', observe: false, cols: 80, rows: 24 },
+    ])
+      expect(wsClientMessageSchema.safeParse(refused).success).toBe(false);
+  });
+
+  it('carries the PTY size on a replay when the daemon knows it', () => {
+    const replay = { t: 'replay', session: 'x', term: 'agent', data: 'screen' };
+    expect(wsServerMessageSchema.parse(replay)).toEqual(replay);
+    expect(wsServerMessageSchema.parse({ ...replay, cols: 132, rows: 43 })).toEqual({
+      ...replay,
+      cols: 132,
+      rows: 43,
+    });
+    expect(wsServerMessageSchema.safeParse({ ...replay, cols: 132 }).success).toBe(false);
+    expect(wsServerMessageSchema.safeParse({ ...replay, cols: 1, rows: 43 }).success).toBe(false);
+  });
+
+  it('round-trips a terminal tab with and without its view', () => {
+    const session = '11111111-1111-4111-8111-111111111111';
+    for (const tab of [
+      { type: 'terminal', session },
+      { type: 'terminal', session, view: 'chat' },
+      { type: 'terminal', session, view: 'terminal' },
+    ])
+      expect(tabRefSchema.parse(tab)).toEqual(tab);
+    expect(tabRefSchema.safeParse({ type: 'terminal', session, view: 'preview' }).success).toBe(
+      false,
+    );
+    // The editor's own view field is untouched by the terminal one.
+    expect(
+      tabRefSchema.parse({ type: 'editor', tab: { session, path: 'a.md', view: 'preview' } }),
+    ).toEqual({ type: 'editor', tab: { session, path: 'a.md', view: 'preview' } });
+    const tree = {
+      kind: 'leaf',
+      id: 'leaf',
+      tabs: [{ type: 'terminal', session, view: 'chat' }],
+      activeKey: `term:${session}`,
+      previewKey: null,
+    };
+    expect(uiStateSnapshotSchema.parse({ layout_tree: tree }).layout_tree).toEqual(tree);
   });
 });

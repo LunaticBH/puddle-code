@@ -17,11 +17,13 @@ function fixture(
   snapshot: Promise<string> = Promise.resolve('restored screen'),
   terminalIO?: HostAdmission,
   runtimeTerminals?: RuntimeTerminals,
+  geometry: object = { cols: 120, rows: 40 },
 ) {
   const ptys = Object.assign(new EventEmitter(), {
     resize: vi.fn(),
     write: vi.fn(),
     snapshot: vi.fn(() => snapshot),
+    size: vi.fn(() => ({ cols: 100, rows: 30 })),
   });
   const service = Object.assign(new EventEmitter(), {
     get: vi.fn(() => ({})),
@@ -52,10 +54,21 @@ function fixture(
   const receive = (message: object) => connection.onMessage({ data: JSON.stringify(message) }, ws);
   receive({ t: 'auth', token, resource: secret() });
   send.mockClear();
-  receive({ t: 'attach', session: 'session-1', term: 'agent', cols: 120, rows: 40 });
+  receive({ t: 'attach', session: 'session-1', term: 'agent', ...geometry });
   // finishAttach's await continuation was registered by receive() first.
   const attached = snapshot.then(() => Promise.resolve());
-  return { ptys, service, catalogue, send, receive, attached, admission };
+  /** A second browser socket on the same gateway. */
+  const viewer = () => {
+    const send = vi.fn();
+    const ws = { readyState: 1, send, close: vi.fn() } as unknown as WSContext;
+    const connection = gateway.connection();
+    const receive = (message: object) =>
+      connection.onMessage({ data: JSON.stringify(message) }, ws);
+    receive({ t: 'auth', token: authority.create().token, resource: secret() });
+    send.mockClear();
+    return { send, receive };
+  };
+  return { ptys, service, catalogue, send, receive, attached, admission, viewer };
 }
 
 function messages(send: ReturnType<typeof vi.fn>) {
@@ -306,5 +319,78 @@ describe('WebSocket terminal output batching', () => {
         data: 'after snapshot',
       },
     ]);
+  });
+});
+
+describe('observe attaches (28.46)', () => {
+  it('replays a legacy terminal at its own size and never resizes it', async () => {
+    const { ptys, send, attached } = fixture(undefined, undefined, undefined, { observe: true });
+    await attached;
+    expect(ptys.snapshot).toHaveBeenCalledWith('session-1', 'agent', undefined, undefined);
+    expect(messages(send)).toEqual([
+      {
+        t: 'replay',
+        session: 'session-1',
+        term: 'agent',
+        data: 'restored screen',
+        cols: 100,
+        rows: 30,
+      },
+    ]);
+    expect(ptys.resize).not.toHaveBeenCalled();
+  });
+
+  it('leaves out a size the daemon does not know', async () => {
+    const snapshot = Promise.resolve('screen');
+    const { ptys, send, attached } = fixture(snapshot, undefined, undefined, { observe: true });
+    ptys.size.mockReturnValue(null as unknown as { cols: number; rows: number });
+    await attached;
+    expect(messages(send)).toEqual([
+      { t: 'replay', session: 'session-1', term: 'agent', data: 'screen' },
+    ]);
+  });
+
+  it('still resizes a legacy terminal for a sized attach', async () => {
+    const { ptys, send, attached } = fixture();
+    await attached;
+    expect(ptys.snapshot).toHaveBeenCalledWith('session-1', 'agent', 120, 40);
+    expect(messages(send)).toEqual([
+      { t: 'replay', session: 'session-1', term: 'agent', data: 'restored screen' },
+    ]);
+    expect(ptys.resize).toHaveBeenCalledWith('session-1', 'agent', 120, 40);
+  });
+
+  it('passes no size to a runtime terminal view', async () => {
+    const view = {
+      start: vi.fn(async () => {}),
+      input: vi.fn(async () => {}),
+      resize: vi.fn(async () => {}),
+      kill: vi.fn(async () => {}),
+      dispose: vi.fn(),
+    };
+    const terminals = { hasSession: () => true, open: () => view };
+    fixture(undefined, undefined, terminals as unknown as RuntimeTerminals, { observe: true });
+    await vi.waitFor(() => expect(view.start).toHaveBeenCalledWith(undefined, undefined));
+    expect(view.resize).not.toHaveBeenCalled();
+  });
+
+  it('keeps device replies with the viewer whose size the PTY has', async () => {
+    const { ptys, attached, viewer } = fixture();
+    await attached;
+    const observer = viewer();
+    observer.receive({ t: 'attach', session: 'session-1', term: 'agent', observe: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    observer.receive({ t: 'stdin', session: 'session-1', term: 'agent', data: '\x1b[12;40Rx' });
+    expect(ptys.write).toHaveBeenCalledWith('session-1', 'agent', 'x');
+  });
+
+  it('gives device replies to an observer when it is the only viewer', async () => {
+    const { ptys, attached, receive } = fixture(undefined, undefined, undefined, {
+      observe: true,
+    });
+    await attached;
+    receive({ t: 'stdin', session: 'session-1', term: 'agent', data: '\x1b[12;40R' });
+    expect(ptys.write).toHaveBeenCalledWith('session-1', 'agent', '\x1b[12;40R');
   });
 });

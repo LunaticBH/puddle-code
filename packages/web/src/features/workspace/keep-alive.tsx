@@ -13,6 +13,7 @@ import type { LayoutNode } from '@puddle/shared';
 import type { FileLinkTarget } from '../terminal/links/file-links';
 import { LazyTerminal } from '../terminal/LazyTerminal';
 import { allLeaves } from './layout/layout-tree';
+import { keepAlivePaused, warmTerminalSessions } from './warm-terminals';
 
 /**
  * Terminal keep-alive for the tiling layout (SPEC §8), the one load-bearing
@@ -64,6 +65,10 @@ export function KeepAliveHost({
 }) {
   const parkingRef = useRef<HTMLDivElement>(null);
   const containers = useRef<Map<string, HTMLDivElement>>(new Map()).current;
+  // Chat tabs keep their terminal warm: attached and unpaused while hidden, so
+  // the TUI is one click away and its input stays registered. Until the chat
+  // pane exists (chat-mode C7) only an explicit `view: 'chat'` warms a tab.
+  const warm = warmTerminalSessions(tree, (ref) => ref.view ?? 'terminal');
 
   // Which containers a pane currently shows. A parked terminal pauses its PTY
   // viewer and stops parsing output the hidden DOM could never show. Older
@@ -136,7 +141,10 @@ export function KeepAliveHost({
         createPortal(
           <LazyTerminal
             stream={session}
-            paused={!adopted.has(`term:${session}`)}
+            paused={keepAlivePaused({
+              adopted: adopted.has(`term:${session}`),
+              warm: warm.has(session),
+            })}
             onOpenFile={(target) => onOpenFile(session, target)}
           />,
           containerFor(session),
