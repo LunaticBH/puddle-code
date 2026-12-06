@@ -987,3 +987,42 @@ Review follow-ups (on top of `cbfd3182`):
   through fails that case and the ordinary assertions are then restored there.
 - The real-owner case in `network/process-listing.test.ts` has its marker child write its own pid
   to a temporary file, and stops it from there whether or not the listing found it.
+
+### S3-2 Agent CLI resolution, probes, path identity and the daemon fixture's Node fake agent
+
+Built in `ae40b953`, `83135a1b` and `7bb5a96f` on top of `5518ba00`:
+
+- A Windows daemon reads `agentPath` `;`-separated with `~` and `%VAR%` expanded, folds entries
+  already on `Path` case-insensitively and writes the result back under `Path`. An absent value or
+  the POSIX default means `WINDOWS_AGENT_PATH` (`~\.local\bin`, npm, pnpm, Bun, Scoop and WinGet's
+  `Links`). That covers this machine's `claude.exe`, which the user `Path` names as a file rather
+  than a directory.
+- Agent executables resolve through `findExecutable` (PATHEXT, absolute `Path` entries only). Sign-in
+  checks, version probes, `claude -p /usage`, `opencode export` and Claude's job inspection run
+  through `agents/agent-process.ts`: hidden, npm shims unwrapped into `node <script>`, environments
+  merged case-insensitively. Version probes allow ten seconds on Windows and identify the launcher
+  the lookup finds. A runtime owner merges an agent's environment with `setEnv` on Windows.
+- `agents/native-cwd.ts` and `src/host-path.ts` land with tests only, for later packages.
+- The daemon fixture's `fakeAdapter` runs the fake agent as one Node script on Windows. POSIX keeps
+  the bash fake.
+
+Run on Windows at `7bb5a96f`: typecheck and lint pass, the shared tests pass (54 files, 445 tests),
+`provider-status.test.ts` runs its three rows through real version probes of npm-shim fakes, and
+the 27 files that newly pass (listed in the gate commit) passed together three times in a row.
+The gate is now 276 files and passes in three parts (1976 tests passed, 88 skipped). The third
+part's first run had one `git init` timeout in the untouched `huddle/triggers/git/state.test.ts`
+and passed when run again. Owner shutdown, PtyManager and the ConPTY lifecycle were not touched,
+so `windows-pty-teardown.test.ts` was not rerun.
+
+Still failing on Windows and left out of the gate, by owner: the generated hook cases of
+`interactive-agents.test.ts` (S3-3), the headless files (`headless-agents`, `headless/native-turns`,
+S3-5, their private socket), `compilation/code-terminal` (S3-9), the worktree file and git route
+files (S3-10, S3-11), `integration/e2e`, `sessions/migration/owner` and
+`updates/preflight/impact` (POSIX `/bin/cat` and owner fixtures).
+
+Not verified: the every-OS cases on Linux (the POSIX byte snapshots of `applyAgentPath` and
+`config.json`, the `lifecycle-version` cases with their POSIX scripts, the Windows-rule identity
+case run under an injected platform) are to be run there. No real agent CLI was started, and npm
+is the only shim shape exercised (pnpm and Bun shims are unverified). The ConPTY window title,
+which the console host sets to the programme path and the daemon stores as `osc_title`, is an
+open stage 2 question.
