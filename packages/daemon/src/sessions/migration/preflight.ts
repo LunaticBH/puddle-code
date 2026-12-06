@@ -53,16 +53,26 @@ export function parseElapsed(text: string): number | null {
   );
 }
 
+/**
+ * No process is a century old. procps-ng 4.0.4 (Ubuntu 24.04) prints a wrapped
+ * `etime` such as `441077234-00:18:40` for a process that started within the
+ * current second: 49 of 400 new processes when measured on 2026-12-06. Read
+ * literally, a tool's child that has just started would count as long-lived
+ * and change the reviewed fingerprint.
+ */
+const WRAPPED_ELAPSED_SECONDS = 36_500 * 86_400;
+
 /** `ps -axo pid=,ppid=,etime=,args=` output. Malformed rows are ignored. */
 export function parseProcessTable(stdout: string): Map<number, ProcessRow> {
   const rows = new Map<number, ProcessRow>();
   for (const line of stdout.split('\n')) {
     const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
     if (!match) continue;
+    const elapsed = parseElapsed(match[3]!);
     const row = {
       pid: Number(match[1]),
       parent: Number(match[2]),
-      elapsed: parseElapsed(match[3]!),
+      elapsed: elapsed !== null && elapsed >= WRAPPED_ELAPSED_SECONDS ? 0 : elapsed,
       command: match[4]!,
     };
     rows.set(row.pid, row);

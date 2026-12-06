@@ -491,6 +491,14 @@ Each package adds its test files, the harness and the result here.
 - Re-check of the final tip: `pnpm typecheck` and `pnpm lint` exit 0. The carry and migration files, `agents/accounts/` and `sessions/session-service.test.ts`: 23 daemon files and 403 tests passed. The script's test file with `installation/install-script.test.ts`: 2 CLI files and 53 tests passed.
 - The WSL clone used for these runs has `claude` on `PATH` and a systemd user manager that does not answer, so the set-up below can run there as written. Nobody has run it.
 
+### Wrapped process ages found after the first chat-mode batch (2026-12-06)
+
+- `sessions/migration/preflight-owner.test.ts` failed once in the batch run and once in five runs alone. The fingerprint of a preflight that listed a new `sleep` differed from the idle one.
+- Cause: `ps` from procps-ng 4.0.4 on Ubuntu 24.04 prints a wrapped `etime` such as `441077234-00:18:40` for a process that started within the current second. Measured in the WSL clone: 49 of 400 new processes.
+- Effect before the fix: a tool's child that had just started counted as long-running. It changed the reviewed fingerprint, so a confirmed switch could answer `migration_review_changed`, and the review showed its age as millions of days. Auto-continue was not affected, because it waits for every listed command whatever its age.
+- Fix: `parseProcessTable` reads an elapsed time of a century or more as zero. The new parser case failed first with the literal value and passes now. `preflight.test.ts` passes 25 of 25 and `preflight-owner.test.ts` passed 20 of 20 runs alone.
+- Not checked: macOS `ps`, and any other Linux `ps` build.
+
 ## Manual script
 
 For the parts that need real logins. It runs last, on the `integration` branch, in WSL or natively on Windows (roadmap D11). The owner does every login and runs every command. No step reads a credential file. Record structure only: key names, file and folder names, states and the exact limit and error texts. Never record conversation text. Each step says which account must be signed in and which facts from "Still to confirm" it settles.

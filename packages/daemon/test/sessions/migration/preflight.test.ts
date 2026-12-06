@@ -294,6 +294,24 @@ describe('process table parsing', () => {
     expect(parseElapsed('-')).toBeNull();
     expect(parseElapsed('7')).toBeNull();
   });
+
+  it('reads the wrapped elapsed time ps prints for a process that has just started as zero', () => {
+    // procps-ng 4.0.4 on Ubuntu 24.04, measured 2026-12-06: 49 of 400 new processes.
+    const table = parseProcessTable(
+      [
+        '  100     1       01:05 sh -i',
+        '  200   100 441077234-00:18:40 sleep 6011',
+        '  201   100 36500-00:00:00 sleep 6012',
+        '  202   100 36499-23:59:59 sleep 6013',
+      ].join('\n'),
+    );
+    expect(table.get(200)).toEqual({ pid: 200, parent: 100, elapsed: 0, command: 'sleep 6011' });
+    expect(table.get(201)?.elapsed).toBe(0);
+    // A century is the bound: anything below it is taken as written.
+    expect(table.get(202)?.elapsed).toBe(36500 * 86_400 - 1);
+    // The literal reading stays available to callers that want it.
+    expect(parseElapsed('441077234-00:18:40')).toBe(441077234 * 86_400 + 18 * 60 + 40);
+  });
 });
 
 describe('command redaction', () => {
