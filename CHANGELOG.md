@@ -15,6 +15,8 @@ Past releases: see docs/changelogs/.
 
 - Run Windows session terminals, shell tabs and the home shell in PowerShell 7 (on `Path` or from the Microsoft Store), else Windows PowerShell 5.1, with Puddle's hook: directory reports, environment capture under a case-insensitive Windows denylist, and session history kept apart from the user's own through PSReadLine. Each runtime owner pins its own copy of the hook, and a pinned tree with a file missing or added is refused. A PowerShell host in ConstrainedLanguage mode (AppLocker or WDAC) is refused with a clear message before anything starts (a language check that could not run is retried once, so sessions resuming together at boot are not all refused by one slow PowerShell start), and command terminals stay unavailable on Windows hosts for now, refused without leaving a session behind.
 
+- Give a Windows daemon its own agent search path: `config.json`'s `agentPath` is read `;`-separated there with `~` and `%VAR%` expanded, compared case-insensitively with the existing `Path`, and an absent value (or the POSIX default an older build wrote) means `~\.local\bin`, `%APPDATA%\npm`, `%LOCALAPPDATA%\pnpm`, `~\.bun\bin`, `~\scoop\shims` and WinGet's `Links` directory.
+
 #### Changed
 
 - Check Puddle's private pipe and socket endpoints through one shared check, so Windows clients no longer inspect a named pipe as if it were a file. A Windows CLI whose host pipe is absent still falls back to inspecting an older host.

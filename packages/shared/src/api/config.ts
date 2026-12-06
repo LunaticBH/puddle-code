@@ -23,7 +23,10 @@ const fields = {
    * Colon-separated dirs prepended to the daemon's PATH so it can find agent
    * CLIs even under a supervisor with a bare PATH (launchd/systemd). Leading `~`
    * expands to the daemon user's home. Covers Claude Code's native-installer
-   * location (`~/.local/bin`). Takes effect on the next daemon start.
+   * location (`~/.local/bin`). Takes effect on the next daemon start. A Windows
+   * daemon reads it `;`-separated with `~` and `%VAR%` expanded, and treats an
+   * absent value or this POSIX default as its own Windows search path
+   * (`WINDOWS_AGENT_PATH` in the daemon's config.ts).
    */
   agentPath: z.string(),
   /**
