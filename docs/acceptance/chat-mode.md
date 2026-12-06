@@ -148,7 +148,26 @@ All runs in the WSL (Linux) clone of `chat-mode`.
 - `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. The failure is the recorded upstream one in `e2e/updates/frontend-inspection.test.ts`.
 - The batch's own full run saw one more failure, in `daemon test/huddle/operations/spawns/feedback.test.ts`: an outcome read `failed` where the test expects `completed`, under full-suite load. It did not fail in the second full run, and it passed 13 of 13 runs alone. This branch does not differ from upstream in the huddle code, the huddle tests or session creation. Two neighbours in the same directory are recorded load flakes on unmodified upstream. It is recorded as the same class and is not explained further.
 - Screenshots of the chat were read in light and dark at 1280 by 800 and 390 by 844. The owner's messages are soft filled blocks on the right. Claude's prose sits on the pane background with a table, a Mermaid diagram, display maths and a code block. Thinking, tool use, commands and the compaction marker are single muted lines.
-- Not covered by this batch: a real Claude Code transcript, a real daemon, the Electron shell, Windows, and a screen reader. The chat is read-only until C10.
+- Not covered by this batch: a real Claude Code transcript, a real daemon, the Electron shell, Windows, and a screen reader. The chat is read-only until the composer is built (C16b).
+
+### C10 to C12 (2026-12-06, same clone)
+
+- Fourteen commits from `94f6a068` to `a1c2a2ac`. Each package was built test-first, reviewed by a second reader and repaired. The protocol is 28.47 (C11). There is no migration.
+- Every command ran inside WSL. Nothing ran on the Windows side, and the browser checks used headless Chromium only.
+- At `a1c2a2ac`: `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 780 test files passed, 8 failed and 16 skipped. 6116 tests passed, 9 failed and 43 skipped.
+- Four failing files are in the recorded baseline: `web test/ports/forward-link.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts`, `daemon test/huddle/authoring/executable.test.ts` and `daemon test/agents/claude-code/transcript-io.test.ts`.
+- Three are the recorded timing classes: `runtime/lifecycle/agent-launch` (a wait timeout), and `huddle/controller/removal` and `huddle/operations/spawns/cleanup-handoff` ("database is locked").
+- `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. The failure is the recorded upstream one in `e2e/updates/frontend-inspection.test.ts`.
+- The eighth file is `daemon test/huddle/operations/spawns/feedback.test.ts`, the same test noted after C6 to C9. This time it was investigated before the push, because it failed 3 of 16 runs alone at `a1c2a2ac` and 0 of 23 at `c6925564`.
+  - What fails: the second spawn. The launcher's host memory admission (`reserveRuntimeLaunchMemory`, called from `runtime/lifecycle/launcher.ts`) reads the shared ledger, which is opened with a zero lock wait. When another process is committing a grant, SQLite answers "database is locked" at once. The launcher turns any error there into the 503 `runtime_memory_unavailable` and drops the cause. The owner side and the test fixture both retry this lock. The launcher does not.
+  - The evidence: with the hidden error logged, every captured refusal was `SQLITE_BUSY`, on both commits (19 entries, 5 of them at `c6925564`). In alternating runs without any instrumentation, each commit failed 2 of 12.
+  - This batch is off the path. `src/runtime`, `src/huddle`, `test/helpers` and `test/huddle` are identical between `c6925564` and `a1c2a2ac`. The test never imports the daemon composition, the follower, the transcript service or the gateway. The only batch code it runs is the new listener loop in the event store, over an empty set.
+  - What is not settled: pooled single runs still lean towards the new commit (11 failures in 50 against 5 in 57), with mixed instrumentation and load. A small timing effect of the batch is not excluded. Which process held the lock was not measured.
+  - A second fault shows in every failing run. After the failed spawn the huddle owner does not exit on SIGTERM, so the test's cleanup hook times out after 60 seconds and the owner process outlives the test run. Its cause was not traced.
+  - Neither fault is fixed on this branch. Both are in code this branch does not change. A bounded, asynchronous retry of `SQLITE_BUSY` in the launcher's admission, like the owner's, passed 16 of 16 as a throwaway prototype against 8 of 16 without it.
+- Screenshots were read in light and dark at 1280 by 800 and 390 by 844. Continuity markers are centred muted single lines with a small glyph and no rule or box, and they wrap at phone width. The live view follows a long conversation to the bottom.
+- Not covered by this batch: a real Claude Code transcript, a real daemon, the Electron shell, Windows, and a screen reader. The chat is still read-only. Sending arrives with C16a and C16b.
 
 ## Not tested
 
