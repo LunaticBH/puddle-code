@@ -197,11 +197,21 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
     paths enabled. Background and create-time fetches never prompt (`GIT_TERMINAL_PROMPT=0`,
     `GCM_INTERACTIVE=never`); user-initiated fetches, pulls and pushes may show Git Credential
     Manager.
-13. **Agents.** Claude Code hooks use exec form. Its status line is one command that Git Bash,
-    PowerShell and cmd.exe, whichever Claude Code picks, run alike: bare `/`-separated paths when
-    they hold only `[A-Za-z0-9._-]`, else System32 `powershell.exe -EncodedCommand`. Gemini CLI
-    hooks are quoted for PowerShell. Agent stores stay where each CLI keeps them. Conversation
-    sharing uses directory junctions and never copies data.
+13. **Agents.** Account files keep naming a stable account-wide V1 dispatcher. On Windows it is a
+    Node module (`puddle-hooks-v1.mjs`, and `puddle-claude-hooks-v2.mjs` for Claude, which exits 0
+    for a background copy because job attachment is refused there) with the POSIX argv and rule:
+    with `PUDDLE_AGENT_HELPER_DIR` set it spawns that pinned helper on `PUDDLE_AGENT_HELPER_NODE`
+    and fails when either is unusable. Without it the account's own helper runs on the Node named in
+    the account file, which is the writer's `node.exe` (the daemon at account preparation, the owner
+    at launch). Claude Code hooks use exec form (`command` plus `args`, no shell). The Claude status
+    line and Gemini CLI hooks have only a shell form, so they are one command that cmd.exe, Windows
+    PowerShell and Git Bash run alike. It is bare `/`-separated tokens when each holds only
+    `[A-Za-z0-9._~-]` (paths) or `[A-Za-z0-9._-]` (words). Otherwise System32 `powershell.exe`
+    runs, with `-NoLogo`, `-NoProfile`, `-NonInteractive` and `-EncodedCommand`, the call
+    `& '<node>' '<dispatcher>' '<args>'` followed by `exit $LASTEXITCODE`. An outer PowerShell
+    `-Command` reports any failure as 1, so shell-form hooks decide through stdout only. Agent
+    stores stay where each CLI keeps them. Conversation sharing uses directory junctions and never
+    copies data.
 14. **Code execution.** Programme terminals run an inline `node -e` wrapper on the daemon's
     `node.exe`, printing the same banner and `[Process exited with status N]` line as POSIX, then
     hand over to the session shell. `.ps1` files run with `pwsh`, else Windows PowerShell (`-NoLogo

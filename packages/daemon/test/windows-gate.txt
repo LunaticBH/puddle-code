@@ -3,7 +3,9 @@ packages/daemon/test/agents/agent-binary.test.ts
 packages/daemon/test/agents/agent-not-installed.test.ts
 packages/daemon/test/agents/agent-notifications.test.ts
 packages/daemon/test/agents/agent-process.test.ts
+packages/daemon/test/agents/claude-code/job-hooks.test.ts
 packages/daemon/test/agents/claude-hooks.test.ts
+packages/daemon/test/agents/claude-statusline.test.ts
 packages/daemon/test/agents/claude-usage-cli.test.ts
 packages/daemon/test/agents/codex-control.test.ts
 packages/daemon/test/agents/codex-notifications.test.ts
@@ -17,13 +19,17 @@ packages/daemon/test/agents/codex/threads-contention.test.ts
 packages/daemon/test/agents/fake-executable.test.ts
 packages/daemon/test/agents/gemini-history.test.ts
 packages/daemon/test/agents/headless/writes.test.ts
+packages/daemon/test/agents/interactive-agents.test.ts
 packages/daemon/test/agents/interactive/native-turns.test.ts
 packages/daemon/test/agents/lifecycle-version.test.ts
+packages/daemon/test/agents/managed-helpers-posix-invariance.test.ts
+packages/daemon/test/agents/opencode-gemini.test.ts
 packages/daemon/test/agents/opencode/plugin.test.ts
 packages/daemon/test/agents/opencode/store.test.ts
 packages/daemon/test/agents/opencode/v2-selection.test.ts
 packages/daemon/test/agents/opencode/v2-turns.test.ts
 packages/daemon/test/agents/windows-agent-paths.test.ts
+packages/daemon/test/agents/windows-hook-commands.test.ts
 packages/daemon/test/compilation/compilation-command.test.ts
 packages/daemon/test/compilation/compilation-service.test.ts
 packages/daemon/test/compilation/compilation-stops.test.ts

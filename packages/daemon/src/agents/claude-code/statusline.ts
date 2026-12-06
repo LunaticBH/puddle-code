@@ -1,6 +1,7 @@
 import {
+  CLAUDE_NODE_DISPATCHER,
   installClaudeHookDispatcher as installHookDispatcher,
-  claudeHookCommand as managedHookCommand,
+  claudeShellCommand,
 } from './jobs/hooks.js';
 import {
   closeSync,
@@ -12,8 +13,9 @@ import {
   readSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { legacyHelperCommand, writeManagedHelper } from '../managed-helpers.js';
+import { windowsShellTokens } from '../windows-hook-command.js';
 
 /**
  * Live per-session usage capture for claude-code, via the documented
@@ -91,12 +93,49 @@ export interface ClaudeLiveUsage {
 }
 
 /**
+ * The status-line command: the Claude dispatcher running the helper. Claude
+ * Code's status line has only a shell form, so on Windows this is the one
+ * string cmd.exe, Windows PowerShell and Git Bash all run alike (see
+ * `windowsShellCommand`), naming the writer's Node.
+ */
+export function claudeStatusLineCommand(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+  node: string = process.execPath,
+): string {
+  return claudeShellCommand(configDir, HELPER_FILE, [], platform, node);
+}
+
+const isNode = (token: string) => /^node(?:\.exe)?$/i.test(win32.basename(token));
+const samePath = (a: string, b: string) =>
+  a.replaceAll('\\', '/').toLowerCase() === b.replaceAll('\\', '/').toLowerCase();
+
+/**
+ * Whether a Windows status-line command is one Puddle wrote, with whatever Node
+ * the writer had: the dispatcher form (plain or encoded) or the earlier fork's
+ * direct `node helper` form. Anything with extra arguments is the user's.
+ */
+function managedWindowsStatusLine(command: string, configDir: string): boolean {
+  const tokens = windowsShellTokens(command);
+  if (!tokens || !isNode(tokens[0]!)) return false;
+  if (tokens.length === 2) return samePath(tokens[1]!, win32.join(configDir, HELPER_FILE));
+  return (
+    tokens.length === 3 &&
+    samePath(tokens[1]!, win32.join(configDir, CLAUDE_NODE_DISPATCHER)) &&
+    tokens[2] === HELPER_FILE
+  );
+}
+
+/**
  * Installs the helper and points settings.json at it — but never clobbers a
  * status line the user (or an imported account) already configured.
  */
-export function installStatusLine(configDir: string): void {
+export function installStatusLine(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
   writeManagedHelper(join(configDir, HELPER_FILE), CLAUDE_STATUSLINE_SOURCE);
-  installHookDispatcher(configDir);
+  installHookDispatcher(configDir, platform);
   const settingsFile = join(configDir, 'settings.json');
   let settings: Record<string, unknown> = {};
   if (existsSync(settingsFile)) {
@@ -106,7 +145,7 @@ export function installStatusLine(configDir: string): void {
       // A corrupt settings file is replaced by one carrying only our line.
     }
   }
-  const command = managedHookCommand(configDir, HELPER_FILE);
+  const command = claudeStatusLineCommand(configDir, platform);
   const previous = settings['statusLine'];
   if (previous !== undefined) {
     if (
@@ -116,7 +155,12 @@ export function installStatusLine(configDir: string): void {
       previous.type !== 'command' ||
       !('command' in previous) ||
       (previous.command !== command &&
-        !legacyHelperCommand(previous.command, join(configDir, HELPER_FILE)))
+        !legacyHelperCommand(previous.command, join(configDir, HELPER_FILE)) &&
+        !(
+          platform === 'win32' &&
+          typeof previous.command === 'string' &&
+          managedWindowsStatusLine(previous.command, configDir)
+        ))
     )
       return;
   }

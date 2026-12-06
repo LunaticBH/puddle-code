@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -20,6 +19,7 @@ import { claudeRuntimeAssets } from '../../src/agents/claude-code/runtime-assets
 import { geminiRuntimeAssets } from '../../src/agents/gemini-cli/runtime-assets.js';
 import { pinRuntimeAssets } from '../../src/runtime/execution/assets.js';
 import { fakeAdapter, fixture, waitFor } from '../helpers/daemon-fixtures.js';
+import { hookArgs, runHook, type HookEntry } from '../helpers/hook-commands.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -159,30 +159,24 @@ async function hookServer() {
   return { messages, url: `http://127.0.0.1:${address.port}` };
 }
 async function hook(
-  command: string,
+  entry: HookEntry,
   input: unknown,
   url: string,
   nonce: string,
   env: Record<string, string>,
 ) {
-  const child = spawn('/bin/sh', ['-c', command], {
-    env: { ...env, PUDDLE_AGENT_SIGNAL_URL: url, PUDDLE_AGENT_SIGNAL_NONCE: nonce },
-    stdio: ['pipe', 'pipe', 'pipe'],
+  const { code, stdout, stderr } = await runHook(entry, JSON.stringify(input), {
+    ...env,
+    PUDDLE_AGENT_SIGNAL_URL: url,
+    PUDDLE_AGENT_SIGNAL_NONCE: nonce,
   });
-  let out = '',
-    err = '';
-  child.stdout.on('data', (data) => {
-    out += String(data);
-  });
-  child.stderr.on('data', (data) => {
-    err += String(data);
-  });
-  child.stdin.end(JSON.stringify(input));
-  const code = await new Promise<number | null>((resolve) => child.once('close', resolve));
-  expect(err).toBe('');
+  expect(stderr).toBe('');
   expect(code).toBe(0);
-  return out;
+  return stdout;
 }
+const runsFile = (entry: HookEntry, file: string) =>
+  [entry.command, ...(entry.args ?? [])].some((part) => part.includes(file)) ||
+  hookArgs(entry).includes(file);
 
 describe('generated native hooks', () => {
   it('ignores Claude background copies carrying their foreground runtime nonce', async () => {
@@ -204,9 +198,9 @@ describe('generated native hooks', () => {
     for (const event of ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'Stop', 'StopFailure'])
       for (const group of settings.hooks[event])
         for (const entry of group.hooks)
-          expect(await hook(entry.command, input, server.url, nonce, env)).toBe('');
+          expect(await hook(entry, input, server.url, nonce, env)).toBe('');
     expect(server.messages).toEqual([]);
-    const command = settings.hooks.SessionStart[0].hooks[0].command;
+    const command = settings.hooks.SessionStart[0].hooks[0];
     await hook(command, { ...input, source: 'resume' }, server.url, nonce, { PATH: env.PATH });
     expect(server.messages).toEqual([
       {
@@ -224,7 +218,7 @@ describe('generated native hooks', () => {
     installStatusHooks(dir);
     const server = await hookServer();
     const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
-    const command = settings.hooks.PreToolUse[0].hooks[0].command as string;
+    const command = settings.hooks.PreToolUse[0].hooks[0] as HookEntry;
     const env = { PATH: process.env.PATH! };
     const nonce = randomUUID();
     await hook(command, { agent_id: 'child', session_id: 'parent' }, server.url, nonce, env);
@@ -241,7 +235,7 @@ describe('generated native hooks', () => {
     const server = await hookServer();
     const settings = JSON.parse(readFileSync(join(dir, '.gemini/settings.json'), 'utf8'));
     for (const event of ['SessionStart', 'BeforeAgent']) {
-      const command = settings.hooks[event][0].hooks[0].command as string;
+      const command = settings.hooks[event][0].hooks[0] as HookEntry;
       expect(
         await hook(command, { data: 'x'.repeat(1024 * 1024) }, server.url, randomUUID(), {
           PATH: process.env.PATH!,
@@ -268,15 +262,15 @@ describe('generated native hooks', () => {
         'throw new Error("mutable account helper executed");',
       );
       const settings = JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8')) as {
-        hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+        hooks: Record<string, Array<{ hooks: HookEntry[] }>>;
       };
       const server = await hookServer();
       const nonce = randomUUID(),
         ref = randomUUID();
       for (const event of ['SessionStart', 'SessionEnd']) {
         const command = settings.hooks[event]!.flatMap((group) => group.hooks).find((h) =>
-          h.command.includes('puddle-signal.mjs'),
-        )!.command;
+          runsFile(h, 'puddle-signal.mjs'),
+        )!;
         expect(
           await hook(
             command,
@@ -308,14 +302,14 @@ describe('generated native hooks', () => {
         provider === 'claude' ? claudeRuntimeAssets() : geminiRuntimeAssets(),
       );
       const settings = JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8')) as {
-        hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+        hooks: Record<string, Array<{ hooks: HookEntry[] }>>;
       };
       const commands = Object.fromEntries(
         Object.values(settings.hooks).flatMap((groups) =>
           groups.flatMap((group) =>
             group.hooks
-              .filter((h) => h.command.includes('puddle-turn.mjs'))
-              .map((h) => [/'(start|complete|failed)'$/.exec(h.command)![1], h.command]),
+              .filter((h) => runsFile(h, 'puddle-turn.mjs'))
+              .map((h) => [hookArgs(h).at(-1)!, h]),
           ),
         ),
       );

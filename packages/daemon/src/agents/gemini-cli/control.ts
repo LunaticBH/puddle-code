@@ -6,7 +6,8 @@ import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
 import {
   installHookDispatcher,
-  managedHookCommand,
+  managedHookEntry,
+  runsManagedHelper,
   writeManagedHelper,
 } from '../managed-helpers.js';
 
@@ -20,11 +21,14 @@ export const GEMINI_TURN_SOURCE = turnHookSource(
   `process.stdout.write('{}\\n');`,
 );
 
-export function installGeminiTurnHooks(configDir: string): void {
+export function installGeminiTurnHooks(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
   const dir = join(configDir, '.gemini');
   const file = join(dir, 'puddle-turn.mjs');
   writeManagedHelper(file, GEMINI_TURN_SOURCE);
-  installHookDispatcher(dir);
+  installHookDispatcher(dir, platform);
   const settingsFile = join(dir, 'settings.json');
   const settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as {
     hooks: Record<
@@ -38,13 +42,12 @@ export function installGeminiTurnHooks(configDir: string): void {
   ]) {
     const groups = settings.hooks[event!] ?? [];
     settings.hooks[event!] = [
-      ...groups.filter((g) => !g.hooks?.some((h) => h.command?.includes('puddle-turn.mjs'))),
+      ...groups.filter((g) => !g.hooks?.some((h) => runsManagedHelper(h, 'puddle-turn.mjs'))),
       {
         hooks: [
           {
             name: `puddle-turn-${mode}`,
-            type: 'command',
-            command: managedHookCommand(dir, 'puddle-turn.mjs', mode!),
+            ...managedHookEntry(dir, 'puddle-turn.mjs', [mode!], platform),
           },
         ],
       },

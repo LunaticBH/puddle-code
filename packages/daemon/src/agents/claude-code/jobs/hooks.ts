@@ -1,11 +1,23 @@
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { atomicPrivateJson } from '@puddle/shared/node';
 import type { LifecycleLaunchContext } from '../../adapter.js';
-import { installHookDispatcher, writeManagedHelper } from '../../managed-helpers.js';
+import {
+  installHookDispatcher,
+  managedShellCommand,
+  nodeHookDispatcherSource,
+  writeManagedHelper,
+  type ManagedHookEntry,
+} from '../../managed-helpers.js';
 
 const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 const DISPATCHER = 'puddle-claude-hooks-v2.sh';
+/**
+ * The Windows Claude dispatcher: V1 dispatch, except that a background copy
+ * (`CLAUDE_JOB_DIR` set) exits 0 at once, since Puddle refuses Claude
+ * background-job attachment on Windows (S3-4) and has no route to give it.
+ */
+export const CLAUDE_NODE_DISPATCHER = 'puddle-claude-hooks-v2.mjs';
 const ROUTE = '.puddle-runtime-route.json';
 
 // Background jobs inherit the source's environment. Only an explicitly attached
@@ -41,9 +53,12 @@ try {
 } catch { process.exit(0); }
 `;
 
-export function installClaudeHookDispatcher(directory: string): void {
+export function installClaudeHookDispatcher(
+  directory: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
   mkdirSync(join(directory, 'jobs'), { recursive: true, mode: 0o700 });
-  installHookDispatcher(directory);
+  installHookDispatcher(directory, platform);
   writeManagedHelper(join(directory, 'puddle-claude-job-router.mjs'), CLAUDE_JOB_ROUTER_SOURCE);
   writeManagedHelper(
     join(directory, DISPATCHER),
@@ -54,9 +69,58 @@ fi
 exec /bin/sh ${quote(join(directory, 'puddle-hooks-v1.sh'))} "$@"
 `,
   );
+  if (platform === 'win32')
+    writeManagedHelper(
+      join(directory, CLAUDE_NODE_DISPATCHER),
+      nodeHookDispatcherSource('if (process.env.CLAUDE_JOB_DIR) process.exit(0);\n'),
+    );
 }
 export function claudeHookCommand(directory: string, file: string, ...args: string[]): string {
-  return ['/bin/sh', join(directory, DISPATCHER), file, ...args].map(quote).join(' ');
+  return claudeShellCommand(directory, file, args);
+}
+
+/** A shell-form Claude command (the status line has no other form); see {@link managedShellCommand}. */
+export function claudeShellCommand(
+  directory: string,
+  file: string,
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  node: string = process.execPath,
+): string {
+  return managedShellCommand(
+    directory,
+    DISPATCHER,
+    CLAUDE_NODE_DISPATCHER,
+    file,
+    args,
+    platform,
+    node,
+  );
+}
+
+/**
+ * The settings entry for a Claude hook running the managed helper `file`.
+ * POSIX: the shell-form command, unchanged. Windows: Claude Code's exec form,
+ * `command` plus `args` spawned with no shell (Claude Code 2.1.139 and later;
+ * the lifecycle floor is 2.1.238), naming the writer's Node and the Node
+ * dispatcher, so no shell Claude may pick (Git Bash, PowerShell) parses it.
+ * Further managed hooks register through this and add their helper names to
+ * `MANAGED_HOOK_HELPERS`.
+ */
+export function claudeHookEntry(
+  directory: string,
+  file: string,
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  node: string = process.execPath,
+): ManagedHookEntry {
+  if (platform !== 'win32')
+    return { type: 'command', command: claudeShellCommand(directory, file, args, platform) };
+  return {
+    type: 'command',
+    command: node,
+    args: [win32.join(directory, CLAUDE_NODE_DISPATCHER), file, ...args],
+  };
 }
 
 export function routeClaudeJob(context: LifecycleLaunchContext, id: string): () => void {

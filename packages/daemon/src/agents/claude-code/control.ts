@@ -1,7 +1,7 @@
 import { prepareClaudeJob } from './jobs/launch.js';
 import {
   installClaudeHookDispatcher as installHookDispatcher,
-  claudeHookCommand as managedHookCommand,
+  claudeHookEntry,
 } from './jobs/hooks.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +9,11 @@ import type { LifecycleLaunchContext } from '../adapter.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
-import { writeManagedHelper } from '../managed-helpers.js';
+import {
+  runsManagedHelper,
+  writeManagedHelper,
+  type ManagedHookEntry,
+} from '../managed-helpers.js';
 
 /** Native UserPromptSubmit/Stop payloads, Claude Code 2.1.300 hook contract. */
 export const CLAUDE_TURN_SOURCE = turnHookSource(`
@@ -20,13 +24,16 @@ export const CLAUDE_TURN_SOURCE = turnHookSource(`
   return { kind: 'end', ref, reply: input.last_assistant_message };
 `);
 
-export function installClaudeTurnHooks(configDir: string): void {
+export function installClaudeTurnHooks(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
   const file = join(configDir, 'puddle-turn.mjs');
   writeManagedHelper(file, CLAUDE_TURN_SOURCE);
-  installHookDispatcher(configDir);
+  installHookDispatcher(configDir, platform);
   const settingsFile = join(configDir, 'settings.json');
   const settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as {
-    hooks: Record<string, Array<{ hooks: Array<{ type: string; command: string }> }>>;
+    hooks: Record<string, Array<{ hooks: ManagedHookEntry[] }>>;
   };
   for (const [event, mode] of [
     ['UserPromptSubmit', 'start'],
@@ -35,15 +42,8 @@ export function installClaudeTurnHooks(configDir: string): void {
   ]) {
     const groups = settings.hooks[event!] ?? [];
     settings.hooks[event!] = [
-      ...groups.filter((g) => !g.hooks?.some((h) => h.command?.includes('puddle-turn.mjs'))),
-      {
-        hooks: [
-          {
-            type: 'command',
-            command: managedHookCommand(configDir, 'puddle-turn.mjs', mode!),
-          },
-        ],
-      },
+      ...groups.filter((g) => !g.hooks?.some((h) => runsManagedHelper(h, 'puddle-turn.mjs'))),
+      { hooks: [claudeHookEntry(configDir, 'puddle-turn.mjs', [mode!], platform)] },
     ];
   }
   writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });

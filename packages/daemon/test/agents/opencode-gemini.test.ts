@@ -21,8 +21,13 @@ function account(configDir: string, agentType: string): Account {
 
 const OPTS = { worktreePath: '/wt', sessionId: 'puddle-uuid', skipPermissions: false };
 
+// Windows: S3-7 (OpenCode in Windows owners). These cases spell the XDG roots
+// and the worktree as POSIX paths, and the session directory filter compares
+// them exactly; S3-7 moves both to native Windows path identity.
+const openCodePaths = it.skipIf(process.platform === 'win32');
+
 describe('opencode adapter', () => {
-  it('isolates every XDG root, since auth.json lives under the DATA root', () => {
+  openCodePaths('isolates every XDG root, since auth.json lives under the DATA root', () => {
     // Verified against opencode 1.18.10 `debug paths`: OPENCODE_CONFIG_DIR
     // relocates nothing, so all four XDG roots must be redirected.
     const env = opencode.env(account('/cfg', 'opencode'));
@@ -70,7 +75,7 @@ describe('opencode adapter', () => {
     expect(opencode.loginArgs()).toEqual(['auth', 'login']);
   });
 
-  it('discovers the newest session recorded against the worktree', async () => {
+  openCodePaths('discovers the newest session recorded against the worktree', async () => {
     const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
     const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
     mkdirSync(store, { recursive: true });
@@ -102,34 +107,37 @@ describe('opencode adapter', () => {
     expect(catalogue?.map((row) => row.ref)).not.toContain('ses_child');
   });
 
-  it('captures only a newly minted session when the cwd already has history', async () => {
-    const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
-    const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
-    mkdirSync(store, { recursive: true });
-    writeFileSync(
-      join(store, 'ses_old.json'),
-      JSON.stringify({ id: 'ses_old', directory: '/wt', time: { created: 100, updated: 100 } }),
-    );
-    const excluded = await opencode.existingSessionRefs?.('/wt', account(cfg, 'opencode'));
-    setTimeout(
-      () =>
-        writeFileSync(
-          join(store, 'ses_new.json'),
-          JSON.stringify({
-            id: 'ses_new',
-            directory: '/wt',
-            time: { created: 200, updated: 200 },
-          }),
-        ),
-      20,
-    );
+  openCodePaths(
+    'captures only a newly minted session when the cwd already has history',
+    async () => {
+      const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
+      const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
+      mkdirSync(store, { recursive: true });
+      writeFileSync(
+        join(store, 'ses_old.json'),
+        JSON.stringify({ id: 'ses_old', directory: '/wt', time: { created: 100, updated: 100 } }),
+      );
+      const excluded = await opencode.existingSessionRefs?.('/wt', account(cfg, 'opencode'));
+      setTimeout(
+        () =>
+          writeFileSync(
+            join(store, 'ses_new.json'),
+            JSON.stringify({
+              id: 'ses_new',
+              directory: '/wt',
+              time: { created: 200, updated: 200 },
+            }),
+          ),
+        20,
+      );
 
-    await expect(
-      opencode.resolveSessionRef(OPTS, account(cfg, 'opencode'), excluded),
-    ).resolves.toBe('ses_new');
-  });
+      await expect(
+        opencode.resolveSessionRef(OPTS, account(cfg, 'opencode'), excluded),
+      ).resolves.toBe('ses_new');
+    },
+  );
 
-  it('recovers by creation time and validates a stored ref', async () => {
+  openCodePaths('recovers by creation time and validates a stored ref', async () => {
     const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
     const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
     mkdirSync(store, { recursive: true });
@@ -168,7 +176,7 @@ describe('opencode adapter', () => {
     expect(await opencode.hasConversation?.('ses_first', account(cfg, 'opencode'))).toBe(true);
   });
 
-  it('matches a catalogue placement against the native creation time', async () => {
+  openCodePaths('matches a catalogue placement against the native creation time', async () => {
     const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
     const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
     mkdirSync(store, { recursive: true });
@@ -230,33 +238,36 @@ describe('opencode adapter', () => {
     expect(await opencode.discoverSessionRef?.('/wt', account(cfg, 'opencode'))).toBeNull();
   });
 
-  it('yields the daemon event loop while indexing a large imported history', async () => {
-    const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
-    const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
-    mkdirSync(store, { recursive: true });
-    for (let i = 0; i < 200; i++) {
-      writeFileSync(
-        join(store, `ses_${i}.json`),
-        JSON.stringify({
-          id: `ses_${i}`,
-          directory: i === 199 ? '/wt' : '/other',
-          time: { created: i, updated: i },
+  openCodePaths(
+    'yields the daemon event loop while indexing a large imported history',
+    async () => {
+      const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
+      const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
+      mkdirSync(store, { recursive: true });
+      for (let i = 0; i < 200; i++) {
+        writeFileSync(
+          join(store, `ses_${i}.json`),
+          JSON.stringify({
+            id: `ses_${i}`,
+            directory: i === 199 ? '/wt' : '/other',
+            time: { created: i, updated: i },
+          }),
+        );
+      }
+      let eventLoopTurn = false;
+      const turn = new Promise<void>((resolve) =>
+        setImmediate(() => {
+          eventLoopTurn = true;
+          resolve();
         }),
       );
-    }
-    let eventLoopTurn = false;
-    const turn = new Promise<void>((resolve) =>
-      setImmediate(() => {
-        eventLoopTurn = true;
-        resolve();
-      }),
-    );
-    const pending = opencode.existingSessionRefs?.('/wt', account(cfg, 'opencode'));
-    expect(pending).toBeInstanceOf(Promise);
-    await turn;
-    expect(eventLoopTurn).toBe(true);
-    expect(await pending).toEqual(new Set(['ses_199']));
-  });
+      const pending = opencode.existingSessionRefs?.('/wt', account(cfg, 'opencode'));
+      expect(pending).toBeInstanceOf(Promise);
+      await turn;
+      expect(eventLoopTurn).toBe(true);
+      expect(await pending).toEqual(new Set(['ses_199']));
+    },
+  );
 });
 
 describe('gemini-cli adapter', () => {
