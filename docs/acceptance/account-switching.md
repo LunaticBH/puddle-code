@@ -313,6 +313,12 @@ Each package adds its test files, the harness and the result here.
 - Neighbours: the whole `test/workspace/sessions/` folder and `test/dev/preview.test.ts` (7 files, 46 tests), `test/lib/transport/protocol-support.test.ts` and `test/editor/notebooks/notebook-observation.test.ts` (2 files, 19 tests), and the browser scripts `test/dev/session-limit.mjs` and `test/workspace/sessions/lifecycle.browser.mjs`, which mount the same session menu.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P11b review (2026-12-05, same clone)
+
+- `migration-preflight.test.ts` (1 test new, 10 in all). `migrationHost` gives `checking` while the version loads, `unknown` when its read failed with no earlier answer, `legacy` before 28.42 and `preflight` from 28.42, and a version read once still decides after a failed refetch.
+- `migration-preflight.mjs` (1 case new). A page whose `/api/version` answers 500 shows the version warning and no Move session or Switch anyway. After the fixture stops failing, Refresh reads the version, the preflight is read once and Move session sends its fingerprint. Run with the same preload as P11b.
+- Seen failing first: the unit test with `migrationHost` absent, and the browser script against the P11b dialog, which waited in vain for the version warning.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -338,7 +344,7 @@ Each package lists here what it could not verify and why.
 - A real daemon and a real session. The dialog was driven only by the fixture's synthetic preflights and its scripted 409. That a real background command in a Claude session appears in the dialog, and that Switch anyway then switches, needs the manual run (step 7).
 - The real workspace. The fixture mounts the sidebar row and its menu alone. The right-click menu, the tab strip and the mobile rail were not opened. The mobile rail has no migration action.
 - A remote browser frontend. The preflight route is not in the connector allowlist, so a remote browser that opens the dialog gets "The check of what switching would interrupt is unavailable" and no confirm button. Before, it got the confirm and an error after pressing it. Not run.
-- A host whose version request fails. Its protocol then reads as unknown, which the dialog treats as a host before 28.42 and sends no fingerprint, the same rule runtime inspection follows. Only the 28.41 case was run.
+- A real host whose version request fails. Since the P11b review the dialog then offers no confirm until a Refresh reads the version. Only the fixture's synthetic 500 was run.
 - Keyboard use. Wait takes the initial focus in the screenshots, but no keyboard-only pass was made.
 - Each account's remaining capacity in the dialog, which section 3.6 lists for the manual path. It is not built here, see the roadmap's Deviations.
 

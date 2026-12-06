@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { migrationPreflightSchema, type MigrationPreflight } from '@puddle/shared';
 import { migrationPreflightSupported } from '../../../src/lib/transport/protocol-support';
 import {
+  migrationHost,
   preflightElapsed,
   preflightReview,
   preflightTerminalLabel,
@@ -84,6 +85,18 @@ describe('migration preflight review', () => {
   it('names terminals as the runtime dialog does', () => {
     expect(preflightTerminalLabel('agent')).toBe('Agent terminal');
     expect(preflightTerminalLabel('shell-2')).toBe('Shell 2');
+  });
+
+  it('sends nothing until the host version is read, and never skips the review after a failure', () => {
+    const v42 = { major: 28, minor: 42 };
+    expect(migrationHost({ data: undefined, isError: false })).toBe('checking');
+    expect(migrationHost({ data: undefined, isError: true })).toBe('unknown');
+    expect(migrationHost({ data: { protocol: v42 }, isError: false })).toBe('preflight');
+    expect(migrationHost({ data: { protocol: { major: 28, minor: 41 } }, isError: false })).toBe(
+      'legacy',
+    );
+    // A failed refetch keeps the version read earlier, which still decides.
+    expect(migrationHost({ data: { protocol: v42 }, isError: true })).toBe('preflight');
   });
 
   it('is offered only by hosts on application 28.42 or later', () => {

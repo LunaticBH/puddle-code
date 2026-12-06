@@ -6,7 +6,8 @@ import { contrastRatio } from '../../scripts/contrast.mjs';
 
 // The migration dialog's preflight (SPEC §5, 28.42): the busy warning, the process list,
 // "Switch anyway" sending the reviewed fingerprint, "Wait" closing without a request, a
-// changed review shown again rather than sent, and a host from before the preflight.
+// changed review shown again rather than sent, a host from before the preflight, and a
+// host whose version could not be read.
 // Set SCREENSHOT_DIR to keep one picture per theme.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -195,6 +196,38 @@ try {
   assert.deepEqual(
     oldState.requests.map((request) => request.body),
     [{ account_id: 2 }],
+  );
+
+  // A failed version read is not an older host: no confirm until Refresh reads the version.
+  const failed = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  failed.on('pageerror', (error) => errors.push(error.message));
+  failed.setDefaultTimeout(10000);
+  await failed.goto(`${fixture}?version=fail`);
+  const failedRow = failed.locator('[data-session-hover]').nth(1);
+  await failedRow.hover();
+  await failedRow.getByRole('button', { name: 'Session actions' }).click();
+  await failed.getByRole('menuitem', { name: /Move to account/ }).click();
+  await failed.getByRole('menuitem', { name: 'personal' }).click();
+  const failedDialog = failed.getByRole('dialog');
+  await failedDialog.locator('[data-migration-version-failed]').waitFor();
+  assert.equal(await failedDialog.getByRole('button', { name: 'Move session' }).count(), 0);
+  assert.equal(await failedDialog.getByRole('button', { name: 'Switch anyway' }).count(), 0);
+  await failed.evaluate(() => {
+    window.migrationPreflightFixture.state.versionFails = false;
+  });
+  await failedDialog.getByRole('button', { name: 'Refresh' }).click();
+  await failedDialog.locator('[data-migration-preflight]').waitFor();
+  assert.equal(await failedDialog.locator('[data-migration-version-failed]').count(), 0);
+  await failedDialog.getByRole('button', { name: 'Move session' }).click();
+  await failedDialog.waitFor({ state: 'detached' });
+  const failedState = await failed.evaluate(() => ({
+    requests: window.migrationPreflightFixture.requests,
+    reads: window.migrationPreflightFixture.preflightReads,
+  }));
+  assert.equal(failedState.reads.length, 1, 'The preflight is read once the version is known');
+  assert.deepEqual(
+    failedState.requests.map((request) => request.body),
+    [{ account_id: 2, expected_preflight: fingerprint('b') }],
   );
 
   assert.ok((await reads()).length >= 5, 'Each opening reads a fresh preflight');

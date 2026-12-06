@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import { migrationPreflightSchema, type Account, type Session } from '@puddle/shared';
 import { api, ApiError } from '../../../../lib/transport/api';
 import { toastError } from '../../../../lib/transport/errors';
-import { migrationPreflightSupported } from '../../../../lib/transport/protocol-support';
 import { useDaemonVersion, useMigrateSession } from '../../../../lib/queries/queries';
 import { Button } from '../../../../components/ui/button';
 import {
@@ -15,7 +14,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../../../../components/ui/dialog';
-import { preflightElapsed, preflightReview, preflightTerminalLabel } from './preflight';
+import {
+  migrationHost,
+  preflightElapsed,
+  preflightReview,
+  preflightTerminalLabel,
+} from './preflight';
 
 /**
  * Confirms a move to another account of the same agent (SPEC §5). Mounted only while open.
@@ -35,9 +39,11 @@ export function MigrateDialog({
   const client = useQueryClient();
   const migrate = useMigrateSession();
   const version = useDaemonVersion();
-  // Until the host's version is known, nothing is sent: a send then would skip the review.
-  const known = !version.isPending;
-  const supported = migrationPreflightSupported(version.data?.protocol);
+  // Until the host's version is read, nothing is sent: a send then would skip the review.
+  // A failed read stays unknown rather than reading as an older host.
+  const host = migrationHost(version);
+  const known = host === 'legacy' || host === 'preflight';
+  const supported = host === 'preflight';
   const key = ['migration-preflight', session.id];
   const query = useQuery({
     queryKey: key,
@@ -96,7 +102,13 @@ export function MigrateDialog({
             running it is stopped first, then resumed on the new account.
           </DialogDescription>
         </DialogHeader>
-        {(!known || (supported && query.isPending)) && (
+        {host === 'unknown' && (
+          <p role="alert" className="text-sm text-warning" data-migration-version-failed>
+            The host&rsquo;s version could not be read, so what switching would interrupt is not
+            known. Refresh before switching.
+          </p>
+        )}
+        {(host === 'checking' || (supported && query.isPending)) && (
           <p role="status" className="text-sm text-fg-muted">
             Checking what switching would interrupt…
           </p>
@@ -163,6 +175,15 @@ export function MigrateDialog({
           <Button variant="ghost" disabled={migrate.isPending} onClick={close}>
             {warns ? 'Wait' : 'Cancel'}
           </Button>
+          {host === 'unknown' && (
+            <Button
+              variant="ghost"
+              disabled={version.isFetching}
+              onClick={() => void version.refetch({ cancelRefetch: false })}
+            >
+              Refresh
+            </Button>
+          )}
           {supported && (
             <Button
               variant="ghost"

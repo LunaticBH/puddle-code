@@ -1,4 +1,25 @@
 import type { MigrationPreflight, MigrationPreflightProcess } from '@puddle/shared';
+import {
+  migrationPreflightSupported,
+  type Protocol,
+} from '../../../../lib/transport/protocol-support';
+
+/**
+ * How the dialog treats the host, from its version query. `checking` and `unknown` send
+ * nothing: a failed version read is not an older host, since the switch would then skip a
+ * review the host may offer. `legacy` keeps the flow from before 28.42.
+ */
+export type MigrationHost = 'checking' | 'unknown' | 'legacy' | 'preflight';
+
+export function migrationHost(version: {
+  data: { protocol?: Protocol } | undefined;
+  isError: boolean;
+}): MigrationHost {
+  if (version.data) {
+    return migrationPreflightSupported(version.data.protocol) ? 'preflight' : 'legacy';
+  }
+  return version.isError ? 'unknown' : 'checking';
+}
 
 /** What the migration dialog shows from a preflight (SPEC §5, protocol 28.42). */
 export interface PreflightReview {

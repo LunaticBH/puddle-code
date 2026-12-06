@@ -126,12 +126,21 @@ export function mountMigrationPreflightFixture() {
     .split('.')
     .map(Number);
   const protocol = major && minor !== undefined ? { major, minor } : version.protocol;
+  // `?version=fail` answers /api/version with 500 until a script clears `versionFails`.
+  const state = { versionFails: new URLSearchParams(location.search).get('version') === 'fail' };
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
       if (method === 'GET' && path.startsWith('/api/accounts')) return Response.json(accounts);
-      if (method === 'GET' && path === '/api/version')
+      if (method === 'GET' && path === '/api/version') {
+        if (state.versionFails) {
+          return Response.json(
+            { error: { code: 'internal', message: 'The version could not be read' } },
+            { status: 500 },
+          );
+        }
         return Response.json({ ...version, protocol });
+      }
       const preflight = /^\/api\/sessions\/([^/]+)\/migrate\/preflight$/.exec(path);
       if (method === 'GET' && preflight) {
         preflightReads.push(preflight[1]!);
@@ -197,7 +206,7 @@ export function mountMigrationPreflightFixture() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { sessions: sessions.map((session) => session.id), requests, preflightReads };
+  return { sessions: sessions.map((session) => session.id), requests, preflightReads, state };
 }
 
 function conflict() {
