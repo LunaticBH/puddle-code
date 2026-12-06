@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RuntimeLaunch, RuntimeState } from '@puddle/shared';
 import { atomicPrivateJson } from '@puddle/shared/node';
-import { getEnv, isPidAlive, system32Path } from '@puddle/shared/node/platform';
+import { getEnv, listWindowsProcesses, system32Path } from '@puddle/shared/node/platform';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { readLiveUsage } from '../../../src/agents/claude-code/statusline.js';
 import { RuntimeClient } from '../../../src/runtime/transport/client.js';
@@ -48,9 +48,15 @@ if (args[0] === '--version') {
 }
 const here = dirname(fileURLToPath(import.meta.url));
 if (args[0] === '--idle') {
-  // A terminal's foreground agent: nothing to do but be recognised.
+  // A terminal's foreground agent: nothing to do but be recognised. It
+  // ends on its own when its console input closes or after two minutes, so
+  // nothing has to stop it by a pid Windows may since have reused.
   writeFileSync(args[1], String(process.pid));
-  setInterval(() => {}, 1e9);
+  const leave = () => process.exit(0);
+  setTimeout(leave, 120_000);
+  process.stdin.on('end', leave);
+  process.stdin.on('error', leave);
+  process.stdin.resume();
 } else {
   const config = JSON.parse(readFileSync(join(here, 'fake-config.json'), 'utf8'));
   const log = (record) => appendFileSync(config.results, JSON.stringify(record) + '\\n');
@@ -134,12 +140,17 @@ interface FakeRecord {
 
 describe.runIf(process.platform === 'win32')('Claude Code in a Windows owner', () => {
   const markers: string[] = [];
-  afterEach(() => {
-    // The terminal case's agent is the REPL's child: stop it if the owner left it.
+  afterEach(async () => {
+    // The terminal case's agent is the REPL's child and ends on its own; stop
+    // it sooner if the owner left it, but only the process whose command line
+    // still names this test's marker: Windows reuses pids quickly, so a live
+    // pid alone may now be an unrelated process.
     for (const marker of markers.splice(0)) {
       if (!existsSync(marker)) continue;
       const pid = Number(readFileSync(marker, 'utf8'));
-      if (Number.isSafeInteger(pid) && pid > 0 && isPidAlive(pid)) {
+      if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+      const holder = (await listWindowsProcesses({ fresh: true })).find((p) => p.pid === pid);
+      if (holder?.commandLine?.includes(marker)) {
         try {
           process.kill(pid);
         } catch {
