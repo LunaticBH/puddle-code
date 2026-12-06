@@ -2,7 +2,12 @@ import { useMemo } from 'react';
 import type { Session, TabRef, TerminalTabView } from '@puddle/shared';
 import { useDaemonVersion } from '../../lib/queries/queries';
 import { agentSessionViewOf, useClientSettings } from '../../lib/settings/client-settings';
-import { chatAvailability, resolveTerminalView, type ChatAvailability } from './availability';
+import {
+  chatAvailability,
+  liveTranscripts,
+  resolveTerminalView,
+  type ChatAvailability,
+} from './availability';
 
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
@@ -14,6 +19,8 @@ type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 export interface TerminalViews {
   /** The client setting an absent `view` follows. */
   defaultView: TerminalTabView;
+  /** The host sends live transcript hints (28.47), so chats follow them. */
+  liveTranscripts: boolean;
   availability(session: string): ChatAvailability;
   viewOf(ref: TerminalRef): TerminalTabView;
 }
@@ -26,6 +33,7 @@ export function useTerminalViews(sessions: readonly Session[]): TerminalViews {
     const availability = (session: string) => chatAvailability(byId.get(session), protocol);
     return {
       defaultView,
+      liveTranscripts: liveTranscripts(protocol),
       availability,
       viewOf: (ref) => resolveTerminalView(ref, availability(ref.session), defaultView),
     };

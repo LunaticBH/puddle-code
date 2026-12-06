@@ -1,7 +1,18 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
-import { transcriptPageSchema, type Session, type TranscriptEntry } from '@puddle/shared';
-import { installBrowserTransport } from '../../src/lib/transport/browser-transport';
+import {
+  transcriptPageSchema,
+  type Session,
+  type TranscriptEntry,
+  type WsClientMessage,
+  type WsServerMessage,
+} from '@puddle/shared';
+import {
+  installBrowserTransport,
+  type FrontendSocket,
+} from '../../src/lib/transport/browser-transport';
+import { wsManager } from '../../src/lib/transport/ws';
+import type { ChatPageQuery } from '../../src/features/chat/state/chat-store';
 import { tokenStore } from '../../src/lib/transport/auth';
 import { applyTheme } from '../../src/lib/appearance/theme';
 import { previewRequest } from '../../src/dev/preview/requests';
@@ -18,28 +29,106 @@ import '../../src/styles/app.css';
  *
  * With `?long` the pane reads a longer synthetic conversation of 700 entries
  * instead, which a script can append to, so the window's trimming can be seen.
+ * With `?live` as well, a recording fixture socket carries the transcript's WS
+ * hints (C11) to the real WebSocket manager.
  */
-function ChatFixture({ initial, append }: { initial: Session; append: (count: number) => void }) {
+function ChatFixture({
+  initial,
+  conversation,
+  live,
+}: {
+  initial: Session;
+  conversation: LongConversation;
+  live: LiveSocket | null;
+}) {
   const [session, setSession] = useState(initial);
   const hint = () =>
     setSession((current) => ({ ...current, last_activity_at: new Date().toISOString() }));
-  // Exposed for scripts: a status change is the store's hint until C11.
+  // Exposed for scripts. Without `?live` a status change is the store's hint,
+  // as on a host before 28.47. With it the fixture socket sends the
+  // transcript's own WS hints, through the real WebSocket manager.
+  const changed = () => {
+    if (live) live.send({ t: 'transcript-changed', session: session.id });
+    else hint();
+  };
   Object.assign(window, {
     chatFixture: {
       hint,
       theme: (theme: 'light' | 'dark') => applyTheme(theme),
       /** Appends `count` synthetic entries to the long conversation, then hints. */
       append: (count: number) => {
-        append(count);
-        hint();
+        conversation.append(count);
+        changed();
       },
+      /** Appends without a hint, as while the socket is down. */
+      appendQuietly: (count: number) => conversation.append(count),
+      /** Replaces the conversation, then sends `transcript-reset`. */
+      replace: (count: number) => {
+        conversation.replace(count);
+        live?.send({ t: 'transcript-reset', session: session.id, reason: 'replaced' });
+      },
+      /** Page requests so far, oldest first. */
+      requests: () => conversation.requests.map((query) => ({ ...query })),
+      /** Client messages so far, oldest first. */
+      sent: () => live?.sent.map((message) => ({ ...message })) ?? [],
+      /** The gateway's close when a runtime terminal changes (1012), as on every resume. */
+      drop: () => live?.drop(),
+      sockets: () => live?.count() ?? 0,
     },
   });
   return (
     <main className="relative h-full bg-ground">
-      <ChatPane session={session} readOnly={false} />
+      <ChatPane session={session} readOnly={false} hints={live ? wsManager : null} />
     </main>
   );
+}
+
+interface LongConversation {
+  append(count: number): void;
+  replace(count: number): void;
+  requests: ChatPageQuery[];
+}
+
+interface LiveSocket {
+  sent: WsClientMessage[];
+  send(message: WsServerMessage): void;
+  drop(): void;
+  count(): number;
+}
+
+/**
+ * A recording fixture socket for the real `wsManager`: it authenticates at
+ * once, records every client message and lets the script send server hints.
+ */
+function liveSocket(): { live: LiveSocket; socket: () => FrontendSocket } {
+  const sockets: EventTarget[] = [];
+  const live: LiveSocket = {
+    sent: [],
+    send: (message) =>
+      sockets.at(-1)?.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) })),
+    drop: () =>
+      sockets.at(-1)?.dispatchEvent(new CloseEvent('close', { code: 1012, reason: 'restart' })),
+    count: () => sockets.length,
+  };
+  const socket = () => {
+    const events = new EventTarget();
+    sockets.push(events);
+    const frontend: FrontendSocket = {
+      readyState: WebSocket.OPEN,
+      send: (data) => live.sent.push(JSON.parse(data) as WsClientMessage),
+      close: () => undefined,
+      addEventListener: (type, listener) =>
+        events.addEventListener(type, listener as EventListener),
+    };
+    queueMicrotask(() => {
+      events.dispatchEvent(new Event('open'));
+      events.dispatchEvent(
+        new MessageEvent('message', { data: JSON.stringify({ t: 'authenticated' }) }),
+      );
+    });
+    return frontend;
+  };
+  return { live, socket };
 }
 
 /**
@@ -60,10 +149,19 @@ function longEntry(line: number): TranscriptEntry {
     : chatEntry.assistant(`la${line}`, line, `Long answer ${line}.`, `msg-la${line}`);
 }
 
+/** A reply of a conversation that replaced the long one, ids `r<line>`. */
+function replacedEntry(line: number): TranscriptEntry {
+  return line % 2 === 0
+    ? chatEntry.user(`rq${line}`, line, `Replaced question ${line}`)
+    : chatEntry.assistant(`ra${line}`, line, `Replaced answer ${line}.`, `msg-ra${line}`);
+}
+
 /** Holds the session's chat store over the long conversation before the pane mounts. */
-function holdLongConversation(): (count: number) => void {
+function holdLongConversation(): LongConversation {
   const entries = Array.from({ length: 700 }, (_, line) => longEntry(line));
+  const requests: ChatPageQuery[] = [];
   acquireChatStore(chatSession.id, async (query) => {
+    requests.push(query);
     const search = new URLSearchParams();
     if (query.before !== undefined) search.set('before', query.before);
     if (query.after !== undefined) search.set('after', query.after);
@@ -76,32 +174,49 @@ function holdLongConversation(): (count: number) => void {
       agent_session_ref: chatSession.agent_session_ref,
     });
   });
-  return (count) => {
-    for (let index = 0; index < count; index += 1) entries.push(longEntry(entries.length));
+  return {
+    requests,
+    append: (count) => {
+      const replaced = entries[0]?.id.startsWith('r') ?? false;
+      for (let index = 0; index < count; index += 1)
+        entries.push(replaced ? replacedEntry(entries.length) : longEntry(entries.length));
+    },
+    replace: (count) => {
+      const fresh = Array.from({ length: count }, (_, line) => replacedEntry(line));
+      entries.splice(0, entries.length, ...fresh);
+    },
   };
 }
 
+const noConversation: LongConversation = {
+  requests: [],
+  append: () => undefined,
+  replace: () => undefined,
+};
+
 export function mountChatFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
+  const search = new URLSearchParams(window.location.search);
+  const live = search.has('live') ? liveSocket() : null;
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
       if (method !== 'GET') throw new Error(`Chat fixture sends no ${method}`);
       return previewRequest(method, path, body);
     },
-    socket: () => {
-      throw new Error('Chat fixture has no socket');
-    },
+    socket:
+      live?.socket ??
+      (() => {
+        throw new Error('Chat fixture has no socket');
+      }),
     input: async () => undefined,
   });
   tokenStore.set('synthetic-only');
   // The app applies a theme at boot. Mermaid reads its colours from the tokens.
   applyTheme('dark');
-  const append = new URLSearchParams(window.location.search).has('long')
-    ? holdLongConversation()
-    : () => undefined;
+  const conversation = search.has('long') ? holdLongConversation() : noConversation;
   createRoot(document.getElementById('root')!).render(
-    <ChatFixture initial={chatSession} append={append} />,
+    <ChatFixture initial={chatSession} conversation={conversation} live={live?.live ?? null} />,
   );
   return { session: chatSession.id };
 }

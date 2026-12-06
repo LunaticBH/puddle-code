@@ -3,6 +3,7 @@ import { transcriptPageQuerySchema } from '@puddle/shared';
 import { transcriptPage } from '../../src/dev/preview/chat';
 import {
   acquireChatStore,
+  followChatTranscript,
   releaseChatStore,
   transcriptPagePath,
 } from '../../src/features/chat/queries';
@@ -46,5 +47,31 @@ describe('chat queries', () => {
     const third = acquireChatStore('session-a', fetchPage);
     expect(third).not.toBe(first);
     releaseChatStore('session-a');
+  });
+});
+
+describe('live chat hints', () => {
+  it('follows a session once however many panes show it', async () => {
+    const subscribed: string[] = [];
+    const released: string[] = [];
+    const source = {
+      subscribeTranscript: (session: string) => {
+        subscribed.push(session);
+        return () => released.push(session);
+      },
+    };
+    const store = acquireChatStore('session-live', async () => transcriptPage([]));
+    const first = followChatTranscript('session-live', store, source);
+    const second = followChatTranscript('session-live', store, source);
+    expect(subscribed).toEqual(['session-live']);
+    first();
+    first();
+    expect(released).toEqual([]);
+    second();
+    expect(released).toEqual(['session-live']);
+    // Following again subscribes again.
+    followChatTranscript('session-live', store, source)();
+    expect(subscribed).toEqual(['session-live', 'session-live']);
+    releaseChatStore('session-live');
   });
 });

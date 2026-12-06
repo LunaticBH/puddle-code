@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PROTOCOL_VERSION, type TabRef } from '@puddle/shared';
 import {
   chatAvailability,
+  liveTranscripts,
   resolveTerminalView,
   toggledTerminalView,
 } from '../../src/features/chat/availability';
@@ -51,11 +52,13 @@ describe('chat availability', () => {
   it('refuses shells, huddles, other agents and unknown sessions', () => {
     expect(chatAvailability({ kind: 'terminal', agent_type: null }, v46)).toBe('unavailable');
     // A shell running Claude in the foreground is still a shell.
-    const shellWithClaude = {
+    const shellWithClaude: Parameters<typeof chatAvailability>[0] & {
+      detected_agent_type: string;
+    } = {
       kind: 'terminal',
       agent_type: null,
       detected_agent_type: 'claude-code',
-    } as const;
+    };
     expect(chatAvailability(shellWithClaude, v46)).toBe('unavailable');
     expect(chatAvailability({ kind: 'huddle', agent_type: null }, v46)).toBe('unavailable');
     for (const agent of ['codex', 'gemini', 'opencode'])
@@ -64,6 +67,18 @@ describe('chat availability', () => {
       ).toBe('unavailable');
     expect(chatAvailability(undefined, v46)).toBe('unavailable');
     expect(chatAvailability(null, v46)).toBe('unavailable');
+  });
+});
+
+describe('live transcript hints', () => {
+  it('follows the transcript over the WebSocket only on a 28.47 host', () => {
+    expect(liveTranscripts({ major: 28, minor: 47 })).toBe(true);
+    expect(liveTranscripts(PROTOCOL_VERSION)).toBe(true);
+    // A 28.46 daemon refuses the subscription as a malformed message.
+    expect(liveTranscripts(v46)).toBe(false);
+    expect(liveTranscripts({ major: 29, minor: 0 })).toBe(false);
+    expect(liveTranscripts(undefined)).toBe(false);
+    expect(liveTranscripts(null)).toBe(false);
   });
 });
 

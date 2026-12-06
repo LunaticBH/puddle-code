@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@puddle/shared';
 import { useChatTranscript } from './queries';
+import type { TranscriptHintSource } from './state/live';
+import { chatAnnouncement, type ChatAnnounceState } from './announce';
 import { buildTurns } from './state/turns';
 import { MessageList } from './MessageList';
 import { CHAT_PANE_TEXT, chatPaneNotice, showsNewer } from './presentation';
@@ -15,11 +17,31 @@ const BOTTOM_SLACK_PX = 4;
  * the tab's Chat and Terminal toggle switches between the two.
  *
  * It reads the session's transcript through the chat store (C8) and renders
- * its turns read-only (C9). It sits in the pane's own island on the default
- * background, a centred column with no box of its own (HUMANS.md).
+ * its turns read-only (C9). With `hints` (a 28.47 host) it follows the
+ * transcript live over the WebSocket (C11). It sits in the pane's own island
+ * on the default background, a centred column with no box of its own
+ * (HUMANS.md).
  */
-export function ChatPane({ session, readOnly }: { session: Session; readOnly: boolean }) {
-  const { snapshot, store } = useChatTranscript(session);
+export function ChatPane({
+  session,
+  readOnly,
+  hints = null,
+}: {
+  session: Session;
+  readOnly: boolean;
+  hints?: TranscriptHintSource | null;
+}) {
+  const { snapshot, store } = useChatTranscript(session, hints);
+  // One polite announcement per completed reply and per usage limit (3.7).
+  const announced = useRef<ChatAnnounceState | null>(null);
+  // The count gives a repeated text a new node, so it is read again.
+  const [announcement, setAnnouncement] = useState({ text: '', count: 0 });
+  useEffect(() => {
+    const next = chatAnnouncement(announced.current, snapshot);
+    announced.current = next.state;
+    const text = next.text;
+    if (text !== null) setAnnouncement((current) => ({ text, count: current.count + 1 }));
+  }, [snapshot]);
   const turns = useMemo(
     () => buildTurns(snapshot.entries, snapshot.events),
     [snapshot.entries, snapshot.events],
@@ -82,6 +104,9 @@ export function ChatPane({ session, readOnly }: { session: Session; readOnly: bo
       data-notification-session={session.id}
       className="absolute inset-0 overflow-y-auto outline-none"
     >
+      <div role="status" aria-live="polite" data-chat-announcement className="sr-only">
+        {announcement.text ? <span key={announcement.count}>{announcement.text}</span> : null}
+      </div>
       <div ref={contentRef} className="mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-6">
         <div
           role="log"

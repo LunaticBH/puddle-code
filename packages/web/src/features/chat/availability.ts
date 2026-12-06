@@ -14,6 +14,19 @@ type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
  */
 export const CHAT_VIEW_FEATURE = { major: 28, minor: 46 } as const;
 
+/**
+ * The minor that sends live transcript hints over the WebSocket (28.47,
+ * chat-mode C11). An older daemon refuses the subscription as a malformed
+ * message, so its chats pull on status changes instead.
+ */
+export const LIVE_TRANSCRIPT_FEATURE = { major: 28, minor: 47 } as const;
+
+export function liveTranscripts(
+  protocol: { major: number; minor: number } | null | undefined,
+): boolean {
+  return supportsApplicationFeature(protocol, LIVE_TRANSCRIPT_FEATURE);
+}
+
 /** The only agent whose transcript the daemon can project (`chatTranscript`). */
 const CHAT_AGENT = 'claude-code';
 

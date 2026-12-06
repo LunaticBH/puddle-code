@@ -8,6 +8,7 @@ import {
   type ChatStoreOptions,
   type ChatStoreSnapshot,
 } from './state/chat-store';
+import { followTranscript, type TranscriptHintSource } from './state/live';
 
 /** `GET /api/sessions/:id/transcript` (28.45) with only the keys the query sets. */
 export function transcriptPagePath(sessionId: string, query: ChatPageQuery): string {
@@ -62,17 +63,52 @@ export function releaseChatStore(sessionId: string): void {
   held.store.dispose();
 }
 
+/** One live subscription per session, however many panes show its chat. */
+const follows = new Map<string, { store: ChatStore; release: () => void; users: number }>();
+
+/**
+ * Follows a session's transcript hints into its store (C11), reference counted
+ * so two panes showing one chat cost one subscription and one pull per hint.
+ * Returns the release.
+ */
+export function followChatTranscript(
+  sessionId: string,
+  store: ChatStore,
+  source: TranscriptHintSource,
+): () => void {
+  let held = follows.get(sessionId);
+  if (!held || held.store !== store) {
+    held?.release();
+    held = { store, release: followTranscript(store, sessionId, source), users: 0 };
+    follows.set(sessionId, held);
+  }
+  const entry = held;
+  entry.users += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    entry.users -= 1;
+    if (entry.users > 0 || follows.get(sessionId) !== entry) return;
+    follows.delete(sessionId);
+    entry.release();
+  };
+}
+
 const noSubscription = () => () => undefined;
 const emptySnapshot = () => EMPTY_CHAT_SNAPSHOT;
 
 /**
- * The chat transcript of one session (chat-mode C8). Loads the newest page
- * once, then pulls newer entries whenever the session's status, last activity
- * or agent session ref changes on the existing status stream. C11 replaces
- * that hint with the transcript's own WS hints.
+ * The chat transcript of one session (chat-mode C8, C11). Loads the newest
+ * page once. With `hints` (a 28.47 host) it follows the transcript's own WS
+ * hints, and still pulls when the session's status or agent session ref
+ * changes, which the hints may not cover (a native switch, a turn ending).
+ * Without them it pulls on every change of status, last activity or agent
+ * session ref on the existing status stream, as before 28.47.
  */
 export function useChatTranscript(
   session: Pick<Session, 'id' | 'status' | 'last_activity_at' | 'agent_session_ref'> | null,
+  hints: TranscriptHintSource | null = null,
 ): { snapshot: ChatStoreSnapshot; store: ChatStore | null } {
   const id = session?.id ?? null;
   const [store, setStore] = useState<ChatStore | null>(null);
@@ -92,7 +128,13 @@ export function useChatTranscript(
     store?.getSnapshot ?? emptySnapshot,
   );
 
-  const hint = `${session?.status}\n${session?.last_activity_at}\n${session?.agent_session_ref}`;
+  useEffect(() => {
+    if (store === null || id === null || hints === null) return;
+    return followChatTranscript(id, store, hints);
+  }, [store, id, hints]);
+
+  const activity = hints === null ? session?.last_activity_at : null;
+  const hint = `${session?.status}\n${activity}\n${session?.agent_session_ref}`;
   const seen = useRef(hint);
   useEffect(() => {
     if (store === null || seen.current === hint) return;

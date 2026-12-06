@@ -43,6 +43,7 @@ import { ChatPane } from '../../chat/ChatPane';
 import type { TerminalViews } from '../../chat/use-terminal-views';
 import { requestViewFocus, takeViewFocus } from '../../chat/view-focus';
 import { focusTerminal } from '../../terminal/input/input';
+import { wsManager } from '../../../lib/transport/ws';
 
 /**
  * A tab's content identity for the pane's motion: its key and what it shows.
@@ -418,6 +419,7 @@ export function PaneLeaf({
               key={shownSession.id}
               session={shownSession}
               readOnly={terminalViews.availability(shownSession.id) === 'read-only'}
+              hints={terminalViews.liveTranscripts ? wsManager : null}
             />
           )}
           {activeRef?.type === 'huddle' &&

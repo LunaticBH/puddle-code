@@ -440,3 +440,114 @@ describe('WsManager', () => {
     expect(FakeWebSocket.instances).toHaveLength(0);
   });
 });
+
+describe('WsManager transcript subscriptions (28.47)', () => {
+  function connect(socket: FakeWebSocket) {
+    socket.emit('open', {});
+    socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+  }
+  const transcriptMessages = (socket: FakeWebSocket) =>
+    socket.messages.filter((m) => m.t.endsWith('-transcript'));
+
+  it('subscribes once per session, routes hints and unsubscribes after the last release', async () => {
+    const ws = await manager();
+    const seen: string[] = [];
+    const handlers = (name: string) => ({
+      onSubscribed: () => seen.push(`${name}:subscribed`),
+      onChanged: () => seen.push(`${name}:changed`),
+      onReset: (reason: string) => seen.push(`${name}:reset:${reason}`),
+    });
+    const releaseA = ws.subscribeTranscript('session-1', handlers('a'));
+    const releaseB = ws.subscribeTranscript('session-1', handlers('b'));
+    ws.subscribeTranscript('session-2', handlers('c'));
+    const socket = FakeWebSocket.instances[0]!;
+    expect(socket.messages).toHaveLength(0);
+    connect(socket);
+    expect(transcriptMessages(socket)).toEqual([
+      { t: 'subscribe-transcript', session: 'session-1' },
+      { t: 'subscribe-transcript', session: 'session-2' },
+    ]);
+    expect(seen).toEqual(['a:subscribed', 'b:subscribed', 'c:subscribed']);
+    seen.length = 0;
+    socket.emit('message', {
+      data: JSON.stringify({ t: 'transcript-changed', session: 'session-1' }),
+    });
+    socket.emit('message', {
+      data: JSON.stringify({ t: 'transcript-reset', session: 'session-2', reason: 'missing' }),
+    });
+    expect(seen).toEqual(['a:changed', 'b:changed', 'c:reset:missing']);
+    releaseA();
+    expect(transcriptMessages(socket)).toHaveLength(2);
+    releaseB();
+    releaseB();
+    expect(transcriptMessages(socket).slice(2)).toEqual([
+      { t: 'unsubscribe-transcript', session: 'session-1' },
+    ]);
+  });
+
+  it('sends at most sixteen and subscribes a waiting session when one is released', async () => {
+    const ws = await manager();
+    const subscribed: string[] = [];
+    const releases = Array.from({ length: 17 }, (_, index) =>
+      ws.subscribeTranscript(`session-${index}`, {
+        onSubscribed: () => subscribed.push(`session-${index}`),
+        onChanged: () => undefined,
+        onReset: () => undefined,
+      }),
+    );
+    const socket = FakeWebSocket.instances[0]!;
+    connect(socket);
+    expect(transcriptMessages(socket)).toHaveLength(16);
+    expect(subscribed).not.toContain('session-16');
+    releases[3]!();
+    expect(transcriptMessages(socket).slice(16)).toEqual([
+      { t: 'unsubscribe-transcript', session: 'session-3' },
+      { t: 'subscribe-transcript', session: 'session-16' },
+    ]);
+    expect(subscribed.at(-1)).toBe('session-16');
+    // A waiting session that is released was never sent, so nothing goes out for it.
+    const extra = ws.subscribeTranscript('session-17', {
+      onChanged: () => undefined,
+      onReset: () => undefined,
+    });
+    extra();
+    expect(transcriptMessages(socket)).toHaveLength(18);
+  });
+
+  it('keeps the socket coming back for a transcript alone and re-subscribes after a 1012 close', async () => {
+    const ws = await manager();
+    const subscribed = vi.fn();
+    ws.subscribeTranscript('session-1', {
+      onSubscribed: subscribed,
+      onChanged: () => undefined,
+      onReset: () => undefined,
+    });
+    const first = FakeWebSocket.instances[0]!;
+    connect(first);
+    first.emit('close', { code: 1012, reason: 'runtime_terminal_changed' });
+    vi.advanceTimersByTime(500);
+    const second = FakeWebSocket.instances[1]!;
+    expect(second).toBeDefined();
+    connect(second);
+    expect(transcriptMessages(second)).toEqual([
+      { t: 'subscribe-transcript', session: 'session-1' },
+    ]);
+    expect(subscribed).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets transcript subscriptions when the host changes', async () => {
+    const ws = await manager();
+    const changed = vi.fn();
+    ws.subscribeTranscript('session-1', { onChanged: changed, onReset: () => undefined });
+    connect(FakeWebSocket.instances[0]!);
+    ws.switchHost();
+    ws.onStatus(() => undefined);
+    const next = FakeWebSocket.instances.at(-1)!;
+    connect(next);
+    expect(transcriptMessages(next)).toEqual([]);
+    next.emit('message', {
+      data: JSON.stringify({ t: 'transcript-changed', session: 'session-1' }),
+    });
+    expect(changed).not.toHaveBeenCalled();
+  });
+});

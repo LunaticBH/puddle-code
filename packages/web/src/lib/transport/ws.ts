@@ -1,9 +1,11 @@
 import { toast } from 'sonner';
-import type {
-  AgentNotification,
-  SessionStatus,
-  WsClientMessage,
-  WsServerMessage,
+import {
+  TRANSCRIPT_SUBSCRIPTION_LIMIT,
+  type AgentNotification,
+  type SessionStatus,
+  type TranscriptResetReason,
+  type WsClientMessage,
+  type WsServerMessage,
 } from '@puddle/shared';
 import { clearToken, tokenStore } from './auth';
 import { browserTransport, type FrontendSocket } from './browser-transport';
@@ -12,7 +14,8 @@ import { browserTransport, type FrontendSocket } from './browser-transport';
  * Singleton WebSocket manager. One socket carries every terminal and the
  * status feed; the first message after connect MUST be auth. On reconnect it
  * re-authenticates, re-attaches every registered terminal (the daemon replies
- * with a canonical screen/scrollback snapshot), and re-subscribes to status.
+ * with a canonical screen/scrollback snapshot), and re-subscribes to status
+ * and to every followed transcript.
  */
 
 export interface StatusEvent {
@@ -56,6 +59,25 @@ export interface TerminalHandlers {
    */
   onData(data: string, kind: 'replay' | 'output', size?: { cols: number; rows: number }): void;
   onExit?(code: number): void;
+}
+
+/** A followed transcript's hints (28.47). */
+export interface TranscriptHintHandlers {
+  /**
+   * The subscription was sent: first, after a reconnect and when it leaves the
+   * queue. Hints may have been missed before it, so the listener catches up.
+   */
+  onSubscribed?(): void;
+  /** Complete lines were appended: pull `after=<newer>`. */
+  onChanged(): void;
+  /** What was read no longer holds: reload the newest page. */
+  onReset(reason: TranscriptResetReason): void;
+}
+
+interface TranscriptRegistration {
+  handlers: Set<TranscriptHintHandlers>;
+  /** The subscription went out on the current socket. */
+  sent: boolean;
 }
 
 interface Registration {
@@ -104,6 +126,8 @@ export class WsManager {
    */
   private theme: { fg: string; bg: string } | null = null;
   private readonly terminals = new Map<string, Registration>();
+  /** Followed transcripts by session, in subscription order (28.47). */
+  private readonly transcripts = new Map<string, TranscriptRegistration>();
   private readonly notificationListeners = new Set<(e: AgentNotification) => void>();
   private readonly statusListeners = new Set<(e: StatusEvent) => void>();
   private readonly renameListeners = new Set<(e: RenameEvent) => void>();
@@ -200,6 +224,52 @@ export class WsManager {
     if (this.open) this.send({ t: 'kill-shell', session, term });
   }
 
+  /**
+   * Follow a session's transcript (28.47 hosts only: an older daemon refuses
+   * the message). One subscription per session however many listeners, at
+   * most 16 sent at once, the rest waiting in order until one is released.
+   * Subscriptions are sent again on every reconnect, like terminal attaches.
+   */
+  subscribeTranscript(session: string, handlers: TranscriptHintHandlers): () => void {
+    let registration = this.transcripts.get(session);
+    if (!registration) {
+      registration = { handlers: new Set(), sent: false };
+      this.transcripts.set(session, registration);
+    }
+    const held = registration;
+    held.handlers.add(handlers);
+    this.ensureConnected();
+    if (held.sent) handlers.onSubscribed?.();
+    else this.sendTranscriptSubscriptions();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      held.handlers.delete(handlers);
+      if (held.handlers.size > 0 || this.transcripts.get(session) !== held) return;
+      this.transcripts.delete(session);
+      if (held.sent) {
+        this.send({ t: 'unsubscribe-transcript', session });
+        this.sendTranscriptSubscriptions();
+      }
+    };
+  }
+
+  /** Sends waiting subscriptions in order while fewer than 16 are out. */
+  private sendTranscriptSubscriptions(): void {
+    if (!this.open) return;
+    let out = 0;
+    for (const registration of this.transcripts.values()) if (registration.sent) out += 1;
+    for (const [session, registration] of this.transcripts) {
+      if (out >= TRANSCRIPT_SUBSCRIPTION_LIMIT) break;
+      if (registration.sent) continue;
+      registration.sent = true;
+      out += 1;
+      this.send({ t: 'subscribe-transcript', session });
+      for (const handlers of [...registration.handlers]) handlers.onSubscribed?.();
+    }
+  }
+
   /** Status broadcasts for every session; also implies subscribe-status. */
   onStatus(listener: (e: StatusEvent) => void): () => void {
     this.statusListeners.add(listener);
@@ -274,6 +344,7 @@ export class WsManager {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.terminals.clear();
+    this.transcripts.clear();
     for (const waiters of this.shellWaiters.values())
       for (const waiter of waiters) waiter.reject(new Error('Host changed'));
     this.shellWaiters.clear();
@@ -322,6 +393,9 @@ export class WsManager {
           registration.pendingResize = false;
           this.send(attachMessage(registration));
         }
+        // Hints sent while the socket was down are lost: each listener catches up.
+        for (const registration of this.transcripts.values()) registration.sent = false;
+        this.sendTranscriptSubscriptions();
         for (const listener of this.connectionListeners) listener(true);
       } else if (this.open) this.handle(message);
     });
@@ -330,6 +404,7 @@ export class WsManager {
       const wasOpen = this.open;
       this.open = false;
       this.ws = null;
+      for (const registration of this.transcripts.values()) registration.sent = false;
       for (const waiters of this.shellWaiters.values())
         for (const waiter of waiters)
           waiter.reject(new Error('Connection lost; operation outcome is unknown'));
@@ -348,6 +423,7 @@ export class WsManager {
     // Nothing depends on the socket → let it stay down until something does.
     if (
       this.terminals.size === 0 &&
+      this.transcripts.size === 0 &&
       this.statusListeners.size === 0 &&
       this.notificationListeners.size === 0 &&
       this.renameListeners.size === 0 &&
@@ -453,6 +529,14 @@ export class WsManager {
         break;
       case 'host-updates-changed':
         for (const listener of this.hostUpdatesListeners) listener();
+        break;
+      case 'transcript-changed':
+        for (const handlers of [...(this.transcripts.get(msg.session)?.handlers ?? [])])
+          handlers.onChanged();
+        break;
+      case 'transcript-reset':
+        for (const handlers of [...(this.transcripts.get(msg.session)?.handlers ?? [])])
+          handlers.onReset(msg.reason);
         break;
       case 'shell-spawned': {
         const waiters = this.shellWaiters.get(msg.session);
