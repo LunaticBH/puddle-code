@@ -10,9 +10,11 @@
  * This checker finds every call of a `node:child_process` spawn function
  * (`spawn`, `spawnSync`, `exec`, `execSync`, `execFile`, `execFileSync`,
  * `fork`, including promisified aliases and namespace calls) and fails when
- * none of its option arguments visibly sets `windowsHide`. It follows option
- * objects through local variables, spreads, conditional branches, later
- * `x.windowsHide = …` assignments and local helper functions' return values.
+ * none of its option arguments visibly sets `windowsHide` to the literal
+ * `true` (`false`, a platform test or a variable needs a marker). It follows
+ * option objects through local variables, spreads, conditional branches,
+ * later `x.windowsHide = true` assignments and local helper functions' return
+ * values.
  * A child_process function used as a value rather than called (an injected
  * default, say) is reported too, since its eventual call cannot be checked.
  *
@@ -21,6 +23,9 @@
  * before the statement, or inside the statement up to the call's own line:
  *
  *   // windows-hide-exempt: POSIX only (launchctl)
+ *
+ * One marker exempts one call: the call containing it, else the call it
+ * trails on the same line, else the next call after it.
  */
 import ts from 'typescript';
 
@@ -99,6 +104,11 @@ function isFallback(node) {
     (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
       node.operatorToken.kind === ts.SyntaxKind.BarBarToken)
   );
+}
+
+/** @param {ts.Expression} node */
+function isLiteralTrue(node) {
+  return unwrap(node).kind === ts.SyntaxKind.TrueKeyword;
 }
 
 /** @param {ts.Node} node */
@@ -250,7 +260,7 @@ export function checkSource(name, text) {
     collectAliases(source);
   }
 
-  /** Symbols given `x.windowsHide = …` somewhere in the file. */
+  /** Symbols given `x.windowsHide = true` somewhere in the file. */
   const assignedHide = new Set();
   const collectAssignments = (node) => {
     if (
@@ -258,7 +268,8 @@ export function checkSource(name, text) {
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
       ts.isPropertyAccessExpression(node.left) &&
       node.left.name.text === 'windowsHide' &&
-      ts.isIdentifier(node.left.expression)
+      ts.isIdentifier(node.left.expression) &&
+      isLiteralTrue(node.right)
     ) {
       const symbol = symbolAt(node.left.expression);
       if (symbol) assignedHide.add(symbol);
@@ -290,10 +301,14 @@ export function checkSource(name, text) {
       return node.properties.some((property) => {
         if (ts.isSpreadAssignment(property)) return provides(property.expression, seen);
         const name = property.name;
+        // Only the literal `true` counts: `false`, `platform !== 'win32'` or
+        // a variable could leave the window visible on Windows, so such a
+        // site needs a reasoned marker instead.
         return (
-          name !== undefined &&
+          ts.isPropertyAssignment(property) &&
           (ts.isIdentifier(name) || ts.isStringLiteral(name)) &&
-          name.text === 'windowsHide'
+          name.text === 'windowsHide' &&
+          isLiteralTrue(property.initializer)
         );
       });
     }
@@ -355,7 +370,11 @@ export function checkSource(name, text) {
 
   // Comment blocks, with consecutive `//` lines merged into one block.
   const lineOf = (position) => source.getLineAndCharacterOfPosition(position).line;
-  /** @type {{ start: number, end: number, text: string, single: boolean }[]} */
+  /**
+   * Lines are 0-based; `pos` is the offset where the block's first comment
+   * starts.
+   * @type {{ start: number, end: number, pos: number, text: string, single: boolean }[]}
+   */
   const blocks = [];
   // Comments come from the parsed tree (leading and trailing trivia of every
   // node), so template literals and regular expressions cannot hide or fake one.
@@ -383,7 +402,7 @@ export function checkSource(name, text) {
       last.end = end;
       last.text += `\n${comment}`;
     } else {
-      blocks.push({ start, end, text: comment, single });
+      blocks.push({ start, end, pos: range.pos, text: comment, single });
     }
   }
   const markerReason = (block) => {
@@ -396,8 +415,8 @@ export function checkSource(name, text) {
       .trim();
   };
 
-  /** First line of the statement that encloses a node. */
-  const statementStart = (node) => {
+  /** The statement that encloses a node. */
+  const statementOf = (node) => {
     let current = node;
     while (
       current.parent &&
@@ -409,7 +428,7 @@ export function checkSource(name, text) {
     ) {
       current = current.parent;
     }
-    return lineOf(current.getStart(source));
+    return current;
   };
 
   /** @type {{ line: number, column: number, message: string }[]} */
@@ -417,26 +436,6 @@ export function checkSource(name, text) {
   const report = (node, message) => {
     const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
     problems.push({ line: line + 1, column: character + 1, message });
-  };
-
-  /**
-   * A marker applies when its comment block ends on the line before the
-   * enclosing statement, or starts inside the statement no later than the
-   * call's last line (a trailing comment, or one between wrapped lines).
-   */
-  const exempt = (node) => {
-    const first = statementStart(node);
-    const own = lineOf(node.getEnd());
-    for (const block of blocks) {
-      const above = block.end === first - 1;
-      const within = block.start >= first && block.start <= own;
-      if (!above && !within) continue;
-      const reason = markerReason(block);
-      if (reason === undefined) continue;
-      if (reason.length === 0) report(node, `"${MARKER}" needs a reason after it`);
-      return true;
-    }
-    return false;
   };
 
   const inTypePosition = (node) => {
@@ -496,34 +495,91 @@ export function checkSource(name, text) {
     return spawnFunctionOf(node);
   };
 
-  const visit = (node) => {
+  /** Every spawn call, and every spawn function used as a value, in order. */
+  const sites = [];
+  const collectSites = (node) => {
     if (ts.isCallExpression(node)) {
       const name = calledFunction(node.expression);
-      if (name && !exempt(node)) {
-        const options = node.arguments.slice(1).filter((argument) => !isFunction(argument));
-        if (options.length === 0) {
-          report(
-            node,
-            `${name}() has no options: pass { windowsHide: true } or mark it "${MARKER} <reason>"`,
-          );
-        } else if (!options.some((argument) => provides(argument))) {
-          report(
-            node,
-            `${name}() options do not visibly set windowsHide: set it or mark the call "${MARKER} <reason>"`,
-          );
-        }
-      }
+      if (name) sites.push({ node, name, value: false });
     } else if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
       const name = spawnFunctionOf(node);
-      if (name && escapes(node) && !exempt(node)) {
-        report(
-          node,
-          `${name} is passed on as a value, so its call cannot be checked: mark it "${MARKER} <reason>"`,
-        );
-      }
+      if (name && escapes(node)) sites.push({ node, name, value: true });
     }
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, collectSites);
   };
-  visit(source);
+  collectSites(source);
+  for (const site of sites) {
+    site.start = site.node.getStart(source);
+    site.end = site.node.getEnd();
+    site.statement = statementOf(site.node);
+  }
+
+  /**
+   * The one site a marker block exempts. A block may sit on the line before
+   * a site's statement, or inside that statement (up to a trailing comment
+   * on its last line). Among the sites it could name it exempts, in order:
+   * the innermost site whose text contains it (a comment between wrapped
+   * arguments), else the site it trails on the same line, else the first
+   * site after it. One marker never covers a second call in a statement.
+   */
+  const targetOf = (block) => {
+    const eligible = sites.filter(({ statement }) => {
+      const first = lineOf(statement.getStart(source));
+      const above = block.end === first - 1;
+      const within =
+        block.pos >= statement.getStart(source) && block.start <= lineOf(statement.getEnd());
+      return above || within;
+    });
+    const containing = eligible
+      .filter((site) => site.start <= block.pos && block.pos < site.end)
+      .sort((a, b) => a.end - a.start - (b.end - b.start));
+    if (containing.length > 0) return containing[0];
+    const trailed = eligible
+      .filter((site) => site.end <= block.pos && lineOf(site.end) === block.start)
+      .sort((a, b) => b.end - a.end);
+    if (trailed.length > 0) return trailed[0];
+    const following = eligible
+      .filter((site) => site.start >= block.pos)
+      .sort((a, b) => a.start - b.start);
+    return following[0];
+  };
+
+  /** Site -> the reason its marker gives. */
+  const exempted = new Map();
+  for (const block of blocks) {
+    const reason = markerReason(block);
+    if (reason === undefined) continue;
+    const target = targetOf(block);
+    if (target && !exempted.has(target)) exempted.set(target, reason);
+  }
+
+  for (const site of sites) {
+    const { node, name } = site;
+    const reason = exempted.get(site);
+    if (reason !== undefined) {
+      if (reason.length === 0) report(node, `"${MARKER}" needs a reason after it`);
+      continue;
+    }
+    if (site.value) {
+      report(
+        node,
+        `${name} is passed on as a value, so its call cannot be checked: mark it "${MARKER} <reason>"`,
+      );
+      continue;
+    }
+    const options = node.arguments.slice(1).filter((argument) => !isFunction(argument));
+    if (options.length === 0) {
+      report(
+        node,
+        `${name}() has no options: pass { windowsHide: true } or mark it "${MARKER} <reason>"`,
+      );
+    } else if (!options.some((argument) => provides(argument))) {
+      report(
+        node,
+        `${name}() options do not visibly set windowsHide: true: set it or mark the call "${MARKER} <reason>"`,
+      );
+    }
+  }
+  problems.sort((a, b) => a.line - b.line || a.column - b.column);
   return problems;
 }

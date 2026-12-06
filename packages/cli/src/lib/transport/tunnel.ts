@@ -48,6 +48,7 @@ export async function openCallbackForward(
     return null;
   };
   if (await tcpListening(port)) return skip('local port busy');
+  // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
   const child = spawn(
     opts.sshBinary ?? 'ssh',
     ssh.args('-N', '-L', `${port}:127.0.0.1:${port}`, ssh.host),
@@ -132,6 +133,7 @@ export async function openTunnel(
 
   const spawnForward = async (port: number): Promise<boolean> => {
     if (stopping) return false;
+    // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
     const child = spawn(
       sshBinary,
       ssh.args('-N', '-L', `${port}:127.0.0.1:${remotePort}`, ssh.host),

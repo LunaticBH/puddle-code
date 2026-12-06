@@ -128,6 +128,7 @@ export class SshTransport implements Transport {
     if (signal?.aborted)
       return Promise.reject(new CliError('ssh_unreachable', 'SSH authentication cancelled'));
     return new Promise((resolve, reject) => {
+      // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
       const child = spawn(
         this.ssh,
         [...this.controlArgs, ...this.keepaliveArgs, this.host, 'true'],
@@ -162,6 +163,7 @@ export class SshTransport implements Transport {
   isAlive(): Promise<boolean> {
     if (!this.hasControlMaster) return Promise.resolve(true);
     return new Promise((resolve) => {
+      // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
       const child = spawn(this.ssh, this.args('-O', 'check', this.host), {
         stdio: 'ignore',
         env: this.spawnEnv(),
@@ -184,6 +186,7 @@ export class SshTransport implements Transport {
     if (!this.hasControlMaster) return Promise.resolve();
     return new Promise((resolve) => {
       const spec = `${localPort}:127.0.0.1:${remotePort}`;
+      // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
       const child = spawn(this.ssh, this.args('-O', 'cancel', '-L', spec, this.host), {
         stdio: 'ignore',
         env: this.spawnEnv(),
@@ -195,6 +198,7 @@ export class SshTransport implements Transport {
   }
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
+    // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
     const child = spawn(this.ssh, this.args(this.host, '--', `sh -c ${shellQuote(command)}`), {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: this.spawnEnv(),
@@ -209,6 +213,7 @@ export class SshTransport implements Transport {
    * children when an SSH exec channel closes.
    */
   runAttached(command: string): RunningSshCommand {
+    // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
     const child = spawn(this.ssh, this.args(this.host, '--', `sh -c ${shellQuote(command)}`), {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: this.spawnEnv(),
@@ -238,6 +243,7 @@ export class SshTransport implements Transport {
   async copyTo(localPath: string, destPath: string): Promise<void> {
     await this.exec(`mkdir -p $(dirname ${destPath})`, { timeoutMs: 15_000 });
     await new Promise<void>((resolve, reject) => {
+      // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
       const child = spawn(this.scp, this.args(localPath, `${this.host}:${destPath}`), {
         stdio: ['ignore', 'ignore', 'inherit'],
         env: this.spawnEnv(),
@@ -252,6 +258,7 @@ export class SshTransport implements Transport {
   }
 
   openChannel(command: string): Duplex {
+    // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
     const child = spawn(
       this.ssh,
       this.args('-T', this.host, '--', `sh -c ${shellQuote(command)}`),
