@@ -56,6 +56,11 @@ try {
     await dialog.locator('[data-preflight-restarting]').innerText(),
     /MCP servers start again on personal: node/,
   );
+  // The target's remaining capacity from the profile parity report (28.44), rounded down.
+  assert.equal(
+    (await dialog.locator('[data-migration-capacity]').innerText()).trim(),
+    'personal has 62% left in its tightest usage window.',
+  );
   const wait = dialog.getByRole('button', { name: 'Wait' });
   const anyway = dialog.getByRole('button', { name: 'Switch anyway' });
   assert.ok(await anyway.isEnabled());
@@ -192,8 +197,10 @@ try {
   const oldState = await old.evaluate(() => ({
     requests: window.migrationPreflightFixture.requests,
     reads: window.migrationPreflightFixture.preflightReads,
+    parity: window.migrationPreflightFixture.parityReads,
   }));
   assert.deepEqual(oldState.reads, []);
+  assert.deepEqual(oldState.parity, [], 'An older host is not asked for capacity');
   assert.deepEqual(
     oldState.requests.map((request) => request.body),
     [{ account_id: 2 }],
@@ -232,6 +239,11 @@ try {
   );
 
   assert.ok((await reads()).length >= 5, 'Each opening reads a fresh preflight');
+  assert.equal(
+    await page.evaluate(() => window.migrationPreflightFixture.parityReads.length),
+    1,
+    'Openings within a minute share one capacity read, since each read starts the agent',
+  );
   assert.deepEqual(errors, []);
   console.log('Migration preflight dialog checks out in both themes.');
 } finally {

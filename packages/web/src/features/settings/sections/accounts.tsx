@@ -19,6 +19,7 @@ import {
   useAccounts,
   useAgents,
   useCreateAccount,
+  useDaemonVersion,
   useDeleteAccount,
   useDirSuggestions,
   useLoginAccount,
@@ -29,6 +30,8 @@ import { useDebouncedValue } from '../../../lib/hooks/use-debounced-value';
 import { LoginDialog } from '../../accounts/LoginDialog';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { SectionTitle, SettingRow } from '../parts';
+import { ParityPanel } from './parity/ParityPanel';
+import { supportsProfileParity } from './parity/parity';
 
 /**
  * The one way to add an account (SPEC §11). The import directory is OPTIONAL:
@@ -287,6 +290,8 @@ export function AccountsSection() {
   const agents = useAgents();
   const accounts = useAccounts(profileId ?? undefined);
   const settings = useProfileSettings(profileId ?? undefined);
+  const version = useDaemonVersion();
+  const parity = supportsProfileParity(version.data?.protocol);
   const login = useLoginAccount();
   const [loginStream, setLoginStream] = useState<{
     stream: string;
@@ -360,6 +365,9 @@ export function AccountsSection() {
                 </Button>
               </div>
             </div>
+            {parity && profileId !== null && agentAccounts.length > 0 && (
+              <ParityPanel profileId={profileId} agent={agent} />
+            )}
           </div>
         );
       })}

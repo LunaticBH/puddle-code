@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c and P15a built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a and P15b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -805,3 +805,15 @@ Taken 2026-12-05.
 - The adapter hook for connectors is an object, `connectors: { manageUrl, list(account) }`. No hook is named `inspect`.
 - The routes live in `http/routes/parity.ts`, mounted beside the profile routes under `/api/profiles`, because `profiles.ts` was already near 300 lines.
 - Something in the design is weaker than it reads: the parity GET starts up to two Claude processes per account (`auth status` and `/usage`, at most four accounts at once), so a panel that polls it would start many. P15b should fetch on open and on an explicit refresh only. The `/usage` cache bounds the second process to once per five minutes per account, but `auth status` is not cached.
+
+2026-12-06, P15b:
+
+- The panel is a "Compare accounts" disclosure under each agent's account list in Settings → Accounts, closed by default. It reads the report only when opened and on Refresh, as the P15a note asks, and never on a timer, on focus or on reconnect. The report is cached for a minute so the panel and the move dialog share a read. The design named the panel "Profile accounts" and did not say when it reads.
+- The move dialog's remaining capacity, which the P11b, P14a and P15a notes left here, is built in P15b. The route has no per-account filter, so opening the dialog starts the login check for every account of the agent, not only the target. The one-minute cache bounds repeated openings.
+- A target the parity check calls logged out reads "not logged in to a subscription", not "the move will be refused". The parity check ignores API keys in the daemon's environment, while the migration's own check is `checkLoggedIn`, which does not. An owner who runs on an API key can still move there.
+- "Use shared" is offered for a `missing` copy as well as a `local_change`, and "Make this the shared version" for an `extra` copy as well as a `local_change`. The design named only the local change. Both need both digests in the report, and the panel sends them back as the P4b review asks. Skills, settings keys and conflicts are information only, since the daemon answers 404 or 409 for them.
+- Both actions ask for confirmation in a dialogue first. The design did not say. Reset discards the account's copy and adopt reaches every account.
+- The tray also has "Apply shared config", which the P7 note said the owner needed once the files are edited by hand. It appears only while shared config is on.
+- The connectors answer is kept in the cached report until the next read, which says `not_checked` again. "Manage connectors" appears once any account was checked, not only next to missing names.
+- `useProfileParity` lives in `lib/queries/parity-queries.ts`, since the settings panel and the session menu's dialog both use it. The dialog imports the panel's text rules from `settings/sections/parity/parity.ts`.
+- Nothing in the design turned out wrong in this package. The browser checks ran against fixture data only, so the copy has not been read beside a real report.

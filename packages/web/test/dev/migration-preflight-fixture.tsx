@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import {
   accountSchema,
   migrationPreflightSchema,
+  profileParitySchema,
   sessionSchema,
   type MigrationPreflight,
 } from '@puddle/shared';
@@ -22,6 +23,7 @@ import '../../src/features/workspace/sessions/session-sidebar.css';
  * Synthetic data only: two accounts of one agent and four agent sessions on the first, each
  * with its own migration preflight. `?protocol=28.41` serves a host from before the preflight.
  * Every non-GET request is recorded in `requests`, and a migration answers like the daemon.
+ * The profile parity report gives `personal` 62 percent left, and each read is recorded.
  */
 const accounts = ['work', 'personal'].map((label, index) =>
   accountSchema.parse({
@@ -60,6 +62,35 @@ const sessions = [
   agentSession(3, 'Processes not checked', 'waiting_input'),
   agentSession(4, 'Changes after review', 'waiting_input'),
 ];
+const parityAccount = (id: number, label: string, remaining: number) => ({
+  account_id: id,
+  label,
+  logged_in: true,
+  login_check: 'checked',
+  retention_days: 3650,
+  usage: {
+    windows: null,
+    captured_at: null,
+    live_report: null,
+    remaining_percentage: remaining,
+    source: 'usage',
+  },
+  config: {
+    shared_config: false,
+    error: null,
+    categories: Object.fromEntries(
+      ['claude_md', 'skills', 'agents', 'output_styles', 'settings', 'mcp_servers', 'memory'].map(
+        (category) => [category, { checked: false, items: [] }],
+      ),
+    ),
+  },
+  connectors: { state: 'not_checked', names: [], missing: [] },
+});
+const parity = profileParitySchema.parse({
+  agent_type: 'claude-code',
+  connectors_url: null,
+  accounts: [parityAccount(1, 'work', 4), parityAccount(2, 'personal', 62.6)],
+});
 const fingerprint = (digit: string) => digit.repeat(64);
 const entry = (pid: number, command: string, kind: 'mcp' | 'process', term = 'agent') => ({
   pid,
@@ -122,6 +153,7 @@ export function mountMigrationPreflightFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
   const requests: RecordedRequest[] = [];
   const preflightReads: string[] = [];
+  const parityReads: string[] = [];
   const [major, minor] = (new URLSearchParams(location.search).get('protocol') ?? '')
     .split('.')
     .map(Number);
@@ -140,6 +172,10 @@ export function mountMigrationPreflightFixture() {
           );
         }
         return Response.json({ ...version, protocol });
+      }
+      if (method === 'GET' && path === `/api/profiles/${profile.id}/parity?agent=claude-code`) {
+        parityReads.push(path);
+        return Response.json(parity);
       }
       const preflight = /^\/api\/sessions\/([^/]+)\/migrate\/preflight$/.exec(path);
       if (method === 'GET' && preflight) {
@@ -206,7 +242,13 @@ export function mountMigrationPreflightFixture() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { sessions: sessions.map((session) => session.id), requests, preflightReads, state };
+  return {
+    sessions: sessions.map((session) => session.id),
+    requests,
+    preflightReads,
+    parityReads,
+    state,
+  };
 }
 
 function conflict() {

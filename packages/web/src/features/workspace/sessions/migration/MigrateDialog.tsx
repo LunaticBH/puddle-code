@@ -5,6 +5,11 @@ import { migrationPreflightSchema, type Account, type Session } from '@puddle/sh
 import { api, ApiError } from '../../../../lib/transport/api';
 import { toastError } from '../../../../lib/transport/errors';
 import { useDaemonVersion, useMigrateSession } from '../../../../lib/queries/queries';
+import { useProfileParity } from '../../../../lib/queries/parity-queries';
+import {
+  parityTargetCapacity,
+  supportsProfileParity,
+} from '../../../settings/sections/parity/parity';
 import { Button } from '../../../../components/ui/button';
 import {
   Dialog,
@@ -25,7 +30,9 @@ import {
  * Confirms a move to another account of the same agent (SPEC §5). Mounted only while open.
  * On a host with the migration preflight (28.42) it first shows what the switch would
  * interrupt, then sends the reviewed fingerprint. Wait closes without a request, and a
- * review the daemon finds changed is shown again rather than retried.
+ * review the daemon finds changed is shown again rather than retried. From 28.44 it also
+ * shows the target's remaining capacity from the profile parity report, which never gates
+ * the move.
  */
 export function MigrateDialog({
   session,
@@ -56,6 +63,16 @@ export function MigrateDialog({
     staleTime: 0,
     gcTime: 0,
   });
+  // Shared with the Settings panel's cache, so repeated openings start the agent once a minute.
+  const parity = useProfileParity(
+    target.profile_id,
+    target.agent_type,
+    supportsProfileParity(version.data?.protocol),
+  );
+  const capacity = parityTargetCapacity(
+    target.label,
+    parity.data?.accounts.find((account) => account.account_id === target.id),
+  );
   const [changed, setChanged] = useState(false);
   const review = supported && query.data ? preflightReview(query.data) : null;
   const ready = known && (!supported || (review !== null && !query.isFetching && !query.isError));
@@ -98,6 +115,14 @@ export function MigrateDialog({
             running it is stopped first, then resumed on the new account.
           </DialogDescription>
         </DialogHeader>
+        {capacity && (
+          <p
+            className={capacity.tone === 'warning' ? 'text-sm text-warning' : 'text-sm'}
+            data-migration-capacity
+          >
+            {capacity.text}
+          </p>
+        )}
         {host === 'unknown' && (
           <p role="alert" className="text-sm text-warning" data-migration-version-failed>
             The host&rsquo;s version could not be read, so what switching would interrupt is not
