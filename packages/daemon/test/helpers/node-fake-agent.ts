@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
@@ -79,10 +79,18 @@ else start();
 
 let script: string | null = null;
 
-/** The script, written once per test worker. */
+/** The script, written once per test worker and removed when the worker exits. */
 function agentScript(): string {
   if (script === null) {
-    script = join(mkdtempSync(join(tmpdir(), 'puddle-fake-agent-')), 'agent.mjs');
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-fake-agent-'));
+    process.once('exit', () => {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // A straggling agent still holding it on Windows: the temp directory's own cleanup.
+      }
+    });
+    script = join(dir, 'agent.mjs');
     writeFileSync(script, SOURCE);
   }
   return script;
