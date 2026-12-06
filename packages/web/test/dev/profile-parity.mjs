@@ -6,8 +6,8 @@ import { contrastRatio } from '../../scripts/contrast.mjs';
 
 // The profile parity panel in Settings → Accounts (SPEC §5, "Profile parity"; 28.44): read
 // only on open and on Refresh, one island per account, the owner actions with the digests
-// the owner saw, a changed item refreshed rather than retried, Apply, the connectors check,
-// both themes, phone width, and a host from before the route.
+// the owner saw, only adopt for an MCP server, a changed item refreshed rather than retried,
+// Apply, the connectors check, both themes, phone width, and a host from before the route.
 // Set SCREENSHOT_DIR to keep one picture per theme.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -41,7 +41,7 @@ try {
   assert.equal((await work.locator('[data-parity-login]').innerText()).trim(), 'Logged in');
   assert.equal((await work.locator('[data-parity-capacity]').innerText()).trim(), '62% left');
   assert.match(await work.locator('[data-parity-retention]').innerText(), /3650 days/);
-  assert.match(await work.locator('[data-parity-in-sync]').innerText(), /4 items in sync/);
+  assert.match(await work.locator('[data-parity-in-sync]').innerText(), /5 items in sync/);
   assert.equal(await work.locator('[data-parity-item]').count(), 0, 'Nothing to review in work');
   assert.equal(await work.getByRole('button').count(), 0, 'No item actions in sync');
   assert.equal((await personal.locator('[data-parity-login]').innerText()).trim(), 'Not logged in');
@@ -49,12 +49,12 @@ try {
     (await personal.locator('[data-parity-capacity]').innerText()).trim(),
     'Capacity unknown',
   );
-  assert.match(await personal.innerText(), /MCP servers and Memory are not compared yet/);
+  assert.match(await personal.innerText(), /Memory is not compared yet/);
   assert.equal(await personal.locator('[data-parity-in-sync]').count(), 0, 'No "0 in sync" line');
 
   // Each item that needs a look, with only the actions the daemon accepts for it.
   const row = (name) => personal.locator('[data-parity-item]').filter({ hasText: name });
-  assert.equal(await personal.locator('[data-parity-item]').count(), 5);
+  assert.equal(await personal.locator('[data-parity-item]').count(), 7);
   const actions = async (name) =>
     (await row(name).getByRole('button').allInnerTexts()).map((text) => text.trim());
   assert.match(await row('CLAUDE.md').innerText(), /Changed in this account/);
@@ -67,6 +67,12 @@ try {
   assert.deepEqual(await actions('deploy'), [], 'Skills are information only');
   assert.match(await row('model').innerText(), /Changed in this account/);
   assert.deepEqual(await actions('model'), [], 'Settings keys have no owner action');
+  // An MCP server is only ever added to the shared file: Use shared would write the
+  // account's .claude.json while a session may run there, so it is never offered.
+  assert.match(await row('github').innerText(), /Not applied yet/);
+  assert.deepEqual(await actions('github'), [], 'A server not applied yet has no action');
+  assert.match(await row('local-db').innerText(), /Only in this account/);
+  assert.deepEqual(await actions('local-db'), ['Make this the shared version']);
 
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {
@@ -145,9 +151,19 @@ try {
   }
   await page.setViewportSize({ width: 900, height: 900 });
 
+  // A server's dialogue says when each account receives it, never "applied to every account".
+  await row('local-db').getByRole('button', { name: 'Make this the shared version' }).click();
+  let dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /added to the shared MCP servers/);
+  assert.match(await dialog.innerText(), /once no session runs on that account/);
+  assert.doesNotMatch(await dialog.innerText(), /applied to every account/);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
+
   // Use shared: confirmed in a dialogue, sent once with the digests the owner saw.
   await row('CLAUDE.md').getByRole('button', { name: 'Use shared' }).click();
-  let dialog = page.getByRole('dialog');
+  dialog = page.getByRole('dialog');
   await dialog.waitFor();
   assert.match(await dialog.innerText(), /personal/);
   assert.match(await dialog.innerText(), /what was changed there is lost/);
@@ -250,6 +266,24 @@ try {
   assert.match(await personal.locator('[data-parity-connectors]').innerText(), /not logged in/i);
   const manage = panel.getByRole('link', { name: 'Manage connectors' });
   assert.equal(await manage.getAttribute('href'), 'https://claude.ai/customize/connectors');
+
+  // Make this the shared version for a server: sent once, with the digests the owner saw.
+  await row('local-db').getByRole('button', { name: 'Make this the shared version' }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Make this the shared version' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.profileParityFixture.parityReads.length === 6);
+  assert.deepEqual((await requests()).at(-1), {
+    method: 'POST',
+    path: `${sharedConfig}/adopt`,
+    body: {
+      account_id: 2,
+      category: 'mcp_servers',
+      name: 'local-db',
+      expected_account_sha256: digest('f'),
+      expected_shared_sha256: null,
+    },
+  });
 
   // No polling: the reads counted above are all there are.
   const settled = await reads();

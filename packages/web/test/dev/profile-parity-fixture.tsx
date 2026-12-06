@@ -66,7 +66,8 @@ const categories = (items: Partial<Record<SharedConfigCategory, ParityConfigItem
     all.map((category) => [
       category,
       {
-        checked: category !== 'mcp_servers' && category !== 'memory',
+        // The host compares Claude's MCP servers. Memory is not compared yet.
+        checked: category !== 'memory',
         items: items[category] ?? [],
       },
     ]),
@@ -109,6 +110,7 @@ const parity = profileParitySchema.parse({
           agents: [item('agents/review.md', 'in_sync')],
           skills: [{ name: 'deploy', state: 'in_sync' }],
           settings: [item('model', 'in_sync')],
+          mcp_servers: [item('github', 'in_sync', digest('e'), digest('e'))],
         }),
       },
       connectors: notChecked,
@@ -131,6 +133,10 @@ const parity = profileParitySchema.parse({
           ],
           skills: [{ name: 'deploy', state: 'conflict' }],
           settings: [item('model', 'local_change', digest('d'), digest('a'))],
+          mcp_servers: [
+            item('github', 'missing', null, digest('e')),
+            item('local-db', 'extra', digest('f'), null),
+          ],
         }),
       },
       connectors: notChecked,

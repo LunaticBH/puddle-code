@@ -436,6 +436,7 @@ Each package adds its test files, the harness and the result here.
 - Seen failing first: all 7 new tests failed before the code changed, on unmet expectations (the server written under a probe, a file created, no `too_large`, no probe counted).
 - Neighbours: the whole `test/agents/` folder, `sessions/terminal-agent-monitor.test.ts`, `sessions/pre-launch.test.ts`, `http/shared-config-routes.test.ts` and `http/parity-routes.test.ts` (58 files: 54 passed, 4 skipped, 654 tests passed).
 - `pnpm typecheck` and `pnpm lint` exit 0.
+- The UI-preview parity fixture now compares MCP servers: `work` has one in sync, and `personal` has one not applied yet and one of its own. `packages/web/test/dev/profile-parity.mjs` checks that the server not applied yet has no action, the account's own server offers only "Make this the shared version", its dialogue says each account receives it once no session runs there, and confirming sends one adopt with category `mcp_servers` and the digests shown. Run against `vite --mode ui-preview` in the WSL clone, with `chromium.launch` pointed at the installed headless shell build through a preload kept outside the repository. Nothing was downloaded. Seen failing first with the previous fixture (the in-sync count did not match). `test/settings/parity.test.ts` and `test/lib/queries/parity-queries.test.ts` pass.
 
 ## Manual script
 
@@ -462,7 +463,7 @@ Each package lists here what it could not verify and why.
 - A real Claude reading the merged servers. That `claude` starts a user-scope server from `.claude.json`'s `mcpServers` written by another process, and shows it in `/mcp`, rests on the key name seen with `claude mcp add-json --scope user` on 2.1.303. Not run with a signed-in account.
 - Claude's own rewrites of `.claude.json`. The merge writes only while no Puddle session runs on the account, because a running Claude may write back an older copy of the whole file. A `claude` started outside Puddle with the account's config dir is not seen by the activity check, so a merge can still race it. Whether Claude merges or overwrites on its rewrites was not checked.
 - Claude's validation of a server entry. Puddle only requires a non-empty `command` or `url`. A server Claude refuses for another reason (a bad `type`, a malformed `headers`) is written as it is, and what Claude then does with the rest of `.claude.json` was not checked.
-- The parity panel with real server items. The web unit test covers which actions are offered and the dialogue text. The browser fixture still lists MCP servers as not compared, and no browser script was run for this package.
+- The parity panel with real server items. The browser script runs against fixture data only, added in the review.
 - A `.claude.json` removed between the existence check and the write. Fixed in the review: the absence check is now part of the write's own read. The race itself is exercised only on `updateJsonFile`, not through a real Claude save.
 - `claude` processes that a probe leaves behind. A probe counts as running until its own process exits. A child it starts that outlives it (an MCP server started by `claude mcp list`) is not counted. Those servers are not known to write `.claude.json`.
 - Windows. Nothing here is platform specific beyond the atomic rename, whose EPERM and EBUSY retry belongs to the `integration` branch.
