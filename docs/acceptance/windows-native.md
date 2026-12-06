@@ -1379,3 +1379,67 @@ Still open: product code can show a console window when it is started from a pro
 console (the desktop app, a scheduled task, a detached frontend). The gates do not reproduce that,
 because their owners get a hidden console. Package S3-W hides every such site and adds a lint
 check.
+
+### S3-W No console windows on the user's desktop
+
+Built on top of `40407987`:
+
+- Every product `child_process` spawn sets `windowsHide`, or carries a `windows-hide-exempt:`
+  comment with its reason. Hidden now: every git call (`git/exec.ts`), the agent CLI probes and
+  spawns in `agents/agent-process.ts`, Windows compile commands, the puddlang runner, huddle workers
+  and huddle fixture runs, the CLI's detached frontend and refresh, the update continuation's
+  updater, the standalone CLI installer, `LocalTransport`, the desktop packaging script and the
+  build and smoke scripts. Exempt with a reason: POSIX-only tools (`ps`, `lsof`, `ss`, `flock`,
+  `systemctl`, `launchctl`, `sysctl`, `xprop`, `xcrun`, `readelf`, the macOS desktop update and
+  the Linux AppImage install), and two GUI programmes that must stay visible.
+- The browser opener on Windows is now System32 `rundll32.exe url.dll,FileProtocolHandler <url>`
+  rather than `cmd /c start "" <url>`. rundll32 is a GUI programme, so no console exists to flash,
+  and it is not hidden, since `windowsHide` would hand SW_HIDE on to the browser. The URL no longer
+  passes through cmd.exe, whose parser cut a URL at `&`. Explorer (`file-manager.ts`) is not hidden
+  for the same reason.
+- ssh and scp (`transport/ssh.ts`, `transport/tunnel.ts`) are hidden only when a graphical
+  embedder supplies askpass (`SshTransport.hideConsole`). The terminal CLI keeps sharing its own
+  console, where Windows OpenSSH reads passwords, so prompts are unchanged.
+- `puddle upgrade cli` and `puddle remove cli` start npm through `spawnNpm`
+  (`cli/manage-cli.ts`), which uses the shared `resolveSpawn`: POSIX runs `npm` as before, and
+  Windows runs the `npm.cmd` batch file through cmd.exe with checked quoting, hidden.
+- `detached` stays on the CLI's detached frontend and on the detached test owners. A Windows child
+  that is not detached joins libuv's kill-on-close job and would end when its launcher exits, so
+  dropping `detached` to get a hidden console would break the frontend's survival. A detached
+  child has no console at all, which is why everything it starts must hide its own console, and
+  the guard below enforces that.
+- `scripts/check-windows-hide.mjs`, run by `pnpm lint`, parses `packages/*/src`,
+  `packages/*/scripts` and `scripts/` with the TypeScript compiler and refuses a call of `spawn`,
+  `spawnSync`, `exec`, `execSync`, `execFile`, `execFileSync` or `fork` (named, namespace, default,
+  dynamic and promisified forms, and `(injected ?? spawn)(…)`) whose options do not visibly set
+  `windowsHide`. It follows options through variables, spreads, `x.windowsHide = …` assignments and
+  local helper functions, accepts a Windows-only conditional spread, and reports a spawn function
+  passed on as a value. Test files are held to `scripts/lib/windows-hide/test-baseline.json`, a
+  count per file that may only go down: 103 unhidden test calls in 53 files remain, most of them
+  POSIX-only tests (install scripts, fake ssh, `ps`). The detached fixture owners and the helpers the
+  audit named (runtime fixture, runtime daemon, huddle launch and spawn service, live-runtime,
+  release, huddle owner process, git fixtures, huddle execution, hook commands) now hide their
+  children. Spawn calls inside embedded script text (template strings, such as the Claude job hook
+  dispatcher and the POSIX headless driver) are not seen by the guard.
+
+Tests: `scripts/lib/windows-hide/check.test.mjs` (10 cases, `node --test`, also in CI);
+`packages/cli/test/serve/browser.test.ts`, `packages/cli/test/cli/manage-cli-npm.test.ts` (the
+Windows npm.cmd case runs on Windows only, since the PATH lookup follows the host) and
+`packages/cli/test/transport/ssh-console.test.ts`, each asserting the options passed to an
+injected or mocked spawn; `packages/daemon/test/worktrees/git-exec-console.test.ts` for git and
+the POSIX agent spawn options (only `windowsHide` added).
+
+Run on Windows: typecheck and lint pass, the shared tests pass (54 files, 445 tests), the new CLI
+and daemon tests pass. Gate parts 2 and 3 passed (100 files each). Part 1 failed twice on
+`runtime/execution/codex.test.ts` with `SqliteError: database is locked` at its ledger
+`compareGrant` (line 102), the flake recorded in the earlier re-checks, and passed alone three
+times. `pty/windows-pty-teardown.test.ts` failed one case on its first run and passed 24 of 24 on
+the second. The window watcher logged nothing between 17:20 and the end of the runs, no leftover
+process was reported, and none was found afterwards. `git-exec-console` joined the gate (301
+files).
+
+Not verified: the every-OS cases on Linux and macOS are to be run there. Most CLI test files
+around the changed modules do not run on Windows today (fake ssh scripts with shebangs fail with
+`EFTYPE`, POSIX mode bits, Linux paths). The real browser, Explorer, npm and ssh openings were not
+run, by design. Each hidden git call now gets a hidden console host of its own on Windows, whose
+cost was not measured.
