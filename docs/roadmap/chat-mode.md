@@ -1,6 +1,6 @@
 # Chat mode
 
-Status: design, 2026-12-06. Nothing is built. This document merges three area designs (transcript reading, the chat pane, the controls around the conversation) into one plan. The area designs were working notes and are not in the repository. Delivery and verification will be tracked in `docs/acceptance/chat-mode.md`, which does not exist yet.
+Status: design, 2026-12-06. C1 (the fact capture script and the acceptance skeleton) is built. Nothing else is. This document merges three area designs (transcript reading, the chat pane, the controls around the conversation) into one plan. The area designs were working notes and are not in the repository. Delivery and verification are tracked in `docs/acceptance/chat-mode.md`.
 
 Branch: `chat-mode`, the same worktree as phase 1. Application protocol is 28.44 (`packages/shared/src/protocol.ts:399`, comment line 398 names the parity route, phase 1 P15a). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest migration is `054-auto-continue.ts` (`packages/daemon/src/db/migrations/`).
 
@@ -653,3 +653,5 @@ Nothing was rejected outright. The partial corrections are in findings 3 (the co
 ## Deviations
 
 Packages append dated notes here when the design turned out wrong or a later package needs to know something.
+
+- **2026-12-06, C1.** `packages/daemon/scripts/transcript-shapes.mjs` prints a few things beyond the list in C1's entry, all structural: tool names (MCP names collapsed to `mcp`), whether a thinking block holds text, where each record's parent and `logicalParentUuid` sit among earlier records (`prev`, `-k`, `unseen`, never the uuid), where `last-prompt.leafUuid` points, the block order within one response, the `resetsAt` unit (seconds or milliseconds, never the value) and fixed marks for in-band tags such as `<command-name>`. These serve R1, R4, R5, R6, R13 and R14. Values are printed only for a fixed list of enum-like fields and only when they are one short identifier. An MCP tool's `toolUseResult` keys are counted, not named, because the tool chooses them. The script reads only `.jsonl` files and refuses any file inside `~/.claude`, so the sibling `agent-<hex>.json` that R6 names is not covered and has to be recorded another way. It notices a replacement only when the file shrinks or the 256 bytes before its read position change.

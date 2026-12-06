@@ -11,6 +11,7 @@ packages/
 ├── shared/    # the protocol package: zod schemas for REST + WS messages (the single source of
 │              # truth for API shapes) + PROTOCOL_VERSION — read its PROTOCOL.md before schema changes
 ├── daemon/    # puddled: Hono HTTP/WS server, PTY manager, worktree manager, SQLite
+│   ├── scripts/transcript-shapes.mjs # structure-only Claude transcript tail for chat-mode facts
 │   ├── src/storage/      # capacity monitoring, admission checks and bounded runtime persistence recovery
 │   ├── src/security/     # private host control, process claims, connection leases and resource revocation
 │   ├── src/updates/operations/ # durable host-update state, exact approval/dispatch and bounded history
