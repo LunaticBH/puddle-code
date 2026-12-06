@@ -6,12 +6,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   type RuntimeEventPage,
   type RuntimeRetainedEvent,
+  type RuntimeState,
   type RuntimeTerminal,
   type TranscriptEvent,
 } from '@puddle/shared';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
+import { ProjectStore } from '../../../src/db/stores/projects.js';
+import type { RuntimeControls } from '../../../src/runtime/controller/controls.js';
+import { migrateSessionAccount } from '../../../src/sessions/migration/service.js';
+import type { MarkerFileSync } from '../../../src/sessions/onboarding.js';
 import { followTranscriptContinuity } from '../../../src/sessions/transcript/continuity.js';
 import {
   TranscriptFollowers,
@@ -294,6 +299,85 @@ describe.skipIf(!linkable)('continuity across switches', () => {
     second.release();
   });
 
+  it('marks a followed chat only after the real migration moved the account', async () => {
+    const ref = randomUUID();
+    await conversation(ref, 3, 'before').write(transcriptPath(ref));
+    start(ref);
+    f.sessions.setStatus(f.session.id, 'running');
+    f.db
+      .prepare("UPDATE runtime_bindings SET state = 'running' WHERE runtime_id = ?")
+      .run(f.binding.runtime_id);
+    const followed = follow(f.session.id);
+    await settle(f.session.id);
+    const before = await service.page(f.session.id, {});
+
+    // The account each marking record sees as it is recorded.
+    const seen: { type: string; account: number | null }[] = [];
+    const stopSeeing = f.events.onRecord((sessionId, type) => {
+      if (sessionId === f.session.id)
+        seen.push({ type, account: f.sessions.get(sessionId).account_id });
+    });
+    const state = {
+      identity: f.launch.identity,
+      history: { current: { id: f.binding.active_segment_id, agent_session_ref: ref } },
+      agent: { agent_session_ref: ref },
+    } as RuntimeState;
+    const heardAtResume: FollowerEvent[] = [];
+    // A shim binary that is never run, and a target that shares the store.
+    const adapter = { ...claudeCode, binary: '/bin/sh', hasConversation: async () => true };
+    await migrateSessionAccount(
+      {
+        ...f,
+        accounts,
+        projects: new ProjectStore(f.db),
+        adapters: new AdapterRegistry([adapter]),
+        runtimeControls: {
+          stop: async (
+            _id: string,
+            _authority: () => boolean,
+            review?: (state: RuntimeState) => void | Promise<void>,
+          ) => {
+            await review?.(state);
+            f.runtimes.finish(f.binding.runtime_id, 'exited', () =>
+              f.sessions.setStatus(f.session.id, 'exited'),
+            );
+          },
+        } as unknown as RuntimeControls,
+        onboarding: { watch: () => undefined } as unknown as MarkerFileSync,
+      },
+      f.session.id,
+      otherAccount,
+      () => true,
+      {
+        checkLoggedIn: async () => undefined,
+        kill: async () => f.sessions.get(f.session.id),
+        resume: async () => {
+          // The resume runs on the target account, before `migrated` is recorded.
+          expect(f.sessions.get(f.session.id).account_id).toBe(otherAccount);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          heardAtResume.push(...followed.heard);
+        },
+      },
+    );
+    stopSeeing();
+    expect(heardAtResume).toEqual([]);
+    expect(seen.filter(({ type }) => type === 'migrated')).toEqual([
+      { type: 'migrated', account: otherAccount },
+    ]);
+
+    // The chat hears the marker, follows the file through the new account's
+    // link without a reset, and its next pull carries the account switch.
+    await until(() => followed.heard.some((event) => event.type === 'marked'));
+    await followers.get(f.session.id)!.idle();
+    expect(followed.heard.every((event) => event.type !== 'reset')).toBe(true);
+    const pulled = await service.page(f.session.id, { after: before.newer! });
+    expect(pulled.entries).toEqual([]);
+    expect(markers(pulled.events)).toEqual([
+      { marker: 'account_switch', from: 'fixture', to: 'second' },
+    ]);
+    followed.release();
+  });
+
   it('keeps earlier history across a compaction in a resumed session', async () => {
     const ref = randomUUID();
     const builder = conversation(ref, 4, 'early');
@@ -332,7 +416,7 @@ describe.skipIf(!linkable)('continuity across switches', () => {
     expect(markers([...events.values()])).toEqual([{ marker: 'resumed' }]);
   });
 
-  it('finds a transcript that appears later at once when the project reports a change', async () => {
+  it('finds a transcript that appears later within a second when the project reports a change', async () => {
     const ref = randomUUID();
     start(ref);
     // Idle, so the first retry after a missing file comes 6 s later.
