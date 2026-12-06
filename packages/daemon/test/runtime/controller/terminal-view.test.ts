@@ -48,27 +48,35 @@ it('delivers snapshot plus later output exactly once and resizes only after repl
   }
 });
 
-it('replays an observer with the PTY size and never resizes for it', async () => {
+it('replays an observer with the owner live PTY size and never resizes for it', async () => {
   const f = fixture();
   try {
     const start = f.view.start();
     f.finish();
     await start;
+    // The recorded observation says 80x24, but an earlier daemon resized the
+    // PTY since: the replay reports the grid the owner holds now.
     expect(f.send.mock.calls.map(([m]) => m)).toEqual([
       {
         t: 'replay',
         session: f.session.id,
         term: 'agent',
         data: 'snapshot-through-five',
-        cols: 80,
-        rows: 24,
+        cols: 132,
+        rows: 50,
       },
     ]);
-    expect(f.client.request.mock.calls.map(([request]) => request.t)).toEqual(['snapshot']);
+    // The size is read after the snapshot, so a resize in between is followed
+    // by the redraw it causes.
+    expect(f.client.request.mock.calls.map(([request]) => request.t)).toEqual([
+      'snapshot',
+      'inspect',
+    ]);
     // An observer still types like any viewer; only geometry is left alone.
     await f.view.input('typed');
     expect(f.client.request.mock.calls.map(([request]) => request.t)).toEqual([
       'snapshot',
+      'inspect',
       'input',
     ]);
   } finally {
@@ -91,8 +99,61 @@ it('replays a later observer at the size another viewer last set', async () => {
       'snapshot',
       'resize',
       'snapshot',
+      'inspect',
     ]);
   } finally {
+    await f.close();
+  }
+});
+
+it('replays an observer without a size when the owner cannot report one', async () => {
+  const f = fixture();
+  try {
+    const original = f.client.request.getMockImplementation()!;
+    f.client.request.mockImplementation((request) =>
+      request.t === 'inspect' ? Promise.reject(new Error('Lost reply')) : original(request),
+    );
+    const start = f.view.start();
+    f.finish();
+    await start;
+    // Never the stale recorded 80x24: the browser keeps its own grid instead.
+    const [replay] = f.send.mock.calls[0]!;
+    expect(replay).toEqual({
+      t: 'replay',
+      session: f.session.id,
+      term: 'agent',
+      data: 'snapshot-through-five',
+    });
+    expect(f.reconnect).not.toHaveBeenCalled();
+    expect(f.client.request.mock.calls.map(([request]) => request.t)).toEqual([
+      'snapshot',
+      'inspect',
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it('replays a historical observer without the recorded size', async () => {
+  const f = fixture();
+  const send = vi.fn();
+  const view = new RuntimeTerminalView(f.terminals, f.view.address, null, {
+    valid: () => true,
+    send,
+    reconnect: vi.fn(),
+  });
+  try {
+    vi.spyOn(f.terminals, 'checkpoint').mockResolvedValue('historical screen');
+    await view.start();
+    expect(send).toHaveBeenCalledWith({
+      t: 'replay',
+      session: f.session.id,
+      term: 'agent',
+      data: 'historical screen',
+    });
+    expect(f.client.request).not.toHaveBeenCalled();
+  } finally {
+    view.dispose();
     await f.close();
   }
 });

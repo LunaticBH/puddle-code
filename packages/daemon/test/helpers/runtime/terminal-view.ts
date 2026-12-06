@@ -29,9 +29,30 @@ export function terminalViewFixture(buffers = new RuntimeTerminalBuffers()) {
   const pending = new Promise<RuntimeResponse>((resolve) => {
     snapshot = resolve;
   });
+  // The owner's live grid. It differs from the recorded observation above, as
+  // after an earlier daemon resized the PTY: an inspect reports the live one.
+  const live = { cols: 132, rows: 50 };
   const client = Object.assign(new EventEmitter(), {
-    request: vi.fn((request: { t: string; data?: string }): Promise<RuntimeResponse> =>
-      request.t === 'snapshot' ? pending : Promise.resolve({ t: 'ok', id: randomUUID() }),
+    request: vi.fn(
+      (request: {
+        t: string;
+        data?: string;
+        cols?: number;
+        rows?: number;
+      }): Promise<RuntimeResponse> => {
+        if (request.t === 'snapshot') return pending;
+        if (request.t === 'resize') Object.assign(live, { cols: request.cols, rows: request.rows });
+        if (request.t === 'inspect')
+          return Promise.resolve({
+            t: 'state',
+            id: randomUUID(),
+            // Only the terminal list matters to a viewer; the rest is not read.
+            state: {
+              terminals: [{ term: 'agent', generation, pid: 42, exit_code: null, ...live }],
+            },
+          } as unknown as RuntimeResponse);
+        return Promise.resolve<RuntimeResponse>({ t: 'ok', id: randomUUID() });
+      },
     ),
   });
   const connections = Object.assign(new EventEmitter(), { get: () => client });

@@ -21,8 +21,6 @@ import {
 } from './terminals/buffers.js';
 
 type Address = RuntimeSegmentBinding & { generation: string; term: string };
-const MAX_REMEMBERED_SIZES = 1024;
-const sizeKey = (address: Address) => `${address.runtime_id} ${address.term} ${address.generation}`;
 interface Viewer {
   valid(): boolean;
   send(message: WsServerMessage): void;
@@ -37,13 +35,6 @@ const unavailable = () =>
 /** Multiplex private owner events; viewers retain exact immutable addresses. */
 export class RuntimeTerminals {
   private readonly views = new Set<RuntimeTerminalView>();
-  /**
-   * The last size this controller gave each live terminal generation. The
-   * owner reports sizes only in its state replies, which a resize does not
-   * refresh, so an observer's replay reads this first. Bounded by the
-   * terminals that exist: an entry goes when its runtime disconnects.
-   */
-  private readonly sizes = new Map<string, WsTerminalSize>();
   constructor(
     private readonly home: string,
     readonly runtimes: RuntimeStore,
@@ -60,37 +51,33 @@ export class RuntimeTerminals {
       client.once('disconnected', () => client.off('event', listen));
     });
     connections.on('disconnected', (id: string) => {
-      for (const key of [...this.sizes.keys()])
-        if (key.startsWith(`${id} `)) this.sizes.delete(key);
       for (const view of [...this.views])
         if (view.address.runtime_id === id && view.client) view.disconnected();
     });
   }
 
-  /** Remember a size the owner accepted for one terminal generation. */
-  resized(address: Address, size: WsTerminalSize): void {
-    const key = sizeKey(address);
-    this.sizes.delete(key);
-    // Ended generations of a still-connected owner linger; drop the oldest.
-    const oldest = this.sizes.keys().next();
-    if (this.sizes.size >= MAX_REMEMBERED_SIZES && !oldest.done) this.sizes.delete(oldest.value);
-    this.sizes.set(key, size);
-  }
-
   /**
-   * The PTY size an observer's replay reports: the last size this controller
-   * set, else the owner's live state, else the recorded observation. Null when
-   * none is known or the size lies outside what the WS messages allow.
+   * The PTY size an observer's replay reports, read from the owner's live
+   * state at replay time. The owner records every resize in that state, so
+   * this holds across daemon restarts, unlike a recorded observation or a
+   * size this controller remembers. Null without a connected owner, when the
+   * inspection fails, or when the size lies outside what the WS messages allow:
+   * the browser then keeps its own grid.
    */
-  sizeOf(address: Address, client: RuntimeClient | null): WsTerminalSize | null {
-    const same = (term: { term: string; generation: string }) =>
-      term.term === address.term && term.generation === address.generation;
-    const candidate =
-      this.sizes.get(sizeKey(address)) ??
-      client?.state?.terminals.find(same) ??
-      this.observations.get(address.runtime_id)?.terminals.find(same);
-    if (!candidate) return null;
-    const parsed = wsTerminalSizeSchema.safeParse({ cols: candidate.cols, rows: candidate.rows });
+  async liveSize(address: Address, client: RuntimeClient | null): Promise<WsTerminalSize | null> {
+    if (!client) return null;
+    let response;
+    try {
+      response = await client.request({ t: 'inspect' });
+    } catch {
+      return null;
+    }
+    if (response.t !== 'state') return null;
+    const terminal = response.state.terminals.find(
+      (term) => term.term === address.term && term.generation === address.generation,
+    );
+    if (!terminal) return null;
+    const parsed = wsTerminalSizeSchema.safeParse({ cols: terminal.cols, rows: terminal.rows });
     return parsed.success ? parsed.data : null;
   }
 
@@ -279,7 +266,12 @@ export class RuntimeTerminalView {
       this.dispose();
       return;
     }
-    const size = observe ? this.owner.sizeOf(this.address, this.client) : null;
+    // Read after the snapshot: a resize in between is followed by its redraw.
+    const size = observe ? await this.owner.liveSize(this.address, this.client) : null;
+    if (!this.valid()) {
+      this.dispose();
+      return;
+    }
     this.viewer.send({
       t: 'replay',
       session: this.address.session_id,
@@ -498,7 +490,6 @@ export class RuntimeTerminalView {
           cols,
           rows,
         });
-        this.owner.resized(this.address, { cols, rows });
       },
       true,
       true,
