@@ -42,6 +42,9 @@ export function git(
         signal: opts.signal,
         killSignal: opts.killSignal,
         encoding: 'utf8',
+        // The daemon and runtime owners may have no console: without this,
+        // every git call would open a console window on Windows.
+        windowsHide: true,
       },
       (err, stdout, stderr) => {
         if (err) {
@@ -71,7 +74,7 @@ export function gitBuffer(args: string[], opts: { cwd: string }): Promise<Buffer
     execFile(
       'git',
       args,
-      { cwd: opts.cwd, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer' },
+      { cwd: opts.cwd, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer', windowsHide: true },
       (err, stdout, stderr) => {
         if (err) {
           const code = typeof err.code === 'number' ? err.code : null;

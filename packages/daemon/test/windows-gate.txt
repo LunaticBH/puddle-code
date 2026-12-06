@@ -295,6 +295,7 @@ packages/daemon/test/updates/worker/actions.test.ts
 packages/daemon/test/updates/worker/daemon/stop.test.ts
 packages/daemon/test/updates/worker/isolation.test.ts
 packages/daemon/test/updates/worker/shutdown.test.ts
+packages/daemon/test/worktrees/git-exec-console.test.ts
 packages/daemon/test/worktrees/git-status.test.ts
 packages/daemon/test/worktrees/worktree-prune.test.ts
 packages/daemon/test/worktrees/worktrees.test.ts

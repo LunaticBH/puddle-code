@@ -251,6 +251,8 @@ export function startHuddleWorker(
         cwd: options.cwd,
         env: options.environment ?? {},
         stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+        // A console-less owner would otherwise give each worker a visible console.
+        windowsHide: true,
       },
     );
     socket = child.stdio[3] as Socket;

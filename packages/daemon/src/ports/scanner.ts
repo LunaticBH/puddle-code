@@ -87,6 +87,7 @@ export function parseSsOutput(stdout: string): Listener[] {
  */
 function execTolerant(cmd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
+    // windows-hide-exempt: POSIX only (lsof and ss; Windows lists listeners natively)
     execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' }, (err, stdout) => {
       if (err) {
         if (!stdout) {

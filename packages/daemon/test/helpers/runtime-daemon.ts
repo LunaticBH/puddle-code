@@ -77,6 +77,7 @@ const runtime: RuntimeLaunchConfiguration | false | undefined = existsSync(
             env: process.env,
             stdio: 'ignore',
             detached: true,
+            windowsHide: true,
           },
         );
         await once(child, 'spawn');

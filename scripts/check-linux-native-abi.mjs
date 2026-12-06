@@ -16,6 +16,7 @@ const nativeFiles = findNativeFiles(resolve(root));
 if (nativeFiles.length === 0) fail(`no native addons found below ${root}`);
 
 for (const nativeFile of nativeFiles) {
+  // windows-hide-exempt: Linux only (readelf)
   const versions = execFileSync('readelf', ['--version-info', nativeFile], { encoding: 'utf8' });
   const glibcVersions = [...versions.matchAll(/\bGLIBC_(\d+)\.(\d+)\b/g)].map((match) => [
     Number(match[1]),

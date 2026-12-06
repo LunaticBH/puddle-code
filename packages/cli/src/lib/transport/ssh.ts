@@ -44,6 +44,15 @@ export class SshTransport implements Transport {
   private readonly controlArgs: string[];
   private readonly keepaliveArgs: string[];
   private readonly askpassProgram: string | undefined;
+  /**
+   * `windowsHide` for every ssh/scp child. A graphical embedder (the desktop,
+   * which has no console) supplies askpass, so prompts never need a console
+   * and ssh gets a hidden one instead of a visible console window. The
+   * terminal CLI keeps sharing its own console, where Windows OpenSSH reads
+   * passwords: hiding that would move its prompts to an invisible console.
+   * Ignored on POSIX.
+   */
+  readonly hideConsole: boolean;
 
   constructor(
     readonly host: string,
@@ -53,6 +62,7 @@ export class SshTransport implements Transport {
     this.ssh = opts.sshBinary ?? 'ssh';
     this.scp = opts.scpBinary ?? 'scp';
     this.askpassProgram = opts.askpassProgram;
+    this.hideConsole = opts.askpassProgram !== undefined;
     const platform = opts.platform ?? process.platform;
     if (platform === 'win32') {
       // Windows OpenSSH has no multiplexing: every spawn may prompt again.
@@ -126,6 +136,7 @@ export class SshTransport implements Transport {
           // helper instead. The terminal CLI keeps byte-for-byte inheritance.
           stdio: this.askpassProgram === undefined ? 'inherit' : 'ignore',
           env: this.spawnEnv(),
+          windowsHide: this.hideConsole,
           signal,
         },
       );
@@ -154,6 +165,7 @@ export class SshTransport implements Transport {
       const child = spawn(this.ssh, this.args('-O', 'check', this.host), {
         stdio: 'ignore',
         env: this.spawnEnv(),
+        windowsHide: this.hideConsole,
       });
       child.on('error', () => resolve(false));
       child.on('close', (code) => resolve(code === 0));
@@ -175,6 +187,7 @@ export class SshTransport implements Transport {
       const child = spawn(this.ssh, this.args('-O', 'cancel', '-L', spec, this.host), {
         stdio: 'ignore',
         env: this.spawnEnv(),
+        windowsHide: this.hideConsole,
       });
       child.on('error', () => resolve());
       child.on('close', () => resolve());
@@ -185,6 +198,7 @@ export class SshTransport implements Transport {
     const child = spawn(this.ssh, this.args(this.host, '--', `sh -c ${shellQuote(command)}`), {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: this.spawnEnv(),
+      windowsHide: this.hideConsole,
     });
     return collectExecOutput(child, opts);
   }
@@ -198,6 +212,7 @@ export class SshTransport implements Transport {
     const child = spawn(this.ssh, this.args(this.host, '--', `sh -c ${shellQuote(command)}`), {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: this.spawnEnv(),
+      windowsHide: this.hideConsole,
     });
     let stdout = '';
     let stderr = '';
@@ -226,6 +241,7 @@ export class SshTransport implements Transport {
       const child = spawn(this.scp, this.args(localPath, `${this.host}:${destPath}`), {
         stdio: ['ignore', 'ignore', 'inherit'],
         env: this.spawnEnv(),
+        windowsHide: this.hideConsole,
       });
       child.on('error', reject);
       child.on('close', (code) => {
@@ -242,6 +258,7 @@ export class SshTransport implements Transport {
       {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: this.spawnEnv(),
+        windowsHide: this.hideConsole,
       },
     );
     const stream = Duplex.from({ readable: child.stdout, writable: child.stdin });

@@ -66,10 +66,14 @@ await stageNodeRuntime(root, stage, target);
 const home = mkdtempSync(join(tmpdir(), 'puddle-cli-smoke-'));
 try {
   const env = { HOME: home, PUDDLE_HOME: join(home, '.puddle'), PATH: '/usr/bin:/bin' };
-  const output = execFileSync(join(stage, 'puddle'), ['--version'], { env, encoding: 'utf8' });
+  const output = execFileSync(join(stage, 'puddle'), ['--version'], {
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
   if (!output.includes(version)) throw new Error(`CLI version smoke test failed: ${output}`);
-  execFileSync(join(stage, 'puddle'), ['--help'], { env, stdio: 'pipe' });
-  execFileSync(join(stage, 'pudl'), ['--help'], { env, stdio: 'pipe' });
+  execFileSync(join(stage, 'puddle'), ['--help'], { env, stdio: 'pipe', windowsHide: true });
+  execFileSync(join(stage, 'pudl'), ['--help'], { env, stdio: 'pipe', windowsHide: true });
 } finally {
   rmSync(home, { recursive: true, force: true });
 }
@@ -78,6 +82,7 @@ if (!args.includes('--stage-only')) {
   const tarball = join(out, file);
   execFileSync('tar', ['-czf', tarball, '-C', dirname(stage), name], {
     env: { ...process.env, COPYFILE_DISABLE: '1' },
+    windowsHide: true,
   });
   const digest = await sha256File(tarball);
   writeFileSync(`${tarball}.sha256`, `${digest}  ${file}\n`);

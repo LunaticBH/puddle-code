@@ -277,6 +277,7 @@ export function launchOwner(home: string, id: string, entry = 'puddler.mjs', pat
       'pipe',
     ],
     detached: true,
+    windowsHide: true,
   });
   fixtureProcesses.set(child, { home, id, entry });
   children.push(child);

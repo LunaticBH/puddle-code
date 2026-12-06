@@ -384,6 +384,7 @@ describe('independent huddle owner process', () => {
         env: environment(f.home),
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
+        windowsHide: true,
       },
     );
     children.push(child);

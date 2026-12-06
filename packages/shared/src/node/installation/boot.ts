@@ -110,6 +110,7 @@ export async function readHostBootIdentity(
       value = await (
         options.darwin ??
         (async () => {
+          // windows-hide-exempt: macOS only (sysctl)
           const result = await execute('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], {
             timeout: 3000,
             maxBuffer: 128,

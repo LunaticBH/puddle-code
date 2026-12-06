@@ -96,7 +96,9 @@ export async function execAgent(
   hooks: ExecAgentHooks = {},
 ): Promise<{ stdout: string; stderr: string }> {
   const spec = agentSpawnSpec(file, args, { ...options, encoding: 'utf8' as const }, platform);
-  if (platform !== 'win32') return execFileAsync(spec.file, spec.args, spec.options);
+  if (platform !== 'win32') {
+    return execFileAsync(spec.file, spec.args, { ...spec.options, windowsHide: true });
+  }
   return execAgentTree(spec, hooks);
 }
 
@@ -125,7 +127,7 @@ function execAgentTree(
     const startedAtMs = Date.now();
     let child: ChildProcess;
     try {
-      child = spawn(spec.file, spec.args, { ...rest, stdio: 'pipe' });
+      child = spawn(spec.file, spec.args, { ...rest, stdio: 'pipe', windowsHide: true });
     } catch (error) {
       reject(error);
       return;
@@ -213,7 +215,7 @@ export function spawnAgent(
   platform: NodeJS.Platform = process.platform,
 ): ChildProcess {
   const spec = agentSpawnSpec(file, args, options, platform);
-  return spawn(spec.file, spec.args, spec.options);
+  return spawn(spec.file, spec.args, { ...spec.options, windowsHide: true });
 }
 
 /**

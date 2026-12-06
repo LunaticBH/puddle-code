@@ -230,6 +230,7 @@ function childrenByParent(entries: Iterable<ProcessEntry>): Map<number, ProcessE
 
 function processSnapshot(args: string[], maxBuffer: number): Promise<Map<number, ProcessEntry>> {
   return new Promise((resolve, reject) => {
+    // windows-hide-exempt: POSIX only (ps; Windows reads the process table)
     execFile(
       'ps',
       ['-ww', ...args],

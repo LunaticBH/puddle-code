@@ -50,6 +50,7 @@ export function spawnHook(
   if (entry.args) return spawn(entry.command, entry.args, { ...options, windowsHide: true });
   switch (shell) {
     case 'sh':
+      // windows-hide-exempt: POSIX only (the sh hook form)
       return spawn('/bin/sh', ['-c', entry.command], options);
     case 'cmd':
       return spawn(system32Path('cmd.exe'), ['/d', '/s', '/c', `"${entry.command}"`], {

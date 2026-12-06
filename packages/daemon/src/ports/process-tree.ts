@@ -63,6 +63,7 @@ export function descendantsOf(
     );
   }
   return new Promise((resolve, reject) => {
+    // windows-hide-exempt: POSIX only (ps; Windows reads the process table above)
     execFile('ps', ['-axo', 'pid=,ppid='], { maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
       if (err) {
         reject(err);

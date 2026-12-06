@@ -20,6 +20,7 @@ if (!version || !base || base.startsWith('-'))
 const git = (...command) =>
   execFileSync('git', command, {
     encoding: 'utf8',
+    windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 8 * 1024 * 1024,
   }).trim();

@@ -62,6 +62,7 @@ function probe(
 ) {
   let raw: string;
   try {
+    // windows-hide-exempt: macOS only (the compiled coalition probe)
     raw = execFileSync(helper(home, launch), [mode, value], {
       timeout: 3000,
       maxBuffer: 4096,

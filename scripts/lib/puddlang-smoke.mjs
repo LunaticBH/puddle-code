@@ -8,6 +8,7 @@ export async function smokePuddlang(stage) {
     cwd: stage,
     env: {},
     execArgv: [],
+    windowsHide: true,
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   let diagnostic = '';

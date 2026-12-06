@@ -61,6 +61,7 @@ async function main() {
           timeout,
           maxBuffer: 1024 * 1024,
           killSignal: 'SIGKILL',
+          windowsHide: true,
         },
       );
       if (child.error) throw child.error;

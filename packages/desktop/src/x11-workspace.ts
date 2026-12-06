@@ -5,6 +5,7 @@ const ALL_WORKSPACES = 0xffff_ffff;
 type XpropRunner = (args: string[]) => string;
 
 const runXprop: XpropRunner = (args) =>
+  // windows-hide-exempt: Linux only (xprop under X11)
   execFileSync('xprop', args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],

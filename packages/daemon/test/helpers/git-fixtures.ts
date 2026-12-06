@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export function sh(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  return execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 }
 
 /** A repo with one commit on main and identity configured. */
@@ -22,7 +22,7 @@ export function initRepo(): string {
 /** Clone `src` so the clone has an `origin` remote pointing at it. */
 export function cloneRepo(src: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'puddle-clone-'));
-  execFileSync('git', ['clone', src, dir], { encoding: 'utf8', stdio: 'pipe' });
+  execFileSync('git', ['clone', src, dir], { encoding: 'utf8', stdio: 'pipe', windowsHide: true });
   sh(dir, 'config', 'user.email', 'alice@example.com');
   sh(dir, 'config', 'user.name', 'alice');
   return dir;

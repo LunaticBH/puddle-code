@@ -42,7 +42,12 @@ it('reclaims an unused generation while a real isolated provider runtime retains
       '--runtime',
       f.binding.runtime_id,
     ],
-    { env: environment(f.home), stdio: ['ignore', 'pipe', 'pipe'], detached: true },
+    {
+      env: environment(f.home),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+      windowsHide: true,
+    },
   );
   children.push(child);
   let errors = '';

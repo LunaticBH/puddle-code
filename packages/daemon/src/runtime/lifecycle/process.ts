@@ -54,6 +54,7 @@ export async function dispatchDetachedRuntime(
     return;
   }
   await new Promise<void>((resolve, reject) => {
+    // windows-hide-exempt: POSIX only (Windows owners start through WMI above, hidden)
     const child = spawn(
       record.node_path,
       [record.entry_path, '--home', home, '--runtime', record.identity.runtime_id],

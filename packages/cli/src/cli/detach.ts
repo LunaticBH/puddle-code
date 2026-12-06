@@ -89,10 +89,15 @@ export async function launchDetached(opts: {
   mkdirSync(dirname(logFile), { recursive: true });
   const fd = openSync(logFile, 'w');
   const argv = opts.argv ?? process.argv.slice(2);
+  // Windows: `detached` stays, because a child that is not detached joins
+  // libuv's kill-on-close job and would end when this launcher exits. A
+  // detached child has no console at all (DETACHED_PROCESS), so everything
+  // the frontend starts must hide its own console (scripts/check-windows-hide.mjs).
   const child = spawn(process.execPath, [process.argv[1] ?? '', ...argv], {
     detached: true,
     stdio: ['ignore', fd, fd, 'ipc'],
     env: { ...process.env, [FRONTEND_CHILD_ENV]: '1' },
+    windowsHide: true,
   });
   closeSync(fd);
   child.unref();
@@ -190,6 +195,7 @@ export function spawnDetachedRefresh(target: string, argv: string[], refreshId: 
     detached: true,
     stdio: ['ignore', fd, fd],
     env,
+    windowsHide: true,
   });
   closeSync(fd);
   child.unref();

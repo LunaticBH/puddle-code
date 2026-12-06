@@ -380,6 +380,7 @@ async function installDesktopAppImage(
   });
   logger.info(`installed — run it directly (${target}) or add it to your launcher`);
   // Show the file where it landed; a headless box just skips this.
+  // windows-hide-exempt: Linux only (AppImage install; xdg-open shows the folder)
   const opener = spawn('xdg-open', [dir], { stdio: 'ignore', detached: true });
   opener.on('error', () => undefined);
   opener.unref();

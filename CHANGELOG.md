@@ -19,6 +19,7 @@ Past releases: see docs/changelogs/.
 
 - Group identical WebSocket errors into a single notification.
 - Fit terminal grids when a workspace divider drag ends so Codex and other terminal apps keep their screen stable while the divider moves.
+- Open the browser on Windows through `rundll32 url.dll,FileProtocolHandler` instead of `cmd /c start`, so no console window flashes and a `&` in the URL is no longer cut off by cmd.exe; start the desktop's ssh and scp with a hidden console when it supplies its askpass helper (the terminal CLI keeps its own console for prompts); and start npm on Windows through its `npm.cmd` batch file, hidden, so `puddle upgrade cli` and `puddle remove cli` no longer fail there for want of a shell.
 
 ### Daemon
 
@@ -47,6 +48,7 @@ Past releases: see docs/changelogs/.
 #### Fixed
 
 - Keep terminal input, resizing and attachment available during scheduled release cleanup.
+- Start every git call, agent CLI probe and spawn, compile command, puddlang runner and huddle fixture run hidden on Windows hosts, so a daemon without a console (started by a service, a scheduled task or the desktop) no longer opens a console window for each one. A lint check (`scripts/check-windows-hide.mjs`) refuses a new child process started without `windowsHide` unless a marker comment gives the reason (POSIX only, or a GUI programme that must stay visible).
 
 ### Runtime
 
@@ -72,3 +74,4 @@ Past releases: see docs/changelogs/.
 - Initialise runtime memory accounting and write runtime records on Windows hosts: atomic writers skip the directory flush Windows refuses, and the memory ledger's seal records the exact 64-bit NTFS file id (as a decimal string, since such ids exceed JavaScript's safe-integer range), so a replaced ledger at a nearby file id is still refused.
 - Retire an ended Windows runtime owner: flushing its retirement fence opened the file read-only, which Windows refuses with EPERM, so the stopped owner's binding never left `running` and every stop of it ended `runtime_stop_unconfirmed`.
 - Let a Windows runtime owner exit once its agent or shell exits by itself: node-pty's output thread, which only a stop disposed of, kept the finished owner running. It now goes once the console's output has drained, which also stops the daemon keeping one such thread for every terminal that ended on its own.
+- Start huddle workers hidden from a Windows runtime owner, which has no visible console, so a worker no longer opens a console window of its own.

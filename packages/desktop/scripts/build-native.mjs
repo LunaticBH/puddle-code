@@ -12,6 +12,7 @@ export function buildNative(outputDirectory) {
   if (process.platform !== 'darwin') return;
   mkdirSync(outputDirectory, { recursive: true });
   const headers = require('node-api-headers').include_dir;
+  // windows-hide-exempt: macOS only (xcrun clang)
   execFileSync(
     'xcrun',
     [

@@ -14,6 +14,7 @@ for (const file of ['node.h', 'common.gypi', 'config.gypi']) {
 console.log(`Using installed Node ${process.versions.node} headers from ${nodeDir}`);
 const result = spawnSync('pnpm', ['install', '--frozen-lockfile'], {
   stdio: 'inherit',
+  windowsHide: true,
   // Keep this override inside dependency installation. Later electron-builder
   // rebuilds must select Electron's own headers, not the host Node headers.
   env: { ...process.env, npm_config_nodedir: nodeDir },

@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
+// windows-hide-exempt: Linux only (the release container check)
 await execute('/bin/ps', ['-o', 'pid=,ppid=,pgid=,stat=', '-p', String(process.pid)]);
 const directory = mkdtempSync(join(tmpdir(), 'puddle-reaping-check-'));
 const gate = join(directory, 'exit');
@@ -31,6 +32,7 @@ try {
     child.once('error', error => { console.error(error); process.exitCode = 1; });
     child.once('spawn', () => { console.log(child.pid); child.unref(); });
   `;
+  // windows-hide-exempt: Linux only (the release container check)
   const result = await execute(process.execPath, ['-e', parent, gate], {
     timeout: 5000,
     env: { PATH: '/usr/bin:/bin', HOME: directory },
@@ -50,6 +52,7 @@ try {
     await delay(20);
   }
   if (!ended) {
+    // windows-hide-exempt: Linux only (the release container check)
     const state = await execute('/bin/ps', ['-o', 'pid=,ppid=,pgid=,stat=', '-p', String(pid)]);
     throw new Error(
       `Runtime fixture orphan was not reaped; run the container with --init.\n${state.stdout}`,

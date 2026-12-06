@@ -41,6 +41,7 @@ export function acquireInstallationLock(home: string) {
     if (!darwin && hostPlatform !== 'linux') throw new Error('Unsupported installation locking');
     // The helper locks a duplicate of our open file description. Its exit does not
     // release our reference. Closing all inherited references releases after a crash.
+    // windows-hide-exempt: POSIX only (flock on Linux, perl on macOS)
     execFileSync(
       darwin ? '/usr/bin/perl' : 'flock',
       darwin

@@ -51,7 +51,7 @@ export async function openCallbackForward(
   const child = spawn(
     opts.sshBinary ?? 'ssh',
     ssh.args('-N', '-L', `${port}:127.0.0.1:${port}`, ssh.host),
-    { stdio: ['ignore', 'ignore', 'inherit'], env: ssh.spawnEnv() },
+    { stdio: ['ignore', 'ignore', 'inherit'], env: ssh.spawnEnv(), windowsHide: ssh.hideConsole },
   );
   if (!(await waitForTcp(port, 5000))) {
     child.kill('SIGTERM');
@@ -135,7 +135,7 @@ export async function openTunnel(
     const child = spawn(
       sshBinary,
       ssh.args('-N', '-L', `${port}:127.0.0.1:${remotePort}`, ssh.host),
-      { stdio: ['ignore', 'ignore', 'inherit'], env: ssh.spawnEnv() },
+      { stdio: ['ignore', 'ignore', 'inherit'], env: ssh.spawnEnv(), windowsHide: ssh.hideConsole },
     );
     state.child = child;
     // Readiness by the forward, not the client: the local end accepts and the

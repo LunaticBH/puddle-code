@@ -11,7 +11,10 @@ export class LocalTransport implements Transport {
   readonly label = 'this machine';
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const child = spawn('sh', ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('sh', ['-c', command], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
     return collectExecOutput(child, opts);
   }
 

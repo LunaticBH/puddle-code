@@ -256,6 +256,7 @@ function writeMetadata() {
   // read the bounded file without executing a candidate during update preflight.
   const capabilities = execFileSync(join(stage, 'puddled'), ['--host-capabilities'], {
     encoding: 'utf8',
+    windowsHide: true,
     timeout: 5000,
     maxBuffer: 32 * 1024,
   });
@@ -263,6 +264,7 @@ function writeMetadata() {
   writeFileSync(join(stage, 'HOST_CAPABILITIES.json'), capabilities);
   const daemonRoles = execFileSync(join(stage, 'puddled'), ['--daemon-runtime-capabilities'], {
     encoding: 'utf8',
+    windowsHide: true,
     timeout: 5000,
     maxBuffer: 32 * 1024,
   });
@@ -271,6 +273,7 @@ function writeMetadata() {
   writeFileSync(join(stage, 'DAEMON_RUNTIME_CAPABILITIES.json'), daemonRoles);
   const runtimeCapabilities = execFileSync(join(stage, 'puddler'), ['--runtime-capabilities'], {
     encoding: 'utf8',
+    windowsHide: true,
     timeout: 5000,
     maxBuffer: 32 * 1024,
   });
@@ -281,21 +284,28 @@ function writeMetadata() {
 
 /* 5 — smoke test: a broken bundle, missing banner, or wrong-ABI native dies here. */
 function smokeTest() {
-  const out = execFileSync(join(stage, 'puddled'), ['--version'], { encoding: 'utf8' });
+  const out = execFileSync(join(stage, 'puddled'), ['--version'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
   if (!out.startsWith(`puddled ${version} `)) {
     fail(`smoke test failed: unexpected --version output ${JSON.stringify(out)}`);
   }
   const connector = execFileSync(join(stage, 'puddle-connector'), ['--version'], {
     encoding: 'utf8',
+    windowsHide: true,
   });
   if (!connector.startsWith('puddle-connector ')) fail('connector smoke test failed');
-  const runtime = execFileSync(join(stage, 'puddler'), ['--version'], { encoding: 'utf8' });
+  const runtime = execFileSync(join(stage, 'puddler'), ['--version'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
   if (runtime.trim() !== `puddler ${version} (runtime protocol ${runtimeProtocol})`)
     fail('runtime smoke test failed');
   const updater = execFileSync(
     join(stage, 'bin/node'),
     [join(stage, 'daemon/host-update.mjs'), '--version'],
-    { encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024 },
+    { encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024, windowsHide: true },
   );
   if (updater.trim() !== `puddle host updater ${version}`) fail('updater smoke test failed');
   log(`smoke test passed: ${out.trim()}; ${connector.trim()}; ${runtime.trim()}`);
@@ -307,6 +317,7 @@ async function pack() {
   execFileSync('tar', ['-czf', tarball, '-C', join(outDir, 'stage'), `puddled-v${version}`], {
     // Prevents AppleDouble ._* entries in tarballs built on macOS.
     env: { ...process.env, COPYFILE_DISABLE: '1' },
+    windowsHide: true,
   });
   const digest = await sha256File(tarball);
   // sha256sum -c compatible: "<hex>  <filename>".

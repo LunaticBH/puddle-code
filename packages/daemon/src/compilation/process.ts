@@ -156,6 +156,7 @@ export function windowsCompilationSpawn(command: CompilationCommand): {
 
 /** POSIX: the command as given, leading a process group of its own unless told otherwise. */
 function spawnPosix(command: CompilationCommand): ReturnType<typeof spawn> {
+  // windows-hide-exempt: POSIX only (Windows starts through windowsCompilationSpawn)
   return spawn(command.file, command.args, {
     cwd: command.cwd,
     env: command.env,
@@ -195,7 +196,7 @@ export const runCompilationCommand = (
         );
         return;
       }
-      child = spawn(plan.file, plan.args, plan.options);
+      child = spawn(plan.file, plan.args, { ...plan.options, windowsHide: true });
     } else {
       child = spawnPosix(command);
     }

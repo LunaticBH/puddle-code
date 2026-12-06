@@ -87,7 +87,7 @@ export async function continueStoredHostUpdate(
           participation ? '--participating-recovery' : '--dispatch-recovery',
           String(command.reference.revision),
         ],
-        { encoding: 'utf8', maxBuffer: 256 * 1024, timeout: 120_000 },
+        { encoding: 'utf8', maxBuffer: 256 * 1024, timeout: 120_000, windowsHide: true },
         () => {
           participation?.signal.removeEventListener('abort', revoke);
           resolve();

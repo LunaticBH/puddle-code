@@ -7,6 +7,7 @@ export function buildHuddleNative(repoRoot, daemonDirectory) {
   if (process.platform !== 'darwin') return;
   const directory = join(daemonDirectory, 'huddle');
   mkdirSync(directory, { recursive: true });
+  // windows-hide-exempt: macOS only (xcrun)
   execFileSync(
     '/usr/bin/xcrun',
     [

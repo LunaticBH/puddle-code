@@ -44,7 +44,9 @@ export async function stageNodeRuntime(repoRoot, stage, target, log = console.lo
     const actual = await sha256File(tarPath);
     if (actual !== expected) fail(`checksum mismatch for ${tarName}`);
 
-    execFileSync('tar', ['-xzf', tarPath, '-C', cacheDir, `${distName}/bin/node`]);
+    execFileSync('tar', ['-xzf', tarPath, '-C', cacheDir, `${distName}/bin/node`], {
+      windowsHide: true,
+    });
     rmSync(tarPath);
   }
 
