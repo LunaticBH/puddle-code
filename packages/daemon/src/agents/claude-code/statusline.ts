@@ -230,7 +230,8 @@ export function readLiveUsage(configDir: string): ClaudeLiveUsage | null {
 /**
  * The account's rate-limit windows from the last status line update, or null
  * when that update carried none or the stored record is malformed. Internal
- * for now: target selection reads it, no route returns it.
+ * for now: auto-continue target selection reads it through the adapter's
+ * `liveRateLimits`, and no route returns it.
  */
 export function readLiveRateLimits(configDir: string): ClaudeRateLimits | null {
   const snap = readStatusSnapshot(configDir);

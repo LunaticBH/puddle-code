@@ -87,6 +87,23 @@ export class RuntimeLimitStore {
     return row ? toRow(row) : null;
   }
 
+  /**
+   * Accounts of the profile whose owners reported a limit at or after `since`,
+   * open or cleared. The account comes from the owner's binding, since a
+   * migrated session row names its new account.
+   */
+  accountsLimitedSince(profileId: string, since: string): Set<number> {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT rb.account_id AS account_id FROM runtime_limits l
+        JOIN runtime_bindings rb ON rb.runtime_id = l.runtime_id
+        WHERE rb.profile_id = ? AND rb.account_id IS NOT NULL
+          AND julianday(l.observed_at) >= julianday(?)`,
+      )
+      .all(profileId, since) as Array<{ account_id: number }>;
+    return new Set(rows.map((row) => row.account_id));
+  }
+
   /** Newest first, bounded by the cleared rows kept per owner. */
   history(runtimeId: string): RuntimeLimitRow[] {
     return (

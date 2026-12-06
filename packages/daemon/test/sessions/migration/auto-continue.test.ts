@@ -1,0 +1,427 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Account } from '@puddle/shared';
+import { AdapterRegistry } from '../../../src/agents/registry.js';
+import { claudeCode } from '../../../src/agents/claude-code/index.js';
+import { clearBinaryCache } from '../../../src/agents/binary.js';
+import { openDatabase, type Db } from '../../../src/db/db.js';
+import { AccountStore } from '../../../src/db/stores/accounts.js';
+import { ProfileStore } from '../../../src/db/stores/profiles.js';
+import { ProjectStore } from '../../../src/db/stores/projects.js';
+import { RepoStore } from '../../../src/db/stores/repos.js';
+import { RuntimeLimitStore } from '../../../src/db/stores/runtime-limits.js';
+import { SessionStore } from '../../../src/db/stores/sessions.js';
+import { ensureHome, resolvePaths, type PuddlePaths } from '../../../src/paths.js';
+import { selectContinueTarget } from '../../../src/sessions/migration/target.js';
+
+/**
+ * Target selection for auto-continue (SPEC §5, "Auto-continue"). The real
+ * Claude adapter runs against a fake `claude` on a PATH that holds nothing
+ * else, so the real binary can never run. The shim uses shell builtins only
+ * and answers from a script in each account's config directory.
+ *
+ * One database serves the whole file: the `/usage` cache is keyed by account
+ * id in module memory, so every test needs ids no earlier test used.
+ */
+
+const SHIM = `#!/bin/sh
+printf '%s\\n' "$*" >> "$CLAUDE_CONFIG_DIR/fake-calls"
+. "$CLAUDE_CONFIG_DIR/fake-claude.sh"
+`;
+
+let home: string;
+let bin: string;
+let paths: PuddlePaths;
+let db: Db;
+let accounts: AccountStore;
+let profiles: ProfileStore;
+let limits: RuntimeLimitStore;
+const adapters = new AdapterRegistry([claudeCode]);
+
+beforeAll(() => {
+  home = mkdtempSync(join(tmpdir(), 'puddle-auto-continue-'));
+  bin = join(home, 'bin');
+  mkdirSync(bin, { mode: 0o700 });
+  writeFileSync(join(bin, 'claude'), SHIM, { mode: 0o700 });
+  paths = resolvePaths(join(home, 'puddle'));
+  ensureHome(paths);
+  db = openDatabase(paths.dbFile);
+  accounts = new AccountStore(db);
+  profiles = new ProfileStore(db);
+  limits = new RuntimeLimitStore(db);
+});
+
+afterAll(() => {
+  db.close();
+  rmSync(home, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  clearBinaryCache();
+  vi.stubEnv('PATH', bin);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  clearBinaryCache();
+});
+
+interface FakeAccount {
+  loggedIn?: boolean;
+  /** Lines `claude -p /usage` prints, or none for an unrecognised answer. */
+  usage?: string[];
+  /** Status line snapshot written to `puddle-status.json`. */
+  snapshot?: { ageMs: number; windows: Record<string, { used: number; resetsInMs: number }> };
+}
+
+function profile(): string {
+  return profiles.create({ name: `p-${randomUUID().slice(0, 8)}`, branch_prefix: '' }).id;
+}
+
+function account(profileId: string, label: string, fake: FakeAccount = {}): Account {
+  const dir = paths.accountConfigDir(profileId, 'claude-code', label);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const usage = (fake.usage ?? []).map((line) => line.replace(/%/g, '%%')).join('\\n');
+  writeFileSync(
+    join(dir, 'fake-claude.sh'),
+    [
+      'case "$1" in',
+      `  auth) printf '{"loggedIn": ${fake.loggedIn ?? true}}\\n' ;;`,
+      `  -p) printf '${usage}\\n' ;;`,
+      'esac',
+      '',
+    ].join('\n'),
+  );
+  if (fake.snapshot) {
+    const now = Date.now();
+    const rateLimits = Object.fromEntries(
+      Object.entries(fake.snapshot.windows).map(([key, window]) => [
+        key,
+        {
+          used_percentage: window.used,
+          resets_at: Math.floor((now + window.resetsInMs) / 1000),
+        },
+      ]),
+    );
+    writeFileSync(
+      join(dir, 'puddle-status.json'),
+      JSON.stringify({
+        captured_at: new Date(now - fake.snapshot.ageMs).toISOString(),
+        context_used_percentage: null,
+        total_cost_usd: null,
+        model: null,
+        rate_limits: rateLimits,
+      }),
+    );
+  }
+  return accounts.create({
+    profile_id: profileId,
+    agent_type: 'claude-code',
+    label,
+    config_dir: dir,
+    skip_permissions_default: false,
+  });
+}
+
+function calls(target: Account): string[] {
+  const file = join(target.config_dir, 'fake-calls');
+  return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : [];
+}
+
+/** Records a usage limit an owner on `limited` reported `ageMs` ago. */
+function recordLimit(profileId: string, limited: Account, ageMs: number): void {
+  const repoPath = join(home, `repo-${randomUUID()}`);
+  mkdirSync(repoPath);
+  const repo = new RepoStore(db).create({
+    path: repoPath,
+    default_base_branch: 'main',
+    onboarding_notes: null,
+    fetch_enabled: false,
+  });
+  const project = new ProjectStore(db).create({
+    profile_id: profileId,
+    repo_id: repo.id,
+    name: `project-${randomUUID().slice(0, 8)}`,
+  });
+  const session = new SessionStore(db).create({
+    id: randomUUID(),
+    project_id: project.id,
+    account_id: limited.id,
+    worktree_path: repoPath,
+    base_branch: 'main',
+    branch: 'main',
+    separate_branch: false,
+    branch_owned: true,
+    kind: 'agent',
+    agent_type: 'claude-code',
+    agent_mode: 'interactive',
+    title: null,
+    skip_permissions: false,
+  });
+  const runtimeId = randomUUID();
+  db.prepare(
+    `INSERT INTO runtime_bindings (runtime_id, incarnation, launch_id, launch_fingerprint,
+      profile_id, project_id, launch_session_id, active_session_id, account_id, agent_type,
+      canonical_worktree_path, build, protocol_major, protocol_minor, release_path, state,
+      created_at, ended_at)
+    VALUES (?, ?, ?, 'f', ?, ?, ?, ?, ?, 'claude-code', ?, 'test', 1, 2, ?, 'exited', ?, ?)`,
+  ).run(
+    runtimeId,
+    randomUUID(),
+    randomUUID(),
+    profileId,
+    project.id,
+    session.id,
+    session.id,
+    limited.id,
+    repoPath,
+    repoPath,
+    new Date().toISOString(),
+    new Date().toISOString(),
+  );
+  limits.observe(runtimeId, session.id, {
+    id: randomUUID(),
+    segment_id: randomUUID(),
+    observed_at: new Date(Date.now() - ageMs).toISOString(),
+    source: 'hook',
+  });
+}
+
+const deps = () => ({ accounts, adapters, profiles, limits, paths });
+const MINUTE = 60_000;
+
+describe('auto-continue target selection', () => {
+  it('picks the account whose smallest remaining capacity is the largest', async () => {
+    const p = profile();
+    const source = account(p, 'source', { usage: ['Current session: 99% used'] });
+    account(p, 'narrow', {
+      usage: ['Current session: 10% used', 'Current week (all models): 70% used'],
+    });
+    const wide = account(p, 'wide', {
+      usage: ['Current session: 40% used', 'Current week (all models): 20% used'],
+    });
+    account(p, 'even', {
+      usage: ['Current session: 50% used', 'Current week (all models): 50% used'],
+    });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target?.account_id).toBe(wide.id);
+    expect(result.target?.remaining_percentage).toBe(60);
+    expect(result.target?.usage_source).toBe('usage');
+    expect(result.candidates.map((c) => c.remaining_percentage)).toEqual([30, 60, 50]);
+    // The source account is never a candidate and is never probed.
+    expect(result.candidates.some((c) => c.account_id === source.id)).toBe(false);
+    expect(calls(source)).toEqual([]);
+  });
+
+  it('breaks a tie by the lowest account id', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const first = account(p, 'first', { usage: ['Current session: 30% used'] });
+    account(p, 'second', { usage: ['Current session: 30% used'] });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target?.account_id).toBe(first.id);
+  });
+
+  it('leaves out accounts of another agent or profile', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const elsewhere = account(profile(), 'elsewhere', { usage: ['Current session: 1% used'] });
+    const codexDir = paths.accountConfigDir(p, 'codex', 'codex');
+    mkdirSync(codexDir, { recursive: true });
+    accounts.create({
+      profile_id: p,
+      agent_type: 'codex',
+      label: 'codex',
+      config_dir: codexDir,
+      skip_permissions_default: false,
+    });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result).toEqual({ target: null, reason: 'no_candidates', candidates: [] });
+    expect(calls(elsewhere)).toEqual([]);
+  });
+
+  it('excludes logged-out accounts without probing their usage', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const out = account(p, 'out', { loggedIn: false, usage: ['Current session: 1% used'] });
+    const fine = account(p, 'fine', { usage: ['Current session: 70% used'] });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target?.account_id).toBe(fine.id);
+    expect(result.candidates.find((c) => c.account_id === out.id)?.outcome).toBe('logged_out');
+    expect(calls(out)).toEqual(['auth status']);
+  });
+
+  it('excludes accounts whose usage is unknown, and fails closed when none is known', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const unknown = account(p, 'unknown', { usage: [] });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target).toBeNull();
+    expect(result.reason).toBe('no_eligible');
+    expect(result.candidates).toEqual([
+      {
+        account_id: unknown.id,
+        outcome: 'usage_unknown',
+        remaining_percentage: null,
+        usage_source: null,
+      },
+    ]);
+  });
+
+  it('excludes an account with no capacity left', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const spent = account(p, 'spent', {
+      usage: ['Current session: 5% used', 'Current week (all models): 100% used'],
+    });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target).toBeNull();
+    expect(result.candidates[0]).toMatchObject({
+      account_id: spent.id,
+      outcome: 'exhausted',
+      remaining_percentage: 0,
+    });
+  });
+
+  it('lets a fresh status line snapshot outweigh a lower /usage reading', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const busy = account(p, 'busy', {
+      usage: ['Current session: 10% used'],
+      snapshot: {
+        ageMs: 2 * MINUTE,
+        windows: { five_hour: { used: 80, resetsInMs: 60 * MINUTE } },
+      },
+    });
+    const calm = account(p, 'calm', { usage: ['Current session: 50% used'] });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target?.account_id).toBe(calm.id);
+    expect(result.candidates.find((c) => c.account_id === busy.id)).toMatchObject({
+      outcome: 'eligible',
+      remaining_percentage: 20,
+      usage_source: 'both',
+    });
+  });
+
+  it('uses a fresh snapshot on its own when /usage answers nothing', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const snap = account(p, 'snap', {
+      usage: [],
+      snapshot: {
+        ageMs: MINUTE,
+        windows: {
+          five_hour: { used: 30, resetsInMs: 60 * MINUTE },
+          seven_day: { used: 45, resetsInMs: 3 * 24 * 60 * MINUTE },
+        },
+      },
+    });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target).toMatchObject({
+      account_id: snap.id,
+      remaining_percentage: 55,
+      usage_source: 'status_line',
+    });
+  });
+
+  it('ignores a snapshot older than ten minutes or past a window reset', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const stale = account(p, 'stale', {
+      usage: ['Current session: 20% used'],
+      snapshot: {
+        ageMs: 11 * MINUTE,
+        windows: { five_hour: { used: 95, resetsInMs: 60 * MINUTE } },
+      },
+    });
+    const reset = account(p, 'reset', {
+      usage: [],
+      snapshot: { ageMs: MINUTE, windows: { five_hour: { used: 10, resetsInMs: -MINUTE } } },
+    });
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target).toMatchObject({
+      account_id: stale.id,
+      remaining_percentage: 80,
+      usage_source: 'usage',
+    });
+    expect(result.candidates.find((c) => c.account_id === reset.id)?.outcome).toBe('usage_unknown');
+  });
+
+  it('excludes an account limited in the last hour unless its usage now reads under 90%', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const still = account(p, 'still', { usage: ['Current session: 92% used'] });
+    const recovered = account(p, 'recovered', { usage: ['Current session: 85% used'] });
+    const earlier = account(p, 'earlier', { usage: ['Current session: 95% used'] });
+    recordLimit(p, still, 30 * MINUTE);
+    recordLimit(p, recovered, 30 * MINUTE);
+    recordLimit(p, earlier, 2 * 60 * MINUTE);
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    const outcome = (a: Account) => result.candidates.find((c) => c.account_id === a.id)?.outcome;
+    expect(outcome(still)).toBe('recently_limited');
+    expect(outcome(earlier)).toBe('eligible');
+    expect(result.target?.account_id).toBe(recovered.id);
+  });
+
+  it('excludes an account whose retention floor cannot be confirmed, before any /usage probe', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const corrupt = account(p, 'corrupt', { usage: ['Current session: 1% used'] });
+    writeFileSync(join(corrupt.config_dir, 'settings.json'), '{ not json');
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result.target).toBeNull();
+    expect(result.candidates[0]?.outcome).toBe('retention_unconfirmed');
+    expect(calls(corrupt)).toEqual(['auth status']);
+  });
+
+  it('writes the retention floor before it probes /usage', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const fresh = account(p, 'fresh', { usage: ['Current session: 1% used'] });
+
+    await selectContinueTarget(deps(), source.id);
+
+    const settings = JSON.parse(readFileSync(join(fresh.config_dir, 'settings.json'), 'utf8')) as {
+      cleanupPeriodDays?: number;
+    };
+    expect(settings.cleanupPeriodDays).toBe(3650);
+  });
+
+  it('checks nothing when the agent is not installed', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const other = account(p, 'other', { usage: ['Current session: 1% used'] });
+    vi.stubEnv('PATH', join(home, 'nowhere'));
+    clearBinaryCache();
+
+    const result = await selectContinueTarget(deps(), source.id);
+
+    expect(result).toEqual({ target: null, reason: 'not_installed', candidates: [] });
+    expect(calls(other)).toEqual([]);
+  });
+});

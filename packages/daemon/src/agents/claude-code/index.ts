@@ -32,7 +32,7 @@ import { launchSettingsArgs } from './launch-settings.js';
 import { claudeMcpServerCommands } from './mcp-commands.js';
 import { applyClaudeRetentionFloor } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
-import { installStatusLine, readLiveUsage } from './statusline.js';
+import { installStatusLine, readLiveRateLimits, readLiveUsage } from './statusline.js';
 import { fetchSubscriptionUsage } from './usage-cli.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { matchesAgentProcess } from '../process-match.js';
@@ -347,6 +347,16 @@ export const claudeCode: AgentAdapter = {
 
   subscriptionUsage(account) {
     return fetchSubscriptionUsage(account);
+  },
+
+  liveRateLimits(account) {
+    const limits = readLiveRateLimits(account.config_dir);
+    if (!limits) return null;
+    const windows = (['five_hour', 'seven_day'] as const).flatMap((key) => {
+      const window = limits[key];
+      return window ? [{ key, ...window }] : [];
+    });
+    return { captured_at: limits.captured_at, windows };
   },
 
   reconcileConfigDir(account) {

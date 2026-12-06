@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12 and P13 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13 and P14a built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -24,8 +24,8 @@ This document records what actually shipped and how it was verified. Each work p
 | P11a preflight in the daemon | done. The dialog is P11b | schema, unit, owner-process and daemon e2e tests in WSL (Linux), see Automated coverage | `shared/src/api/agents/migration.ts`, `shared/src/api/agents/sessions.ts` (`expected_preflight`), `sessions/migration/preflight.ts`, `sessions/migration/service.ts`, `sessions/service.ts`, `http/routes/sessions.ts`, `runtime/controller/controls.ts` (async stop review), `agents/managed-helpers.ts` (`isManagedHelperCommand`), `agents/adapter.ts` (`mcpServerCommands`), `claude-code/mcp-commands.ts` |
 | P11b preflight dialog | done. Needs a real session with background work to confirm end to end | web unit test and a browser fixture script against the UI-only preview in WSL (Linux), see Automated coverage | `web/src/features/workspace/sessions/migration/MigrateDialog.tsx`, `migration/preflight.ts`, `workspace/sessions/SessionActions.tsx`, `lib/queries/queries.ts` (`useMigrateSession`), `lib/transport/protocol-support.ts` (`migrationPreflightSupported`) |
 | P12 continue prompt and the "Continue on…" label | done. No caller sends a prompt until P14b. Needs a real signed-in account to confirm the prompt starts a turn | unit and in-process daemon tests and browser fixture scripts against the UI-only preview in WSL (Linux), see Automated coverage | `sessions/migration/service.ts` (`prompt` option, `Operations.resume`), `sessions/service.ts` (`migrate` options, `resumeSpawn`), `http/routes/sessions.ts`, `web/src/features/workspace/sessions/SessionActions.tsx`, `migration/MigrateDialog.tsx` |
-| P13 status line rate limits | done. Nothing reads the windows until P14a. Needs a real signed-in payload to confirm | unit tests in WSL (Linux) that run the helper on fixed payloads, see Automated coverage. Window shape read from the strings of the 2.1.303 binary, nothing run | `claude-code/statusline.ts` (`CLAUDE_STATUSLINE_SOURCE`, `readLiveRateLimits`) |
-| P14a target selection | not started | | |
+| P13 status line rate limits | done. P14a's target selection reads the windows. Needs a real signed-in payload to confirm | unit tests in WSL (Linux) that run the helper on fixed payloads, see Automated coverage. Window shape read from the strings of the 2.1.303 binary, nothing run | `claude-code/statusline.ts` (`CLAUDE_STATUSLINE_SOURCE`, `readLiveRateLimits`) |
+| P14a target selection | done. Nothing calls it until P14b. Needs real accounts at their limits to confirm | unit tests in WSL (Linux) with the real Claude adapter and a fake `claude` on a PATH that holds nothing else, see Automated coverage | `sessions/migration/target.ts` (`selectContinueTarget`), `db/stores/runtime-limits.ts` (`accountsLimitedSince`), `agents/adapter.ts` (`liveRateLimits`), `claude-code/index.ts` |
 | P14b auto-continue coordinator with claim and guards | not started | | |
 | P14c owner-level run with two fake accounts | not started | | |
 | P15a parity route | not started | | |
@@ -352,6 +352,13 @@ Each package adds its test files, the harness and the result here.
 - Read without running: the strings of the installed 2.1.303 `claude.exe`, which build each window as `{ used_percentage, resets_at }` with `resets_at` in seconds and add `rate_limits` only when a window exists.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P14a (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/sessions/migration/auto-continue.test.ts` (13 tests, new). The real Claude adapter runs against a fake `claude` that uses shell builtins only, on a PATH holding nothing but that fake, so the real binary cannot run. It answers `auth status` and `-p /usage` from a script in each account's config directory and logs each call there. One database serves the file so account ids never repeat for the module-level `/usage` cache. Covered: the account with the largest smallest remaining capacity wins across two windows, a tie goes to the lowest id, the source account is never probed, accounts of another agent or profile are left out, a logged-out account is excluded without a `/usage` probe, unknown usage is excluded and no eligible account gives no target, an account at 100 percent is excluded, a fresh status line snapshot outweighs a lower `/usage` reading, a fresh snapshot stands alone when `/usage` answers nothing, a snapshot older than ten minutes or past a window's reset is ignored, an account limited 30 minutes ago is excluded at 92 percent and allowed at 85, a limit two hours old does not count, a corrupt `settings.json` excludes the account before any `/usage` probe, the retention floor is written before the probe, and a missing binary checks nothing.
+- Seen failing first: 11 of the first 12 cases against a stub that returned no candidates, each on its own assertion. The case for another agent or profile passed against the stub, since its answer is the stub's.
+- Neighbours: the whole `test/agents/` folder, `sessions/terminal-agent-monitor.test.ts`, every file in `sessions/migration/`, `runtime/controller/reconcile.test.ts` and `http/accounts-routes.test.ts` (56 files passed, 1 failed and 4 skipped, 648 tests passed, 1 failed and 9 skipped). The failure is `claude-code/transcript-io.test.ts`, in the recorded baseline.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -371,6 +378,14 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P14a
+
+- Real accounts at their limits. The usage numbers came from fixed fake answers and hand-written status snapshots. Whether a real `/usage` reading and a real status line payload agree, and how stale a snapshot gets while a session sits idle (fact 13), is not known.
+- A caller. Nothing runs the selection until P14b, so no path through the daemon, a runtime owner or a notice was exercised.
+- The login check with an `ANTHROPIC_API_KEY` in the daemon environment. Claude's `checkLoggedIn` passes that environment through, so `auth status` may describe the key. The scrubbed check is P15a's.
+- Clock skew between the daemon and Claude's `resets_at`. The tests use the daemon's own clock for both.
+- macOS. Only Linux ran the tests.
 
 ### P13
 

@@ -19,6 +19,19 @@ export interface SubscriptionUsageWindow {
   resets: string | null;
 }
 
+export interface LiveRateLimitWindow {
+  key: string;
+  used_percentage: number;
+  /** ISO time the window resets, or null when the agent gave none. */
+  resets_at: string | null;
+}
+
+export interface LiveRateLimits {
+  /** ISO time the agent last wrote the report, not when it last heard from its API. */
+  captured_at: string;
+  windows: LiveRateLimitWindow[];
+}
+
 export interface LiveUsage {
   /** ISO timestamp of the most recent capture. */
   captured_at: string;
@@ -444,6 +457,12 @@ export interface AgentAdapter {
    * to null (missing binary, timeout, unrecognised output).
    */
   subscriptionUsage?(account: Account): Promise<SubscriptionUsageWindow[] | null>;
+  /**
+   * The subscription rate-limit windows from the agent's own last live report
+   * (for Claude Code, the status line payload), read from disk without
+   * starting a process. Credential-free; null when no usable report exists.
+   */
+  liveRateLimits?(account: Account): LiveRateLimits | null;
   /**
    * Idempotent config-dir upkeep run once per account at boot — brings older
    * accounts up to date with setup that newer versions seed at create time
