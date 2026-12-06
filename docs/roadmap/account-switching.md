@@ -724,3 +724,8 @@ Taken 2026-12-05.
 - Fact 11 (Claude submits a positional prompt after `--resume <ref>` as the first turn) is still pinned at 2.1.208 only. The adapter comment says so. If 2.1.303 no longer submits it, auto-continue resumes a session that waits for input.
 - The menu item reads "Continue on…" and the dialog "Continue on <account>?" for every agent session. The confirm keeps "Move session", which the design did not name. The P10 condition on `limit_reached_at` is gone from both. The rule for offering the item is unchanged, so `canContinueElsewhere` in the daemon still matches the web menu's `canMigrate`, and the notification and tooltip copy needed no change.
 - The web test is the two browser fixture scripts, not a vitest unit test, since the change is two strings in components those scripts mount. `docs/acceptance/tier1-migration.md` now names the new item and title.
+
+2026-12-05, P12 review:
+
+- The fourth P12 note is settled for the continue prompt. `migrateSessionAccount` refuses a prompt whose first non-whitespace character is `-` with 400 `invalid_continue_prompt`, before the preflight, the stop or the account change. `continue-prompt.test.ts` pins it. Emitting `--` before the prompt was not chosen, since checking it needs the real binary and these tests never run it.
+- For P14b: the refusal covers only the migration prompt. The restart note and the task prompt of a new session still reach Claude as a final positional argument unchecked. P14b, which owns the profile settings, should refuse an `autoContinueTemplate` (and could refuse a `restartTemplate`) that starts with `-` when it is saved, so a bad template fails in Settings and not at the first limit.

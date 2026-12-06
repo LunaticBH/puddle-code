@@ -83,4 +83,27 @@ describe('the continue prompt on migration', () => {
     expect(resumes).toHaveLength(1);
     expect(resumes[0]!.opts.prompt).toBeUndefined();
   });
+
+  // The prompt is the final positional argument, so one that starts with '-'
+  // could be read as a command-line option. Refuse it before anything stops.
+  it.each(['--help', '  -p continue', '\n-x'])(
+    'refuses a prompt that starts with a dash (%j) before stopping anything',
+    async (prompt) => {
+      const { f, session, target, resumes, launch } = await setup();
+      const kill = vi.spyOn(f.service, 'kill');
+      await expect(
+        f.service.migrate(session.id, target.id, () => true, { prompt }),
+      ).rejects.toMatchObject({ status: 400, code: 'invalid_continue_prompt' });
+      expect(kill).not.toHaveBeenCalled();
+      expect(launch).not.toHaveBeenCalled();
+      expect(resumes).toHaveLength(0);
+      expect(f.service.get(session.id).account_id).toBe(f.ids.account);
+    },
+  );
+
+  it('accepts a prompt with a dash after its first character', async () => {
+    const { f, session, target, resumes } = await setup();
+    await f.service.migrate(session.id, target.id, () => true, { prompt: 'Go on - finish it' });
+    expect(resumes[0]!.opts.prompt).toBe('Go on - finish it');
+  });
 });

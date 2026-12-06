@@ -91,6 +91,14 @@ export async function migrateSessionAccount(
     if (!authorised()) throw new ApiError(401, 'upstream_expired', 'Connection authority expired');
   };
   authority();
+  // The prompt becomes the agent's final positional argument, after
+  // `--resume <ref>` for Claude. One that starts with '-' could be parsed as a
+  // command-line option, so refuse it here, before anything is stopped.
+  if (prompt !== undefined && prompt.trimStart().startsWith('-'))
+    throw ApiError.badRequest(
+      'invalid_continue_prompt',
+      'A continue prompt cannot start with "-". Reword it so the agent does not read it as an option.',
+    );
   const session = deps.sessions.get(id);
   if (session.kind !== 'agent' || session.account_id === null || session.agent_type === null)
     throw ApiError.badRequest('not_migratable', 'only agent sessions can migrate accounts');
