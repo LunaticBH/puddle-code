@@ -1,7 +1,15 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -208,8 +216,15 @@ describe('starting Windows owners', () => {
       runtime: { runtime_id: id, pid: 500, state: 'running' },
     });
     const [spawned] = made.spawned;
-    expect(spawned!.file).toBe(made.node);
-    expect(spawned!.args).toEqual([made.entry, '--home', made.home, '--runtime', id]);
+    // The resolved paths that were checked (a temporary directory may itself resolve elsewhere).
+    expect(spawned!.file).toBe(realpathSync.native(made.node));
+    expect(spawned!.args).toEqual([
+      realpathSync.native(made.entry),
+      '--home',
+      made.home,
+      '--runtime',
+      id,
+    ]);
     expect(spawned!.options).toMatchObject({
       detached: true,
       windowsHide: true,
@@ -313,6 +328,43 @@ describe('starting Windows owners', () => {
     expect(await made.owners.start(released.id)).toMatchObject({ outcome: 'accepted' });
   });
 
+  it('runs the resolved executable that was checked, not the path through a link', async () => {
+    const made = world();
+    // A junction on Windows (no privilege needed), a directory link elsewhere.
+    const link = join(made.home, 'bundle-link');
+    symlinkSync(made.root, link, 'junction');
+    const { id } = runtime(made, {
+      supervisor: { node_path: join(link, 'node.exe'), entry_path: join(link, 'puddler.mjs') },
+    });
+    expect(await made.owners.start(id)).toMatchObject({ outcome: 'accepted' });
+    const [spawned] = made.spawned;
+    expect(spawned!.file).toBe(realpathSync.native(made.node));
+    expect(spawned!.args[0]).toBe(realpathSync.native(made.entry));
+  });
+
+  it('forgets a start whose record could not be written, spawning nothing', async () => {
+    let failures = 1;
+    const made = world({
+      writeRecord: (file, value) => {
+        if (failures-- > 0) throw new Error('disk full');
+        atomicPrivateJson(file, value);
+      },
+    });
+    const { id, directory } = runtime(made);
+    expect(await made.owners.start(id)).toEqual({
+      outcome: 'refused',
+      message: 'could not record the start',
+    });
+    expect(made.spawned).toEqual([]);
+    expect(made.owners.list()).toEqual([]);
+    expect(existsSync(join(directory, OWNER_PROCESS_FILE))).toBe(false);
+    // Nothing runs: a stop has nothing to wait for, and the start may be asked again.
+    expect(await made.owners.stop(id)).toEqual({ outcome: 'already' });
+    expect(made.shutdowns).toEqual([]);
+    expect(await made.owners.start(id)).toMatchObject({ outcome: 'accepted' });
+    expect(made.spawned).toHaveLength(1);
+  });
+
   it('records a refused spawn so the runtime is never started again', async () => {
     const made = world({ refuseSpawn: true });
     const { id, directory } = runtime(made);
@@ -393,6 +445,74 @@ describe('stopping Windows owners', () => {
   it('answers `already` for a runtime it never started', async () => {
     const made = world();
     expect(await made.owners.stop(randomUUID())).toEqual({ outcome: 'already' });
+  });
+
+  it('refuses to stop an owner recorded for a runtime it does not track', async () => {
+    const made = world();
+    // Recorded by an earlier supervisor, whose supervisor.json no longer reads.
+    const { id, directory } = runtime(made);
+    atomicPrivateJson(join(directory, OWNER_PROCESS_FILE), {
+      format: 1,
+      pid: 920,
+      created_at_ms: 1_700_000_000_020,
+    });
+    writeFileSync(join(directory, 'supervisor.json'), '{');
+    await made.owners.adopt();
+    expect(made.owners.list()).toEqual([]);
+    expect(await made.owners.stop(id)).toMatchObject({ outcome: 'refused' });
+    // A retired runtime has nothing left to stop.
+    writeFileSync(join(directory, 'retired.json'), '{}');
+    expect(await made.owners.stop(id)).toEqual({ outcome: 'already' });
+    expect(made.shutdowns).toEqual([]);
+  });
+
+  it('refuses a stop while the consoles are not reaped, and reaps again on the next one', async () => {
+    const outcomes: ConsoleReapResult['outcome'][] = ['unavailable', 'incomplete'];
+    const made = world({
+      reap: async (file) => {
+        made.reaps.push(file);
+        return { outcome: outcomes.shift() ?? 'reaped', ended: 0 };
+      },
+    });
+    const { id } = runtime(made);
+    await made.owners.start(id);
+    const stopping = made.owners.stop(id);
+    await until(() => made.shutdowns.length === 1);
+    made.spawned[0]!.child.exit(0);
+    // The reap at exit was unavailable and the stop's own retry incomplete.
+    expect(await stopping).toMatchObject({
+      outcome: 'refused',
+      message: 'consoles not reaped (incomplete)',
+      runtime: { state: 'exited' },
+    });
+    expect(made.reaps).toHaveLength(2);
+    // The next stop reaps again and only then answers that nothing is left.
+    expect(await made.owners.stop(id)).toMatchObject({
+      outcome: 'already',
+      runtime: { state: 'exited' },
+    });
+    expect(made.reaps).toHaveLength(3);
+    expect(await made.owners.stop(id)).toMatchObject({ outcome: 'already' });
+    expect(made.reaps).toHaveLength(3);
+    expect(made.shutdowns).toHaveLength(1);
+  });
+
+  it('answers `accepted` once a retried reap finishes within the same stop', async () => {
+    const outcomes: ConsoleReapResult['outcome'][] = ['unavailable'];
+    const made = world({
+      reap: async (file) => {
+        made.reaps.push(file);
+        if (outcomes.length === 0) return { outcome: 'reaped', ended: 1 };
+        throw new Error(`helper ${outcomes.shift()}`);
+      },
+    });
+    const { id } = runtime(made);
+    await made.owners.start(id);
+    const stopping = made.owners.stop(id);
+    await until(() => made.shutdowns.length === 1);
+    made.spawned[0]!.child.exit(0);
+    expect(await stopping).toMatchObject({ outcome: 'accepted', runtime: { state: 'exited' } });
+    expect(made.reaps).toHaveLength(2);
   });
 });
 
@@ -477,16 +597,94 @@ describe('re-adopting Windows owners', () => {
     expect(made.reaps).toEqual([]);
   });
 
-  it('skips retired, undispatched and other-kind records', async () => {
+  it('re-adopts an owner it started while the record still said dispatching', async () => {
+    const made = world();
+    const { id, directory } = runtime(made, { supervisor: { state: 'dispatching' } });
+    atomicPrivateJson(join(directory, OWNER_PROCESS_FILE), {
+      format: 1,
+      pid: 910,
+      created_at_ms: 1_700_000_000_010,
+    });
+    made.table.push(
+      process_(910, 1_700_000_000_010, [made.entry, '--home', made.home, '--runtime', id]),
+    );
+    made.alive.add(910);
+    await made.owners.adopt();
+    expect(made.owners.list()).toEqual([
+      { runtime_id: id, pid: 910, created_at_ms: 1_700_000_000_010, state: 'running' },
+    ]);
+    const stopping = made.owners.stop(id);
+    await until(() => made.shutdowns.length === 1);
+    made.alive.delete(910);
+    expect(await stopping).toMatchObject({ outcome: 'accepted', runtime: { state: 'exited' } });
+    expect(made.reaps).toEqual([ptyRootsFile(directory)]);
+  });
+
+  it('ends a re-adopted owner the helper did not hold at adoption through a fresh ask', async () => {
+    const made = world();
+    const { id } = recorded(made, 911, 1_700_000_000_011);
+    let silent = true;
+    const classified: Array<{ pid: number; createdAtMs: number | null }> = [];
+    let released = 0;
+    made.owners = new WindowsOwners({
+      home: made.home,
+      log: (line) => made.log.push(line),
+      allowedRoots: [made.root],
+      isAlive: (pid) => made.alive.has(pid),
+      processes: async () => made.table,
+      requestShutdown: async (_home, launch) =>
+        void made.shutdowns.push(launch.identity.runtime_id),
+      reap: async (file) => {
+        made.reaps.push(file);
+        return { outcome: 'none', ended: 0 };
+      },
+      helper: {
+        ready: async () => true,
+        adopt: async () => null,
+        classify: async (processes) => {
+          classified.push(...processes);
+          if (silent) return null;
+          return {
+            console: {
+              rootCreatedAtMs: null,
+              host: null,
+              alive: async () => null,
+              scan: async () => null,
+              terminate: async (keys) => {
+                made.terminated.push(...keys);
+                made.table = made.table.filter((entry) => entry.pid !== 911);
+                return keys.length;
+              },
+              release: () => void released++,
+            },
+            processes: processes.map((entry) => ({
+              ...entry,
+              key: `${entry.pid}@${entry.createdAtMs}`,
+              gui: false,
+              consoleHost: 0,
+            })),
+          };
+        },
+      },
+      timing: { shutdownGraceMs: 100, terminateWaitMs: 500, pollMs: 20 },
+    });
+    await made.owners.adopt();
+    expect(made.owners.list()[0]).toMatchObject({ runtime_id: id, state: 'running' });
+    silent = false;
+    expect(await made.owners.stop(id)).toMatchObject({
+      outcome: 'accepted',
+      runtime: { state: 'exited' },
+    });
+    expect(made.shutdowns).toEqual([id]);
+    expect(classified.at(-1)).toEqual({ pid: 911, createdAtMs: 1_700_000_000_011 });
+    expect(made.terminated).toEqual(['911@1700000000011']);
+    expect(released).toBe(1);
+  });
+
+  it('skips retired and other-kind records', async () => {
     const made = world();
     const retired = recorded(made, 906, 1);
     writeFileSync(join(retired.directory, 'retired.json'), '{}');
-    const dispatching = runtime(made, { supervisor: { state: 'dispatching' } });
-    atomicPrivateJson(join(dispatching.directory, OWNER_PROCESS_FILE), {
-      format: 1,
-      pid: 907,
-      created_at_ms: 2,
-    });
     const detached = runtime(made, { supervisor: { kind: 'detached' } });
     atomicPrivateJson(join(detached.directory, OWNER_PROCESS_FILE), {
       format: 1,

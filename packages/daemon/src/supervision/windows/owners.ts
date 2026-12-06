@@ -88,6 +88,8 @@ export interface WindowsOwnersOptions {
   allowedRoots?: readonly string[];
   /** The supervisor's environment, from which an owner's is made (daemonEnvironment). */
   env?: NodeJS.ProcessEnv;
+  /** Writes `owner-process.json` (atomicPrivateJson by default; tests make it fail). */
+  writeRecord?: (file: string, value: OwnerProcess) => void;
   timing?: Partial<OwnerTiming>;
 }
 
@@ -112,8 +114,10 @@ interface Owner {
   cancelled: boolean;
   starting?: Promise<OwnerOutcome>;
   stopping?: Promise<OwnerOutcome>;
-  /** Settles once the owner has exited and its consoles were reaped. */
+  /** Settles once the owner has exited and a reap of its consoles settled. */
   reaped: Promise<void>;
+  /** The last reap's outcome; `failed` when it threw. Unset until the first reap settles. */
+  reapOutcome?: ConsoleReapResult['outcome'] | 'failed';
   markExited(code: number | null): void;
   poll?: NodeJS.Timeout;
 }
@@ -134,6 +138,8 @@ export class WindowsOwners {
   private readonly owners = new Map<string, Owner>();
   /** Recorded owners whose process could not be shown to be theirs: never stopped from here. */
   private readonly unverified = new Set<string>();
+  /** Exited and reaped owners pruned from the list, so a later stop still answers `already`. */
+  private readonly finished = new Set<string>();
   private readonly timing: OwnerTiming;
   private readonly platform: NodeJS.Platform;
   private closing = false;
@@ -200,26 +206,67 @@ export class WindowsOwners {
    */
   async stop(id: string): Promise<OwnerOutcome> {
     const owner = this.owners.get(id);
-    if (!owner) {
-      return this.unverified.has(id)
-        ? { outcome: 'refused', message: 'the recorded owner could not be verified' }
-        : { outcome: 'already' };
-    }
+    if (!owner) return this.untracked(id);
     if (owner.starting) {
       if (owner.pid === null) owner.cancelled = true;
       await owner.starting;
+      // A start refused before anything was recorded or spawned: nothing runs.
+      if (this.owners.get(id) !== owner) return { outcome: 'already' };
       if (owner.pid === null) {
-        return { outcome: owner.cancelled ? 'accepted' : 'already', runtime: view(owner) };
+        if (!owner.cancelled) return { outcome: 'already', runtime: view(owner) };
+        return this.reapedOutcome(owner, 'accepted');
       }
     }
-    if (owner.state === 'exited') {
-      await owner.reaped;
-      return { outcome: 'already', runtime: view(owner) };
-    }
+    if (owner.state === 'exited') return this.reapedOutcome(owner, 'already');
     owner.stopping ??= this.shutdown(owner).finally(() => {
       owner.stopping = undefined;
     });
     return owner.stopping;
+  }
+
+  /**
+   * A stop for a runtime this supervisor does not track: `already` only when
+   * no owner was ever recorded for it, it retired, or its owner exited and
+   * was reaped here. A recorded owner this supervisor did not adopt may still
+   * run, so that stop is refused and nothing is stopped from here.
+   */
+  private untracked(id: string): OwnerOutcome {
+    const refused: OwnerOutcome = {
+      outcome: 'refused',
+      message: 'the recorded owner could not be verified',
+    };
+    if (this.unverified.has(id)) return refused;
+    if (this.finished.has(id)) return { outcome: 'already' };
+    if (!runtimeIdentitySchema.shape.runtime_id.safeParse(id).success)
+      return { outcome: 'already' };
+    const directory = join(this.options.home, 'runtimes', id);
+    if (existsSync(join(directory, 'retired.json'))) return { outcome: 'already' };
+    return existsSync(join(directory, OWNER_PROCESS_FILE)) ? refused : { outcome: 'already' };
+  }
+
+  /**
+   * Answers for an exited owner once its consoles were reaped. A reap that
+   * could not finish (no helper, or one that went silent) is tried again
+   * here; if it still cannot finish, the stop is refused, so a caller never
+   * takes the runtime as reaped while its console record is kept.
+   */
+  private async reapedOutcome(
+    owner: Owner,
+    outcome: 'accepted' | 'already',
+  ): Promise<OwnerOutcome> {
+    await owner.reaped;
+    if (!reapDone(owner.reapOutcome)) {
+      owner.reaped = owner.reaped.then(() => this.reap(owner));
+      await owner.reaped;
+    }
+    if (!reapDone(owner.reapOutcome)) {
+      return {
+        outcome: 'refused',
+        message: `consoles not reaped (${owner.reapOutcome ?? 'unknown'})`,
+        runtime: view(owner),
+      };
+    }
+    return { outcome, runtime: view(owner) };
   }
 
   /**
@@ -245,9 +292,10 @@ export class WindowsOwners {
         const supervisor = runtimeSupervisorSchema.parse(
           readJson(join(directory, 'supervisor.json')),
         );
+        // `dispatching` too: an owner started before the daemon recorded its dispatch.
         if (
           supervisor.kind !== 'windows' ||
-          supervisor.state !== 'dispatched' ||
+          (supervisor.state !== 'dispatched' && supervisor.state !== 'dispatching') ||
           supervisor.identity.runtime_id !== id ||
           existsSync(join(directory, 'retired.json'))
         )
@@ -338,12 +386,28 @@ export class WindowsOwners {
     return owner;
   }
 
-  /** Keeps the list bounded: the oldest exited owners go first. */
+  /**
+   * Keeps the list bounded: the oldest exited and reaped owners go first,
+   * remembered as finished; then, only if still over, the oldest exited ones
+   * whose reap could not finish (a later stop of those is refused).
+   */
   private prune(): void {
-    if (this.owners.size <= SUPERVISOR_RUNTIMES_MAX) return;
-    for (const [id, owner] of this.owners) {
-      if (this.owners.size <= SUPERVISOR_RUNTIMES_MAX) return;
-      if (owner.state === 'exited') this.owners.delete(id);
+    for (const reapedOnly of [true, false]) {
+      for (const [id, owner] of this.owners) {
+        if (this.owners.size <= SUPERVISOR_RUNTIMES_MAX) return;
+        if (owner.state !== 'exited' || owner.starting || owner.stopping) continue;
+        const done = reapDone(owner.reapOutcome);
+        if (reapedOnly && !done) continue;
+        this.owners.delete(id);
+        if (!done) continue;
+        this.finished.add(id);
+        if (this.finished.size > FINISHED_MAX) {
+          for (const oldest of this.finished) {
+            this.finished.delete(oldest);
+            break;
+          }
+        }
+      }
     }
   }
 
@@ -355,12 +419,14 @@ export class WindowsOwners {
         consoles: this.helper,
         ownerBoot: owner.boot,
       });
+      owner.reapOutcome = result.outcome;
       if (result.outcome !== 'none') {
         this.options.log(
           `runtime ${owner.id}: console reap ${result.outcome}, ${result.ended} ended`,
         );
       }
     } catch (error) {
+      owner.reapOutcome = 'failed';
       this.options.log(`runtime ${owner.id}: console reap failed: ${message(error)}`);
     }
   }
@@ -385,8 +451,16 @@ export class WindowsOwners {
       };
     }
     const recordFile = join(owner.directory, OWNER_PROCESS_FILE);
+    const writeRecord = this.options.writeRecord ?? atomicPrivateJson;
     // Taken before the spawn: whatever happens next, this runtime is never started again.
-    atomicPrivateJson(recordFile, { format: 1, pid: null, created_at_ms: null });
+    try {
+      writeRecord(recordFile, { format: 1, pid: null, created_at_ms: null });
+    } catch (error) {
+      // Nothing was recorded or spawned: the start is forgotten and may be asked again.
+      this.owners.delete(owner.id);
+      this.options.log(`runtime ${owner.id}: could not record the start: ${message(error)}`);
+      return { outcome: 'refused', message: 'could not record the start' };
+    }
     const spawnedAt = Date.now();
     let child: ChildProcess;
     try {
@@ -429,7 +503,7 @@ export class WindowsOwners {
     child.unref();
     owner.createdAtMs = await this.creation(child.pid, spawnedAt);
     try {
-      atomicPrivateJson(recordFile, {
+      writeRecord(recordFile, {
         format: 1,
         pid: child.pid,
         created_at_ms: owner.createdAtMs,
@@ -475,13 +549,17 @@ export class WindowsOwners {
     const launch = runtimeLaunchSchema.parse(raw);
     if (!isDeepStrictEqual(launch.identity, supervisor.identity))
       throw new Refusal('refused', 'launch identity does not match the supervisor record');
-    this.validPath(supervisor.node_path);
-    this.validPath(supervisor.entry_path);
-    return { nodePath: supervisor.node_path, entryPath: supervisor.entry_path, launch };
+    // The resolved paths that were checked are the ones run, never the recorded ones.
+    const nodePath = this.validPath(supervisor.node_path);
+    const entryPath = this.validPath(supervisor.entry_path);
+    return { nodePath, entryPath, launch };
   }
 
-  /** Inside a release (`<home>\bin\versions\<version>\...`), or a test fixture's injected root. */
-  private validPath(file: string): void {
+  /**
+   * Inside a release (`<home>\bin\versions\<version>\...`), or a test
+   * fixture's injected root. Returns the resolved path that was checked.
+   */
+  private validPath(file: string): string {
     validServicePath(file);
     const real = this.real(file);
     if (real === null) throw new Refusal('refused', `owner executable missing: ${file}`);
@@ -497,6 +575,7 @@ export class WindowsOwners {
       ? roots.some((root) => inside(root, 1))
       : inside(join(this.options.home, 'bin', 'versions'), 2);
     if (!ok) throw new Refusal('refused', `owner executable outside the allowed roots: ${file}`);
+    return real;
   }
 
   private real(path: string): string | null {
@@ -542,13 +621,45 @@ export class WindowsOwners {
       this.options.log(`runtime ${owner.id}: owner did not stop in time; ending it`);
       if (owner.child) owner.child.kill();
       else if (owner.hold) await owner.hold.console.terminate([owner.hold.key]);
+      else await this.terminateUnheld(owner);
       if (!(await within(exited, this.timing.terminateWaitMs))) {
         if (owner.state === 'stopping') owner.state = 'running';
         return { outcome: 'refused', message: 'owner did not exit', runtime: view(owner) };
       }
     }
-    return { outcome: 'accepted', runtime: view(owner) };
+    return this.reapedOutcome(owner, 'accepted');
   }
+
+  /**
+   * A re-adopted owner the helper did not hold at adoption (it was silent
+   * then): ask it again by pid and creation time and end the owner through
+   * the console it names, never a GUI process or another creation.
+   */
+  private async terminateUnheld(owner: Owner): Promise<void> {
+    if (owner.pid === null || owner.createdAtMs === null || owner.state === 'exited') return;
+    const { pid, createdAtMs } = owner;
+    const held = await (this.helper?.classify([{ pid, createdAtMs }]) ?? null)?.catch(() => null);
+    if (!held) {
+      this.options.log(`runtime ${owner.id}: no helper could end its owner`);
+      return;
+    }
+    try {
+      const process_ = held.processes.find(
+        (item) => item.pid === pid && sameCreation(item.createdAtMs, createdAtMs),
+      );
+      if (process_ && !process_.gui) await held.console.terminate([process_.key]);
+    } finally {
+      held.console.release();
+    }
+  }
+}
+
+/** At most this many pruned, reaped owners are remembered for an idempotent stop. */
+const FINISHED_MAX = 4096;
+
+/** A reap that left nothing to do again. */
+function reapDone(outcome: Owner['reapOutcome']): boolean {
+  return outcome === 'reaped' || outcome === 'none';
 }
 
 function view(owner: Owner): SupervisorRuntime {

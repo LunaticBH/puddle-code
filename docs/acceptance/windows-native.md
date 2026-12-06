@@ -779,7 +779,12 @@ running Windows owner, which needs S2-9.
   the pid and creation time, no restart, `stop-runtime` through the runtime `shutdown` request with
   a 20 s grace then an end by handle, the console reap on every exit, and re-adoption by pid,
   creation time, pty-roots owner and `--runtime <id>` on the command line. Nothing starts the
-  supervisor or dispatches through it yet.
+  supervisor or dispatches through it yet. After review: the spawn runs the resolved executable
+  paths that were checked; a failed first `owner-process.json` write forgets the start; re-adoption
+  takes `dispatching` records too; `stop-runtime` refuses a recorded owner it does not track and
+  answers `accepted`/`already` only once the consoles were reaped (an unfinished reap is retried on
+  the next stop and refused meanwhile); and a re-adopted owner the helper did not hold is ended by
+  asking the helper again by pid and creation time.
 - Run on Windows, on this machine, all passing: `shared/test/windows-supervision.test.ts`,
   `supervision/windows/supervisor.test.ts` and `owners.test.ts` (every OS, stand-in owners, spawn,
   table, helper and clock: single instance beside a proven or foreign holder, version skew,

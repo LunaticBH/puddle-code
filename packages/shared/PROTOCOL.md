@@ -1685,7 +1685,11 @@ supervisor runs in a job that would end its owners with it (one that kills on cl
 or one its ConPTY helper cannot show is safe), and `start-runtime` is then refused.
 `start-runtime` starts a dispatched `windows` owner at most once (its
 `owner-process.json`, written before the spawn, says it was started), `stop-runtime`
-answers once the owner has exited and its consoles were reaped and is idempotent, and
+answers `accepted` or `already` only once the owner has exited and its consoles were
+reaped and is idempotent (a reap that cannot finish, without a helper or with one that
+goes silent, is retried on each later `stop-runtime` and answered `refused` with
+`consoles not reaped (...)` meanwhile; a recorded owner the supervisor does not track is
+answered `refused`, and `already` without a record or after retirement), and
 `shutdown` closes the pipe and leaves every owner running. Nothing connects to it yet:
 the daemon's selection and dispatch through it arrive in stage 2's last package.
 
