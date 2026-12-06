@@ -25,6 +25,9 @@ try {
     await page.locator('[data-chat-pane][data-chat-status="ready"]').waitFor();
     const reply = page.locator('[data-chat-item="long-think"]');
     await reply.waitFor();
+    // Claude's prose renderer loads in its own chunk. Until then the source shows as plain text.
+    await reply.locator('[data-chat-prose]').waitFor();
+    assert.equal(await pane.locator('[data-chat-prose-loading]').count(), 0);
 
     // Turns are articles named for who speaks, and the owner's text keeps its line breaks.
     assert.ok((await page.getByRole('article', { name: 'You' }).count()) >= 40);
@@ -65,8 +68,19 @@ try {
     assert.equal(await page.locator('[data-chat-item="c1"]').innerText(), '/cost');
     assert.ok((await page.getByText('Thought for 1.2 s').count()) >= 1);
 
-    // It opened at the newest messages.
-    assert.ok((await pane.evaluate((element) => element.scrollTop)) > 0, 'opened at the end');
+    // It opened at the newest messages and stayed there after the diagram and maths changed the
+    // layout: the bottom of the conversation is in view.
+    await page.waitForFunction(
+      () => {
+        const element = document.querySelector('[data-chat-pane]');
+        return (
+          element.scrollTop > 0 &&
+          element.scrollTop + element.clientHeight >= element.scrollHeight - 2
+        );
+      },
+      undefined,
+      { timeout: 2000 },
+    );
 
     // The column stays narrow and nothing scrolls sideways.
     const log = page.getByRole('log', { name: 'Conversation' });
@@ -85,9 +99,14 @@ try {
     assert.ok(overflow.page <= 0 && overflow.pane <= 0, `overflow ${JSON.stringify(overflow)}`);
 
     for (const theme of ['light', 'dark']) {
+      // The diagram renders again in the new theme's colours: a new drawing replaces the one
+      // marked here, and its nodes are filled with the new theme's elevated colour.
+      await reply
+        .locator('.mermaid-diagram svg')
+        .evaluate((element) => element.setAttribute('data-stale-drawing', ''));
       await page.evaluate((value) => window.chatFixture.theme(value), theme);
-      // The diagram renders again in the new theme's colours.
-      await reply.locator('.mermaid-diagram svg').waitFor();
+      await reply.locator('.mermaid-diagram svg:not([data-stale-drawing])').waitFor();
+      assert.equal(await reply.locator('[data-stale-drawing]').count(), 0);
       // Let the secondary lines' colour transition finish.
       await page.waitForTimeout(300);
       const colours = await page.evaluate(() => {
@@ -108,7 +127,11 @@ try {
         const prose = document.querySelector('[data-chat-item="long-think"] [data-chat-prose] p');
         const secondary = document.querySelector('[data-chat-item="k1"]');
         const ground = document.querySelector('main');
+        const node = document.querySelector(
+          '[data-chat-item="long-think"] .mermaid-diagram svg .node rect, [data-chat-item="long-think"] .mermaid-diagram svg .node path',
+        );
         return {
+          diagramFill: node ? hex(getComputedStyle(node).fill) : null,
           userFill: hex(getComputedStyle(user).backgroundColor),
           userInk: hex(getComputedStyle(user).color),
           proseInk: hex(getComputedStyle(prose).color),
@@ -121,6 +144,7 @@ try {
           border: getComputedStyle(user).borderTopWidth,
         };
       });
+      assert.equal(colours.diagramFill, colours.elevated, `${theme}: diagram nodes in the theme`);
       assert.equal(colours.userFill, colours.elevated, `${theme}: the owner's block is elevated`);
       assert.equal(colours.border, '0px', `${theme}: no border around the owner's block`);
       assert.equal(colours.proseInk, colours.primary, `${theme}: prose uses primary text`);

@@ -1,10 +1,13 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Session } from '@puddle/shared';
 import { useChatTranscript } from './queries';
 import { buildTurns } from './state/turns';
 import { MessageList } from './MessageList';
-import { CHAT_PANE_TEXT, chatPaneNotice } from './presentation';
+import { CHAT_PANE_TEXT, chatPaneNotice, showsNewer } from './presentation';
 import './chat.css';
+
+/** How close to the bottom still counts as reading the newest messages. */
+const BOTTOM_SLACK_PX = 4;
 
 /**
  * The chat view of an agent session tab (chat-mode, SPEC §8). The real
@@ -23,16 +26,49 @@ export function ChatPane({ session, readOnly }: { session: Session; readOnly: bo
   );
   const notice = chatPaneNotice(snapshot);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const storeRef = useRef(store);
+  storeRef.current = store;
 
-  // Open at the newest message, once, when the first messages arrive. Keeping
-  // the reading position across later pages and reloads is C15's.
+  // The pane opens at the newest message and stays there while content grows
+  // (Mermaid diagrams, KaTeX fonts, newer pages) until the owner scrolls away.
+  // Back at the bottom it follows again. Keeping the reading position across
+  // pages and reloads is C15's.
+  const following = useRef(true);
   const opened = useRef(false);
+  // Each change of the shown turns while following: a newer page can trim as
+  // much at the top as it adds at the bottom, which no resize reports.
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
-    if (opened.current || !scroller || turns.length === 0) return;
-    opened.current = true;
+    if (!scroller || turns.length === 0) return;
+    if (!opened.current) opened.current = true;
+    else if (!following.current) return;
     scroller.scrollTop = scroller.scrollHeight;
-  }, [turns.length]);
+  }, [turns]);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    const content = contentRef.current;
+    if (!scroller || !content) return;
+    const atBottom = () =>
+      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - BOTTOM_SLACK_PX;
+    const onScroll = () => {
+      following.current = atBottom();
+      // At the end of the conversation the reader is at the newest side, so
+      // later replies trim the oldest entries, never the newest.
+      const held = storeRef.current;
+      if (following.current && held?.getSnapshot().atEnd) held.setReading('newest');
+    };
+    const observer = new ResizeObserver(() => {
+      if (following.current && opened.current) scroller.scrollTop = scroller.scrollHeight;
+    });
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    observer.observe(content);
+    return () => {
+      scroller.removeEventListener('scroll', onScroll);
+      observer.disconnect();
+    };
+  }, []);
 
   return (
     <div
@@ -46,7 +82,7 @@ export function ChatPane({ session, readOnly }: { session: Session; readOnly: bo
       data-notification-session={session.id}
       className="absolute inset-0 overflow-y-auto outline-none"
     >
-      <div className="mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-6">
+      <div ref={contentRef} className="mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-6">
         <div
           role="log"
           aria-live="off"
@@ -68,13 +104,31 @@ export function ChatPane({ session, readOnly }: { session: Session; readOnly: bo
                   type="button"
                   data-chat-earlier
                   disabled={snapshot.loadingOlder}
-                  onClick={() => void store?.loadOlder()}
+                  onClick={() => {
+                    // Earlier pages go above: stay where the reader is.
+                    following.current = false;
+                    void store?.loadOlder();
+                  }}
                   className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs disabled:cursor-default"
                 >
                   {snapshot.loadingOlder ? CHAT_PANE_TEXT.loadingEarlier : CHAT_PANE_TEXT.earlier}
                 </button>
               ) : null}
               <MessageList turns={turns} />
+              {showsNewer(snapshot) ? (
+                <button
+                  type="button"
+                  data-chat-newer
+                  onClick={() => {
+                    // Newer pages go below: read on from here, not from the end.
+                    following.current = false;
+                    void store?.showNewer();
+                  }}
+                  className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs"
+                >
+                  {CHAT_PANE_TEXT.newer}
+                </button>
+              ) : null}
               {snapshot.error !== null ? (
                 <p data-chat-error className="text-center text-xs text-fg-muted">
                   {snapshot.error}

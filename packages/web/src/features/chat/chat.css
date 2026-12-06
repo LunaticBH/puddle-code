@@ -12,6 +12,12 @@
   margin-bottom: 0;
 }
 
+/* Claude's prose as plain text for the moment its renderer loads. */
+.chat-prose-loading {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* A user message keeps its own line breaks and never widens the column. */
 .chat-user-text {
   overflow-wrap: anywhere;

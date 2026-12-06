@@ -24,7 +24,7 @@ Past releases: see docs/changelogs/.
 - Keep a session tab's chat or terminal view in the layout (protocol 28.46), and keep the terminal of a pane's chat tab attached while it is hidden, so it is ready the moment it is shown. A native clear, resume or fork opens the new tab in the same view, taken from the focused pane, even when the new tab opens in another project.
 - Add a Chat and Terminal toggle to Claude Code session tabs on hosts with application 28.46 or later, visible on the tab without a hover, with the ⌃⌥C hotkey and a palette entry. The hotkey is taken only on a tab with a chat, so elsewhere the key still reaches the shell, editor or field. The terminal stays attached behind the chat and comes back unchanged. Headless sessions get a read-only chat.
 - Add "Claude Code sessions open in" to Settings → Appearance for tabs that have not been switched by hand. It opens the chat unless you choose the terminal.
-- Show a Claude Code session's conversation in its chat, read-only: your messages in soft blocks, Claude's replies as Markdown with tables, maths and Mermaid diagrams, and tool use, thinking, commands and markers as one quiet line each. Raw HTML in a reply shows as text, images are not loaded and only web links are links.
+- Show a Claude Code session's conversation in its chat, read-only: your messages in soft blocks, Claude's replies as Markdown with tables, maths and Mermaid diagrams, and tool use, thinking, commands and markers as one quiet line each. Raw HTML in a reply shows as text, images are not loaded and only web links are links. The chat opens at the newest message and follows new replies while you are at the bottom, and "Show newer messages" brings back replies that arrived while you read earlier pages.
 
 #### Changed
 

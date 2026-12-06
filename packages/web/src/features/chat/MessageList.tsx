@@ -1,5 +1,5 @@
 import type { ChatItem, ChatTurn } from './state/turns';
-import { AssistantText } from './AssistantText';
+import { LazyAssistantText } from './lazy-assistant-text';
 import {
   CHAT_PANE_TEXT,
   messageSegments,
@@ -79,7 +79,7 @@ function Item({ item }: { item: ChatItem }) {
       {segments.map((segment, index) =>
         segment.kind === 'text' ? (
           <div key={index}>
-            <AssistantText source={segment.text} />
+            <LazyAssistantText source={segment.text} />
             {segment.cut ? <CutNote /> : null}
           </div>
         ) : (
