@@ -27,8 +27,11 @@ import { computeTail } from './tail.js';
  *
  * A `stat` poll is the truth and a directory watch only a hint: 500 ms while
  * the session is starting or running, 3 s otherwise, nothing without
- * subscribers. On win32 it polls only, until fact R22 shows a watch fires
- * through a junction and does not block adoption's rename.
+ * subscribers. A hint brings the next pass forward, but no closer than
+ * 100 ms after the last pass started, and the watch closes with the last
+ * subscriber. A pass that succeeds ends any backoff. On win32 it polls only,
+ * until fact R22 shows a watch fires through a junction and does not block
+ * adoption's rename.
  *
  * Each pass checks the file it follows again. A failed `stat`, a changed
  * device or inode or a link where the file was finds the transcript again
@@ -60,6 +63,8 @@ export const FOLLOWER_LIMITS = Object.freeze({
   resolveMs: 30_000,
   /** Longest delay between passes while the transcript is missing or failing. */
   backoffMs: 30_000,
+  /** A watch hint starts a pass no sooner than this after the last pass started. */
+  hintMs: 100,
   ringLines: 200,
   ringBytes: 256 * 1024,
   /** Followers one registry holds. */
@@ -214,8 +219,13 @@ export class TranscriptFollower {
   private known = false;
   private failures = 0;
   private timer: unknown = null;
+  /** When the waiting timer fires, on `timers.now()`'s clock. */
+  private timerAt = Number.POSITIVE_INFINITY;
   private running: Promise<void> | null = null;
   private again = false;
+  /** A watch hint arrived during a pass. */
+  private hinted = false;
+  private passStartedAt = Number.NEGATIVE_INFINITY;
   private watcher: { dir: string; handle: FollowerWatch | null } | null = null;
   private disposed = false;
 
@@ -241,7 +251,12 @@ export class TranscriptFollower {
     if (this.listeners.size === 1) this.kick();
     return () => {
       this.listeners.delete(listener);
-      if (this.listeners.size === 0) this.stop();
+      if (this.listeners.size > 0) return;
+      // Nothing without subscribers: no timer and no watch. The next
+      // subscriber finds the transcript again, which watches it again.
+      this.stop();
+      this.closeWatch();
+      this.resolveDue = true;
     };
   }
 
@@ -310,10 +325,21 @@ export class TranscriptFollower {
   private stop(): void {
     if (this.timer !== null) this.timers.clear(this.timer);
     this.timer = null;
+    this.timerAt = Number.POSITIVE_INFINITY;
+  }
+
+  private arm(delay: number): void {
+    this.stop();
+    this.timerAt = this.timers.now() + delay;
+    this.timer = this.timers.set(() => {
+      this.timer = null;
+      this.timerAt = Number.POSITIVE_INFINITY;
+      this.kick();
+    }, delay);
   }
 
   private kick(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.listeners.size === 0) return;
     if (this.running) {
       this.again = true;
       return;
@@ -322,12 +348,30 @@ export class TranscriptFollower {
     this.running = this.loop();
   }
 
+  /**
+   * A watch event: bring the next pass forward, but no closer than `hintMs`
+   * after the last pass started, so a burst of writes costs one pass.
+   */
+  private hint(): void {
+    if (this.disposed || this.listeners.size === 0) return;
+    if (this.running) {
+      this.hinted = true;
+      return;
+    }
+    const now = this.timers.now();
+    const wait = Math.max(0, this.passStartedAt + FOLLOWER_LIMITS.hintMs - now);
+    if (wait === 0) this.kick();
+    else if (this.timerAt > now + wait) this.arm(wait);
+  }
+
   private async loop(): Promise<void> {
     try {
       do {
         this.again = false;
+        this.passStartedAt = this.timers.now();
         try {
-          await this.pass();
+          // A pass that follows its transcript ends any backoff.
+          if (await this.pass()) this.failures = 0;
         } catch (error) {
           // A failed read is asked again later. Only the error's name is
           // logged: a system message can quote a path.
@@ -338,6 +382,10 @@ export class TranscriptFollower {
     } finally {
       this.running = null;
       this.schedule();
+      if (this.hinted) {
+        this.hinted = false;
+        this.hint();
+      }
     }
   }
 
@@ -354,10 +402,7 @@ export class TranscriptFollower {
       this.failures > 0
         ? Math.min(FOLLOWER_LIMITS.backoffMs, base * 2 ** Math.min(this.failures, 16))
         : base;
-    this.timer = this.timers.set(() => {
-      this.timer = null;
-      this.kick();
-    }, delay);
+    this.arm(delay);
   }
 
   private emit(event: FollowerEvent): void {
@@ -374,35 +419,36 @@ export class TranscriptFollower {
     return { identity: target.identity, files: this.deps.files };
   }
 
-  private async pass(): Promise<void> {
+  /** One pass. True when it followed its transcript, false when it found none. */
+  private async pass(): Promise<boolean> {
     const due = this.timers.now() - this.resolvedAt >= FOLLOWER_LIMITS.resolveMs;
     if (!this.target || this.resolveDue || due) {
-      if (!(await this.resolve())) return;
+      if (!(await this.resolve())) return false;
     }
     let info = await this.stat();
     if (!info) {
       // Gone, swapped or turned into a link: find it again, once per pass.
-      if (!(await this.resolve())) return;
+      if (!(await this.resolve())) return false;
       info = await this.stat();
       if (!info) {
         this.failures += 1;
-        return;
+        return false;
       }
     }
     if (this.followed === null) {
       // An unfinished line that could not be placed is looked for once per size.
-      if (this.stuck === info.size) return;
-      await this.restart();
-      return;
+      if (this.stuck !== info.size) await this.restart();
+      return true;
     }
     if (info.size < this.followed) {
       this.emit({ type: 'reset', reason: 'truncated' });
       await this.restart();
-      return;
+      return true;
     }
-    if (this.seen && this.seen.size === info.size && this.seen.mtimeMs === info.mtimeMs) return;
-    if (this.stuck === info.size) return;
-    await this.advance(info);
+    if (this.seen && this.seen.size === info.size && this.seen.mtimeMs === info.mtimeMs)
+      return true;
+    if (this.stuck !== info.size) await this.advance(info);
+    return true;
   }
 
   /** The followed file's `stat`, or null when it is not the checked file any more. */
@@ -491,7 +537,7 @@ export class TranscriptFollower {
     if (this.platform === 'win32' || this.watcher?.dir === dir) return;
     this.closeWatch();
     const factory = this.deps.watch ?? nodeWatch;
-    this.watcher = { dir, handle: factory(dir, () => this.kick()) };
+    this.watcher = { dir, handle: factory(dir, () => this.hint()) };
   }
 
   private closeWatch(): void {

@@ -388,9 +388,89 @@ describe('TranscriptFollower', () => {
     expect(dirs).toEqual([await realpath(storeDir)]);
     await appendTurn('d');
     hold.fire!();
+    timers.advance(FOLLOWER_LIMITS.hintMs);
     await linux.idle();
     expect(events).toEqual([{ type: 'changed', end: await size() }]);
     linux.dispose();
+  });
+
+  it('runs at the active interval again after one failed pass', async () => {
+    let fail = false;
+    const files: LineFiles = {
+      open: async (path) => {
+        if (fail) {
+          fail = false;
+          throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+        }
+        const { open } = await import('node:fs/promises');
+        return open(path, 'r');
+      },
+    };
+    const events: FollowerEvent[] = [];
+    const subject = follower({ files });
+    subject.subscribe(record(events));
+    await subject.idle();
+    await appendTurn('f');
+    fail = true;
+    timers.advance(FOLLOWER_LIMITS.activeMs);
+    await subject.idle();
+    expect(events).toEqual([]);
+    expect(timers.pending()).toEqual([2 * FOLLOWER_LIMITS.activeMs]);
+    timers.advance(2 * FOLLOWER_LIMITS.activeMs);
+    await subject.idle();
+    expect(events).toEqual([{ type: 'changed', end: await size() }]);
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.activeMs]);
+    subject.dispose();
+  });
+
+  it('rate limits watch hints and stops watching without subscribers', async () => {
+    const files = countingFiles();
+    const hold: { fire?: () => void } = {};
+    let watches = 0;
+    let closes = 0;
+    const watch = (_dir: string, onChange: () => void) => {
+      watches += 1;
+      hold.fire = onChange;
+      return { close: () => (closes += 1) };
+    };
+    const events: FollowerEvent[] = [];
+    const subject = follower({ files, watch });
+    const release = subject.subscribe(record(events));
+    await subject.idle();
+    expect(watches).toBe(1);
+
+    // A burst of hints right after a pass waits for the floor and runs one pass.
+    await appendTurn('g');
+    const opens = files.opens;
+    for (let hint = 0; hint < 5; hint += 1) hold.fire!();
+    await subject.idle();
+    expect(files.opens).toBe(opens);
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.hintMs]);
+    timers.advance(FOLLOWER_LIMITS.hintMs);
+    await subject.idle();
+    expect(events).toEqual([{ type: 'changed', end: await size() }]);
+
+    // A hint well after the last pass runs at once.
+    timers.current += 2 * FOLLOWER_LIMITS.hintMs;
+    await appendTurn('h');
+    hold.fire!();
+    await subject.idle();
+    expect(events).toHaveLength(2);
+
+    // Without subscribers the watch closes and a late hint reads nothing.
+    release();
+    expect(closes).toBe(1);
+    const after = files.opens;
+    hold.fire!();
+    await subject.idle();
+    expect(files.opens).toBe(after);
+    expect(timers.pending()).toEqual([]);
+
+    // The next subscriber watches again.
+    subject.subscribe(() => undefined);
+    await subject.idle();
+    expect(watches).toBe(2);
+    subject.dispose();
   });
 
   it('answers an after request from its ring without a file read and keeps the tail current', async () => {
