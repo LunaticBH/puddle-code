@@ -3,6 +3,13 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
+import {
+  confirmedCreation,
+  foregroundFork,
+  foregroundStart,
+  newRootRef,
+} from './lifecycle/thread-kind.js';
+import { CodexForkViewer } from './lifecycle/fork-viewer.js';
 import { CodexControl } from './control.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { CodexBridgeBudgets, CODEX_BRIDGE_LIMITS } from './lifecycle/limits.js';
@@ -35,9 +42,8 @@ export async function prepareCodexLifecycle(
     [0, 159, 0],
     context.env,
   );
-  // 0.166.0's unsubscribe retains an idle thread/writer for 60 seconds by
-  // default. Puddle moves the runtime to the fork and lets another runtime
-  // resume the original; keep no idle native ownership after the TUI leaves.
+  // Codex 0.166+ retains an unsubscribed writer for 60 seconds by default.
+  // Release idle writers as soon as the managed view leaves a conversation.
   // Native busy threads remain loaded until their work actually ends.
   const immediateUnload = await lifecycleVersionAtLeast(
     'codex',
@@ -45,7 +51,8 @@ export async function prepareCodexLifecycle(
     [0, 166, 0],
     context.env,
   );
-  const unloadArgs = immediateUnload ? ['-c', 'thread_unload_delay_secs=0'] : [];
+  const unloadConfig = 'thread_unload_delay_secs=0';
+  const unloadArgs = immediateUnload ? ['-c', unloadConfig] : [];
   const appPort = await freePort();
   const appUrl = `ws://127.0.0.1:${appPort}`;
   const appServer = spawn(
@@ -99,6 +106,12 @@ export async function prepareCodexLifecycle(
     context.bufferAllowance,
     scriptedTurns && context.receiveSignal ? context : undefined,
   );
+  const forkViewer =
+    context.detachedFork &&
+    (await lifecycleVersionAtLeast('codex', ['--version'], [0, 172, 0], context.env))
+      ? new CodexForkViewer(context.detachedFork)
+      : null;
+  let retainedSource: WebSocket | null = null;
   let owner: WebSocket | null = null;
   let disposed = false;
   const deliveries = new Set<CodexSignalQueue>();
@@ -108,6 +121,7 @@ export async function prepareCodexLifecycle(
       return;
     }
     owner = client;
+    const restoringSource = forkViewer?.replacing === true;
     sockets.add(client);
     const upstream = new WebSocket(appUrl, {
       perMessageDeflate: false,
@@ -148,21 +162,80 @@ export async function prepareCodexLifecycle(
     deliveries.add(delivery);
     const state: CodexSignalState = { activeRef: null, queue: Promise.resolve(), delivery };
     let closing = false;
+    let forkReleaseId: string | null = null;
+    let initialSaveId: string | null = null;
+    let freshSupported = context.detachedFork?.fresh === true;
+    let blankSource: string | null = null;
+    let fresh: {
+      parent: string;
+      child: string;
+      saveId: string;
+      release: CodexPacket;
+      saved: boolean;
+      adopted: boolean;
+      sourceDetached: boolean;
+    } | null = null;
     const closePair = () => {
       if (closing) return;
       closing = true;
-      if (!disposed) context.reportLifecycleUnavailable?.();
+      const transferring =
+        !disposed &&
+        forkReleaseId !== null &&
+        forkViewer?.replacing &&
+        upstream.readyState === WebSocket.OPEN;
+      if (!disposed && !transferring) context.reportLifecycleUnavailable?.();
       if (owner === client) {
         owner = null;
         control.disconnect();
       }
+      if (fresh && !forkReleaseId) fresh.release.release();
       clearPending(pending);
       for (const inspection of inspections) inspection.close();
       inspections.clear();
       for (const packet of queue.splice(0)) packet.release();
       void delivery.close().finally(() => deliveries.delete(delivery));
       client.terminate();
-      upstream.terminate();
+      if (transferring) {
+        // Codex 0.172 keeps the parent subscribed when its TUI displays the fork.
+        // Hold that writer until the replacement client has resumed the same parent.
+        retainedSource?.terminate();
+        retainedSource = upstream;
+      } else upstream.terminate();
+    };
+    const restoreNativeNavigation = () => {
+      if (!fresh || forkReleaseId) return true;
+      const releaseSource =
+        fresh.sourceDetached &&
+        writes.json({
+          id: 'puddle:detach-source:' + fresh.parent,
+          method: 'thread/unsubscribe',
+          params: { threadId: fresh.parent },
+        });
+      if (fresh.sourceDetached && !releaseSource) return false;
+      const body = JSON.stringify({
+        nonce: context.signalNonce,
+        event: 'session_start',
+        agent_session_ref: fresh.child,
+        cwd: context.opts.worktreePath,
+        source: 'clear',
+      });
+      if (!delivery.admit([{ body, essential: true }])) {
+        if (releaseSource) releaseSource.release();
+        return false;
+      }
+      state.activeRef = fresh.child;
+      control.bind(fresh.child);
+      if (releaseSource && !writes.send(upstream, releaseSource, closePair)) closePair();
+      fresh.release.release();
+      fresh = null;
+      return true;
+    };
+    const releaseFresh = () => {
+      if (!fresh?.saved || !fresh.adopted || forkReleaseId || initialSaveId || !forkViewer) return;
+      const id = 'puddle:release-fork:' + fresh.child;
+      forkViewer.begin(fresh.parent, fresh.child, 'fresh');
+      forkReleaseId = id;
+      if (!writes.send(upstream, fresh.release, closePair)) closePair();
     };
     let clientFlow: CodexReceiverFlow;
     let upstreamFlow: CodexReceiverFlow;
@@ -205,17 +278,76 @@ export async function prepareCodexLifecycle(
           if (closing || owner !== client) return true;
           const messages = inspection.read();
           if (messages === null) return false;
-          const packet = writes.forward(body, binary, clientFlow);
+          const forkRequest =
+            forkViewer &&
+            !forkViewer.child &&
+            delivery.available &&
+            messages.length === 1 &&
+            foregroundFork(messages[0]!, state.activeRef)
+              ? messages[0]
+              : null;
+          const single = messages.length === 1 ? messages[0] : undefined;
+          const freshStart =
+            forkViewer &&
+            freshSupported &&
+            !forkViewer.child &&
+            !fresh &&
+            delivery.available &&
+            single &&
+            foregroundStart(single, state.activeRef, context.opts.worktreePath);
+          // A plan handoff also starts a thread with sessionStartSource=clear, then
+          // prepares a prompt in it before navigation. Keep that native foreground path.
+          if (
+            fresh &&
+            !forkReleaseId &&
+            single?.method === 'thread/prepareApprovedPlan' &&
+            single.params?.['threadId'] === fresh.child
+          ) {
+            if (!restoreNativeNavigation()) return false;
+          }
+          // Detach the display client, while retaining the bridge's upstream writer.
+          const detach =
+            fresh &&
+            single?.method === 'thread/unsubscribe' &&
+            single.params?.['threadId'] === fresh.parent;
+          if (detach) {
+            const reply = writes.json({ id: single!.id, result: { status: 'unsubscribed' } });
+            if (!reply) return false;
+            if (!writes.send(client, reply, closePair)) closePair();
+            fresh!.sourceDetached = true;
+            fresh!.adopted = true;
+            releaseFresh();
+            inspection.close();
+            inspections.delete(inspection);
+            return true;
+          }
+          const packet = forkRequest
+            ? writes.json({
+                ...forkRequest,
+                params: { ...forkRequest.params, deferGoalContinuation: true },
+              })
+            : writes.forward(body, binary, clientFlow);
           if (!packet) return false;
           try {
             if (!inspectRequest(messages, pending, context.opts.worktreePath, budgets.pending)) {
               packet.release();
               return false;
             }
+            if (forkRequest && forkRequest.id !== undefined) {
+              pending.get(String(forkRequest.id))!.detachedFork = true;
+            }
+            if (freshStart && single?.id !== undefined && state.activeRef)
+              pending.get(String(single.id))!.freshSource = state.activeRef;
             for (const message of messages) control.client(message as Record<string, unknown>);
             if (upstream.readyState === WebSocket.OPEN) {
               if (!writes.send(upstream, packet, closePair)) closePair();
             } else queue.push(packet);
+            // In 0.172 the fresh chat widget requests its workspace skills after installation.
+            // This also covers a source retained by the TUI for pending interactive work.
+            if (fresh && single?.method === 'skills/list') {
+              fresh.adopted = true;
+              releaseFresh();
+            }
             inspection.close();
             inspections.delete(inspection);
             return true;
@@ -260,7 +392,15 @@ export async function prepareCodexLifecycle(
           const messages = inspection.read();
           if (messages === null) return false;
           const visible = messages.filter(
-            (message) => !(typeof message.id === 'string' && message.id.startsWith('puddlang:')),
+            (message) =>
+              !(
+                typeof message.id === 'string' &&
+                (message.id.startsWith('puddlang:') ||
+                  message.id === forkReleaseId ||
+                  message.id.startsWith('puddle:detach-source:') ||
+                  message.id.startsWith('puddle:save-fresh:') ||
+                  message.id === initialSaveId)
+              ),
           );
           const filtered = visible.length !== messages.length;
           // Strings/forwarding copies remain covered by admitted receive bytes.
@@ -276,9 +416,112 @@ export async function prepareCodexLifecycle(
           try {
             while (observed < messages.length) {
               const message = messages[observed]!;
-              if (!inspectMessages([message], pending, context, state)) {
+              const request =
+                message.id === undefined ? undefined : pending.get(String(message.id));
+              const creation = forkViewer && confirmedCreation(request, message, state.activeRef);
+              const root =
+                freshSupported &&
+                forkViewer &&
+                !state.activeRef &&
+                request?.method === 'thread/start' &&
+                !request.ephemeral
+                  ? newRootRef(message)
+                  : null;
+              const saveRef = root || (creation?.kind === 'fresh' ? creation.child : null);
+              // Codex doesn't save an empty root on thread/start. Confirm its initial
+              // unsectioned placement through the native store without naming it or adding a turn.
+              const save =
+                saveRef &&
+                writes.json({
+                  id: 'puddle:save-fresh:' + saveRef,
+                  method: 'thread/section/move',
+                  params: { threadId: saveRef, sectionId: null },
+                });
+              const release =
+                creation &&
+                writes.json({
+                  id: 'puddle:release-fork:' + creation.child,
+                  method: 'thread/unsubscribe',
+                  params: { threadId: creation.child },
+                });
+              if (
+                (saveRef && !save) ||
+                (creation && !release) ||
+                !inspectMessages([message], pending, context, state)
+              ) {
+                release?.release();
+                if (save) save.release();
                 packet?.release();
                 return false;
+              }
+              if (root) {
+                initialSaveId = 'puddle:save-fresh:' + root;
+                blankSource = root;
+              }
+              if (message.method === 'turn/started' && message.params?.['threadId'] === blankSource)
+                blankSource = null;
+              if (creation && release) {
+                if (creation.kind === 'fresh') {
+                  fresh = {
+                    parent: creation.parent,
+                    child: creation.child,
+                    saveId: 'puddle:save-fresh:' + creation.child,
+                    release,
+                    saved: false,
+                    adopted: creation.parent === blankSource,
+                    sourceDetached: false,
+                  };
+                } else {
+                  forkViewer!.begin(creation.parent, creation.child, 'fork');
+                  forkReleaseId = 'puddle:release-fork:' + creation.child;
+                  if (!writes.send(upstream, release, closePair)) closePair();
+                }
+              }
+              if (save && !writes.send(upstream, save, closePair)) closePair();
+              if (initialSaveId !== null && message.id === initialSaveId) {
+                if (message.error || !message.result) {
+                  if (!restoreNativeNavigation()) {
+                    packet?.release();
+                    return false;
+                  }
+                  freshSupported = false;
+                }
+                initialSaveId = null;
+                releaseFresh();
+              }
+              if (fresh && message.id === fresh.saveId) {
+                if (message.error || !message.result) {
+                  if (!restoreNativeNavigation()) {
+                    packet?.release();
+                    return false;
+                  }
+                } else {
+                  fresh.saved = true;
+                  releaseFresh();
+                }
+              }
+              if (forkViewer && delivery.available) {
+                if (message.method === 'thread/closed')
+                  forkViewer.closed(message.params?.['threadId']);
+                if (
+                  forkReleaseId !== null &&
+                  message.id === forkReleaseId &&
+                  message.result?.['status'] === 'notLoaded'
+                )
+                  forkViewer.closed(forkViewer.child);
+                if (
+                  request?.method === 'thread/resume' &&
+                  !message.error &&
+                  (message.result?.['thread'] as { id?: unknown } | undefined)?.id ===
+                    state.activeRef &&
+                  state.activeRef &&
+                  restoringSource &&
+                  request.requestedRef === state.activeRef &&
+                  forkViewer.resumed(state.activeRef)
+                ) {
+                  retainedSource?.terminate();
+                  retainedSource = null;
+                }
               }
               if (delivery.available) {
                 if (state.activeRef) control.bind(state.activeRef);
@@ -302,17 +545,22 @@ export async function prepareCodexLifecycle(
     });
   });
 
+  const remoteUrl = `ws://127.0.0.1:${proxyPort}`;
+  const terminalCommand = forkViewer
+    ? forkViewer.command(remoteUrl, context, unloadConfig)
+    : { args: codexRemoteArgs(remoteUrl, context, unloadArgs) };
   return {
     ...(scriptedTurns ? { control } : {}),
     // Remote mode delegates workspace creation to app-server. Keep `-C`
     // explicit as well as setting the sidecar cwd below: either endpoint may
     // otherwise fall back to the daemon's directory when a protocol request
     // omits cwd, which makes Codex show `~` and loses the Git branch footer.
-    args: codexRemoteArgs(`ws://127.0.0.1:${proxyPort}`, context, unloadArgs),
+    ...terminalCommand,
     ...(appServer.pid !== undefined ? { sidecarPids: [appServer.pid] } : {}),
     hiddenPorts: [appPort, proxyPort],
     dispose: async () => {
       disposed = true;
+      forkViewer?.dispose();
       control.disconnect();
       for (const socket of sockets) socket.terminate();
       await Promise.all([...deliveries].map((delivery) => delivery.close()));

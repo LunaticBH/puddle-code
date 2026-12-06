@@ -24,10 +24,12 @@ try {
   const firstNew = 'd12cb167-a09d-4e2e-a667-99003ccf1111';
   const secondNew = 'd12cb167-a09d-4e2e-a667-99003ccf2222';
   const background = 'd12cb167-a09d-4e2e-a667-99003ccf3333';
+  const fresh = 'd12cb167-a09d-4e2e-a667-99003ccf4444';
   for (const [source, target, cause, outcome] of [
     [sessions[0], firstNew, 'fork', 'rebound'],
     [firstNew, secondNew, 'clear', 'rebound'],
     [secondNew, background, 'fork', 'focused-existing'],
+    [background, fresh, 'clear', 'focused-existing'],
   ]) {
     await page.evaluate(
       ([source, target, cause, outcome]) =>
@@ -51,7 +53,8 @@ try {
   const tree = JSON.stringify(
     await page.evaluate(() => window.workspaceFixture.bridge().capture.layout_tree),
   );
-  for (const id of [sessions[0], firstNew, secondNew, background]) assert.ok(tree.includes(id));
+  for (const id of [sessions[0], firstNew, secondNew, background, fresh])
+    assert.ok(tree.includes(id));
   assert.deepEqual(errors, []);
   await page.evaluate(() => window.workspaceFixture.remove());
   console.log('Native fork/clear preserve original and new terminal tabs.');

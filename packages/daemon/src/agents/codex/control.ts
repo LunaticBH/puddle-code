@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { auxiliaryCodexThread } from './lifecycle/thread-kind.js';
 import type { AgentTurnContext } from '@puddle/shared';
 import type { AgentControl, LifecycleLaunchContext } from '../adapter.js';
 import { CodexTurnObservations } from './turns/observations.js';
@@ -83,22 +84,18 @@ export class CodexControl implements AgentControl {
   /** Human turns and native switches cannot be attributed to a automated ask. */
   client(message: RecordValue): void {
     const method = message['method'];
-    if (
-      method === 'turn/start' ||
-      method === 'turn/steer' ||
-      method === 'turn/interrupt' ||
-      method === 'thread/start' ||
-      method === 'thread/resume' ||
-      method === 'thread/fork'
-    ) {
-      if (
-        record(message['params'])['threadId'] === this.thread ||
-        record(message['params'])['threadId'] === undefined
-      )
+    const params = record(message['params']);
+    const ref = params['threadId'];
+    const turn = method === 'turn/start' || method === 'turn/steer' || method === 'turn/interrupt';
+    const navigation =
+      method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork';
+    if (turn && ref !== undefined && ref !== this.thread) return;
+    if (navigation && auxiliaryCodexThread(params)) return;
+    if (turn || navigation) {
+      if (ref === this.thread || ref === undefined)
         this.observations?.interrupt('Human or native input interrupted the turn');
       this.pending?.finish(new Error('Human or native input interrupted the automated turn'));
-      if (method === 'turn/start' && record(message['params'])['threadId'] === this.thread)
-        this.busy = true;
+      if (method === 'turn/start' && ref === this.thread) this.busy = true;
     }
   }
 

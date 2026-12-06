@@ -1,5 +1,15 @@
 # The puddle communication protocol
 
+Private interactive provider launches can opt into detached forks with `detached_forks: 1`.
+A supporting owner can attach `forked_agent_session_ref` to a retained lifecycle
+observation for the still-bound parent. The terminal segment and placement stay
+with that parent. The controller materialises the saved child in the source
+worktree and guards its independent launch by source owner and child identity.
+With `detached_fresh_chats: 1` a supporting owner can instead report a
+`fresh_agent_session_ref`. The controller creates a root conversation, validates the
+exact originating placement and opens the fresh tab with the existing clear event.
+The fork and fresh refs are mutually exclusive. Older launches retain their negotiated behavior.
+
 Private agent/terminal runtime protocol **1.3** adds three additive messages for
 Windows runtime owners. The request `challenge` (`{t, id, challenge}`, 64 lower-case
 hex characters) is sent only by Windows clients, only as the first frame of a

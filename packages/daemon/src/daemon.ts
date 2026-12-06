@@ -1,3 +1,4 @@
+import type { NativeBackgroundFork } from './sessions/native-background.js';
 import { HuddleOfflineReadouts } from './huddle/execution/readouts/offline.js';
 import { HuddleCrashRecovery } from './runtime/huddle/recovery/automatic.js';
 import { recoverHuddlesAtStartup } from './runtime/huddle/recovery/startup.js';
@@ -262,6 +263,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimeConnections,
       runtimeReconciler.observations,
     );
+    const bootForks: NativeBackgroundFork[] = [];
+    const captureBootFork = (fork: NativeBackgroundFork) => bootForks.push(fork);
+    runtimeReconciler.on('background-conversation', captureBootFork);
     const bootSwitches: SessionSwitchEvent[] = [];
     const captureBootSwitch = (event: SessionSwitchEvent) => {
       if (event.outcome === 'rebound' && event.cause !== 'resume') bootSwitches.push(event);
@@ -585,25 +589,25 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       worktrees,
     });
 
-    catalogue.on(
-      'background-conversation',
-      (event: { accountId: number; conversationId: number }) => {
-        void service
-          .attachBackground(event.accountId, event.conversationId)
-          .catch((error: unknown) => {
-            service.emit('notice', {
-              level: 'warning',
-              title: 'Native fork could not attach',
-              detail:
-                'The original conversation and native copy are preserved. ' +
-                ((error as { code?: string })?.code === 'runtime_provider_unsupported' &&
-                error instanceof Error
-                  ? error.message
-                  : 'Inspect the copy before resuming it explicitly.'),
-            });
-          });
-      },
-    );
+    const attachFork = (event: NativeBackgroundFork) => {
+      void service.attachBackground(event).catch((error: unknown) => {
+        service.emit('notice', {
+          level: 'warning',
+          title: event.source?.freshSourceId
+            ? 'New conversation could not open'
+            : 'Native fork could not attach',
+          detail:
+            'Both conversations are preserved. ' +
+            ((error as { code?: string })?.code === 'runtime_provider_unsupported' &&
+            error instanceof Error
+              ? error.message
+              : 'You can resume the new conversation from the project.'),
+        });
+      });
+    };
+    catalogue.on('background-conversation', attachFork);
+    runtimeReconciler.off('background-conversation', captureBootFork);
+    runtimeReconciler.on('background-conversation', attachFork);
 
     failedStartup.push(async () => {
       service.beginShutdown();
@@ -746,6 +750,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // auto-resumed agents get the signal env too.
     for (const event of bootSwitches) service.emit('session-switched', event);
     bootSwitches.length = 0;
+    for (const fork of bootForks) attachFork(fork);
+    bootForks.length = 0;
     if (config.autoResume) {
       for (const id of new Set([...reconciled.interrupted, ...runtimeReconciler.autoResumeIds()])) {
         // A consumed orchestrator action must not become a fresh boot-time launch.

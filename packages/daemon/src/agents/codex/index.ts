@@ -65,6 +65,7 @@ const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
  * `409 migration_unsupported`; tier-2 hand-off still works).
  */
 export const codex: AgentAdapter = {
+  detachedForks: true,
   scriptedTurns: true,
   prepareHeadlessLaunch: prepareCodexHeadless,
   id: 'codex',
@@ -314,7 +315,9 @@ export const codex: AgentAdapter = {
       await new Promise<void>((resolve) => setImmediate(resolve));
       const indexed = codexThreadIndex(account.config_dir);
       const rollouts = await allRollouts(account.config_dir);
-      const parentById = new Map(rollouts.map((meta) => [meta.id, meta.parentThreadId]));
+      const parentById = new Map(
+        rollouts.map((meta) => [meta.id, meta.forkedFromId ?? meta.parentThreadId]),
+      );
       // The current state DB can omit an older rollout until Codex opens it
       // through /resume. Always merge top-level rollout metadata instead of
       // treating an available DB as exhaustive, or the catalogue marks a real
@@ -353,7 +356,8 @@ export const codex: AgentAdapter = {
                 ref: thread.id,
                 cwd: thread.cwd,
                 title: thread.title,
-                parentRef: parentById.get(thread.id) ?? null,
+                // An unavailable header cannot clear an exact parent observed by the live bridge.
+                ...(parentById.has(thread.id) ? { parentRef: parentById.get(thread.id) } : {}),
                 createdAt:
                   thread.createdAt === null ? null : new Date(thread.createdAt).toISOString(),
                 updatedAt,

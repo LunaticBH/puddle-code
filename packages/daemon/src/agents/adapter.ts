@@ -70,7 +70,7 @@ export interface NativeConversation {
   ref: string;
   cwd: string;
   title: string | null;
-  parentRef: string | null;
+  parentRef?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -114,6 +114,12 @@ export interface AgentControl {
 }
 
 export interface LifecycleLaunchContext {
+  /** A saved native copy has released its writer while its parent remains bound. */
+  detachedFork?: {
+    directory: string;
+    fresh?: boolean;
+    ready(parent: string, child: string, kind: 'fork' | 'fresh'): void;
+  };
   /** Trusted in-process lifecycle delivery, preserving native frame order. */
   receiveSignal?(signal: AgentSignalRequest): boolean;
   reportNativeTurn?(event: AgentNativeTurn): void;
@@ -172,6 +178,8 @@ export interface ConversationShareHooks {
  * adapter; core session logic stays agent-agnostic.
  */
 export interface AgentAdapter {
+  /** Can leave the source bound while opening a released native fork in another placement. */
+  detachedForks?: boolean;
   /** Supports exact automated turns through its lifecycle resource. */
   scriptedTurns?: boolean;
   id: string;

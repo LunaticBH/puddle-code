@@ -44,8 +44,9 @@ it.each(['clear', 'fork'] as const)(
   async (cause) => {
     const f = fixture();
     f.event.cause = cause;
-    const resume = vi.fn(async (id, guard) => {
+    const resume = vi.fn(async (id, guard, ref) => {
       expect(id).toBe('source');
+      expect(ref).toBe('original');
       guard();
     });
     await preserveNativeSource(f.deps, f.event, resume, () => true);

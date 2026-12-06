@@ -22,6 +22,7 @@ export interface RolloutMeta {
   cwd: string;
   createdAt: number | null;
   parentThreadId: string | null;
+  forkedFromId?: string;
 }
 
 interface RolloutEntry {
@@ -37,6 +38,8 @@ interface RolloutLine {
     cwd?: string;
     timestamp?: string;
     parent_thread_id?: string;
+    forked_from_id?: string;
+    thread_source?: string;
     message?: string;
     text?: string;
   };
@@ -91,6 +94,9 @@ export async function readRolloutMeta(path: string): Promise<RolloutMeta | null>
     const id = record.payload?.id;
     const cwd = record.payload?.cwd;
     if (id === undefined || cwd === undefined) return null;
+    // Attached side conversations and other internal features also have saved rollouts.
+    const source = record.payload?.thread_source;
+    if (source && source !== 'user' && source !== 'subagent') return null;
     const timestamp = record.payload?.timestamp;
     const parsedTimestamp = timestamp === undefined ? NaN : Date.parse(timestamp);
     return {
@@ -98,6 +104,9 @@ export async function readRolloutMeta(path: string): Promise<RolloutMeta | null>
       cwd,
       createdAt: Number.isFinite(parsedTimestamp) ? parsedTimestamp : null,
       parentThreadId: record.payload?.parent_thread_id ?? null,
+      ...(typeof record.payload?.forked_from_id === 'string'
+        ? { forkedFromId: record.payload.forked_from_id }
+        : {}),
     };
   } catch {
     return null;

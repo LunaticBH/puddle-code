@@ -99,7 +99,11 @@ export function codexThreadIndex(configDir: string, cwd?: string): CodexThreadIn
     return {
       available: true,
       threads: rows
-        .filter((row) => row.thread_source !== 'subagent' && !row.source.includes('"subagent"'))
+        .filter(
+          (row) =>
+            (!row.thread_source || row.thread_source === 'user') &&
+            !row.source.includes('"subagent"'),
+        )
         .map((row) => ({
           id: row.id,
           cwd: row.cwd,
@@ -163,7 +167,7 @@ export function codexThread(configDir: string, ref: string): CodexThread | null 
       | undefined;
     if (
       row === undefined ||
-      row.thread_source === 'subagent' ||
+      (row.thread_source && row.thread_source !== 'user') ||
       row.source.includes('"subagent"')
     ) {
       return null;

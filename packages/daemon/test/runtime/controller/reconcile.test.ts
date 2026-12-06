@@ -327,3 +327,75 @@ it('bounds private turn retention and refuses to acknowledge outcomes it cannot 
     f.db.close();
   }
 });
+
+it.each(['fork', 'fresh'] as const)(
+  'materialises a detached Codex %s once while its source keeps its runtime, shell and branch',
+  async (kind) => {
+    const f = runtimeDatabase('interactive', 'codex');
+    try {
+      const segment = { id: f.binding.runtime_id, start_cursor: 0, agent_session_ref: 'original' };
+      const shell = { ...terminal(), term: 'shell-1' };
+      const lifecycle = {
+        event: 'session_start' as const,
+        cwd: f.home,
+        agent_session_ref: 'original',
+      };
+      const replay = page([
+        { t: 'terminal-created', cursor: 1, terminal: shell },
+        {
+          t: 'native-lifecycle',
+          cursor: 2,
+          segment,
+          previous_segment_id: null,
+          lifecycle: { ...lifecycle, source: 'startup' },
+        },
+        {
+          t: 'native-lifecycle',
+          cursor: 3,
+          segment,
+          previous_segment_id: null,
+          lifecycle: {
+            ...lifecycle,
+            source: 'other',
+            ...(kind === 'fork'
+              ? { forked_agent_session_ref: 'copy' }
+              : { fresh_agent_session_ref: 'copy' }),
+          },
+        },
+      ]);
+      const fork = vi.fn(),
+        switchPlacement = vi.fn();
+      f.reconciler.on('background-conversation', fork);
+      f.reconciler.on('session-switched', switchPlacement);
+      f.reconciler.applyPage(f.binding.runtime_id, replay);
+      f.reconciler.applyPage(f.binding.runtime_id, replay);
+      const parent = f.sessions.get(f.session.id);
+      const copy = f.sessions.list().find((row) => row.agent_session_ref === 'copy')!;
+      expect(copy).toMatchObject({
+        status: 'exited',
+        parent_conversation_id: kind === 'fork' ? parent.conversation_id : null,
+        branch_owner: false,
+      });
+      expect(parent).toMatchObject({ agent_session_ref: 'original', branch_owner: true });
+      expect(f.runtimes.ownerOf(parent.id)).toMatchObject({
+        runtime_id: f.binding.runtime_id,
+        active_segment_id: segment.id,
+      });
+      expect(f.reconciler.observations.get(f.binding.runtime_id)?.terminals).toContainEqual(shell);
+      expect(switchPlacement).not.toHaveBeenCalled();
+      expect(fork).toHaveBeenCalledExactlyOnceWith({
+        accountId: parent.account_id,
+        conversationId: copy.conversation_id,
+        source: {
+          sessionId: parent.id,
+          runtimeId: f.binding.runtime_id,
+          childRef: 'copy',
+          ...(kind === 'fresh' ? { freshSourceId: parent.conversation_id } : {}),
+        },
+      });
+    } finally {
+      await f.reconciler.close();
+      f.db.close();
+    }
+  },
+);

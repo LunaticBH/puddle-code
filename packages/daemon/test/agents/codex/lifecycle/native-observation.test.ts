@@ -127,3 +127,36 @@ it('resumes a partially observed native batch without repeating earlier messages
   expect(f.signals.filter((signal) => 'event' in signal)).toHaveLength(2);
   expect(f.unavailable()).toBe(false);
 });
+
+it('keeps attached side chats, temporary forks, and resumed subagents out of the main terminal', async () => {
+  const f = await codexBridgeFixture();
+  cleanups.push(() => f.close());
+  f.socket.send(
+    JSON.stringify([
+      { id: 1, method: 'thread/start', params: {} },
+      { id: 2, method: 'thread/fork', params: { threadId: 'main', attachToSource: true } },
+      { id: 3, method: 'thread/fork', params: { threadId: 'main', ephemeral: true } },
+      { id: 4, method: 'thread/resume', params: { threadId: 'subagent' } },
+      {
+        method: 'fixture/batch',
+        params: {
+          messages: [
+            { id: 1, result: { thread: { id: 'main' } } },
+            { id: 2, result: { thread: { id: 'side' } } },
+            { id: 3, result: { thread: { id: 'temporary' } } },
+            { id: 4, result: { thread: { id: 'subagent', threadSource: 'subagent' } } },
+            started('side', 'one'),
+            completed('side', 'one'),
+            started('main', 'two'),
+            completed('main', 'two'),
+          ],
+        },
+      },
+    ]),
+  );
+  await vi.waitFor(() => expect(f.events).toHaveLength(2));
+  expect(f.events.map(({ bound }) => bound)).toEqual(['main', 'main']);
+  expect(f.signals.filter((signal) => 'event' in signal)).toEqual([
+    expect.objectContaining({ source: 'startup', agent_session_ref: 'main' }),
+  ]);
+});

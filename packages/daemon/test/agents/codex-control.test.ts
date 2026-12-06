@@ -42,6 +42,11 @@ describe('Codex exact scripted turns', () => {
         result: { turn: { id: 'owned', status: 'inProgress' } },
       }),
     ).toBe(true);
+    f.control.client({
+      method: 'thread/fork',
+      params: { threadId: 'thread', attachToSource: true },
+    });
+    f.control.client({ method: 'turn/start', params: { threadId: 'side' } });
     f.control.server(item('other', 'wrong'));
     f.control.server(item('owned', 'thinking', 'commentary'));
     expect(f.control.server(item('owned', '{"ok":true}'))).toBe(false);
