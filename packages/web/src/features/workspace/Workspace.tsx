@@ -555,6 +555,7 @@ function WorkspaceInner() {
   // Global hotkey handlers (SPEC §11): register stable wrappers once; each reads
   // the latest closures from a ref so re-renders don't churn the registry.
   const hkRef = useRef<Record<string, () => void>>({});
+  const hkAppliesRef = useRef<Record<string, () => boolean>>({});
   // Step through the FOCUSED pane's strip, wrapping at both ends — the tab
   // cycling hotkeys (SPEC §11). It goes through `onActivateTab`, so cycling onto
   // a terminal claims the URL exactly as clicking its chip would.
@@ -671,9 +672,21 @@ function WorkspaceInner() {
     'session.newTerminal': () => openCreate('terminal'),
     // 'scratchpad.toggle' is registered by the top-bar popover (SPEC §11).
   };
+  // Actions that may have nothing to act on. While one answers false its key is
+  // not consumed: ⌃⌥C on a shell, a file or a text field is AltGr+C on many
+  // Windows layouts, and a terminal program may want the chord itself.
+  hkAppliesRef.current = {
+    'tab.toggleView': () => focusedViewTarget() !== null,
+  };
   useEffect(() => {
     const ids = Object.keys(hkRef.current);
-    const unregs = ids.map((id) => registerHotkey(id, () => hkRef.current[id]?.()));
+    const unregs = ids.map((id) =>
+      registerHotkey(
+        id,
+        () => hkRef.current[id]?.(),
+        () => hkAppliesRef.current[id]?.() ?? true,
+      ),
+    );
     return () => unregs.forEach((u) => u());
   }, []);
 

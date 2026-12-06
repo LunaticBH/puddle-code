@@ -3,9 +3,11 @@ import {
   actionForBinding,
   eventBinding,
   formatBinding,
+  getHotkeyHandler,
   hotkeyNeedsCapture,
   HOTKEY_ACTIONS,
   PROJECT_HOTKEY_ACTIONS,
+  registerHotkey,
   setHotkeyOverrides,
   shellDefaultBinding,
 } from '../../../src/lib/navigation/hotkeys';
@@ -84,6 +86,61 @@ describe('shellDefaultBinding', () => {
       'tab.toggleView',
     );
     expect(formatBinding(shellDefaultBinding(action, false))).toBe('⌃⌥C');
+  });
+
+  it('leaves AltGr typing a character to the focused field, terminal or editor', () => {
+    setHotkeyOverrides(undefined);
+    // Windows reports AltGr as Ctrl+Alt with the AltGraph modifier state set.
+    const altGraph = (code: string, key: string) =>
+      ({
+        ...keydown(code, { ctrl: true, alt: true }),
+        key,
+        getModifierState: (name: string) => name === 'AltGraph',
+      }) as KeyboardEvent;
+    // Polish AltGr+C is ć, Czech and Hungarian AltGr+C is &.
+    expect(eventBinding(altGraph('KeyC', 'ć'))).toBeNull();
+    expect(eventBinding(altGraph('KeyC', '&'))).toBeNull();
+    // German AltGr+Q is @, AltGr+7 is {, AltGr on the plus key is ~.
+    expect(eventBinding(altGraph('KeyQ', '@'))).toBeNull();
+    expect(eventBinding(altGraph('Digit7', '{'))).toBeNull();
+    expect(eventBinding(altGraph('BracketRight', '~'))).toBeNull();
+    // A key the layout leaves empty under AltGr still reaches its shortcut.
+    expect(eventBinding(altGraph('KeyW', 'w'))).toBe('ctrl+alt+KeyW');
+    expect(eventBinding(altGraph('KeyC', 'Unidentified'))).toBe('ctrl+alt+KeyC');
+    // Real Ctrl+Alt without AltGr is the shortcut.
+    expect(
+      eventBinding({
+        ...keydown('KeyC', { ctrl: true, alt: true }),
+        key: 'c',
+        getModifierState: () => false,
+      } as KeyboardEvent),
+    ).toBe('ctrl+alt+KeyC');
+  });
+});
+
+describe('handler registry', () => {
+  it('reports no handler while an action has nothing to act on, so its key is not consumed', () => {
+    let applies = false;
+    const run = () => {};
+    const unregister = registerHotkey('tab.toggleView', run, () => applies);
+    try {
+      expect(getHotkeyHandler('tab.toggleView')).toBeUndefined();
+      applies = true;
+      expect(getHotkeyHandler('tab.toggleView')).toBe(run);
+    } finally {
+      unregister();
+    }
+    expect(getHotkeyHandler('tab.toggleView')).toBeUndefined();
+  });
+
+  it('keeps a handler registered without a condition always available', () => {
+    const run = () => {};
+    const unregister = registerHotkey('tab.toggleView', run);
+    try {
+      expect(getHotkeyHandler('tab.toggleView')).toBe(run);
+    } finally {
+      unregister();
+    }
   });
 
   it('neither default set contains an internal conflict', () => {

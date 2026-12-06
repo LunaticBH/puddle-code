@@ -22,7 +22,7 @@ Past releases: see docs/changelogs/.
 - Show the target account's remaining capacity, or that it has no subscription login, in the "Continue on <account>?" dialog on hosts with application 28.44 or later.
 - Offer "Make this the shared version" for a Claude account's own MCP servers in "Compare accounts", and list shared MCP servers that have not reached an account yet.
 - Keep a session tab's chat or terminal view in the layout (protocol 28.46), and keep the terminal of a pane's chat tab attached while it is hidden, so it is ready the moment it is shown. A native clear, resume or fork opens the new tab in the same view, taken from the focused pane, even when the new tab opens in another project.
-- Add a Chat and Terminal toggle to Claude Code session tabs on hosts with application 28.46 or later, with the ⌃⌥C hotkey and a palette entry. The terminal stays attached behind the chat and comes back unchanged. Headless sessions get a read-only chat, and the chat shows no conversation yet.
+- Add a Chat and Terminal toggle to Claude Code session tabs on hosts with application 28.46 or later, with the ⌃⌥C hotkey and a palette entry. The hotkey is taken only on a tab with a chat, so elsewhere the key still reaches the shell, editor or field. The terminal stays attached behind the chat and comes back unchanged. Headless sessions get a read-only chat, and the chat shows no conversation yet.
 - Add "Claude Code sessions open in" to Settings → Appearance, Chat by default, for tabs that have not been switched by hand.
 
 #### Changed
@@ -34,6 +34,7 @@ Past releases: see docs/changelogs/.
 
 - Group identical WebSocket errors into a single notification.
 - Fit terminal grids when a workspace divider drag ends so Codex and other terminal apps keep their screen stable while the divider moves.
+- Leave a character typed with AltGr to the focused editor, terminal or field instead of reading it as a ⌃⌥ shortcut, since Windows reports AltGr as Ctrl+Alt.
 - Stop a hidden terminal that was never shown from shrinking the shared PTY to xterm's default grid when it attaches, on hosts with application 28.46 or later. It now observes until it is fitted, and shows the screen at the PTY's own size meanwhile.
 
 ### Daemon

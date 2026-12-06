@@ -240,10 +240,29 @@ export function shellDefaultBinding(action: HotkeyAction, desktop: boolean = IS_
   return desktop && action.desktopBinding ? action.desktopBinding : action.defaultBinding;
 }
 
-/** The canonical binding a keydown maps to, or null for a bare modifier press. */
+/**
+ * Whether a keydown is AltGr typing a character. On Windows AltGr arrives as
+ * Ctrl+Alt, so without this a ⌃⌥ shortcut would eat the character a layout
+ * puts there (Polish AltGr+C is ć, Czech and Hungarian AltGr+C is &). A letter
+ * or digit key counts only when the character differs from the key's own, so
+ * an AltGr chord on a key the layout leaves empty still reaches its shortcut.
+ */
+function typesAltGraphCharacter(e: KeyboardEvent): boolean {
+  if (typeof e.getModifierState !== 'function' || !e.getModifierState('AltGraph')) return false;
+  const key = e.key ?? '';
+  if ([...key].length !== 1) return false;
+  const own = /^Key([A-Z])$/.exec(e.code)?.[1] ?? /^Digit(\d)$/.exec(e.code)?.[1];
+  return own === undefined || key.toUpperCase() !== own;
+}
+
+/**
+ * The canonical binding a keydown maps to, or null for a bare modifier press
+ * and for AltGr typing a character, which is text and never an app hotkey.
+ */
 export function eventBinding(e: KeyboardEvent): string | null {
   const code = e.code;
   if (!code || /^(Control|Alt|Shift|Meta)(Left|Right)$/.test(code)) return null;
+  if (typesAltGraphCharacter(e)) return null;
   const parts: string[] = [];
   if (e.ctrlKey) parts.push('ctrl');
   if (e.altKey) parts.push('alt');
@@ -286,14 +305,34 @@ export function formatBinding(binding: string): string {
 }
 
 // --- runtime handler registry (components register on mount) ---
-const handlers = new Map<string, () => void>();
-export function registerHotkey(id: string, handler: () => void): () => void {
-  handlers.set(id, handler);
+interface RegisteredHotkey {
+  run: () => void;
+  applies?: () => boolean;
+}
+const handlers = new Map<string, RegisteredHotkey>();
+/**
+ * Register an action's handler. `applies`, when given, says whether the action
+ * has anything to act on right now: while it answers false the key is left to
+ * whatever holds focus (a terminal, an editor, a text field) instead of being
+ * swallowed by a handler that would do nothing.
+ */
+export function registerHotkey(
+  id: string,
+  handler: () => void,
+  applies?: () => boolean,
+): () => void {
+  const entry: RegisteredHotkey = { run: handler, applies };
+  handlers.set(id, entry);
   return () => {
-    if (handlers.get(id) === handler) handlers.delete(id);
+    if (handlers.get(id) === entry) handlers.delete(id);
   };
 }
-export const getHotkeyHandler = (id: string): (() => void) | undefined => handlers.get(id);
+/** The handler for an action, or undefined when none is registered or it does not apply now. */
+export const getHotkeyHandler = (id: string): (() => void) | undefined => {
+  const entry = handlers.get(id);
+  if (!entry || (entry.applies && !entry.applies())) return undefined;
+  return entry.run;
+};
 export const getHotkeyAction = (id: string): HotkeyAction | undefined => ACTION_BY_ID.get(id);
 
 /**
