@@ -178,6 +178,13 @@ describe('secondary lines', () => {
       }),
     ).toBe('Moved to another account');
     expect(
+      secondaryLine({
+        kind: 'event',
+        id: 'e2b',
+        event: { id: 4, at, marker: 'account_switch', from: null, to: 'Home' },
+      }),
+    ).toBe('Moved from another account to Home');
+    expect(
       secondaryLine({ kind: 'event', id: 'e3', event: { id: 3, at, marker: 'resumed' } }),
     ).toBe('Resumed');
     expect(

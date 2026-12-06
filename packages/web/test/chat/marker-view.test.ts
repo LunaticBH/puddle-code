@@ -38,6 +38,9 @@ describe('chat markers', () => {
     expect(eventText(event({ marker: 'account_switch', from: 'Work', to: null }))).toBe(
       'Moved from Work to another account',
     );
+    expect(eventText(event({ marker: 'account_switch', from: null, to: 'Home' }))).toBe(
+      'Moved from another account to Home',
+    );
     expect(eventText(event({ marker: 'account_switch', from: null, to: null }))).toBe(
       'Moved to another account',
     );

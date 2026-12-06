@@ -31,8 +31,11 @@ export function eventText(event: TranscriptEvent): string {
     case 'switched_to':
       return `Continued in a new conversation${causeText(event.cause)}`;
     case 'account_switch': {
+      // Both sides deleted says only that it moved, since two identical phrases name nothing.
+      if (event.from === null && event.to === null) return 'Moved to another account';
+      const from = event.from ?? 'another account';
       const to = event.to ?? 'another account';
-      return event.from === null ? `Moved to ${to}` : `Moved from ${event.from} to ${to}`;
+      return `Moved from ${from} to ${to}`;
     }
     case 'resumed':
       return 'Resumed';
