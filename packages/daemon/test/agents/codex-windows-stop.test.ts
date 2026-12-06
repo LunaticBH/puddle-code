@@ -172,9 +172,15 @@ describe('stopping the Codex app-server on Windows', () => {
     const native = entry(100, 50, 1000, 'codex.exe');
     const command = entry(103, 100, 1100, 'pwsh.exe');
     const w = world([native, H, command], { attached: { 100: 101, 103: 101 } });
+    let readyAsked = 0;
     const inspector = {
       classify: (list: readonly { pid: number; createdAtMs: number }[]) =>
         w.inspector.classify(list.filter((p) => p.pid !== H.pid)),
+      // The helper is up: stopOwnConsole asks this only once it has found the console closed.
+      ready: async () => {
+        readyAsked += 1;
+        return true;
+      },
     };
     const { child, signals } = launcher(100);
     await stopWindows(child, {
@@ -186,6 +192,8 @@ describe('stopping the Codex app-server on Windows', () => {
     expect(signals).toEqual([undefined]);
     expect(w.ended).toEqual([]);
     expect(w.terminated).toEqual([]);
+    // The helper answered 'closed', not 'unavailable'.
+    expect(readyAsked).toBe(1);
   });
 
   it('ends no server by pid without a helper once the launcher has exited', async () => {
@@ -211,9 +219,15 @@ describe('stopping the Codex app-server on Windows', () => {
       { attached },
     );
     // The host is gone from the helper's view, though the table still lists it.
+    let readyAsked = 0;
     const inspector = {
       classify: (list: readonly { pid: number; createdAtMs: number }[]) =>
         w.inspector.classify(list.filter((p) => p.pid !== H.pid)),
+      // The helper is up: stopOwnConsole asks this only once it has found the console closed.
+      ready: async () => {
+        readyAsked += 1;
+        return true;
+      },
     };
     const { child } = launcher(100);
     await stopWindows(child, {
@@ -225,6 +239,8 @@ describe('stopping the Codex app-server on Windows', () => {
     expect(w.ended).toEqual([]);
     expect(w.terminated).toEqual([102]);
     expect(w.released()).toBe(1);
+    // The helper answered 'closed', not 'unavailable'.
+    expect(readyAsked).toBe(1);
   });
 
   it('goes by the table alone when the launcher is attached to another console', async () => {
