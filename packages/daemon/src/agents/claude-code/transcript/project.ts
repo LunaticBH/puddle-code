@@ -187,17 +187,33 @@ const COMMAND_PREFIXES = [
   '<command-message>',
   '<local-command-stdout>',
   '<local-command-stderr>',
+  '<bash-input>',
+  '<bash-stdout>',
+  '<bash-stderr>',
 ];
 const INTERRUPTED = '[Request interrupted by user';
 
-/** A slash command or its output, written as tagged user text (often with `isMeta`). */
+/**
+ * A slash command or its output, written as tagged user text (often with
+ * `isMeta`). Bash mode (`!ls` in the CLI) is assumed to be written the same
+ * way, as `<bash-input>` and then `<bash-stdout>` with `<bash-stderr>`. Those
+ * tags are outside the desktop-app survey (R1). The input projects with the
+ * name `!` and the command as its args.
+ */
 function command(text: string): Body | null {
   const start = text.trimStart();
   if (!COMMAND_PREFIXES.some((prefix) => start.startsWith(prefix))) return null;
-  const name = tagContent(start, 'command-name') || tagContent(start, 'command-message');
-  const args = tagContent(start, 'command-args');
+  const bash = tagContent(start, 'bash-input');
+  const name = bash
+    ? '!'
+    : tagContent(start, 'command-name') || tagContent(start, 'command-message');
+  const args = bash || tagContent(start, 'command-args');
+  // An empty stdout tag beside a stderr one shows the stderr.
   const output =
-    tagContent(start, 'local-command-stdout') ?? tagContent(start, 'local-command-stderr');
+    tagContent(start, 'local-command-stdout') ||
+    tagContent(start, 'local-command-stderr') ||
+    tagContent(start, 'bash-stdout') ||
+    tagContent(start, 'bash-stderr');
   return {
     kind: 'command',
     name: name ? headBytes(name, L.commandNameChars) : null,

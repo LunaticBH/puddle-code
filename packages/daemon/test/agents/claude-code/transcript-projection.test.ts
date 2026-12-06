@@ -551,6 +551,21 @@ describe('commands and notices', () => {
     });
   });
 
+  it('projects bash mode input and its output as commands, not as user messages', () => {
+    expect(only(t.user('<bash-input>ls -la</bash-input>'))).toMatchObject({
+      kind: 'command',
+      name: '!',
+      args: 'ls -la',
+      output_head: null,
+    });
+    expect(
+      only(t.user('<bash-stdout>a.txt\nb.txt</bash-stdout><bash-stderr></bash-stderr>')),
+    ).toMatchObject({ kind: 'command', name: null, args: null, output_head: 'a.txt\nb.txt' });
+    expect(
+      only(t.user([textBlock('<bash-stdout></bash-stdout><bash-stderr>boom</bash-stderr>')])),
+    ).toMatchObject({ kind: 'command', name: null, output_head: 'boom' });
+  });
+
   it('projects a task notification and a queued command', () => {
     expect(
       only(t.user('<task-notification>\n<status>completed</status>\n</task-notification>')),
