@@ -3,7 +3,9 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { transcriptEntrySchema, type Account } from '@puddle/shared';
+import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
+import { claudeChatTranscript } from '../../../src/agents/claude-code/transcript/hooks.js';
 import { codex } from '../../../src/agents/codex/index.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { openDatabase } from '../../../src/db/db.js';
@@ -317,6 +319,57 @@ describe('TranscriptService', () => {
     expect(newest.conflict_copies).toEqual(['home', 'home-2']);
     const older = await service.page(SESSION, { before: newest.older!, limit: 2 });
     expect(older.conflict_copies).toEqual([]);
+  });
+
+  it('lists a long label with its suffix and says when the list was cut', async () => {
+    await writeTranscript(2);
+    const long = 'a'.repeat(64);
+    await writeFile(join(storeDir, `${REF}.jsonl.${long}-2.conflict`), '');
+    const service = new TranscriptService(deps());
+    const one = await service.page(SESSION, {});
+    expect(one.conflict_copies).toEqual([`${long}-2`]);
+    expect(one.conflict_copies_truncated).toBe(false);
+    for (let index = 0; index < 9; index += 1)
+      await writeFile(join(storeDir, `${REF}.jsonl.copy${index}.conflict`), '');
+    const many = await service.page(SESSION, {});
+    expect(many.conflict_copies).toHaveLength(8);
+    expect(many.conflict_copies_truncated).toBe(true);
+  });
+
+  it('takes the transcript and conflict copy names from the adapter', async () => {
+    // An agent that names its files unlike Claude: `rollout-<ref>.jsonl`.
+    const name = (ref: string) => `rollout-${ref}.jsonl`;
+    const other: AgentAdapter = {
+      ...claudeCode,
+      id: 'other-agent',
+      chatTranscript: {
+        ...claudeChatTranscript,
+        locate: async (ref, account) => join(account.config_dir, 'projects', KEY, name(ref)),
+        transcriptName: name,
+        conflictCopyLabel: (entry, ref) =>
+          entry.startsWith(`${name(ref)}~`) ? entry.slice(name(ref).length + 1) : null,
+      },
+    };
+    sessions.set(SESSION, session(SESSION, { agent_type: 'other-agent' }));
+    await writeTranscript(2, join(storeDir, name(REF)));
+    await writeFile(join(storeDir, `${name(REF)}~home`), '');
+    await writeFile(join(storeDir, `${REF}.jsonl.work.conflict`), '');
+    const service = new TranscriptService(
+      deps({ adapters: new AdapterRegistry([claudeCode, other]) }),
+    );
+    const page = await service.page(SESSION, {});
+    expect(page.entries).toHaveLength(4);
+    expect(page.conflict_copies).toEqual(['home']);
+  });
+
+  it('answers unavailable with fixed wording when the page builder throws', async () => {
+    await writeTranscript(1);
+    const build: typeof buildTranscriptPage = async () => {
+      throw new RangeError('secret content from the transcript');
+    };
+    const error = await errorOf(new TranscriptService(deps({ build })).page(SESSION, {}));
+    expect(error.code).toBe('transcript_unavailable');
+    expect(error.message).not.toContain('secret');
   });
 
   it('runs four builds at once, queues thirty-two and refuses the next', async () => {

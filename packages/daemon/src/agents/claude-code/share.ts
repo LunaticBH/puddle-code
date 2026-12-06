@@ -77,3 +77,15 @@ export const claudeConversationShare: ConversationShareHooks = {
     return isFile && name.endsWith('.jsonl') ? `${name}.${tag}.conflict` : null;
   },
 };
+
+/**
+ * The label of a transcript copy `conflictName` kept beside `<ref>.jsonl`, or
+ * null for any other name. A label is a file-safe account label of up to 64
+ * characters, with the `-2`, `-3` the merge adds while a name is taken.
+ */
+export function claudeConflictCopyLabel(name: string, ref: string): string | null {
+  const prefix = `${ref}.jsonl.`;
+  if (!name.startsWith(prefix) || !name.endsWith('.conflict')) return null;
+  const tag = name.slice(prefix.length, -'.conflict'.length);
+  return /^[A-Za-z0-9._-]{1,64}(?:-[0-9]{1,6})?$/.test(tag) ? tag : null;
+}

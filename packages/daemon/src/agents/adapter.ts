@@ -387,6 +387,17 @@ export interface McpServerCommand {
 export interface ChatTranscriptHooks extends TranscriptProjector {
   /** The transcript of conversation `ref` in this account folder, found without blocking. */
   locate(ref: string, account: Pick<Account, 'config_dir'>): Promise<string | null>;
+  /**
+   * The file name the transcript of `ref` must still have once its links are
+   * resolved, so a transcript name linked to another file is refused.
+   */
+  transcriptName(ref: string): string;
+  /**
+   * The label of a conflict copy a store merge kept beside the transcript of
+   * `ref` (the counterpart of `ConversationShareHooks.conflictName`), or null
+   * when `name` is not one. Names only: the copy is never opened.
+   */
+  conflictCopyLabel(name: string, ref: string): string | null;
   /** The file of subagent `agentId` beside a transcript, or null for an unsafe id. */
   subagentPath(transcriptPath: string, agentId: string): string | null;
 }

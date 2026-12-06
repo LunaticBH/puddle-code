@@ -1,5 +1,6 @@
 import { basename, dirname, join } from 'node:path';
 import type { ChatTranscriptHooks } from '../../adapter.js';
+import { claudeConflictCopyLabel } from '../share.js';
 import { locateClaudeTranscript, isSafeClaudeRef } from './locate.js';
 import { projectClaudeLine } from './project.js';
 import { claudeChainLink, claudeLeafUuid, claudeSkipType } from './records.js';
@@ -13,6 +14,8 @@ import { CLAUDE_TRANSCRIPT_CHECKED, isUncheckedClaudeVersion } from './version.j
  */
 export const claudeChatTranscript: ChatTranscriptHooks = {
   locate: (ref, account) => locateClaudeTranscript(account.config_dir, ref),
+  transcriptName: (ref) => `${ref}.jsonl`,
+  conflictCopyLabel: claudeConflictCopyLabel,
   subagentPath(transcriptPath, agentId) {
     if (!/^[0-9a-f]{1,64}$/.test(agentId)) return null;
     const name = basename(transcriptPath);

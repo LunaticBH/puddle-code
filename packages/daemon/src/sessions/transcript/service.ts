@@ -86,8 +86,10 @@ type SwitchCause = 'clear' | 'resume' | 'fork';
 /** A page as the service returns it: the page plus events and conflict copies. */
 export interface TranscriptServicePage extends TranscriptPage {
   events: TranscriptEvent[];
-  /** Labels of `<ref>.jsonl.<label>.conflict` copies beside the file, newest page only. */
+  /** Labels of the conflict copies beside the file (adapter-named), newest page only. */
   conflict_copies: string[];
+  /** More copies exist than `conflict_copies` lists, or the folder was too large to scan. */
+  conflict_copies_truncated: boolean;
 }
 
 export interface TranscriptPageQuery {
@@ -201,8 +203,9 @@ export class TranscriptService {
     for (let attempt = 0; ; attempt += 1) {
       const located = await hooks.locate(ref, account).catch(() => null);
       if (!located) throw new TranscriptServiceError('transcript_unavailable');
-      const target = await this.guard(located, ref);
+      const target = await this.guard(hooks, located, ref);
       let page: TranscriptPage;
+      let events: TranscriptEvent[];
       try {
         page = await build(hooks, {
           path: target.path,
@@ -212,16 +215,21 @@ export class TranscriptService {
           limit: query.limit,
           identity: target.identity,
         });
+        events = this.events(session.id, page, newest(query));
       } catch (error) {
         if (error instanceof TranscriptLinesError && error.code === 'replaced' && attempt === 0)
           continue;
         throw mapError(error);
       }
-      const newest = query.before === undefined && query.after === undefined;
+      const copies =
+        newest(query) && !page.pending
+          ? await conflictCopies(hooks, target.path, ref)
+          : { labels: [], truncated: false };
       return {
         ...page,
-        events: this.events(session.id, page, newest),
-        conflict_copies: newest && !page.pending ? await conflictCopies(target.path, ref) : [],
+        events,
+        conflict_copies: copies.labels,
+        conflict_copies_truncated: copies.truncated,
       };
     }
   }
@@ -236,11 +244,12 @@ export class TranscriptService {
 
   /**
    * The located file's real path must lie under the real profiles folder and
-   * still be named `<ref>.jsonl`, so a link from the transcript's name to any
-   * other file (inside the profile tree or out of it) is refused. Its device
-   * and inode bind every later read to this file.
+   * still carry the name the adapter gives the transcript, so a link from the
+   * transcript's name to any other file (inside the profile tree or out of
+   * it) is refused. Its device and inode bind every later read to this file.
    */
   private async guard(
+    hooks: ChatTranscriptHooks,
     located: string,
     ref: string,
   ): Promise<{ path: string; identity: LineFileIdentity }> {
@@ -249,7 +258,7 @@ export class TranscriptService {
       const root = await realpath(this.deps.profilesDir);
       const real = await realpath(located);
       const name = basename(real);
-      const expected = `${ref}.jsonl`;
+      const expected = hooks.transcriptName(ref);
       const named =
         platform === 'win32' ? name.toLowerCase() === expected.toLowerCase() : name === expected;
       if (named && isPathWithin(root, real, platform)) {
@@ -353,35 +362,49 @@ function mapError(error: unknown): unknown {
       return new TranscriptServiceError('transcript_invalid_request');
     return new TranscriptServiceError('transcript_unavailable');
   }
-  return error;
+  if (error instanceof TranscriptServiceError) return error;
+  // Anything else (a projector bug, a JSON or range error) may quote file
+  // content in its message, so only its name is logged and fixed wording returned.
+  const kind = error instanceof Error ? error.name : typeof error;
+  console.warn(`transcript page failed (${kind})`);
+  return new TranscriptServiceError('transcript_unavailable');
 }
 
+const newest = (query: TranscriptPageQuery) =>
+  query.before === undefined && query.after === undefined;
+
 /**
- * Labels of the conflict copies an adoption merge kept beside the transcript
- * (`<ref>.jsonl.<label>.conflict`, `claude-code/share.ts`). Names only: no
- * copy is opened. At most 16,384 directory entries are looked at and eight
- * labels returned, sorted.
+ * Labels of the conflict copies an adoption merge kept beside the transcript,
+ * as the adapter's `conflictCopyLabel` reads their names. Names only: no copy
+ * is opened. At most 16,384 directory entries are looked at and eight labels
+ * returned, sorted. `truncated` says more were found or the scan stopped early.
  */
-async function conflictCopies(path: string, ref: string): Promise<string[]> {
-  const prefix = `${ref}.jsonl.`;
+async function conflictCopies(
+  hooks: ChatTranscriptHooks,
+  path: string,
+  ref: string,
+): Promise<{ labels: string[]; truncated: boolean }> {
   const found: string[] = [];
   let seen = 0;
+  let truncated = false;
   try {
     const dir = await opendir(dirname(path));
     try {
       for await (const entry of dir) {
         seen += 1;
-        if (seen > TRANSCRIPT_SERVICE_LIMITS.conflictScan) break;
-        const name = entry.name;
-        if (!name.startsWith(prefix) || !name.endsWith('.conflict')) continue;
-        const tag = name.slice(prefix.length, -'.conflict'.length);
-        if (/^[A-Za-z0-9._-]{1,64}$/.test(tag)) found.push(tag);
+        if (seen > TRANSCRIPT_SERVICE_LIMITS.conflictScan) {
+          truncated = true;
+          break;
+        }
+        const label = hooks.conflictCopyLabel(entry.name, ref);
+        if (label !== null) found.push(label);
       }
     } finally {
       await dir.close().catch(() => undefined);
     }
   } catch {
-    return [];
+    return { labels: [], truncated: false };
   }
-  return found.sort().slice(0, TRANSCRIPT_SERVICE_LIMITS.conflictCopies);
+  const limit = TRANSCRIPT_SERVICE_LIMITS.conflictCopies;
+  return { labels: found.sort().slice(0, limit), truncated: truncated || found.length > limit };
 }

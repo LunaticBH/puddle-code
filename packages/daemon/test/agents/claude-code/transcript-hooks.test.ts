@@ -60,6 +60,33 @@ describe('subagentPath', () => {
   });
 });
 
+describe('file names', () => {
+  it('names the transcript after its ref', () => {
+    expect(claudeChatTranscript.transcriptName(REF)).toBe(`${REF}.jsonl`);
+  });
+
+  it('reads the label of a conflict copy the merge kept, and nothing else', () => {
+    const label = claudeChatTranscript.conflictCopyLabel;
+    // The name the merge gives a colliding transcript (share.ts conflictName).
+    const kept = claudeCode.conversationShare!.conflictName!(`${REF}.jsonl`, 'home', true);
+    expect(label(kept!, REF)).toBe('home');
+    expect(label(`${REF}.jsonl.home-2.conflict`, REF)).toBe('home-2');
+    // A 64-character label with the suffix the merge adds while a name is taken.
+    const long = 'a'.repeat(64);
+    expect(label(`${REF}.jsonl.${long}-12.conflict`, REF)).toBe(`${long}-12`);
+    for (const name of [
+      `${REF}.jsonl`,
+      `${REF}.jsonl.conflict`,
+      `${REF}.jsonl..conflict`,
+      `${REF}.jsonl.bad tag.conflict`,
+      `${REF}.jsonl.${'a'.repeat(65)}.conflict`,
+      `${REF}.jsonl.home.conflict.tmp`,
+      `00000000-0000-4000-8000-000000000999.jsonl.home.conflict`,
+    ])
+      expect(label(name, REF)).toBeNull();
+  });
+});
+
 describe('adapter wiring', () => {
   it('exposes the hook without an inspect member', () => {
     expect(claudeCode.chatTranscript).toBe(claudeChatTranscript);
