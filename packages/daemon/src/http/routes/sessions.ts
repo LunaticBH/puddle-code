@@ -75,12 +75,9 @@ export function sessionRoutes(deps: { service: SessionService; scanner: PortScan
       .post('/:id/migrate', async (c) => {
         const body = await parseBody(c, migrateSessionRequestSchema);
         return c.json(
-          await deps.service.migrate(
-            c.req.param('id'),
-            body.account_id,
-            requestAuthority(c),
-            body.expected_preflight,
-          ),
+          await deps.service.migrate(c.req.param('id'), body.account_id, requestAuthority(c), {
+            expectedPreflight: body.expected_preflight,
+          }),
         );
       })
       // Tier 2: returns the NEW session, not the one in the path (SPEC §5).

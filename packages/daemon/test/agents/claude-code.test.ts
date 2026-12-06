@@ -240,6 +240,22 @@ describe('claude-code adapter', () => {
     ]);
   });
 
+  it('puts the continue prompt after --resume <ref> as one final argument', () => {
+    const prompt =
+      'This session moved to another account because the previous one reached its usage limit.\n' +
+      'Continue from where you stopped.';
+    const opts = { worktreePath: '/w', sessionId: 's', skipPermissions: false, prompt };
+    const args = claudeCode.resumeArgs('ref-1', opts);
+    expect(args).toEqual(['--resume', 'ref-1', prompt]);
+    expect(args.slice(0, 2)).toEqual(['--resume', 'ref-1']);
+    expect(args.at(-1)).toBe(prompt);
+    // A manual migration sends no prompt, so nothing follows the ref.
+    expect(claudeCode.resumeArgs('ref-1', { ...opts, prompt: undefined })).toEqual([
+      '--resume',
+      'ref-1',
+    ]);
+  });
+
   it('passes the per-launch settings file to each headless turn', () => {
     const dir = mkdtempSync(join(tmpdir(), 'puddle-cc-headless-settings-'));
     const sessionId = '1c7f6a1e-2f4c-4d1a-9c55-6a1c0e9b2d3f';

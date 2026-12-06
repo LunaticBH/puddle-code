@@ -1017,6 +1017,8 @@ export class SessionService extends EventEmitter {
     ref: string | undefined,
     opts: {
       interruptedNote: boolean;
+      /** A prompt for the resumed agent when there is no interruption note (migration). */
+      prompt?: string;
       beforeLaunch?: RuntimeLaunchGuard;
       beforeLegacySpawn?: () => void;
       caller?: SessionLaunchCaller;
@@ -1035,10 +1037,12 @@ export class SessionService extends EventEmitter {
       );
       restartNote = note.trim() === '' ? undefined : note;
     }
+    // A blank prompt sends nothing, like a cleared restart template.
+    const prompt = restartNote ?? (opts.prompt?.trim() ? opts.prompt : undefined);
     const launchOpts = {
       worktreePath: session.worktree_path,
       sessionId: session.id,
-      prompt: restartNote,
+      prompt,
       skipPermissions: skip,
       configDir: account.config_dir,
     };
@@ -1083,7 +1087,12 @@ export class SessionService extends EventEmitter {
     id: string,
     targetAccountId: number,
     authorised: () => boolean = () => true,
-    expectedPreflight?: string,
+    options: {
+      /** The reviewed preflight fingerprint, rechecked before anything stops. */
+      expectedPreflight?: string;
+      /** The continue prompt for the resumed agent. The manual route sends none. */
+      prompt?: string;
+    } = {},
   ): Promise<Session> {
     await this.lifecycleAdmission.run(() =>
       this.lifecycleMutex.run('native-conversation-switch', () =>
@@ -1096,15 +1105,16 @@ export class SessionService extends EventEmitter {
             checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
             prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
             kill: (sessionId, check) => this.kill(sessionId, check),
-            resume: (session, account, adapter, profile, ref, beforeLaunch) =>
+            resume: (session, account, adapter, profile, ref, beforeLaunch, prompt) =>
               this.resumeSpawn(session, account, adapter, profile, ref, {
                 interruptedNote: false,
+                prompt,
                 beforeLaunch,
               }),
             preflight: async (sessionId, state) =>
               (await this.preflights.review(sessionId, state)).fingerprint,
           },
-          expectedPreflight,
+          options,
         ),
       ),
     );

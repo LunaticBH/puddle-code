@@ -88,8 +88,8 @@ function fixture() {
     revoke: () => {
       authorised = false;
     },
-    migrate: (expected?: string) =>
-      migrateSessionAccount(deps, f.session.id, target.id, () => authorised, operations, expected),
+    migrate: (options?: Parameters<typeof migrateSessionAccount>[5]) =>
+      migrateSessionAccount(deps, f.session.id, target.id, () => authorised, operations, options),
     async close() {
       await f.reconciler.close();
       f.db.close();
@@ -114,6 +114,7 @@ it('stops the exact owner before copying and resumes the unchanged native conver
       f.profile.id,
       'exact-ref',
       expect.any(Function),
+      undefined,
     );
     expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
     expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed', 'migrated']);
@@ -380,7 +381,7 @@ it('rechecks a reviewed preflight inside the stop review before stopping', async
       expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('running');
       return 'a'.repeat(64);
     });
-    await f.migrate('a'.repeat(64));
+    await f.migrate({ expectedPreflight: 'a'.repeat(64) });
     expect(f.operations.preflight).toHaveBeenCalledTimes(1);
     expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
   } finally {
@@ -392,7 +393,7 @@ it('answers migration_review_changed and stops nothing when the preflight change
   const f = fixture();
   try {
     f.operations.preflight.mockResolvedValue('b'.repeat(64));
-    await expect(f.migrate('a'.repeat(64))).rejects.toMatchObject({
+    await expect(f.migrate({ expectedPreflight: 'a'.repeat(64) })).rejects.toMatchObject({
       status: 409,
       code: 'migration_review_changed',
     });
@@ -417,7 +418,7 @@ it('checks a reviewed preflight without an owner before the legacy stop', async 
         f.target.id,
         () => true,
         f.operations,
-        'a'.repeat(64),
+        { expectedPreflight: 'a'.repeat(64) },
       ),
     ).rejects.toMatchObject({ code: 'migration_review_changed' });
     expect(f.operations.preflight).toHaveBeenCalledWith(f.session.id, null);
@@ -433,6 +434,32 @@ it('skips the preflight when no reviewed fingerprint is sent', async () => {
   try {
     await f.migrate();
     expect(f.operations.preflight).not.toHaveBeenCalled();
+  } finally {
+    await f.close();
+  }
+});
+
+it('hands the continue prompt to the resume operation on the target', async () => {
+  const f = fixture();
+  try {
+    await f.migrate({ prompt: 'Continue from where you stopped.' });
+    expect(f.operations.resume).toHaveBeenCalledTimes(1);
+    const [session, account, , , ref, , prompt] = f.operations.resume.mock.calls[0]!;
+    expect(session.id).toBe(f.session.id);
+    expect(account).toEqual(f.target);
+    expect(ref).toBe('exact-ref');
+    expect(prompt).toBe('Continue from where you stopped.');
+  } finally {
+    await f.close();
+  }
+});
+
+it('sends no prompt on the manual path', async () => {
+  const f = fixture();
+  try {
+    await f.migrate();
+    expect(f.operations.resume).toHaveBeenCalledTimes(1);
+    expect(f.operations.resume.mock.calls[0]![6]).toBeUndefined();
   } finally {
     await f.close();
   }

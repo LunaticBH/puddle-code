@@ -31,6 +31,8 @@ interface Operations {
     profile: string,
     ref: string,
     guard: RuntimeLaunchGuard,
+    /** The first message the resumed agent receives, undefined on the manual path. */
+    prompt: string | undefined,
   ): Promise<unknown>;
   /**
    * The migration preflight fingerprint (SPEC §5) for the current session and
@@ -65,9 +67,14 @@ export async function migrateSessionAccount(
   targetAccountId: number,
   authorised: () => boolean,
   operations: Operations,
-  /** The fingerprint of the preflight the owner reviewed, rechecked before anything stops. */
-  expectedPreflight?: string,
+  options: {
+    /** The fingerprint of the preflight the owner reviewed, rechecked before anything stops. */
+    expectedPreflight?: string;
+    /** Sent to the resumed agent on the target account (SPEC §5). The manual path sends none. */
+    prompt?: string;
+  } = {},
 ): Promise<void> {
+  const { expectedPreflight, prompt } = options;
   const changed = () =>
     ApiError.conflict('session_changed', 'The session or account changed during migration.');
   const reviewPreflight = async (state: RuntimeState | null) => {
@@ -231,7 +238,7 @@ export async function migrateSessionAccount(
     deps.sessions.setAccountId(id, target.id);
     expectedAccount = target.id;
     check(true);
-    await operations.resume(session, verifiedTarget, adapter, project.profile_id, ref, () => {
+    const guard: RuntimeLaunchGuard = () => {
       check(true);
       // resumeSpawn recalculates this flag for the target. Do not let a later
       // profile/account policy change cross the asynchronous launch boundary.
@@ -241,7 +248,16 @@ export async function migrateSessionAccount(
           !deps.accounts.get(target.id).skip_permissions_default)
       )
         throw changed();
-    });
+    };
+    await operations.resume(
+      session,
+      verifiedTarget,
+      adapter,
+      project.profile_id,
+      ref,
+      guard,
+      prompt,
+    );
   } catch (error) {
     // A prepared/failed replacement still owns its launch and copied native data.
     // selectedOwner changes at durable intent, unlike ownerOf's live-only query.

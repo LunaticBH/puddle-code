@@ -47,7 +47,9 @@ const execFileAsync = promisify(execFile);
  * - `--session-id <uuid>` accepted at launch ("must be a valid UUID") → we
  *   preset it to the puddle session id, so agent_session_ref === sessions.id.
  * - `--resume <uuid>` restores a conversation; a positional prompt after it
- *   is submitted on resume (used for the interrupted-restart note). A ref
+ *   is submitted on resume (used for the interrupted-restart note, and for
+ *   the continue prompt a migration may carry, which is not yet rechecked on
+ *   2.1.303). A ref
  *   with no conversation file fails with "No conversation found" (exit 1).
  * - `--dangerously-skip-permissions` bypasses permission prompts, but ONLY once
  *   the config dir records `bypassPermissionsModeAccepted: true` in .claude.json.
