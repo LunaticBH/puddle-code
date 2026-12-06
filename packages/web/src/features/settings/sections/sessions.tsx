@@ -51,7 +51,7 @@ function AgentPathRow() {
   return (
     <SettingRow
       label="Agent search path (host-wide)"
-      description="Colon-separated dirs the daemon prepends to PATH; helps find agent CLIs like claude (e.g. ~/.local/bin)."
+      description="Dirs the daemon prepends to PATH, separated by : (by ; on a Windows host); helps find agent CLIs like claude (e.g. ~/.local/bin, or %APPDATA%\npm on Windows)."
       htmlFor="agent-path"
     >
       <Input
