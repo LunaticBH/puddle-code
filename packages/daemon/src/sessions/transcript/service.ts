@@ -12,7 +12,7 @@ import { isPathWithin } from '../../agents/accounts/owned-dir.js';
 import type { EventRow, EventStore } from '../../db/stores/events.js';
 import { TranscriptPageError } from './cursor.js';
 import { TranscriptLinesError, type LineFileIdentity } from './lines.js';
-import { buildTranscriptPage, type TranscriptPage } from './pages.js';
+import { buildTranscriptPage, type TranscriptPage, type TranscriptProjector } from './pages.js';
 
 /**
  * The transcript service (roadmap chat-mode 3.3 and 3.4): one page of a
@@ -87,6 +87,15 @@ export interface TranscriptServicePage extends TranscriptPage {
   conflict_copies: string[];
   /** More copies exist than `conflict_copies` lists, or the folder was too large to scan. */
   conflict_copies_truncated: boolean;
+}
+
+/** A checked transcript (`TranscriptService.locate`). */
+export interface TranscriptLocation {
+  /** The real path, under the real profiles folder and named as the adapter names it. */
+  path: string;
+  identity: LineFileIdentity;
+  ref: string;
+  projector: TranscriptProjector;
 }
 
 export interface TranscriptPageQuery {
@@ -176,6 +185,24 @@ export class TranscriptService {
       return Promise.reject(error);
     }
     return this.slots.run(() => this.build(session, hooks, query));
+  }
+
+  /**
+   * The session's transcript as the live follower needs it: the checked real
+   * path, its device and inode, the conversation ref and the adapter's
+   * projector. The same guard as a page applies, so the follower never opens
+   * anything a page would refuse. Errors as `page()`.
+   */
+  async locate(sessionId: string): Promise<TranscriptLocation> {
+    const session = this.deps.sessions.get(sessionId);
+    const hooks = this.hooksFor(session);
+    const ref = session.agent_session_ref;
+    const account = session.account_id === null ? null : this.account(session.account_id);
+    if (!ref || !account) throw new TranscriptServiceError('transcript_unavailable');
+    const located = await hooks.locate(ref, account).catch(() => null);
+    if (!located) throw new TranscriptServiceError('transcript_unavailable');
+    const target = await this.guard(hooks, located, ref);
+    return { ...target, ref, projector: hooks };
   }
 
   private hooksFor(session: TranscriptSession): ChatTranscriptHooks {

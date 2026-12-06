@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -215,6 +215,22 @@ describe('TranscriptService', () => {
     const error = await errorOf(new TranscriptService(deps()).page(SESSION, {}));
     expect(error.code).toBe('transcript_unavailable');
     expect(error.message).not.toContain(root);
+    // The follower's lookup applies the same guard.
+    const located = await errorOf(new TranscriptService(deps()).locate(SESSION));
+    expect(located.code).toBe('transcript_unavailable');
+  });
+
+  it('locates the checked transcript for the follower', async () => {
+    await writeTranscript(1);
+    const service = new TranscriptService(deps());
+    const located = await service.locate(SESSION);
+    const real = await realpath(join(storeDir, `${REF}.jsonl`));
+    const info = await stat(real);
+    expect(located.path).toBe(real);
+    expect(located.identity).toEqual({ dev: info.dev, ino: info.ino });
+    expect(located.ref).toBe(REF);
+    expect(located.projector).toBe(claudeChatTranscript);
+    expect((await errorOf(service.locate(CODEX_SESSION))).code).toBe('transcript_unsupported');
   });
 
   it.skipIf(!linkable)(

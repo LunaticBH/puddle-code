@@ -121,6 +121,12 @@ export interface TranscriptPageRequest {
   identity?: LineFileIdentity;
   files?: LineFiles;
   pause?: () => Promise<void>;
+  /**
+   * The tail at byte offset `end` (the end of the complete lines), when the
+   * caller already knows it, such as the live follower's ring. Null leaves it
+   * to the page's own bounded tail read.
+   */
+  knownTail?: (end: number) => TranscriptTail | null;
 }
 
 export interface TranscriptPage {
@@ -649,9 +655,10 @@ async function buildOnce(context: Context): Promise<TranscriptPage | null> {
   if (built.reachedEnd && built.newer !== null) {
     const records = built.lines.filter((line) => line.entries.length > 0);
     tail =
-      mode === 'newest' && (records.length >= 32 || built.older === null)
+      request.knownTail?.(built.newer) ??
+      (mode === 'newest' && (records.length >= 32 || built.older === null)
         ? computeTail(records.map((line) => line.entries))
-        : await readTail(context, built.newer);
+        : await readTail(context, built.newer));
   }
 
   return {
