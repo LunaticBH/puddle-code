@@ -51,6 +51,38 @@ export function parityItemActions(
   return actions;
 }
 
+/**
+ * What confirming an item action does. A side with no file (a null digest) is only added
+ * to, so the owner is not warned of a loss that cannot happen.
+ */
+export function parityActionDescription(
+  action: ParityItemAction,
+  accountLabel: string,
+  item: ParityConfigItem,
+): string {
+  if (action === 'reset') {
+    return item.account_sha256 === null
+      ? `The shared version is added to ${accountLabel}.`
+      : `The copy in ${accountLabel} is replaced with the shared version, and what was changed there is lost.`;
+  }
+  return item.shared_sha256 === null
+    ? 'It is added to the shared folder and applied to every account of this profile.'
+    : 'It replaces the shared file and is applied to every account of this profile that has not changed its own copy.';
+}
+
+/**
+ * Whether the panel holds its actions. A connectors check counts: a read landing after it
+ * would replace the report and drop the check's answer, which started every MCP server.
+ */
+export function parityPanelBusy(running: {
+  reading: boolean;
+  itemAction: boolean;
+  applying: boolean;
+  checkingConnectors: boolean;
+}): boolean {
+  return running.reading || running.itemAction || running.applying || running.checkingConnectors;
+}
+
 export const PARITY_CATEGORY_LABELS: Record<SharedConfigCategory, string> = {
   claude_md: 'Instructions',
   skills: 'Skills',

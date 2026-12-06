@@ -150,9 +150,18 @@ try {
   let dialog = page.getByRole('dialog');
   await dialog.waitFor();
   assert.match(await dialog.innerText(), /personal/);
+  assert.match(await dialog.innerText(), /what was changed there is lost/);
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await requests(), [], 'Cancel sends nothing');
+  // An account with no copy only gains the shared one: no warning of a loss.
+  await row('agents/review.md').getByRole('button', { name: 'Use shared' }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /The shared version is added to personal\./);
+  assert.doesNotMatch(await dialog.innerText(), /lost/);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
   await row('CLAUDE.md').getByRole('button', { name: 'Use shared' }).click();
   dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Use shared' }).click();
@@ -180,7 +189,9 @@ try {
     .getByRole('button', { name: 'Make this the shared version' })
     .click();
   dialog = page.getByRole('dialog');
-  assert.match(await dialog.innerText(), /every account/);
+  // There is no shared file yet, so nothing is replaced.
+  assert.match(await dialog.innerText(), /added to the shared folder/);
+  assert.doesNotMatch(await dialog.innerText(), /replaces/);
   await dialog.getByRole('button', { name: 'Make this the shared version' }).click();
   await page.getByText(/changed since you looked/).waitFor();
   await page.waitForFunction(() => window.profileParityFixture.parityReads.length === 3);
@@ -215,7 +226,20 @@ try {
 
   // Connectors only on request, with the place to manage them.
   assert.equal(await panel.locator('[data-parity-connectors]').count(), 0);
+  // While the check runs, a read would replace its answer: every action waits.
+  await page.evaluate(() => {
+    window.profileParityFixture.state.holdConnectors = true;
+  });
   await tray.getByRole('button', { name: 'Check connectors' }).click();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('[aria-label="Profile accounts actions"] button')].every(
+      (button) => button.disabled,
+    ),
+  );
+  for (const name of ['Refresh', 'Apply shared config', 'Check connectors']) {
+    assert.equal(await tray.getByRole('button', { name }).isDisabled(), true, `${name} waits`);
+  }
+  await page.evaluate(() => window.profileParityFixture.releaseConnectors());
   await work.locator('[data-parity-connectors]').waitFor();
   assert.deepEqual((await requests()).at(-1), {
     method: 'POST',

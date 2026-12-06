@@ -1,10 +1,23 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { profileParitySchema } from '@puddle/shared';
 import { api } from '../transport/api';
 
 /** One cache entry per (profile, agent), shared by the Settings panel and the move dialog. */
 export const parityQueryKey = (profileId: string, agent: string) =>
   ['profile-parity', profileId, agent] as const;
+
+/**
+ * Marks a profile's parity reports stale after a login, an account added or deleted, or a
+ * profile settings change, without reading them: each read starts the agent for every
+ * account. The next opening of the panel or the move dialog reads afresh. Without a profile
+ * (a delete that only knows the account id) every profile's reports are marked.
+ */
+export function markProfileParityStale(client: QueryClient, profileId?: string): Promise<void> {
+  return client.invalidateQueries({
+    queryKey: profileId === undefined ? ['profile-parity'] : ['profile-parity', profileId],
+    refetchType: 'none',
+  });
+}
 
 /**
  * The parity report of one (profile, agent) (28.44). Each read starts the agent's login

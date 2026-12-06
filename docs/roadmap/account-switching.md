@@ -817,3 +817,11 @@ Taken 2026-12-05.
 - The connectors answer is kept in the cached report until the next read, which says `not_checked` again. "Manage connectors" appears once any account was checked, not only next to missing names.
 - `useProfileParity` lives in `lib/queries/parity-queries.ts`, since the settings panel and the session menu's dialog both use it. The dialog imports the panel's text rules from `settings/sections/parity/parity.ts`.
 - Nothing in the design turned out wrong in this package. The browser checks ran against fixture data only, so the copy has not been read beside a real report.
+
+2026-12-06, P15b review fixes:
+
+- The cached parity report went stale silently. A login (the account broadcast), an account added, renamed or deleted, and a profile settings patch now mark it stale with `refetchType: 'none'`, so nothing is read until the panel or the dialog opens again. An open panel keeps showing the old report until Refresh. A delete knows only the account id, so it marks every profile's reports.
+- A Refresh during a connectors check could replace the report and drop the check's answer. Every panel action now waits while a connectors check runs.
+- The confirmation dialogue warned of a loss for `missing` and `extra` items, where nothing is replaced. It now says the file is added in those cases.
+- The migration preflight browser script counted exactly one parity read for the whole run, which held only for a run under a minute. It now checks that no two reads came less than a minute apart.
+- The browser scripts ran against `vite --mode ui-preview` in the WSL clone, with `chromium.launch` pointed at the installed Chromium build through a preload kept outside the repository. No browser was downloaded.

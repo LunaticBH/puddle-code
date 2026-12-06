@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ParityAccount, ParityConfigItem } from '@puddle/shared';
 import {
+  parityActionDescription,
   parityCapacity,
   parityConfigReview,
   parityItemActions,
   parityLogin,
+  parityPanelBusy,
   parityTargetCapacity,
   supportsProfileParity,
 } from '../../src/features/settings/sections/parity/parity';
@@ -185,5 +187,53 @@ describe('parity config review', () => {
   it('lists nothing as unchecked while shared config is off', () => {
     const off = parityConfigReview({ ...account({}).config, shared_config: false });
     expect(off.unchecked).toEqual([]);
+  });
+});
+
+describe('parity action description', () => {
+  it('warns that a changed account copy is lost when it is replaced', () => {
+    const changed = item({ state: 'local_change', account_sha256: digest('b') });
+    expect(parityActionDescription('reset', 'personal', changed)).toBe(
+      'The copy in personal is replaced with the shared version, and what was changed there is lost.',
+    );
+  });
+
+  it('says the shared version is only added when the account has no copy', () => {
+    const missing = item({ state: 'missing', account_sha256: null });
+    expect(parityActionDescription('reset', 'personal', missing)).toBe(
+      'The shared version is added to personal.',
+    );
+  });
+
+  it('warns that the shared file is replaced when there is one', () => {
+    const changed = item({ state: 'local_change', account_sha256: digest('b') });
+    expect(parityActionDescription('adopt', 'personal', changed)).toBe(
+      'It replaces the shared file and is applied to every account of this profile that has not changed its own copy.',
+    );
+  });
+
+  it('says the file is only added to the shared folder when there is none', () => {
+    const extra = item({ state: 'extra', shared_sha256: null });
+    expect(parityActionDescription('adopt', 'personal', extra)).toBe(
+      'It is added to the shared folder and applied to every account of this profile.',
+    );
+  });
+});
+
+describe('parity panel busy', () => {
+  const idle = { reading: false, itemAction: false, applying: false, checkingConnectors: false };
+
+  it('is idle when nothing is running', () => {
+    expect(parityPanelBusy(idle)).toBe(false);
+  });
+
+  it('holds every action while a connectors check runs, so a read cannot drop its answer', () => {
+    expect(parityPanelBusy({ ...idle, checkingConnectors: true })).toBe(true);
+  });
+
+  it('holds every action while a read, an item action or Apply runs', () => {
+    expect(parityPanelBusy({ ...idle, reading: true })).toBe(true);
+    expect(parityPanelBusy({ ...idle, itemAction: true })).toBe(true);
+    expect(parityPanelBusy({ ...idle, applying: true })).toBe(true);
   });
 });

@@ -33,6 +33,7 @@ import type {
   VersionResponse,
 } from '@puddle/shared';
 import { api } from '../transport/api';
+import { markProfileParityStale } from './parity-queries';
 import { focusAwareInterval } from './poll-focus';
 import { projectListCache } from './project-cache';
 import { projectCacheScope } from './project-scope';
@@ -303,7 +304,11 @@ export function usePatchProfileSettings(profileId: string) {
   return useMutation({
     mutationFn: (patch: Record<string, unknown>) =>
       api<ProfileSettings>('PATCH', `/api/profiles/${profileId}/settings`, patch),
-    onSuccess: (settings) => qc.setQueryData(['profile-settings', profileId], settings),
+    onSuccess: (settings) => {
+      qc.setQueryData(['profile-settings', profileId], settings);
+      // Shared config and transcript retention show in the parity report.
+      void markProfileParityStale(qc, profileId);
+    },
   });
 }
 
@@ -339,6 +344,7 @@ export function usePatchAccount() {
     onSuccess: (account) => {
       void qc.invalidateQueries({ queryKey: ['accounts', account.profile_id] });
       void qc.invalidateQueries({ queryKey: ['account-usage', account.id] });
+      void markProfileParityStale(qc, account.profile_id);
     },
   });
 }
@@ -355,7 +361,11 @@ export function useDeleteAccount() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api<void>('DELETE', `/api/accounts/${id}`),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['accounts'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      // Only the account id is known here, so every profile's report is marked.
+      void markProfileParityStale(qc);
+    },
   });
 }
 
@@ -369,8 +379,10 @@ export function useCreateAccount() {
       skip_permissions_default?: boolean;
       import_dir?: string;
     }) => api<Account>('POST', '/api/accounts', body),
-    onSuccess: (account) =>
-      void qc.invalidateQueries({ queryKey: ['accounts', account.profile_id] }),
+    onSuccess: (account) => {
+      void qc.invalidateQueries({ queryKey: ['accounts', account.profile_id] });
+      void markProfileParityStale(qc, account.profile_id);
+    },
   });
 }
 

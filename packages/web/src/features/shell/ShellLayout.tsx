@@ -18,6 +18,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Settings } from 'lucide-react';
 import type { Account } from '@puddle/shared';
 import { applySessionStatus, applySessionRename } from '../../lib/queries/session-events';
+import { markProfileParityStale } from '../../lib/queries/parity-queries';
 import { ErrorBoundary } from '../../components/error-boundary';
 import { InlineLabelEdit, editOnDoubleClick } from '../../components/inline-label-edit';
 import { ControlTray } from '../../components/ui/control-tray';
@@ -111,6 +112,8 @@ function useStatusCacheSync() {
           );
         }
       }
+      // The parity report shows the login too. Marked stale only: a read starts the agent.
+      void markProfileParityStale(qc, event.profile_id);
     });
     const invalidateSessions = (projectIds: string[]) => {
       refreshCatalogue();

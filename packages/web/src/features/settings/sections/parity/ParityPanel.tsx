@@ -17,11 +17,13 @@ import {
 import {
   PARITY_CATEGORY_LABELS,
   PARITY_STATE_LABELS,
+  parityActionDescription,
   parityCapacity,
   parityConfigReview,
   parityConnectors,
   parityItemActions,
   parityLogin,
+  parityPanelBusy,
   type ParityAttention,
   type ParityItemAction,
   type ParityTone,
@@ -79,7 +81,12 @@ export function ParityPanel({ profileId, agent }: { profileId: string; agent: Ag
   const apply = useApplySharedConfig(profileId, agent.id);
   const connectors = useCheckConnectors(profileId, agent.id);
   const report = parity.data;
-  const busy = parity.isFetching || itemAction.isPending || apply.isPending;
+  const busy = parityPanelBusy({
+    reading: parity.isFetching,
+    itemAction: itemAction.isPending,
+    applying: apply.isPending,
+    checkingConnectors: connectors.isPending,
+  });
   const sharedOn = report?.accounts.some((account) => account.config.shared_config) ?? false;
   const connectorsChecked =
     report?.accounts.some((account) => account.connectors.state !== 'not_checked') ?? false;
@@ -151,7 +158,7 @@ export function ParityPanel({ profileId, agent }: { profileId: string; agent: Ag
             )}
             {report?.connectors_url && (
               <TrayButton
-                disabled={connectors.isPending || parity.isFetching}
+                disabled={busy}
                 onClick={() => connectors.mutate(undefined, { onError: (e) => toastError(e) })}
               >
                 Check connectors
@@ -205,9 +212,7 @@ export function ParityPanel({ profileId, agent }: { profileId: string; agent: Ag
                   : `Make ${pending.account.label}’s ${pending.entry.item.name} the shared version?`}
               </DialogTitle>
               <DialogDescription>
-                {pending.action === 'reset'
-                  ? `The copy in ${pending.account.label} is replaced with the shared version, and what was changed there is lost.`
-                  : 'It replaces the shared file and is applied to every account of this profile that has not changed its own copy.'}
+                {parityActionDescription(pending.action, pending.account.label, pending.entry.item)}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter className="flex-wrap">

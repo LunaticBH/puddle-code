@@ -21,7 +21,8 @@ import '../../src/styles/app.css';
  * Synthetic data only: two Claude Code accounts of one profile. `work` is logged in and in
  * sync. `personal` is logged out and has drifted. `?protocol=28.43` serves a host from
  * before the parity route. Every non-GET request is recorded in `requests`, and each parity
- * read in `parityReads`. Set `state.adoptChanged` to answer the next adopt with 409.
+ * read in `parityReads`. Set `state.adoptChanged` to answer the next adopt with 409, and
+ * `state.holdConnectors` to hold the connectors check until `releaseConnectors()`.
  */
 const accounts = ['work', 'personal'].map((label, index) =>
   accountSchema.parse({
@@ -158,7 +159,8 @@ export function mountProfileParityFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
   const requests: RecordedRequest[] = [];
   const parityReads: string[] = [];
-  const state = { adoptChanged: false };
+  const state = { adoptChanged: false, holdConnectors: false };
+  let releaseConnectors: (() => void) | null = null;
   const [major, minor] = (new URLSearchParams(location.search).get('protocol') ?? '')
     .split('.')
     .map(Number);
@@ -183,6 +185,9 @@ export function mountProfileParityFixture() {
       requests.push({ method, path, body });
       const base = `/api/profiles/${profile.id}`;
       if (method === 'POST' && path === `${base}/parity/connectors?agent=claude-code`) {
+        if (state.holdConnectors) {
+          await new Promise<void>((resolve) => (releaseConnectors = resolve));
+        }
         return Response.json(connectors);
       }
       if (method === 'POST' && path === `${base}/shared-config/apply`) return Response.json(report);
@@ -222,5 +227,11 @@ export function mountProfileParityFixture() {
       </TooltipProvider>
     </QueryClientProvider>,
   );
-  return { requests, parityReads, state, profile: profile.id };
+  return {
+    requests,
+    parityReads,
+    state,
+    profile: profile.id,
+    releaseConnectors: () => releaseConnectors?.(),
+  };
 }
