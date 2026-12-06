@@ -3021,8 +3021,8 @@ server → client:
   {t:'session-switched', source_session, target_session, target_project, cause, outcome}
                                                # exact native clear/resume/fork rebound, or focus an existing runtime
   {t:'sessions-changed', project_ids}          # catalogue-created/recovered/missing/renamed placements; invalidate lists
-  {t:'transcript-changed', session}            # 28.47: a followed transcript grew; pull after=<newer>
-  {t:'transcript-reset', session, reason}      # 28.47: truncated | replaced | missing; reload the newest page
+  {t:'transcript-changed', session}            # 28.47: a followed transcript grew, pull after=<newer>
+  {t:'transcript-reset', session, reason}      # 28.47: truncated, replaced or missing, reload the newest page
   {t:'exit',    session, term, code}
   {t:'error',   message}
 ```
