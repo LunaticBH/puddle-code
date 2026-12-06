@@ -12,6 +12,9 @@ export interface ChatAnnounceState {
   newest: string | null;
   /** A usage limit was showing. */
   limit: boolean;
+  /** The window the baseline was taken from: the store's generation and conversation. */
+  generation: number;
+  ref: string | null;
 }
 
 export interface ChatAnnouncement {
@@ -24,8 +27,10 @@ export interface ChatAnnouncement {
  * that completes while the chat is open: the window reaches the end, the
  * newest entry is Claude's text and no tool call is still open. "Usage limit
  * reached" once each time a limit appears. The first shown snapshot sets the
- * baseline and announces nothing, so opening a chat is never news. Pure, so
- * it is tested without a DOM.
+ * baseline and announces nothing, so opening a chat is never news. A window
+ * the newest page replaced (a reset, a native switch, the Latest action) sets
+ * the baseline again in the same way: its newest entry is old, not a reply
+ * that just arrived. Pure, so it is tested without a DOM.
  */
 export function chatAnnouncement(
   previous: ChatAnnounceState | null,
@@ -41,10 +46,19 @@ export function chatAnnouncement(
     newest.role === 'assistant' &&
     tail?.last_kind === 'assistant_text' &&
     tail.open_tools.length === 0;
-  if (previous === null) return { state: { newest: newest?.id ?? null, limit }, text: null };
+  const current = { generation: snapshot.generation, ref: snapshot.ref };
+  if (
+    previous === null ||
+    previous.generation !== current.generation ||
+    previous.ref !== current.ref
+  )
+    return { state: { newest: newest?.id ?? null, limit, ...current }, text: null };
   if (limit && !previous.limit)
-    return { state: { newest: previous.newest, limit }, text: CHAT_ANNOUNCEMENTS.limit };
+    return {
+      state: { newest: previous.newest, limit, ...current },
+      text: CHAT_ANNOUNCEMENTS.limit,
+    };
   if (settled && newest.id !== previous.newest)
-    return { state: { newest: newest.id, limit }, text: CHAT_ANNOUNCEMENTS.replied };
-  return { state: { newest: previous.newest, limit }, text: null };
+    return { state: { newest: newest.id, limit, ...current }, text: CHAT_ANNOUNCEMENTS.replied };
+  return { state: { newest: previous.newest, limit, ...current }, text: null };
 }

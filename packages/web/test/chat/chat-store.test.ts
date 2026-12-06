@@ -112,6 +112,23 @@ describe('chat store', () => {
     expect(ids(chat)).toEqual([...before, 'u6', 'a7', 'u8', 'u9-late']);
   });
 
+  it('counts each replaced window, and not a pull that extends it', async () => {
+    const daemon = fakeDaemon(conversation(6));
+    const { chat } = store(daemon);
+    expect(chat.getSnapshot().generation).toBe(0);
+    await chat.loadNewest();
+    expect(chat.getSnapshot().generation).toBe(1);
+    daemon.entries.push(...conversation(2, 6));
+    await chat.pullNewer();
+    expect(chat.getSnapshot().generation).toBe(1);
+    // A stale cursor reloads the newest page, which replaces the window.
+    daemon.override.push(() => apiError(409, 'transcript_cursor_stale'));
+    await chat.pullNewer();
+    expect(chat.getSnapshot().generation).toBe(2);
+    await chat.loadNewest();
+    expect(chat.getSnapshot().generation).toBe(3);
+  });
+
   it('reloads the newest page when a cursor is stale (409)', async () => {
     const daemon = fakeDaemon(conversation(6));
     const { chat } = store(daemon);

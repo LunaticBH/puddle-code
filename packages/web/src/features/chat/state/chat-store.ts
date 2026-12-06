@@ -111,6 +111,11 @@ export interface ChatStoreSnapshot {
   conflictCopiesTruncated: boolean;
   loadingOlder: boolean;
   reading: ChatReading;
+  /**
+   * How many times the newest page replaced the window (0 before the first).
+   * A pull that extends the window keeps it, so a change means "a new window".
+   */
+  generation: number;
 }
 
 type Operation = 'newest' | 'newer' | 'older';
@@ -140,6 +145,7 @@ export const EMPTY_CHAT_SNAPSHOT: ChatStoreSnapshot = Object.freeze({
   conflictCopiesTruncated: false,
   loadingOlder: false,
   reading: 'newest',
+  generation: 0,
 }) as ChatStoreSnapshot;
 
 /** Classifies a failed request by the daemon's status and code only. */
@@ -342,7 +348,11 @@ export class ChatStore {
       if (failure === 'unsupported' || failure === 'unavailable') {
         this.unsupported = failure === 'unsupported';
         this.resetCounts([]);
-        this.snapshot = { ...EMPTY_CHAT_SNAPSHOT, reading: this.snapshot.reading };
+        this.snapshot = {
+          ...EMPTY_CHAT_SNAPSHOT,
+          reading: this.snapshot.reading,
+          generation: this.snapshot.generation,
+        };
         this.update({
           status: 'unavailable',
           error: CHAT_STORE_MESSAGES[failure === 'unsupported' ? 'unsupported' : 'unavailable'],
@@ -383,6 +393,7 @@ export class ChatStore {
       conflictCopies: page.conflict_copies,
       conflictCopiesTruncated: page.conflict_copies_truncated,
       reading: 'newest',
+      generation: this.snapshot.generation + 1,
     };
     this.emit();
   }
