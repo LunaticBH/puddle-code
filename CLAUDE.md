@@ -82,6 +82,7 @@ scripts/build-cli-tarball.mjs # self-contained CLI archive; shares scripts/lib/n
 scripts/install.sh          # internal daemon bootstrap, embedded in CLI/desktop; never published alone
 scripts/install-cli.sh      # public CLI installer, published as install.sh
 scripts/stage-installers.mjs # stage only the public CLI installer as install.sh
+scripts/acceptance/account-switching.mjs # environment check and hook recorder for the manual two-account run
 docs/assets/          # README imagery: frontend hero screenshots (dark chromeless, light in Mac chrome)
 docs/changelogs/      # archived per-version changelogs (see Changelog discipline)
 docs/acceptance/      # manual per-phase acceptance scripts (real-agent verification CI can't do)
