@@ -8,6 +8,8 @@ import {
   headlessRun,
   HeadlessControl,
   prepareHeadless,
+  SPAWNED_WAIT_MS,
+  type AdmissionDeadline,
   type AdmittedSocket,
 } from '../../../src/agents/headless/control.js';
 import type { HeadlessContext, HeadlessDriver } from '../../../src/agents/headless/codec.js';
@@ -62,12 +64,14 @@ function deferred<T>() {
 
 function windowsControl(
   stop?: (root: ProcessTreeRoot, endRoot: () => void) => Promise<OwnConsoleStop>,
+  extra: { context?: HeadlessContext; spawnedDeadline?: AdmissionDeadline } = {},
 ) {
   const peer = new FakeSocket();
   const calls: Array<{ root: ProcessTreeRoot; endRoot: () => void }> = [];
   const result = deferred<OwnConsoleStop>();
-  const control = new HeadlessControl(context(), driver(), {
+  const control = new HeadlessControl(extra.context ?? context(), driver(), {
     platform: 'win32',
+    ...(extra.spawnedDeadline ? { spawnedDeadline: extra.spawnedDeadline } : {}),
     stopConsole: (root, endRoot) => {
       calls.push({ root, endRoot });
       return stop ? stop(root, endRoot) : result.promise;
@@ -409,5 +413,100 @@ describe("Windows cancellation through the owner's console stop", () => {
     expect(await reply).toBe('answer');
     await control.close();
     expect(calls).toHaveLength(0);
+  });
+
+  function armedDeadline() {
+    const armed: Array<{ ms: number; fire: () => void; cancelled: boolean }> = [];
+    const deadline: AdmissionDeadline = (ms, fire) => {
+      const entry = { ms, fire, cancelled: false };
+      armed.push(entry);
+      return () => (entry.cancelled = true);
+    };
+    return { armed, deadline };
+  }
+
+  it("an owner stop before the driver's spawned keeps the connection for it, then stops the console", async () => {
+    const { armed, deadline } = armedDeadline();
+    const { peer, control, calls, result } = windowsControl(undefined, {
+      spawnedDeadline: deadline,
+    });
+    const reply = control.ask('question', new AbortController().signal);
+    const failed = expect(reply).rejects.toThrow('Agent terminal closed');
+    const id = runId(peer);
+    const closing = control.close();
+    await flush();
+    expect(peer.types()).toContain('cancel');
+    expect(peer.destroyed).toBe(false);
+    expect(armed).toHaveLength(1);
+    expect(armed[0]!.ms).toBe(SPAWNED_WAIT_MS);
+    spawned(peer, id);
+    expect(armed[0]!.cancelled).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.root).toMatchObject({ pid: 4242 });
+    calls[0]!.endRoot();
+    expect(peer.sent.at(-1)).toEqual({ type: 'end-root', id });
+    expect(peer.destroyed).toBe(false);
+    result.resolve('ended');
+    await closing;
+    expect(peer.destroyed).toBe(true);
+    await failed;
+    expect(calls).toHaveLength(1);
+  });
+
+  it('an owner stop whose spawned never comes closes the connection at the bound, with no console stop', async () => {
+    const { armed, deadline } = armedDeadline();
+    const { peer, control, calls } = windowsControl(undefined, { spawnedDeadline: deadline });
+    const reply = control.ask('question', new AbortController().signal);
+    const failed = expect(reply).rejects.toThrow('Agent terminal closed');
+    const closing = control.close();
+    await flush();
+    expect(peer.destroyed).toBe(false);
+    armed[0]!.fire();
+    await closing;
+    expect(peer.destroyed).toBe(true);
+    await failed;
+    expect(calls).toHaveLength(0);
+  });
+
+  it('an owner stop waiting for spawned ends when the driver goes, with no wait for the bound', async () => {
+    const { armed, deadline } = armedDeadline();
+    const { peer, control, calls } = windowsControl(undefined, { spawnedDeadline: deadline });
+    const reply = control.ask('question', new AbortController().signal);
+    const failed = expect(reply).rejects.toThrow('Agent terminal closed');
+    const closing = control.close();
+    await flush();
+    peer.destroy();
+    await closing;
+    expect(armed[0]!.cancelled).toBe(true);
+    await failed;
+    expect(calls).toHaveLength(0);
+  });
+
+  it('a turn that completed while its cancel stopped the console admits nothing until that stop settles', async () => {
+    const statuses: string[] = [];
+    const { peer, control, calls, result } = windowsControl(undefined, {
+      context: {
+        opts: {},
+        reportStatus: (status: string) => statuses.push(status),
+      } as unknown as HeadlessContext,
+    });
+    const abort = new AbortController();
+    const reply = control.ask('question', abort.signal);
+    const id = runId(peer);
+    spawned(peer, id);
+    // The driver has already sent the exit; the cancel reaches the owner first.
+    abort.abort();
+    expect(calls).toHaveLength(1);
+    exit(peer, id);
+    await expect(reply).rejects.toThrow('cancelled');
+    expect(statuses.splice(0)).toEqual(['waiting_input', 'working']);
+    expect(control.ready).toBe(false);
+    await expect(control.ask('next', new AbortController().signal)).rejects.toThrow('not ready');
+    expect(peer.types().filter((type) => type === 'run')).toHaveLength(1);
+    result.resolve('ended');
+    await flush();
+    expect(control.ready).toBe(true);
+    expect(statuses).toEqual(['waiting_input']);
+    control.dispose();
   });
 });

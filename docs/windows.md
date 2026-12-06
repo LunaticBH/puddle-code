@@ -161,7 +161,8 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
    PowerShell is. The daemon records each PTY's root and console host in `<home>\pty-roots.json`,
    and after a crash the supervisor ends only what is still attached to a recorded console. The
    headless agent driver's CLI (stopped by the runtime owner's helper on the driver's report of
-   the CLI's pid and start window, the turn's exit held back until then) and the Codex
+   the CLI's pid and start window, the turn's exit held back until then; not after the owner
+   itself has crashed, see Known limitations) and the Codex
    app-server stop end their console the same way, never a
    whole live tree; without the helper, only npm's node launcher has its direct console child (the
    native server) ended by pid, and a native `codex.exe` launcher ends alone. Compile commands and
@@ -316,6 +317,12 @@ install/upgrade desktop` runs them silently and `puddle remove desktop` runs the
   cmd.exe or PowerShell, the terminal shows that shell's answer to `true` once: those clients keep
   ssh's standard error on the terminal, because relaying it would move a server banner after the
   password prompt. Windows clients hide the answer; a localised (non-English) answer stays visible.
+- A runtime owner that dies abruptly in the middle of a headless agent turn (ended from Task
+  Manager, out of memory, a crash) leaves what the turn's CLI started on its own console
+  (`cmd /c start /b`) running: the driver then ends only the CLI by its handle, and libuv's job
+  lets the CLI's children break away, whereas a POSIX driver signals the CLI's whole process
+  group. The owner's `pty-roots.json` records its terminals' consoles, not a headless CLI's, so
+  the crash reap does not reach it.
 - Interrupting a notebook cell blocked in `time.sleep` takes effect when the call returns.
 - File watchers held by live compilation targets can make pruning their worktree answer
   `worktree_busy` until the target stops.

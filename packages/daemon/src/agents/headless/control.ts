@@ -36,7 +36,25 @@ export interface HeadlessOptions {
   platform?: NodeJS.Platform;
   /** Windows: the console stop; the owner's ConPTY helper by default. */
   stopConsole?: HeadlessConsoleStop;
+  /**
+   * Windows, test seam: arms `close`'s bound on waiting for a cancelled
+   * turn's `spawned` (SPAWNED_WAIT_MS), returning its cancel.
+   */
+  spawnedDeadline?: AdmissionDeadline;
 }
+
+/**
+ * How long an owner stop waits for the driver's `spawned` of a turn it
+ * cancels before that line has been read: about one pipe round trip, so
+ * the bound is generous, and it keeps within RuntimeHost.close's 3 s bound.
+ */
+export const SPAWNED_WAIT_MS = 1000;
+
+const timerDeadline: AdmissionDeadline = (ms, fire) => {
+  const timer = setTimeout(fire, ms);
+  timer.unref();
+  return () => clearTimeout(timer);
+};
 
 /** The CLI a Windows driver started for one turn, as it reported it. */
 interface WindowsCli {
@@ -66,10 +84,16 @@ export class HeadlessControl implements AgentControl {
   private cli: WindowsCli | null = null;
   /** Windows: the turn whose stop has been asked for, once per turn. */
   private stopWanted: string | null = null;
-  /** Windows: the one console stop of a turn; never repeated, whatever became of its reply. */
-  private consoleStop: { id: string; done: Promise<void> } | null = null;
+  /**
+   * Windows: the one console stop of a turn; never repeated, whatever became
+   * of its reply. No turn is admitted until it has `settled`.
+   */
+  private consoleStop: { id: string; done: Promise<void>; settled: boolean } | null = null;
   /** Windows: a cancelled turn's processes could not be confirmed ended; no turn follows. */
   private stopUnconfirmed = false;
+  /** Windows: `close` waiting for the pending turn's `spawned`, its end or the connection's. */
+  private spawnedWaiters: Array<() => void> = [];
+  private readonly spawnedDeadline: AdmissionDeadline;
 
   constructor(
     private readonly context: HeadlessContext,
@@ -80,6 +104,7 @@ export class HeadlessControl implements AgentControl {
     this.initialPrompt = context.opts.prompt;
     this.platform = options.platform ?? process.platform;
     this.stopConsole = options.stopConsole ?? ((root, endRoot) => stopOwnConsole(root, endRoot));
+    this.spawnedDeadline = options.spawnedDeadline ?? timerDeadline;
   }
 
   get ready(): boolean {
@@ -88,7 +113,9 @@ export class HeadlessControl implements AgentControl {
       !this.pending &&
       !this.closed &&
       !this.bindingUnavailable &&
-      !this.stopUnconfirmed
+      !this.stopUnconfirmed &&
+      // A turn that completed while its cancel's console stop ran.
+      !(this.consoleStop && !this.consoleStop.settled)
     );
   }
 
@@ -186,8 +213,11 @@ export class HeadlessControl implements AgentControl {
         observation.close();
         this.pending = null;
         if (this.cli?.id === id) this.cli = null;
+        this.wakeSpawnedWaiters();
         signal.removeEventListener('abort', abort);
-        this.context.reportStatus?.('waiting_input');
+        // Waiting for input only once a console stop still running has settled (beginStop).
+        if (!this.consoleStop || this.consoleStop.settled)
+          this.context.reportStatus?.('waiting_input');
         if (error) {
           this.display(`\nError: ${error.message}\n`);
           reject(error);
@@ -303,6 +333,30 @@ export class HeadlessControl implements AgentControl {
           : null,
     };
     if (this.stopWanted === id) this.beginStop(this.cli);
+    this.wakeSpawnedWaiters();
+  }
+
+  private wakeSpawnedWaiters(): void {
+    const waiters = this.spawnedWaiters;
+    this.spawnedWaiters = [];
+    for (const wake of waiters) wake();
+  }
+
+  /**
+   * Windows: until the pending turn's `spawned` has been read, the turn has
+   * ended or the connection has closed, for at most SPAWNED_WAIT_MS.
+   */
+  private untilSpawned(): Promise<void> {
+    return new Promise((resolve) => {
+      let cancel = () => {};
+      const wake = () => {
+        cancel();
+        this.spawnedWaiters = this.spawnedWaiters.filter((waiter) => waiter !== wake);
+        resolve();
+      };
+      this.spawnedWaiters.push(wake);
+      cancel = this.spawnedDeadline(SPAWNED_WAIT_MS, wake);
+    });
   }
 
   /**
@@ -328,7 +382,13 @@ export class HeadlessControl implements AgentControl {
   private beginStop(cli: WindowsCli): void {
     if (this.consoleStop?.id === cli.id) return;
     const { id, root } = cli;
-    const done = (async () => {
+    const entry: { id: string; done: Promise<void>; settled: boolean } = {
+      id,
+      done: Promise.resolve(),
+      settled: false,
+    };
+    this.consoleStop = entry;
+    entry.done = (async () => {
       let stop: OwnConsoleStop = 'closed';
       if (root) {
         try {
@@ -346,18 +406,24 @@ export class HeadlessControl implements AgentControl {
         );
       }
       if (!this.closed && !this.send({ type: 'stopped', id })) this.dispose();
+      entry.settled = true;
+      // The turn ended while its stop ran (finish held the status back).
+      if (!this.closed && !this.pending) this.context.reportStatus?.('waiting_input');
     })();
-    this.consoleStop = { id, done };
   }
 
   /**
    * Windows: cancels the running turn and ends its console first, while the
-   * driver can still be asked to end its CLI; then as `dispose`.
+   * driver can still be asked to end its CLI; then as `dispose`. A turn whose
+   * `spawned` is still on its way keeps the connection open for it (at most
+   * SPAWNED_WAIT_MS), as its console stop needs the CLI it names.
    */
   async close(): Promise<void> {
     if (this.platform === 'win32' && !this.closed) {
       if (this.pending) this.cancel('Agent terminal closed');
       else if (this.cli) this.requestStop(this.cli.id);
+      if (this.pending && this.stopWanted === this.pending.id && !this.cli && !this.closed)
+        await this.untilSpawned();
     }
     await this.consoleStop?.done;
     this.dispose();
@@ -373,6 +439,7 @@ export class HeadlessControl implements AgentControl {
     this.pending?.finish(new Error('Agent terminal closed'), true);
     this.socket?.destroy();
     this.socket = null;
+    this.wakeSpawnedWaiters();
   }
   private display(text: string): void {
     if (!this.send({ type: 'display', text: plain(text) }) && !this.outputGap) {
