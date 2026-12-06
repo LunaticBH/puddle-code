@@ -50,6 +50,20 @@ describe('chat turns', () => {
     expect(kinds(turns[0])).toEqual(['message', 'message']);
   });
 
+  it('puts a result beside its call in an earlier group without leaving an empty group', () => {
+    const turns = buildTurns([
+      e.user('u1', 0, 'Look'),
+      e.toolCall('c1', 1, 'tool-1', 'Read', 'a.ts', 'm1'),
+      e.assistant('a1', 2, 'While that runs.', 'm1'),
+      e.toolResult('r1', 3, 'tool-1', 'a'),
+    ]);
+    const items = turns[1]!.items;
+    expect(items.map((item) => item.kind)).toEqual(['activity', 'message']);
+    for (const item of items) if (item.kind === 'activity') expect(item.tools).not.toHaveLength(0);
+    const [tool] = only(items[0], 'activity').tools;
+    expect(tool?.result?.id).toBe('r1');
+  });
+
   it('folds parallel tool calls and their results into one activity group', () => {
     const turns = buildTurns([
       e.user('u1', 0, 'Look around'),

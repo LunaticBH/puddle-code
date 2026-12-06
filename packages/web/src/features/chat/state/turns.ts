@@ -143,6 +143,14 @@ export function buildTurns(
       }
       case 'tool_call':
       case 'tool_result': {
+        // A result whose call is waiting joins that call, wherever its group
+        // is, so no group opens for it.
+        const waiting = entry.kind === 'tool_result' ? calls.get(entry.tool_id) : undefined;
+        if (entry.kind === 'tool_result' && waiting && waiting.result === null) {
+          waiting.result = entry;
+          waiting.agent_id ??= entry.agent_id;
+          break;
+        }
         let group = lastItem();
         if (group?.kind !== 'activity') {
           group = { kind: 'activity', id: entry.id, tools: [] };
@@ -157,14 +165,8 @@ export function buildTurns(
           };
           group.tools.push(tool);
           calls.set(entry.tool_id, tool);
-        } else {
-          const tool = calls.get(entry.tool_id);
-          if (tool && tool.result === null) {
-            tool.result = entry;
-            tool.agent_id ??= entry.agent_id;
-          } else
-            group.tools.push({ id: entry.id, call: null, result: entry, agent_id: entry.agent_id });
-        }
+        } else
+          group.tools.push({ id: entry.id, call: null, result: entry, agent_id: entry.agent_id });
         break;
       }
       case 'command': {
