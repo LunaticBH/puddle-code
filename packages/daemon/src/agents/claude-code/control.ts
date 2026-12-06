@@ -24,6 +24,12 @@ export const CLAUDE_TURN_SOURCE = turnHookSource(`
   return { kind: 'end', ref, reply: input.last_assistant_message };
 `);
 
+const TURN_EVENTS = [
+  ['UserPromptSubmit', 'start'],
+  ['Stop', 'complete'],
+  ['StopFailure', 'failed'],
+] as const;
+
 export function installClaudeTurnHooks(
   configDir: string,
   platform: NodeJS.Platform = process.platform,
@@ -35,18 +41,57 @@ export function installClaudeTurnHooks(
   const settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as {
     hooks: Record<string, Array<{ hooks: ManagedHookEntry[] }>>;
   };
-  for (const [event, mode] of [
-    ['UserPromptSubmit', 'start'],
-    ['Stop', 'complete'],
-    ['StopFailure', 'failed'],
-  ]) {
+  for (const [event, mode] of TURN_EVENTS) {
     const groups = settings.hooks[event!] ?? [];
-    settings.hooks[event!] = [
+    settings.hooks[event] = [
       ...groups.filter((g) => !g.hooks?.some((h) => runsManagedHelper(h, 'puddle-turn.mjs'))),
-      { hooks: [claudeHookEntry(configDir, 'puddle-turn.mjs', [mode!], platform)] },
+      { hooks: [claudeHookEntry(configDir, 'puddle-turn.mjs', [mode], platform)] },
     ];
   }
   writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
+}
+
+/**
+ * Windows turn hooks are exec form naming the launching owner's `node.exe`,
+ * which reference-aware collection may later remove; on POSIX they name the sh
+ * dispatcher the daemon rewrites at boot. So at reconcile on Windows, rewrite
+ * the turn hooks already present with the given Node (the daemon's), in place.
+ * Only an owner launch on Claude 2.1.300 or later adds them, so none are added
+ * here, and a missing or unreadable settings file is left alone.
+ */
+export function refreshClaudeTurnHooks(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+  node: string = process.execPath,
+): void {
+  if (platform !== 'win32') return;
+  const settingsFile = join(configDir, 'settings.json');
+  let settings: { hooks?: unknown };
+  try {
+    settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as { hooks?: unknown };
+  } catch {
+    return;
+  }
+  const hooks = settings?.hooks;
+  if (!hooks || typeof hooks !== 'object') return;
+  let changed = false;
+  for (const [event, mode] of TURN_EVENTS) {
+    const groups = (hooks as Record<string, unknown>)[event];
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups) {
+      const entries = (group as { hooks?: unknown } | null)?.hooks;
+      if (!Array.isArray(entries)) continue;
+      entries.forEach((entry, index) => {
+        if (!runsManagedHelper(entry, 'puddle-turn.mjs')) return;
+        const current = claudeHookEntry(configDir, 'puddle-turn.mjs', [mode], platform, node);
+        if (JSON.stringify(entry) === JSON.stringify(current)) return;
+        entries[index] = current;
+        changed = true;
+      });
+    }
+  }
+  if (changed)
+    writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
 }
 
 export async function prepareClaudeInteractive(context: LifecycleLaunchContext) {

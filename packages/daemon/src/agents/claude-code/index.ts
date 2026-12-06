@@ -1,5 +1,5 @@
 import { inspectClaudeJob, observeClaudeJobs } from './jobs/store.js';
-import { prepareClaudeInteractive } from './control.js';
+import { prepareClaudeInteractive, refreshClaudeTurnHooks } from './control.js';
 import { prepareClaudeHeadless } from './headless.js';
 import { claudeRuntimeAssets } from './runtime-assets.js';
 import {
@@ -299,6 +299,8 @@ export const claudeCode: AgentAdapter = {
     if (existsSync(account.config_dir)) {
       installStatusLine(account.config_dir);
       installStatusHooks(account.config_dir);
+      // Windows turn hooks name a launching owner's node.exe; refresh it (POSIX: no-op).
+      refreshClaudeTurnHooks(account.config_dir);
     }
   },
 

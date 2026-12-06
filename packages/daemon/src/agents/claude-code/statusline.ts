@@ -112,10 +112,13 @@ const samePath = (a: string, b: string) =>
 
 /**
  * Whether a Windows status-line command is one Puddle wrote, with whatever Node
- * the writer had: the dispatcher form (plain or encoded) or the earlier fork's
- * direct `node helper` form. Anything with extra arguments is the user's.
+ * the writer had: the dispatcher form (plain or encoded), the earlier fork's
+ * direct `node helper` form, or exactly the POSIX `/bin/sh` line that earlier
+ * builds of this port wrote on Windows, where no shell can run it. Anything
+ * with extra arguments is the user's.
  */
 function managedWindowsStatusLine(command: string, configDir: string): boolean {
+  if (command === claudeShellCommand(configDir, HELPER_FILE, [], 'linux')) return true;
   const tokens = windowsShellTokens(command);
   if (!tokens || !isNode(tokens[0]!)) return false;
   if (tokens.length === 2) return samePath(tokens[1]!, win32.join(configDir, HELPER_FILE));

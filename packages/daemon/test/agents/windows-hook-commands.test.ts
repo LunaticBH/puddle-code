@@ -28,8 +28,10 @@ import {
 import {
   claudeHookCommand,
   claudeHookEntry,
+  claudeShellCommand,
   installClaudeHookDispatcher,
 } from '../../src/agents/claude-code/jobs/hooks.js';
+import { refreshClaudeTurnHooks } from '../../src/agents/claude-code/control.js';
 import { installStatusHooks } from '../../src/agents/claude-code/hooks.js';
 import {
   claudeStatusLineCommand,
@@ -210,8 +212,10 @@ describe('managed hook entries', () => {
     const fork = `${POWERSHELL} ${FLAGS} ${Buffer.from(`& ${powershellLiteral('C:\\Program Files\\nodejs\\node.exe')} ${powershellLiteral(script)}`, 'utf16le').toString('base64')}`;
     const previous = claudeStatusLineCommand(dir, 'win32', 'C:\\Old Node\\node.exe');
     const current = claudeStatusLineCommand(dir, 'win32');
+    // What earlier builds of this port wrote on Windows: the POSIX line, which no Windows shell runs.
+    const posix = claudeShellCommand(dir, 'puddle-statusline.mjs', [], 'linux');
     expect(previous).not.toBe(current);
-    for (const command of [fork, previous]) {
+    for (const command of [fork, previous, posix]) {
       writeFileSync(
         join(dir, 'settings.json'),
         JSON.stringify({ statusLine: { type: 'command', command, padding: 1 } }),
@@ -240,6 +244,48 @@ describe('managed hook entries', () => {
     expect(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')).statusLine.command).toBe(
       custom,
     );
+  });
+
+  it('refreshes the Node of existing Claude turn hooks on Windows, adding none and keeping foreign hooks', () => {
+    const dir = home();
+    const settingsFile = join(dir, 'settings.json');
+    const old = 'C:\\Old Release\\bin\\node.exe';
+    const fresh = 'C:\\New Release\\bin\\node.exe';
+    const turn = (mode: string, writer: string) =>
+      claudeHookEntry(dir, 'puddle-turn.mjs', [mode], 'win32', writer);
+    const foreign = { type: 'command', command: 'mine' };
+    const written = {
+      model: 'x',
+      hooks: {
+        UserPromptSubmit: [{ hooks: [turn('start', old)] }],
+        Stop: [{ hooks: [foreign] }, { matcher: 'm', hooks: [foreign, turn('complete', old)] }],
+        StopFailure: [{ hooks: [turn('failed', old)] }],
+        SessionStart: [{ hooks: [foreign] }],
+      },
+    };
+    writeFileSync(settingsFile, JSON.stringify(written));
+    // POSIX entries name the sh dispatcher the daemon rewrites at boot: nothing to refresh.
+    refreshClaudeTurnHooks(dir, 'linux', fresh);
+    expect(readFileSync(settingsFile, 'utf8')).toBe(JSON.stringify(written));
+    refreshClaudeTurnHooks(dir, 'win32', fresh);
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8'))).toEqual({
+      model: 'x',
+      hooks: {
+        UserPromptSubmit: [{ hooks: [turn('start', fresh)] }],
+        Stop: [{ hooks: [foreign] }, { matcher: 'm', hooks: [foreign, turn('complete', fresh)] }],
+        StopFailure: [{ hooks: [turn('failed', fresh)] }],
+        SessionStart: [{ hooks: [foreign] }],
+      },
+    });
+    // An account with no turn hooks (Claude before 2.1.300) gains none.
+    const bare = { hooks: { Stop: [{ hooks: [foreign] }] } };
+    writeFileSync(settingsFile, JSON.stringify(bare));
+    refreshClaudeTurnHooks(dir, 'win32', fresh);
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8'))).toEqual(bare);
+    // A missing or corrupt settings file is left alone.
+    writeFileSync(settingsFile, '{');
+    refreshClaudeTurnHooks(dir, 'win32', fresh);
+    expect(readFileSync(settingsFile, 'utf8')).toBe('{');
   });
 });
 
@@ -513,13 +559,11 @@ describe.runIf(process.platform === 'win32')('Windows hook commands, run for rea
     const fails = owner('exit-3', { 'puddle-signal.mjs': 'process.exit(3);' });
     const passes = owner('exit-0', { 'puddle-signal.mjs': 'process.exit(0);' });
     const exec = claudeHookEntry(config, 'puddle-signal.mjs', ['x'], 'win32', writerNode);
+    // The status line's shell form with the signal helper: built directly, since a temporary
+    // root that is not plain puts the helper name inside the encoded payload.
     const shell = {
-      command: claudeStatusLineCommand(config, 'win32', writerNode).replace(
-        'puddle-statusline.mjs',
-        'puddle-signal.mjs',
-      ),
+      command: claudeShellCommand(config, 'puddle-signal.mjs', [], 'win32', writerNode),
     };
-    // The status line string with the signal helper swapped in: same dispatcher, shell form.
     expect(windowsShellTokens(shell.command)?.at(-1)).toBe('puddle-signal.mjs');
     expect((await runHook(exec, '', { ...base(), ...fails })).code).toBe(3);
     expect((await runHook(exec, '', { ...base(), ...passes })).code).toBe(0);
