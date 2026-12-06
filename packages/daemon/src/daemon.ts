@@ -67,7 +67,8 @@ import { AccountPreLaunch } from './sessions/pre-launch.js';
 import { reconcilePass } from './sessions/reconcile.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
 import { SessionService, type SessionSwitchEvent } from './sessions/service.js';
-import { TranscriptService } from './sessions/transcript/service.js';
+import { TranscriptService, type TranscriptRing } from './sessions/transcript/service.js';
+import { TranscriptFollowers } from './sessions/transcript/follower.js';
 import { RuntimeStore } from './db/stores/runtimes.js';
 import { hostReleaseCapabilities } from '@puddle/shared';
 import { HostUpdateCompatibility } from './updates/preflight/compatibility.js';
@@ -669,6 +670,27 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     failedStartup.push(() => clearInterval(fetchTimer));
 
     const tracker = new ProxySocketTracker();
+    // Chat transcripts (chat-mode C5a, C10, C11): pages for the route, and one
+    // live follower per subscribed session, whose ring answers pages near the end.
+    const transcripts: TranscriptService = new TranscriptService({
+      sessions,
+      accounts,
+      adapters,
+      events,
+      profilesDir: paths.profilesDir,
+      live: (id): TranscriptRing | undefined => transcriptFollowers.get(id),
+    });
+    const transcriptFollowers: TranscriptFollowers = new TranscriptFollowers({
+      resolve: (id) => transcripts.locate(id).catch(() => null),
+      status: (id) => {
+        try {
+          return sessions.get(id).status;
+        } catch {
+          return null;
+        }
+      },
+    });
+    failedStartup.push(() => transcriptFollowers.dispose());
     const gateway = new WsGateway({
       admission,
       terminalIO,
@@ -680,6 +702,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       service,
       catalogue,
       theme: terminalTheme,
+      transcripts: transcriptFollowers,
     });
     // Login verification lands after the login PTY exits, when no request is in
     // flight to carry it — the push is what turns the accounts UI green (15.1).
@@ -715,13 +738,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         puddlang,
         huddles,
         huddleExecution,
-        transcripts: new TranscriptService({
-          sessions,
-          accounts,
-          adapters,
-          events,
-          profilesDir: paths.profilesDir,
-        }),
+        transcripts,
       },
       ws: { gateway, upgradeWebSocket },
     });
@@ -1033,6 +1050,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           authority.dispose();
           await closeControl();
           await catalogue.dispose();
+          transcriptFollowers.dispose();
           compilation.dispose();
           await notebooks.dispose();
           onboarding.dispose();

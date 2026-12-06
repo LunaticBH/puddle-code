@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,7 +27,42 @@ import {
   type TranscriptSession,
   type TranscriptServiceDeps,
 } from '../../../src/sessions/transcript/service.js';
-import { ClaudeTranscriptBuilder, textBlock } from '../../helpers/claude-transcript.js';
+import {
+  TranscriptFollower,
+  type FollowerTimers,
+} from '../../../src/sessions/transcript/follower.js';
+import {
+  ClaudeTranscriptBuilder,
+  textBlock,
+  toolResultBlock,
+  toolUseBlock,
+} from '../../helpers/claude-transcript.js';
+
+/** Timers the test advances by hand, for the follower. */
+class HandTimers implements FollowerTimers {
+  current = 0;
+  private next = 1;
+  private readonly tasks = new Map<number, { at: number; fn: () => void }>();
+  now(): number {
+    return this.current;
+  }
+  set(fn: () => void, ms: number): unknown {
+    const id = this.next++;
+    this.tasks.set(id, { at: this.current + ms, fn });
+    return id;
+  }
+  clear(handle: unknown): void {
+    this.tasks.delete(handle as number);
+  }
+  advance(ms: number): void {
+    this.current += ms;
+    for (const [id, task] of [...this.tasks].sort((a, b) => a[1].at - b[1].at)) {
+      if (task.at > this.current) continue;
+      this.tasks.delete(id);
+      task.fn();
+    }
+  }
+}
 
 const REF = '00000000-0000-4000-8000-0000000000c5';
 const KEY = '-synthetic-project';
@@ -511,6 +546,87 @@ describe('TranscriptService', () => {
     expect(settled.every((result) => result.status === 'fulfilled')).toBe(true);
     expect(started).toBe(37);
   }, 30_000);
+
+  it('answers a live after page from the follower ring, with events, and never rebranches parallel results', async () => {
+    // The live path (C11): the follower read the appended lines already, so the
+    // page comes from its ring. R31's parallel-call shape must not rebranch.
+    const t = new ClaudeTranscriptBuilder(REF);
+    t.user('go');
+    const a1 = t.assistant([toolUseBlock('toolu_1', 'Bash', { command: 'a' })], {
+      messageId: 'msg_q',
+    });
+    const a2 = t.assistant([toolUseBlock('toolu_2', 'Bash', { command: 'b' })], {
+      messageId: 'msg_q',
+    });
+    const file = join(storeDir, `${REF}.jsonl`);
+    await t.write(file);
+    let builds = 0;
+    const build: typeof buildTranscriptPage = (projector, request) => {
+      builds += 1;
+      return buildTranscriptPage(projector, request);
+    };
+    const held: { ring?: TranscriptFollower } = {};
+    const service = new TranscriptService(deps({ build, live: () => held.ring }));
+    const timers = new HandTimers();
+    const ring = new TranscriptFollower({
+      resolve: () => service.locate(SESSION).catch(() => null),
+      status: () => 'running',
+      timers,
+      platform: 'win32',
+    });
+    held.ring = ring;
+    ring.subscribe(() => undefined);
+    await ring.idle();
+    const first = await service.page(SESSION, {});
+    t.toolResult(toolResultBlock('toolu_1', 'one'), a1.uuid as string);
+    t.toolResult(toolResultBlock('toolu_2', 'two'), a2.uuid as string);
+    t.assistant([textBlock('done')]);
+    await t.write(file);
+    recordAt(SESSION, 'resumed', {}, new Date().toISOString());
+    timers.advance(1000);
+    await ring.idle();
+
+    builds = 0;
+    const next = await service.page(SESSION, { after: first.newer! });
+    expect(builds).toBe(0);
+    expect(next.rebranch).toBe(false);
+    expect(next.entries.map((entry) => entry.branch)).toEqual([false, false, false]);
+    expect(next.tail?.open_tools).toEqual([]);
+    expect(next.events.map((event) => event.marker)).toEqual(['resumed']);
+    expect(next.conflict_copies).toEqual([]);
+    transcriptPageSchema.parse(next);
+    // Exactly the page the file gives.
+    const fromFile = await new TranscriptService(deps()).page(SESSION, { after: first.newer! });
+    expect(next).toEqual(fromFile);
+    ring.dispose();
+  });
+
+  it('reads the file when the ring cannot answer or holds another conversation', async () => {
+    await writeTranscript(2);
+    let builds = 0;
+    const build: typeof buildTranscriptPage = (projector, request) => {
+      builds += 1;
+      return buildTranscriptPage(projector, request);
+    };
+    let answer: TranscriptPage | null = null;
+    const live = { page: async () => answer };
+    const service = new TranscriptService(deps({ build, live: () => live }));
+    const first = await service.page(SESSION, {});
+    builds = 0;
+    await service.page(SESSION, { after: first.newer! });
+    expect(builds).toBe(1);
+    // A ring page of another conversation (a native switch it has not seen) is not used.
+    answer = { ...first, agent_session_ref: '00000000-0000-4000-8000-0000000000ff' };
+    const page = await service.page(SESSION, { after: first.newer! });
+    expect(builds).toBe(2);
+    expect(page.agent_session_ref).toBe(REF);
+    // The ring is never asked for the newest or an older page.
+    const asked = vi.fn(async () => null);
+    const quiet = new TranscriptService(deps({ live: () => ({ page: asked }) }));
+    await quiet.page(SESSION, {});
+    await quiet.page(SESSION, { before: first.newer! }).catch(() => undefined);
+    expect(asked).not.toHaveBeenCalled();
+  });
 
   it('frees a slot when a build fails', async () => {
     let calls = 0;

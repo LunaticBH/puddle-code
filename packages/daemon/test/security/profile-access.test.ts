@@ -252,6 +252,20 @@ describe('profile-bound host authority', () => {
     ).toBe(200);
   });
 
+  it('never delivers another profile’s transcript hints (28.47)', () => {
+    // Remote leases cannot subscribe until C33, but the hints carry `session`,
+    // so the existing scope already holds them to the owning profile.
+    const f = fixture();
+    const own = f.one.session.id;
+    const foreign = f.two.session.id;
+    for (const session of [own, foreign]) {
+      const changed = { t: 'transcript-changed' as const, session };
+      const reset = { t: 'transcript-reset' as const, session, reason: 'replaced' as const };
+      expect(f.access.event(f.one.profile.id, changed)).toEqual(session === own ? changed : null);
+      expect(f.access.event(f.one.profile.id, reset)).toEqual(session === own ? reset : null);
+    }
+  });
+
   it('filters status, notices, account updates, catalogue events and placement switches', () => {
     const f = fixture();
     const own = f.one.session.id;
@@ -304,6 +318,7 @@ describe('profile-bound host authority', () => {
       assertLegacyRuntime: vi.fn(),
       spawnShell: vi.fn(async () => 'shell-1'),
     });
+    const transcripts = { acquire: vi.fn(() => () => undefined), wake: vi.fn() };
     // Minimal PTY/service doubles: this test exercises the real gateway and scope checks.
     const gateway = new WsGateway({
       authority: f.authority,
@@ -311,6 +326,7 @@ describe('profile-bound host authority', () => {
       ptys,
       service,
       theme: { set: vi.fn() },
+      transcripts,
     } as unknown as WsGatewayDeps);
     const send = vi.fn();
     const ws = { readyState: 1, send, close: vi.fn() } as unknown as WSContext;
@@ -327,6 +343,10 @@ describe('profile-bound host authority', () => {
     expect(ptys.write).not.toHaveBeenCalled();
     expect(ptys.snapshot).not.toHaveBeenCalled();
     expect(service.spawnShell).not.toHaveBeenCalled();
+    // Live transcripts (28.47) stay local/SSH until C33: not even an owned session.
+    for (const session of [f.one.session.id, f.two.session.id, 'home'])
+      receive({ t: 'subscribe-transcript', session });
+    expect(transcripts.acquire).not.toHaveBeenCalled();
     send.mockClear();
     service.emit('status', {
       session: f.two.session.id,

@@ -98,6 +98,11 @@ export interface TranscriptLocation {
   projector: TranscriptProjector;
 }
 
+/** A follower's ring: an exact `after` page from bytes it read, or null. */
+export interface TranscriptRing {
+  page(query: { after: string; limit?: number }): Promise<TranscriptPage | null>;
+}
+
 export interface TranscriptPageQuery {
   before?: string;
   after?: string;
@@ -118,6 +123,11 @@ export interface TranscriptServiceDeps {
   events: Pick<EventStore, 'listTypes'>;
   /** `paths.profilesDir`: every transcript's real path must lie under it. */
   profilesDir: string;
+  /**
+   * The live follower of a session, when one is running (`TranscriptFollowers.get`).
+   * Its ring answers `after` pages near the end without reading the file.
+   */
+  live?: (sessionId: string) => TranscriptRing | undefined;
   /** For tests: the page builder. */
   build?: typeof buildTranscriptPage;
   /** For tests: the platform `isPathWithin` compares for. */
@@ -222,6 +232,8 @@ export class TranscriptService {
     const ref = session.agent_session_ref;
     const account = session.account_id === null ? null : this.account(session.account_id);
     if (!ref || !account) throw new TranscriptServiceError('transcript_unavailable');
+    const ring = await this.fromRing(session, ref, query);
+    if (ring) return ring;
     const build = this.deps.build ?? buildTranscriptPage;
     // A file swapped between the check and a read is checked again once.
     for (let attempt = 0; ; attempt += 1) {
@@ -256,6 +268,31 @@ export class TranscriptService {
         conflict_copies_truncated: copies.truncated,
       });
     }
+  }
+
+  /**
+   * An `after` page from the session's live follower, which read those lines
+   * through the same guard. Its answer is exactly what the file gives, or null
+   * when it cannot give one. A page of another conversation (a native switch
+   * the follower has not seen yet) is not used, and the file decides.
+   */
+  private async fromRing(
+    session: TranscriptSession,
+    ref: string,
+    query: TranscriptPageQuery,
+  ): Promise<TranscriptServicePage | null> {
+    if (query.after === undefined) return null;
+    const ring = this.deps.live?.(session.id);
+    if (!ring) return null;
+    const page = await ring.page({ after: query.after, limit: query.limit }).catch(() => null);
+    if (!page || page.agent_session_ref !== ref) return null;
+    let events: TranscriptEvent[];
+    try {
+      events = this.events(session.id, page, false);
+    } catch (error) {
+      throw mapError(error);
+    }
+    return checkReply({ ...page, events, conflict_copies: [], conflict_copies_truncated: false });
   }
 
   private account(id: number): Pick<Account, 'config_dir' | 'label'> | null {

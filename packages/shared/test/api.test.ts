@@ -23,6 +23,7 @@ import {
   DEFAULT_TRANSCRIPT_RETENTION_DAYS,
   MAX_TRANSCRIPT_RETENTION_DAYS,
   PROTOCOL_VERSION,
+  TRANSCRIPT_SUBSCRIPTION_LIMIT,
   puddlangSpawnSchema,
   sessionEnvResponseSchema,
   sessionSchema,
@@ -38,8 +39,33 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.46 for the terminal tab view and observe attaches', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 46 });
+  it('declares protocol 28.47 for live transcript hints', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 47 });
+  });
+
+  it('subscribes to a transcript and carries its hints with the session only', () => {
+    for (const t of ['subscribe-transcript', 'unsubscribe-transcript'])
+      expect(wsClientMessageSchema.parse({ t, session: 'x' })).toEqual({ t, session: 'x' });
+    expect(
+      wsClientMessageSchema.safeParse({ t: 'subscribe-transcript', session: 'x'.repeat(129) })
+        .success,
+    ).toBe(false);
+    expect(wsClientMessageSchema.safeParse({ t: 'subscribe-transcript' }).success).toBe(false);
+    expect(wsServerMessageSchema.parse({ t: 'transcript-changed', session: 'x' })).toEqual({
+      t: 'transcript-changed',
+      session: 'x',
+    });
+    for (const reason of ['truncated', 'replaced', 'missing'])
+      expect(wsServerMessageSchema.parse({ t: 'transcript-reset', session: 'x', reason })).toEqual({
+        t: 'transcript-reset',
+        session: 'x',
+        reason,
+      });
+    expect(
+      wsServerMessageSchema.safeParse({ t: 'transcript-reset', session: 'x', reason: 'other' })
+        .success,
+    ).toBe(false);
+    expect(TRANSCRIPT_SUBSCRIPTION_LIMIT).toBe(16);
   });
 
   it('keeps auto-continue off by default with an optional continue message', () => {

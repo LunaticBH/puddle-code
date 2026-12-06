@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import type { WSContext } from 'hono/ws';
 import {
   HOME_STREAM,
+  TRANSCRIPT_SUBSCRIPTION_LIMIT,
   wsClientMessageSchema,
   wsTerminalSizeSchema,
   type Account,
@@ -25,9 +26,27 @@ import type {
   ConversationCatalogue,
   SessionsChangedEvent,
 } from '../sessions/conversation-catalogue.js';
+import type { FollowerEvent } from '../sessions/transcript/follower.js';
 import { ApiError } from '../http/errors.js';
 import { HostAdmission } from '../host/lifecycle/admission.js';
 import { stripDeviceReplies } from './device-replies.js';
+
+/** The live transcript followers (`TranscriptFollowers`), as the gateway uses them. */
+export interface TranscriptHintSource {
+  /** Follow a session. The release, or null when no more sessions can be followed. */
+  acquire(sessionId: string, listener: (event: FollowerEvent) => void): (() => void) | null;
+  /** Bring a followed session's next pass forward, after a status change. */
+  wake(sessionId: string): void;
+}
+
+/** Transcript hints are held this long and sent as one per session per connection (28.47). */
+export const TRANSCRIPT_HINT_MS = 100;
+
+interface TranscriptSubscription {
+  release: () => void;
+  timer: NodeJS.Timeout | null;
+  pending: WsServerMessage | null;
+}
 
 export interface WsGatewayDeps {
   admission?: HostAdmission;
@@ -41,6 +60,8 @@ export interface WsGatewayDeps {
   catalogue?: ConversationCatalogue;
   /** The last client-reported terminal colours (14.1) — see terminal-theme.ts. */
   theme: TerminalTheme;
+  /** Live transcript followers for `subscribe-transcript` (28.47). */
+  transcripts?: TranscriptHintSource;
 }
 
 interface WsEventHandlers {
@@ -123,6 +144,8 @@ export class WsGateway {
       for (const ws of this.statusSubs) this.send(ws, event);
     });
     deps.service.on('status', (e: StatusEvent) => {
+      // A session that starts running is polled at once, not after its idle interval.
+      deps.transcripts?.wake(e.session);
       for (const ws of this.statusSubs) {
         this.send(ws, {
           t: 'status',
@@ -200,6 +223,7 @@ export class WsGateway {
   connection(): WsEventHandlers {
     let resource: AuthorityResource | null = null;
     const attached = new Set<string>();
+    const transcripts = new Map<string, TranscriptSubscription>();
 
     const onMessage = (evt: { data: unknown }, ws: WSContext): void => {
       const parsed = wsClientMessageSchema.safeParse(this.decode(evt.data));
@@ -243,7 +267,14 @@ export class WsGateway {
           msg.t === 'attach' || msg.t === 'stdin' || msg.t === 'resize' || msg.t === 'theme'
             ? this.terminalIO
             : this.admission;
-        if (msg.t !== 'detach' && msg.t !== 'subscribe-status') admission.assertOpen();
+        // Following a transcript holds no writers, so maintenance does not refuse it.
+        if (
+          msg.t !== 'detach' &&
+          msg.t !== 'subscribe-status' &&
+          msg.t !== 'subscribe-transcript' &&
+          msg.t !== 'unsubscribe-transcript'
+        )
+          admission.assertOpen();
         switch (msg.t) {
           case 'attach': {
             const external = this.deps.runtimeTerminals?.hasSession(msg.session) ?? false;
@@ -407,6 +438,12 @@ export class WsGateway {
           case 'subscribe-status':
             this.statusSubs.add(ws);
             break;
+          case 'subscribe-transcript':
+            this.subscribeTranscript(ws, resource, transcripts, msg.session);
+            break;
+          case 'unsubscribe-transcript':
+            this.endTranscript(transcripts, msg.session);
+            break;
           case 'theme':
             // Last report wins, like stdin — one person's frontend in practice.
             this.deps.theme.set(msg.fg, msg.bg);
@@ -422,10 +459,87 @@ export class WsGateway {
       resource?.release();
       this.resources.delete(ws);
       for (const key of attached) this.dropViewer(key, ws);
+      for (const session of [...transcripts.keys()]) this.endTranscript(transcripts, session);
       this.statusSubs.delete(ws);
     };
 
     return { onMessage, onClose };
+  }
+
+  /**
+   * Follow one session's transcript for this connection (28.47). Local and SSH
+   * leases only: remote devices get live transcripts in one reviewed package
+   * (roadmap chat-mode C33). A repeated subscription is kept as it is. Hints
+   * are held for 100 ms and sent as one per session, a reset winning over
+   * changes, so a burst of writes costs the browser one pull.
+   */
+  private subscribeTranscript(
+    ws: WSContext,
+    resource: AuthorityResource,
+    transcripts: Map<string, TranscriptSubscription>,
+    session: string,
+  ): void {
+    if (resource.profile)
+      throw new ApiError(
+        403,
+        'profile_scope',
+        'Live transcripts are not available to remote devices.',
+      );
+    const followers = this.deps.transcripts;
+    if (!followers)
+      throw new ApiError(
+        404,
+        'transcript_unsupported',
+        'Live transcripts are not available on this host.',
+      );
+    this.deps.service.get(session); // throws 404 for unknown sessions
+    if (transcripts.has(session)) return;
+    if (transcripts.size >= TRANSCRIPT_SUBSCRIPTION_LIMIT)
+      throw ApiError.conflict(
+        'transcript_subscriptions',
+        'Too many live transcripts on this connection.',
+      );
+    const subscription: TranscriptSubscription = {
+      release: () => undefined,
+      timer: null,
+      pending: null,
+    };
+    const release = followers.acquire(session, (event) => {
+      if (transcripts.get(session) !== subscription) return;
+      const message: WsServerMessage =
+        event.type === 'reset'
+          ? { t: 'transcript-reset', session, reason: event.reason }
+          : { t: 'transcript-changed', session };
+      // A reset means "reload the newest page", which also covers any change.
+      if (subscription.pending?.t !== 'transcript-reset' || message.t === 'transcript-reset')
+        subscription.pending = message;
+      if (subscription.timer) return;
+      subscription.timer = setTimeout(() => {
+        subscription.timer = null;
+        const pending = subscription.pending;
+        subscription.pending = null;
+        if (pending && transcripts.get(session) === subscription) this.send(ws, pending);
+      }, TRANSCRIPT_HINT_MS);
+      subscription.timer.unref?.();
+    });
+    if (!release)
+      throw new ApiError(
+        503,
+        'transcript_busy',
+        'Too many transcripts are being followed. Try again shortly.',
+      );
+    subscription.release = release;
+    transcripts.set(session, subscription);
+  }
+
+  private endTranscript(transcripts: Map<string, TranscriptSubscription>, session: string): void {
+    const subscription = transcripts.get(session);
+    if (!subscription) return;
+    transcripts.delete(session);
+    if (subscription.timer) clearTimeout(subscription.timer);
+    subscription.timer = null;
+    subscription.pending = null;
+    subscription.release();
   }
 
   private externalCommand(

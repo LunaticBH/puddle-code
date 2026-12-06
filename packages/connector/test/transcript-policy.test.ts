@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { permittedRequest } from '../src/policy.js';
+import { permittedRequest, permittedTerminal } from '../src/policy.js';
 
 /**
  * The session transcript route (protocol 28.45) is local/SSH only. Remote chat
@@ -23,4 +23,20 @@ it('refuses the session transcript route for remote devices', () => {
     `/api/sessions/${session}/transcript?after=eyJ2IjoxfQ`,
   ])
     expect(() => permittedRequest(request(path)), path).toThrow();
+});
+
+/**
+ * Live transcript hints (protocol 28.47) are local/SSH only as well. A remote
+ * device may neither subscribe nor unsubscribe, for its own placement or any
+ * other stream, while the terminal messages it does use keep working.
+ */
+it('refuses transcript subscriptions for remote devices', () => {
+  const session = crypto.randomUUID();
+  expect(permittedTerminal({ t: 'subscribe-status' })).toEqual({ t: 'subscribe-status' });
+  expect(permittedTerminal({ t: 'detach', session, term: 'agent' })).toMatchObject({
+    t: 'detach',
+  });
+  for (const t of ['subscribe-transcript', 'unsubscribe-transcript'])
+    for (const target of [session, 'home', 'login-1', 'x'.repeat(4096)])
+      expect(() => permittedTerminal({ t, session: target }), `${t} ${target}`).toThrow();
 });

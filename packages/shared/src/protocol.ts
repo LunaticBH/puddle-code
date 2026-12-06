@@ -398,7 +398,8 @@
 // 28.44: profile parity route and the on-request connectors check.
 // 28.45: local/SSH session transcript route and the transcript page schema.
 // 28.46: optional terminal tab view, observe attaches without a size and replay sizes.
-export const PROTOCOL_VERSION = { major: 28, minor: 46 } as const;
+// 28.47: local/SSH WS transcript subscriptions and their change and reset hints.
+export const PROTOCOL_VERSION = { major: 28, minor: 47 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

@@ -267,6 +267,15 @@ export class TranscriptFollower {
     if (this.listeners.size) this.kick();
   }
 
+  /**
+   * Bring the next pass forward, as a watch event does, for a status change of
+   * the session: one that starts running is polled at once, not after its idle
+   * interval. Nothing happens without subscribers.
+   */
+  wake(): void {
+    this.hint();
+  }
+
   /** Resolves when no pass is running. */
   async idle(): Promise<void> {
     while (this.running) await this.running;
@@ -786,6 +795,11 @@ export class TranscriptFollowers {
   /** Find a session's transcript again, after a session or migration change. */
   refresh(sessionId: string): void {
     this.entries.get(sessionId)?.follower.refresh();
+  }
+
+  /** Bring a followed session's next pass forward, after a status change. */
+  wake(sessionId: string): void {
+    this.entries.get(sessionId)?.follower.wake();
   }
 
   dispose(): void {

@@ -46,6 +46,18 @@ const attachMessageSchema = z
   );
 
 /**
+ * Live transcript subscriptions one connection may hold (28.47). The daemon
+ * refuses more, and the web client never sends more.
+ */
+export const TRANSCRIPT_SUBSCRIPTION_LIMIT = 16;
+
+/** Why a followed transcript must be read again from its newest page (28.47). */
+export const transcriptResetReasonSchema = z.enum(['truncated', 'replaced', 'missing']);
+export type TranscriptResetReason = z.infer<typeof transcriptResetReasonSchema>;
+
+const transcriptSession = z.string().min(1).max(128);
+
+/**
  * `session` addresses a PTY stream: a puddle session uuid, `login-<accountId>`
  * for account-login PTYs (which attach "like a session", SPEC §6), or `home`
  * (HOME_STREAM) for the homescreen shell.
@@ -67,6 +79,14 @@ export const wsClientMessageSchema = z.discriminatedUnion('t', [
   /** Terminate a shell PTY (never the agent term); viewers learn via `exit`. */
   z.object({ t: z.literal('kill-shell'), session: z.string(), term: termId }),
   z.object({ t: z.literal('subscribe-status') }),
+  /**
+   * Follow a session's transcript (28.47): the daemon sends `transcript-changed`
+   * when complete lines are appended and `transcript-reset` when what was read
+   * no longer holds. Hints only: the client pulls pages from the transcript
+   * route. Local and SSH connections only, at most 16 per connection.
+   */
+  z.object({ t: z.literal('subscribe-transcript'), session: transcriptSession }),
+  z.object({ t: z.literal('unsubscribe-transcript'), session: transcriptSession }),
   /**
    * The client's resolved terminal colours (14.1): the DAEMON answers agents'
    * OSC 10/11 dynamic-colour queries from the last pair any client reported —
@@ -146,6 +166,17 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
     outcome: z.enum(['rebound', 'focused-existing']),
   }),
   z.object({ t: z.literal('sessions-changed'), project_ids: z.array(z.string()) }),
+  /**
+   * A followed transcript grew (28.47): pull `after=<newer>`. At most one per
+   * session per 100 ms per connection.
+   */
+  z.object({ t: z.literal('transcript-changed'), session: z.string() }),
+  /** What was read before no longer holds (28.47): reload the newest page. */
+  z.object({
+    t: z.literal('transcript-reset'),
+    session: z.string(),
+    reason: transcriptResetReasonSchema,
+  }),
   z.object({ t: z.literal('error'), message: z.string() }),
 ]);
 export type WsServerMessage = z.infer<typeof wsServerMessageSchema>;

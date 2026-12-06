@@ -599,6 +599,49 @@ describe('TranscriptFollower', () => {
     }
   });
 
+  it('passes early when woken, as for a status change, and only while followed', async () => {
+    status = 'waiting_input';
+    const events: FollowerEvent[] = [];
+    const subject = follower();
+    const release = subject.subscribe(record(events));
+    await subject.idle();
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.idleMs]);
+    await appendTurn('woken');
+    status = 'running';
+    // Within the hint floor of the last pass: brought forward to the floor.
+    subject.wake();
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.hintMs]);
+    timers.advance(FOLLOWER_LIMITS.hintMs);
+    await subject.idle();
+    expect(events).toEqual([{ type: 'changed', end: await size() }]);
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.activeMs]);
+    release();
+    subject.wake();
+    expect(timers.pending()).toEqual([]);
+    subject.dispose();
+  });
+
+  it('wakes a followed session through the registry and ignores one not followed', async () => {
+    status = 'waiting_input';
+    const registry = new TranscriptFollowers({
+      resolve: () => targetOf().catch(() => null),
+      status: () => status,
+      timers,
+      platform: 'linux',
+      watch: () => null,
+    });
+    const events: FollowerEvent[] = [];
+    registry.acquire(SESSION, record(events));
+    await registry.get(SESSION)!.idle();
+    registry.wake('not-followed');
+    await appendTurn('registry');
+    timers.advance(FOLLOWER_LIMITS.hintMs);
+    registry.wake(SESSION);
+    await registry.get(SESSION)!.idle();
+    expect(events).toEqual([{ type: 'changed', end: await size() }]);
+    registry.dispose();
+  });
+
   it('runs another pass when a hint arrives during one', async () => {
     let calls = 0;
     const hold: { gate?: () => void } = {};

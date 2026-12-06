@@ -34,6 +34,20 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.47** adds live transcript hints for chat mode. The WS client may send
+`{t: 'subscribe-transcript', session}` and `{t: 'unsubscribe-transcript', session}` (a session of
+1 to 128 characters). The daemon then sends `{t: 'transcript-changed', session}` when complete
+lines were appended, and `{t: 'transcript-reset', session, reason}` with `reason` one of
+`truncated`, `replaced` or `missing` (`transcriptResetReasonSchema`) when what was read no longer
+holds. The client pulls `after=<newer>` on a change and reloads the newest page on a reset. Hints
+are coalesced to one per session per 100 ms per connection, and a connection holds at most 16
+subscriptions (`TRANSCRIPT_SUBSCRIPTION_LIMIT`). Refusals use the existing `error` message. The
+roadmap's `newer` field on `transcript-changed` was left out: a client never knows byte offsets
+and pulls from its own cursor. An older daemon answers both client messages with
+`malformed message`, so a client sends them only to a 28.47 host. Local/SSH only: the connector
+refuses both messages and the daemon refuses them for profile leases. No runtime, database or
+remote-framing version changes.
+
 Application **28.46** adds three optional fields for chat mode. A terminal tab ref
 (`tabRefSchema`, so also `ui_state` layout trees) may carry `view`, `chat` or `terminal`
 (`terminalTabViewSchema`). It is not part of tab identity. An older daemon or desktop shell
