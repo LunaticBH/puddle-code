@@ -16,23 +16,37 @@ import { liveMigration, type MigrationDaemon } from '../../helpers/runtime-migra
  * hook for a usage limit, and the daemon moves the session to the other account
  * by itself, resuming it there with the profile's continue message.
  *
- * Login and usage come from a fake `claude` on a PATH that holds nothing else
- * named `claude`, so no real Claude binary or config directory is ever used.
+ * Login and usage come from a fake `claude`. The daemon's PATH is the fake's
+ * folder followed by the system folders, and none of those may hold another
+ * `claude`. The daemon puts its configured agent-search folders ahead of its
+ * PATH at start-up (`applyAgentPath`), and the default list names real system
+ * folders such as `/usr/local/bin`. The test home's config therefore sets
+ * `agentPath` to the fake's folder alone, so no real Claude binary or config
+ * directory is ever used.
  */
 
 const SYSTEM_PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+/** Folders in the default `agentPath`, checked as well in case the config is ignored. */
+const DEFAULT_AGENT_FOLDERS = ['/usr/local/bin', '/opt/homebrew/bin'];
 
 /** Writes the fake `claude` and returns the daemon's PATH with it first. */
 function fakeClaude(home: string): string {
-  for (const directory of SYSTEM_PATH)
+  for (const directory of [...SYSTEM_PATH, ...DEFAULT_AGENT_FOLDERS])
     expect(existsSync(join(directory, 'claude')), `${directory}/claude must not exist`).toBe(false);
   const bin = join(home, 'bin');
   mkdirSync(bin, { mode: 0o700 });
+  // Without this the daemon would search the default agent folders before `bin`.
+  const configFile = resolvePaths(home).configFile;
+  const config = existsSync(configFile)
+    ? (JSON.parse(readFileSync(configFile, 'utf8')) as Record<string, unknown>)
+    : {};
+  writeFileSync(configFile, JSON.stringify({ ...config, agentPath: bin }, null, 2) + '\n');
   const log = join(home, 'claude-calls.log');
   writeFileSync(
     join(bin, 'claude'),
     [
       '#!/bin/sh',
+      `printf '%s\\n' "$PATH" >> '${join(home, 'claude-paths.log')}'`,
       `printf '%s %s\\n' "\${CLAUDE_CONFIG_DIR##*/}" "$*" >> '${log}'`,
       'case "$1" in',
       '  auth) echo \'{"loggedIn": true, "authMethod": "claude.ai"}\' ;;',
@@ -48,6 +62,24 @@ function fakeClaude(home: string): string {
     { mode: 0o700 },
   );
   return [bin, ...SYSTEM_PATH].join(':');
+}
+
+/**
+ * After start-up: the daemon kept the fake's folder as its only agent-search
+ * folder, so the first `claude` on its PATH is the fake, and every call the
+ * fake saw ran with exactly that PATH.
+ */
+function expectFakeClaudeFirst(home: string): void {
+  const bin = join(home, 'bin');
+  const config = JSON.parse(readFileSync(resolvePaths(home).configFile, 'utf8')) as {
+    agentPath: string;
+  };
+  expect(config.agentPath).toBe(bin);
+  const searched = [...config.agentPath.split(':'), bin, ...SYSTEM_PATH];
+  expect(searched.find((directory) => existsSync(join(directory, 'claude')))).toBe(bin);
+  const paths = join(home, 'claude-paths.log');
+  const seen = existsSync(paths) ? readFileSync(paths, 'utf8').trim().split('\n') : [];
+  for (const path of seen) expect(path).toBe([bin, ...SYSTEM_PATH].join(':'));
 }
 
 const calls = (home: string) => {
@@ -88,6 +120,7 @@ it('moves a session whose turn failed at its usage limit to the other account wi
   await liveMigration(
     async (h) => {
       const { f, fetchJson, request, source, target, session } = h;
+      expectFakeClaudeFirst(f.home);
       expect(session.agent_session_ref).toBe(session.id);
       const settings = await fetchJson(`/api/profiles/${f.profile.id}/settings`, 'PATCH', {
         autoContinue: true,
@@ -147,6 +180,8 @@ it('moves a session whose turn failed at its usage limit to the other account wi
       expect(log).toContain('target auth status');
       expect(log).toContain('target -p /usage');
       expect(log.filter((line) => line.startsWith('source -p'))).toEqual([]);
+      expect(readFileSync(join(f.home, 'claude-paths.log'), 'utf8')).not.toBe('');
+      expectFakeClaudeFirst(f.home);
       await request(`/api/sessions/${session.id}/kill`);
     },
     { agentType: 'runtime-continue-test', path: fakeClaude },
@@ -157,6 +192,7 @@ it('records the limit and leaves the session alone while auto-continue is off', 
   await liveMigration(
     async (h) => {
       const { f, request, source, session } = h;
+      expectFakeClaudeFirst(f.home);
       const original = f.runtimes.ownerOf(session.id)!;
       await failTurnAtLimit(h);
       await waitFor(() => attempts(h).length > 0, 30_000);
@@ -165,6 +201,7 @@ it('records the limit and leaves the session alone while auto-continue is off', 
       expect(f.runtimes.ownerOf(session.id)?.runtime_id).toBe(original.runtime_id);
       expect(f.events.list(session.id).filter(({ type }) => type === 'migrated')).toEqual([]);
       expect(calls(f.home).filter((line) => line.includes('-p /usage'))).toEqual([]);
+      expectFakeClaudeFirst(f.home);
       await request(`/api/sessions/${session.id}/kill`);
     },
     { agentType: 'runtime-continue-test', path: fakeClaude },
