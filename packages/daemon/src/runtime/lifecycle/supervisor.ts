@@ -109,9 +109,10 @@ export async function startRuntimeService(
   // Resolve symlinks now: updates to current/default must not change this job's code.
   const nodePath = realpathSync(opts.nodePath);
   const entryPath = realpathSync(opts.entryPath);
-  // Windows has no numeric user; its supervisor and WMI act for the caller's own account.
-  const uid = windows ? null : (opts.uid ?? process.getuid?.());
-  if (uid !== null && (uid === undefined || !Number.isSafeInteger(uid) || uid < 0))
+  const uid = opts.uid ?? process.getuid?.();
+  // Windows has no numeric user: its supervisor and WMI act for the caller's own account.
+  const userless = windows && (opts.kind === 'windows' || opts.kind === 'detached');
+  if (!userless && (uid === undefined || !Number.isSafeInteger(uid) || uid < 0))
     throw new Error('Runtime supervision requires a host user');
   const record = runtimeSupervisorSchema.parse({
     format: 1,
