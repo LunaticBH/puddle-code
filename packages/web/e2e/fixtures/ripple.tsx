@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Group, Panel } from 'react-resizable-panels';
+import { IslandSeparator } from '../../src/features/workspace/layout/IslandSeparator';
 import { MemoryRouter } from 'react-router';
 import type { Session, WsClientMessage, WsServerMessage } from '@puddle/shared';
 import '../../src/styles/app.css';
@@ -24,6 +26,7 @@ import { setRippleBoundary } from '../../src/features/terminal/ripple/preference
 import { updateClientSettings } from '../../src/lib/settings/client-settings';
 import type { FileLinkTarget } from '../../src/features/terminal/links/file-links';
 
+const split = new URLSearchParams(location.search).get('split');
 const mobile = new URLSearchParams(location.search).has('mobile');
 const agent =
   ['codex', 'claude-code', 'gemini-cli', 'opencode'].find(
@@ -181,7 +184,7 @@ function Fixture() {
   const [paused, setPaused] = useState(false);
   const [shell, setShell] = useState(false);
   return (
-    <div className="flex h-screen flex-col gap-3 bg-ground p-4">
+    <div className={`flex flex-col gap-3 bg-ground p-4 ${split ? 'h-full' : 'h-screen'}`}>
       <header className={`flex items-center gap-3${mobile ? ' flex-wrap' : ''}`}>
         <SessionContextMenu session={session}>
           <button className="cursor-pointer text-sm">Sample agent</button>
@@ -225,7 +228,21 @@ function Fixture() {
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <MemoryRouter>
-      <Fixture />
+      {split === 'horizontal' || split === 'vertical' ? (
+        <Group orientation={split} style={{ height: '100vh' }}>
+          <Panel>
+            <Fixture />
+          </Panel>
+          <IslandSeparator
+            className={
+              split === 'horizontal' ? 'workspace-divider-vertical' : 'workspace-divider-horizontal'
+            }
+          />
+          <Panel />
+        </Group>
+      ) : (
+        <Fixture />
+      )}
     </MemoryRouter>
   </QueryClientProvider>,
 );

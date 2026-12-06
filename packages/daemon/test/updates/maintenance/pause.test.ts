@@ -114,7 +114,7 @@ it('drains completion delivery before pausing downstream runtime observation', a
   const endDelivery = completion.enter();
   const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
   const pause = daemonUpdatePause({
-    clients: inert,
+    clients: [inert],
     upkeep: inert,
     retention: inert,
     programmes: inert,
@@ -153,7 +153,7 @@ it('drains an automatic account switch before pausing the session service it cal
   const endSwitch = autoContinue.enter();
   const inert = { pause: () => ({ drain: async () => {}, release: () => {} }) };
   const pause = daemonUpdatePause({
-    clients: inert,
+    clients: [inert],
     upkeep: inert,
     retention: inert,
     programmes: inert,

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { findFreePort, sleep, tcpListening, waitForTcp } from './net.js';
+import { findFreePort, loopbackPortOccupied, sleep, tcpListening, waitForTcp } from './net.js';
 import type { SshTransport } from './ssh.js';
 import { CliError, type CliEvent, type Logger, silentLogger } from '../types.js';
 
@@ -172,7 +172,7 @@ export async function openTunnel(
     // client (non-mux) or the master (mux) dies. The end-to-end probe is
     // reserved for readiness; a cheap loopback check here does not conflate a
     // momentarily-unreachable daemon with a dead tunnel.
-    if (await tcpListening(localPort)) {
+    if (await loopbackPortOccupied(localPort)) {
       scheduleHealthCheck();
       return;
     }

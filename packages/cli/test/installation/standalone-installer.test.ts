@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { gunzipSync } from 'node:zlib';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -22,6 +23,7 @@ import {
   installDaemon,
   installHostComponent,
   readInstallScript,
+  runHostInstaller,
 } from '../../src/lib/installation/bootstrap.js';
 import type { Transport } from '../../src/lib/transport/transport.js';
 import {
@@ -287,12 +289,41 @@ it.each(['daemon', 'runtime'] as const)(
     };
     if (component === 'daemon') await installDaemon(transport, { version: '1.2.3' });
     else await installHostComponent(transport, component, { version: '1.2.3' });
-    expect(transport.exec).toHaveBeenCalledWith(
+    const [command, options] = vi.mocked(transport.exec).mock.calls.at(-1)!;
+    expect(command).toContain(
       `sh -s -- '--version' '1.2.3' '--component' '${component}' '--repo' 'example/puddle'`,
-      expect.objectContaining({ stdin: readInstallScript() }),
     );
+    expect(gunzipSync(options!.stdin as Buffer).toString()).toBe(readInstallScript());
     expect(readInstallScript()).toContain('https://github.com/$REPO/releases/download/v$VERSION');
     expect(readInstallScript()).toContain('puddled-v$VERSION-$OS-$ARCH.tar.gz');
+  },
+);
+
+it.each([true, false])(
+  'runs the embedded installer help when host gzip is available=%s',
+  async (gzip) => {
+    const transport: Transport = {
+      kind: 'ssh',
+      label: 'fixture',
+      async exec(command, options) {
+        if (!options?.stdin) return { code: gzip ? 0 : 1, stdout: '', stderr: '' };
+        if (gzip) {
+          const payload = options.stdin as Buffer;
+          const corrupt = spawnSync('sh', ['-c', command], {
+            input: payload.subarray(0, payload.length - 8),
+            encoding: 'utf8',
+          });
+          expect(corrupt.status).not.toBe(0);
+          expect(corrupt.stdout).toBe('');
+        }
+        const result = spawnSync('sh', ['-c', command], { input: options.stdin, encoding: 'utf8' });
+        return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
+      },
+      readFile: vi.fn(),
+      copyTo: vi.fn(),
+      dispose: vi.fn(),
+    };
+    expect(await runHostInstaller(transport, ['--help'])).toContain('usage:');
   },
 );
 
@@ -338,8 +369,8 @@ it('selects a carried-forward runtime before a fresh selective daemon install', 
   await installDaemon(transport, { version: '1.2.3' });
   const installs = vi
     .mocked(transport.exec)
-    .mock.calls.filter(([command]) => command.startsWith('sh -s'));
-  expect(installs.map(([command]) => command)).toEqual([
+    .mock.calls.filter(([command]) => command.includes('sh -s --'));
+  expect(installs.map(([command]) => command.slice(command.indexOf('sh -s --')))).toEqual([
     "sh -s -- '--version' '1.2.1' '--component' 'runtime' '--repo' 'example/puddle'",
     "sh -s -- '--version' '1.2.3' '--component' 'daemon' '--repo' 'example/puddle'",
   ]);

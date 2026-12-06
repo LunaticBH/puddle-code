@@ -49,7 +49,7 @@ describe('desktop remote control boundary', () => {
       const [command, options] = exec.mock.calls.at(-1)!;
       expect(command).toMatch(/--admin$/);
       expect(command).not.toContain(request.id);
-      expect(JSON.parse(options!.stdin!)).toEqual({ profile, request });
+      expect(JSON.parse(options!.stdin!.toString())).toEqual({ profile, request });
     },
   );
 
@@ -103,7 +103,10 @@ describe('desktop remote control boundary', () => {
     await control.request({ t: 'delete_registration' }, () => true, profile);
     const [command, options] = exec.mock.calls.at(-1)!;
     expect(command).toMatch(/--admin$/);
-    expect(JSON.parse(options!.stdin!)).toEqual({ profile, request: { t: 'delete_registration' } });
+    expect(JSON.parse(options!.stdin!.toString())).toEqual({
+      profile,
+      request: { t: 'delete_registration' },
+    });
   });
 
   it('passes registration secrets only through stdin and uses managed supervision', async () => {
@@ -120,7 +123,7 @@ describe('desktop remote control boundary', () => {
     expect(command).toMatch(/--configure$/);
     expect(command).not.toContain(registration.service);
     expect(command).not.toContain(registration.code);
-    expect(JSON.parse(options!.stdin!)).toEqual({
+    expect(JSON.parse(options!.stdin!.toString())).toEqual({
       profile,
       setup: { ...registration, managed: true },
     });

@@ -1,5 +1,6 @@
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Transform, type Duplex } from 'node:stream';
+import type { SshBandwidth } from './ssh-bandwidth.js';
 import { openAccess, type GatewayAccess } from './access.js';
 
 /**
@@ -63,14 +64,29 @@ export function proxyRequest(
   res: ServerResponse,
   target: ProxyTarget,
   access: GatewayAccess,
-  application = false,
+  options: { application?: boolean; bandwidth?: SshBandwidth } = {},
 ): void {
   const resource = openAccess(access, () => res.destroy());
   const headers = forwardHeaders(req);
   headers.host = `127.0.0.1:${target.port}`;
   headers.authorization = `Bearer ${resource.token}`;
   headers['x-puddle-resource'] = resource.id;
-  if (application && applicationAuthorization(req.headers.authorization))
+  const generation = access.authority.generation;
+  const bandwidth =
+    req.method === 'GET' && req.headers.accept === 'application/json'
+      ? options.bandwidth
+      : undefined;
+  const started = performance.now();
+  // Preserve explicit negotiation (quality weights, wildcards, identity exclusions).
+  if (
+    bandwidth &&
+    /^(?:gzip|br|deflate|zstd)(?:,\s*(?:gzip|br|deflate|zstd))*$/i.test(
+      req.headers['accept-encoding'] ?? '',
+    ) &&
+    bandwidth.takeFastRead(generation)
+  )
+    headers['accept-encoding'] = 'identity';
+  if (options.application && applicationAuthorization(req.headers.authorization))
     headers['x-puddle-application-authorization'] = req.headers.authorization!;
   const upstream = httpRequest({
     host: target.host,
@@ -94,10 +110,28 @@ export function proxyRequest(
       upstreamRes.resume();
       return;
     }
+    const sample =
+      bandwidth &&
+      upstreamRes.statusCode === 200 &&
+      upstreamRes.headers['content-type']?.startsWith('application/json')
+        ? bandwidth
+        : undefined;
+    let bytes = 0;
+    if (sample)
+      upstreamRes.once('end', () => {
+        if (upstreamRes.complete && resource.valid() && access.authority.generation === generation)
+          sample.observe(
+            generation,
+            bytes,
+            started,
+            upstreamRes.headers['content-encoding'] === 'gzip',
+          );
+      });
     upstreamRes
       .pipe(
         new Transform({
           transform(chunk, _encoding, cb) {
+            if (sample) bytes += chunk.length;
             if (resource.valid()) cb(null, chunk);
             else {
               res.destroy();

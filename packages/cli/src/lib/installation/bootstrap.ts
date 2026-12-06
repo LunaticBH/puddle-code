@@ -2,6 +2,7 @@ import { componentReleaseAt } from '@puddle/shared/node/host-control';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { hostPaths } from '../paths.js';
 import type { Transport } from '../transport/transport.js';
 import { CliError, type Logger, silentLogger } from '../types.js';
@@ -148,8 +149,17 @@ export async function runHostInstaller(
   logger: Logger = silentLogger,
 ): Promise<string> {
   const quoted = args.map((a) => `'${a.replaceAll("'", `'\\''`)}'`).join(' ');
-  const result = await transport.exec(`sh -s -- ${quoted}`, {
-    stdin: readInstallScript(),
+  const script = readInstallScript();
+  const compressed =
+    transport.kind === 'ssh' &&
+    (await transport.exec('command -v gzip >/dev/null', { timeoutMs: 15_000 })).code === 0;
+  // Wait for the gzip checksum before running any part of the installer. A
+  // failed or partial upload must never lead to a second installation attempt.
+  const command = compressed
+    ? `script=$(gzip -dc) && printf '%s\\n' "$script" | sh -s -- ${quoted}`
+    : `sh -s -- ${quoted}`;
+  const result = await transport.exec(command, {
+    stdin: compressed ? gzipSync(script, { level: 9 }) : script,
     timeoutMs: 10 * 60_000,
     onStdout: (chunk) => {
       for (const line of chunk.split('\n')) if (line.trim() !== '') logger.info(line.trimEnd());

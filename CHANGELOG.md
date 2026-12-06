@@ -25,6 +25,12 @@ Past releases: see docs/changelogs/.
 #### Changed
 
 - Rename the session menu's "Move to account…" item to "Continue on…" for every agent session, and title its dialog "Continue on <account>?", so the menu always reads as the limit notification names it.
+- Conserve SSH bandwidth with verified helper reuse, compressed helper and installer uploads and local tunnel health checks; allow faster JSON reads after measured high throughput.
+
+#### Fixed
+
+- Group identical WebSocket errors into a single notification.
+- Fit terminal grids when a workspace divider drag ends so Codex and other terminal apps keep their screen stable while the divider moves.
 
 ### Daemon
 
@@ -62,6 +68,7 @@ Past releases: see docs/changelogs/.
 - Import a Claude config directory whose `settings.json` is a symlink (for example into a dotfiles repository) by writing a regular copy into the account folder, and repair accounts imported earlier the same way at startup.
 - Keep refreshing an account's login state at startup when preparing its config directory fails, and log the failure.
 - Create the empty shared `agents/`, `output-styles/` and `skills/` folders on the next apply for a profile that turned shared agent config on before they existed.
+- Keep terminal input, resizing and attachment available during scheduled release cleanup.
 
 ### Runtime
 

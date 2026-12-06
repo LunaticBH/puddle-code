@@ -81,6 +81,7 @@ console.log(
 await build({
   entryPoints: [join(pkgRoot, 'src/host-control.ts')],
   outfile: join(pkgRoot, 'dist/host-control.mjs'),
+  minify: true,
   bundle: true,
   platform: 'node',
   target: 'node22',
