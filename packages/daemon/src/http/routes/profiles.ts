@@ -4,6 +4,7 @@ import {
   createProfileRequestSchema,
   patchProfileRequestSchema,
   patchProfileSettingsRequestSchema,
+  continuePromptRefusal,
   profileSettingsSchema,
   putUiStateRequestSchema,
   putUntitledRequestSchema,
@@ -242,6 +243,13 @@ export function profileRoutes(deps: {
             .map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`)
             .join('; ');
           throw ApiError.badRequest('invalid_request', detail);
+        }
+        // A continue message that would fail at the first limit fails here instead.
+        // Only a newly sent value is checked, so one an older host stored never
+        // blocks saving other keys. Auto-continue refuses that one with a notice.
+        if (typeof patch.autoContinueTemplate === 'string') {
+          const refusal = continuePromptRefusal(patch.autoContinueTemplate);
+          if (refusal) throw ApiError.badRequest('invalid_continue_prompt', refusal);
         }
         const wasOpen = previous.allowSkipPermissions === true;
         const settings = deps.profiles.patchSettings(id, patch);

@@ -34,6 +34,17 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.43** adds two profile settings. `autoContinue` (boolean, default false)
+turns on auto-continue for the profile on this host. `autoContinueTemplate` (string,
+optional) is the message a session moved by auto-continue receives. Absent means the
+built-in `DEFAULT_AUTO_CONTINUE_TEMPLATE`, an empty string sends none. `PATCH
+/api/profiles/:id/settings` answers 400 `invalid_continue_prompt` when the body sets an
+`autoContinueTemplate` whose first non-blank character is `-`, and stores nothing. The
+schema itself does not refuse such a value, so one an older daemon stored keeps the
+profile readable. An older daemon keeps both keys as unknown settings and does nothing
+with them, so a client gates the controls on 28.43. No runtime or remote-framing version
+changes.
+
 Application **28.42** adds the local/SSH route `GET /api/sessions/:id/migrate/preflight`,
 answered with `migrationPreflightSchema`: `busy`, `processes` (at most 64 entries of
 `{pid, term, command, kind, elapsed_seconds}`, `kind` one of `mcp` or `process`, commands

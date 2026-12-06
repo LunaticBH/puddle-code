@@ -81,6 +81,8 @@ export const SYNC_GROUPS: SyncGroup[] = [
       { key: 'captureSessionEnv', store: 'profileSettings' },
       { key: 'transcriptRetentionDays', store: 'profileSettings' },
       { key: 'sharedAgentConfig', store: 'profileSettings' },
+      // `autoContinue` stays host-local: it acts on this host's accounts.
+      { key: 'autoContinueTemplate', store: 'profileSettings' },
     ],
   },
   {

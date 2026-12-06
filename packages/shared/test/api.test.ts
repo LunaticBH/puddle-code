@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   agentModeSchema,
   agentSignalRequestSchema,
+  continuePromptRefusal,
+  DEFAULT_AUTO_CONTINUE_TEMPLATE,
   createSessionRequestSchema,
   compilationCapabilitiesResponseSchema,
   compilationFailureSchema,
@@ -34,8 +36,35 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.42 for the migration preflight', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 42 });
+  it('declares protocol 28.43 for the auto-continue settings', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 43 });
+  });
+
+  it('keeps auto-continue off by default with an optional continue message', () => {
+    const settings = profileSettingsSchema.parse({});
+    expect(settings.autoContinue).toBe(false);
+    expect(settings.autoContinueTemplate).toBeUndefined();
+    expect(profileSettingsSchema.parse({ autoContinue: true }).autoContinue).toBe(true);
+    for (const value of ['true', 1, null]) {
+      expect(profileSettingsSchema.safeParse({ autoContinue: value }).success).toBe(false);
+    }
+    expect(profileSettingsSchema.parse({ autoContinueTemplate: '' }).autoContinueTemplate).toBe(
+      '',
+    );
+    expect(profileSettingsSchema.safeParse({ autoContinueTemplate: 5 }).success).toBe(false);
+    expect(DEFAULT_AUTO_CONTINUE_TEMPLATE).toBe(
+      'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
+    );
+    expect(continuePromptRefusal(DEFAULT_AUTO_CONTINUE_TEMPLATE)).toBeNull();
+  });
+
+  it('refuses a continue message whose first non-blank character is a dash', () => {
+    for (const text of ['-x', '  --resume', '\n-']) {
+      expect(continuePromptRefusal(text)).toMatch(/cannot start with "-"/);
+    }
+    for (const text of ['', '   ', 'Continue - please', 'a-']) {
+      expect(continuePromptRefusal(text)).toBeNull();
+    }
   });
 
   it('keeps shared agent config off by default and accepts only booleans', () => {

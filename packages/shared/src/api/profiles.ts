@@ -83,6 +83,22 @@ export const PROFILE_ICON_COLOURS = [
 export const DEFAULT_TRANSCRIPT_RETENTION_DAYS = 3650;
 export const MAX_TRANSCRIPT_RETENTION_DAYS = 36500;
 
+/** The continue message auto-continue sends when `autoContinueTemplate` is absent (SPEC §5). */
+export const DEFAULT_AUTO_CONTINUE_TEMPLATE =
+  'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.';
+
+/**
+ * Why a continue message cannot be sent, or null when it can. The message is
+ * the agent's final command-line argument, so text whose first non-blank
+ * character is `-` could be read as an option. The daemon refuses it when the
+ * setting is saved and again before a migration stops anything.
+ */
+export function continuePromptRefusal(text: string): string | null {
+  return text.trimStart().startsWith('-')
+    ? 'A continue prompt cannot start with "-". Reword it so the agent does not read it as an option.'
+    : null;
+}
+
 export const profileSchema = z.object({
   id: profileId,
   name: fsSafeName,
@@ -210,6 +226,19 @@ export const profileSettingsSchema = z.looseObject({
    * folder and copies its files into each account.
    */
   sharedAgentConfig: z.boolean().default(false),
+  /**
+   * Auto-continue (SPEC §5, protocol 28.43): when a session reaches its
+   * account's usage limit, move it to the other account of the profile with
+   * the most remaining capacity. Off by default and host-local, not synced.
+   */
+  autoContinue: z.boolean().default(false),
+  /**
+   * The message the moved session receives. ABSENT falls back to
+   * `DEFAULT_AUTO_CONTINUE_TEMPLATE`, an empty string sends none. Not refined
+   * here, so a value an older host stored never makes the profile unreadable:
+   * the settings route and the migration refuse it with `continuePromptRefusal`.
+   */
+  autoContinueTemplate: z.string().optional(),
 });
 export type ProfileSettings = z.infer<typeof profileSettingsSchema>;
 

@@ -195,3 +195,33 @@ describe('profile shared agent config setting', () => {
     expect(existsSync(sharedClaudeMd(fx.ids.profile))).toBe(false);
   });
 });
+
+describe('profile auto-continue settings', () => {
+  it('stores the toggle and the continue message', async () => {
+    const response = await patch(fx.ids.profile, {
+      autoContinue: true,
+      autoContinueTemplate: 'Carry on from where you stopped.',
+    });
+    expect(response.status).toBe(200);
+    const settings = fx.stores.profiles.getSettings(fx.ids.profile);
+    expect(settings.autoContinue).toBe(true);
+    expect(settings.autoContinueTemplate).toBe('Carry on from where you stopped.');
+  });
+
+  it('refuses a continue message that starts with a dash and keeps the stored one', async () => {
+    expect((await patch(fx.ids.profile, { autoContinueTemplate: 'Go on.' })).status).toBe(200);
+    for (const value of ['-p', '  --resume x']) {
+      const response = await patch(fx.ids.profile, { autoContinueTemplate: value });
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+        'invalid_continue_prompt',
+      );
+    }
+    expect(fx.stores.profiles.getSettings(fx.ids.profile).autoContinueTemplate).toBe('Go on.');
+  });
+
+  it('still saves other keys while an older host left a refused message stored', async () => {
+    fx.stores.profiles.patchSettings(fx.ids.profile, { autoContinueTemplate: '-legacy' });
+    expect((await patch(fx.ids.profile, { captureSessionEnv: false })).status).toBe(200);
+  });
+});

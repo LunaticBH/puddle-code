@@ -394,7 +394,8 @@
 // 28.40: shared config item digests and optional expected digests on adopt and reset.
 // 28.41: optional limit_reached_at on sessions, the current usage limit of the owner.
 // 28.42: migration preflight route and optional expected_preflight on migrate.
-export const PROTOCOL_VERSION = { major: 28, minor: 42 } as const;
+// 28.43: profile settings autoContinue and autoContinueTemplate.
+export const PROTOCOL_VERSION = { major: 28, minor: 43 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(
