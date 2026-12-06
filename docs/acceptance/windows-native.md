@@ -763,3 +763,41 @@ running Windows owner, which needs S2-9.
   Fast Startup boot (HiberbootEnabled is 0 here), a job above the innermost one that kills on close
   (the helper reads one job), a real owner dispatched through WMI reading `ok 0 0 0`, and the reap
   of a real runtime owner by a running daemon, which needs S2-9.
+
+### S2-8 Resident Windows supervisor core
+
+- Built (`ecaf22bf`, `ecb4242c`): the private `supervisor` pipe contract, version 1
+  (`shared/src/api/connection/supervisor-control.ts`, PROTOCOL.md "Private Windows supervisor
+  pipe"), and its proven client `supervisorRequest` with the supervised process helpers
+  (`shared/src/node/windows-supervision.ts`). The supervisor core (`daemon/src/supervision/windows/`,
+  entry `daemon/src/windows-supervisor.ts`): single instance on its proven pipe, `contained` from
+  the helper's `job` verb (start refused while true), `shutdown` closing the pipe and leaving owners
+  running. Owners (`owners.ts`): start validation (identity, kind `windows`, dispatching or
+  dispatched, no `retired.json`, `consumed.json` or earlier `owner-process.json`, executables inside
+  a release under `<home>\bin\versions\<version>` or the fixture entry's injected roots), a detached
+  hidden spawn with `daemonEnvironment`, `owner-process.json` written before the spawn and again with
+  the pid and creation time, no restart, `stop-runtime` through the runtime `shutdown` request with
+  a 20 s grace then an end by handle, the console reap on every exit, and re-adoption by pid,
+  creation time, pty-roots owner and `--runtime <id>` on the command line. Nothing starts the
+  supervisor or dispatches through it yet.
+- Run on Windows, on this machine, all passing: `shared/test/windows-supervision.test.ts`,
+  `supervision/windows/supervisor.test.ts` and `owners.test.ts` (every OS, stand-in owners, spawn,
+  table, helper and clock: single instance beside a proven or foreign holder, version skew,
+  validation refusals, no restart, a refused spawn recorded, start during shutdown, stop of a
+  queued start, the end by handle, re-adoption and its refusals) and
+  `supervision/windows/supervisor-windows.test.ts` (real processes in temporary homes, no daemon,
+  task or WMI: a detached supervisor reports `contained` and a second instance exits 0, a squatted
+  pipe is foreign and the supervisor exits 1, `contained` under the job host's kill-on-close job.
+  Under its breakaway-ok job a real bundled `puddler` is started and proves its pipe, survives
+  `taskkill /F` of the supervisor with its PTY, is re-adopted by a restarted supervisor, and when
+  killed has only its consoles reaped. `stop-runtime` ends the owner and what was on its consoles
+  and spares the GUI stand-in, the detached process and the `Start-Process` child. `shutdown` exits
+  0 and leaves an owner running). Three files join the gate, which grew from 216 to 219 files. The
+  gate passes in three parts (219 files, 1525 tests passed, 27 skipped) and the shared tests pass
+  (54 files, 445 tests). No process started by the runs was left behind.
+- Not verified: the Linux and macOS runs of the every-OS files, a PowerShell main terminal in the
+  real supervisor runs (the main terminal is the node process-tree agent, which starts PowerShell's
+  `Start-Process` child, because the agent tells attached processes from those that left the
+  console), an elevated supervisor seen from an unelevated client, a supervisor started outside
+  every job (none can be started here, S2-3), log rotation past 10 MiB in a long run, and the
+  daemon's selection and dispatch through the supervisor, which are S2-9's.
