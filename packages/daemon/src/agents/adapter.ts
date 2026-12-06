@@ -42,9 +42,15 @@ export interface AccountStateCarry {
   copied: number;
   /** Target files left as they were, being equal or at least as new. */
   kept: number;
+  /**
+   * Target files removed because the list no longer holds them: left there by
+   * an earlier stint on that account, unchanged since, and deleted while the
+   * session ran elsewhere. The rollback writes them back.
+   */
+  removed: number;
   /** Files or whole lists not carried because carrying them was not safe. */
   skipped: number;
-  /** Removes only the files and folders this carry created. */
+  /** Removes only the files and folders this carry created, and writes back what it removed. */
   rollback(): void;
 }
 
@@ -592,7 +598,8 @@ export interface AgentAdapter {
    * session's task list) from the source account into the target. The
    * migration calls it after the source owner exited cleanly and before the
    * account changes, with both folders checked by `assertPuddleOwnedConfigDir`.
-   * Copy, never move, never overwrite a newer target file. Absent → nothing
+   * Never moves or deletes a source file, never overwrites a newer target file,
+   * and removes a target file only as a proven stale leftover. Absent → nothing
    * per account travels with a migration.
    */
   carryAccountState?(

@@ -83,7 +83,7 @@ function fixture() {
     carryAccountState: vi.fn<
       NonNullable<Parameters<typeof migrateSessionAccount>[4]['carryAccountState']>
     >(() => ({
-      carry: { copied: 1, kept: 0, skipped: 0, rollback: undoCarry },
+      carry: { copied: 1, kept: 0, removed: 0, skipped: 0, rollback: undoCarry },
       incomplete: false,
     })),
   } satisfies Parameters<typeof migrateSessionAccount>[4];
@@ -618,7 +618,7 @@ describe('task carry-over', () => {
           .prepare('UPDATE accounts SET config_dir = ? WHERE id = ?')
           .run(join(f.home, 'changed'), f.account!.id);
         return {
-          carry: { copied: 1, kept: 0, skipped: 0, rollback: f.undoCarry },
+          carry: { copied: 1, kept: 0, removed: 0, skipped: 0, rollback: f.undoCarry },
           incomplete: false,
         };
       });

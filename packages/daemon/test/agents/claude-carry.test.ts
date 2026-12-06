@@ -4,6 +4,8 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -12,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
-import { claudeTaskListName } from '../../src/agents/claude-code/carry.js';
+import { carryClaudeAccountState, claudeTaskListName } from '../../src/agents/claude-code/carry.js';
 
 /**
  * Task carry-over (SPEC §5). Claude 2.1.303 keeps a session's task list in
@@ -141,6 +143,32 @@ describe('Claude task carry-over', () => {
     expect(existsSync(join(f.target.config_dir, 'todos'))).toBe(false);
   });
 
+  it('never reads through a linked tasks or todos folder in the source', () => {
+    const f = fixture();
+    const elsewhere = join(f.root, 'elsewhere');
+    mkdirSync(join(elsewhere, 'tasks', REF), { recursive: true });
+    mkdirSync(join(elsewhere, 'todos'));
+    writeFileSync(join(elsewhere, 'tasks', REF, '1.json'), 'foreign task');
+    writeFileSync(join(elsewhere, 'todos', `${REF}.json`), 'foreign todo');
+    symlinkSync(join(elsewhere, 'tasks'), join(f.source.config_dir, 'tasks'));
+    symlinkSync(join(elsewhere, 'todos'), join(f.source.config_dir, 'todos'));
+    expect(f.carry()).toMatchObject({ copied: 0, skipped: 2 });
+    expect(readdirSync(f.target.config_dir)).toEqual([]);
+  });
+
+  it("copies the session's legacy todos from a todos folder crowded by other sessions", () => {
+    const f = fixture();
+    const todos = join(f.source.config_dir, 'todos');
+    mkdirSync(todos);
+    for (let n = 0; n < 5000; n += 1) writeFileSync(join(todos, `other-${n}.json`), '[]');
+    f.write(join(todos, `${REF}.json`), '[1]');
+    f.write(join(todos, `${REF}-agent-x.json`), '[2]');
+    expect(f.carry()).toMatchObject({ copied: 2, skipped: 0 });
+    expect(readdirSync(join(f.target.config_dir, 'todos')).sort()).toEqual(
+      [`${REF}-agent-x.json`, `${REF}.json`].sort(),
+    );
+  });
+
   it('rolls back only what it created', () => {
     const f = fixture();
     const list = join(f.source.config_dir, 'tasks', REF);
@@ -153,5 +181,88 @@ describe('Claude task carry-over', () => {
     expect(readFileSync(join(f.target.config_dir, 'tasks', 'own', '1.json'), 'utf8')).toBe(
       'own list',
     );
+  });
+});
+
+/** Each task file of a list folder with its text, `.json` files only. */
+function taskFiles(list: string): Record<string, string> {
+  if (!existsSync(list)) return {};
+  return Object.fromEntries(
+    readdirSync(list)
+      .filter((entry) => /^\d+\.json$/.test(entry))
+      .sort()
+      .map((entry) => [entry, readFileSync(join(list, entry), 'utf8')]),
+  );
+}
+
+/**
+ * Limits alternate, so a session goes from account A to B and back again.
+ * The files A kept from before the first move are the list as it was then: a
+ * task Claude deleted on B must not come back on A.
+ */
+describe('Claude task carry-over on a round trip', () => {
+  function roundTrip() {
+    const f = fixture();
+    const a = f.source;
+    const b = f.target;
+    const listA = join(a.config_dir, 'tasks', REF);
+    const listB = join(b.config_dir, 'tasks', REF);
+    f.write(join(listA, '1.json'), 'one', 300);
+    f.write(join(listA, '2.json'), 'two', 300);
+    f.write(join(listA, '3.json'), 'three', 300);
+    f.write(join(listA, '.highwatermark'), '3', 300);
+    expect(carryClaudeAccountState(REF, a, b)).toMatchObject({ copied: 4, skipped: 0 });
+    return { f, a, b, listA, listB };
+  }
+
+  it('leaves the first account with the list as the second account left it', () => {
+    const { f, a, b, listA, listB } = roundTrip();
+    rmSync(join(listB, '2.json'));
+    f.write(join(listB, '1.json'), 'one done', 20);
+    f.write(join(listB, '4.json'), 'four', 20);
+    f.write(join(listB, '.highwatermark'), '4', 20);
+    const back = carryClaudeAccountState(REF, b, a);
+    expect(back).toMatchObject({ removed: 1, skipped: 0 });
+    expect(taskFiles(listA)).toEqual(taskFiles(listB));
+    expect(readFileSync(join(listA, '.highwatermark'), 'utf8')).toBe('4');
+    expect(readdirSync(listA).some((entry) => entry.includes('puddle'))).toBe(false);
+  });
+
+  it('clears the first account when Claude reset the list on the second', () => {
+    const { b, a, listA, listB } = roundTrip();
+    rmSync(listB, { recursive: true });
+    expect(carryClaudeAccountState(REF, b, a)).toMatchObject({ removed: 3, skipped: 0 });
+    expect(taskFiles(listA)).toEqual({});
+  });
+
+  it('keeps the whole list when a leftover file was changed since the move', () => {
+    const { f, a, b, listA, listB } = roundTrip();
+    rmSync(join(listB, '2.json'));
+    f.write(join(listA, '2.json'), 'two, edited on A', 10);
+    expect(carryClaudeAccountState(REF, b, a)).toMatchObject({ removed: 0, skipped: 1 });
+    expect(readFileSync(join(listA, '2.json'), 'utf8')).toBe('two, edited on A');
+  });
+
+  it('puts back the files it removed when rolled back', () => {
+    const { a, b, listA, listB } = roundTrip();
+    rmSync(join(listB, '2.json'));
+    const before = statSync(join(listA, '2.json')).mtimeMs;
+    const back = carryClaudeAccountState(REF, b, a);
+    expect(back).toMatchObject({ removed: 1 });
+    back.rollback();
+    expect(readFileSync(join(listA, '2.json'), 'utf8')).toBe('two');
+    // Within a millisecond: utimes takes seconds as a double.
+    expect(Math.abs(statSync(join(listA, '2.json')).mtimeMs - before)).toBeLessThan(1);
+    expect(carryClaudeAccountState(REF, b, a)).toMatchObject({ removed: 1, skipped: 0 });
+  });
+
+  it('never removes anything once a move in the chain could not be carried', () => {
+    const { f, a, b, listA, listB } = roundTrip();
+    rmSync(join(listB, '2.json'));
+    const c = { config_dir: join(f.root, 'third') };
+    f.write(join(c.config_dir, 'tasks', REF, '9.json'), 'only on C', 300);
+    expect(carryClaudeAccountState(REF, b, c)).toMatchObject({ skipped: 1 });
+    expect(carryClaudeAccountState(REF, c, a)).toMatchObject({ removed: 0, skipped: 1 });
+    expect(readFileSync(join(listA, '2.json'), 'utf8')).toBe('two');
   });
 });

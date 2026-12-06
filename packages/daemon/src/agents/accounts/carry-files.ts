@@ -81,7 +81,7 @@ export function carryFiles(targetRoot: string, files: readonly CarryFile[]): Car
   };
   try {
     for (const file of segmented) {
-      const bytes = readSource(file.source);
+      const bytes = readCarrySource(file.source);
       if (bytes === 'absent') continue;
       if (bytes === 'refused') {
         report.refused += 1;
@@ -131,10 +131,10 @@ function ensureDir(dir: string): boolean {
   return !existed;
 }
 
-type Source = 'absent' | 'refused' | { data: Buffer; mtimeMs: number };
+export type CarrySource = 'absent' | 'refused' | { data: Buffer; mtimeMs: number };
 
 /** Reads a regular file without following a link, bounded by `MAX_CARRY_FILE_BYTES`. */
-function readSource(path: string): Source {
+export function readCarrySource(path: string): CarrySource {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));

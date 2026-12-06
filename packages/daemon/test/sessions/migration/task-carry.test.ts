@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
@@ -90,6 +90,19 @@ describe('task carry-over on migration', () => {
     expect(carry).toHaveLength(1);
     expect(carry[0]).toMatchObject({ level: 'warning', session: session.id });
     expect(carry[0]!.detail).toContain("'personal'");
+  });
+
+  it('brings back the list as the other account left it after a round trip', async () => {
+    const { f, session, target, list } = await setup();
+    writeFileSync(join(list, '2.json'), '{"id":"2","status":"pending"}');
+    await f.service.migrate(session.id, target.id);
+    const copy = join(target.config_dir, 'tasks', REF);
+    rmSync(join(copy, '2.json'));
+    writeFileSync(join(copy, '3.json'), '{"id":"3"}');
+    f.stores.sessions.setStatus(session.id, 'exited');
+    await f.service.migrate(session.id, f.ids.account);
+    expect(f.service.get(session.id).account_id).toBe(f.ids.account);
+    expect(readdirSync(list).sort()).toEqual(['1.json', '3.json']);
   });
 
   it('removes the copy again when the launch fails before admission', async () => {
