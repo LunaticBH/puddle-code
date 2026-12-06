@@ -806,3 +806,69 @@ running Windows owner, which needs S2-9.
   console), an elevated supervisor seen from an unelevated client, a supervisor started outside
   every job (none can be started here, S2-3), log rotation past 10 MiB in a long run, and the
   daemon's selection and dispatch through the supervisor, which are S2-9's.
+
+### S2-9 The daemon launches, adopts and stops Windows owners
+
+- Built (`e37f8ba6`, `898ab5dd`, `37c4cb8d` and the commit recording this entry): on win32
+  `selectRuntimeSupervisor` asks the home's supervisor pipe before any service manager
+  (`runtime/lifecycle/windows.ts`). A proven supervisor that is neither contained nor stopping gives
+  `windows`, no pipe gives `detached` (a `host_session` owner), and a foreign, silent, contained or
+  unsupported answer throws, which the launcher reports as `runtime_supervisor_unavailable`. Kind
+  `windows` is recorded `dispatching`, gets one `start-runtime` with no definition file, then
+  `dispatched`. Its removal (still under the retirement claims) sends `stop-runtime` and is confirmed
+  by `runtimes`, and `serviceIsRemoved` answers a `windows` target from the same list. A detached
+  Windows owner is created through WMI with the programme quoted and its arguments quoted as libuv
+  does, and a WMI refusal refuses the launch. The uid requirement applies off win32 only. The first
+  real daemon runs found that a Windows retirement fence was flushed through a read-only handle,
+  which Windows refuses with EPERM, so a stopped owner's binding never left `running`. It is now
+  flushed through a writable handle on win32. The fixture daemon takes the real selection on
+  Windows, with a local spawn standing in for WMI.
+- Run on Windows, on this machine, all passing: `runtime/lifecycle/windows-launch.test.ts` (every
+  OS: the selection table, dispatch once, removal confirmed or refused, no uid, the WMI command
+  line), the updated `windows-kind.test.ts` and `default-launch.test.ts`, and
+  `runtime/windows-daemon.test.ts` (real test daemons in temporary homes under the job host's
+  breakaway-ok job). R1: a PowerShell terminal's marker survives `taskkill /F` of the daemon and is
+  in the next daemon's snapshot over the proven pipe, and a placement stop ends a
+  `Start-Process -NoNewWindow` child and spares a hidden `Start-Process` child. A supervisor killed
+  mid-run leaves the owner running and a restarted one re-adopts it. R3: an owner killed by force
+  has only its consoles reaped, the child ignoring the close included, while its detached and GUI
+  members and an unrelated process run on. A detached `host_session` owner (with a boot identity)
+  starts without a supervisor, survives the daemon's crash and stops. R4: a squatted runtime pipe
+  receives the challenge but never `hello` or the secret, and the binding is neither retired nor
+  ended. The opt-in WMI case (`PUDDLE_TEST_WINDOWS_WMI=1`) passed: `dispatchDetachedRuntime` through
+  real WMI from inside a kill-on-close job leaves a stand-in owner running after that job closed,
+  with exactly the expected command line. `runtime/resources/host/retirement.test.ts` now passes (14
+  of 14, from 3). Three files join the gate, which grew from 219 to 222 files. The gate passes in
+  three parts (222 files, 1573 tests passed, 28 skipped, after one rerun of the third part, where
+  `huddle/triggers/custom/worker.test.ts` timed out once under load and passed alone and on the
+  rerun), and the shared tests pass (54 files, 445 tests). No process started by the runs was left
+  behind.
+- R5, measured on this machine (`PUDDLE_TEST_WINDOWS_R5=1`, owners through the fixture supervisor,
+  Windows PowerShell 5.1 terminals, start-up timed from the session request to the adopted main
+  terminal, working set of the owner plus its ConPTY helper read 5 s after the last start):
+
+  | Owners | Start-up median | Start-up p95 | Working set per owner, median | Max, MiB |
+  | ------ | --------------- | ------------ | ----------------------------- | -------- |
+  | 1      | 1878 ms         | 1878 ms      | 184 MiB                       | 184      |
+  | 10     | 1125 ms         | 1964 ms      | 112 MiB                       | 185      |
+  | 30     | 1273 ms         | 1529 ms      | 118 MiB                       | 188      |
+
+- Found and not fixed (reported for a later package): ten placement stops in a row on one daemon,
+  with no launch between them, took 2.8, 2.6, 4.6 and 8.5 s, and then most ended
+  `runtime_stop_unconfirmed` after 15 s. A stopped owner's binding ends only when the daemon retires
+  it after the disconnect, on `RuntimeConnections`' discovery retry, whose delay doubles from 1 s
+  and is reset only by a successful attach (upstream logic, unchanged on every OS). Each stop here
+  waits one more doubling. A single stop, as in R1, passes.
+- Not verified: the Linux and macOS runs of the every-OS files and the unchanged POSIX behaviour of
+  the selection, dispatch and removal (re-check on Linux), PowerShell 7 terminals (pwsh is not
+  installed here), a WMI-started owner end to end through a real daemon (the fixture's detached
+  owners use a local spawn, and the real WMI dispatch is covered only by the opt-in stand-in case),
+  logoff, reboot and Fast Startup, a second-account squatter, and the stage labels the plan asks for
+  on the other runtime test files. All 45 other files under `daemon/test/runtime` still fail on
+  Windows, each only in part for most: the runtime-test fake agent (`File not found`, stage 3),
+  fixtures that type POSIX `sh` commands into the main terminal (checkpoint, recovery,
+  daemon-ownership, persistence-continuity, shell-observations, theme, connections), the attached
+  SSH lifetime (`/usr/bin/tar`, stage 4), POSIX mode bits (`438` against `384` in journal, segments,
+  persistence and ledger), the upstream service-manager fixtures (launchd and systemd fakes in
+  supervisor, lifetime and launcher) and the real-daemon suites that expect a POSIX shell. They
+  carry no skips yet.
