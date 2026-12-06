@@ -52,7 +52,14 @@ export function retiredGrantProof(
           throw new Error('Runtime memory retirement evidence changed');
       });
     requireCurrent();
-    const fd = openSync(retiredFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // Windows flushes only a handle open for writing (FlushFileBuffers), and
+    // refuses fsync on a read-only one with EPERM; the open writes nothing.
+    // POSIX keeps its read-only, no-follow open. The inode check below holds
+    // on both.
+    const fd = openSync(
+      retiredFile,
+      process.platform === 'win32' ? constants.O_RDWR : constants.O_RDONLY | constants.O_NOFOLLOW,
+    );
     try {
       const opened = memoryFstat(fd),
         named = memoryFile(retiredFile, 64 * 1024);

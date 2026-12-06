@@ -44,3 +44,4 @@ Past releases: see docs/changelogs/.
 
 - Refuse a junction or symbolic link at a Windows host claim or memory ledger file, including one put there between the check and the open, by requiring the opened file to be the one observed.
 - Initialise runtime memory accounting and write runtime records on Windows hosts: atomic writers skip the directory flush Windows refuses, and the memory ledger's seal records the exact 64-bit NTFS file id (as a decimal string, since such ids exceed JavaScript's safe-integer range), so a replaced ledger at a nearby file id is still refused.
+- Retire an ended Windows runtime owner: flushing its retirement fence opened the file read-only, which Windows refuses with EPERM, so the stopped owner's binding never left `running` and every stop of it ended `runtime_stop_unconfirmed`.

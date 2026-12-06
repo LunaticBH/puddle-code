@@ -167,6 +167,7 @@ packages/daemon/test/runtime/ownership/store.test.ts
 packages/daemon/test/runtime/resources/allowance.test.ts
 packages/daemon/test/runtime/resources/budget.test.ts
 packages/daemon/test/runtime/resources/host/policy.test.ts
+packages/daemon/test/runtime/resources/host/retirement.test.ts
 packages/daemon/test/runtime/resources/host/seal-inode.test.ts
 packages/daemon/test/runtime/resources/limits.test.ts
 packages/daemon/test/runtime/resources/native-probe.test.ts
