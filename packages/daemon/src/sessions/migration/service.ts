@@ -6,11 +6,12 @@ import {
   type RuntimeState,
   type Session,
 } from '@puddle/shared';
-import type { AgentAdapter } from '../../agents/adapter.js';
+import type { AccountStateCarry, AgentAdapter } from '../../agents/adapter.js';
 import { assertBinaryAvailable } from '../../agents/binary.js';
 import { ApiError } from '../../http/errors.js';
 import type { RuntimeLaunchGuard } from '../../runtime/lifecycle/launcher.js';
 import type { SessionServiceDeps } from '../service.js';
+import type { CarryOutcome } from './carry.js';
 
 type Dependencies = Pick<
   SessionServiceDeps,
@@ -45,6 +46,17 @@ interface Operations {
    * the owner state the stop review inspected, null when no owner is bound.
    */
   preflight?(id: string, state: RuntimeState | null): Promise<MigrationPreflight>;
+  /**
+   * Task carry-over (SPEC §5): copies the conversation's per-account state into
+   * the target after the source exited and before the account changes. Null
+   * when the agent has none. Should not throw, and a throw is ignored.
+   */
+  carryAccountState?(
+    ref: string,
+    source: Account,
+    target: Account,
+    adapter: AgentAdapter,
+  ): CarryOutcome | null;
 }
 
 /**
@@ -241,6 +253,7 @@ export async function migrateSessionAccount(
     check(true);
   }
   let rollback: (() => Promise<void>) | null = null;
+  let carried: AccountStateCarry | null = null;
   const canRollback = () => {
     try {
       return (
@@ -269,6 +282,16 @@ export async function migrateSessionAccount(
       rollback = () => adapter.migrateSession!(ref, verifiedTarget, source, session.worktree_path);
       check(true);
     }
+    // Per-account state the store does not hold, such as the task list. Copied
+    // only now that the source owner has exited, and never allowed to stop the
+    // migration: what is not carried stays in the source account.
+    try {
+      const outcome = operations.carryAccountState?.(ref, source, verifiedTarget, adapter);
+      carried = outcome?.carry ?? null;
+    } catch {
+      carried = null;
+    }
+    check(true);
     deps.sessions.setAccountId(id, target.id);
     expectedAccount = target.id;
     check(true);
@@ -295,13 +318,26 @@ export async function migrateSessionAccount(
   } catch (error) {
     // A prepared/failed replacement still owns its launch and copied native data.
     // selectedOwner changes at durable intent, unlike ownerOf's live-only query.
+    let onSource = expectedAccount === source.id && canRollback();
     if (rollback && canRollback()) {
       try {
         await rollback();
       } catch {
         /* Keep the existing best-effort adapter rollback contract. */
       }
-      if (canRollback()) deps.sessions.setAccountId(id, source.id);
+      if (canRollback()) {
+        deps.sessions.setAccountId(id, source.id);
+        onSource = true;
+      }
+    }
+    // The carried copy goes only with an account that is back on the source. A
+    // shared-store session left on the target resumes there and needs it.
+    if (carried && onSource) {
+      try {
+        carried.rollback();
+      } catch {
+        /* Best effort, like the adapter rollback: the source keeps its own copy. */
+      }
     }
     throw error;
   }

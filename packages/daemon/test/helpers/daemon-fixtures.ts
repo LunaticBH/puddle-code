@@ -321,6 +321,7 @@ export function fixture(
       runtimes: stores.runtimes,
       sharedConfig,
     }),
+    accountPaths: paths,
     runtimeLauncher: opts.runtimeLauncher,
     storage: opts.storage,
     storagePaths: [paths.home, paths.logsDir, paths.worktreesDir],

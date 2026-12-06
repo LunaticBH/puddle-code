@@ -438,6 +438,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       onboarding,
       share,
       preLaunch: new AccountPreLaunch({ paths, profiles, sessions, runtimes, sharedConfig }),
+      accountPaths: paths,
       shellHooks,
       statusQuietMs: opts.statusQuietMs,
     });

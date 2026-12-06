@@ -70,6 +70,7 @@ function fixture() {
       guard(resolveInstalledRuntimeRelease(f.home));
     },
   );
+  const undoCarry = vi.fn();
   const operations = {
     checkLoggedIn: vi.fn(async () => {}),
     prepareLaunch: vi.fn(async () => {}),
@@ -79,6 +80,12 @@ function fixture() {
     }),
     resume: resumed,
     preflight: vi.fn(async (_id: string, _state: RuntimeState | null) => reviewed('a')),
+    carryAccountState: vi.fn<
+      NonNullable<Parameters<typeof migrateSessionAccount>[4]['carryAccountState']>
+    >(() => ({
+      carry: { copied: 1, kept: 0, skipped: 0, rollback: undoCarry },
+      incomplete: false,
+    })),
   } satisfies Parameters<typeof migrateSessionAccount>[4];
   const deps = {
     ...f,
@@ -95,6 +102,7 @@ function fixture() {
     state,
     stop,
     copied,
+    undoCarry,
     operations,
     deps,
     revoke: () => {
@@ -524,6 +532,112 @@ describe('an automatic switch that may interrupt nothing', () => {
     try {
       f.operations.preflight.mockResolvedValue(reviewed('a', { processes: [young] }));
       await f.migrate({ expectedPreflight: 'a'.repeat(64) });
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+    } finally {
+      await f.close();
+    }
+  });
+});
+
+describe('task carry-over', () => {
+  it('carries per-account state after the clean exit and before the account changes', async () => {
+    const f = fixture();
+    try {
+      f.operations.carryAccountState.mockImplementation(() => {
+        expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('exited');
+        expect(f.copied).toHaveBeenCalledTimes(1);
+        expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+        expect(f.operations.resume).not.toHaveBeenCalled();
+        return null;
+      });
+      await f.migrate();
+      expect(f.operations.carryAccountState).toHaveBeenCalledTimes(1);
+      expect(f.operations.carryAccountState).toHaveBeenCalledWith(
+        'exact-ref',
+        f.account,
+        f.target,
+        f.deps.adapters.get('runtime-test'),
+      );
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+      expect(f.undoCarry).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('carries nothing when the migration is refused before the stop', async () => {
+    const f = fixture();
+    try {
+      f.operations.preflight.mockResolvedValue(reviewed('b'));
+      await expect(f.migrate({ expectedPreflight: 'a'.repeat(64) })).rejects.toMatchObject({
+        code: 'migration_review_changed',
+      });
+      expect(f.operations.carryAccountState).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('rolls the carry back with the account when the launch fails before admission', async () => {
+    const f = fixture();
+    try {
+      f.operations.resume.mockRejectedValue(new Error('Resume failed'));
+      await expect(f.migrate()).rejects.toThrow('Resume failed');
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+      expect(f.undoCarry).toHaveBeenCalledTimes(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('keeps the carry while a shared-store session stays on the target after a failed launch', async () => {
+    const f = fixture();
+    try {
+      Object.assign(f.deps.adapters.get('runtime-test'), {
+        conversationShare: {
+          storeParent: () => f.home,
+          locateStoreDir: () => f.home,
+          sessionFiles: () => ({ inStore: [], perAccount: [] }),
+        },
+        hasConversation: () => true,
+      });
+      f.operations.resume.mockRejectedValue(new Error('Resume failed'));
+      await expect(f.migrate()).rejects.toThrow('Resume failed');
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+      expect(f.undoCarry).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('keeps the carry when the session changed after it and the account was not restored', async () => {
+    const f = fixture();
+    try {
+      f.operations.carryAccountState.mockImplementation(() => {
+        f.db
+          .prepare('UPDATE accounts SET config_dir = ? WHERE id = ?')
+          .run(join(f.home, 'changed'), f.account!.id);
+        return {
+          carry: { copied: 1, kept: 0, skipped: 0, rollback: f.undoCarry },
+          incomplete: false,
+        };
+      });
+      await expect(f.migrate()).rejects.toMatchObject({ code: 'session_changed' });
+      expect(f.undoCarry).not.toHaveBeenCalled();
+      expect(f.operations.resume).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('goes on with the migration when the carry throws', async () => {
+    const f = fixture();
+    try {
+      f.operations.carryAccountState.mockImplementation(() => {
+        throw new Error('unexpected');
+      });
+      await f.migrate();
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
       expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
     } finally {
       await f.close();

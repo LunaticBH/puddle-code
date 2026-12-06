@@ -36,6 +36,18 @@ export interface LiveRateLimitWindow {
   resets_at: string | null;
 }
 
+/** What one task carry-over did (SPEC §5), with the undo for the files it created. */
+export interface AccountStateCarry {
+  /** Files written into the target account. */
+  copied: number;
+  /** Target files left as they were, being equal or at least as new. */
+  kept: number;
+  /** Files or whole lists not carried because carrying them was not safe. */
+  skipped: number;
+  /** Removes only the files and folders this carry created. */
+  rollback(): void;
+}
+
 export interface LiveRateLimits {
   /** ISO time the agent last wrote the report, not when it last heard from its API. */
   captured_at: string;
@@ -574,6 +586,20 @@ export interface AgentAdapter {
   prepareHeadlessLaunch?(context: LifecycleLaunchContext): Promise<LifecycleLaunchResource>;
   /** Phase 7: move conversation state between accounts (same agent). */
   migrateSession?(ref: string, from: Account, to: Account, worktree: string): Promise<void>;
+  /**
+   * Task carry-over (SPEC §5): copies the per-account state of one native
+   * conversation that the shared store does not hold (for Claude Code, the
+   * session's task list) from the source account into the target. The
+   * migration calls it after the source owner exited cleanly and before the
+   * account changes, with both folders checked by `assertPuddleOwnedConfigDir`.
+   * Copy, never move, never overwrite a newer target file. Absent → nothing
+   * per account travels with a migration.
+   */
+  carryAccountState?(
+    ref: string,
+    source: Pick<Account, 'config_dir'>,
+    target: Pick<Account, 'config_dir'>,
+  ): AccountStateCarry;
   /**
    * The stdio MCP servers this account would start in this worktree, read from
    * the agent's own configuration (SPEC §5). The migration preflight marks the

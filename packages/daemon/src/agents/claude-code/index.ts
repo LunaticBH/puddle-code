@@ -27,6 +27,7 @@ import {
 } from './transcript-files.js';
 import { claudeUsage } from './usage.js';
 import { claudeConversationShare } from './share.js';
+import { carryClaudeAccountState } from './carry.js';
 import { claudeSharedConfig } from './shared-config.js';
 import { installStatusHooks } from './hooks.js';
 import { launchSettingsArgs } from './launch-settings.js';
@@ -105,6 +106,10 @@ const execFileAsync = promisify(execFile);
  *   launch-settings.ts). Docs only (checked 2026-12-05): that the flag merges
  *   with settings.json rather than replacing it, and that it honours
  *   `autoMemoryDirectory`, are not yet run on the binary.
+ * - A session's task list is `<config_dir>/tasks/<session id>/`, per account,
+ *   and `todos/` is no longer written. Read from the strings of the 2.1.303
+ *   binary, not run (see carry.ts). A migration copies the list into the
+ *   target account (carryAccountState).
  *
  * COPY-ON-SELECT, and why puddle cannot suppress it (investigated 2026-08-05,
  * against 2.1.222). Dragging a selection in the TUI copies it, and its
@@ -357,6 +362,7 @@ export const claudeCode: AgentAdapter = {
   // profile reads the SAME conversation JSONLs through its symlink, so
   // usageStats/hasConversation report identical conversations for them all.
   conversationShare: claudeConversationShare,
+  carryAccountState: carryClaudeAccountState,
   sharedConfig: claudeSharedConfig,
 
   conversationDiscovery: {

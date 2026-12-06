@@ -48,6 +48,8 @@ import { buildHandoffPrompt } from './handoff.js';
 import { SessionIdentity } from './identity.js';
 import { LegacySessionOwner } from './legacy/owner.js';
 import { migrateSessionAccount } from './migration/service.js';
+import { carryAccountState, type CarryOutcome } from './migration/carry.js';
+import type { PuddlePaths } from '../paths.js';
 import { MigrationPreflights, type PreflightOptions } from './migration/preflight.js';
 import type { MarkerFileSync } from './onboarding.js';
 import {
@@ -92,6 +94,8 @@ export interface SessionServiceDeps {
   share?: ConversationShare;
   /** Retention floor and shared config before each agent launch (SPEC §5); absent → none. */
   preLaunch?: Pick<AccountPreLaunch, 'prepare'>;
+  /** The profiles tree task carry-over checks account folders against (SPEC §5); absent → none. */
+  accountPaths?: Pick<PuddlePaths, 'profilesDir'>;
   /** Session shell hooks (SPEC §4); absent → no cwd hook, history still isolated via env. */
   shellHooks?: ShellHooks;
   /** waiting_input quiet window; overridable for tests. */
@@ -1114,12 +1118,37 @@ export class SessionService extends EventEmitter {
                 beforeLaunch,
               }),
             preflight: (sessionId, state) => this.preflights.review(sessionId, state),
+            carryAccountState: (ref, source, target, adapter) =>
+              this.carryAccountState(id, ref, source, target, adapter),
           },
           options,
         ),
       ),
     );
     return this.get(id);
+  }
+
+  /**
+   * Task carry-over for one migration (SPEC §5). What stays behind in the
+   * source account raises one warning, and the move goes on.
+   */
+  private carryAccountState(
+    sessionId: string,
+    ref: string,
+    source: Account,
+    target: Account,
+    adapter: AgentAdapter,
+  ): CarryOutcome | null {
+    if (!this.deps.accountPaths) return null;
+    const outcome = carryAccountState(this.deps.accountPaths, adapter, ref, source, target);
+    if (outcome?.incomplete)
+      this.emit('notice', {
+        level: 'warning',
+        title: 'Task list not carried over',
+        detail: `Some of this session's task list stayed with account '${source.label}'. The conversation continues on '${target.label}'. The daemon log says why.`,
+        session: sessionId,
+      } satisfies NoticeEvent);
+    return outcome;
   }
 
   /** What a migration would interrupt, with the fingerprint migrate rechecks (SPEC §5). */
