@@ -321,6 +321,33 @@ describe('readLines', () => {
     expect(String((error as Error).message)).not.toContain(dir);
     await expect(readLines(file, { from: -1 })).rejects.toMatchObject({ code: 'invalid_range' });
   });
+
+  it('hashes the bytes before each line boundary from the same reads', async () => {
+    // Short lines, lines over a chunk and lines over 64 KiB, so windows cross chunk edges.
+    const sizes = [10, 300, 5, 70_000, 2, 65_530, 200, 1, 130_000, 40];
+    const text = sizes.map((size, i) => `{"n":${i},"s":"${'q'.repeat(size)}"}\n`).join('');
+    await writeFile(file, text);
+    const bytes = Buffer.from(text);
+    const hash = (before: Buffer) => before.toString('base64');
+    const window = (at: number) => hash(bytes.subarray(Math.max(0, at - 256), at));
+    const boundaryHash = { bytes: 256, hash };
+    const all = await readLines(file, { boundaryHash });
+    expect(all.lines).toHaveLength(sizes.length);
+    for (const line of all.lines) {
+      expect(line.hashBefore).toBe(window(line.offset));
+      expect(line.hashAfter).toBe(window(line.end));
+    }
+    // A call starting part-way reads the window before it once.
+    const from = all.lines[3]!.offset;
+    const later = await readLines(file, { from, boundaryHash });
+    expect(later.lines[0]!.hashBefore).toBe(window(from));
+    expect(later.lines.at(-1)!.hashAfter).toBe(window(bytes.length));
+    // Without the option nothing is hashed.
+    expect((await readLines(file)).lines[0]!.hashBefore).toBeUndefined();
+    await expect(readLines(file, { boundaryHash: { bytes: 0, hash } })).rejects.toMatchObject({
+      code: 'invalid_range',
+    });
+  });
 });
 
 describe('findLineStarts', () => {

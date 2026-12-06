@@ -20,6 +20,7 @@ import {
 } from '../../../src/sessions/transcript/pages.js';
 import {
   ClaudeTranscriptBuilder,
+  imageBlock,
   textBlock,
   toolResultBlock,
   toolUseBlock,
@@ -285,6 +286,54 @@ describe('forward pages and cursors', () => {
     expect(texts(viaCopy.entries)).toEqual(['appended in the other copy']);
   });
 
+  it('never mints cursors for bytes other than the ones its entries came from', async () => {
+    await conversation(3).write(file);
+    const { readFile } = await import('node:fs/promises');
+    const { writeFileSync } = await import('node:fs');
+    const original = await readFile(file, 'utf8');
+    const size = Buffer.byteLength(original);
+    let rewritten = false;
+    // The file is rewritten in place, same length, right after the page read its lines.
+    const files: LineFiles = {
+      open: async (path) => {
+        const handle = await open(path, 'r');
+        return {
+          stat: () => handle.stat(),
+          close: () => handle.close(),
+          read: async (buffer, offset, length, position) => {
+            const result = await handle.read(buffer, offset, length, position);
+            if (!rewritten && position === 0 && length === size) {
+              rewritten = true;
+              writeFileSync(path, original.replace('answer 1', 'answer X'));
+            }
+            return result;
+          },
+        };
+      },
+    };
+    const result = await page({ files });
+    expect(rewritten).toBe(true);
+    // Either the page agrees with the bytes its cursors hash, or it refuses.
+    expect(texts(result.entries)).toContain('answer X');
+    const next = await page({ after: result.entries.at(-1)!.cursor });
+    expect(texts(next.entries)).toEqual(['answer 2']);
+  });
+
+  it('marks a newest page pending while a line too long to scan is still being written', async () => {
+    await conversation(2).write(file);
+    await appendFile(file, `{"type":"user","message":{"content":"${'z'.repeat(9 * MiB)}`);
+    const result = await page();
+    expect(result.entries).toEqual([]);
+    expect(result.pending).toBe(true);
+    expect(result.newer).toBeNull();
+    await appendFile(file, '"}}\n');
+    // Once written, the line is an ordinary long line: an empty page that resumes the scan.
+    const done = await page({ limit: 1 });
+    expect(done.pending).toBe(false);
+    expect(done.older).not.toBeNull();
+    expect(done.newer).not.toBeNull();
+  });
+
   it('keeps every cursor within 1 KiB with 32 known chain records', async () => {
     await conversation(40).write(file);
     const result = await page({ limit: 200 });
@@ -415,6 +464,65 @@ describe('active chain', () => {
     expect(next.entries[0]!.branch).toBeNull();
   });
 
+  it('keeps history on the chain past a heavy result whose uuid follows its message', async () => {
+    const t = conversation(3);
+    const call = t.assistant([toolUseBlock('toolu_shot', 'Screenshot', {})]);
+    const heavy = t.toolResult(
+      toolResultBlock(
+        'toolu_shot',
+        Array.from({ length: 20 }, () => imageBlock('A'.repeat(15_000))),
+      ),
+      call.uuid as string,
+    );
+    // Claude writes `uuid` and `timestamp` after `message`, so a heavy message comes first.
+    for (const key of ['uuid', 'timestamp', 'sessionId']) {
+      const value = heavy[key];
+      delete heavy[key];
+      heavy[key] = value;
+    }
+    t.assistant([textBlock('looked at them')]);
+    conversation(2, t);
+    await t.write(file);
+    const newest = await page({ limit: 200 });
+    expect(newest.entries.map((entry) => entry.branch).every((branch) => branch === false)).toBe(
+      true,
+    );
+    // An older page taken below the heavy record keeps the chain as well.
+    const top = await page({ limit: 5 });
+    let older = top;
+    const branches: (boolean | null)[] = [];
+    while (older.older) {
+      older = await page({ limit: 5, before: older.older });
+      branches.push(...older.entries.map((entry) => entry.branch));
+    }
+    expect(branches.length).toBeGreaterThan(5);
+    expect(branches.every((branch) => branch === false)).toBe(true);
+  });
+
+  it('reports history before a chain record over 8 MiB as unknown, never abandoned', async () => {
+    const t = conversation(3);
+    const call = t.assistant([toolUseBlock('toolu_big', 'Read', { file_path: '/big' })]);
+    t.toolResult(toolResultBlock('toolu_big', 'x'.repeat(9 * MiB)), call.uuid as string);
+    t.assistant([textBlock('read it')]);
+    conversation(2, t);
+    await t.write(file);
+    for (const limit of [200, 3]) {
+      const all: TranscriptEntry[] = [];
+      let result = await page({ limit });
+      all.unshift(...result.entries);
+      for (let step = 0; step < 30 && result.older; step += 1) {
+        result = await page({ limit, before: result.older });
+        all.unshift(...result.entries);
+      }
+      expect(result.older).toBeNull();
+      expect(all.map((entry) => entry.kind)).toContain('oversized');
+      expect(all.length).toBe(13);
+      // Records after the big one are on the chain, and nothing before it is called abandoned.
+      expect(all.find((entry) => entry.uuid === 'uuid-000010')?.branch).toBe(false);
+      expect(all.some((entry) => entry.branch === true)).toBe(false);
+    }
+  });
+
   it('never sets rebranch for parallel results appended to a known chain', async () => {
     const t = new ClaudeTranscriptBuilder();
     t.user('go');
@@ -452,6 +560,36 @@ describe('bounds', () => {
       result = await page({ limit: 200, before: result.older });
     }
     expect(ids).toHaveLength(30);
+  });
+
+  it('holds a reply under 256 KiB with the longest refs, cursors and chain uuids', async () => {
+    const ref = 'r'.repeat(128);
+    const agent = 'a'.repeat(64);
+    const t = new ClaudeTranscriptBuilder();
+    // 128-character uuids fill `chain`, and entries sit just under the entry budget per line.
+    for (let index = 0; index < 400; index += 1) {
+      const uuid = `${String(index).padStart(6, '0')}${'u'.repeat(122)}`;
+      t.user(`${index} ${'y'.repeat(700)}`, { uuid });
+    }
+    await t.write(file);
+    let result = await buildTranscriptPage(claudeChatTranscript, {
+      path: file,
+      ref,
+      agent,
+      limit: 200,
+    });
+    expect(result.entries.length).toBeGreaterThan(100);
+    for (let step = 0; step < 3; step += 1) {
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(PAGE_LIMITS.replyBytes);
+      if (!result.older) break;
+      result = await buildTranscriptPage(claudeChatTranscript, {
+        path: file,
+        ref,
+        agent,
+        limit: 200,
+        before: result.older,
+      });
+    }
   });
 
   it('holds 200 entries and refuses a larger limit', async () => {

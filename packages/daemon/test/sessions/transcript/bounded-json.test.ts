@@ -99,6 +99,58 @@ describe('bounded JSON', () => {
     expect(result.omitted).toBe(true);
   });
 
+  it('keeps short top-level and second-level scalars after the budget runs out', async () => {
+    // Claude writes `uuid` after `message`, so a heavy message must not cost the record its links.
+    const record = {
+      parentUuid: 'p-1',
+      isSidechain: false,
+      type: 'user',
+      message: {
+        id: 'm-1',
+        role: 'user',
+        content: Array.from({ length: 20 }, (_, i) => `${i}:${'s'.repeat(15_000)}`),
+        late: 'n-1',
+      },
+      uuid: 'u-1',
+      logicalParentUuid: null,
+      count: 7,
+      long: 'l'.repeat(1000),
+      nested: { deep: { x: 1 } },
+      timestamp: '2026-12-06T10:00:00.000Z',
+    };
+    const result = await feed(JSON.stringify(record));
+    expect(result.status).toBe('ok');
+    expect(result.omitted).toBe(true);
+    const value = result.value as Record<string, unknown>;
+    expect(value).toMatchObject({
+      parentUuid: 'p-1',
+      isSidechain: false,
+      uuid: 'u-1',
+      logicalParentUuid: null,
+      count: 7,
+      timestamp: '2026-12-06T10:00:00.000Z',
+    });
+    expect((value.message as Record<string, unknown>).id).toBe('m-1');
+    expect((value.message as Record<string, unknown>).late).toBe('n-1');
+    // Long strings and containers are still dropped once the budget is spent.
+    expect(value).not.toHaveProperty('long');
+    expect(value).not.toHaveProperty('nested');
+    expect(result.retainedBytes).toBeLessThanOrEqual(BOUNDED_JSON_LIMITS.recordBytes);
+  });
+
+  it('bounds the scalars it keeps after the budget runs out', async () => {
+    const strings = Array.from({ length: 20 }, () => 's'.repeat(15_000));
+    const record: Record<string, unknown> = { type: 'user', strings };
+    for (let i = 0; i < 2000; i += 1) record[`k${i}`] = `v${i}`;
+    const result = await feed(JSON.stringify(record));
+    const kept = Object.keys(result.value as object).filter((key) => /^k\d+$/.test(key));
+    expect(kept.length).toBeGreaterThan(100);
+    expect(kept.length).toBeLessThan(2000);
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThan(
+      BOUNDED_JSON_LIMITS.recordBytes + BOUNDED_JSON_LIMITS.reserveBytes + 4 * 1024,
+    );
+  });
+
   it('reports no silent omission when every cut left a Cut in its place', async () => {
     const text = '€'.repeat(1024 * 1024);
     const items = Array.from({ length: 1000 }, (_, i) => i);

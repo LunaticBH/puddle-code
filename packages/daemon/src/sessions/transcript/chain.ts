@@ -29,6 +29,12 @@ export interface ChainLine {
   link: TranscriptChainLink | null;
   /** The leaf a record such as Claude's `last-prompt` names, else null. */
   leaf: string | null;
+  /**
+   * The line may be a chain record whose link could not be read: a line too
+   * long to parse, a malformed line, or a record that lost values to the
+   * reader's budget and gave no link.
+   */
+  broken?: boolean;
 }
 
 export const CHAIN_LIMITS = Object.freeze({
@@ -195,10 +201,17 @@ export function backwardChain(
   }
 
   // Ancestors, newest first. Past an overflow of pending keys nothing is known.
+  // A key still pending when the walk passes a broken line may be that line,
+  // so it is noted with the newest broken line it outlived.
   const ancestors = new Set<string>();
+  const brokenSince = new Map<string, number>();
   let known = 0;
   for (let index = leafIndex; index >= 0; index -= 1) {
-    const link = lines[index]!.link;
+    const line = lines[index]!;
+    if (line.broken) {
+      for (const key of pending) if (!brokenSince.has(key)) brokenSince.set(key, index);
+    }
+    const link = line.link;
     if (!link) continue;
     const key = chainKey(link.uuid);
     if (!pending.has(key)) continue;
@@ -212,6 +225,10 @@ export function backwardChain(
     }
   }
   const overflow = pending.size > CHAIN_LIMITS.wanted;
+  // The walk may have stopped at a broken line: below it nothing is off the
+  // chain for certain, and older pages cannot continue the walk.
+  let brokenAt = -1;
+  for (const key of pending) brokenAt = Math.max(brokenAt, brokenSince.get(key) ?? -1);
 
   // Side records and branches, oldest first.
   const walk = newWalk(lines);
@@ -230,7 +247,7 @@ export function backwardChain(
       // Off the chain only when its parent is known, else unknown (a parent on an older page).
       const parentKnown =
         parentKey !== null && (walk.inPage.has(parentKey) || walk.onChain.has(parentKey));
-      branch[index] = parentKnown ? true : null;
+      branch[index] = parentKnown && index > brokenAt ? true : null;
       continue;
     }
     addChain(walk, link);
@@ -238,7 +255,7 @@ export function backwardChain(
   const rebranch = leafIndex < lines.length - 1 && extend(lines, leafIndex + 1, walk, branch, true);
   return result(walk, branch, {
     leaf,
-    pending: overflow ? null : [...pending],
+    pending: overflow || brokenAt >= 0 ? null : [...pending],
     rebranch: 'newest' in start ? false : rebranch,
   });
 }

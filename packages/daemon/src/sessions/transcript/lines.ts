@@ -76,6 +76,13 @@ interface LineSpan {
   end: number;
   /** Bytes of the line without its `\n` or `\r\n`. */
   bytes: number;
+  /**
+   * With `boundaryHash`: the hash of the bytes just before `offset` and just
+   * before `end`, taken from the same reads as the line itself. Absent where
+   * those bytes were not read in this call.
+   */
+  hashBefore?: string;
+  hashAfter?: string;
 }
 
 export type TranscriptLine =
@@ -135,6 +142,12 @@ export interface ReadLinesOptions {
   files?: LineFiles;
   /** Yields to the event loop. Default: one `setImmediate` turn. */
   pause?: () => Promise<void>;
+  /**
+   * Hash the up to `bytes` bytes before each line's start and end with
+   * `hash`, as the reads see them, so a caller can tell whether a later read
+   * saw the same bytes. Costs one extra read of at most `bytes` before `from`.
+   */
+  boundaryHash?: { bytes: number; hash: (before: Buffer) => string };
 }
 
 export interface ReadLinesResult {
@@ -222,7 +235,12 @@ export async function readLines(
   const budget = options.maxRawBytes ?? LINE_LIMITS.rawBytes;
   const asked = options.maxLines ?? LINE_LIMITS.maxLines;
   const pause = options.pause ?? defaultPause;
+  const boundary = options.boundaryHash;
   if (
+    (boundary !== undefined &&
+      (!Number.isSafeInteger(boundary.bytes) ||
+        boundary.bytes < 1 ||
+        boundary.bytes > SPAN_MAX_BYTES)) ||
     !isOffset(from) ||
     (inside !== undefined && (!isOffset(inside) || inside >= from)) ||
     (options.end !== undefined && (!isOffset(options.end) || options.end < from)) ||
@@ -255,6 +273,32 @@ export async function readLines(
     let held: Buffer[] = [];
     let heldLength = 0;
     let decoder: StringDecoder | null = null;
+
+    // With `boundaryHash`: the bytes before the chunk being read, at most
+    // `boundary.bytes`, and the hash at the start of the line in progress.
+    let window = Buffer.alloc(0);
+    let hashing = false;
+    let startHash: string | undefined;
+    if (boundary) {
+      const length = Math.min(boundary.bytes, from);
+      const before = Buffer.alloc(length);
+      const got = length ? await readChunk(file, before, length, from - length) : 0;
+      // A file that shrank under the read gets no hashes, never a short window.
+      hashing = got === length;
+      window = before;
+      if (hashing && inside === undefined) startHash = boundary.hash(window);
+    }
+    const hashAt = (view: Buffer, upto: number): string => {
+      const want = boundary!.bytes;
+      const bytes =
+        upto >= want
+          ? view.subarray(upto - want, upto)
+          : Buffer.concat([
+              window.subarray(Math.max(0, window.length - (want - upto))),
+              view.subarray(0, upto),
+            ]);
+      return boundary!.hash(bytes);
+    };
 
     let position = from;
     let sinceLines = 0;
@@ -370,10 +414,14 @@ export async function readLines(
         if (segmentEnd === bytesRead) break;
         const end = position + newline + 1;
         const done = await complete(end);
+        const endHash = hashing ? hashAt(view, newline + 1) : undefined;
         if (done) {
+          if (startHash !== undefined) done.hashBefore = startHash;
+          if (endHash !== undefined) done.hashAfter = endHash;
           lines.push(done);
           sinceLines += 1;
         }
+        startHash = endHash;
         sinceBytes += end - lineStart;
         reset(end);
         segment = newline + 1;
@@ -386,6 +434,13 @@ export async function readLines(
           sinceBytes = 0;
           await pause();
         }
+      }
+      if (hashing) {
+        const want = boundary!.bytes;
+        window =
+          bytesRead >= want
+            ? Buffer.from(view.subarray(bytesRead - want))
+            : Buffer.concat([window, view]).subarray(-want);
       }
       position += bytesRead;
     }

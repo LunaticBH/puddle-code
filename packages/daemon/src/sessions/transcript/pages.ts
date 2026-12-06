@@ -2,7 +2,9 @@ import type { TranscriptEntry, TranscriptTail } from '@puddle/shared';
 import { backwardChain, forwardChain, type ChainLine, type ChainResult } from './chain.js';
 import type { TranscriptChainLink } from './chain.js';
 import {
+  CURSOR_LIMITS,
   TranscriptPageError,
+  cursorHash,
   decodeCursor,
   encodeCursor,
   hashesAt,
@@ -44,10 +46,18 @@ export const PAGE_LIMITS = Object.freeze({
   defaultLimit: 50,
   maxLimit: 200,
   replyBytes: 256 * 1024,
-  /** Room left in the reply for everything that is not an entry. */
+  /**
+   * Room left in the reply for everything that is not an entry: `chain` up to
+   * 12 KiB, two cursors of 1 KiB, the tail, 33 hidden labels of at most 64
+   * characters, eight versions and the rest, about 21 KiB at worst.
+   */
   reserveBytes: 24 * 1024,
-  /** Room counted per entry for its cursor before the cursor is known. */
-  cursorReserve: 160,
+  /** Most bytes `chain` takes in the reply. Older uuids are dropped first. */
+  chainBytes: 12 * 1024,
+  /** A hidden label longer than this is counted as `other`. */
+  hiddenLabelChars: 64,
+  /** Builds of one page before a file that keeps changing under it is refused. */
+  attempts: 3,
   scanBytes: 8 * 1024 * 1024,
   readBytes: 8 * 1024 * 1024,
   batchLines: 256,
@@ -92,13 +102,17 @@ export interface TranscriptPage {
   /** Record versions on the page newer than `checked_version`, at most 8. */
   newer_versions: string[];
   entries: TranscriptEntry[];
-  /** Cursor for the next older page, null at the start of the file. */
+  /** Cursor for the next older page, null at the start of the file (or while `pending`). */
   older: string | null;
-  /**
-   * Cursor for the next forward read. Null only while the file ends in an
-   * unfinished line too long to find the start of within the scan budget.
-   */
+  /** Cursor for the next forward read. Null only while `pending`. */
   newer: string | null;
+  /**
+   * The newest page could not be built yet: the file ends in an unfinished
+   * line too long to find the start of within the scan budget. The page is
+   * empty, `older` and `newer` are null and say nothing about the file, and
+   * the caller should ask again once the line is written.
+   */
+  pending: boolean;
   /** The newest page's leaf, else null. */
   leaf: string | null;
   /** The page's chain uuids in file order, at most 256. */
@@ -125,17 +139,42 @@ interface Context {
   projector: TranscriptProjector;
   agent: string | null;
   limit: number;
+  /** As long as any entry cursor of this ref and agent, so measured sizes hold. */
+  placeholder: string;
 }
 
-const PLACEHOLDER = 'x'.repeat(PAGE_LIMITS.cursorReserve);
 const ENTRY_BYTES = PAGE_LIMITS.replyBytes - PAGE_LIMITS.reserveBytes;
+/** Line reads hash the bytes before each line boundary as cursors do. */
+const BOUNDARY = { bytes: CURSOR_LIMITS.hashBytes, hash: cursorHash };
+
+/** The longest entry cursor for this ref and agent: entry cursors carry no `i`, `s` or `w`. */
+function placeholderCursor(ref: string, agent: string | null): string {
+  return encodeCursor({
+    ref,
+    agent,
+    offset: Number.MAX_SAFE_INTEGER,
+    inside: null,
+    scan: null,
+    wanted: null,
+    hash: '0'.repeat(16),
+  });
+}
 
 function project(context: Context, line: TranscriptLine): PageLine {
   const { projector } = context;
+  const { placeholder } = context;
   const value = line.kind === 'record' ? line.value : undefined;
   const link = value === undefined ? null : projector.chainLink(value);
-  const chain: ChainLine = { link, leaf: value === undefined ? null : projector.leafUuid(value) };
-  let { entries, hidden } = projector.project(line, PLACEHOLDER);
+  const chain: ChainLine = {
+    link,
+    leaf: value === undefined ? null : projector.leafUuid(value),
+    // It may have been a chain record: the walk must not see past it as certain.
+    broken:
+      line.kind === 'oversized' ||
+      line.kind === 'invalid' ||
+      (line.kind === 'record' && line.omitted && link === null),
+  };
+  let { entries, hidden } = projector.project(line, placeholder);
   let bytes = entries.length + Buffer.byteLength(JSON.stringify(entries), 'utf8');
   if (entries.length > PAGE_LIMITS.maxLimit || bytes > ENTRY_BYTES) {
     // Too much for any page: one honest row instead of a gap.
@@ -143,7 +182,7 @@ function project(context: Context, line: TranscriptLine): PageLine {
     entries = [
       {
         id: `o${line.offset}`,
-        cursor: PLACEHOLDER,
+        cursor: placeholder,
         uuid: link?.uuid ?? null,
         parent: link?.parent ?? null,
         at: first.at,
@@ -234,6 +273,7 @@ async function readRange(
         identity: request.identity,
         files: request.files,
         pause: request.pause,
+        boundaryHash: BOUNDARY,
       }).catch(linesError);
       raw += result.stats.rawBytes;
       lines.push(...result.lines);
@@ -267,6 +307,8 @@ interface Built {
   newer: number | null;
   newerInside: number | null;
   reachedEnd: boolean;
+  /** The newest page found no line start before an unfinished last line. */
+  pending?: true;
 }
 
 /** Build backwards from `before`, or from the end of the complete lines. */
@@ -298,9 +340,18 @@ async function backward(context: Context, cursor: TranscriptCursorState | null):
     low = size;
     if (last[0] !== 0x0a) {
       // The file ends in an unfinished line: the page ends at its start.
+      // With no start found at all the scan stopped inside it (a start-of-file
+      // scan always yields 0), so there is no page until the line is written.
       const partial = found.starts.pop();
       if (partial === undefined)
-        return { lines: [], older: null, newer: null, newerInside: null, reachedEnd: true };
+        return {
+          lines: [],
+          older: null,
+          newer: null,
+          newerInside: null,
+          reachedEnd: false,
+          pending: true,
+        };
       low = partial;
     }
     prefetched = found;
@@ -374,6 +425,7 @@ async function forward(context: Context, cursor: TranscriptCursorState): Promise
       identity: request.identity,
       files: request.files,
       pause: request.pause,
+      boundaryHash: BOUNDARY,
     }).catch(linesError);
     readLeft -= result.stats.rawBytes;
     for (const raw of result.lines) {
@@ -408,11 +460,40 @@ async function readTail(context: Context, end: number): Promise<TranscriptTail> 
   }).catch(linesError);
   if (!found.starts.length) return computeTail([]);
   const { lines } = await readRange(context, found.starts, end, PAGE_LIMITS.tailReadBytes);
-  return computeTail(lines.map((line) => context.projector.project(line, PLACEHOLDER).entries));
+  const { projector, placeholder } = context;
+  return computeTail(lines.map((line) => projector.project(line, placeholder).entries));
 }
 
 function compareVersions(a: string, b: string): number {
   return b.localeCompare(a, 'en', { numeric: true });
+}
+
+/** The newest uuids of `chain` within `PAGE_LIMITS.chainBytes`. */
+function capChain(chain: readonly string[]): string[] {
+  let bytes = 2;
+  let first = chain.length;
+  while (first > 0) {
+    const size = Buffer.byteLength(JSON.stringify(chain[first - 1]), 'utf8') + 1;
+    if (bytes + size > PAGE_LIMITS.chainBytes) break;
+    bytes += size;
+    first -= 1;
+  }
+  return chain.slice(first);
+}
+
+/**
+ * The reply bound, checked on the finished page. The entry budget and the
+ * reserve keep a page within it, so this only drops older `chain` uuids if
+ * escaped text made the other fields larger than the reserve allows.
+ */
+function fitReply(page: TranscriptPage): TranscriptPage {
+  let excess = Buffer.byteLength(JSON.stringify(page), 'utf8') - PAGE_LIMITS.replyBytes;
+  let drop = 0;
+  while (excess > 0 && drop < page.chain.length) {
+    excess -= Buffer.byteLength(JSON.stringify(page.chain[drop]), 'utf8') + 1;
+    drop += 1;
+  }
+  return drop ? { ...page, chain: page.chain.slice(drop) } : page;
 }
 
 /** Build one page. Throws `TranscriptPageError` or `TranscriptLinesError`. */
@@ -432,7 +513,20 @@ export async function buildTranscriptPage(
   )
     throw new TranscriptPageError('invalid_request');
   const agent = request.agent ?? null;
-  const context: Context = { request, projector, agent, limit };
+  const placeholder = placeholderCursor(request.ref, agent);
+  const context: Context = { request, projector, agent, limit, placeholder };
+  // A file rewritten between the line reads and the cursor hashes is built
+  // again, so cursors always match the bytes the entries came from.
+  for (let attempt = 0; attempt < PAGE_LIMITS.attempts; attempt += 1) {
+    const page = await buildOnce(context);
+    if (page) return fitReply(page);
+  }
+  throw new TranscriptPageError('cursor_stale');
+}
+
+/** One build, or null when the file changed between the line reads and the hashes. */
+async function buildOnce(context: Context): Promise<TranscriptPage | null> {
+  const { request, projector, agent } = context;
   const fileOptions = { identity: request.identity, files: request.files };
   const expect = { ref: request.ref, agent };
 
@@ -473,6 +567,16 @@ export async function buildTranscriptPage(
   if (built.older) offsets.push(built.older.offset);
   if (built.newer !== null) offsets.push(built.newer);
   const hashes = await hashesAt(request.path, offsets, fileOptions);
+  // The reads hashed each line boundary they crossed: those must agree.
+  const seen = new Map<number, string>();
+  for (const { line } of built.lines) {
+    if (line.hashBefore !== undefined) seen.set(line.offset, line.hashBefore);
+    if (line.hashAfter !== undefined) seen.set(line.end, line.hashAfter);
+  }
+  for (const [offset, hash] of hashes) {
+    const read = seen.get(offset);
+    if (read !== undefined && read !== hash) return null;
+  }
   const cursorAt = (
     offset: number,
     extra: Partial<Pick<TranscriptCursorState, 'inside' | 'scan' | 'wanted'>> = {},
@@ -496,7 +600,10 @@ export async function buildTranscriptPage(
     for (const label of line.hidden) {
       hidden += 1;
       const key =
-        hiddenTypes.has(label) || hiddenTypes.size < PAGE_LIMITS.hiddenTypes ? label : 'other';
+        label.length <= PAGE_LIMITS.hiddenLabelChars &&
+        (hiddenTypes.has(label) || hiddenTypes.size < PAGE_LIMITS.hiddenTypes)
+          ? label
+          : 'other';
       hiddenTypes.set(key, (hiddenTypes.get(key) ?? 0) + 1);
     }
     if (!line.entries.length) return;
@@ -532,8 +639,9 @@ export async function buildTranscriptPage(
       built.newer === null
         ? null
         : cursorAt(built.newer, { inside: built.newerInside, wanted: chainResult.known }),
+    pending: built.pending === true,
     leaf: chainResult.leaf,
-    chain: chainResult.chain,
+    chain: capChain(chainResult.chain),
     hidden,
     hidden_types: Object.fromEntries(hiddenTypes),
     tail,

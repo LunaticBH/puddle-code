@@ -9,6 +9,13 @@ import { parser, type Token } from 'stream-json/parser.js';
  * `type` is noted as soon as it is seen, wherever it sits in the line, so a
  * caller can skip housekeeping records without building them.
  *
+ * Once the 256 KiB budget is spent, short scalars (strings of at most 256
+ * bytes, numbers, booleans, null) that are members of the record or of an
+ * object directly inside it are still kept, from a separate 16 KiB reserve.
+ * A record's identifiers can then come after a heavy body: Claude writes
+ * `uuid` after `message`, and the conversation's links must survive a tool
+ * result full of screenshots.
+ *
  * Results never carry parser messages: those quote the input, and transcript
  * input is conversation content.
  */
@@ -17,6 +24,12 @@ export const BOUNDED_JSON_LIMITS = Object.freeze({
   arrayItems: 256,
   depth: 64,
   recordBytes: 256 * 1024,
+  /** Kept for short shallow scalars after the record budget is spent. */
+  reserveBytes: 16 * 1024,
+  /** Longest string, and key, the reserve keeps. */
+  reserveStringBytes: 256,
+  /** Members of the record (1) or of an object directly inside it (2). */
+  reserveDepth: 2,
   /** A member whose key is longer is left out and the record marked truncated. */
   keyBytes: 256,
   numberChars: 64,
@@ -74,6 +87,8 @@ type Frame =
 interface Scalar {
   kind: 'key' | 'string' | 'number';
   keep: boolean;
+  /** Kept from the reserve, and only whole, because the budget was spent. */
+  reserve: boolean;
   /** Retained text: the key, the string head or the number literal. */
   text: string;
   textBytes: number;
@@ -128,6 +143,7 @@ export class BoundedJson {
   private truncated = false;
   private omitted = false;
   private retained = 0;
+  private reserved = 0;
   private type: string | null = null;
   private closed: Promise<void> | null = null;
 
@@ -228,6 +244,27 @@ export class BoundedJson {
     return true;
   }
 
+  /**
+   * Whether the next value is a member of a shallow object that the reserve
+   * may keep: the budget is spent and the member's key was kept. `forKey`
+   * asks the same for the key being read.
+   */
+  private reservable(forKey = false): boolean {
+    const top = this.stack.at(-1);
+    return (
+      this.exhausted &&
+      top?.kind === 'object' &&
+      (forKey || top.key !== null) &&
+      this.stack.length <= BOUNDED_JSON_LIMITS.reserveDepth
+    );
+  }
+
+  private chargeReserve(bytes: number): boolean {
+    if (this.reserved + bytes > BOUNDED_JSON_LIMITS.reserveBytes) return false;
+    this.reserved += bytes;
+    return true;
+  }
+
   /** Decide whether a value starting now can be kept, before it is built. */
   private admit(cost = VALUE_COST): boolean {
     if (this.exhausted) {
@@ -323,9 +360,12 @@ export class BoundedJson {
         const kind =
           token.name === 'startKey' ? 'key' : token.name === 'startString' ? 'string' : 'number';
         const isType = kind !== 'key' && this.atTypeKey();
+        const keep = kind === 'key' ? true : this.admit();
+        const reserve = !keep && kind !== 'key' && this.reservable();
         this.scalar = {
           kind,
-          keep: kind === 'key' ? true : this.admit(),
+          keep: keep || reserve,
+          reserve,
           text: '',
           textBytes: 0,
           bytes: 0,
@@ -347,7 +387,8 @@ export class BoundedJson {
       case 'falseValue':
         if (this.atTypeKey()) this.noteType(null);
         if (this.skippedType) return;
-        if (this.admit()) this.attach(token.value);
+        if (this.admit() || (this.reservable() && this.chargeReserve(VALUE_COST)))
+          this.attach(token.value);
         return;
       default:
         return;
@@ -367,7 +408,11 @@ export class BoundedJson {
       return;
     }
     const cap =
-      scalar.kind === 'key' ? BOUNDED_JSON_LIMITS.keyBytes : BOUNDED_JSON_LIMITS.stringBytes;
+      scalar.kind === 'key'
+        ? BOUNDED_JSON_LIMITS.keyBytes
+        : scalar.reserve
+          ? BOUNDED_JSON_LIMITS.reserveStringBytes
+          : BOUNDED_JSON_LIMITS.stringBytes;
     if (!scalar.keep || scalar.textBytes >= cap) return;
     const kept =
       scalar.textBytes + bytes <= cap ? piece : prefixWithin(piece, cap - scalar.textBytes);
@@ -387,7 +432,13 @@ export class BoundedJson {
       // long keys sharing a head would otherwise overwrite each other.
       const whole = scalar.textBytes === scalar.bytes;
       top.name = whole ? scalar.text : '';
-      top.key = whole && this.charge(scalar.textBytes) ? scalar.text : null;
+      const kept =
+        whole &&
+        (this.charge(scalar.textBytes) ||
+          (scalar.textBytes <= BOUNDED_JSON_LIMITS.reserveStringBytes &&
+            this.reservable(true) &&
+            this.chargeReserve(scalar.textBytes)));
+      top.key = kept ? scalar.text : null;
       if (top.key === null) {
         this.truncated = true;
         this.omitted = true;
@@ -403,6 +454,18 @@ export class BoundedJson {
       if (this.skippedType) return;
     }
     if (!scalar.keep) return;
+    if (scalar.reserve) {
+      // Whole or not at all: a cut identifier would be a wrong one.
+      if (scalar.kind === 'number') {
+        if (scalar.text.length <= BOUNDED_JSON_LIMITS.numberChars && this.chargeReserve(VALUE_COST))
+          this.attach(Number(scalar.text));
+      } else if (
+        scalar.textBytes === scalar.bytes &&
+        this.chargeReserve(VALUE_COST + scalar.textBytes)
+      )
+        this.attach(scalar.text);
+      return;
+    }
     if (scalar.kind === 'number') {
       if (scalar.text.length > BOUNDED_JSON_LIMITS.numberChars) {
         this.truncated = true;
