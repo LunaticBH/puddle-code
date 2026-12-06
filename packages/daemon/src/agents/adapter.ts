@@ -242,9 +242,15 @@ export interface SharedItemExpectation {
 /** What the core knows about the account when it asks for an apply. */
 export interface SharedApplyContext {
   /**
-   * True only when the pre-launch step confirmed that no other session on the
-   * account is live. Every other apply passes false. An adapter defers a
-   * write that a running agent could race until an apply where this is true.
+   * The core's answer to whether nothing runs in the account, given on every
+   * apply (startup, account creation, the routes, turning the setting on and
+   * the pre-launch step alike). It is false while any live runtime owner is
+   * bound to the account, the launching session's own included, while a
+   * session row on it is in a live status, and while an agent process Puddle
+   * itself started there (a login check, a usage probe) still runs. Only the
+   * pre-launch step leaves out one thing: the launching session's own row. An
+   * adapter defers a write that a running agent could race until an apply
+   * where this is true.
    */
   accountIdle: boolean;
 }

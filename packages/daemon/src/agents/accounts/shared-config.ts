@@ -18,6 +18,7 @@ import type {
 } from '../adapter.js';
 import type { AdapterRegistry } from '../registry.js';
 import { ForeignPathError, assertPuddleOwnedConfigDir } from './owned-dir.js';
+import { accountProbeRunning } from './probes.js';
 
 export interface ProfileSharedConfigDeps {
   accounts: Pick<AccountStore, 'list'>;
@@ -183,6 +184,11 @@ export class ProfileSharedConfig {
    * is corrupt or a write fails. The pre-launch step passes its own context,
    * which leaves the launching session out. Every other caller gets the
    * `isAccountIdle` answer, read under the mutex just before the apply.
+   *
+   * Either way an agent process Puddle itself runs in the account (a login
+   * check, a usage probe, a connectors listing) makes the account busy. It is
+   * read in the same synchronous step as the adapter's apply, so no probe can
+   * start between the check and the write.
    */
   async applyAccount(
     account: Account,
@@ -193,7 +199,9 @@ export class ProfileSharedConfig {
     return this.deps.mutex.run(this.key(account.agent_type, account.profile_id), async () => {
       assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
       const shared = this.ensureSharedDir(account.profile_id, account.agent_type, hooks);
-      return hooks.apply(account, shared.dir, context ?? { accountIdle: this.idle(account.id) });
+      const sessionsIdle = context?.accountIdle ?? this.idle(account.id);
+      const accountIdle = sessionsIdle && !accountProbeRunning(account.config_dir);
+      return hooks.apply(account, shared.dir, { accountIdle });
     });
   }
 

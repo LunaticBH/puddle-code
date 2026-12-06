@@ -4,6 +4,7 @@ import { connect } from 'node:net';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { privatePath } from '@puddle/shared/node';
+import { withAccountProbe } from '../../accounts/probes.js';
 import { AgentLaunchError } from '../../launch-error.js';
 
 const exec = promisify(execFile);
@@ -67,12 +68,15 @@ export async function inspectClaudeDaemon(
   env?: Record<string, string>,
 ): Promise<ClaudeDaemon> {
   try {
-    const { stdout } = await exec('claude', ['daemon', 'status'], {
-      env: { ...process.env, ...env, CLAUDE_CONFIG_DIR: configDir },
-      timeout: 5000,
-      maxBuffer: 64 * 1024,
-      encoding: 'utf8',
-    });
+    // Counted as account activity (`accounts/probes.ts`).
+    const { stdout } = await withAccountProbe(configDir, () =>
+      exec('claude', ['daemon', 'status'], {
+        env: { ...process.env, ...env, CLAUDE_CONFIG_DIR: configDir },
+        timeout: 5000,
+        maxBuffer: 64 * 1024,
+        encoding: 'utf8',
+      }),
+    );
     const directory = /^\s*sock dir:\s*([^\r\n]+)$/m.exec(stdout)?.[1]?.trim();
     if (!directory || !isAbsolute(directory)) throw new Error('Native socket was not observed');
     privatePath(directory, true);

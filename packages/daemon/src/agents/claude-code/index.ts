@@ -18,6 +18,7 @@ import { cp, open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentAdapter } from '../adapter.js';
+import { withAccountProbe } from '../accounts/probes.js';
 import {
   discoverClaudeRef,
   transcriptFiles,
@@ -225,10 +226,14 @@ export const claudeCode: AgentAdapter = {
 
   async checkLoggedIn(account) {
     try {
-      const { stdout } = await execFileAsync('claude', ['auth', 'status'], {
-        env: { ...process.env, CLAUDE_CONFIG_DIR: account.config_dir },
-        timeout: 15_000,
-      });
+      // Counted as account activity, so shared config never rewrites
+      // `.claude.json` under it (`accounts/probes.ts`).
+      const { stdout } = await withAccountProbe(account.config_dir, () =>
+        execFileAsync('claude', ['auth', 'status'], {
+          env: { ...process.env, CLAUDE_CONFIG_DIR: account.config_dir },
+          timeout: 15_000,
+        }),
+      );
       const status = JSON.parse(stdout) as { loggedIn?: boolean };
       return status.loggedIn === true;
     } catch {
@@ -246,10 +251,12 @@ export const claudeCode: AgentAdapter = {
     // on 2.1.303: `auth status` exits 0 with `"loggedIn": false` when logged out.
     let stdout: string;
     try {
-      ({ stdout } = await execFileAsync('claude', ['auth', 'status'], {
-        env: scrubbedClaudeEnv(account.config_dir),
-        timeout: 15_000,
-      }));
+      ({ stdout } = await withAccountProbe(account.config_dir, () =>
+        execFileAsync('claude', ['auth', 'status'], {
+          env: scrubbedClaudeEnv(account.config_dir),
+          timeout: 15_000,
+        }),
+      ));
     } catch {
       throw new Error('claude auth status did not complete');
     }

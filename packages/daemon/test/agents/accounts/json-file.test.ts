@@ -3,13 +3,18 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { JsonFileError, updateJsonFile } from '../../../src/agents/accounts/json-file.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  JsonFileError,
+  readJsonFile,
+  updateJsonFile,
+} from '../../../src/agents/accounts/json-file.js';
 
 function file(content?: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'puddle-json-file-'));
@@ -150,6 +155,52 @@ describe('updateJsonFile', () => {
     expect(calls).toBe(3);
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ other: 3 });
     expect(readdirSync(join(path, '..'))).toEqual(['settings.json']);
+  });
+
+  it('leaves a missing file absent without calling the mutation when asked to', () => {
+    const path = file();
+    const mutate = vi.fn(() => ({ a: 1 }));
+    expect(updateJsonFile(path, mutate, { onCorrupt: 'abort', onAbsent: 'skip' })).toBe(false);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('never recreates a file removed between read and rename when asked to skip absence', () => {
+    const path = file(JSON.stringify({ base: true }));
+    let calls = 0;
+    const written = updateJsonFile(
+      path,
+      (value) => {
+        calls += 1;
+        // Another writer removes the file while this one is mid-update.
+        rmSync(path);
+        return { ...value, ours: 1 };
+      },
+      { onCorrupt: 'abort', onAbsent: 'skip' },
+    );
+    expect(written).toBe(false);
+    expect(calls).toBe(1);
+    expect(existsSync(path)).toBe(false);
+    expect(readdirSync(join(path, '..'))).toEqual([]);
+  });
+
+  it('refuses a file larger than the bound without reading it into the mutation', () => {
+    const content = JSON.stringify({ history: 'x'.repeat(4096) });
+    const path = file(content);
+    const mutate = vi.fn(() => ({ a: 1 }));
+    let error: unknown;
+    try {
+      updateJsonFile(path, mutate, { onCorrupt: 'abort', maxBytes: 1024 });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(JsonFileError);
+    expect((error as JsonFileError).code).toBe('too_large');
+    expect((error as Error).message).not.toContain('history');
+    expect(mutate).not.toHaveBeenCalled();
+    expect(readFileSync(path, 'utf8')).toBe(content);
+    expect(() => readJsonFile(path, { maxBytes: 1024 })).toThrow(JsonFileError);
+    expect(readJsonFile(path, { maxBytes: 1024 * 1024 })).toEqual(JSON.parse(content));
   });
 
   it('does not create the file when the mutation throws', () => {

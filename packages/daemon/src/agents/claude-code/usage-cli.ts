@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Account } from '@puddle/shared';
 import type { SubscriptionUsageWindow } from '../adapter.js';
+import { withAccountProbe } from '../accounts/probes.js';
 import { scrubbedClaudeEnv } from './env.js';
 
 const execFileAsync = promisify(execFile);
@@ -69,10 +70,13 @@ export async function fetchSubscriptionUsage(
   const fetch = (async () => {
     let windows: SubscriptionUsageWindow[] | null;
     try {
-      const { stdout } = await execFileAsync('claude', ['-p', '/usage'], {
-        env: scrubbedClaudeEnv(account.config_dir),
-        timeout: 30_000,
-      });
+      // Counted as account activity (`accounts/probes.ts`).
+      const { stdout } = await withAccountProbe(account.config_dir, () =>
+        execFileAsync('claude', ['-p', '/usage'], {
+          env: scrubbedClaudeEnv(account.config_dir),
+          timeout: 30_000,
+        }),
+      );
       // Dated when the probe ran, since the cache can answer for five minutes.
       const capturedAt = new Date().toISOString();
       windows =

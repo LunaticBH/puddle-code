@@ -4,6 +4,7 @@ import { open, readdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { withAccountProbe } from '../../accounts/probes.js';
 import { AgentLaunchError } from '../../launch-error.js';
 
 const exec = promisify(execFile);
@@ -122,12 +123,15 @@ export async function observeClaudeJobs(
   const saved = await claudeJobs(configDir);
   if (!saved.length) return [];
   try {
-    const { stdout } = await exec('claude', ['agents', '--json', '--all'], {
-      env: { ...process.env, ...env, CLAUDE_CONFIG_DIR: configDir },
-      timeout: 5000,
-      maxBuffer: 1024 * 1024,
-      encoding: 'utf8',
-    });
+    // Counted as account activity (`accounts/probes.ts`).
+    const { stdout } = await withAccountProbe(configDir, () =>
+      exec('claude', ['agents', '--json', '--all'], {
+        env: { ...process.env, ...env, CLAUDE_CONFIG_DIR: configDir },
+        timeout: 5000,
+        maxBuffer: 1024 * 1024,
+        encoding: 'utf8',
+      }),
+    );
     const observed = liveSchema.parse(JSON.parse(stdout));
     return saved.map((job) => {
       const matches = observed.filter(

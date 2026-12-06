@@ -38,6 +38,18 @@ export interface KeyOverlay {
    * would list every key of every account.
    */
   listExtra?: boolean;
+  /**
+   * The account's file is never created. When it is absent, at the read the
+   * write itself makes, keys are reported as a compare would and nothing is
+   * written, so a file removed meanwhile does not come back with only the
+   * overlay's keys.
+   */
+  requireTarget?: boolean;
+  /**
+   * An account's file larger than this many bytes is one conflict item and is
+   * never read, so an agent's ever-growing file cannot block the daemon.
+   */
+  maxTargetBytes?: number;
   /** Keys the overlay may not carry, each with the reason given in a refusal. */
   reserved: Readonly<Record<string, string>>;
   /**
@@ -166,8 +178,9 @@ class IntentNotRecorded extends Error {
  *
  * An overlay Puddle refuses, or one that is a symlink, writes nothing and is
  * one conflict item (the offending key, or the overlay's file name). A corrupt,
- * symlinked or unreadable account file is one conflict item named after it and
- * is left as it is. A corrupt ledger throws before anything is written.
+ * oversized (`maxTargetBytes`), symlinked or unreadable account file is one
+ * conflict item named after it and is left as it is. A corrupt ledger throws
+ * before anything is written.
  *
  * Each value Puddle writes is recorded in the ledger as an unfinished write
  * before the account's file changes, so a failed ledger update afterwards is
@@ -189,53 +202,65 @@ export function syncKeyOverlay(
   if (named.length === 0 && !overlay.listExtra) return [];
   let items: SharedConfigItem[] = [];
   let updates = new Map<string, Recorded | null>();
+  /** Whether the last merge asked for a write. Null until a merge ran. */
+  let wanted = null as boolean | null;
+  const merge = (current: JsonObject, writing: boolean): JsonObject | undefined => {
+    // Reruns from scratch when another writer changed the file meanwhile.
+    items = [];
+    updates = new Map();
+    wanted = false;
+    const intents = new Map<string, Recorded>();
+    let dirty = false;
+    const field = overlay.targetField;
+    const held = field === undefined ? current : current[field];
+    if (held !== undefined && !isObject(held)) throw new TargetNotObject();
+    const entries: JsonObject = held ?? {};
+    const names = overlay.listExtra
+      ? [...new Set([...named, ...Object.keys(entries).filter((k) => k !== '__proto__')])]
+      : named;
+    names.sort();
+    for (const key of names) {
+      const entry = recorded.get(key);
+      const settled = settle(entry, entries, key);
+      const result = syncKey(key, entries, read.keys, shared.get(key), settled, writing);
+      if (result.item) items.push({ category: overlay.category, name: key, ...result.item });
+      let update = result.update;
+      // An unfinished write is settled now: its entry loses the marker.
+      if (update === undefined && entry?.prior !== undefined) update = settled ?? null;
+      if (update !== undefined) updates.set(key, update);
+      if (result.apply) {
+        result.apply(entries);
+        dirty = true;
+        if (update?.written) intents.set(key, { ...update, prior: settled ?? null });
+      }
+    }
+    if (!writing || !dirty) return undefined;
+    if (field !== undefined && held === undefined) defineData(current, field, entries);
+    // Intent first: once the account's file holds a value Puddle wrote,
+    // the ledger already says so, even when the update below fails.
+    if (intents.size > 0) {
+      try {
+        writeRecorded(configDir, overlay.ledgerField, intents);
+      } catch (error) {
+        throw new IntentNotRecorded(error);
+      }
+    }
+    wanted = true;
+    return current;
+  };
   try {
-    updateJsonFile(
-      overlay.target,
-      (current) => {
-        // Reruns from scratch when another writer changed the file meanwhile.
-        items = [];
-        updates = new Map();
-        const intents = new Map<string, Recorded>();
-        let dirty = false;
-        const field = overlay.targetField;
-        const held = field === undefined ? current : current[field];
-        if (held !== undefined && !isObject(held)) throw new TargetNotObject();
-        const entries: JsonObject = held ?? {};
-        const names = overlay.listExtra
-          ? [...new Set([...named, ...Object.keys(entries).filter((k) => k !== '__proto__')])]
-          : named;
-        names.sort();
-        for (const key of names) {
-          const entry = recorded.get(key);
-          const settled = settle(entry, entries, key);
-          const result = syncKey(key, entries, read.keys, shared.get(key), settled, write);
-          if (result.item) items.push({ category: overlay.category, name: key, ...result.item });
-          let update = result.update;
-          // An unfinished write is settled now: its entry loses the marker.
-          if (update === undefined && entry?.prior !== undefined) update = settled ?? null;
-          if (update !== undefined) updates.set(key, update);
-          if (result.apply) {
-            result.apply(entries);
-            dirty = true;
-            if (update?.written) intents.set(key, { ...update, prior: settled ?? null });
-          }
-        }
-        if (!write || !dirty) return undefined;
-        if (field !== undefined && held === undefined) defineData(current, field, entries);
-        // Intent first: once the account's file holds a value Puddle wrote,
-        // the ledger already says so, even when the update below fails.
-        if (intents.size > 0) {
-          try {
-            writeRecorded(configDir, overlay.ledgerField, intents);
-          } catch (error) {
-            throw new IntentNotRecorded(error);
-          }
-        }
-        return current;
-      },
-      { onCorrupt: 'abort' },
-    );
+    const written = updateJsonFile(overlay.target, (current) => merge(current, write), {
+      onCorrupt: 'abort',
+      onAbsent: overlay.requireTarget ? 'skip' : 'empty',
+      maxBytes: overlay.maxTargetBytes,
+    });
+    // The account has no file at the write's own read: nothing was written, so
+    // report what a compare would and record nothing. An intent an earlier
+    // attempt recorded settles on the next pass.
+    if (overlay.requireTarget && !written && wanted !== false) {
+      merge({}, false);
+      return items;
+    }
   } catch (error) {
     if (error instanceof IntentNotRecorded) throw error.reason;
     if (error instanceof TargetNotObject || unreadable(error)) {
@@ -280,7 +305,7 @@ export function adoptKeyEntry(
 ): SharedConfigItem {
   let account: JsonObject;
   try {
-    account = readJsonFile(overlay.target);
+    account = readJsonFile(overlay.target, { maxBytes: overlay.maxTargetBytes });
   } catch (error) {
     if (unreadable(error)) throw new SharedItemRefusal('conflict', name);
     throw error;
@@ -356,11 +381,11 @@ export function adoptKeyEntry(
   };
 }
 
-/** A file Puddle will not read or replace: corrupt, a symlink, a directory or forbidden. */
+/** A file Puddle will not read or replace: corrupt, too large, a symlink, a folder, forbidden. */
 function unreadable(error: unknown): boolean {
   return (
     error instanceof ForeignPathError ||
-    (error instanceof JsonFileError && error.code === 'corrupt') ||
+    (error instanceof JsonFileError && (error.code === 'corrupt' || error.code === 'too_large')) ||
     UNREADABLE_TARGET.has((error as NodeJS.ErrnoException).code ?? '')
   );
 }

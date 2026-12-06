@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Account } from '@puddle/shared';
+import { withAccountProbe } from '../accounts/probes.js';
 import { scrubbedClaudeEnv } from './env.js';
 
 const execFileAsync = promisify(execFile);
@@ -47,12 +48,15 @@ export function parseConnectorList(stdout: string): string[] {
  */
 export async function listClaudeConnectors(account: Account): Promise<string[] | null> {
   try {
-    const { stdout } = await execFileAsync('claude', ['mcp', 'list'], {
-      cwd: account.config_dir,
-      env: scrubbedClaudeEnv(account.config_dir),
-      timeout: 60_000,
-      maxBuffer: 1024 * 1024,
-    });
+    // Counted as account activity (`accounts/probes.ts`).
+    const { stdout } = await withAccountProbe(account.config_dir, () =>
+      execFileAsync('claude', ['mcp', 'list'], {
+        cwd: account.config_dir,
+        env: scrubbedClaudeEnv(account.config_dir),
+        timeout: 60_000,
+        maxBuffer: 1024 * 1024,
+      }),
+    );
     return parseConnectorList(stdout);
   } catch {
     return null; // no binary, timeout, non-zero exit or too much output

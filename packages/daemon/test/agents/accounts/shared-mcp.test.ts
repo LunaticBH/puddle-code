@@ -15,8 +15,14 @@ import type { Account } from '@puddle/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfileSharedConfig } from '../../../src/agents/accounts/shared-config.js';
 import { LEDGER_FILE, SharedItemRefusal } from '../../../src/agents/accounts/shared-files.js';
-import { SharedConfigInvalid } from '../../../src/agents/accounts/shared-keys.js';
+import { withAccountProbe } from '../../../src/agents/accounts/probes.js';
+import {
+  SharedConfigInvalid,
+  adoptKeyEntry,
+  syncKeyOverlay,
+} from '../../../src/agents/accounts/shared-keys.js';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
+import { claudeMcpOverlay } from '../../../src/agents/claude-code/shared-mcp.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { openDatabase } from '../../../src/db/db.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
@@ -288,6 +294,69 @@ describe('MCP server sync', () => {
 
     expect(await mcpItems(work)).toEqual([item('github', 'missing', false)]);
     expect(existsSync(claudeJsonFile(work))).toBe(false);
+  });
+
+  it('makes the absence check part of the merge itself, so no write creates .claude.json', () => {
+    // The adapter used to check existence apart from the write: a file removed in
+    // between would come back holding only mcpServers. The overlay refuses that itself.
+    const work = account('work');
+    rmFile(claudeJsonFile(work));
+    writeShared({ mcpServers: { github: server('github') } });
+
+    const items = syncKeyOverlay(
+      work.config_dir,
+      claudeMcpOverlay(sharedDir(), work.config_dir),
+      true,
+    );
+
+    expect(items).toEqual([item('github', 'missing', false)]);
+    expect(existsSync(claudeJsonFile(work))).toBe(false);
+    if (existsSync(join(work.config_dir, LEDGER_FILE))) {
+      expect(ledger(work).mcpServers).toBeUndefined();
+    }
+  });
+
+  it('reports an oversized .claude.json as one conflict without reading it', async () => {
+    const work = account('work', { ...details('work'), history: 'x'.repeat(4096) });
+    const before = readFileSync(claudeJsonFile(work), 'utf8');
+    writeShared({ mcpServers: { github: server('github') } });
+    idle.add(work.id);
+    const overlay = { ...claudeMcpOverlay(sharedDir(), work.config_dir), maxTargetBytes: 1024 };
+
+    expect(syncKeyOverlay(work.config_dir, overlay, true)).toEqual([
+      item('.claude.json', 'conflict', false),
+    ]);
+    expect(syncKeyOverlay(work.config_dir, overlay, false)).toEqual([
+      item('.claude.json', 'conflict', false),
+    ]);
+    expect(() => adoptKeyEntry(work.config_dir, overlay, 'github')).toThrow(SharedItemRefusal);
+    expect(readFileSync(claudeJsonFile(work), 'utf8')).toBe(before);
+    // Claude's own file is bounded at 16 MiB.
+    expect(claudeMcpOverlay(sharedDir(), work.config_dir).maxTargetBytes).toBe(16 * 1024 * 1024);
+  });
+
+  it('writes nothing while Puddle runs a claude probe in the account', async () => {
+    const work = account('work');
+    const before = readFileSync(claudeJsonFile(work), 'utf8');
+    writeShared({ mcpServers: { github: server('github') } });
+    idle.add(work.id);
+    let release!: () => void;
+    const probe = withAccountProbe(
+      work.config_dir,
+      () => new Promise<void>((resolve) => (release = resolve)),
+    );
+
+    expect(await mcpItems(work)).toEqual([item('github', 'missing', false)]);
+    // Not even the pre-launch step's own idle answer overrides a running probe.
+    const launch = await manager.applyAccount(work, { accountIdle: true });
+    expect(launch?.items.filter((i) => i.category === 'mcp_servers')).toEqual([
+      item('github', 'missing', false),
+    ]);
+    expect(readFileSync(claudeJsonFile(work), 'utf8')).toBe(before);
+
+    release();
+    await probe;
+    expect(await mcpItems(work)).toEqual([item('github', 'in_sync', true)]);
   });
 
   it('reports a non-object mcpServers in the account as one conflict and leaves it', async () => {

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   closeSync,
+  fstatSync,
   fsyncSync,
   openSync,
   readFileSync,
@@ -13,7 +14,13 @@ import { assertNotSymlink } from './owned-dir.js';
 
 export type JsonObject = Record<string, unknown>;
 
-export type JsonFileErrorCode = 'corrupt' | 'contended';
+export type JsonFileErrorCode = 'corrupt' | 'contended' | 'too_large';
+
+const MESSAGES: Record<JsonFileErrorCode, string> = {
+  corrupt: 'not a valid JSON object',
+  contended: 'changed by another writer during every attempt',
+  too_large: 'larger than Puddle reads',
+};
 
 /**
  * Failures carry a fixed message naming only the file. Node's `JSON.parse`
@@ -25,21 +32,32 @@ export class JsonFileError extends Error {
     readonly code: JsonFileErrorCode,
     readonly file: string,
   ) {
-    super(
-      code === 'corrupt'
-        ? `${file}: not a valid JSON object`
-        : `${file}: changed by another writer during every attempt`,
-    );
+    super(`${file}: ${MESSAGES[code]}`);
     this.name = 'JsonFileError';
   }
 }
 
-export interface UpdateJsonFileOptions {
+export interface ReadJsonFileOptions {
+  /**
+   * A file larger than this is refused with `JsonFileError('too_large')`
+   * before it is read, so an agent's ever-growing file never blocks the
+   * daemon on one synchronous read and parse. Unbounded when absent.
+   */
+  maxBytes?: number;
+}
+
+export interface UpdateJsonFileOptions extends ReadJsonFileOptions {
   /**
    * `abort` throws and leaves a corrupt file untouched. `replace` treats it as
    * an empty object, which only the older settings writers still use.
    */
   onCorrupt: 'abort' | 'replace';
+  /**
+   * `empty` (the default) hands the mutation an empty object for a missing
+   * file, which the write then creates. `skip` returns false without calling
+   * the mutation, and a file removed before the rename is never recreated.
+   */
+  onAbsent?: 'empty' | 'skip';
   /** Permissions for the replacement file. Defaults to 0o600. */
   mode?: number;
 }
@@ -66,14 +84,16 @@ export function updateJsonFile(
 ): boolean {
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     assertNotSymlink(file);
-    const raw = readRaw(file);
+    const raw = readRaw(file, options.maxBytes);
+    // A file removed since an earlier attempt is caught here too.
+    if (raw === null && options.onAbsent === 'skip') return false;
     const next = mutate(parse(file, raw, options.onCorrupt));
     if (next === undefined) return false;
     const temp = join(dirname(file), `.${basename(file)}.${randomBytes(6).toString('hex')}.tmp`);
     writeTemp(temp, `${JSON.stringify(next, null, 2)}\n`, options.mode ?? 0o600);
     try {
       assertNotSymlink(file);
-      if (!sameContent(raw, readRaw(file))) {
+      if (!sameContent(raw, readRaw(file, options.maxBytes))) {
         rmSync(temp, { force: true });
         continue;
       }
@@ -92,17 +112,27 @@ export function updateJsonFile(
  * file is absent. A symlink is refused and never followed, and a corrupt file
  * throws `JsonFileError('corrupt')`, as `updateJsonFile` with `abort` does.
  */
-export function readJsonFile(file: string): JsonObject {
+export function readJsonFile(file: string, options: ReadJsonFileOptions = {}): JsonObject {
   assertNotSymlink(file);
-  return parse(file, readRaw(file), 'abort');
+  return parse(file, readRaw(file, options.maxBytes), 'abort');
 }
 
-function readRaw(file: string): Buffer | null {
+/** The file's bytes, or null when it is absent. The size is checked on the open file. */
+function readRaw(file: string, maxBytes?: number): Buffer | null {
+  let fd: number;
   try {
-    return readFileSync(file);
+    fd = openSync(file, 'r');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
+  }
+  try {
+    if (maxBytes !== undefined && fstatSync(fd).size > maxBytes) {
+      throw new JsonFileError('too_large', file);
+    }
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }
 

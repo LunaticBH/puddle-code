@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SharedConfigHooks, SharedConfigReport } from '../adapter.js';
 import {
@@ -60,10 +60,12 @@ import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
  * into the `mcpServers` key of each account's `.claude.json`
  * (`shared-mcp.ts`). Claude rewrites that file while it runs (inferred, not
  * ruled out), so the merge writes only when the core reports the account
- * idle. Otherwise the servers stay `missing` and the next apply on an idle
- * account, at the latest the pre-launch step of the next launch, writes them.
- * A `.claude.json` that does not exist is never created, since one holding
- * only `mcpServers` would send the account through Claude's onboarding.
+ * idle: no live session and no claude probe of Puddle's own running there.
+ * Otherwise the servers stay `missing` and the next apply on an idle account,
+ * at the latest the pre-launch step of the next launch, writes them. A
+ * `.claude.json` that does not exist is never created, since one holding only
+ * `mcpServers` would send the account through Claude's onboarding, and one
+ * over 16 MiB is a conflict and is not read.
  *
  * Auto memory is one folder per repository, `shared/claude-code/memory/<key>`,
  * named in a per-launch settings file the pre-launch step writes
@@ -185,8 +187,8 @@ function sync(
   const files = syncManagedFiles(configDir, managedFiles(configDir, sharedDir), write);
   const links = syncLinkedFolder(SKILLS, sharedDir, configDir, write);
   const settings = syncKeyOverlay(configDir, overlay, write);
-  const writeServers = write && idle && existsSync(servers.target);
-  const mcp = syncKeyOverlay(configDir, servers, writeServers);
+  // The overlay itself never creates a missing `.claude.json` (`requireTarget`).
+  const mcp = syncKeyOverlay(configDir, servers, write && idle);
   return { items: [...files.items, ...links.items, ...settings, ...mcp] };
 }
 

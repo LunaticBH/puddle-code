@@ -1,6 +1,9 @@
 import { join } from 'node:path';
 import type { KeyOverlay } from '../accounts/shared-keys.js';
 
+/** A larger `.claude.json` is one conflict item and is never read. */
+export const CLAUDE_JSON_MAX_BYTES = 16 * 1024 * 1024;
+
 /**
  * Claude's shared user-scope MCP servers (SPEC §5, "Shared profile config"):
  * the servers in `shared/claude-code/mcp.json`, `{"mcpServers": {...}}`, are
@@ -17,6 +20,11 @@ import type { KeyOverlay } from '../accounts/shared-keys.js';
  *
  * The account's own servers are listed as extra, so "Make this the shared
  * version" can add one to `mcp.json`.
+ *
+ * A `.claude.json` that does not exist is never created, checked at the read
+ * the write itself makes: one holding only `mcpServers` would send the account
+ * through Claude's onboarding. Claude keeps per-project history in that file,
+ * so it can grow large: past 16 MiB it is one conflict and is not read.
  */
 export function claudeMcpOverlay(sharedDir: string, configDir: string): KeyOverlay {
   return {
@@ -27,6 +35,8 @@ export function claudeMcpOverlay(sharedDir: string, configDir: string): KeyOverl
     target: join(configDir, '.claude.json'),
     targetField: 'mcpServers',
     listExtra: true,
+    requireTarget: true,
+    maxTargetBytes: CLAUDE_JSON_MAX_BYTES,
     reserved: {},
     problem: mcpServerProblem,
   };

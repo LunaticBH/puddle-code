@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@puddle/shared';
+import { accountProbeRunning } from '../../src/agents/accounts/probes.js';
 import {
   CLAUDE_CONNECTORS_URL,
   parseConnectorList,
@@ -81,6 +82,25 @@ function calls(target: Account): string[][] {
     .split('\n')
     .map((line) => line.split('|'));
 }
+
+describe('Claude probes count as account activity', () => {
+  it('marks the account busy while each claude probe runs, and idle once it exits', async () => {
+    const probes: [string, (target: Account) => Promise<unknown>][] = [
+      ['checkLoggedIn', (target) => claudeCode.checkLoggedIn!(target)],
+      ['checkSubscriptionLogin', (target) => claudeCode.checkSubscriptionLogin!(target)],
+      ['subscriptionUsage', (target) => claudeCode.subscriptionUsage!(target)],
+      ['connectors', (target) => claudeCode.connectors!.list(target)],
+    ];
+    for (const [name, run] of probes) {
+      const target = account([`printf '{"loggedIn": true}\\n'`]);
+      const pending = run(target);
+      expect(accountProbeRunning(target.config_dir), name).toBe(true);
+      await pending.catch(() => undefined);
+      expect(calls(target), name).toHaveLength(1);
+      expect(accountProbeRunning(target.config_dir), name).toBe(false);
+    }
+  });
+});
 
 describe('Claude subscription login check', () => {
   it('runs auth status without API keys or nested-session markers', async () => {

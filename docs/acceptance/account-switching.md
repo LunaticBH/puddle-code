@@ -428,6 +428,15 @@ Each package adds its test files, the harness and the result here.
 - Neighbours: the whole `test/agents/` folder, `sessions/terminal-agent-monitor.test.ts`, the whole `test/http/` folder, `sessions/pre-launch.test.ts` and every file in `sessions/migration/` (83 files: 77 passed, 4 skipped, 2 failed, 997 tests passed). One failure was the `claude-parity.test.ts` category list, fixed above and passing since. The other is `claude-code/transcript-io.test.ts`, the same-size rewrite check in the recorded baseline, which passed when run on its own. On the web side, `test/settings/`, `test/workspace/sessions/`, `test/dev/preview.test.ts` and `test/lib/transport/protocol-support.test.ts` passed (11 files, 85 tests).
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P16 review fixes (2026-12-06, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/agents/accounts/shared-mcp.test.ts` (3 tests added): with a probe held open through `withAccountProbe`, an idle account and the pre-launch step's own idle answer both report the server `missing` and leave `.claude.json` byte for byte, and the server is written once the probe settles. `syncKeyOverlay` with Claude's server overlay and a missing `.claude.json` reports `missing` and creates no file, with no check in the adapter. A `.claude.json` over the overlay's bound is one `conflict` for apply and compare, adopt refuses it, the file is left byte for byte, and Claude's bound is 16 MiB.
+- `packages/daemon/test/agents/accounts/json-file.test.ts` (3 tests added): `onAbsent: 'skip'` returns false for a missing file without calling the mutation, a file removed between read and rename is not recreated, and a file over `maxBytes` throws `too_large` with a message free of its content, without calling the mutation. `readJsonFile` honours the same bound.
+- `packages/daemon/test/agents/claude-parity.test.ts` (1 test added): `checkLoggedIn`, `checkSubscriptionLogin`, `subscriptionUsage` and the connectors list each mark the account busy while their fake `claude` runs and idle once it exits.
+- Seen failing first: all 7 new tests failed before the code changed, on unmet expectations (the server written under a probe, a file created, no `too_large`, no probe counted).
+- Neighbours: the whole `test/agents/` folder, `sessions/terminal-agent-monitor.test.ts`, `sessions/pre-launch.test.ts`, `http/shared-config-routes.test.ts` and `http/parity-routes.test.ts` (58 files: 54 passed, 4 skipped, 654 tests passed).
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -454,7 +463,8 @@ Each package lists here what it could not verify and why.
 - Claude's own rewrites of `.claude.json`. The merge writes only while no Puddle session runs on the account, because a running Claude may write back an older copy of the whole file. A `claude` started outside Puddle with the account's config dir is not seen by the activity check, so a merge can still race it. Whether Claude merges or overwrites on its rewrites was not checked.
 - Claude's validation of a server entry. Puddle only requires a non-empty `command` or `url`. A server Claude refuses for another reason (a bad `type`, a malformed `headers`) is written as it is, and what Claude then does with the rest of `.claude.json` was not checked.
 - The parity panel with real server items. The web unit test covers which actions are offered and the dialogue text. The browser fixture still lists MCP servers as not compared, and no browser script was run for this package.
-- A `.claude.json` removed between the existence check and the write. The update would then create a file holding only `mcpServers`. The window is one file read long and only on an idle account. Not exercised.
+- A `.claude.json` removed between the existence check and the write. Fixed in the review: the absence check is now part of the write's own read. The race itself is exercised only on `updateJsonFile`, not through a real Claude save.
+- `claude` processes that a probe leaves behind. A probe counts as running until its own process exits. A child it starts that outlives it (an MCP server started by `claude mcp list`) is not counted. Those servers are not known to write `.claude.json`.
 - Windows. Nothing here is platform specific beyond the atomic rename, whose EPERM and EBUSY retry belongs to the `integration` branch.
 
 ### P15b
