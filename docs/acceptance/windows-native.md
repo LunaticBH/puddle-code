@@ -889,11 +889,11 @@ Linux, Ubuntu 24.04 under WSL2 with Node 22.23.5, after each package's review fi
 typecheck, lint, build, then the whole test suite in five shards. Typecheck, lint and build passed
 every time.
 
-| Package | Tip        | Test files                        | Failing files not in the upstream baseline                                    |
-| ------- | ---------- | --------------------------------- | ----------------------------------------------------------------------------- |
-| S2-7    | `69d5c7c6` | 763 passed, 2 failed, 21 skipped  | none                                                                          |
-| S2-8    | `3b26826d` | 6 failed (22 failing cases added) | `supervision/windows/owners`, `huddle/operations/owner-mailbox`               |
-| S2-9    | `fefed3c4` | 764 passed, 5 failed, 23 skipped  | `supervision/windows/owners`, `runtime/lifecycle/windows-launch`              |
+| Package | Tip        | Test files                        | Failing files not in the upstream baseline                       |
+| ------- | ---------- | --------------------------------- | ---------------------------------------------------------------- |
+| S2-7    | `69d5c7c6` | 763 passed, 2 failed, 21 skipped  | none                                                             |
+| S2-8    | `3b26826d` | 6 failed (22 failing cases added) | `supervision/windows/owners`, `huddle/operations/owner-mailbox`  |
+| S2-9    | `fefed3c4` | 764 passed, 5 failed, 23 skipped  | `supervision/windows/owners`, `runtime/lifecycle/windows-launch` |
 
 - `owner-mailbox` timed out once under load and passed 6 of 6 runs alone on both tips. It is a
   timing flake.
@@ -932,3 +932,43 @@ At the merged tip `3fa6a2f1`:
 Still not run for real on this machine: PowerShell 7 (`pwsh.exe` is not installed), a host in
 ConstrainedLanguage mode, logoff, reboot and Fast Startup, an elevated supervisor, a
 second-account squatter, and a WMI-started owner end to end through a real daemon.
+
+## Stage 3 progress
+
+### S3-1 Runtime-test fixture adapter on Windows, and the session process listing
+
+Built in `beaa02ec`, `02b1ac07` and `761695a2` on top of `23d1a686`:
+
+- The runtime-test provider adapters start `node.exe -i` on Windows (the REPL that
+  `fixtureCommand` already gives plain terminals) instead of `/bin/sh`, and their sidecar gets
+  `SystemRoot` and `PATHEXT`. POSIX keeps `/bin/sh` and the old sidecar environment. Tests type
+  `fixtureLine(posix, windows)`, now exported by `test/helpers/runtime-fixture.ts`.
+- The 28 stage-3-labelled cases in nine runtime files run on Windows. Two need a Windows-only
+  difference, each with its reason in the test: the interrupted-turn case in
+  `turn-control.test.ts` keeps its turn slow because a console stop outlasts the fixture's 300 ms
+  turn, and `segment-continuity.test.ts` does not assert mouse modes, because the console host
+  consumes a programme's DECSET 1002 and 1006 instead of passing them to the PTY's output
+  (checked with node-pty 1.1 on this machine). Three test daemons now stop through
+  `stopFixtureProcess` (SIGTERM on POSIX as before, a `stop` line on Windows).
+  `codex-native-turns.test.ts` keeps its skip, relabelled S3-6.
+- A stage 2 gap found on the way and fixed: node-pty's ConPTY output worker is disposed of only by
+  its `kill()`, which the ConPTY lifecycle never calls for a root that exited by itself. A runtime
+  owner whose terminal exited naturally wrote its final state and released its claims, then never
+  exited. The teardown now disposes of the worker once the output has drained
+  (`releaseConoutWorker` in `src/pty/conpty-console-list.ts`). `host.test.ts` has a new every-OS
+  case for it, which times out on Windows without the fix.
+- Chat-mode seam 3: `processesBelow(roots, options)` and `runtimeProcessRoots(state)` in
+  `src/ports/process-tree.ts`, with no caller yet. Windows reads one fresh process table, keeps
+  the raw command line and creation time and refuses a child older than its parent. POSIX reads
+  one `ps` snapshot.
+
+Run on Windows at `761695a2`: typecheck and lint pass, the shared tests pass (54 files, 445
+tests), `windows-pty-teardown.test.ts` alone passes 24 of 24, and each of the nine files and the
+new `network/process-listing.test.ts` passed alone three times. They joined the gate, which is
+now 249 files and passes in three parts (1728 tests passed, 83 skipped, none failed). The first
+run of the second part had two timeouts in `pty/conpty-helper.test.ts` (a process table query
+over 8 s while the machine was loaded). That file passed alone twice and the part passed when
+run again.
+
+Not verified: the every-OS cases on Linux (the new process listing test, the new host case and
+the nine files with their POSIX inputs) are to be run there. No real agent CLI was started.
