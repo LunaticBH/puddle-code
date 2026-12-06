@@ -292,6 +292,78 @@ describe('chat store', () => {
     expect(chat.getSnapshot().error).toBeNull();
   });
 
+  it('keeps a shown conversation when a pull and its reload are refused as unavailable', async () => {
+    const daemon = fakeDaemon(conversation(4));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    daemon.override.push(
+      () => apiError(404, 'transcript_unavailable'),
+      () => apiError(404, 'transcript_unavailable'),
+    );
+    await chat.pullNewer();
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.entries).toHaveLength(4);
+    expect(snapshot.status).toBe('ready');
+    expect(snapshot.error).toBeTruthy();
+    expect(snapshot.error).not.toContain('Server text');
+    await chat.pullNewer();
+    expect(chat.getSnapshot().error).toBeNull();
+    expect(chat.getSnapshot().entries).toHaveLength(4);
+  });
+
+  it('clears loading earlier messages when a reload supersedes an older load', async () => {
+    const daemon = fakeDaemon(conversation(25));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const original = daemon.fetchPage;
+    let first = true;
+    daemon.fetchPage = async (query) => {
+      if (!first) return original(query);
+      first = false;
+      const page = await original(query);
+      await gate;
+      return page;
+    };
+    const older = chat.loadOlder();
+    expect(chat.getSnapshot().loadingOlder).toBe(true);
+    daemon.override.push(() => apiError(503, 'transcript_busy'));
+    void chat.loadNewest();
+    release();
+    await older;
+    await chat.idle();
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.error).toBeTruthy();
+    expect(snapshot.entries).toHaveLength(10);
+    expect(snapshot.loadingOlder).toBe(false);
+  });
+
+  it('never counts hidden records again when a trimmed part is read again', async () => {
+    const daemon = fakeDaemon(conversation(45));
+    const original = daemon.fetchPage;
+    // One hidden record per line on every page.
+    daemon.fetchPage = async (query) => {
+      const page = await original(query);
+      return { ...page, hidden: page.entries.length, hidden_types: { x: page.entries.length } };
+    };
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    await chat.loadOlder();
+    await chat.loadOlder();
+    expect(chat.getSnapshot().hidden).toBe(30);
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await chat.loadOlder();
+      expect(ids(chat)[0]).toBe('a5');
+      expect(chat.getSnapshot().hidden).toBe(30);
+      chat.setReading('newest');
+      await chat.pullNewer();
+      expect(ids(chat).at(-1)).toBe('u44');
+      expect(chat.getSnapshot().hidden).toBe(30);
+      expect(chat.getSnapshot().hiddenTypes).toEqual({ x: 30 });
+    }
+  });
+
   it('notifies subscribers with a new snapshot on each change', async () => {
     const daemon = fakeDaemon(conversation(4));
     const { chat } = store(daemon);

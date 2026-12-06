@@ -18,7 +18,8 @@ import type {
  * - A stale cursor (409), a cursor from another conversation (400
  *   `transcript_cursor_invalid`), a page asking for `rebranch` and a page from
  *   another agent session ref all reload the newest page. Nothing else ever
- *   replaces what is shown.
+ *   replaces what is shown. A reload refused as unavailable keeps a shown
+ *   conversation and says so. Only an empty window turns `unavailable`.
  * - Entries never reorder: pages add at the ends only, and an entry whose id
  *   is already shown is not added again.
  * - The window keeps at most `maxEntries`. Trimming drops whole lines from the
@@ -99,7 +100,10 @@ export interface ChatStoreSnapshot {
   tail: TranscriptTail | null;
   checkedVersion: string | null;
   newerVersions: readonly string[];
-  /** Hidden records counted on the pages loaded since the last reload. */
+  /**
+   * Hidden records counted on the loaded pages that still have a shown entry.
+   * Reading a trimmed part again does not count it twice.
+   */
   hidden: number;
   hiddenTypes: Readonly<Record<string, number>>;
   conflictCopies: readonly string[];
@@ -109,6 +113,12 @@ export interface ChatStoreSnapshot {
 }
 
 type Operation = 'newest' | 'newer' | 'older';
+/** One page's hidden counts and how many shown entries came from it. */
+interface PageCount {
+  owned: number;
+  hidden: number;
+  types: Record<string, number>;
+}
 type Failure = 'stale' | 'unsupported' | 'unavailable' | 'busy' | 'aborted' | 'other';
 
 export const EMPTY_CHAT_SNAPSHOT: ChatStoreSnapshot = Object.freeze({
@@ -171,6 +181,9 @@ export class ChatStore {
   private disposed = false;
   /** The last refusal said this session's kind has no transcript at all. */
   private unsupported = false;
+  /** Hidden counts per loaded page, and the page each shown entry came from. */
+  private readonly counts = new Set<PageCount>();
+  private readonly countOwners = new Map<string, PageCount>();
 
   constructor(options: ChatStoreOptions) {
     this.fetchPage = options.fetchPage;
@@ -308,8 +321,16 @@ export class ChatStore {
       if (signal.aborted || this.disposed) return;
       const failure = failureOf(error);
       if (failure === 'aborted') return;
+      const shown = this.snapshot.entries.length > 0;
+      // A file that cannot be read for now leaves a shown conversation in
+      // place. The next hint asks again.
+      if (failure === 'unavailable' && shown) {
+        this.update({ status: 'ready', error: CHAT_STORE_MESSAGES.unavailable });
+        return;
+      }
       if (failure === 'unsupported' || failure === 'unavailable') {
         this.unsupported = failure === 'unsupported';
+        this.resetCounts([]);
         this.snapshot = { ...EMPTY_CHAT_SNAPSHOT, reading: this.snapshot.reading };
         this.update({
           status: 'unavailable',
@@ -317,7 +338,6 @@ export class ChatStore {
         });
         return;
       }
-      const shown = this.snapshot.entries.length > 0;
       this.update({
         status: shown ? 'ready' : 'error',
         error: failure === 'busy' ? CHAT_STORE_MESSAGES.busy : CHAT_STORE_MESSAGES.loadFailed,
@@ -334,11 +354,13 @@ export class ChatStore {
       return;
     }
     this.retries = 0;
+    const entries = uniqueEntries(page.entries, new Set());
+    this.resetCounts(entries, page);
     this.snapshot = {
       ...EMPTY_CHAT_SNAPSHOT,
       status: 'ready',
       ref: page.agent_session_ref,
-      entries: uniqueEntries(page.entries, new Set()),
+      entries,
       events: sortEvents(page.events),
       older: page.older,
       newer: page.newer,
@@ -346,8 +368,7 @@ export class ChatStore {
       tail: page.tail,
       checkedVersion: page.checked_version,
       newerVersions: page.newer_versions.slice(0, CHAT_WINDOW_LIMITS.newerVersions),
-      hidden: page.hidden,
-      hiddenTypes: { ...page.hidden_types },
+      ...this.hiddenTotals(),
       conflictCopies: page.conflict_copies,
       conflictCopiesTruncated: page.conflict_copies_truncated,
       reading: 'newest',
@@ -384,7 +405,7 @@ export class ChatStore {
         this.wants.newest = true;
         return;
       }
-      const added = this.append(page);
+      const added = this.append(page, page.newer !== newer);
       const { atEnd, reading } = this.snapshot;
       if (atEnd || (added === 0 && page.newer === newer)) return;
       // The newest side was trimmed for a reader further up: stop here.
@@ -393,14 +414,23 @@ export class ChatStore {
   }
 
   private async runOlder(signal: AbortSignal): Promise<void> {
+    if (this.snapshot.older === null) return;
+    this.update({ loadingOlder: true });
+    try {
+      await this.readOlder(signal);
+    } finally {
+      // Every way out, including an aborted or superseded load, ends it.
+      if (this.snapshot.loadingOlder) this.update({ loadingOlder: false });
+    }
+  }
+
+  private async readOlder(signal: AbortSignal): Promise<void> {
     const { older, ref } = this.snapshot;
     if (older === null) return;
-    this.update({ loadingOlder: true });
     let page: TranscriptPageResponse;
     try {
       page = await this.fetchPage({ before: older, limit: this.pageLimit }, signal);
     } catch (error) {
-      this.update({ loadingOlder: false });
       if (signal.aborted || this.disposed) return;
       const failure = failureOf(error);
       if (failure === 'aborted') return;
@@ -435,10 +465,14 @@ export class ChatStore {
     }, delay);
   }
 
-  /** Adds a page after the window. Returns how many entries it added. */
-  private append(page: TranscriptPageResponse): number {
+  /**
+   * Adds a page after the window. Returns how many entries it added. `moved`
+   * says the page read past the old cursor, so its hidden records are new.
+   */
+  private append(page: TranscriptPageResponse, moved: boolean): number {
     const current = this.snapshot;
     const added = uniqueEntries(page.entries, new Set(current.entries.map((entry) => entry.id)));
+    if (added.length > 0 || moved) this.countPage(page, added, current.entries.at(-1));
     let next: ChatStoreSnapshot = {
       ...current,
       ...mergedMeta(current, page),
@@ -450,7 +484,7 @@ export class ChatStore {
     };
     if (added.length > 0) this.retries = 0;
     next = current.reading === 'newest' ? this.trimOldest(next) : this.trimNewest(next);
-    this.snapshot = next;
+    this.snapshot = { ...next, ...this.releaseCounts(next.entries) };
     this.emit();
     return added.length;
   }
@@ -459,7 +493,8 @@ export class ChatStore {
   private prepend(page: TranscriptPageResponse): void {
     const current = this.snapshot;
     const added = uniqueEntries(page.entries, new Set(current.entries.map((entry) => entry.id)));
-    this.snapshot = this.trimNewest({
+    this.countPage(page, added, current.entries[0]);
+    const next = this.trimNewest({
       ...current,
       ...mergedMeta(current, page),
       error: null,
@@ -467,7 +502,64 @@ export class ChatStore {
       entries: [...added, ...current.entries],
       older: page.older,
     });
+    this.snapshot = { ...next, ...this.releaseCounts(next.entries) };
     this.emit();
+  }
+
+  // Hidden counts. Each page's counts belong to the entries it added, and
+  // leave with the last of them when trimming drops them, so reading a
+  // trimmed part again never counts its hidden records twice. A page that
+  // added no entry joins the shown entry beside it. A page cut in part by
+  // trimming keeps its whole count until its last entry goes.
+
+  private resetCounts(entries: readonly TranscriptEntry[], page?: TranscriptPageResponse): void {
+    this.counts.clear();
+    this.countOwners.clear();
+    if (page) this.countPage(page, entries, undefined);
+  }
+
+  private countPage(
+    page: TranscriptPageResponse,
+    added: readonly TranscriptEntry[],
+    beside: TranscriptEntry | undefined,
+  ): void {
+    let count = added.length > 0 ? undefined : beside && this.countOwners.get(beside.id);
+    if (!count) {
+      count = { owned: 0, hidden: 0, types: {} };
+      this.counts.add(count);
+    }
+    count.hidden += page.hidden;
+    for (const [label, n] of Object.entries(page.hidden_types))
+      count.types[label] = (count.types[label] ?? 0) + n;
+    for (const entry of added) {
+      count.owned += 1;
+      this.countOwners.set(entry.id, count);
+    }
+  }
+
+  /** Drops the counts of pages none of whose entries are still shown. */
+  private releaseCounts(
+    entries: readonly TranscriptEntry[],
+  ): Pick<ChatStoreSnapshot, 'hidden' | 'hiddenTypes'> {
+    const kept = new Set(entries.map((entry) => entry.id));
+    for (const [id, count] of this.countOwners) {
+      if (kept.has(id)) continue;
+      this.countOwners.delete(id);
+      count.owned -= 1;
+      if (count.owned === 0) this.counts.delete(count);
+    }
+    return this.hiddenTotals();
+  }
+
+  private hiddenTotals(): Pick<ChatStoreSnapshot, 'hidden' | 'hiddenTypes'> {
+    let hidden = 0;
+    const hiddenTypes: Record<string, number> = {};
+    for (const count of this.counts) {
+      hidden += count.hidden;
+      for (const [label, n] of Object.entries(count.types))
+        hiddenTypes[label] = (hiddenTypes[label] ?? 0) + n;
+    }
+    return { hidden, hiddenTypes };
   }
 
   /** Drops whole lines at the oldest side until the window fits. */
@@ -540,21 +632,13 @@ function sortEvents(events: readonly TranscriptEvent[]): TranscriptEvent[] {
 function mergedMeta(
   current: ChatStoreSnapshot,
   page: TranscriptPageResponse,
-): Pick<
-  ChatStoreSnapshot,
-  'events' | 'newerVersions' | 'hidden' | 'hiddenTypes' | 'checkedVersion'
-> {
-  const hiddenTypes: Record<string, number> = { ...current.hiddenTypes };
-  for (const [label, count] of Object.entries(page.hidden_types))
-    hiddenTypes[label] = (hiddenTypes[label] ?? 0) + count;
+): Pick<ChatStoreSnapshot, 'events' | 'newerVersions' | 'checkedVersion'> {
   return {
     events: sortEvents([...current.events, ...page.events]),
     newerVersions: [...new Set([...current.newerVersions, ...page.newer_versions])].slice(
       0,
       CHAT_WINDOW_LIMITS.newerVersions,
     ),
-    hidden: current.hidden + page.hidden,
-    hiddenTypes,
     checkedVersion: page.checked_version ?? current.checkedVersion,
   };
 }
