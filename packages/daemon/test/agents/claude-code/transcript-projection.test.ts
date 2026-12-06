@@ -1,0 +1,624 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { transcriptEntrySchema, type TranscriptEntry } from '@puddle/shared';
+import { readLines, type TranscriptLine } from '../../../src/sessions/transcript/lines.js';
+import { projectClaudeLine } from '../../../src/agents/claude-code/transcript/project.js';
+import {
+  CLAUDE_HOUSEKEEPING_TYPES,
+  claudeChainLink,
+  claudeSkipType,
+} from '../../../src/agents/claude-code/transcript/records.js';
+import {
+  CLAUDE_TRANSCRIPT_CHECKED,
+  isUncheckedClaudeVersion,
+} from '../../../src/agents/claude-code/transcript/version.js';
+import {
+  sortedKeyJson,
+  sortedKeySha256,
+} from '../../../src/agents/claude-code/sorted-key-sha256.js';
+import {
+  ClaudeTranscriptBuilder,
+  imageBlock,
+  textBlock,
+  thinkingBlock,
+  toolResultBlock,
+  toolUseBlock,
+  type ClaudeRecord,
+} from '../../helpers/claude-transcript.js';
+
+/**
+ * Claude transcript projection (roadmap chat-mode 3.2, package C3): one bounded
+ * record becomes zero or more typed entries. Every case uses synthetic records
+ * from the fixture helper, and every projected entry must parse with the
+ * shared schema. Values that must never leave the daemon carry marker words,
+ * and no marker may appear in any projection.
+ */
+
+const CURSOR = 'c0';
+const FORBIDDEN = [
+  'SECRET_CWD',
+  'SECRET_BRANCH',
+  'SECRET_REQUEST',
+  'SECRET_SIGNATURE',
+  'SECRET_ACCOUNT',
+  'SECRET_IMAGE_DATA',
+  'SECRET_DOCUMENT',
+  'SECRET_TOOL_USE_RESULT',
+];
+
+function jsonLine(record: ClaudeRecord, offset = 0): TranscriptLine {
+  const text = JSON.stringify(record);
+  const bytes = Buffer.byteLength(text);
+  return {
+    kind: 'record',
+    parse: 'json',
+    type: typeof record.type === 'string' ? record.type : null,
+    truncated: false,
+    value: JSON.parse(text),
+    offset,
+    end: offset + bytes + 1,
+    bytes,
+  };
+}
+
+function checked(line: TranscriptLine) {
+  const projection = projectClaudeLine(line, CURSOR);
+  for (const entry of projection.entries) {
+    expect(transcriptEntrySchema.parse(entry)).toEqual(entry);
+  }
+  const text = JSON.stringify(projection);
+  for (const marker of FORBIDDEN) expect(text).not.toContain(marker);
+  return projection;
+}
+
+const project = (record: ClaudeRecord) => checked(jsonLine(record));
+const only = (record: ClaudeRecord): TranscriptEntry => {
+  const { entries, hidden } = project(record);
+  expect(hidden).toEqual([]);
+  expect(entries).toHaveLength(1);
+  return entries[0]!;
+};
+
+/** Every conversation record carries values that must never be projected. */
+const secrets = { cwd: 'SECRET_CWD', gitBranch: 'SECRET_BRANCH', requestId: 'SECRET_REQUEST' };
+
+let t: ClaudeTranscriptBuilder;
+let dir: string;
+beforeEach(async () => {
+  t = new ClaudeTranscriptBuilder();
+  dir = await mkdtemp(join(tmpdir(), 'puddle-projection-'));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe('messages', () => {
+  it('projects a user string with the common fields', () => {
+    const record = t.user('Synthetic question?', { extra: secrets });
+    expect(only(record)).toEqual({
+      id: record.uuid,
+      cursor: CURSOR,
+      uuid: record.uuid,
+      parent: null,
+      at: record.timestamp,
+      version: '2.1.303',
+      branch: null,
+      kind: 'message',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Synthetic question?', bytes: 19, cut: false }],
+      message_id: null,
+      model: null,
+      stop_reason: null,
+      thinking_ms: null,
+    });
+  });
+
+  it('projects a user text block', () => {
+    t.user('first');
+    const record = t.user([textBlock('second block')], { extra: secrets });
+    expect(only(record)).toMatchObject({
+      kind: 'message',
+      role: 'user',
+      parent: 'uuid-000001',
+      parts: [{ type: 'text', text: 'second block', cut: false }],
+    });
+  });
+
+  it('projects assistant text with its message id, model, stop reason and thinking time', () => {
+    const record = t.assistant([textBlock('An answer.')], {
+      messageId: 'msg_A',
+      model: 'claude-synthetic-1',
+      stopReason: 'end_turn',
+      extra: { ...secrets, thinkingDurationMs: 2300 },
+    });
+    expect(only(record)).toMatchObject({
+      kind: 'message',
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'An answer.', bytes: 10, cut: false }],
+      message_id: 'msg_A',
+      model: 'claude-synthetic-1',
+      stop_reason: 'end_turn',
+      thinking_ms: 2300,
+    });
+  });
+
+  it('projects thinking with text, and with only a signature as null text', () => {
+    const withText = only(
+      t.assistant([thinkingBlock('Weighing it up.', 'SECRET_SIGNATURE')], { extra: secrets }),
+    );
+    expect(withText).toMatchObject({
+      parts: [{ type: 'thinking', text: 'Weighing it up.', bytes: 15, cut: false }],
+    });
+    const signatureOnly = only(t.assistant([thinkingBlock('', 'SECRET_SIGNATURE')]));
+    expect(signatureOnly).toMatchObject({
+      parts: [{ type: 'thinking', text: null, bytes: 0, cut: false }],
+    });
+  });
+
+  it('projects an image as metadata without its data', () => {
+    const data = `SECRET_IMAGE_DATA${'A'.repeat(83)}`;
+    const entry = only(t.user([imageBlock(data, 'image/webp'), textBlock('see this')]));
+    expect(entry).toMatchObject({
+      kind: 'message',
+      parts: [
+        { type: 'image', media_type: 'image/webp', bytes: 75 },
+        { type: 'text', text: 'see this' },
+      ],
+    });
+  });
+
+  it('cuts long text at 64 KiB on a character boundary and keeps the exact size', () => {
+    const text = `${'é'.repeat(40_000)}`;
+    const entry = only(t.assistant([textBlock(text)]));
+    expect(entry.kind).toBe('message');
+    const part = (entry as Extract<TranscriptEntry, { kind: 'message' }>).parts[0]!;
+    expect(part).toMatchObject({ type: 'text', bytes: 80_000, cut: true });
+    const kept = (part as { text: string }).text;
+    expect(Buffer.byteLength(kept)).toBe(64 * 1024);
+    expect(kept).toBe('é'.repeat(32 * 1024));
+  });
+
+  it('splits one record into a message and a call in block order with distinct ids', () => {
+    const record = t.assistant([textBlock('Let me look.'), toolUseBlock('toolu_1', 'Read', {})]);
+    const { entries } = project(record);
+    expect(entries.map((entry) => [entry.kind, entry.id])).toEqual([
+      ['message', `${record.uuid}:0`],
+      ['tool_call', `${record.uuid}:1`],
+    ]);
+  });
+});
+
+describe('tool calls and results', () => {
+  it('projects parallel calls with results in separate records and matching digests', () => {
+    const inputs = [
+      { command: 'ls -la\necho two', description: 'list' },
+      { file_path: '/synthetic/a.txt' },
+      { pattern: 'needle', path: '/synthetic' },
+    ];
+    const names = ['Bash', 'Read', 'Grep'];
+    const calls = inputs.map((input, index) =>
+      t.assistant([toolUseBlock(`toolu_${index}`, names[index]!, input)], {
+        messageId: 'msg_parallel',
+        stopReason: 'tool_use',
+        extra: secrets,
+      }),
+    );
+    const toolUseResult = { stdout: 'SECRET_TOOL_USE_RESULT', interrupted: false };
+    const results = inputs.map((_, index) => {
+      const block = toolResultBlock(`toolu_${index}`, `result ${index}`);
+      return t.toolResult(block, calls[index]!.uuid as string, { extra: { toolUseResult } });
+    });
+    const callEntries = calls.map(only);
+    expect(callEntries.map((entry) => (entry as { summary: string }).summary)).toEqual([
+      'ls -la',
+      '/synthetic/a.txt',
+      'needle',
+    ]);
+    callEntries.forEach((entry, index) => {
+      expect(entry).toMatchObject({
+        kind: 'tool_call',
+        tool_id: `toolu_${index}`,
+        name: names[index],
+        message_id: 'msg_parallel',
+        input_sha256: sortedKeySha256(inputs[index]),
+        input_bytes: Buffer.byteLength(JSON.stringify(inputs[index])),
+      });
+      expect(entry).not.toHaveProperty('subagent');
+      expect(JSON.parse((entry as { input_preview: string }).input_preview)).toEqual(inputs[index]);
+    });
+    results.map(only).forEach((entry, index) => {
+      expect(entry).toMatchObject({
+        kind: 'tool_result',
+        tool_id: `toolu_${index}`,
+        parent: calls[index]!.uuid,
+        is_error: false,
+        head: `result ${index}`,
+        tail: '',
+        total_bytes: 8,
+        interrupted: false,
+        agent_id: null,
+      });
+    });
+  });
+
+  it('computes the same digest whatever the key order', () => {
+    const a = { b: 1, a: { d: [1, { y: 2, x: 1 }], c: 'é' } };
+    const b = { a: { c: 'é', d: [1, { x: 1, y: 2 }] }, b: 1 };
+    expect(sortedKeyJson(a)).toBe('{"a":{"c":"é","d":[1,{"x":1,"y":2}]},"b":1}');
+    expect(sortedKeySha256(a)).toBe(sortedKeySha256(b));
+    expect(sortedKeySha256(a)).toMatch(/^[0-9a-f]{64}$/);
+    let deep: unknown = 1;
+    for (let index = 0; index < 100; index += 1) deep = [deep];
+    expect(sortedKeySha256(deep)).toBeNull();
+  });
+
+  it('gives a cut input a null digest and size, with a bounded preview', async () => {
+    const file = join(dir, 'ref.jsonl');
+    t.assistant([
+      toolUseBlock('toolu_big', 'Write', { file_path: '/x', content: 'z'.repeat(200_000) }),
+    ]);
+    await t.write(file);
+    const { lines } = await readLines(file);
+    expect(lines[0]).toMatchObject({ kind: 'record', parse: 'bounded' });
+    const entry = checked(lines[0]!).entries[0]!;
+    expect(entry).toMatchObject({
+      kind: 'tool_call',
+      name: 'Write',
+      summary: '/x',
+      input_sha256: null,
+      input_bytes: null,
+    });
+    const preview = (entry as { input_preview: string }).input_preview;
+    expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(2 * 1024);
+    expect(preview.startsWith('{"file_path":"/x","content":"zzz')).toBe(true);
+  });
+
+  it('projects list content with an image, a tool reference, a document and an invented item', () => {
+    const record = t.toolResult(
+      toolResultBlock('toolu_list', [
+        textBlock('line one\r\nline two'),
+        imageBlock('SECRET_IMAGE_DATA'),
+        { type: 'tool_reference', tool_name: 'WebSearch' },
+        {
+          type: 'document',
+          source: { type: 'base64', media_type: 'application/pdf', data: 'SECRET_DOCUMENT' },
+        },
+        { type: 'hologram', payload: 'SECRET_DOCUMENT' },
+      ]),
+      null,
+    );
+    expect(only(record)).toMatchObject({
+      kind: 'tool_result',
+      tool_id: 'toolu_list',
+      head: 'line one\nline two',
+      total_bytes: 18,
+      images: 1,
+      references: ['WebSearch'],
+      documents: { count: 1, media_types: ['application/pdf'] },
+      unknown_items: 1,
+    });
+  });
+
+  it('keeps the head and tail of a long result and marks an error', () => {
+    const text = `${'h'.repeat(4096)}${'m'.repeat(6000)}${'t'.repeat(1024)}`;
+    const entry = only(t.toolResult(toolResultBlock('toolu_long', text, true), null));
+    expect(entry).toMatchObject({
+      is_error: true,
+      head: 'h'.repeat(4096),
+      tail: 't'.repeat(1024),
+      total_bytes: text.length,
+    });
+  });
+
+  it('marks an Agent call as a subagent launch and reads the agent id from its result', () => {
+    const call = only(
+      t.assistant([toolUseBlock('toolu_agent', 'Agent', { description: 'scout' })]),
+    );
+    expect(call).toMatchObject({
+      kind: 'tool_call',
+      summary: 'scout',
+      subagent: { agent_id: null },
+    });
+    const task = only(t.assistant([toolUseBlock('toolu_task', 'Task', { prompt: 'go' })]));
+    expect(task).toMatchObject({ subagent: { agent_id: null } });
+    const result = only(
+      t.toolResult(toolResultBlock('toolu_agent', 'finished'), null, {
+        extra: { toolUseResult: { agentId: 'a1b2c3', content: 'SECRET_TOOL_USE_RESULT' } },
+      }),
+    );
+    expect(result).toMatchObject({ kind: 'tool_result', agent_id: 'a1b2c3' });
+    const invalid = only(
+      t.toolResult(toolResultBlock('toolu_agent', 'finished'), null, {
+        extra: { toolUseResult: { agentId: '../ETC' } },
+      }),
+    );
+    expect(invalid).toMatchObject({ agent_id: null });
+  });
+
+  it('summarises PowerShell like Bash and web tools by their target', () => {
+    const summary = (name: string, input: unknown) =>
+      (only(t.assistant([toolUseBlock('toolu_s', name, input)])) as { summary: string | null })
+        .summary;
+    expect(summary('PowerShell', { command: 'Get-ChildItem C:\\x' })).toBe('Get-ChildItem C:\\x');
+    expect(summary('WebFetch', { url: 'https://example.invalid/a' })).toBe(
+      'https://example.invalid/a',
+    );
+    expect(summary('WebSearch', { query: 'synthetic' })).toBe('synthetic');
+    expect(summary('mcp__server__tool', { anything: 'x' })).toBeNull();
+  });
+});
+
+describe('errors', () => {
+  it('projects a rate-limit row with its reset time', () => {
+    const resetsAt = Date.parse('2026-12-06T14:00:00.000Z') / 1000;
+    const record = t.assistant([textBlock('You have hit your limit.')], {
+      stopReason: 'stop_sequence',
+      extra: {
+        isApiErrorMessage: true,
+        error: 'rate_limit',
+        apiErrorStatus: 429,
+        quotaLimits: {
+          status: 'rejected',
+          resetsAt,
+          rateLimitType: 'five_hour',
+          accountUuid: 'SECRET_ACCOUNT',
+        },
+      },
+    });
+    expect(only(record)).toMatchObject({
+      kind: 'error',
+      error: 'rate_limit',
+      status: 429,
+      message_head: 'You have hit your limit.',
+      resets_at: '2026-12-06T14:00:00.000Z',
+      limit_type: 'five_hour',
+      retry: null,
+    });
+    const quotaLimits = { resetsAt: resetsAt * 1000 };
+    const millis = only(
+      t.assistant([textBlock('limit')], {
+        extra: { isApiErrorMessage: true, error: 'rate_limit', quotaLimits },
+      }),
+    );
+    expect(millis).toMatchObject({ resets_at: '2026-12-06T14:00:00.000Z' });
+  });
+
+  it('projects a system api_error with its retry', () => {
+    const record = t.system('api_error', {
+      level: 'error',
+      retryAttempt: 2,
+      maxRetries: 10,
+      retryInMs: 1500,
+      error: { status: 529, error: { type: 'overloaded_error', message: 'Overloaded' } },
+    });
+    expect(only(record)).toMatchObject({
+      kind: 'error',
+      error: 'server_error',
+      status: 529,
+      message_head: 'Overloaded',
+      resets_at: null,
+      retry: { attempt: 2, max: 10, in_ms: 1500 },
+    });
+  });
+});
+
+describe('markers', () => {
+  it('projects a compaction and its summary', () => {
+    t.user('before');
+    const boundary = t.system(
+      'compact_boundary',
+      { compactMetadata: { trigger: 'manual', preTokens: 1000 }, logicalParentUuid: 'uuid-000001' },
+      { parent: null },
+    );
+    expect(only(boundary)).toMatchObject({
+      kind: 'marker',
+      marker: 'compaction',
+      detail: 'manual',
+      parent: null,
+    });
+    const summary = only(
+      t.user('This session is being continued from a synthetic summary.', {
+        extra: { isCompactSummary: true, isVisibleInTranscriptOnly: true },
+      }),
+    );
+    expect(summary).toMatchObject({
+      kind: 'marker',
+      marker: 'compact_summary',
+      detail: 'This session is being continued from a synthetic summary.',
+    });
+  });
+
+  it('projects an interrupt note and an interrupted tool result', () => {
+    const note = only(t.user([textBlock('[Request interrupted by user for tool use]')]));
+    expect(note).toMatchObject({
+      kind: 'marker',
+      marker: 'interrupted',
+      detail: 'for tool use',
+    });
+    const record = t.toolResult(toolResultBlock('toolu_i', 'partial output'), null, {
+      extra: { toolUseResult: { stdout: 'SECRET_TOOL_USE_RESULT', interrupted: true } },
+    });
+    const { entries } = project(record);
+    expect(entries.map((entry) => entry.kind)).toEqual(['tool_result', 'marker']);
+    expect(entries[0]).toMatchObject({ interrupted: true });
+    expect(entries[1]).toMatchObject({ marker: 'interrupted', id: `${record.uuid}:1` });
+  });
+});
+
+describe('commands and notices', () => {
+  it('projects a slash command, also when it is written with isMeta', () => {
+    const text =
+      '<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>synthetic-model</command-args>';
+    expect(only(t.user(text))).toMatchObject({
+      kind: 'command',
+      name: '/model',
+      args: 'synthetic-model',
+      output_head: null,
+    });
+    expect(only(t.user(text, { extra: { isMeta: true } }))).toMatchObject({
+      kind: 'command',
+      name: '/model',
+    });
+    const message = only(
+      t.user('<command-message>compact</command-message>', { extra: { isMeta: true } }),
+    );
+    expect(message).toMatchObject({ kind: 'command', name: 'compact' });
+  });
+
+  it('projects command output as a command without a name', () => {
+    const entry = only(
+      t.user('<local-command-stdout>Total cost: synthetic</local-command-stdout>'),
+    );
+    expect(entry).toMatchObject({
+      kind: 'command',
+      name: null,
+      args: null,
+      output_head: 'Total cost: synthetic',
+    });
+  });
+
+  it('projects a task notification and a queued command', () => {
+    expect(
+      only(t.user('<task-notification>\n<status>completed</status>\n</task-notification>')),
+    ).toMatchObject({ kind: 'notice', notice: 'task', text_head: '<status>completed</status>' });
+    expect(
+      only(
+        t.attachment({ type: 'queued_command', prompt: 'and then this', commandMode: 'prompt' }),
+      ),
+    ).toMatchObject({ kind: 'notice', notice: 'queued', text_head: 'and then this' });
+  });
+});
+
+describe('hidden and unknown records', () => {
+  it('hides every housekeeping type by its type', () => {
+    for (const type of CLAUDE_HOUSEKEEPING_TYPES) {
+      const { entries, hidden } = project(
+        t.housekeeping(type, { accountUuid: 'SECRET_ACCOUNT', message: { content: 'x' } }),
+      );
+      expect(entries, type).toEqual([]);
+      expect(hidden, type).toEqual([type]);
+    }
+  });
+
+  it('hides meta records, reminders, caveats, other attachments and hook summaries', () => {
+    const cases: [ClaudeRecord, string][] = [
+      [t.user('injected context', { extra: { isMeta: true } }), 'meta'],
+      [t.user('<system-reminder>synthetic</system-reminder>'), 'system-reminder'],
+      [t.user('<local-command-caveat>synthetic</local-command-caveat>'), 'command-caveat'],
+      [t.attachment({ type: 'date', date: 'x' }), 'attachment:date'],
+      [t.system('stop_hook_summary', { hookCount: 1 }), 'system:stop_hook_summary'],
+      [t.system('informational', { content: 'x' }), 'system:informational'],
+    ];
+    for (const [record, label] of cases) {
+      expect(project(record), label).toEqual({ entries: [], hidden: [label] });
+    }
+  });
+
+  it('hides a reminder block inside a user record and keeps the rest', () => {
+    const { entries, hidden } = project(
+      t.user([textBlock('<system-reminder>synthetic</system-reminder>'), textBlock('real text')]),
+    );
+    expect(hidden).toEqual(['system-reminder']);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ parts: [{ type: 'text', text: 'real text' }] });
+  });
+
+  it('hides frame-link and counts it by type', () => {
+    const record = t.housekeeping('frame-link', {
+      artifactCount: 1,
+      frameUrl: 'https://example.invalid/frame',
+      title: 'synthetic',
+    });
+    expect(project(record)).toEqual({ entries: [], hidden: ['frame-link'] });
+  });
+
+  it('projects an invented record type, block type and system subtype as unknown', () => {
+    const record = t.housekeeping('poll-result', { votes: 3 });
+    const line = jsonLine(record, 100);
+    expect(checked(line).entries).toEqual([
+      {
+        id: 'o100',
+        cursor: CURSOR,
+        uuid: null,
+        parent: null,
+        at: null,
+        version: null,
+        branch: null,
+        kind: 'unknown',
+        type: 'poll-result',
+        bytes: line.bytes,
+      },
+    ]);
+    expect(only(t.assistant([{ type: 'redacted_thinking', data: 'x' }]))).toMatchObject({
+      kind: 'unknown',
+      type: 'block:redacted_thinking',
+    });
+    expect(only(t.system('brand_new', {}))).toMatchObject({
+      kind: 'unknown',
+      type: 'system:brand_new',
+    });
+  });
+
+  it('reports an oversized line by size, a skipped line as hidden and a malformed line as unknown', () => {
+    const span = { offset: 10, end: 20, bytes: 9 };
+    expect(checked({ ...span, kind: 'oversized', bytes: 9 * 1024 * 1024 }).entries).toEqual([
+      expect.objectContaining({ id: 'o10', kind: 'oversized', bytes: 9 * 1024 * 1024 }),
+    ]);
+    expect(checked({ ...span, kind: 'skipped', type: 'api-request-blob' })).toEqual({
+      entries: [],
+      hidden: ['api-request-blob'],
+    });
+    expect(checked({ ...span, kind: 'invalid' }).entries).toEqual([
+      expect.objectContaining({ id: 'o10', kind: 'unknown', type: 'invalid', bytes: 9 }),
+    ]);
+  });
+
+  it('lets the reader skip housekeeping and frame-link without building them', () => {
+    expect(claudeSkipType('api-request-blob')).toBe(true);
+    expect(claudeSkipType('frame-link')).toBe(true);
+    expect(claudeSkipType('user')).toBe(false);
+    expect(claudeSkipType('poll-result')).toBe(false);
+  });
+});
+
+describe('chain links and versions', () => {
+  it('reads the fields the active-chain walk needs', () => {
+    const call = t.assistant([toolUseBlock('toolu_c', 'Read', {})], { messageId: 'msg_c' });
+    const result = t.toolResult(toolResultBlock('toolu_c', 'ok'), call.uuid as string);
+    const boundary = t.system(
+      'compact_boundary',
+      { logicalParentUuid: result.uuid },
+      { parent: null },
+    );
+    const queued = t.attachment({ type: 'queued_command', prompt: 'x' });
+    expect(claudeChainLink(call)).toEqual({
+      uuid: call.uuid,
+      parent: null,
+      logical_parent: null,
+      sidechain: false,
+      message_id: 'msg_c',
+      role: 'assistant',
+    });
+    expect(claudeChainLink(result)).toMatchObject({ parent: call.uuid, role: 'tool_result' });
+    expect(claudeChainLink(boundary)).toMatchObject({
+      parent: null,
+      logical_parent: result.uuid,
+      role: 'system',
+    });
+    expect(claudeChainLink(queued)).toMatchObject({ role: 'attachment' });
+    expect(claudeChainLink(t.user('hi'))).toMatchObject({ role: 'user' });
+    expect(claudeChainLink(t.housekeeping('last-prompt', { leafUuid: 'x' }))).toBeNull();
+  });
+
+  it('has no checked version until a real CLI session confirms the shapes', () => {
+    expect(CLAUDE_TRANSCRIPT_CHECKED).toBeNull();
+    expect(isUncheckedClaudeVersion('2.1.303', null)).toBe(true);
+    expect(isUncheckedClaudeVersion('2.1.303', '2.1.303')).toBe(false);
+    expect(isUncheckedClaudeVersion('2.1.299', '2.1.303')).toBe(false);
+    expect(isUncheckedClaudeVersion('2.1.330', '2.1.303')).toBe(true);
+    expect(isUncheckedClaudeVersion('2.10.0', '2.9.9')).toBe(true);
+    expect(isUncheckedClaudeVersion('not-a-version', '2.1.303')).toBe(true);
+  });
+});
