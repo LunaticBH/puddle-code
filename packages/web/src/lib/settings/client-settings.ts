@@ -23,9 +23,11 @@ export interface ClientSettings {
   /**
    * What an agent session tab shows when it has no stored view of its own
    * (chat-mode C7): the chat or the terminal. Applies only where the chat is
-   * offered; a tab's own choice overrides it.
+   * offered; a tab's own choice overrides it. Absent until chosen, following
+   * `DEFAULT_AGENT_SESSION_VIEW` (read it through `agentSessionViewOf`), because
+   * every change writes the whole snapshot and a stored default would never move.
    */
-  agentSessionView: TerminalTabView;
+  agentSessionView?: TerminalTabView;
   /** Monaco text size; intentionally independent from the terminal size. */
   editorFontSize: number;
   density: 'compact' | 'comfortable';
@@ -59,7 +61,6 @@ export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   cursorPackage: DEFAULT_CURSOR_PACKAGE,
   terminalFontSize: 13,
   rippleEnabled: false,
-  agentSessionView: 'chat',
   editorFontSize: 14,
   density: 'compact',
   terminalScrollback: 20000,
@@ -115,17 +116,38 @@ export function reconcileTerminalScrollback(
     : stored;
 }
 
-/** The agent session view from storage or an import: only the two views count. */
-export function normaliseAgentSessionView(value: unknown): TerminalTabView {
-  return value === 'terminal' ? 'terminal' : 'chat';
+/**
+ * What an agent session tab opens in when neither the tab nor the browser has
+ * chosen. Terminal until the chat shows the conversation: the chat is an empty
+ * shell until C9 renders the transcript, and C9 turns this to Chat (SPEC §8,
+ * chat-mode roadmap section 3.7 asks for Chat). Browsers that never chose
+ * follow the change, because the choice is stored only when made.
+ */
+export const DEFAULT_AGENT_SESSION_VIEW: TerminalTabView = 'terminal';
+
+/** The view an absent tab `view` follows: the browser's choice, else the default. */
+export function agentSessionViewOf(
+  settings: Pick<ClientSettings, 'agentSessionView'>,
+): TerminalTabView {
+  return settings.agentSessionView ?? DEFAULT_AGENT_SESSION_VIEW;
+}
+
+/**
+ * The agent session view from storage or an import: only the two views count,
+ * and anything else is no choice, which follows the default.
+ */
+export function normaliseAgentSessionView(value: unknown): TerminalTabView | undefined {
+  return value === 'terminal' || value === 'chat' ? value : undefined;
 }
 
 /** Enumerated values a stored snapshot or an import may carry in any shape. */
 function normalise(settings: ClientSettings): ClientSettings {
+  const { agentSessionView, ...rest } = settings;
+  const view = normaliseAgentSessionView(agentSessionView);
   return {
-    ...settings,
+    ...rest,
     cursorPackage: normaliseCursorPackage(settings.cursorPackage),
-    agentSessionView: normaliseAgentSessionView(settings.agentSessionView),
+    ...(view ? { agentSessionView: view } : {}),
   };
 }
 

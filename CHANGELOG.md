@@ -23,7 +23,7 @@ Past releases: see docs/changelogs/.
 - Offer "Make this the shared version" for a Claude account's own MCP servers in "Compare accounts", and list shared MCP servers that have not reached an account yet.
 - Keep a session tab's chat or terminal view in the layout (protocol 28.46), and keep the terminal of a pane's chat tab attached while it is hidden, so it is ready the moment it is shown. A native clear, resume or fork opens the new tab in the same view, taken from the focused pane, even when the new tab opens in another project.
 - Add a Chat and Terminal toggle to Claude Code session tabs on hosts with application 28.46 or later, visible on the tab without a hover, with the ⌃⌥C hotkey and a palette entry. The hotkey is taken only on a tab with a chat, so elsewhere the key still reaches the shell, editor or field. The terminal stays attached behind the chat and comes back unchanged. Headless sessions get a read-only chat, and the chat shows no conversation yet.
-- Add "Claude Code sessions open in" to Settings → Appearance, Chat by default, for tabs that have not been switched by hand.
+- Add "Claude Code sessions open in" to Settings → Appearance for tabs that have not been switched by hand. It opens the terminal until the chat shows the conversation.
 
 #### Changed
 

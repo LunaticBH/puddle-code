@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { Session, TabRef, TerminalTabView } from '@puddle/shared';
 import { useDaemonVersion } from '../../lib/queries/queries';
-import { useClientSettings } from '../../lib/settings/client-settings';
+import { agentSessionViewOf, useClientSettings } from '../../lib/settings/client-settings';
 import { chatAvailability, resolveTerminalView, type ChatAvailability } from './availability';
 
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
@@ -20,7 +20,7 @@ export interface TerminalViews {
 
 export function useTerminalViews(sessions: readonly Session[]): TerminalViews {
   const protocol = useDaemonVersion().data?.protocol;
-  const defaultView = useClientSettings().agentSessionView;
+  const defaultView = agentSessionViewOf(useClientSettings());
   return useMemo(() => {
     const byId = new Map(sessions.map((session) => [session.id, session]));
     const availability = (session: string) => chatAvailability(byId.get(session), protocol);

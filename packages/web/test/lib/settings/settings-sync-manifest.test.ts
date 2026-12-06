@@ -63,6 +63,11 @@ describe('collectExport', () => {
     expect(doc.appearance).toMatchObject({ agentSessionView: 'terminal' });
   });
 
+  it('carries no agent session view when none was chosen, so the other machine keeps its own', () => {
+    const doc = collectExport(['appearance'], sources({ client: { uiFontSize: 16 } }));
+    expect(doc.appearance).not.toHaveProperty('agentSessionView');
+  });
+
   it('carries captureSessionEnv and strips muted_projects from notifications', () => {
     const doc = collectExport(['sessions', 'notifications'], sources());
     expect(doc.sessions).toMatchObject({ captureSessionEnv: false });

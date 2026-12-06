@@ -9,6 +9,7 @@ import {
 } from '../../../components/ui/select';
 import { Switch } from '../../../components/ui/switch';
 import {
+  agentSessionViewOf,
   normaliseAgentSessionView,
   updateClientSettings,
   useClientSettings,
@@ -146,7 +147,7 @@ export function AppearanceSection() {
         description="Applies to tabs you have not switched yourself. Each tab keeps its own Chat or Terminal choice."
       >
         <Select
-          value={settings.agentSessionView}
+          value={agentSessionViewOf(settings)}
           onValueChange={(value) =>
             updateClientSettings({ agentSessionView: normaliseAgentSessionView(value) })
           }

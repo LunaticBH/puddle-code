@@ -6,6 +6,8 @@ import {
   toggledTerminalView,
 } from '../../src/features/chat/availability';
 import {
+  agentSessionViewOf,
+  DEFAULT_AGENT_SESSION_VIEW,
   DEFAULT_CLIENT_SETTINGS,
   normaliseAgentSessionView,
 } from '../../src/lib/settings/client-settings';
@@ -86,14 +88,24 @@ describe('resolving what a tab shows', () => {
 });
 
 describe('the agent session view setting', () => {
-  it('defaults to the chat', () => {
-    expect(DEFAULT_CLIENT_SETTINGS.agentSessionView).toBe('chat');
+  it('opens the terminal by default until the chat shows the conversation (C9)', () => {
+    expect(DEFAULT_AGENT_SESSION_VIEW).toBe('terminal');
+    expect(agentSessionViewOf(DEFAULT_CLIENT_SETTINGS)).toBe('terminal');
   });
 
-  it('keeps only the two known views, so an odd stored or imported value falls back', () => {
+  it('stores no value until one is chosen, so a later default reaches every browser', () => {
+    // Every settings change writes the whole snapshot. A stored default would pin
+    // today's Terminal and C9's switch to Chat would never reach that browser.
+    expect('agentSessionView' in DEFAULT_CLIENT_SETTINGS).toBe(false);
+    expect(JSON.stringify(DEFAULT_CLIENT_SETTINGS)).not.toContain('agentSessionView');
+    expect(agentSessionViewOf({ agentSessionView: 'chat' })).toBe('chat');
+    expect(agentSessionViewOf({ agentSessionView: 'terminal' })).toBe('terminal');
+  });
+
+  it('keeps only the two known views, so an odd stored or imported value follows the default', () => {
     expect(normaliseAgentSessionView('terminal')).toBe('terminal');
     expect(normaliseAgentSessionView('chat')).toBe('chat');
     for (const value of [undefined, null, '', 'Chat', 'ripple', 1, true, {}])
-      expect(normaliseAgentSessionView(value)).toBe('chat');
+      expect(normaliseAgentSessionView(value)).toBeUndefined();
   });
 });
