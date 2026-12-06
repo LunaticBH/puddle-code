@@ -17,6 +17,7 @@ Past releases: see docs/changelogs/.
 - Add "Share agent config between accounts" to Settings → Sessions, which turns on one shared CLAUDE.md, set of agents, output styles, skills, settings and per-repository memory for every Claude account of the profile and syncs between machines. It appears only for hosts on application 28.38 or later.
 - Badge an agent session in the sidebar when its account reached its usage limit, with a tooltip that points to the session menu's "Continue on…" item. The tooltip names the menu only when the profile has another account of the agent.
 - Show what switching accounts would interrupt in the move dialog on hosts with application 28.42 or later: a running turn, the background processes that would stop and the MCP servers that start again. With anything to weigh it offers "Wait", which sends nothing, and "Switch anyway", which sends the reviewed fingerprint. When the daemon finds the review changed, nothing is stopped and the dialog shows the new state instead of sending again. When the host's version cannot be read, the dialog offers Refresh and no confirm, rather than switching without the review.
+- Add "Continue on another account at a usage limit" to Settings → Sessions on hosts with application 28.43 or later, a per-host switch for auto-continue, and a "Continue on another account" launch text that syncs between machines.
 
 #### Changed
 

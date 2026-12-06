@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { toastError } from '../../../lib/transport/errors';
 import {
+  DEFAULT_AUTO_CONTINUE_TEMPLATE,
   DEFAULT_CONCURRENT_TEMPLATE,
   DEFAULT_ONBOARDING_TEMPLATE,
   DEFAULT_RESTART_TEMPLATE,
@@ -38,6 +39,7 @@ import {
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { resolveSessionSeed } from '../../workspace/sessions/session-seed';
 import { NumberField, SectionTitle, SettingRow } from '../parts';
+import { supportsAutoContinue } from './auto-continue';
 import { supportsSharedAgentConfig } from './shared-agent-config';
 
 /**
@@ -322,6 +324,7 @@ export function SessionsSection() {
   const patch = usePatchProfileSettings(profileId ?? '');
   const version = useDaemonVersion();
   const canShareAgentConfig = supportsSharedAgentConfig(version.data?.protocol);
+  const canAutoContinue = supportsAutoContinue(version.data?.protocol);
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState('');
 
@@ -340,7 +343,14 @@ export function SessionsSection() {
     );
 
   const saveTemplate =
-    (key: 'onboardingTemplate' | 'concurrentTemplate' | 'restartTemplate' | 'tabTitleTemplate') =>
+    (
+      key:
+        | 'onboardingTemplate'
+        | 'concurrentTemplate'
+        | 'restartTemplate'
+        | 'autoContinueTemplate'
+        | 'tabTitleTemplate',
+    ) =>
     (text: string) =>
       patch.mutate({ [key]: text }, { onError: (e) => toastError(e) });
 
@@ -412,6 +422,26 @@ export function SessionsSection() {
           />
         </SettingRow>
       )}
+      {canAutoContinue && (
+        <SettingRow
+          label="Continue on another account at a usage limit"
+          description={
+            settings.data?.autoContinue === true
+              ? 'When a session reaches its usage limit and its turn has ended, it moves to the account of this profile with the most capacity left and receives the continue message below. It never switches while background commands are running. This host only.'
+              : 'A session that reaches its usage limit waits for you. This host only.'
+          }
+          htmlFor="auto-continue"
+        >
+          <Switch
+            id="auto-continue"
+            checked={settings.data?.autoContinue === true}
+            disabled={patch.isPending}
+            onCheckedChange={(v) =>
+              patch.mutate({ autoContinue: v }, { onError: (e) => toastError(e) })
+            }
+          />
+        </SettingRow>
+      )}
       <AgentPathRow />
       <ScrollbackRow />
 
@@ -479,6 +509,18 @@ export function SessionsSection() {
               onSave={saveTemplate('restartTemplate')}
               pending={patch.isPending}
             />
+            {canAutoContinue && (
+              <TemplateEditor
+                key={`${profileId}:auto-continue`}
+                id="auto-continue-template"
+                label="Continue on another account"
+                description="Sent when auto-continue moves a session at its usage limit. It cannot start with a dash."
+                initial={settings.data.autoContinueTemplate ?? DEFAULT_AUTO_CONTINUE_TEMPLATE}
+                defaultText={DEFAULT_AUTO_CONTINUE_TEMPLATE}
+                onSave={saveTemplate('autoContinueTemplate')}
+                pending={patch.isPending}
+              />
+            )}
           </>
         )}
       </div>
