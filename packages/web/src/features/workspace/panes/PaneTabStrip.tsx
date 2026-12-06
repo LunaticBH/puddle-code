@@ -61,7 +61,9 @@ type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
 // The 7.2rem floor leaves a clickable title beside the three hover controls a stopped
 // session can show (resume, archive and close). Controls overlay the right edge
-// (see TabControls), so revealing them never moves neighbouring tabs. `relative`
+// (see TabControls), so revealing them never moves neighbouring tabs. A chip with
+// the chat toggle takes a wider floor and opens its tray left of the toggle
+// (pane-tab-strip.css), so the tray stays inside the chip. `relative`
 // anchors them; `max-w-52` still caps a long title, which truncates as before.
 // `select-none`: a chip's double-click PROMOTES the tab (below), and the
 // browser's own double-click default would also select the title's word — the
@@ -614,6 +616,7 @@ function PaneTab({
       onDoubleClick={onPromote}
       className={cn(cls, renaming && 'pane-tab-renaming cursor-text select-text')}
       data-pane-tab={key}
+      data-view-toggle={(terminalView && !single) || undefined}
       aria-label={
         single
           ? tab.type === 'editor'
@@ -639,6 +642,15 @@ function PaneTab({
           <span className="truncate">
             {session ? renderTitle(session) : tab.session.slice(0, 8)}
           </span>
+          {/* In flow and always visible on a chip (SPEC §8: the switch does not
+              depend on hover); the hover tray opens to its left. */}
+          {terminalView && !single && (
+            <TerminalViewToggle
+              motionId={`${leafId}:${key}`}
+              view={terminalView}
+              onSetView={onSetTerminalView}
+            />
+          )}
           {tab.type === 'huddle' && session?.huddle_id && (
             <LazyEditorDirtyDot
               session={session.id}
@@ -648,7 +660,9 @@ function PaneTab({
             />
           )}
           <TabControls>
-            {terminalView && (
+            {/* A lone tab has no chip, so its toggle shares the hover tray
+                rather than floating over the pane (HUMANS.md). */}
+            {terminalView && single && (
               <TerminalViewToggle
                 motionId={`${leafId}:${key}`}
                 view={terminalView}

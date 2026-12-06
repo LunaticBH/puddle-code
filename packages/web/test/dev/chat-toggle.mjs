@@ -1,4 +1,4 @@
-/* global document, window */
+/* global document, window, getComputedStyle, KeyboardEvent */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -36,11 +36,15 @@ try {
   const chatButton = toggle.getByRole('button', { name: 'Chat', exact: true });
   const terminalButton = toggle.getByRole('button', { name: 'Terminal', exact: true });
   const shownTerminal = pane.locator(`[data-pane-view="term:${agent}"] .xterm`);
-  const reveal = async () => {
-    await page.mouse.move(1270, 790);
-    await chip.hover();
-    await terminalButton.waitFor({ state: 'visible' });
-  };
+  // The toggle sits in the chip and never needs a hover (section 3.7).
+  const reveal = () => terminalButton.waitFor({ state: 'visible' });
+  const opacityChain = (locator) =>
+    locator.evaluate((node) => {
+      let opacity = 1;
+      for (let at = node; at; at = at.parentElement)
+        opacity *= Number(getComputedStyle(at).opacity);
+      return opacity;
+    });
 
   // The default view is the chat, with the terminal warm behind it: attached as an
   // observer, without a size and without a resize, while hidden.
@@ -78,8 +82,52 @@ try {
     });
   assert.ok(await markerKept());
 
-  // One labelled toggle in the tab's own tray, Chat selected.
+  // One labelled toggle in the tab's own chip, Chat selected, visible without a hover.
+  await page.mouse.move(1270, 790);
   await reveal();
+  assert.equal(await opacityChain(chatButton), 1, 'The toggle shows without a hover');
+  assert.equal(
+    await toggle.evaluate((node) => !!node.closest('.pane-tab-controls')),
+    false,
+    'The toggle is not in the hover-only tray',
+  );
+  // At the chip's narrowest, the hover tray opens left of the toggle and stays in the chip.
+  await chip.evaluate((node) => (node.style.maxWidth = '0px'));
+  await chip.hover();
+  const tray = chip.locator('.pane-tab-controls');
+  await page.waitForFunction(
+    (id) =>
+      getComputedStyle(document.querySelector(`[data-pane-tab="term:${id}"] .pane-tab-controls`))
+        .opacity === '1',
+    agent,
+  );
+  // The live session offers stop and close; a stopped one adds archive. Measure the widest
+  // tray by adding a stand-in for the third control.
+  assert.equal(await tray.locator('button').count(), 2, 'Stop and close are offered');
+  await tray.evaluate((node) => {
+    const extra = node.querySelector('button').cloneNode(true);
+    extra.dataset.standIn = 'true';
+    node.append(extra);
+  });
+  assert.equal(await tray.locator('button').count(), 3);
+  const [chipBox, trayBox, toggleBox] = await Promise.all(
+    [chip, tray, toggle].map((locator) => locator.boundingBox()),
+  );
+  await tray.evaluate((node) => node.querySelector('[data-stand-in]').remove());
+  assert.ok(
+    trayBox.x >= chipBox.x + 16,
+    `The tray stays clear of the glyph (${trayBox.x} vs ${chipBox.x})`,
+  );
+  assert.ok(
+    trayBox.x + trayBox.width <= toggleBox.x,
+    `The tray stays left of the toggle (${trayBox.x + trayBox.width} vs ${toggleBox.x})`,
+  );
+  assert.ok(
+    toggleBox.x + toggleBox.width <= chipBox.x + chipBox.width,
+    'The toggle is in the chip',
+  );
+  await chip.evaluate((node) => (node.style.maxWidth = ''));
+  await page.mouse.move(1270, 790);
   assert.equal(await chatButton.getAttribute('aria-current'), 'page');
   assert.equal(await terminalButton.getAttribute('aria-current'), null);
   const marker = toggle.locator('.control-tray-selection');
@@ -108,23 +156,22 @@ try {
   const stored = await page.evaluate(() => window.chatToggleFixture.state().layout_tree);
   assert.equal(stored.tabs[0].view, 'terminal', 'The choice is stored on the tab');
 
-  // Terminal view has no floating chat action: the only Chat control is the tray's.
+  // Terminal view has no floating chat action: the only Chat control is the chip's toggle.
   // Real buttons only: the draggable tab chip is a role=button whose name includes its tray.
-  const chatControls = page.locator('button').filter({ hasText: /chat/i });
-  for (let index = 0; index < (await chatControls.count()); index++) {
-    const control = chatControls.nth(index);
-    assert.ok(
-      await control.evaluate((node) => !!node.closest('.pane-tab-controls')),
-      `Every Chat control lives in a tab tray: ${await control.evaluate((node) => node.outerHTML.slice(0, 200))}`,
+  const chatNamed = (root) =>
+    root.evaluate((node) =>
+      [...node.querySelectorAll('button')]
+        .filter((button) =>
+          /chat/i.test(`${button.getAttribute('aria-label') ?? ''} ${button.textContent}`),
+        )
+        .map((button) => ({
+          inToggle: !!button.closest('.terminal-view-toggle'),
+          html: button.outerHTML.slice(0, 200),
+        })),
     );
-  }
-  assert.equal(
-    await page
-      .locator(`[data-pane-view="term:${agent}"] button`)
-      .filter({ hasText: /chat/i })
-      .count(),
-    0,
-  );
+  for (const control of await chatNamed(page.locator('body')))
+    assert.ok(control.inToggle, `Every Chat control is the tab's toggle: ${control.html}`);
+  assert.deepEqual(await chatNamed(page.locator(`[data-pane-view="term:${agent}"]`)), []);
 
   // Keyboard: the hotkey switches back to the chat and focuses it; nothing is re-attached.
   await page.keyboard.press('Control+Alt+KeyC');
@@ -233,8 +280,37 @@ try {
     shellResizes + 1,
     'Showing the shell claims the size with one resize',
   );
+  // A shell has nothing to switch, so ⌃⌥C reaches the program (ESC ^C) instead of the app.
+  await pane.locator(`[data-pane-view="term:${shell}"] .xterm`).click();
+  const shellStdin = (await forSession(shell, 'stdin')).length;
+  await page.keyboard.press('Control+Alt+KeyC');
+  await page.waitForFunction(
+    ([id, count]) =>
+      window.chatToggleFixture.sent().filter((m) => m.t === 'stdin' && m.session === id).length >
+      count,
+    [shell, shellStdin],
+  );
+  assert.equal((await forSession(shell, 'stdin')).at(-1).data, '\u001b\u0003');
   await chip.click({ position: { x: 12, y: 12 } });
   await chat.waitFor();
+  // AltGr typing a character (Windows reports it as Ctrl+Alt) is text, never the switch,
+  // even where the chat is offered.
+  const altGraph = await chat.evaluate((node) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'ć',
+      code: 'KeyC',
+      ctrlKey: true,
+      altKey: true,
+      modifierAltGraph: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    node.dispatchEvent(event);
+    return { prevented: event.defaultPrevented, altGraph: event.getModifierState('AltGraph') };
+  });
+  assert.deepEqual(altGraph, { prevented: false, altGraph: true }, 'AltGr+C is left alone');
+  await settle();
+  assert.equal(await chat.count(), 1, 'AltGr+C does not switch the view');
 
   // Pictures: the chat and the terminal in both themes, at desktop and phone widths.
   if (process.env.SCREENSHOT_DIR) {
@@ -251,9 +327,15 @@ try {
             path: join(process.env.SCREENSHOT_DIR, `${name}-${label}-${theme}.png`),
           });
         if (label === 'desktop') {
+          await page.mouse.move(1270, 790);
           await reveal();
           await page.waitForTimeout(250);
           await shot('chat-toggle-chat');
+          await chip.evaluate((node) => (node.style.maxWidth = '0px'));
+          await chip.hover();
+          await page.waitForTimeout(300);
+          await shot('chat-toggle-narrow-hover');
+          await chip.evaluate((node) => (node.style.maxWidth = ''));
           await terminalButton.click();
           await shownTerminal.waitFor();
           await page.waitForTimeout(300);

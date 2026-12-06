@@ -57,18 +57,26 @@
   animation: overlay-appear 180ms ease-out;
 }
 
-/* The chat and terminal toggle sits inside a tab's controls tray, so it takes the
-   tray's compact height instead of a standalone tray's padding and button size. */
-.pane-tab-controls .terminal-view-toggle {
+/* The chat and terminal toggle: two icon positions at the tab controls' compact
+   size, whether it sits in a chip or in a lone tab's hover tray. */
+.control-tray.terminal-view-toggle {
   gap: 0;
   padding: 0;
 }
-.pane-tab-controls .terminal-view-toggle > button {
-  width: auto;
+.control-tray.terminal-view-toggle > button {
+  width: 1.25rem;
   height: 1.25rem;
   min-width: 0;
-  padding-inline: 0.5rem;
-  font-size: 0.6875rem;
-  line-height: 1;
-  white-space: nowrap;
+  padding: 0;
+}
+
+/* A chip with the toggle keeps the same clickable title as any other tab, plus the
+   toggle (2.5rem) and the gap before it. Its hover tray opens just left of the
+   toggle, so the toggle stays reachable and three controls still fit inside the
+   chip without covering the glyph or a neighbouring tab. */
+[data-pane-tab][data-view-toggle] {
+  min-width: 10.25rem;
+}
+[data-pane-tab][data-view-toggle] > .pane-tab-controls {
+  right: calc(0.625rem + 2.5rem + 0.25rem);
 }
