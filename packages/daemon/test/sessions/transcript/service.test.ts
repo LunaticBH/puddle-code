@@ -1,0 +1,428 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { transcriptEntrySchema, type Account } from '@puddle/shared';
+import { claudeCode } from '../../../src/agents/claude-code/index.js';
+import { codex } from '../../../src/agents/codex/index.js';
+import { AdapterRegistry } from '../../../src/agents/registry.js';
+import { openDatabase } from '../../../src/db/db.js';
+import { EventStore } from '../../../src/db/stores/events.js';
+import { ApiError } from '../../../src/http/errors.js';
+import {
+  buildTranscriptPage,
+  type TranscriptPage,
+} from '../../../src/sessions/transcript/pages.js';
+import {
+  TRANSCRIPT_EVENT_TYPES,
+  TranscriptService,
+  TranscriptServiceError,
+  type TranscriptSession,
+  type TranscriptServiceDeps,
+} from '../../../src/sessions/transcript/service.js';
+import { ClaudeTranscriptBuilder, textBlock } from '../../helpers/claude-transcript.js';
+
+const REF = '00000000-0000-4000-8000-0000000000c5';
+const KEY = '-synthetic-project';
+const SESSION = '11111111-1111-4111-8111-111111111111';
+const CODEX_SESSION = '22222222-2222-4222-8222-222222222222';
+const TERMINAL_SESSION = '33333333-3333-4333-8333-333333333333';
+const linkable = process.platform !== 'win32';
+
+let root: string;
+let home: string;
+let profilesDir: string;
+let configDir: string;
+let storeDir: string;
+let db: ReturnType<typeof openDatabase>;
+let events: EventStore;
+let sessions: Map<string, TranscriptSession>;
+let accounts: Map<number, Pick<Account, 'config_dir' | 'label'>>;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'puddle-transcript-service-'));
+  home = join(root, 'home');
+  profilesDir = join(home, 'profiles');
+  configDir = join(profilesDir, 'p1', 'accounts', 'claude-code', 'work');
+  storeDir = join(profilesDir, 'p1', 'sessions', 'claude-code', KEY);
+  await mkdir(join(configDir, 'projects'), { recursive: true });
+  await mkdir(storeDir, { recursive: true });
+  // Adoption's layout: the account's project folder links into the profile store.
+  if (linkable) await symlink(storeDir, join(configDir, 'projects', KEY), 'dir');
+  else await mkdir(join(configDir, 'projects', KEY));
+  db = openDatabase(join(root, 'puddle.db'));
+  db.pragma('foreign_keys = OFF');
+  events = new EventStore(db);
+  sessions = new Map([
+    [SESSION, session(SESSION, { account_id: 1 })],
+    [CODEX_SESSION, session(CODEX_SESSION, { agent_type: 'codex', account_id: 1 })],
+    [
+      TERMINAL_SESSION,
+      session(TERMINAL_SESSION, { kind: 'terminal', agent_type: null, account_id: null }),
+    ],
+  ]);
+  accounts = new Map([
+    [1, { config_dir: configDir, label: 'work' }],
+    [2, { config_dir: join(profilesDir, 'p1', 'accounts', 'claude-code', 'home'), label: 'home' }],
+  ]);
+});
+
+afterEach(async () => {
+  db.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+function session(id: string, fields: Partial<TranscriptSession> = {}): TranscriptSession {
+  return {
+    id,
+    kind: 'agent',
+    agent_type: 'claude-code',
+    agent_mode: 'interactive',
+    account_id: 1,
+    agent_session_ref: REF,
+    ...fields,
+  };
+}
+
+function deps(extra: Partial<TranscriptServiceDeps> = {}): TranscriptServiceDeps {
+  return {
+    sessions: {
+      get: (id) => {
+        const found = sessions.get(id);
+        if (!found) throw ApiError.notFound('session', id);
+        return found;
+      },
+    },
+    accounts: {
+      get: (id) => {
+        const found = accounts.get(id);
+        if (!found) throw ApiError.notFound('account', id);
+        return found;
+      },
+    },
+    adapters: new AdapterRegistry([claudeCode, codex]),
+    events,
+    profilesDir,
+    ...extra,
+  };
+}
+
+/** A conversation of `turns` user and assistant pairs, written into the profile store. */
+async function writeTranscript(turns = 3, path = join(storeDir, `${REF}.jsonl`)) {
+  const builder = new ClaudeTranscriptBuilder(REF);
+  for (let turn = 0; turn < turns; turn += 1) {
+    builder.user(`question ${turn}`);
+    builder.assistant([textBlock(`answer ${turn}`)]);
+  }
+  await builder.write(path);
+  return builder;
+}
+
+/** An audit row with a chosen time, as the session service would have written it. */
+function recordAt(sessionId: string, type: string, payload: unknown, at: string): void {
+  db.prepare(`INSERT INTO events (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`).run(
+    sessionId,
+    type,
+    JSON.stringify(payload),
+    at,
+  );
+}
+
+async function errorOf(promise: Promise<unknown>): Promise<TranscriptServiceError> {
+  const error = await promise.then(
+    () => null,
+    (caught: unknown) => caught,
+  );
+  expect(error).toBeInstanceOf(TranscriptServiceError);
+  return error as TranscriptServiceError;
+}
+
+const deferred = () => {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+};
+
+const until = async (check: () => boolean) => {
+  for (let tries = 0; tries < 5000 && !check(); tries += 1)
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  expect(check()).toBe(true);
+};
+
+describe('TranscriptService', () => {
+  it('returns the newest page of an agent session through the account link', async () => {
+    await writeTranscript(3);
+    const page = await new TranscriptService(deps()).page(SESSION, {});
+    expect(page.agent_session_ref).toBe(REF);
+    expect(page.entries.map((entry) => entry.kind)).toEqual(Array(6).fill('message'));
+    for (const entry of page.entries) transcriptEntrySchema.parse(entry);
+    expect(page.events).toEqual([]);
+    expect(page.conflict_copies).toEqual([]);
+    expect(page.older).toBeNull();
+  });
+
+  it('pages older history with a before cursor', async () => {
+    await writeTranscript(10);
+    const service = new TranscriptService(deps());
+    const newest = await service.page(SESSION, { limit: 4 });
+    const older = await service.page(SESSION, { before: newest.older!, limit: 4 });
+    expect(older.entries).toHaveLength(4);
+    expect(older.entries.map((entry) => entry.id)).not.toContain(newest.entries[0]!.id);
+  });
+
+  it('refuses a session whose adapter cannot read transcripts', async () => {
+    const service = new TranscriptService(deps());
+    expect((await errorOf(service.page(CODEX_SESSION, {}))).code).toBe('transcript_unsupported');
+    expect((await errorOf(service.page(TERMINAL_SESSION, {}))).code).toBe('transcript_unsupported');
+    sessions.set(SESSION, session(SESSION, { agent_type: 'not-installed' }));
+    expect((await errorOf(service.page(SESSION, {}))).code).toBe('transcript_unsupported');
+  });
+
+  it('answers unavailable for a session with no conversation, account or file', async () => {
+    const service = new TranscriptService(deps());
+    expect((await errorOf(service.page(SESSION, {}))).code).toBe('transcript_unavailable');
+    await writeTranscript(1);
+    sessions.set(SESSION, session(SESSION, { agent_session_ref: null }));
+    expect((await errorOf(service.page(SESSION, {}))).code).toBe('transcript_unavailable');
+    sessions.set(SESSION, session(SESSION, { account_id: 99 }));
+    expect((await errorOf(service.page(SESSION, {}))).code).toBe('transcript_unavailable');
+    sessions.set(SESSION, session(SESSION, { account_id: null }));
+    expect((await errorOf(service.page(SESSION, {}))).code).toBe('transcript_unavailable');
+  });
+
+  it('lets an unknown session id through as the store refuses it', async () => {
+    const service = new TranscriptService(deps());
+    await expect(service.page('44444444-4444-4444-8444-444444444444', {})).rejects.toBeInstanceOf(
+      ApiError,
+    );
+  });
+
+  it.skipIf(!linkable)('refuses a store link that points outside the profiles folder', async () => {
+    const outside = join(root, 'outside', KEY);
+    await mkdir(outside, { recursive: true });
+    await writeTranscript(2, join(outside, `${REF}.jsonl`));
+    await rm(join(configDir, 'projects', KEY));
+    await symlink(outside, join(configDir, 'projects', KEY), 'dir');
+    const error = await errorOf(new TranscriptService(deps()).page(SESSION, {}));
+    expect(error.code).toBe('transcript_unavailable');
+    expect(error.message).not.toContain(root);
+  });
+
+  it.skipIf(!linkable)(
+    'refuses a transcript name that links to another file in the profile',
+    async () => {
+      const other = join(configDir, 'secret.json');
+      await writeFile(other, '{"type":"user","note":"not a transcript"}\n');
+      await symlink(other, join(storeDir, `${REF}.jsonl`), 'file');
+      const error = await errorOf(new TranscriptService(deps()).page(SESSION, {}));
+      expect(error.code).toBe('transcript_unavailable');
+    },
+  );
+
+  it('maps a stale cursor and a malformed one to their own codes', async () => {
+    await writeTranscript(6);
+    const service = new TranscriptService(deps());
+    const newest = await service.page(SESSION, { limit: 2 });
+    await writeTranscript(1);
+    expect((await errorOf(service.page(SESSION, { before: newest.older! }))).code).toBe(
+      'transcript_cursor_stale',
+    );
+    expect((await errorOf(service.page(SESSION, { before: 'not-a-cursor' }))).code).toBe(
+      'transcript_cursor_invalid',
+    );
+    expect((await errorOf(service.page(SESSION, { limit: 0 }))).code).toBe(
+      'transcript_invalid_request',
+    );
+    expect(
+      (await errorOf(service.page(SESSION, { before: newest.older!, after: newest.newer! }))).code,
+    ).toBe('transcript_invalid_request');
+  });
+
+  it('places switch, migration and resume events with account labels and no ids', async () => {
+    await writeTranscript(3);
+    recordAt(
+      SESSION,
+      'native_switched_to',
+      { cause: 'clear', source_session: CODEX_SESSION, conversation_id: 7 },
+      '2026-12-06T10:00:02.500Z',
+    );
+    recordAt(SESSION, 'migrated', { from_account: 1, to_account: 2 }, '2026-12-06T10:00:03.500Z');
+    recordAt(SESSION, 'resumed', { was_interrupted: true }, '2026-12-06T10:00:04.500Z');
+    recordAt(
+      SESSION,
+      'native_switched_away',
+      { cause: 'resume', target_session: CODEX_SESSION, conversation_id: 8 },
+      '2026-12-06T10:00:05.500Z',
+    );
+    recordAt(SESSION, 'migrated', { from_account: 2, to_account: 42 }, '2026-12-06T10:00:06.000Z');
+    recordAt(SESSION, 'killed', {}, '2026-12-06T10:00:06.500Z');
+    recordAt(CODEX_SESSION, 'resumed', {}, '2026-12-06T10:00:04.000Z');
+
+    const page = await new TranscriptService(deps()).page(SESSION, {});
+    expect(page.events.map(({ id: _id, ...event }) => event)).toEqual([
+      { at: '2026-12-06T10:00:02.500Z', marker: 'switched_from', cause: 'clear' },
+      { at: '2026-12-06T10:00:03.500Z', marker: 'account_switch', from: 'work', to: 'home' },
+      { at: '2026-12-06T10:00:04.500Z', marker: 'resumed' },
+      { at: '2026-12-06T10:00:05.500Z', marker: 'switched_to', cause: 'resume' },
+      { at: '2026-12-06T10:00:06.000Z', marker: 'account_switch', from: 'home', to: null },
+    ]);
+    const text = JSON.stringify(page.events);
+    expect(text).not.toContain(CODEX_SESSION);
+    expect(text).not.toMatch(/_account|_session|conversation/);
+    const ids = page.events.map((event) => event.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('keeps events older than an earlier page off the newest page', async () => {
+    await writeTranscript(10);
+    recordAt(SESSION, 'resumed', {}, '2026-12-06T10:00:01.500Z');
+    recordAt(SESSION, 'resumed', {}, '2026-12-06T10:00:19.500Z');
+    const service = new TranscriptService(deps());
+    const newest = await service.page(SESSION, { limit: 4 });
+    expect(newest.events.map((event) => event.at)).toEqual(['2026-12-06T10:00:19.500Z']);
+    let older: TranscriptPage & { events: { at: string }[] } = newest;
+    const seen = new Set<string>();
+    while (older.older) {
+      older = await service.page(SESSION, { before: older.older, limit: 4 });
+      for (const event of older.events) seen.add(event.at);
+    }
+    expect(seen.has('2026-12-06T10:00:01.500Z')).toBe(true);
+  });
+
+  it('keeps the newest fifty events on the newest page', async () => {
+    await writeTranscript(2);
+    for (let index = 0; index < 60; index += 1)
+      recordAt(
+        SESSION,
+        'resumed',
+        {},
+        new Date(Date.parse('2026-12-06T11:00:00.000Z') + index * 1000).toISOString(),
+      );
+    const page = await new TranscriptService(deps()).page(SESSION, {});
+    expect(page.events).toHaveLength(50);
+    expect(page.events[0]!.at).toBe('2026-12-06T11:00:10.000Z');
+    expect(page.events.at(-1)!.at).toBe('2026-12-06T11:00:59.000Z');
+  });
+
+  it('lists conflict copies beside the transcript on the newest page only', async () => {
+    await writeTranscript(6);
+    await writeFile(join(storeDir, `${REF}.jsonl.home.conflict`), '{}\n');
+    await writeFile(join(storeDir, `${REF}.jsonl.home-2.conflict`), '{}\n');
+    await writeFile(join(storeDir, `00000000-0000-4000-8000-000000000999.jsonl.x.conflict`), '');
+    await writeFile(join(storeDir, `${REF}.jsonl.bad tag.conflict`), '');
+    const service = new TranscriptService(deps());
+    const newest = await service.page(SESSION, { limit: 2 });
+    expect(newest.conflict_copies).toEqual(['home', 'home-2']);
+    const older = await service.page(SESSION, { before: newest.older!, limit: 2 });
+    expect(older.conflict_copies).toEqual([]);
+  });
+
+  it('runs four builds at once, queues thirty-two and refuses the next', async () => {
+    await writeTranscript(1);
+    const gates: Array<() => void> = [];
+    let started = 0;
+    const build: typeof buildTranscriptPage = async (projector, request) => {
+      started += 1;
+      const gate = deferred();
+      gates.push(gate.release);
+      await gate.promise;
+      return buildTranscriptPage(projector, request);
+    };
+    const service = new TranscriptService(deps({ build }));
+    const pages = Array.from({ length: 5 }, () => service.page(SESSION, {}));
+    await until(() => started === 4);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started).toBe(4);
+    gates.shift()!();
+    await until(() => started === 5);
+    await expect(pages[0]).resolves.toMatchObject({ agent_session_ref: REF });
+
+    const more = Array.from({ length: 32 }, () => service.page(SESSION, {}));
+    // Four running and thirty-two waiting: the thirty-seventh is refused at once.
+    expect((await errorOf(service.page(SESSION, {}))).code).toBe('transcript_busy');
+    const rest = [...pages.slice(1), ...more];
+    let finished = 0;
+    for (const promise of rest)
+      promise.then(
+        () => (finished += 1),
+        () => (finished += 1),
+      );
+    while (finished < rest.length) {
+      if (gates.length) gates.shift()!();
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    const settled = await Promise.allSettled(rest);
+    expect(settled.filter((result) => result.status === 'rejected')).toEqual([]);
+    expect(settled.every((result) => result.status === 'fulfilled')).toBe(true);
+    expect(started).toBe(37);
+  }, 30_000);
+
+  it('frees a slot when a build fails', async () => {
+    let calls = 0;
+    const build: typeof buildTranscriptPage = async () => {
+      calls += 1;
+      throw new Error('synthetic failure');
+    };
+    await writeTranscript(1);
+    const service = new TranscriptService(deps({ build }));
+    for (let round = 0; round < 40; round += 1)
+      await expect(service.page(SESSION, {})).rejects.toThrow();
+    expect(calls).toBe(40);
+  });
+});
+
+describe('EventStore.listTypes', () => {
+  it('never returns more than its limit and keeps to its types and window', () => {
+    for (let index = 0; index < 300; index += 1)
+      recordAt(
+        SESSION,
+        index % 3 === 0 ? 'killed' : 'resumed',
+        { n: index },
+        new Date(Date.parse('2026-12-06T10:00:00.000Z') + index * 1000).toISOString(),
+      );
+    recordAt(CODEX_SESSION, 'resumed', {}, '2026-12-06T10:00:30.000Z');
+
+    const oldest = events.listTypes(SESSION, ['resumed'], { limit: 50 });
+    expect(oldest).toHaveLength(50);
+    expect(oldest.every((row) => row.type === 'resumed' && row.session_id === SESSION)).toBe(true);
+    expect(oldest[0]!.created_at).toBe('2026-12-06T10:00:01.000Z');
+
+    const newest = events.listTypes(SESSION, ['resumed'], { limit: 3, newest: true });
+    expect(newest.map((row) => row.created_at)).toEqual([
+      '2026-12-06T10:04:56.000Z',
+      '2026-12-06T10:04:58.000Z',
+      '2026-12-06T10:04:59.000Z',
+    ]);
+
+    const window = events.listTypes(SESSION, ['resumed', 'killed'], {
+      since: '2026-12-06T10:00:10.000Z',
+      until: '2026-12-06T10:00:13.000Z',
+      limit: 50,
+    });
+    expect(window.map((row) => row.created_at)).toEqual([
+      '2026-12-06T10:00:10.000Z',
+      '2026-12-06T10:00:11.000Z',
+      '2026-12-06T10:00:12.000Z',
+    ]);
+
+    expect(events.listTypes(SESSION, ['resumed'], { limit: 100_000 })).toHaveLength(200);
+    expect(events.listTypes(SESSION, ['resumed'], { limit: 0 })).toEqual([]);
+    expect(events.listTypes(SESSION, [], { limit: 10 })).toEqual([]);
+    expect(TRANSCRIPT_EVENT_TYPES).toContain('migrated');
+  });
+
+  it('caps a large limit at its own bound', () => {
+    for (let index = 0; index < 600; index += 1)
+      recordAt(
+        SESSION,
+        'resumed',
+        {},
+        `2026-12-06T10:${String(index % 60).padStart(2, '0')}:00.000Z`,
+      );
+    expect(events.listTypes(SESSION, ['resumed'], { limit: 10_000 }).length).toBeLessThanOrEqual(
+      EventStore.LIST_TYPES_MAX,
+    );
+  });
+});

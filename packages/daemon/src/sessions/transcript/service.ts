@@ -1,0 +1,387 @@
+import { opendir, realpath, stat } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
+import type { Account, Session } from '@puddle/shared';
+import type { AgentAdapter, ChatTranscriptHooks } from '../../agents/adapter.js';
+import { isPathWithin } from '../../agents/accounts/owned-dir.js';
+import type { EventRow, EventStore } from '../../db/stores/events.js';
+import { TranscriptPageError } from './cursor.js';
+import { TranscriptLinesError, type LineFileIdentity } from './lines.js';
+import { buildTranscriptPage, type TranscriptPage } from './pages.js';
+
+/**
+ * The transcript service (roadmap chat-mode 3.3 and 3.4): one page of a
+ * session's chat history, built safely. It finds the session's adapter hook
+ * and account, locates the transcript, checks that its real path lies under
+ * the profiles folder (so nothing outside Puddle's own tree, such as
+ * `~/.claude`, is ever opened), binds every read to the checked file, adds
+ * the placement's switch, migration and resume events and the conflict
+ * copies beside the file, and limits how many pages are built at once.
+ *
+ * Errors are `TranscriptServiceError` with fixed wording, never a path, a
+ * cursor or file content. A session id the store does not know is left to
+ * the store's own error.
+ */
+
+export const TRANSCRIPT_SERVICE_LIMITS = Object.freeze({
+  /** Page builds running at once. */
+  running: 4,
+  /** Page builds waiting for a slot before more are refused as busy. */
+  waiting: 32,
+  /** Events attached to one page. */
+  events: 50,
+  /** Conflict copies listed on the newest page. */
+  conflictCopies: 8,
+  /** Directory entries looked at when listing conflict copies. */
+  conflictScan: 16 * 1024,
+  /** Characters of an account label in an event. */
+  labelChars: 64,
+});
+
+/** The audit event types a page shows as markers (section 3.4). */
+export const TRANSCRIPT_EVENT_TYPES = Object.freeze([
+  'native_switched_to',
+  'native_switched_away',
+  'migrated',
+  'resumed',
+] as const);
+
+export type TranscriptServiceErrorCode =
+  | 'transcript_unsupported'
+  | 'transcript_unavailable'
+  | 'transcript_busy'
+  | 'transcript_cursor_stale'
+  | 'transcript_cursor_invalid'
+  | 'transcript_invalid_request';
+
+const ERROR_TEXT: Record<TranscriptServiceErrorCode, string> = {
+  transcript_unsupported: 'This session has no transcript Puddle can read.',
+  transcript_unavailable: 'The transcript of this session cannot be read.',
+  transcript_busy: 'Too many transcript pages are being read. Try again shortly.',
+  transcript_cursor_stale: 'The transcript changed since this cursor was made.',
+  transcript_cursor_invalid: 'The transcript cursor is not valid for this conversation.',
+  transcript_invalid_request: 'The transcript page request is not valid.',
+};
+
+/** Fixed wording only: never a path, a cursor or file content. */
+export class TranscriptServiceError extends Error {
+  constructor(readonly code: TranscriptServiceErrorCode) {
+    super(ERROR_TEXT[code]);
+    this.name = 'TranscriptServiceError';
+  }
+}
+
+/**
+ * A placement event as the chat shows it. `id` is the audit row number, used
+ * only to drop a duplicate where two pages' windows overlap. No account,
+ * session or conversation id is ever carried: an account switch names the
+ * accounts by their labels at read time, null for one since deleted.
+ */
+export type TranscriptEvent =
+  | { id: number; at: string; marker: 'switched_from' | 'switched_to'; cause: SwitchCause | null }
+  | { id: number; at: string; marker: 'account_switch'; from: string | null; to: string | null }
+  | { id: number; at: string; marker: 'resumed' };
+
+type SwitchCause = 'clear' | 'resume' | 'fork';
+
+/** A page as the service returns it: the page plus events and conflict copies. */
+export interface TranscriptServicePage extends TranscriptPage {
+  events: TranscriptEvent[];
+  /** Labels of `<ref>.jsonl.<label>.conflict` copies beside the file, newest page only. */
+  conflict_copies: string[];
+}
+
+export interface TranscriptPageQuery {
+  before?: string;
+  after?: string;
+  limit?: number;
+}
+
+export type TranscriptSession = Pick<
+  Session,
+  'id' | 'kind' | 'agent_type' | 'agent_mode' | 'account_id' | 'agent_session_ref'
+>;
+
+export interface TranscriptServiceDeps {
+  /** The session, or a throw for an unknown id. */
+  sessions: { get(id: string): TranscriptSession };
+  /** The account, or a throw for an unknown id. */
+  accounts: { get(id: number): Pick<Account, 'config_dir' | 'label'> };
+  adapters: { has(id: string): boolean; get(id: string): AgentAdapter };
+  events: Pick<EventStore, 'listTypes'>;
+  /** `paths.profilesDir`: every transcript's real path must lie under it. */
+  profilesDir: string;
+  /** For tests: the page builder. */
+  build?: typeof buildTranscriptPage;
+  /** For tests: the platform `isPathWithin` compares for. */
+  platform?: NodeJS.Platform;
+}
+
+/** A queue of at most `running` tasks at once and `waiting` more behind them. */
+class Slots {
+  private active = 0;
+  private readonly queue: Array<() => void> = [];
+
+  constructor(
+    private readonly running: number,
+    private readonly waiting: number,
+  ) {}
+
+  /** Runs `task` in a slot, or throws busy at once when the queue is full. */
+  run<T>(task: () => Promise<T>): Promise<T> {
+    if (this.active >= this.running && this.queue.length >= this.waiting)
+      return Promise.reject(new TranscriptServiceError('transcript_busy'));
+    const start = async () => {
+      try {
+        return await task();
+      } finally {
+        this.active -= 1;
+        const next = this.queue.shift();
+        if (next) {
+          this.active += 1;
+          next();
+        }
+      }
+    };
+    if (this.active < this.running) {
+      this.active += 1;
+      return start();
+    }
+    return new Promise<void>((resolve) => this.queue.push(resolve)).then(start);
+  }
+}
+
+const isCursorText = (value: unknown) =>
+  typeof value === 'string' && value.length > 0 && value.length <= 1024;
+
+export class TranscriptService {
+  private readonly slots = new Slots(
+    TRANSCRIPT_SERVICE_LIMITS.running,
+    TRANSCRIPT_SERVICE_LIMITS.waiting,
+  );
+
+  constructor(private readonly deps: TranscriptServiceDeps) {}
+
+  /**
+   * One page of the session's transcript: the newest with no cursor, older
+   * with `before`, appended lines with `after`. Checks that need no file run
+   * before a slot is taken, so a refused request never queues.
+   */
+  page(sessionId: string, query: TranscriptPageQuery): Promise<TranscriptServicePage> {
+    let hooks: ChatTranscriptHooks;
+    let session: TranscriptSession;
+    try {
+      session = this.deps.sessions.get(sessionId);
+      hooks = this.hooksFor(session);
+      checkQuery(query);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.slots.run(() => this.build(session, hooks, query));
+  }
+
+  private hooksFor(session: TranscriptSession): ChatTranscriptHooks {
+    const type = session.agent_type;
+    if (session.kind !== 'agent' || !type || !this.deps.adapters.has(type))
+      throw new TranscriptServiceError('transcript_unsupported');
+    const hooks = this.deps.adapters.get(type).chatTranscript;
+    if (!hooks) throw new TranscriptServiceError('transcript_unsupported');
+    return hooks;
+  }
+
+  private async build(
+    session: TranscriptSession,
+    hooks: ChatTranscriptHooks,
+    query: TranscriptPageQuery,
+  ): Promise<TranscriptServicePage> {
+    const ref = session.agent_session_ref;
+    const account = session.account_id === null ? null : this.account(session.account_id);
+    if (!ref || !account) throw new TranscriptServiceError('transcript_unavailable');
+    const build = this.deps.build ?? buildTranscriptPage;
+    // A file swapped between the check and a read is checked again once.
+    for (let attempt = 0; ; attempt += 1) {
+      const located = await hooks.locate(ref, account).catch(() => null);
+      if (!located) throw new TranscriptServiceError('transcript_unavailable');
+      const target = await this.guard(located, ref);
+      let page: TranscriptPage;
+      try {
+        page = await build(hooks, {
+          path: target.path,
+          ref,
+          before: query.before,
+          after: query.after,
+          limit: query.limit,
+          identity: target.identity,
+        });
+      } catch (error) {
+        if (error instanceof TranscriptLinesError && error.code === 'replaced' && attempt === 0)
+          continue;
+        throw mapError(error);
+      }
+      const newest = query.before === undefined && query.after === undefined;
+      return {
+        ...page,
+        events: this.events(session.id, page, newest),
+        conflict_copies: newest && !page.pending ? await conflictCopies(target.path, ref) : [],
+      };
+    }
+  }
+
+  private account(id: number): Pick<Account, 'config_dir' | 'label'> | null {
+    try {
+      return this.deps.accounts.get(id);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The located file's real path must lie under the real profiles folder and
+   * still be named `<ref>.jsonl`, so a link from the transcript's name to any
+   * other file (inside the profile tree or out of it) is refused. Its device
+   * and inode bind every later read to this file.
+   */
+  private async guard(
+    located: string,
+    ref: string,
+  ): Promise<{ path: string; identity: LineFileIdentity }> {
+    const platform = this.deps.platform ?? process.platform;
+    try {
+      const root = await realpath(this.deps.profilesDir);
+      const real = await realpath(located);
+      const name = basename(real);
+      const expected = `${ref}.jsonl`;
+      const named =
+        platform === 'win32' ? name.toLowerCase() === expected.toLowerCase() : name === expected;
+      if (named && isPathWithin(root, real, platform)) {
+        const info = await stat(real);
+        if (info.isFile()) return { path: real, identity: { dev: info.dev, ino: info.ino } };
+      }
+    } catch {
+      // Fall through to the fixed refusal: never the path or the system message.
+    }
+    throw new TranscriptServiceError('transcript_unavailable');
+  }
+
+  /**
+   * The page's placement events. A page covers events from its earliest entry
+   * on, or from the start when it reaches the start of the file. Its window
+   * is left open towards newer events, so the gap between two pages is never
+   * lost: an event there shows on the older page, and a duplicate on two
+   * pages shares one `id`. The newest page and a page that reaches the end
+   * keep the newest events, others the oldest.
+   */
+  private events(sessionId: string, page: TranscriptPage, newest: boolean): TranscriptEvent[] {
+    let since: string | undefined;
+    if (page.older !== null) {
+      const times = page.entries
+        .map((entry) => (entry.at === null ? NaN : Date.parse(entry.at)))
+        .filter((time) => Number.isFinite(time));
+      if (!times.length) return [];
+      since = new Date(Math.min(...times)).toISOString();
+    }
+    const rows = this.deps.events.listTypes(sessionId, TRANSCRIPT_EVENT_TYPES, {
+      since,
+      limit: TRANSCRIPT_SERVICE_LIMITS.events,
+      newest: newest || page.tail !== null,
+    });
+    const labels = new Map<number, string | null>();
+    const label = (value: unknown): string | null => {
+      if (typeof value !== 'number' || !Number.isSafeInteger(value)) return null;
+      if (!labels.has(value))
+        labels.set(
+          value,
+          this.account(value)?.label.slice(0, TRANSCRIPT_SERVICE_LIMITS.labelChars) ?? null,
+        );
+      return labels.get(value) ?? null;
+    };
+    return rows.map((row) => toEvent(row, label));
+  }
+}
+
+function toEvent(row: EventRow, label: (value: unknown) => string | null): TranscriptEvent {
+  const fields: object = row.payload && typeof row.payload === 'object' ? row.payload : {};
+  const payload = fields as Record<string, unknown>;
+  const at = row.created_at;
+  switch (row.type) {
+    case 'native_switched_to':
+    case 'native_switched_away':
+      return {
+        id: row.id,
+        at,
+        // The new placement shows where it came from, the old one where it went.
+        marker: row.type === 'native_switched_to' ? 'switched_from' : 'switched_to',
+        cause:
+          payload.cause === 'clear' || payload.cause === 'resume' || payload.cause === 'fork'
+            ? payload.cause
+            : null,
+      };
+    case 'migrated':
+      return {
+        id: row.id,
+        at,
+        marker: 'account_switch',
+        from: label(payload.from_account),
+        to: label(payload.to_account),
+      };
+    default:
+      return { id: row.id, at, marker: 'resumed' };
+  }
+}
+
+function checkQuery(query: TranscriptPageQuery): void {
+  const { before, after, limit } = query;
+  if (
+    (before !== undefined && !isCursorText(before)) ||
+    (after !== undefined && !isCursorText(after)) ||
+    (before !== undefined && after !== undefined) ||
+    (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 200))
+  )
+    throw new TranscriptServiceError('transcript_invalid_request');
+}
+
+/** The service's code for an error from the page builder or the line reader. */
+function mapError(error: unknown): unknown {
+  if (error instanceof TranscriptPageError) {
+    if (error.code === 'cursor_stale') return new TranscriptServiceError('transcript_cursor_stale');
+    if (error.code === 'cursor_invalid')
+      return new TranscriptServiceError('transcript_cursor_invalid');
+    return new TranscriptServiceError('transcript_invalid_request');
+  }
+  if (error instanceof TranscriptLinesError) {
+    if (error.code === 'beyond_end') return new TranscriptServiceError('transcript_cursor_stale');
+    if (error.code === 'invalid_range')
+      return new TranscriptServiceError('transcript_invalid_request');
+    return new TranscriptServiceError('transcript_unavailable');
+  }
+  return error;
+}
+
+/**
+ * Labels of the conflict copies an adoption merge kept beside the transcript
+ * (`<ref>.jsonl.<label>.conflict`, `claude-code/share.ts`). Names only: no
+ * copy is opened. At most 16,384 directory entries are looked at and eight
+ * labels returned, sorted.
+ */
+async function conflictCopies(path: string, ref: string): Promise<string[]> {
+  const prefix = `${ref}.jsonl.`;
+  const found: string[] = [];
+  let seen = 0;
+  try {
+    const dir = await opendir(dirname(path));
+    try {
+      for await (const entry of dir) {
+        seen += 1;
+        if (seen > TRANSCRIPT_SERVICE_LIMITS.conflictScan) break;
+        const name = entry.name;
+        if (!name.startsWith(prefix) || !name.endsWith('.conflict')) continue;
+        const tag = name.slice(prefix.length, -'.conflict'.length);
+        if (/^[A-Za-z0-9._-]{1,64}$/.test(tag)) found.push(tag);
+      }
+    } finally {
+      await dir.close().catch(() => undefined);
+    }
+  } catch {
+    return [];
+  }
+  return found.sort().slice(0, TRANSCRIPT_SERVICE_LIMITS.conflictCopies);
+}
