@@ -290,6 +290,18 @@ install/upgrade desktop` runs them silently and `puddle remove desktop` runs the
     the daemon becomes a session-bound attached lease (`daemonLifetime: 'cockpit'`) that stops only
     its own pid. Supervised `remote enable` over SSH starts the supervisor (task, then WMI) and is
     refused `session_bound` only when both fail or the daemon is attached to an SSH session.
+20. **Console windows.** A process with no console (the desktop, a service, a scheduled task, a
+    detached frontend or runtime owner) that starts a console programme without `windowsHide`
+    makes Windows open a visible console window for it, a whole Windows Terminal window when that
+    is the default terminal. Every `child_process` spawn therefore sets `windowsHide`, and
+    `scripts/check-windows-hide.mjs` (run by `pnpm lint`) refuses one that does not unless a
+    `windows-hide-exempt:` comment gives the reason: POSIX-only tools, and GUI programmes that must
+    stay visible (the browser opener `rundll32 url.dll,FileProtocolHandler` and Explorer), since
+    `windowsHide` hands SW_HIDE to the window they open. The terminal CLI's ssh keeps its console,
+    where Windows OpenSSH reads passwords, and the desktop's ssh is hidden because askpass carries
+    its prompts. The detached frontend and the detached test owners keep `detached`: a child that
+    is not detached joins libuv's kill-on-close job and would end with its launcher. Tests are held
+    to a baseline that only goes down (`scripts/lib/windows-hide/test-baseline.json`).
 
 ## Known limitations
 
