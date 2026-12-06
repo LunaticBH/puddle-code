@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -115,20 +116,24 @@ describe('environment check for the manual two-account run', () => {
 
   it('refuses the real home, a link to it, a folder that holds it and a missing HOME', async () => {
     const { input, realHome, root } = safeLinux();
-    for (const home of [realHome, root]) {
-      const result = await checkAcceptanceEnvironment({
-        ...input,
-        env: { ...input.env, HOME: home, PUDDLE_HOME: join(home, '.puddle') },
-      });
-      expect(ids(result)).toEqual(['home']);
-    }
+    // The real home's .puddle is also refused as PUDDLE_HOME.
+    const real = await checkAcceptanceEnvironment({
+      ...input,
+      env: { ...input.env, HOME: realHome, PUDDLE_HOME: join(realHome, '.puddle') },
+    });
+    expect(ids(real)).toEqual(['home', 'puddle_home']);
+    const holder = await checkAcceptanceEnvironment({
+      ...input,
+      env: { ...input.env, HOME: root, PUDDLE_HOME: join(root, '.puddle') },
+    });
+    expect(ids(holder)).toEqual(['home']);
     const link = join(scratch(), 'link');
     symlinkSync(realHome, link);
     const linked = await checkAcceptanceEnvironment({
       ...input,
       env: { ...input.env, HOME: link, PUDDLE_HOME: join(link, '.puddle') },
     });
-    expect(ids(linked)).toEqual(['home']);
+    expect(ids(linked)).toEqual(['home', 'puddle_home']);
     const missing = join(root, 'not-there');
     const absent = await checkAcceptanceEnvironment({
       ...input,
@@ -171,6 +176,7 @@ describe('environment check for the manual two-account run', () => {
       },
       realpath: (path: string) => path,
       isDirectory: () => true,
+      listDirectory: () => [],
       userManagerReachable: () => {
         asked = true;
         return true;
@@ -188,6 +194,7 @@ describe('environment check for the manual two-account run', () => {
       realHome: 'C:\\Users\\owner',
       realpath: (path: string) => path,
       isDirectory: () => true,
+      listDirectory: () => [],
     };
     const env = { HOME: 'C:\\Temp\\accept', PUDDLE_HOME: 'C:\\Temp\\accept\\.puddle' };
     expect(ids(await checkAcceptanceEnvironment({ ...windows, env }))).toEqual(['home']);
@@ -198,7 +205,35 @@ describe('environment check for the manual two-account run', () => {
       ...windows,
       env: { ...both, PUDDLE_HOME: 'C:\\Users\\owner\\.puddle' },
     });
-    expect(ids(result)).toEqual(['home']);
+    expect(ids(result)).toEqual(['home', 'puddle_home']);
+  });
+
+  it('refuses a HOME that already holds anything, such as an earlier run or a linked .puddle', async () => {
+    const { input, home } = safeLinux();
+    writeFileSync(join(home, 'leftover'), '');
+    const stray = await checkAcceptanceEnvironment(input);
+    expect(ids(stray)).toEqual(['home']);
+    expect(stray.problems[0]!.message).toContain('empty');
+    rmSync(join(home, 'leftover'));
+    mkdirSync(join(home, '.puddle'));
+    expect(ids(await checkAcceptanceEnvironment(input))).toEqual(['home']);
+  });
+
+  it('refuses a PUDDLE_HOME that resolves into the real Puddle home', async () => {
+    const { input, realHome, home } = safeLinux();
+    const realPuddle = join(realHome, '.puddle');
+    mkdirSync(realPuddle);
+    symlinkSync(realPuddle, join(home, '.puddle'));
+    const linked = await checkAcceptanceEnvironment(input);
+    expect(ids(linked).sort()).toEqual(['home', 'puddle_home']);
+    // A throwaway HOME placed inside the real .puddle is just as unsafe, even while empty.
+    const inner = join(realPuddle, 'scratch');
+    mkdirSync(inner);
+    const nested = await checkAcceptanceEnvironment({
+      ...input,
+      env: { ...input.env, HOME: inner, PUDDLE_HOME: join(inner, '.puddle') },
+    });
+    expect(ids(nested)).toEqual(['puddle_home']);
   });
 
   it('refuses macOS, where the installer would restart the real launchd job', async () => {
@@ -422,5 +457,19 @@ describe('installing the recorder into an account folder', () => {
 
     rmSync(settings);
     expect(() => installRecorder(configDir, out, options(puddleHome))).toThrow(/settings.json/);
+  });
+
+  it('refuses and keeps a concurrent write by Puddle made while the recorder was being added', () => {
+    const { puddleHome, configDir } = account();
+    const settings = join(configDir, 'settings.json');
+    const concurrent = JSON.stringify({ cleanupPeriodDays: 3650, hooks: { Stop: [] } });
+    expect(() =>
+      installRecorder(configDir, join(puddleHome, 'hooks.jsonl'), {
+        ...options(puddleHome),
+        beforeReplace: () => writeFileSync(settings, concurrent),
+      }),
+    ).toThrow(/changed/);
+    expect(readFileSync(settings, 'utf8')).toBe(concurrent);
+    expect(readdirSync(configDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 });

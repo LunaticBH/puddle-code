@@ -21,10 +21,12 @@ import {
   appendFileSync,
   constants,
   lstatSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
@@ -79,6 +81,24 @@ function defaultRealpath(value) {
     return realpathSync(value);
   } catch {
     return null;
+  }
+}
+
+/**
+ * The real path of `value`, resolved through its nearest existing ancestor
+ * when it does not exist yet, so a link anywhere above it is followed.
+ */
+function resolveThroughAncestor(value, realpath, platform) {
+  const api = pathApi(platform);
+  let current = normalised(value, platform);
+  const tail = [];
+  for (;;) {
+    const real = realpath(current);
+    if (real) return api.join(real, ...tail.reverse());
+    const parent = api.dirname(current);
+    if (parent === current) return api.join(current, ...tail.reverse());
+    tail.push(api.basename(current));
+    current = parent;
   }
 }
 
@@ -151,6 +171,7 @@ export async function checkAcceptanceEnvironment(input) {
   const platform = input.platform ?? process.platform;
   const realpath = input.realpath ?? defaultRealpath;
   const isDirectory = input.isDirectory ?? defaultIsDirectory;
+  const listDirectory = input.listDirectory ?? ((value) => readdirSync(value));
   const userManagerReachable = input.userManagerReachable ?? defaultUserManagerReachable;
   const isPortFree = input.portFree ?? portFree;
   const find = input.findOnPath ?? ((name) => findOnPath(name, env, platform));
@@ -221,6 +242,20 @@ export async function checkAcceptanceEnvironment(input) {
           'write nothing into your own home.';
       } else if (isInside(ownerReal, homeReal, platform)) {
         homeReason = 'HOME contains your real home folder. Use a new empty folder.';
+      } else {
+        let entries = null;
+        try {
+          entries = listDirectory(homeReal);
+        } catch {
+          // Reported below.
+        }
+        if (entries === null) {
+          homeReason = 'HOME cannot be listed. Use a new empty folder.';
+        } else if (entries.length > 0) {
+          homeReason =
+            'HOME is not empty. Use a new empty folder for every run, so no earlier install or ' +
+            'linked .puddle folder can send the installer into a real Puddle home.';
+        }
       }
     }
   }
@@ -233,6 +268,19 @@ export async function checkAcceptanceEnvironment(input) {
         'puddle_home',
         `PUDDLE_HOME must be ${expected}, the .puddle folder inside the throwaway HOME.`,
       );
+    } else {
+      const target = resolveThroughAncestor(env.PUDDLE_HOME, realpath, platform);
+      const ownerPuddle = resolveThroughAncestor(
+        api.join(input.realHome, '.puddle'),
+        realpath,
+        platform,
+      );
+      if (isInside(target, ownerPuddle, platform)) {
+        refuse(
+          'puddle_home',
+          'PUDDLE_HOME resolves into your real Puddle home. Use a new empty folder outside it.',
+        );
+      }
     }
   }
 
@@ -371,7 +419,38 @@ export function installRecorder(configDir, out, options = {}) {
     mode: stat.mode & 0o777,
     flag: 'wx',
   });
-  renameSync(temporary, file);
+  try {
+    options.beforeReplace?.();
+    // Puddle's own writers (status hooks, the retention floor, the shared config)
+    // replace this file too. A change since the read above would be lost, so refuse.
+    if (!unchangedSince(file, stat, text)) {
+      throw new Error('settings.json changed while the recorder was being added. Run it again.');
+    }
+    renameSync(temporary, file);
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Already gone.
+    }
+    throw error;
+  }
+}
+
+function unchangedSince(file, before, text) {
+  let now;
+  try {
+    now = lstatSync(file);
+  } catch {
+    return false;
+  }
+  return (
+    now.isFile() &&
+    now.ino === before.ino &&
+    now.size === before.size &&
+    now.mtimeMs === before.mtimeMs &&
+    readFileSync(file, 'utf8') === text
+  );
 }
 
 async function readStdin() {

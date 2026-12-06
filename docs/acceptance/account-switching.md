@@ -480,6 +480,7 @@ Each package adds its test files, the harness and the result here.
 - Run by hand in the WSL clone, not as a test: the check refused the clone's own shell (real `HOME`, `PUDDLE_HOME` outside it, no `claude`) and passed a throwaway `HOME` with a fake `claude` on `PATH`. This WSL's systemd user manager was not reachable from that shell ("Failed to connect to bus"), so the `systemd_user` refusal was seen only through the injected probe.
 - Neighbour: `packages/cli/test/installation/install-script.test.ts` (with the new file, 2 files and 50 tests passed). No daemon, adapter or web code changed, so `test/agents/` and `terminal-agent-monitor.test.ts` were not rerun.
 - `pnpm typecheck` and `pnpm lint` exit 0.
+- Review fixes (22 tests now). The check refuses a `HOME` that is not empty (a stray file, an earlier `.puddle`) and a `PUDDLE_HOME` that resolves into the real `~/.puddle`, through a link or because `HOME` sits inside it. The real home, a link to it and a Windows `HOME` equal to the real profile now also get the `puddle_home` refusal. `install-recorder` refuses, keeps a write made between its read and its rename and leaves no temporary file. The three new cases failed before the fix. With the neighbour, 2 files and 53 tests passed.
 
 ## Manual script
 
@@ -493,7 +494,7 @@ For the parts that need real logins. It runs last, on the `integration` branch, 
 - A throwaway `HOME` hides `~/.local/bin`, so `claude` must be on `PATH`.
 - A coding agent's variables (`CLAUDECODE`, `CLAUDE_CODE_*`) reach every agent the daemon starts and stop Claude writing a resumable transcript. A Puddle terminal's `PUDDLE_AGENT_*` variables do the same harm. API keys would make the login checks describe the key, not the subscription.
 
-`node scripts/acceptance/account-switching.mjs check` refuses each of these. It starts nothing, reads no credential file and prints variable names, never values. Run it right before the launch, in the shell the launch uses.
+`node scripts/acceptance/account-switching.mjs check` refuses each of these. It also refuses a `HOME` that is not empty and a `PUDDLE_HOME` that resolves into the real `~/.puddle`, so a reused folder or a linked `.puddle` never sends the installer into the real Puddle home. Use a new empty folder for every run. It starts nothing, reads no credential file and prints variable names, never values. Run it right before the launch, in the shell the launch uses.
 
 ### Set-up in WSL or Linux
 
@@ -504,13 +505,13 @@ cd <puddle checkout>                      # on the integration branch
 pnpm install && pnpm build && pnpm build:tarball
 scratch=$(mktemp -d) && echo "$scratch"   # note this path
 env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS \
-  HOME="$scratch" PUDDLE_HOME="$scratch/.puddle" DISABLE_AUTOUPDATER=1 \
+  SCRATCH="$scratch" HOME="$scratch" PUDDLE_HOME="$scratch/.puddle" DISABLE_AUTOUPDATER=1 \
   bash --noprofile --norc
 node scripts/acceptance/account-switching.mjs check
 node packages/cli/dist/index.js launch --tarball dist-release/puddled-v*.tar.gz --foreground --no-upgrade
 ```
 
-Open the address the launch prints. Keep this terminal open. For the commands in the steps, open a second plain terminal, `cd` to the checkout and enter the same shell with the same `env -u … bash --noprofile --norc` line, using the noted path.
+Open the address the launch prints. Keep this terminal open. For the commands in the steps, open a second plain terminal, `cd` to the checkout, set `scratch=<noted path>` and enter the same shell with the same `env -u … bash --noprofile --norc` line. Inside that shell the path is `$SCRATCH`. The outer shell's `$scratch` is not passed in.
 
 ### Set-up natively on Windows (integration branch only)
 
@@ -544,7 +545,7 @@ In the second terminal, after step 2, set `P` to the test profile's folder (`ls 
 9. **Auto-continue.** Both signed in, one of them near its usage limit. With no session running, add the recorder to both accounts: `node scripts/acceptance/account-switching.mjs install-recorder "$A" "$HOME/hooks.jsonl"`, then the same for `$B`. It appends one `StopFailure` and one `Notification` hook group to each `settings.json` and keeps every other key. It records each payload's key names, `hook_event_name`, `error`, `error_details`, `notification_type` and `message`, cut to 500 characters, and nothing else. Turn on "Continue on another account at a usage limit" in Settings → Sessions. Work in a session on the account nearer its limit until it is reached. Record the exact limit line on screen (fact 1), the `StopFailure` line in `$HOME/hooks.jsonl` (fact 2), and whether Claude shows "Continuing automatically at …" and a `Notification` line with a `quota_auto_resume` type (fact 3). Expected: a limit badge on the session's sidebar row. Once the turn ends, the session moves to the other account by itself, the continue message is its first prompt there and Claude starts working on it (fact 11). Claude's own countdown does not act afterwards. If nothing moves within a minute of the turn ending, record the notice ("Auto-continue did not switch" and its reason) and the `StopFailure` line. Auto-continue acts only on the hook's classification, so a payload Puddle does not recognise leaves the session where it is, and that payload is the finding.
 10. **Guards.** Both accounts at their limits. Expected: one "Auto-continue did not switch" notice per limit, and no switching back and forth. Within 30 minutes of a switch, no second automatic switch of the same session.
 11. **Report.** Record each fact's result in "Still to confirm" with the Claude version, and mismatches under the package they concern. Pattern or payload fixes go into the Claude adapter comment.
-12. **Tear down.** Archive the sessions in the UI, press Ctrl+C in the launch terminal, then stop the daemon with `kill "$(cat "$PUDDLE_HOME/puddled.pid")"`. `pgrep -af "$HOME"` must list nothing of the run before you delete the throwaway folder. The folder holds both test logins, so delete it yourself when done (`rm -rf "$scratch"`, or `Remove-Item -Recurse $scratch` on Windows). Start the real daemon again.
+12. **Tear down.** Archive the sessions in the UI and press Ctrl+C in the launch terminal. The folder holds both test logins, so delete it yourself once every process of the run has ended. In WSL or Linux, inside the run's shell, stop the daemon with `kill "$(cat "$PUDDLE_HOME/puddled.pid")"`. `pgrep -af "$SCRATCH"` must list nothing. Stop anything it lists with `kill <pid>`. Then type `exit` in both terminals and, in the outer shell where `$scratch` is set, run `rm -rf "$scratch"`. `ls -d "$scratch"` must then fail. On Windows, in the run's PowerShell window, run `Stop-Process -Id (Get-Content "$env:PUDDLE_HOME\puddled.pid")`. Then `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$scratch*" } | Select-Object ProcessId, Name` must list nothing. Stop anything it lists with `Stop-Process -Id <id>`. Then run `Remove-Item -Recurse -Force $scratch`, and `Test-Path $scratch` must print `False`. Start the real daemon again.
 
 ### Facts and steps
 
@@ -577,7 +578,8 @@ Each package lists here what it could not verify and why.
 - The `systemd_user` refusal on a host whose user manager answers. The WSL clone's manager did not answer from the test shell, so only the injected probe refused.
 - Windows. The check's win32 branch ran only with injected paths on Linux. That `os.userInfo().homedir` names the real profile when `USERPROFILE` is changed, and that Puddle and Claude honour `USERPROFILE` and `HOME`, were not checked. The recorder's hook command uses POSIX quoting and was not run by Claude on Windows.
 - Claude running the recorder hook. That 2.1.303 accepts the added `StopFailure` and `Notification` groups beside Puddle's, and which fields its payloads carry, is what step 9 finds out.
-- `install-recorder` racing Puddle's own writers. It does an atomic rename but no change detection, so the script runs it while no session runs on that account.
+- `install-recorder` racing Puddle's own writers. Before its atomic rename it checks that `settings.json` is unchanged since its read (inode, size, modification time and text) and refuses otherwise. A write between that check and the rename is still lost, so the script runs it while no session runs on that account.
+- The Windows teardown. `Stop-Process` with the pid file and the `Win32_Process` command-line check were not run. Whether a native daemon writes `puddled.pid` on win32 is a question for the `integration` branch.
 - The step texts on a real host: menu names, notices and the Compare accounts panel were taken from the code and the fixture checks, not from a running daemon.
 
 ### P17

@@ -875,3 +875,9 @@ Taken 2026-12-05.
 - Section 9 asked for the `StopFailure` payload "from the hook log". No such log exists: the turn hook forwards only `error_details || error`. The script adds a recorder (`install-recorder`) that appends a `StopFailure` and a `Notification` group to an account's `settings.json` beside Puddle's, and records key names plus the error and notification fields only, for facts 1 to 3.
 - The fact list's ids are kept. The script maps each to a step and the account it needs. No fact was confirmed in P18.
 - No CHANGELOG line: nothing a user of Puddle sees changed. No SPEC change, for the same reason.
+
+2026-12-06, P18 review:
+
+- The set-up's `scratch` variable was not exported, so inside the run's shell the teardown's `rm -rf "$scratch"` deleted nothing and left both test logins in the temporary folder. The inner shell now gets the path as `SCRATCH`, and the folder is deleted from the outer shell after both terminals exit. The Windows teardown gained a `Stop-Process` line and a command-line check for leftover processes before `Remove-Item`.
+- The check compared `HOME` and `PUDDLE_HOME` as text only. A reused folder whose `.puddle` linked to the real one passed. It now refuses a `HOME` that is not empty and a `PUDDLE_HOME` that resolves into the real `~/.puddle`.
+- `install-recorder` could drop a write Puddle made to `settings.json` between its read and its rename. It now rechecks the file before the rename and refuses on any change. The remaining window between that check and the rename stays covered by the rule that no session runs on the account.
