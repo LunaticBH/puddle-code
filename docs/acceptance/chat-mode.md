@@ -113,6 +113,16 @@ All runs in the WSL (Linux) clone of `chat-mode`.
 - Re-check at `6ef95d46`: `pnpm typecheck` and `pnpm lint` exit 0. The transcript, Claude adapter, route, profile access, script, migration and database tests: 22 daemon files passed and 1 failed (`transcript-io`, the baseline failure), 343 tests passed. The shared project: 45 files and 252 tests passed. The connector project: 18 files and 97 tests passed.
 - Nothing in this batch ran on Windows, in a browser or against a real Claude transcript.
 
+### Merge of upstream `0a8fd1f0` (2026-12-06, same clone)
+
+- Upstream added three commits: lower SSH bandwidth use, terminal fitting when a divider drag ends, and terminals that stay responsive during release cleanup. They are merged in `67ac7cd0`. `CHANGELOG.md` and `packages/web/package.json` conflicted and both sides are kept. The auto-continue pause test now passes `clients` as a list, as upstream's `daemonUpdatePause` takes it. The protocol stays 28.45.
+- At `67ac7cd0`: `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 769 test files passed, 6 failed and 16 skipped. 5932 tests passed, 7 failed and 43 skipped.
+- `legacy-transition`, `executable` and `transcript-io` are in the recorded baseline. `runtime/lifecycle/terminal-launch` failed with `runtime_memory_unavailable` and `runtime/lifecycle/agent-launch` with a wait timeout. Both are recorded timing flakes. `preflight-owner` passed.
+- `web test/ports/forward-link.test.ts` is a new upstream failure. Upstream added an `accept` header in `packages/web/src/lib/transport/api.ts` and its test still expects the old headers. This branch does not differ from upstream in either file.
+- `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. 25 tests passed, 1 failed and 1 skipped. `e2e/updates/frontend-inspection.test.ts` expects two helper calls and sees three. Upstream's new `host-control-helper.ts` checks for the helper before it uploads it, and upstream did not update this test. This branch does not differ from upstream in `packages/cli/src/lib/auth` or `packages/cli/e2e`. Before the merge e2e passed 26 of 26.
+- Neither upstream failure is fixed here, so that a later upstream fix merges cleanly.
+
 ## Not tested
 
 - The script has not been run on a real Claude Code session. R1 to R7 need the owner and one signed-in account.
