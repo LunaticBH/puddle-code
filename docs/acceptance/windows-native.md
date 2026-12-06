@@ -972,3 +972,18 @@ run again.
 
 Not verified: the every-OS cases on Linux (the new process listing test, the new host case and
 the nine files with their POSIX inputs) are to be run there. No real agent CLI was started.
+
+Review follow-ups (on top of `cbfd3182`):
+
+- `processesBelow` accepts a root as a `ProcessRoot` with its recorded `createdAtMs` or a
+  `notAfterMs` bound. On Windows a root whose table entry fails either check, or withholds its
+  creation time, is not walked. Bare pids keep the unchecked walk, and POSIX ignores the fields
+  because `ps` gives no creation time. The sidecar pids in `runtimeProcessRoots` are never cleared
+  after a sidecar exits, so they can name a reused pid for any length of time: a caller that passes
+  the listing on must check those roots live or give their identity.
+- Open limitation, owned by no stage 3 package: Windows owners cannot give agents mouse tracking,
+  because the console host consumes DECSET 1002 and 1006 (node-pty 1.1, Windows 11). On Windows
+  `segment-continuity.test.ts` asserts the modes are absent, so a console host that passes them
+  through fails that case and the ordinary assertions are then restored there.
+- The real-owner case in `network/process-listing.test.ts` has its marker child write its own pid
+  to a temporary file, and stops it from there whether or not the listing found it.

@@ -165,10 +165,17 @@ describe('native lifecycle history continuity', () => {
     // Windows: the console host consumes a programme's mouse-mode requests
     // (DECSET 1002/1006) instead of passing them to the PTY's output (node-pty
     // 1.1's ConPTY on Windows 11, checked 2026-12-06), so there is no mode
-    // for the frozen screen to keep.
+    // for the frozen screen to keep. No stage 3 package owns this: it is an
+    // open limitation in docs/acceptance/windows-native.md (Windows owners
+    // cannot give agents mouse tracking). The win32 branch asserts the modes
+    // are absent, so a console host that passes them through fails here and
+    // the ordinary assertions must then be restored on Windows.
     if (process.platform !== 'win32') {
       expect(current.data).toContain('?1006h');
       expect(current.data).toContain('?1002h');
+    } else {
+      expect(current.data).not.toContain('?1006h');
+      expect(current.data).not.toContain('?1002h');
     }
     const observed = await next.request({ t: 'events', after: 0 });
     if (observed.t !== 'events' || observed.page.gap) throw new Error('Incomplete history');
