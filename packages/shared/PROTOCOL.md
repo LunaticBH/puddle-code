@@ -24,8 +24,9 @@ the rule is unchanged (`/`-rooted, no NUL), so a POSIX owner refuses every Windo
 The rule follows the platform the record is parsed on. 1.3 also adds the owner
 supervision kind `windows` to the private `supervisor.json` record
 (`runtimeSupervisorSchema.kind`), for an owner the resident Windows supervisor
-parents. Its name keeps the `.process` suffix that any kind other than systemd or
-launchd takes, and its domain is null. Nothing records that kind yet: dispatch and
+parents (its private pipe is described under "Private Windows supervisor pipe" below).
+Its name keeps the `.process` suffix that any kind other than systemd or
+launchd takes, and its domain is null. Nothing records that kind yet: the daemon's dispatch and
 removal through the supervisor arrive later, and until then a `windows` record is
 refused for dispatch, and its removal is never taken as proven. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
@@ -1661,6 +1662,32 @@ Its introduction changes no wire shape or protocol version.
   session requests and response shapes are unchanged. This changes the default
   policy, not the meaning of a supplied value; daemon/frontend remains 22.0 and
   remote protocol remains 3.
+
+## Private Windows supervisor pipe
+
+The resident Windows supervisor (`daemon/src/supervision/windows/`, native Windows
+port stage 2) serves `ipcPath(home, 'supervisor')`, one per home. Its contract,
+`api/connection/supervisor-control.ts`, is versioned on its own (`v: 1`) and changes
+neither the application nor the runtime protocol. Each connection carries one JSON
+line each way, at most 128 KiB. A request is `{v, t, challenge, runtime_id?}` with `t`
+one of `status`, `start-runtime`, `stop-runtime`, `runtimes` and `shutdown`, and
+`runtime_id` present exactly for the two runtime verbs. The answer is
+`{t: 'supervisor', v, proof, pid, created_at_ms, stopping, contained, runtimes?,
+outcome?, message?}`, where `proof` is `ipcProof(home, 'supervisor', challenge)` and a
+client believes nothing without it. `runtimes` lists at most 512 owners as
+`{runtime_id, pid, created_at_ms, state, exit_code?}`, `state` being `starting`,
+`running`, `stopping` or `exited`. `outcome` (`accepted`, `already` or `refused`)
+answers the runtime verbs. A request for another version or an unknown verb is
+answered `{t: 'error', proof, code: 'unsupported'}`, and a malformed known verb
+`code: 'invalid_request'`, so a newer client can tell an older supervisor apart and
+replacing a supervisor is always safe for its owners. `contained` is true while the
+supervisor runs in a job that would end its owners with it (one that kills on close,
+or one its ConPTY helper cannot show is safe), and `start-runtime` is then refused.
+`start-runtime` starts a dispatched `windows` owner at most once (its
+`owner-process.json`, written before the spawn, says it was started), `stop-runtime`
+answers once the owner has exited and its consoles were reaped and is idempotent, and
+`shutdown` closes the pipe and leaves every owner running. Nothing connects to it yet:
+the daemon's selection and dispatch through it arrive in stage 2's last package.
 
 ## Remote transport
 

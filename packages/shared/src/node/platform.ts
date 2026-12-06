@@ -83,3 +83,11 @@ export {
   type WindowsTaskState,
 } from './windows-tasks.js';
 export { currentWindowsUserSid, readCurrentWindowsUserSid } from './windows-acl.js';
+export {
+  daemonEnvironment,
+  LOG_ROTATE_BYTES,
+  openRotated,
+  supervisorRequest,
+  type SupervisorAnswer,
+  type SupervisorRequestOptions,
+} from './windows-supervision.js';
