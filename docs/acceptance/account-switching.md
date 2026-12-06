@@ -482,6 +482,15 @@ Each package adds its test files, the harness and the result here.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 - Review fixes (22 tests now). The check refuses a `HOME` that is not empty (a stray file, an earlier `.puddle`) and a `PUDDLE_HOME` that resolves into the real `~/.puddle`, through a link or because `HOME` sits inside it. The real home, a link to it and a Windows `HOME` equal to the real profile now also get the `puddle_home` refusal. `install-recorder` refuses, keeps a write made between its read and its rename and leaves no temporary file. The three new cases failed before the fix. With the neighbour, 2 files and 53 tests passed.
 
+### Batch run after P17 and P18 (2026-12-06, same clone)
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 757 test files passed, 6 failed and 16 skipped. 5750 tests passed, 7 failed and 43 skipped.
+- `legacy-transition`, `executable` and `transcript-io` are in the recorded baseline. `huddle/controller/removal` failed with "database is locked", `huddle/triggers/completions/execution` with "Huddle adoption observation timed out" and `runtime/lifecycle/agent-launch` with "waitFor timed out". Those are the three timing classes recorded after earlier batches. Each error line was read in the shard logs. None of these files was touched by P17 or P18.
+- `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
+- Re-check of the final tip: `pnpm typecheck` and `pnpm lint` exit 0. The carry and migration files, `agents/accounts/` and `sessions/session-service.test.ts`: 23 daemon files and 403 tests passed. The script's test file with `installation/install-script.test.ts`: 2 CLI files and 53 tests passed.
+- The WSL clone used for these runs has `claude` on `PATH` and a systemd user manager that does not answer, so the set-up below can run there as written. Nobody has run it.
+
 ## Manual script
 
 For the parts that need real logins. It runs last, on the `integration` branch, in WSL or natively on Windows (roadmap D11). The owner does every login and runs every command. No step reads a credential file. Record structure only: key names, file and folder names, states and the exact limit and error texts. Never record conversation text. Each step says which account must be signed in and which facts from "Still to confirm" it settles.
