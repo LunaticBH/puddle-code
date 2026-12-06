@@ -1,5 +1,6 @@
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { findExecutable } from '@puddle/shared/node/platform';
 
 /**
  * Writes a fake command `name` into `dir` that runs `nodeSource`, an ES
@@ -56,4 +57,20 @@ function npmCmdShim(script: string): string {
     `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*`,
     '',
   ].join('\r\n');
+}
+
+/**
+ * Fails unless `name`, looked up on `path` as the code under test will look it
+ * up, is a launcher inside `dir`, the test's own temporary directory. Agent
+ * tests call it before launching, so a fake that went missing can never fall
+ * through to a real CLI installed on the machine (on Windows the default agent
+ * search path names the directory of a real `claude.exe`).
+ */
+export function assertFakeExecutable(name: string, path: string, dir: string): string {
+  const found = findExecutable(name, { path });
+  const rest = found === null ? null : relative(dir, found);
+  if (found === null || rest === null || rest.split(sep)[0] === '..' || isAbsolute(rest)) {
+    throw new Error(`${name} resolves to ${found ?? 'nothing'}, outside the test directory ${dir}`);
+  }
+  return found;
 }

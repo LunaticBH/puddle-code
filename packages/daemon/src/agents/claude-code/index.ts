@@ -2,7 +2,6 @@ import { inspectClaudeJob, observeClaudeJobs } from './jobs/store.js';
 import { prepareClaudeInteractive } from './control.js';
 import { prepareClaudeHeadless } from './headless.js';
 import { claudeRuntimeAssets } from './runtime-assets.js';
-import { execFile } from 'node:child_process';
 import {
   closeSync,
   existsSync,
@@ -16,7 +15,7 @@ import {
 } from 'node:fs';
 import { cp, open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { agentEnv, execAgent } from '../agent-process.js';
 import type { AgentAdapter } from '../adapter.js';
 import { discoverClaudeRef, transcriptFiles, transcriptHead } from './transcript-files.js';
 import { claudeUsage } from './usage.js';
@@ -27,8 +26,6 @@ import { fetchSubscriptionUsage } from './usage-cli.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { lastJsonlOutput } from '../notification-output.js';
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Claude Code adapter.
@@ -173,8 +170,8 @@ export const claudeCode: AgentAdapter = {
 
   async checkLoggedIn(account) {
     try {
-      const { stdout } = await execFileAsync('claude', ['auth', 'status'], {
-        env: { ...process.env, CLAUDE_CONFIG_DIR: account.config_dir },
+      const { stdout } = await execAgent('claude', ['auth', 'status'], {
+        env: agentEnv({ CLAUDE_CONFIG_DIR: account.config_dir }),
         timeout: 15_000,
       });
       const status = JSON.parse(stdout) as { loggedIn?: boolean };

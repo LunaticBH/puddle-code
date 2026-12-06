@@ -1,12 +1,10 @@
-import { execFile } from 'node:child_process';
 import { constants, closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { connect } from 'node:net';
 import { isAbsolute, join } from 'node:path';
-import { promisify } from 'node:util';
 import { privatePath } from '@puddle/shared/node';
+import { agentEnv, execAgent } from '../../agent-process.js';
 import { AgentLaunchError } from '../../launch-error.js';
 
-const exec = promisify(execFile);
 export interface ClaudeDaemon {
   socket: string;
   auth: string;
@@ -67,11 +65,10 @@ export async function inspectClaudeDaemon(
   env?: Record<string, string>,
 ): Promise<ClaudeDaemon> {
   try {
-    const { stdout } = await exec('claude', ['daemon', 'status'], {
-      env: { ...process.env, ...env, CLAUDE_CONFIG_DIR: configDir },
+    const { stdout } = await execAgent('claude', ['daemon', 'status'], {
+      env: agentEnv({ ...env, CLAUDE_CONFIG_DIR: configDir }),
       timeout: 5000,
       maxBuffer: 64 * 1024,
-      encoding: 'utf8',
     });
     const directory = /^\s*sock dir:\s*([^\r\n]+)$/m.exec(stdout)?.[1]?.trim();
     if (!directory || !isAbsolute(directory)) throw new Error('Native socket was not observed');

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { deleteEnv } from '@puddle/shared/node/platform';
+import { agentEnv, execAgent } from './agent-process.js';
 import { AgentLaunchError } from './launch-error.js';
 import {
   readVersionObservation,
@@ -10,7 +10,14 @@ import {
   type CliVersion,
 } from './version-cache.js';
 
-const execFileAsync = promisify(execFile);
+/**
+ * The probe's bound. A Windows CLI that is an npm shim starts Node cold, and
+ * Defender's first scan of it can take longer than three seconds (fork design
+ * record); a probe that misses its bound reads as an unsupported CLI until the
+ * observation expires.
+ */
+const PROBE_TIMEOUT_MS = { posix: 3_000, win32: 10_000 };
+
 const checks = new Map<
   string,
   { at: number; observed: boolean; version: Promise<CliVersion | null> }
@@ -24,8 +31,10 @@ export async function lifecycleVersionAtLeast(
   environment?: Record<string, string>,
   requireVersion = false,
   cacheDirectory?: string,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<boolean> {
-  const env = { ...process.env, ...environment };
+  // Windows keys are case-insensitive: a launch `PATH` replaces the daemon's `Path`.
+  const env = agentEnv(environment ?? {}, platform);
   // Version commands do not execute managed hooks. Keep runtime-specific paths
   // and nonces out of both the probe and its key; retain PATH and all CLI options.
   for (const key of [
@@ -35,11 +44,11 @@ export async function lifecycleVersionAtLeast(
     'PUDDLE_AGENT_SIGNAL_URL',
     'PUDDLE_AGENT_SIGNAL_NONCE',
   ])
-    delete env[key];
+    deleteEnv(env, key, platform);
   const environmentKey = createHash('sha256')
     .update(JSON.stringify(Object.entries(env).sort(([a], [b]) => a.localeCompare(b))))
     .digest('hex');
-  const identity = versionExecutableIdentity(binary, env);
+  const identity = versionExecutableIdentity(binary, env, platform);
   const key = createHash('sha256')
     .update(JSON.stringify([environmentKey, binary, args, identity]))
     .digest('hex');
@@ -57,12 +66,16 @@ export async function lifecycleVersionAtLeast(
         : null;
     const version = cached
       ? Promise.resolve(cached.version)
-      : execFileAsync(binary, args, {
-          env,
-          encoding: 'utf8',
-          timeout: 3_000,
-          maxBuffer: 64 * 1024,
-        })
+      : execAgent(
+          binary,
+          args,
+          {
+            env,
+            timeout: platform === 'win32' ? PROBE_TIMEOUT_MS.win32 : PROBE_TIMEOUT_MS.posix,
+            maxBuffer: 64 * 1024,
+          },
+          platform,
+        )
           .then(({ stdout, stderr }): CliVersion | null => {
             const match = /(\d+)\.(\d+)\.(\d+)/.exec(`${String(stdout)}\n${String(stderr)}`);
             const found: CliVersion | null = match
@@ -73,7 +86,7 @@ export async function lifecycleVersionAtLeast(
               cacheDirectory &&
               identity &&
               !requireVersion &&
-              versionExecutableIdentity(binary, env) === identity
+              versionExecutableIdentity(binary, env, platform) === identity
             )
               writeVersionObservation(cacheDirectory, key, found);
             return found;

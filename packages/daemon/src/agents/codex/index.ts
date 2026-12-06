@@ -1,8 +1,7 @@
 import { prepareCodexHeadless } from './headless.js';
-import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { agentEnv, execAgent } from '../agent-process.js';
 import type { AgentAdapter, NativeConversation } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
 import {
@@ -16,7 +15,6 @@ import { codexThread, codexThreadIndex, threadTitle } from './threads.js';
 import { prepareCodexLaunch } from './launch.js';
 import { lastJsonlOutput } from '../notification-output.js';
 
-const execFileAsync = promisify(execFile);
 const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
 
 /**
@@ -126,8 +124,8 @@ export const codex: AgentAdapter = {
     try {
       // Exits 0 logged in, 1 logged out (verified 0.146.0). execFile rejects on
       // a non-zero exit, so reaching the return means authenticated.
-      await execFileAsync('codex', ['login', 'status'], {
-        env: { ...process.env, CODEX_HOME: account.config_dir },
+      await execAgent('codex', ['login', 'status'], {
+        env: agentEnv({ CODEX_HOME: account.config_dir }),
         timeout: 15_000,
       });
       return true;

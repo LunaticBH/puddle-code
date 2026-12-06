@@ -1,12 +1,10 @@
-import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { open, readdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
+import { agentEnv, execAgent } from '../../agent-process.js';
 import { AgentLaunchError } from '../../launch-error.js';
 
-const exec = promisify(execFile);
 const ref = z.string().uuid();
 const recordSchema = z.object({
   sessionId: ref,
@@ -122,11 +120,10 @@ export async function observeClaudeJobs(
   const saved = await claudeJobs(configDir);
   if (!saved.length) return [];
   try {
-    const { stdout } = await exec('claude', ['agents', '--json', '--all'], {
-      env: { ...process.env, ...env, CLAUDE_CONFIG_DIR: configDir },
+    const { stdout } = await execAgent('claude', ['agents', '--json', '--all'], {
+      env: agentEnv({ ...env, CLAUDE_CONFIG_DIR: configDir }),
       timeout: 5000,
       maxBuffer: 1024 * 1024,
-      encoding: 'utf8',
     });
     const observed = liveSchema.parse(JSON.parse(stdout));
     return saved.map((job) => {
