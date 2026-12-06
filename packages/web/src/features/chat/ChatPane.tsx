@@ -6,6 +6,8 @@ import { chatAnnouncement, type ChatAnnounceState } from './announce';
 import { buildTurns } from './state/turns';
 import { MessageList } from './MessageList';
 import { CHAT_PANE_TEXT, chatPaneNotice, showsNewer } from './presentation';
+import { conflictCopiesNote } from './marker-view';
+import { ConflictCopiesNote } from './Markers';
 import './chat.css';
 
 /** How close to the bottom still counts as reading the newest messages. */
@@ -47,6 +49,7 @@ export function ChatPane({
     [snapshot.entries, snapshot.events],
   );
   const notice = chatPaneNotice(snapshot);
+  const copiesNote = conflictCopiesNote(snapshot.conflictCopies, snapshot.conflictCopiesTruncated);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const storeRef = useRef(store);
@@ -124,6 +127,7 @@ export function ChatPane({
             </p>
           ) : (
             <>
+              {copiesNote !== null ? <ConflictCopiesNote text={copiesNote} /> : null}
               {snapshot.older !== null ? (
                 <button
                   type="button"

@@ -4,6 +4,7 @@ import {
   transcriptPageSchema,
   type Session,
   type TranscriptEntry,
+  type TranscriptEvent,
   type WsClientMessage,
   type WsServerMessage,
 } from '@puddle/shared';
@@ -17,7 +18,7 @@ import { tokenStore } from '../../src/lib/transport/auth';
 import { applyTheme } from '../../src/lib/appearance/theme';
 import { previewRequest } from '../../src/dev/preview/requests';
 import { chatSession } from '../../src/dev/preview/data';
-import { chatEntry, previewTranscriptReply } from '../../src/dev/preview/chat';
+import { chatEntry, fixtureAt, previewTranscriptReply } from '../../src/dev/preview/chat';
 import { acquireChatStore } from '../../src/features/chat/queries';
 import { ChatPane } from '../../src/features/chat/ChatPane';
 import '../../src/styles/app.css';
@@ -30,7 +31,8 @@ import '../../src/styles/app.css';
  * With `?long` the pane reads a longer synthetic conversation of 700 entries
  * instead, which a script can append to, so the window's trimming can be seen.
  * With `?live` as well, a recording fixture socket carries the transcript's WS
- * hints (C11) to the real WebSocket manager.
+ * hints (C11) to the real WebSocket manager. With `?markers` it reads a short
+ * conversation with every kind of marker (C12), and `mark` records one more.
  */
 function ChatFixture({
   initial,
@@ -78,6 +80,14 @@ function ChatFixture({
       refuse: () => {
         if (live) live.refuse = true;
       },
+      /**
+       * Records a `/clear` switch after the last line, with no new line, then
+       * hints, as the daemon does for a followed session (C12).
+       */
+      mark: () => {
+        conversation.mark?.();
+        changed();
+      },
     },
   });
   return (
@@ -90,6 +100,8 @@ function ChatFixture({
 interface LongConversation {
   append(count: number): void;
   replace(count: number): void;
+  /** Records a placement event after the last line (the markers conversation only). */
+  mark?(): void;
   requests: ChatPageQuery[];
 }
 
@@ -210,6 +222,56 @@ function holdLongConversation(): LongConversation {
   };
 }
 
+/**
+ * A short conversation with every kind of marker (C12): resumed from an
+ * earlier conversation, compacted, moved to another account and resumed, with
+ * a conflict copy kept beside it. `mark` records a `/clear` after the last line.
+ */
+function holdMarkerConversation(): LongConversation {
+  const entries: TranscriptEntry[] = [];
+  for (let line = 0; line < 10; line += 1) {
+    if (line === 4) entries.push(chatEntry.marker('mk-compact', line, 'compaction'));
+    else if (line === 5)
+      entries.push(chatEntry.marker('mk-summary', line, 'compact_summary', 'Synthetic summary'));
+    else if (line % 2 === 0) entries.push(chatEntry.user(`mq${line}`, line, `Question ${line}`));
+    else entries.push(chatEntry.assistant(`ma${line}`, line, `Answer ${line}.`, `msg-ma${line}`));
+  }
+  const events: TranscriptEvent[] = [
+    { id: 1, at: fixtureAt(-1), marker: 'switched_from', cause: 'resume' },
+    { id: 2, at: fixtureAt(5.5), marker: 'account_switch', from: 'Work', to: 'Home' },
+    { id: 3, at: fixtureAt(7.5), marker: 'resumed' },
+  ];
+  const requests: ChatPageQuery[] = [];
+  acquireChatStore(chatSession.id, async (query) => {
+    requests.push(query);
+    const search = new URLSearchParams();
+    if (query.before !== undefined) search.set('before', query.before);
+    if (query.after !== undefined) search.set('after', query.after);
+    search.set('limit', String(query.limit));
+    const reply = previewTranscriptReply(entries, search, events);
+    const body = await reply.json();
+    if (!reply.ok) throw Object.assign(new Error('Fixture refusal'), { status: reply.status });
+    const newest = query.before === undefined && query.after === undefined;
+    return transcriptPageSchema.parse({
+      ...body,
+      agent_session_ref: chatSession.agent_session_ref,
+      conflict_copies: newest ? ['work'] : [],
+    });
+  });
+  return {
+    requests,
+    append: () => undefined,
+    replace: () => undefined,
+    mark: () =>
+      events.push({
+        id: events.length + 1,
+        at: fixtureAt(entries.length + 0.5),
+        marker: 'switched_to',
+        cause: 'clear',
+      }),
+  };
+}
+
 const noConversation: LongConversation = {
   requests: [],
   append: () => undefined,
@@ -236,7 +298,11 @@ export function mountChatFixture() {
   tokenStore.set('synthetic-only');
   // The app applies a theme at boot. Mermaid reads its colours from the tokens.
   applyTheme('dark');
-  const conversation = search.has('long') ? holdLongConversation() : noConversation;
+  const conversation = search.has('long')
+    ? holdLongConversation()
+    : search.has('markers')
+      ? holdMarkerConversation()
+      : noConversation;
   createRoot(document.getElementById('root')!).render(
     <ChatFixture initial={chatSession} conversation={conversation} live={live?.live ?? null} />,
   );

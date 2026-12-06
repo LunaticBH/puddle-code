@@ -1,6 +1,7 @@
 import type { TranscriptMessagePart } from '@puddle/shared';
 import { CHAT_STORE_MESSAGES, type ChatStoreSnapshot } from './state/chat-store';
 import type { ChatItem } from './state/turns';
+import { eventText } from './marker-view';
 
 /**
  * What the chat says in words (chat-mode C9, SPEC §8). Pure, so the wording is
@@ -83,10 +84,6 @@ const firstLine = (value: string) => value.split('\n', 1)[0]!.trim();
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
 
-function switchCause(cause: 'clear' | 'resume' | 'fork' | null): string {
-  return cause === null ? '' : ` after /${cause}`;
-}
-
 /**
  * One line of secondary text for an item that is not prose: tool activity,
  * commands, markers, errors, notices, placement events and records the chat
@@ -144,18 +141,7 @@ export function secondaryLine(item: ChatItem): string {
       return `${item.count} ${item.type} ${plural(item.count, 'record', 'records')} not shown. The terminal holds ${plural(item.count, 'it', 'them')}.`;
     case 'oversized':
       return `A record of ${(item.entry.bytes / (1024 * 1024)).toFixed(1)} MiB is too large to show. The terminal holds it.`;
-    case 'event': {
-      const event = item.event;
-      switch (event.marker) {
-        case 'switched_from':
-          return `Continued from an earlier conversation${switchCause(event.cause)}`;
-        case 'switched_to':
-          return `Continued in a new conversation${switchCause(event.cause)}`;
-        case 'account_switch':
-          return `Continued on ${event.to ?? 'another account'}`;
-        case 'resumed':
-          return 'Resumed';
-      }
-    }
+    case 'event':
+      return eventText(item.event);
   }
 }

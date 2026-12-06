@@ -26,6 +26,7 @@ Past releases: see docs/changelogs/.
 - Add "Claude Code sessions open in" to Settings → Appearance for tabs that have not been switched by hand. It opens the chat unless you choose the terminal.
 - Show a Claude Code session's conversation in its chat, read-only: your messages in soft blocks, Claude's replies as Markdown with tables, maths and Mermaid diagrams, and tool use, thinking, commands and markers as one quiet line each. Raw HTML in a reply shows as text, images are not loaded and only web links are links. The chat opens at the newest message and follows new replies while you are at the bottom, and "Show newer messages" brings back replies that arrived while you read earlier pages.
 - Update a Claude Code session's chat live as Claude writes, on hosts with application 28.47 or later, and catch up after the connection drops, as it does on every resume. When the host already follows too many chats, the chat keeps updating from the session's activity and tries again later, without an error toast. Screen readers hear "Claude replied" when a reply completes and "Usage limit reached" when a limit appears.
+- Mark in the chat where a conversation continued after `/clear`, `/resume` or `/fork`, moved from one account to another, was resumed or was compacted, each as one quiet line with its time in the tooltip, and name the earlier copies of a conversation that were kept beside it. A switch shows in an open chat as soon as it happens.
 
 #### Changed
 

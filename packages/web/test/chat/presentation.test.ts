@@ -169,14 +169,14 @@ describe('secondary lines', () => {
         id: 'e1',
         event: { id: 1, at, marker: 'account_switch', from: 'Work', to: 'Home' },
       }),
-    ).toBe('Continued on Home');
+    ).toBe('Moved from Work to Home');
     expect(
       secondaryLine({
         kind: 'event',
         id: 'e2',
         event: { id: 2, at, marker: 'account_switch', from: null, to: null },
       }),
-    ).toBe('Continued on another account');
+    ).toBe('Moved to another account');
     expect(
       secondaryLine({ kind: 'event', id: 'e3', event: { id: 3, at, marker: 'resumed' } }),
     ).toBe('Resumed');

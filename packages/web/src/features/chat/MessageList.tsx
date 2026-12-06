@@ -1,5 +1,7 @@
 import type { ChatItem, ChatTurn } from './state/turns';
 import { LazyAssistantText } from './lazy-assistant-text';
+import { isMarkerTurn } from './marker-view';
+import { MarkerTurn } from './Markers';
 import {
   CHAT_PANE_TEXT,
   messageSegments,
@@ -11,14 +13,17 @@ import {
  * The conversation as turns (chat-mode C9, roadmap 3.7). The owner's messages
  * are soft right-aligned blocks, Claude's prose has no bubble or border, and
  * everything that is not prose is one line of secondary text until C13 gives
- * it a disclosure. Every item the turns hold is shown, so nothing in the
+ * it a disclosure. Switches, account moves, resumes and compactions show as
+ * markers (C12). Every item the turns hold is shown, so nothing in the
  * transcript disappears without a trace.
  */
 export function MessageList({ turns }: { turns: readonly ChatTurn[] }) {
   return (
     <>
       {turns.map((turn) =>
-        turn.role === 'divider' ? (
+        isMarkerTurn(turn) ? (
+          <MarkerTurn key={turn.id} turn={turn} />
+        ) : turn.role === 'divider' ? (
           <div
             key={turn.id}
             data-chat-turn={turn.id}

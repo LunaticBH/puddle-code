@@ -9,8 +9,10 @@ import { TRANSCRIPT_EVENT_TYPES } from './service.js';
  *   followed session marks it: its follower finds the transcript again soon
  *   and its subscribers are told to pull, because the page's markers changed
  *   although the file may not have grown. The old placement of a `/clear`
- *   therefore shows its `switched_to` marker live, and a migrated session
- *   follows its file through the new account's link.
+ *   therefore shows its `switched_to` marker live (its file never grows
+ *   again if `/clear` writes a new file, fact R3, unconfirmed), and a
+ *   migrated session follows its file through the new account's link (the
+ *   resumed session appends to the same file, fact R21, unconfirmed).
  * - A `sessions-changed` of a project rechecks the followed sessions of that
  *   project, so a transcript that appears after its follower started (a new
  *   chat's first message) is found at once, not after the follower's backoff.
