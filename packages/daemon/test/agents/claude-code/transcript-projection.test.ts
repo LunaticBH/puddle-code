@@ -503,20 +503,19 @@ describe('markers', () => {
     });
   });
 
-  it('projects an interrupt note and an interrupted tool result', () => {
+  it('projects one interrupt indicator for an interrupted tool result and its note', () => {
+    // Esc during a tool call writes the interrupted result, then the note.
+    const record = t.toolResult(toolResultBlock('toolu_i', 'partial output'), null, {
+      extra: { toolUseResult: { stdout: 'SECRET_TOOL_USE_RESULT', interrupted: true } },
+    });
+    const result = only(record);
+    expect(result).toMatchObject({ kind: 'tool_result', interrupted: true, id: record.uuid });
     const note = only(t.user([textBlock('[Request interrupted by user for tool use]')]));
     expect(note).toMatchObject({
       kind: 'marker',
       marker: 'interrupted',
       detail: 'for tool use',
     });
-    const record = t.toolResult(toolResultBlock('toolu_i', 'partial output'), null, {
-      extra: { toolUseResult: { stdout: 'SECRET_TOOL_USE_RESULT', interrupted: true } },
-    });
-    const { entries } = project(record);
-    expect(entries.map((entry) => entry.kind)).toEqual(['tool_result', 'marker']);
-    expect(entries[0]).toMatchObject({ interrupted: true });
-    expect(entries[1]).toMatchObject({ marker: 'interrupted', id: `${record.uuid}:1` });
   });
 });
 

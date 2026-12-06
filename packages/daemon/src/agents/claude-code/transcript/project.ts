@@ -323,7 +323,7 @@ function user(record: JsonObject, line: RecordLine): Collected {
     }
   }
   flush();
-  applyToolUseResult(record.toolUseResult, results, out);
+  applyToolUseResult(record.toolUseResult, results);
   return out;
 }
 
@@ -404,12 +404,15 @@ function toolResult(block: JsonObject, omitted: boolean): ToolResultBody {
 
 const AGENT_ID = /^[0-9a-f]{1,64}$/;
 
-/** Reads only `interrupted` and `agentId` from the record-level structured result. */
-function applyToolUseResult(value: unknown, results: ToolResultBody[], out: Collected): void {
+/**
+ * Reads only `interrupted` and `agentId` from the record-level structured
+ * result. An interrupted result carries the flag and adds no marker: the note
+ * Claude writes after it becomes the one `interrupted` marker (R13).
+ */
+function applyToolUseResult(value: unknown, results: ToolResultBody[]): void {
   if (!isObject(value) || results.length === 0) return;
   if (value.interrupted === true) {
     for (const result of results) result.interrupted = true;
-    out.bodies.push({ kind: 'marker', marker: 'interrupted', detail: null });
   }
   // Which key carries the subagent's id is fact R6. One result per record is the
   // surveyed shape, so the id is only attached when it cannot be ambiguous.
