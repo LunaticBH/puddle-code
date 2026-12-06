@@ -220,6 +220,21 @@ describe('applyAgentPath', () => {
       ].join(';'),
     );
   });
+
+  it('never puts a drive-relative entry on a Windows Path', () => {
+    // A service context may set USERPROFILE to the empty string.
+    const env: NodeJS.ProcessEnv = { USERPROFILE: '', Path: 'C:\\Windows' };
+    applyAgentPath(
+      '~\\.local\\bin;~;\\rooted;relative\\bin;D:\\tools;\\\\host\\share',
+      'win32',
+      env,
+    );
+    const entries = env.Path!.split(';');
+    expect(entries).toEqual(
+      expect.arrayContaining(['D:\\tools', '\\\\host\\share', 'C:\\Windows']),
+    );
+    for (const entry of entries) expect(entry).toMatch(/^(?:[A-Za-z]:[\\/]|[\\/]{2})/);
+  });
 });
 
 describe('agentPath default', () => {

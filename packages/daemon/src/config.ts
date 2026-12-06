@@ -114,12 +114,15 @@ export function applyAgentPath(
 
 /**
  * The Windows form: `;`-separated, `~\` or `~/` and `%VAR%` expanded (an entry
- * naming an unset variable is skipped), compared with the existing entries
- * case-insensitively and without trailing separators, and written back under
- * the environment's own `Path` spelling.
+ * naming an unset variable is skipped, as is one that does not expand to a
+ * fully qualified drive or UNC path: a child resolves a drive-relative or
+ * relative Path entry against whatever its current directory is), compared
+ * with the existing entries case-insensitively and without trailing
+ * separators, and written back under the environment's own `Path` spelling.
  */
 function applyWindowsAgentPath(agentPath: string, env: NodeJS.ProcessEnv): void {
-  const home = getEnv(env, 'USERPROFILE', 'win32') ?? homedir();
+  // A service context may set USERPROFILE to the empty string.
+  const home = getEnv(env, 'USERPROFILE', 'win32') || homedir();
   const extra = agentPath
     .split(';')
     .map((d) => expandWindowsEntry(d.trim(), home, env))
@@ -150,7 +153,7 @@ function expandWindowsEntry(entry: string, home: string, env: NodeJS.ProcessEnv)
     if (value === undefined || value === '') unset = true;
     return value ?? '';
   });
-  return unset || expanded === '' ? null : expanded;
+  return unset || !/^"?(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(expanded) ? null : expanded;
 }
 
 export function saveConfig(
