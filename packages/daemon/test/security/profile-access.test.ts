@@ -131,6 +131,16 @@ describe('profile-bound host authority', () => {
     ).toBe(403);
     expect(f.dispatch).not.toHaveBeenCalled();
   });
+  it('denies the session transcript to remote profile leases, even for an owned session', async () => {
+    const f = fixture();
+    // Chat reads stay local/SSH until the reviewed remote package (roadmap chat-mode C33).
+    for (const query of ['', '?limit=5', '?before=eyJ2IjoxfQ'])
+      expect((await f.req(`/api/sessions/${f.one.session.id}/transcript${query}`)).status).toBe(
+        403,
+      );
+    expect((await f.req(`/api/sessions/${f.two.session.id}/transcript`)).status).toBe(403);
+    expect(f.dispatch).not.toHaveBeenCalled();
+  });
   it('denies host-wide storage diagnostics to remote profile leases', async () => {
     const f = fixture();
     expect((await f.req('/api/storage')).status).toBe(403);

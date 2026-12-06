@@ -308,6 +308,60 @@ describe('TranscriptService', () => {
     expect(page.events.at(-1)!.at).toBe('2026-12-06T11:00:59.000Z');
   });
 
+  it('drops the far side of the events when they would push the reply over 256 KiB', async () => {
+    await writeTranscript(1);
+    // A label of control characters is escaped to six bytes each in JSON.
+    accounts.set(3, { config_dir: configDir, label: '\u0001'.repeat(64) });
+    for (let index = 0; index < 60; index += 1)
+      recordAt(
+        SESSION,
+        'migrated',
+        { from_account: 3, to_account: 3 },
+        new Date(Date.parse('2026-12-06T11:00:00.000Z') + index * 1000).toISOString(),
+      );
+    // A page whose entries already fill the page builder's own budget.
+    const full = (page: TranscriptPage, olderCursor: string | null): TranscriptPage => ({
+      ...page,
+      older: olderCursor,
+      entries: Array.from({ length: 4 }, (_, index) => ({
+        ...page.entries[0]!,
+        id: `big-${index}`,
+        at: '2026-12-06T10:30:00.000Z',
+        kind: 'message' as const,
+        role: 'assistant' as const,
+        parts: [
+          { type: 'text' as const, text: 'x'.repeat(58 * 1024), bytes: 58 * 1024, cut: false },
+        ],
+        message_id: null,
+        model: null,
+        stop_reason: null,
+        thinking_ms: null,
+      })),
+    });
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+    const newestBuild: typeof buildTranscriptPage = async (projector, request) =>
+      full(await buildTranscriptPage(projector, request), null);
+    const newest = await new TranscriptService(deps({ build: newestBuild })).page(SESSION, {});
+    expect(bytes(newest)).toBeLessThanOrEqual(256 * 1024);
+    expect(newest.events.length).toBeGreaterThan(0);
+    expect(newest.events.length).toBeLessThan(50);
+    // The newest page keeps the newest events.
+    expect(newest.events.at(-1)!.at).toBe('2026-12-06T11:00:59.000Z');
+    expect(newest.events[0]).toMatchObject({ marker: 'account_switch', from: '\u0001'.repeat(64) });
+
+    // An older page that does not reach the end keeps its oldest events.
+    const olderBuild: typeof buildTranscriptPage = async (projector, request) => {
+      const page = await buildTranscriptPage(projector, { ...request, before: undefined });
+      return { ...full(page, 'eyJ2IjoxfQ'), tail: null };
+    };
+    const older = await new TranscriptService(deps({ build: olderBuild })).page(SESSION, {
+      before: 'eyJ2IjoxfQ',
+    });
+    expect(bytes(older)).toBeLessThanOrEqual(256 * 1024);
+    expect(older.events.length).toBeGreaterThan(0);
+    expect(older.events[0]!.at).toBe('2026-12-06T11:00:00.000Z');
+  });
+
   it('lists conflict copies beside the transcript on the newest page only', async () => {
     await writeTranscript(6);
     await writeFile(join(storeDir, `${REF}.jsonl.home.conflict`), '{}\n');

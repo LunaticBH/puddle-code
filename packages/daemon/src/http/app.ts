@@ -60,6 +60,7 @@ import type { HuddleService } from '../huddle/control/service.js';
 import { huddleAuthoringRoutes } from './routes/execution/huddle/authoring.js';
 import type { HuddleExecutionService } from '../huddle/execution/service.js';
 import { huddleExecutionRoutes } from './routes/execution/huddle/execution.js';
+import type { TranscriptService } from '../sessions/transcript/service.js';
 
 /** Everything the REST + WS surface needs; `api` is absent in narrow tests. */
 export interface AppDeps {
@@ -93,6 +94,7 @@ export interface AppDeps {
     puddlang?: PuddlangService;
     huddles?: HuddleService;
     huddleExecution?: HuddleExecutionService;
+    transcripts: TranscriptService;
   };
   ws?: {
     gateway: WsGateway;

@@ -7,8 +7,8 @@ import { z } from 'zod';
  * carries raw tool input, raw tool output, image data, thinking signatures,
  * request ids, account ids, working directories or Git branches.
  *
- * Schemas only for now: no route serves them yet, so they are not part of a
- * protocol version until the transcript route lands (roadmap C5b).
+ * `GET /api/sessions/:id/transcript` serves them in pages since application
+ * protocol 28.45 (roadmap C5b).
  *
  * Entries are not strict, so a newer daemon may add fields to a known kind.
  * An entry whose `kind` this build does not know parses as `unknown`, so a
@@ -339,3 +339,104 @@ export const transcriptTailSchema = z.object({
     .nullable(),
 });
 export type TranscriptTail = z.infer<typeof transcriptTailSchema>;
+
+/** Bounds of a transcript page (protocol 28.45). */
+export const TRANSCRIPT_PAGE_LIMITS = Object.freeze({
+  /** Largest `limit` a query may ask for, and the most entries a page holds. */
+  entries: 200,
+  defaultLimit: 50,
+  chain: 256,
+  newerVersions: 8,
+  /** Hidden labels, plus one `other` for the rest. */
+  hiddenTypes: 32,
+  hiddenLabelChars: 64,
+  events: 50,
+  eventLabelChars: 64,
+  conflictCopies: 8,
+  refChars: 128,
+  /** The whole reply, measured as UTF-8 JSON. */
+  replyBytes: 256 * 1024,
+});
+
+const P = TRANSCRIPT_PAGE_LIMITS;
+
+/**
+ * A placement event the chat shows as a marker: where a native switch came
+ * from or went to, an account switch named by both accounts' labels at read
+ * time (null for an account since deleted), and a resume. `id` is the audit
+ * row number, only for dropping the duplicate where two pages overlap. No
+ * account, session or conversation id is ever carried.
+ */
+export const transcriptEventSchema = z.discriminatedUnion('marker', [
+  z.object({
+    id: count,
+    at: z.string().max(L.timestampChars),
+    marker: z.enum(['switched_from', 'switched_to']),
+    cause: z.enum(['clear', 'resume', 'fork']).nullable(),
+  }),
+  z.object({
+    id: count,
+    at: z.string().max(L.timestampChars),
+    marker: z.literal('account_switch'),
+    from: nullableText(P.eventLabelChars),
+    to: nullableText(P.eventLabelChars),
+  }),
+  z.object({ id: count, at: z.string().max(L.timestampChars), marker: z.literal('resumed') }),
+]);
+export type TranscriptEvent = z.infer<typeof transcriptEventSchema>;
+
+/**
+ * One page of a session's transcript, `GET /api/sessions/:id/transcript`
+ * (SPEC §5 "Chat transcript projection" and §6). Entries are oldest first.
+ * `older` and `newer` are the cursors for the next pages, `pending` says the
+ * newest page could not be built yet and should be asked for again, `chain`
+ * is the page's known chain uuids, `tail` is present when the page reaches
+ * the end, `rebranch` asks the browser to reload the newest page. Labels of
+ * conflict copies are on the newest page only. The reply is at most 256 KiB.
+ */
+export const transcriptPageSchema = z.object({
+  agent_session_ref: z.string().min(1).max(P.refChars),
+  checked_version: nullableText(L.versionChars),
+  newer_versions: z.array(z.string().max(L.versionChars)).max(P.newerVersions),
+  entries: z.array(transcriptEntrySchema).max(P.entries),
+  older: transcriptCursorSchema.nullable(),
+  newer: transcriptCursorSchema.nullable(),
+  pending: z.boolean(),
+  leaf: nullableText(L.uuidChars),
+  chain: z.array(z.string().max(L.uuidChars)).max(P.chain),
+  hidden: count,
+  hidden_types: z
+    .record(z.string().min(1).max(P.hiddenLabelChars), count)
+    .refine((types) => Object.keys(types).length <= P.hiddenTypes + 1, {
+      message: 'Too many hidden labels',
+    }),
+  events: z.array(transcriptEventSchema).max(P.events),
+  tail: transcriptTailSchema.nullable(),
+  conflict_copies: z
+    .array(z.string().regex(/^[A-Za-z0-9._-]{1,64}(?:-[0-9]{1,6})?$/))
+    .max(P.conflictCopies),
+  conflict_copies_truncated: z.boolean(),
+  rebranch: z.boolean(),
+});
+export type TranscriptPageResponse = z.infer<typeof transcriptPageSchema>;
+
+/**
+ * The page query: at most one of `before` and `after`, and a decimal `limit`
+ * from 1 to 200. Any other key is refused, so a client never believes a
+ * parameter a daemon ignored took effect.
+ */
+export const transcriptPageQuerySchema = z
+  .strictObject({
+    before: transcriptCursorSchema.optional(),
+    after: transcriptCursorSchema.optional(),
+    limit: z
+      .string()
+      .regex(/^[1-9][0-9]{0,2}$/)
+      .transform(Number)
+      .pipe(z.number().max(P.entries))
+      .optional(),
+  })
+  .refine((query) => query.before === undefined || query.after === undefined, {
+    message: 'Use one of before and after',
+  });
+export type TranscriptPageQuery = z.infer<typeof transcriptPageQuerySchema>;

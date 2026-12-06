@@ -67,6 +67,7 @@ import { AccountPreLaunch } from './sessions/pre-launch.js';
 import { reconcilePass } from './sessions/reconcile.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
 import { SessionService, type SessionSwitchEvent } from './sessions/service.js';
+import { TranscriptService } from './sessions/transcript/service.js';
 import { RuntimeStore } from './db/stores/runtimes.js';
 import { hostReleaseCapabilities } from '@puddle/shared';
 import { HostUpdateCompatibility } from './updates/preflight/compatibility.js';
@@ -712,6 +713,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         puddlang,
         huddles,
         huddleExecution,
+        transcripts: new TranscriptService({
+          sessions,
+          accounts,
+          adapters,
+          events,
+          profilesDir: paths.profilesDir,
+        }),
       },
       ws: { gateway, upgradeWebSocket },
     });

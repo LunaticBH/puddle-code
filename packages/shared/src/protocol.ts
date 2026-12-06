@@ -396,7 +396,8 @@
 // 28.42: migration preflight route and optional expected_preflight on migrate.
 // 28.43: profile settings autoContinue and autoContinueTemplate.
 // 28.44: profile parity route and the on-request connectors check.
-export const PROTOCOL_VERSION = { major: 28, minor: 44 } as const;
+// 28.45: local/SSH session transcript route and the transcript page schema.
+export const PROTOCOL_VERSION = { major: 28, minor: 45 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

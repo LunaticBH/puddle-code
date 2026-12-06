@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   TRANSCRIPT_ENTRY_KINDS,
   TRANSCRIPT_LIMITS,
+  TRANSCRIPT_PAGE_LIMITS,
   TRANSCRIPT_TAIL_LIMITS,
   transcriptCursorSchema,
   transcriptEntrySchema,
+  transcriptPageQuerySchema,
+  transcriptPageSchema,
   transcriptTailSchema,
 } from '../src/index.js';
 
@@ -175,5 +178,117 @@ describe('transcript tail', () => {
     expect(parse({ ...tail, last_kind: 'poll' })).toBe(false);
     expect(parse({ ...tail, last_error: { ...tail.last_error, error: 'quota' } })).toBe(false);
     expect(parse({ ...tail, open_tools: [{ ...tool, name: 'n'.repeat(129) }] })).toBe(false);
+  });
+});
+
+describe('transcript page (protocol 28.45)', () => {
+  const page = {
+    agent_session_ref: '00000000-0000-4000-8000-0000000000c5',
+    checked_version: null,
+    newer_versions: ['2.1.303'],
+    entries: [fixtures.message, fixtures.tool_call, fixtures.tool_result],
+    older: 'eyJ2IjoxfQ',
+    newer: 'eyJ2IjoyfQ',
+    pending: false,
+    leaf: 'u-1',
+    chain: ['u-0', 'u-1'],
+    hidden: 3,
+    hidden_types: { 'frame-link': 2, 'record:cut': 1 },
+    events: [
+      { id: 1, at: '2026-12-06T09:00:00.000Z', marker: 'switched_from', cause: 'clear' },
+      { id: 2, at: '2026-12-06T09:30:00.000Z', marker: 'account_switch', from: 'work', to: null },
+      { id: 3, at: '2026-12-06T09:45:00.000Z', marker: 'resumed' },
+    ],
+    tail: { last_kind: 'tool_result', last_at: null, open_tools: [], last_error: null },
+    conflict_copies: ['home', 'home-2'],
+    conflict_copies_truncated: false,
+    rebranch: false,
+  };
+
+  it('parses a full page and a pending one', () => {
+    expect(transcriptPageSchema.parse(page)).toEqual(page);
+    const pending = {
+      ...page,
+      entries: [],
+      older: null,
+      newer: null,
+      pending: true,
+      leaf: null,
+      chain: [],
+      events: [],
+      tail: null,
+      conflict_copies: [],
+    };
+    expect(transcriptPageSchema.parse(pending)).toEqual(pending);
+  });
+
+  it('degrades an entry of an unknown kind instead of failing the page', () => {
+    const parsed = transcriptPageSchema.parse({
+      ...page,
+      entries: [{ ...common, kind: 'poll', bytes: 3 }],
+    });
+    expect(parsed.entries).toEqual([{ ...common, kind: 'unknown', type: 'poll', bytes: 3 }]);
+  });
+
+  it('refuses a page over its bounds', () => {
+    const L = TRANSCRIPT_PAGE_LIMITS;
+    const refused = (value: unknown) => !transcriptPageSchema.safeParse(value).success;
+    const many = <T>(count: number, make: (index: number) => T) =>
+      Array.from({ length: count }, (_, index) => make(index));
+    expect(refused({ ...page, entries: many(L.entries + 1, () => fixtures.notice) })).toBe(true);
+    expect(refused({ ...page, chain: many(L.chain + 1, (i) => `u-${i}`) })).toBe(true);
+    expect(refused({ ...page, newer_versions: many(L.newerVersions + 1, (i) => `2.${i}`) })).toBe(
+      true,
+    );
+    expect(refused({ ...page, events: many(L.events + 1, () => page.events[2]) })).toBe(true);
+    expect(refused({ ...page, conflict_copies: many(L.conflictCopies + 1, (i) => `c${i}`) })).toBe(
+      true,
+    );
+    const types = Object.fromEntries(many(L.hiddenTypes + 2, (i) => [`type-${i}`, 1]));
+    expect(refused({ ...page, hidden_types: types })).toBe(true);
+    expect(refused({ ...page, hidden_types: { ['t'.repeat(65)]: 1 } })).toBe(true);
+    expect(refused({ ...page, hidden_types: { 'frame-link': -1 } })).toBe(true);
+    expect(refused({ ...page, conflict_copies: ['../home'] })).toBe(true);
+    expect(refused({ ...page, agent_session_ref: 'r'.repeat(L.refChars + 1) })).toBe(true);
+    expect(refused({ ...page, older: 'not a cursor' })).toBe(true);
+  });
+
+  it('refuses events that carry ids or an unknown marker', () => {
+    const refused = (event: unknown) =>
+      !transcriptPageSchema.safeParse({ ...page, events: [event] }).success;
+    expect(refused({ id: 4, at: page.events[0]!.at, marker: 'deleted' })).toBe(true);
+    expect(refused({ ...page.events[0], cause: 'rewind' })).toBe(true);
+    expect(refused({ ...page.events[1], from: 'f'.repeat(65) })).toBe(true);
+    // Account ids never travel: the schema keeps only the labels.
+    const parsed = transcriptPageSchema.parse({
+      ...page,
+      events: [{ ...page.events[1], from_account: 7, to_account: 8 }],
+    });
+    expect(parsed.events[0]).toEqual(page.events[1]);
+  });
+
+  it('accepts a query with one cursor and a limit, and nothing else', () => {
+    const parse = (value: unknown) => transcriptPageQuerySchema.safeParse(value);
+    expect(parse({}).data).toEqual({});
+    expect(parse({ before: 'eyJ2IjoxfQ', limit: '200' }).data).toEqual({
+      before: 'eyJ2IjoxfQ',
+      limit: 200,
+    });
+    expect(parse({ after: 'eyJ2IjoxfQ', limit: '1' }).data).toEqual({
+      after: 'eyJ2IjoxfQ',
+      limit: 1,
+    });
+    for (const value of [
+      { limit: '0' },
+      { limit: '201' },
+      { limit: '1.5' },
+      { limit: '05' },
+      { limit: ' 5' },
+      { before: 'a', after: 'b' },
+      { before: 'a+b' },
+      { agent: 'ab12' },
+      { order: 'asc' },
+    ])
+      expect(parse(value).success, JSON.stringify(value)).toBe(false);
   });
 });

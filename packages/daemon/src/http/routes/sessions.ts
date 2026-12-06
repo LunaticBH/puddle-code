@@ -8,19 +8,62 @@ import {
   patchSessionRequestSchema,
   sessionStatusSchema,
   restartSessionRuntimeRequestSchema,
+  transcriptPageQuerySchema,
   type ClearSessionEnvResponse,
   type MigrationPreflight,
   type Session,
   type SessionEnvResponse,
   type SessionPortsResponse,
+  type TranscriptPageQuery,
+  type TranscriptPageResponse,
 } from '@puddle/shared';
 import type { PortScanner } from '../../ports/scanner.js';
 import type { SessionService } from '../../sessions/service.js';
+import {
+  TranscriptServiceError,
+  type TranscriptService,
+  type TranscriptServiceErrorCode,
+} from '../../sessions/transcript/service.js';
 import { gitSummary } from '../../worktrees/inspect.js';
 import { ApiError } from '../errors.js';
 import { parseBody } from '../validate.js';
 
-export function sessionRoutes(deps: { service: SessionService; scanner: PortScanner }): Hono {
+const TRANSCRIPT_STATUS: Record<TranscriptServiceErrorCode, number> = {
+  transcript_unsupported: 404,
+  transcript_unavailable: 404,
+  transcript_cursor_stale: 409,
+  transcript_busy: 503,
+  transcript_cursor_invalid: 400,
+  transcript_invalid_request: 400,
+};
+
+/** The service's fixed wording under the status its code maps to. */
+function transcriptApiError(error: TranscriptServiceError): ApiError {
+  return new ApiError(TRANSCRIPT_STATUS[error.code], error.code, error.message);
+}
+
+/**
+ * The page query, parsed with the shared schema. A repeated or unknown key is
+ * refused, so a client never takes a parameter the daemon ignored as applied.
+ */
+function transcriptQuery(raw: Record<string, string[]>): TranscriptPageQuery {
+  const single: Record<string, string> = {};
+  for (const [key, values] of Object.entries(raw)) {
+    if (values.length !== 1)
+      throw transcriptApiError(new TranscriptServiceError('transcript_invalid_request'));
+    single[key] = values[0]!;
+  }
+  const parsed = transcriptPageQuerySchema.safeParse(single);
+  if (!parsed.success)
+    throw transcriptApiError(new TranscriptServiceError('transcript_invalid_request'));
+  return parsed.data;
+}
+
+export function sessionRoutes(deps: {
+  service: SessionService;
+  scanner: PortScanner;
+  transcripts: Pick<TranscriptService, 'page'>;
+}): Hono {
   return (
     new Hono()
       .get('/', (c) => {
@@ -99,6 +142,18 @@ export function sessionRoutes(deps: { service: SessionService; scanner: PortScan
         deps.service.get(id); // 404 for an unknown session
         const ports = await deps.scanner.scan(id);
         return c.json<SessionPortsResponse>({ ports, scanned_at: new Date().toISOString() });
+      })
+      // Chat transcript pages (SPEC §5 and §6, 28.45). Local/SSH only: neither
+      // the connector nor profile access admits it.
+      .get('/:id/transcript', async (c) => {
+        const query = transcriptQuery(c.req.queries());
+        try {
+          return c.json<TranscriptPageResponse>(
+            await deps.transcripts.page(c.req.param('id'), query),
+          );
+        } catch (error) {
+          throw error instanceof TranscriptServiceError ? transcriptApiError(error) : error;
+        }
       })
       .get('/:id/env', (c) =>
         c.json<SessionEnvResponse>(deps.service.capturedEnv(c.req.param('id'))),

@@ -34,6 +34,22 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.45** adds the local/SSH route `GET /api/sessions/:id/transcript`, which
+answers with `transcriptPageSchema`: one page of the session's chat history with its entries
+(the `transcriptEntrySchema` union, including `tool_call.subagent` and `tool_result.agent_id`),
+`older` and `newer` cursors, `pending`, the leaf, the page's chain uuids, hidden counts by
+label, newer record versions, `events` (`transcriptEventSchema`), the `tail`, the conflict
+copy labels and `rebranch`. The query is `transcriptPageQuerySchema`: at most one of `before`
+and `after` (opaque cursors of at most 1 KiB) and a decimal `limit` from 1 to 200. Any other
+or repeated key is 400 `transcript_invalid_request`. Errors are 404 `transcript_unsupported`
+(no transcript reader for the session), 404 `transcript_unavailable`, 409
+`transcript_cursor_stale` (reload the newest page), 400 `transcript_cursor_invalid`, 503
+`transcript_busy` and 404 `not_found` for an unknown session. Entries and the page are not
+strict, so a newer daemon may add fields, and an entry of an unknown kind parses as `unknown`.
+The reply is at most 256 KiB. An older daemon answers the route with a plain 404 and no error
+code, so a client gates it on 28.45. The route is not in the remote allowlist. No
+runtime, database or remote-framing version changes.
+
 Application **28.44** adds two local/SSH routes. `GET /api/profiles/:id/parity?agent=<id>`
 answers with `profileParitySchema`: per account of that agent in the profile, `logged_in` and
 `login_check` from a live login check that ignores API credentials in the daemon's environment,

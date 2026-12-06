@@ -1,6 +1,11 @@
 import { opendir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
-import type { Account, Session } from '@puddle/shared';
+import {
+  TRANSCRIPT_PAGE_LIMITS,
+  type Account,
+  type Session,
+  type TranscriptEvent,
+} from '@puddle/shared';
 import type { AgentAdapter, ChatTranscriptHooks } from '../../agents/adapter.js';
 import { isPathWithin } from '../../agents/accounts/owned-dir.js';
 import type { EventRow, EventStore } from '../../db/stores/events.js';
@@ -71,19 +76,10 @@ export class TranscriptServiceError extends Error {
 }
 
 /**
- * A placement event as the chat shows it. `id` is the audit row number, used
- * only to drop a duplicate where two pages' windows overlap. No account,
- * session or conversation id is ever carried: an account switch names the
- * accounts by their labels at read time, null for one since deleted.
+ * A page as the service returns it: the page plus events (`transcriptEventSchema`
+ * in `@puddle/shared`) and conflict copies. The route returns it as
+ * `TranscriptPageResponse`, so the compiler holds the two shapes together.
  */
-export type TranscriptEvent =
-  | { id: number; at: string; marker: 'switched_from' | 'switched_to'; cause: SwitchCause | null }
-  | { id: number; at: string; marker: 'account_switch'; from: string | null; to: string | null }
-  | { id: number; at: string; marker: 'resumed' };
-
-type SwitchCause = 'clear' | 'resume' | 'fork';
-
-/** A page as the service returns it: the page plus events and conflict copies. */
 export interface TranscriptServicePage extends TranscriptPage {
   events: TranscriptEvent[];
   /** Labels of the conflict copies beside the file (adapter-named), newest page only. */
@@ -225,12 +221,15 @@ export class TranscriptService {
         newest(query) && !page.pending
           ? await conflictCopies(hooks, target.path, ref)
           : { labels: [], truncated: false };
-      return {
-        ...page,
-        events,
-        conflict_copies: copies.labels,
-        conflict_copies_truncated: copies.truncated,
-      };
+      return fitReply(
+        {
+          ...page,
+          events,
+          conflict_copies: copies.labels,
+          conflict_copies_truncated: copies.truncated,
+        },
+        newest(query) || page.tail !== null,
+      );
     }
   }
 
@@ -372,6 +371,29 @@ function mapError(error: unknown): unknown {
 
 const newest = (query: TranscriptPageQuery) =>
   query.before === undefined && query.after === undefined;
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+/**
+ * The page builder holds the page itself to the 256 KiB reply bound, but the
+ * events and conflict copies come on top of it. When they would pass the
+ * bound, events are dropped from the far side (the oldest on a page that keeps
+ * the newest, else the newest), then the copies, which are marked truncated.
+ * It takes a page that fills its own budget and many events. An event dropped
+ * here may still show on the neighbouring page, because event windows overlap.
+ */
+function fitReply(page: TranscriptServicePage, keepNewest: boolean): TranscriptServicePage {
+  let over = jsonBytes(page) - TRANSCRIPT_PAGE_LIMITS.replyBytes;
+  if (over <= 0) return page;
+  const events = [...page.events];
+  while (over > 0 && events.length) {
+    const dropped = keepNewest ? events.shift() : events.pop();
+    // The event and the comma beside it, when one is left.
+    over -= jsonBytes(dropped) + (events.length ? 1 : 0);
+  }
+  if (over <= 0) return { ...page, events };
+  return { ...page, events, conflict_copies: [], conflict_copies_truncated: true };
+}
 
 /**
  * Labels of the conflict copies an adoption merge kept beside the transcript,
