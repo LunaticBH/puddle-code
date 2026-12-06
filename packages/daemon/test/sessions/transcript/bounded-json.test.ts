@@ -108,6 +108,16 @@ describe('bounded JSON', () => {
     expect(result.truncated).toBe(true);
   });
 
+  it('leaves out a member whose key is cut, so two long keys never collide', async () => {
+    const prefix = 'p'.repeat(BOUNDED_JSON_LIMITS.keyBytes);
+    const record = { type: 'x', [`${prefix}one`]: 1, [`${prefix}two`]: 2, short: 3 };
+    const result = await feed(JSON.stringify(record));
+    expect(result.status).toBe('ok');
+    expect(result.truncated).toBe(true);
+    // Neither member is kept under a name that is not its real key.
+    expect(result.value).toEqual({ type: 'x', short: 3 });
+  });
+
   it('finds the top-level type wherever it sits, and ignores nested ones', async () => {
     const result = await feed(
       JSON.stringify({ message: { type: 'nested' }, body: 'b'.repeat(70_000), type: 'late' }),

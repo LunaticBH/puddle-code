@@ -17,6 +17,7 @@ export const BOUNDED_JSON_LIMITS = Object.freeze({
   arrayItems: 256,
   depth: 64,
   recordBytes: 256 * 1024,
+  /** A member whose key is longer is left out and the record marked truncated. */
   keyBytes: 256,
   numberChars: 64,
   typeChars: 128,
@@ -363,10 +364,11 @@ export class BoundedJson {
       const top = this.stack.at(-1);
       if (top?.kind !== 'object') return;
       // A key's own text is charged only when it is kept, which also bounds key count.
+      // A cut key leaves its member out: its head is not the real name, and two
+      // long keys sharing a head would otherwise overwrite each other.
       const whole = scalar.textBytes === scalar.bytes;
       top.name = whole ? scalar.text : '';
-      if (!whole) this.truncated = true;
-      top.key = this.charge(scalar.textBytes) ? scalar.text : null;
+      top.key = whole && this.charge(scalar.textBytes) ? scalar.text : null;
       if (top.key === null) this.truncated = true;
       return;
     }
