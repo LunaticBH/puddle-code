@@ -198,6 +198,40 @@ describe('chat store', () => {
     expect(chat.getSnapshot().atEnd).toBe(true);
   });
 
+  it('brings back a reply trimmed while reading older entries with show newer', async () => {
+    const daemon = fakeDaemon(conversation(45));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    // Two older pages fill the window exactly, still at the end.
+    await chat.loadOlder();
+    await chat.loadOlder();
+    expect(chat.getSnapshot().atEnd).toBe(true);
+    // A new reply arrives while the reader is further up: it is trimmed away.
+    daemon.entries.push(...conversation(1, 45));
+    await chat.pullNewer();
+    expect(ids(chat)).not.toContain('a45');
+    expect(chat.getSnapshot().atEnd).toBe(false);
+    // Later hints pull nothing while reading older entries.
+    daemon.entries.push(...conversation(1, 46));
+    await chat.pullNewer();
+    expect(ids(chat)).not.toContain('u46');
+    // Show newer moves the reader back and reads on to the end.
+    await chat.showNewer();
+    expect(ids(chat).slice(-2)).toEqual(['a45', 'u46']);
+    expect(chat.getSnapshot()).toMatchObject({ atEnd: true, reading: 'newest' });
+    // From then on new replies stay in the window.
+    daemon.entries.push(...conversation(1, 47));
+    await chat.pullNewer();
+    expect(ids(chat).at(-1)).toBe('a47');
+  });
+
+  it('asks nothing for show newer before the first page', async () => {
+    const daemon = fakeDaemon(conversation(5));
+    const { chat } = store(daemon);
+    await chat.showNewer();
+    expect(daemon.calls).toHaveLength(0);
+  });
+
   it('never splits the entries of one line when trimming', async () => {
     // Line 0 yields three entries; the rest one each.
     const shared = [0, 1, 2].map((n) => e.user(`s${n}`, 0, `Part ${n}`, { id: `s${n}` }));

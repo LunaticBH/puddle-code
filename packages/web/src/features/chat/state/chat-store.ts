@@ -26,7 +26,8 @@ import type {
  *   side away from the reader: the oldest while reading the newest, the
  *   newest while reading older entries. The cursor at the trimmed edge comes
  *   from the first entry dropped or kept, so the trimmed part can be read
- *   again.
+ *   again. `showNewer` moves the reader back to the newest side and reads on
+ *   towards the end.
  * - One request runs at a time. A hint during a pull marks the newer side
  *   dirty, so one more pull follows and no change is lost.
  * - A pending newest page and a busy host (503) are asked again after a
@@ -234,6 +235,16 @@ export class ChatStore {
     this.wants.older = true;
     this.kick();
     return this.idle();
+  }
+
+  /**
+   * The "Show newer messages" action: moves the reader back to the newest side
+   * and reads on towards the end, trimming the oldest side from then on.
+   */
+  showNewer(): Promise<void> {
+    if (this.disposed || this.snapshot.status !== 'ready') return this.idle();
+    this.setReading('newest');
+    return this.pullNewer();
   }
 
   setReading(reading: ChatReading): void {

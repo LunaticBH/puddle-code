@@ -15,7 +15,16 @@ export const CHAT_PANE_TEXT = Object.freeze({
   cut: 'Shown in part. The terminal holds all of it.',
   earlier: 'Show earlier messages',
   loadingEarlier: 'Loading earlier messages…',
+  newer: 'Show newer messages',
 });
+
+/**
+ * Whether the pane offers "Show newer messages": shown messages stop short of
+ * the end because the newest side was trimmed while reading older ones.
+ */
+export function showsNewer(snapshot: ChatStoreSnapshot): boolean {
+  return snapshot.status === 'ready' && snapshot.entries.length > 0 && !snapshot.atEnd;
+}
 
 /**
  * The one line the pane shows in place of the conversation, or null when it

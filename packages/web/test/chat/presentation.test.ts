@@ -6,6 +6,7 @@ import {
   chatPaneNotice,
   messageSegments,
   secondaryLine,
+  showsNewer,
 } from '../../src/features/chat/presentation';
 import { CHAT_STORE_MESSAGES, EMPTY_CHAT_SNAPSHOT } from '../../src/features/chat/state/chat-store';
 import { buildTurns, type ChatItem } from '../../src/features/chat/state/turns';
@@ -57,6 +58,15 @@ describe('the chat pane notice', () => {
         }),
       ),
     ).toBe(null);
+  });
+
+  it('offers show newer only when shown messages stop short of the end', () => {
+    const entries = [e.user('u', 0, 'Hi')];
+    expect(showsNewer(snapshot({ status: 'ready', entries, atEnd: false }))).toBe(true);
+    expect(showsNewer(snapshot({ status: 'ready', entries, atEnd: true }))).toBe(false);
+    expect(showsNewer(snapshot({ status: 'ready', atEnd: false }))).toBe(false);
+    expect(showsNewer(snapshot({ status: 'pending', entries, atEnd: false }))).toBe(false);
+    expect(showsNewer(snapshot({ status: 'loading', atEnd: false }))).toBe(false);
   });
 });
 
