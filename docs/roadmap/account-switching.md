@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a and P15b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b, P12, P13, P14a, P14b, P14c, P15a, P15b and P16 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -825,3 +825,16 @@ Taken 2026-12-05.
 - The confirmation dialogue warned of a loss for `missing` and `extra` items, where nothing is replaced. It now says the file is added in those cases.
 - The migration preflight browser script counted exactly one parity read for the whole run, which held only for a run under a minute. It now checks that no two reads came less than a minute apart.
 - The browser scripts ran against `vite --mode ui-preview` in the WSL clone, with `chromium.launch` pointed at the installed Chromium build through a preload kept outside the repository. No browser was downloaded.
+
+2026-12-06, P16:
+
+- Every apply now asks whether the account is idle, not only the pre-launch step. Startup, account creation, the routes and turning the setting on read a new `isAccountIdle` dependency of `ProfileSharedConfig`, answered by `accountHasLiveSession` in `sessions/account-activity.ts`, just before the apply and under the mutex. P8 had them report busy, which would have left servers unwritten until a launch. A check that throws reads as busy.
+- The launching session's own live owner now counts as busy. P8 left it out, but a runtime restart runs the pre-launch step while that owner still runs, so leaving it out would have written `.claude.json` under a live Claude. The cost is that a restart never writes servers. The next launch on an idle account does.
+- A `.claude.json` that does not exist is never created. A file holding only `mcpServers` would send the account through Claude's onboarding. The servers stay `missing` until Claude or the login creates the file. A file removed between the check and the write would still be created that way, which the acceptance document lists as not tested.
+- The account's own servers are listed as `extra`, unlike settings keys, so "Make this the shared version" can share one. The design's "Add to shared" is that existing adopt action and label. Its dialogue says the server reaches each account once no session runs there.
+- Reset ("Use shared") is not offered for a server (404). It would write `.claude.json` with no idle check. The design did not offer it either, but the parity panel offers reset by category, so the refusal is explicit.
+- A shared server must be a JSON object with a non-empty string `command` or `url`. Claude's own validation of `.claude.json` servers was not checked, so this only keeps out entries no version could start. A `mcp.json` without `mcpServers` is accepted and shares nothing, so the owner may keep other keys there.
+- The migration preflight does not read the shared `mcp.json`, though section 3.7 lists it. Its servers reach `.claude.json` only while no session runs, so a running agent was started with the servers `.claude.json` already named, which the preflight reads. Reading `mcp.json` as well could mark a process as `mcp` that the agent never started from it, which fails open.
+- The key overlay in `shared-keys.ts` gained `sourceField`, `targetField` and `listExtra`, and an `adoptKeyEntry` function. Settings keep their behaviour, so no adapter hook changed. The ledger has a new `mcpServers` field with the same shape as `settings`. No ledger version change.
+- Something in the design is weaker than it reads. "Only while no live runtime uses that account" can only see Puddle's own sessions. A `claude` started by hand with the account's config dir is invisible to the check.
+- Not a design change: this package was found half built in the worktree, uncommitted, from an interrupted earlier run. It was reviewed, its failing tests fixed and completed before the commit.

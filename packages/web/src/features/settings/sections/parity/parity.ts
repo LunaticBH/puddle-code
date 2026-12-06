@@ -24,7 +24,7 @@ export type ParityItemAction = 'reset' | 'adopt';
 
 /**
  * The categories whose items are file copies. The daemon refuses adopt and reset for
- * skills (links) and settings keys with 404, and does not compare the others yet.
+ * skills (links) and settings keys with 404, and does not compare memory yet.
  */
 const COPIED: ReadonlySet<SharedConfigCategory> = new Set(['claude_md', 'agents', 'output_styles']);
 
@@ -37,9 +37,16 @@ export function parityItemActions(
   category: SharedConfigCategory,
   item: ParityConfigItem,
 ): ParityItemAction[] {
-  if (!COPIED.has(category)) return [];
+  const server = category === 'mcp_servers';
+  if (!COPIED.has(category) && !server) return [];
   if (item.account_sha256 === undefined || item.shared_sha256 === undefined) return [];
   const actions: ParityItemAction[] = [];
+  // A server is only added to the shared file. Use shared would write the account's
+  // .claude.json while a session may run on it, so the daemon answers 404.
+  if (server) {
+    const own = item.state === 'local_change' || item.state === 'extra';
+    return own && item.account_sha256 !== null ? ['adopt'] : [];
+  }
   // Use shared replaces the account copy, so there must be a shared file to copy.
   if ((item.state === 'local_change' || item.state === 'missing') && item.shared_sha256 !== null) {
     actions.push('reset');
@@ -59,7 +66,14 @@ export function parityActionDescription(
   action: ParityItemAction,
   accountLabel: string,
   item: ParityConfigItem,
+  category?: SharedConfigCategory,
 ): string {
+  if (category === 'mcp_servers' && action === 'adopt') {
+    // The daemon writes a server into an account only while no session runs there.
+    return item.shared_sha256 === null
+      ? 'It is added to the shared MCP servers. Each account of this profile receives it once no session runs on that account.'
+      : 'It replaces the shared server. Each account of this profile that has not changed its own copy receives it once no session runs on that account.';
+  }
   if (action === 'reset') {
     return item.account_sha256 === null
       ? `The shared version is added to ${accountLabel}.`

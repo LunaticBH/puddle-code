@@ -332,6 +332,23 @@ describe('pre-launch apply', () => {
     await f.service.resume(session.id);
     expect(steps.find(([step]) => step === 'apply')?.[2]).toBe(false);
   });
+
+  it("counts the launching session's own live owner, as a runtime restart has one", async () => {
+    const { f, steps, account, exited } = setup();
+    const session = await exited();
+    vi.spyOn(f.stores.runtimes, 'live').mockReturnValue([
+      { account_id: account.id, active_session_id: session.id } as never,
+    ]);
+    const preLaunch = new AccountPreLaunch({
+      paths: f.paths,
+      profiles: f.stores.profiles,
+      sessions: f.stores.sessions,
+      runtimes: f.stores.runtimes,
+      sharedConfig: f.sharedConfig,
+    });
+    await preLaunch.prepare(session.id, account, f.adapters.get('fake'));
+    expect(steps.find(([step]) => step === 'apply')?.[2]).toBe(false);
+  });
 });
 
 describe('pre-launch apply with the Claude adapter', () => {
@@ -413,6 +430,27 @@ describe('pre-launch apply with the Claude adapter', () => {
       code: 'retention_unconfirmed',
     });
     expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe('{ not json');
+  });
+
+  it('merges shared MCP servers only while no other session on the account is live', async () => {
+    const { f, dir, account, preLaunch } = claude();
+    f.stores.profiles.patchSettings(f.ids.profile, { sharedAgentConfig: true });
+    const shared = f.paths.profileSharedDir(f.ids.profile, 'claude-code');
+    mkdirSync(shared, { recursive: true });
+    const server = { type: 'stdio', command: 'docs-server', args: [] };
+    writeFileSync(join(shared, 'mcp.json'), JSON.stringify({ mcpServers: { docs: server } }));
+    writeFileSync(join(dir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true }));
+    const servers = () =>
+      (JSON.parse(readFileSync(join(dir, '.claude.json'), 'utf8')) as { mcpServers?: unknown })
+        .mcpServers;
+    const live = vi
+      .spyOn(f.stores.runtimes, 'live')
+      .mockReturnValue([{ account_id: account.id, active_session_id: 'another-session' } as never]);
+    await preLaunch.prepare('session', account, claudeCode);
+    expect(servers()).toBeUndefined();
+    live.mockReturnValue([]);
+    await preLaunch.prepare('session', account, claudeCode);
+    expect(servers()).toEqual({ docs: server });
   });
 
   it('reports a corrupt ledger without refusing the launch', async () => {

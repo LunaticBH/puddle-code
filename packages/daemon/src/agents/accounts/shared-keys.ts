@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { SharedConfigCategory, SharedConfigItem } from '../adapter.js';
-import { JsonFileError, updateJsonFile, type JsonObject } from './json-file.js';
+import type { SharedConfigCategory, SharedConfigItem, SharedItemExpectation } from '../adapter.js';
+import { JsonFileError, readJsonFile, updateJsonFile, type JsonObject } from './json-file.js';
 import { ForeignPathError, assertNotSymlink } from './owned-dir.js';
-import { LEDGER_FILE } from './shared-files.js';
+import { LEDGER_FILE, SharedItemRefusal } from './shared-files.js';
 
 /**
  * A shared overlay merged into one JSON object file of each account by
@@ -21,6 +21,23 @@ export interface KeyOverlay {
   source: string;
   /** The account's file the keys are merged into. */
   target: string;
+  /**
+   * The field of the overlay's object that holds its keys, when they are not
+   * at the top level (for example `mcpServers`). An absent field means no keys.
+   */
+  sourceField?: string;
+  /**
+   * The field of the account's object that holds the keys, when they are not
+   * at the top level. Every other field of that file is passed through as it
+   * is. An absent field is created on the first write.
+   */
+  targetField?: string;
+  /**
+   * Lists the account's keys that neither the overlay nor the ledger names as
+   * `extra`, so the owner can share one. Off for top-level settings, where it
+   * would list every key of every account.
+   */
+  listExtra?: boolean;
   /** Keys the overlay may not carry, each with the reason given in a refusal. */
   reserved: Readonly<Record<string, string>>;
   /**
@@ -117,6 +134,13 @@ function settle(
   return entry.prior ?? undefined;
 }
 
+/** The account's `targetField` holds something other than an object: one conflict item. */
+class TargetNotObject extends Error {
+  constructor() {
+    super('target field is not a JSON object');
+  }
+}
+
 /** Carries a failed intent write out of the account file's update, so it is not a conflict. */
 class IntentNotRecorded extends Error {
   constructor(readonly reason: unknown) {
@@ -159,10 +183,10 @@ export function syncKeyOverlay(
   if (read.kind === 'other') return [conflict(overlay, basename(overlay.source))];
   const recorded = readRecorded(configDir, overlay.ledgerField);
   const shared = new Map([...read.keys].map(([key, value]) => [key, digestOf(value)]));
-  const names = [...new Set([...shared.keys(), ...recorded.keys()])].sort();
+  const named = [...new Set([...shared.keys(), ...recorded.keys()])];
   // Nothing to merge: the account's file is not read, so a corrupt one is
   // reported only once the overlay names a key.
-  if (names.length === 0) return [];
+  if (named.length === 0 && !overlay.listExtra) return [];
   let items: SharedConfigItem[] = [];
   let updates = new Map<string, Recorded | null>();
   try {
@@ -174,22 +198,31 @@ export function syncKeyOverlay(
         updates = new Map();
         const intents = new Map<string, Recorded>();
         let dirty = false;
+        const field = overlay.targetField;
+        const held = field === undefined ? current : current[field];
+        if (held !== undefined && !isObject(held)) throw new TargetNotObject();
+        const entries: JsonObject = held ?? {};
+        const names = overlay.listExtra
+          ? [...new Set([...named, ...Object.keys(entries).filter((k) => k !== '__proto__')])]
+          : named;
+        names.sort();
         for (const key of names) {
           const entry = recorded.get(key);
-          const settled = settle(entry, current, key);
-          const result = syncKey(key, current, read.keys, shared.get(key), settled, write);
+          const settled = settle(entry, entries, key);
+          const result = syncKey(key, entries, read.keys, shared.get(key), settled, write);
           if (result.item) items.push({ category: overlay.category, name: key, ...result.item });
           let update = result.update;
           // An unfinished write is settled now: its entry loses the marker.
           if (update === undefined && entry?.prior !== undefined) update = settled ?? null;
           if (update !== undefined) updates.set(key, update);
           if (result.apply) {
-            result.apply(current);
+            result.apply(entries);
             dirty = true;
             if (update?.written) intents.set(key, { ...update, prior: settled ?? null });
           }
         }
         if (!write || !dirty) return undefined;
+        if (field !== undefined && held === undefined) defineData(current, field, entries);
         // Intent first: once the account's file holds a value Puddle wrote,
         // the ledger already says so, even when the update below fails.
         if (intents.size > 0) {
@@ -205,11 +238,7 @@ export function syncKeyOverlay(
     );
   } catch (error) {
     if (error instanceof IntentNotRecorded) throw error.reason;
-    if (
-      error instanceof ForeignPathError ||
-      (error instanceof JsonFileError && error.code === 'corrupt') ||
-      UNREADABLE_TARGET.has((error as NodeJS.ErrnoException).code ?? '')
-    ) {
+    if (error instanceof TargetNotObject || unreadable(error)) {
       return [conflict(overlay, basename(overlay.target))];
     }
     throw error;
@@ -227,6 +256,113 @@ export function syncKeyOverlay(
     }
   }
   return items;
+}
+
+/**
+ * "Make this the shared version" for one key: copies the account's value of
+ * `name` into the overlay's file, keeping every other key and field there,
+ * and records it in that account's ledger. The value was the account's own,
+ * so it is recorded as found, not written, and Puddle never removes it from
+ * that account later, unless Puddle had written those exact bytes before. The
+ * account's file is only read.
+ *
+ * Refuses with `SharedItemRefusal`, writing nothing: `absent` when the account
+ * has no such key, `conflict` when either file is corrupt, a symlink or
+ * unreadable, or the value breaks a rule, and `changed` when a side no longer
+ * holds the digest in `expected` or the overlay changed while it was being
+ * replaced. A refusal names the key only, never a value.
+ */
+export function adoptKeyEntry(
+  configDir: string,
+  overlay: KeyOverlay,
+  name: string,
+  expected: SharedItemExpectation = {},
+): SharedConfigItem {
+  let account: JsonObject;
+  try {
+    account = readJsonFile(overlay.target);
+  } catch (error) {
+    if (unreadable(error)) throw new SharedItemRefusal('conflict', name);
+    throw error;
+  }
+  const field = overlay.targetField;
+  const held = field === undefined ? account : account[field];
+  if (held !== undefined && !isObject(held)) throw new SharedItemRefusal('conflict', name);
+  if (held === undefined || name === '__proto__' || !Object.hasOwn(held, name)) {
+    throw new SharedItemRefusal('absent', name);
+  }
+  const value = held[name];
+  const accountSha = digestOf(value);
+  if (expected.account !== undefined && expected.account !== accountSha) {
+    throw new SharedItemRefusal('changed', name);
+  }
+  if (refuse(overlay, name, value) !== null) throw new SharedItemRefusal('conflict', name);
+  const read = readOverlay(overlay);
+  if (read.kind !== 'keys') throw new SharedItemRefusal('conflict', name);
+  const sharedSha = read.keys.has(name) ? digestOf(read.keys.get(name)) : null;
+  if (expected.shared !== undefined && expected.shared !== sharedSha) {
+    throw new SharedItemRefusal('changed', name);
+  }
+  const recorded = readRecorded(configDir, overlay.ledgerField);
+  try {
+    updateJsonFile(
+      overlay.source,
+      (current) => {
+        let inner = current;
+        const sourceField = overlay.sourceField;
+        if (sourceField !== undefined) {
+          const existing = Object.hasOwn(current, sourceField) ? current[sourceField] : undefined;
+          if (existing !== undefined && !isObject(existing)) {
+            throw new SharedItemRefusal('changed', name);
+          }
+          inner = existing ?? {};
+          if (existing === undefined) defineData(current, sourceField, inner);
+        }
+        const now = Object.hasOwn(inner, name) ? digestOf(inner[name]) : null;
+        if (now !== sharedSha) throw new SharedItemRefusal('changed', name);
+        defineData(inner, name, value);
+        return current;
+      },
+      { onCorrupt: 'abort' },
+    );
+  } catch (error) {
+    if (error instanceof SharedItemRefusal) throw error;
+    if (error instanceof JsonFileError) throw new SharedItemRefusal('changed', name);
+    if (unreadable(error)) throw new SharedItemRefusal('conflict', name);
+    throw error;
+  }
+  const before = settle(recorded.get(name), held, name);
+  const written = before?.written === true && before.sha256 === accountSha;
+  try {
+    writeRecorded(
+      configDir,
+      overlay.ledgerField,
+      new Map([[name, { sha256: accountSha, written }]]),
+    );
+  } catch (error) {
+    // Both sides already hold the same value, so the next apply records it.
+    const why = error instanceof Error ? error.message : String(error);
+    console.warn(
+      `${name}: made the shared version, but not yet recorded in ${LEDGER_FILE}: ${why}`,
+    );
+  }
+  return {
+    category: overlay.category,
+    name,
+    state: 'in_sync',
+    changed: true,
+    account_sha256: accountSha,
+    shared_sha256: accountSha,
+  };
+}
+
+/** A file Puddle will not read or replace: corrupt, a symlink, a directory or forbidden. */
+function unreadable(error: unknown): boolean {
+  return (
+    error instanceof ForeignPathError ||
+    (error instanceof JsonFileError && error.code === 'corrupt') ||
+    UNREADABLE_TARGET.has((error as NodeJS.ErrnoException).code ?? '')
+  );
 }
 
 interface KeyResult {
@@ -280,14 +416,19 @@ function syncKey(
     apply: (settings) => {
       // `__proto__` never reaches here (readOverlay refuses it), and a data
       // property is defined rather than assigned all the same.
-      Object.defineProperty(settings, key, {
-        value: overlay.get(key),
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      defineData(settings, key, overlay.get(key));
     },
   };
+}
+
+/** Sets a key as a data property, so no key can ever change an object's prototype. */
+function defineData(target: JsonObject, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 
 function conflict(overlay: KeyOverlay, name: string): SharedConfigItem {
@@ -331,11 +472,21 @@ function readOverlay(overlay: KeyOverlay): Overlay {
   if (!isObject(value)) {
     return { kind: 'invalid', error: new SharedConfigInvalid(name, 'not a valid JSON object') };
   }
+  let source = value;
+  const field = overlay.sourceField;
+  if (field !== undefined) {
+    if (!Object.hasOwn(value, field)) return { kind: 'keys', keys: new Map() };
+    const inner = value[field];
+    if (!isObject(inner)) {
+      return { kind: 'invalid', error: new SharedConfigInvalid(field, 'not a JSON object') };
+    }
+    source = inner;
+  }
   const keys = new Map<string, unknown>();
-  for (const key of Object.keys(value)) {
-    const refusal = refuse(overlay, key, value[key]);
+  for (const key of Object.keys(source)) {
+    const refusal = refuse(overlay, key, source[key]);
     if (refusal) return { kind: 'invalid', error: new SharedConfigInvalid(key, refusal) };
-    keys.set(key, value[key]);
+    keys.set(key, source[key]);
   }
   return { kind: 'keys', keys };
 }

@@ -55,9 +55,19 @@ describe('parity item actions', () => {
 
   it('offers nothing for skills, settings and other categories the daemon refuses', () => {
     const changed = item({ state: 'local_change', account_sha256: digest('b') });
-    for (const category of ['skills', 'settings', 'mcp_servers', 'memory'] as const) {
+    for (const category of ['skills', 'settings', 'memory'] as const) {
       expect(parityItemActions(category, changed)).toEqual([]);
     }
+  });
+
+  it('offers only Make this the shared version for an MCP server', () => {
+    // Use shared would write .claude.json while a session may run on the account (404).
+    const changed = item({ name: 'docs', state: 'local_change', account_sha256: digest('b') });
+    expect(parityItemActions('mcp_servers', changed)).toEqual(['adopt']);
+    const own = item({ name: 'own', state: 'extra', shared_sha256: null });
+    expect(parityItemActions('mcp_servers', own)).toEqual(['adopt']);
+    const missing = item({ name: 'docs', state: 'missing', account_sha256: null });
+    expect(parityItemActions('mcp_servers', missing)).toEqual([]);
   });
 
   it('offers nothing in sync, in conflict or not checked', () => {
@@ -216,6 +226,17 @@ describe('parity action description', () => {
     const extra = item({ state: 'extra', shared_sha256: null });
     expect(parityActionDescription('adopt', 'personal', extra)).toBe(
       'It is added to the shared folder and applied to every account of this profile.',
+    );
+  });
+
+  it('says an MCP server reaches a busy account only once no session runs there', () => {
+    const own = item({ name: 'own', state: 'extra', shared_sha256: null });
+    expect(parityActionDescription('adopt', 'personal', own, 'mcp_servers')).toBe(
+      'It is added to the shared MCP servers. Each account of this profile receives it once no session runs on that account.',
+    );
+    const changed = item({ name: 'docs', state: 'local_change', account_sha256: digest('b') });
+    expect(parityActionDescription('adopt', 'personal', changed, 'mcp_servers')).toBe(
+      'It replaces the shared server. Each account of this profile that has not changed its own copy receives it once no session runs on that account.',
     );
   });
 });

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SharedConfigHooks, SharedConfigReport } from '../adapter.js';
 import {
@@ -9,9 +9,15 @@ import {
   syncManagedFiles,
   type ManagedFile,
 } from '../accounts/shared-files.js';
-import { checkKeyLedger, checkKeyOverlay, syncKeyOverlay } from '../accounts/shared-keys.js';
+import {
+  adoptKeyEntry,
+  checkKeyLedger,
+  checkKeyOverlay,
+  syncKeyOverlay,
+} from '../accounts/shared-keys.js';
 import { syncLinkedFolder, type LinkedFolder } from '../accounts/shared-links.js';
 import { collectLaunchSettings, writeClaudeLaunchSettings } from './launch-settings.js';
+import { claudeMcpOverlay } from './shared-mcp.js';
 import { claudeSettingsOverlay } from './shared-settings.js';
 import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
 
@@ -49,6 +55,15 @@ import { CLAUDE_STANDING_RULES } from './shared/standing-rules.js';
  * account's `settings.json` by top-level key under the same ledger
  * (`shared-settings.ts`). It never names `hooks`, `statusLine` or
  * `cleanupPeriodDays`, so Puddle's own keys survive every merge.
+ *
+ * User-scope MCP servers from `shared/claude-code/mcp.json` are merged by name
+ * into the `mcpServers` key of each account's `.claude.json`
+ * (`shared-mcp.ts`). Claude rewrites that file while it runs (inferred, not
+ * ruled out), so the merge writes only when the core reports the account
+ * idle. Otherwise the servers stay `missing` and the next apply on an idle
+ * account, at the latest the pre-launch step of the next launch, writes them.
+ * A `.claude.json` that does not exist is never created, since one holding
+ * only `mcpServers` would send the account through Claude's onboarding.
  *
  * Auto memory is one folder per repository, `shared/claude-code/memory/<key>`,
  * named in a per-launch settings file the pre-launch step writes
@@ -96,8 +111,8 @@ function managedFiles(configDir: string, sharedDir: string): ManagedFile[] {
 }
 
 export const claudeSharedConfig: SharedConfigHooks = {
-  // MCP servers (P16) and per-repository memory are not compared yet.
-  categories: ['claude_md', 'skills', 'agents', 'output_styles', 'settings'],
+  // Per-repository memory is not compared yet.
+  categories: ['claude_md', 'skills', 'agents', 'output_styles', 'settings', 'mcp_servers'],
   seed(sharedDir) {
     // Exclusive create: an existing file, or a link planted in its place, is
     // never replaced. After this the shared CLAUDE.md is the owner's.
@@ -112,22 +127,33 @@ export const claudeSharedConfig: SharedConfigHooks = {
     // Empty folders for the owner to fill. An existing one is kept as it is.
     for (const folder of SHARED_FOLDERS) ensureRealDir(join(sharedDir, folder));
   },
-  apply(account, sharedDir) {
+  apply(account, sharedDir, context) {
     createMissingFolders(sharedDir);
-    return sync(account.config_dir, sharedDir, true);
+    return sync(account.config_dir, sharedDir, true, context?.accountIdle === true);
   },
   compare(account, sharedDir) {
-    return sync(account.config_dir, sharedDir, false);
+    return sync(account.config_dir, sharedDir, false, false);
   },
   check(sharedDir) {
-    // The account directory plays no part in checking the overlay itself.
+    // The account directory plays no part in checking the overlays themselves.
     checkKeyOverlay(claudeSettingsOverlay(sharedDir, sharedDir));
+    checkKeyOverlay(claudeMcpOverlay(sharedDir, sharedDir));
   },
   adopt(account, sharedDir, category, name, expected) {
+    // "Add to shared" for a server reads `.claude.json` and writes only `mcp.json`.
+    if (category === 'mcp_servers') {
+      return adoptKeyEntry(
+        account.config_dir,
+        claudeMcpOverlay(sharedDir, account.config_dir),
+        name,
+        expected,
+      );
+    }
     const file = findFile(account.config_dir, sharedDir, category, name);
     return file ? adoptManagedFile(account.config_dir, file, expected) : null;
   },
   reset(account, sharedDir, category, name, expected) {
+    // Not offered for a server: it would write `.claude.json` while the account may be busy.
     const file = findFile(account.config_dir, sharedDir, category, name);
     return file ? resetManagedFile(account.config_dir, file, expected) : null;
   },
@@ -144,15 +170,24 @@ export const claudeSharedConfig: SharedConfigHooks = {
  * has no bytes to compare, and replacing an account's own skill folder would
  * delete it.
  */
-function sync(configDir: string, sharedDir: string, write: boolean): SharedConfigReport {
+function sync(
+  configDir: string,
+  sharedDir: string,
+  write: boolean,
+  idle: boolean,
+): SharedConfigReport {
   const overlay = claudeSettingsOverlay(sharedDir, configDir);
+  const servers = claudeMcpOverlay(sharedDir, configDir);
   // The copy and link ledger fields are checked as they are read. The
-  // settings field is checked here, before any category writes.
+  // settings and server fields are checked here, before any category writes.
   checkKeyLedger(configDir, overlay);
+  checkKeyLedger(configDir, servers);
   const files = syncManagedFiles(configDir, managedFiles(configDir, sharedDir), write);
   const links = syncLinkedFolder(SKILLS, sharedDir, configDir, write);
   const settings = syncKeyOverlay(configDir, overlay, write);
-  return { items: [...files.items, ...links.items, ...settings] };
+  const writeServers = write && idle && existsSync(servers.target);
+  const mcp = syncKeyOverlay(configDir, servers, writeServers);
+  return { items: [...files.items, ...links.items, ...settings, ...mcp] };
 }
 
 /** Only a name a report gives is accepted, so a request can never name another path. */

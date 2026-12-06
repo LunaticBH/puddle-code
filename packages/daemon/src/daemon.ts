@@ -62,6 +62,7 @@ import { ensureToken } from './security/token.js';
 import { ConversationShare } from './sessions/conversation-share.js';
 import { ConversationCatalogue } from './sessions/conversation-catalogue.js';
 import { MarkerFileSync } from './sessions/onboarding.js';
+import { accountHasLiveSession } from './sessions/account-activity.js';
 import { AccountPreLaunch } from './sessions/pre-launch.js';
 import { reconcilePass } from './sessions/reconcile.js';
 import { subscribePushNotifications } from './sessions/push-notifications.js';
@@ -372,6 +373,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       profiles,
       paths,
       mutex: new KeyedMutex(),
+      isAccountIdle: (accountId) => !accountHasLiveSession({ sessions, runtimes }, accountId),
     });
     const accountObservations = new AccountObservations({
       accounts,

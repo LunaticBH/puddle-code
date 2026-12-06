@@ -321,6 +321,12 @@ describe('GET /api/profiles/:id/parity', () => {
     writeFileSync(join(synced.config_dir, 'CLAUDE.md'), '# shared rules MARKER-shared\n');
     const edited = account(p, 'edited');
     writeFileSync(join(edited.config_dir, 'CLAUDE.md'), '# own rules MARKER-local\n');
+    // Server configs carry secrets: only names and digests may reach the reply.
+    const server = { command: 'docs-server', env: { TOKEN: 'MARKER-shared-server' } };
+    writeFileSync(join(sharedDir, 'mcp.json'), JSON.stringify({ mcpServers: { docs: server } }));
+    const own = { command: 'own-server', args: ['--token', 'MARKER-own-server'] };
+    const claudeJson = JSON.stringify({ userID: 'MARKER-user', mcpServers: { own } });
+    writeFileSync(join(edited.config_dir, '.claude.json'), claudeJson);
 
     const reply = await parity(p);
 
@@ -330,7 +336,7 @@ describe('GET /api/profiles/:id/parity', () => {
       expect(Object.keys(entry.config.categories).sort()).toEqual(
         [...sharedConfigCategorySchema.options].sort(),
       );
-      expect(entry.config.categories.mcp_servers.checked).toBe(false);
+      expect(entry.config.categories.mcp_servers.checked).toBe(true);
       expect(entry.config.categories.memory.checked).toBe(false);
       expect(entry.config.categories.agents.checked).toBe(true);
     }
@@ -342,8 +348,16 @@ describe('GET /api/profiles/:id/parity', () => {
       expect.objectContaining({ name: 'CLAUDE.md', state: 'local_change' }),
     ]);
     expect(claudeMd(1).items[0]!.account_sha256).toMatch(/^[0-9a-f]{64}$/);
+    const servers = (index: number) =>
+      reply.accounts[index]!.config.categories.mcp_servers.items.map((i) => [i.name, i.state]);
+    expect(servers(0)).toEqual([['docs', 'missing']]);
+    expect(servers(1)).toEqual([
+      ['docs', 'missing'],
+      ['own', 'extra'],
+    ]);
     // A GET compares only: the account copy that differs is left as it was.
     expect(readFileSync(join(edited.config_dir, 'CLAUDE.md'), 'utf8')).toContain('MARKER-local');
+    expect(readFileSync(join(edited.config_dir, '.claude.json'), 'utf8')).toBe(claudeJson);
   });
 
   it('marks no category checked while shared config is off', async () => {

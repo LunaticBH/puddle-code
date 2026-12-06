@@ -170,6 +170,7 @@ describe('Claude shared config categories', () => {
       'agents',
       'output_styles',
       'settings',
+      'mcp_servers',
     ]);
   });
 });

@@ -212,7 +212,12 @@ export function ParityPanel({ profileId, agent }: { profileId: string; agent: Ag
                   : `Make ${pending.account.label}’s ${pending.entry.item.name} the shared version?`}
               </DialogTitle>
               <DialogDescription>
-                {parityActionDescription(pending.action, pending.account.label, pending.entry.item)}
+                {parityActionDescription(
+                  pending.action,
+                  pending.account.label,
+                  pending.entry.item,
+                  pending.entry.category,
+                )}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter className="flex-wrap">

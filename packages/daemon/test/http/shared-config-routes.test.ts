@@ -33,9 +33,12 @@ const LOCAL_TEXT = '# edited in the account, marker 93ab\n';
 
 let fx: Fixture;
 let app: Hono;
+/** The accounts the manager's activity check calls idle. */
+let idle: Set<number>;
 
 beforeEach(() => {
   fx = fixture();
+  idle = new Set();
   app = new Hono();
   app.onError((err, c) =>
     err instanceof ApiError
@@ -54,6 +57,7 @@ beforeEach(() => {
         adapters,
         paths: fx.paths,
         mutex: new KeyedMutex(),
+        isAccountIdle: (id) => idle.has(id),
       }),
     }),
   );
@@ -563,5 +567,71 @@ describe('POST /api/profiles/:id/shared-config/apply with a settings overlay', (
 
     expect(response.status).toBe(400);
     expect(await errorCode(response)).toBe('invalid_shared_config');
+  });
+});
+
+describe('shared MCP servers through the routes', () => {
+  const mcpFile = () => join(sharedDir(), 'mcp.json');
+  const serversOf = (a: Account) =>
+    (JSON.parse(read(join(a.config_dir, '.claude.json'))) as { mcpServers?: unknown }).mcpServers;
+  const docs = { type: 'stdio', command: 'docs-server', env: { TOKEN: 'marker-docs' } };
+
+  function withClaudeJson(label: string, servers?: Record<string, unknown>): Account {
+    const a = account(label);
+    const details = { userID: `marker-${label}`, hasCompletedOnboarding: true };
+    const value = servers === undefined ? details : { ...details, mcpServers: servers };
+    writeFileSync(join(a.config_dir, '.claude.json'), JSON.stringify(value));
+    return a;
+  }
+
+  it('apply writes servers into idle accounts only and reports names, never configs', async () => {
+    turnOn();
+    writeShared(SHARED_TEXT);
+    writeFileSync(mcpFile(), JSON.stringify({ mcpServers: { docs } }));
+    const busy = withClaudeJson('busy');
+    const free = withClaudeJson('free');
+    idle.add(free.id);
+
+    const body = await report(await post('apply'));
+
+    expect(serversOf(busy)).toBeUndefined();
+    expect(serversOf(free)).toEqual({ docs });
+    const states = body.accounts.map((a) =>
+      a.items.filter((i) => i.category === 'mcp_servers').map((i) => [i.name, i.state]),
+    );
+    expect(states).toEqual([[['docs', 'missing']], [['docs', 'in_sync']]]);
+  });
+
+  it('refuses a shared server with neither command nor url with 400', async () => {
+    turnOn();
+    writeShared(SHARED_TEXT);
+    writeFileSync(mcpFile(), JSON.stringify({ mcpServers: { docs: { env: { A: 'marker' } } } }));
+    const free = withClaudeJson('free');
+    idle.add(free.id);
+
+    const response = await post('apply');
+
+    expect(response.status).toBe(400);
+    expect(await errorCode(response)).toBe('invalid_shared_config');
+    expect(serversOf(free)).toBeUndefined();
+  });
+
+  it('adopt adds one account server to mcp.json, and reset is not offered', async () => {
+    turnOn();
+    writeShared(SHARED_TEXT);
+    const work = withClaudeJson('work', { docs });
+
+    const body = await report(
+      await post('adopt', { account_id: work.id, category: 'mcp_servers', name: 'docs' }),
+    );
+
+    expect(JSON.parse(read(mcpFile()))).toEqual({ mcpServers: { docs } });
+    expect(body.accounts[0]!.items).toContainEqual(
+      expect.objectContaining({ category: 'mcp_servers', name: 'docs', state: 'in_sync' }),
+    );
+    const target = { account_id: work.id, category: 'mcp_servers', name: 'docs' };
+    const reset = await post('reset', target);
+    expect(reset.status).toBe(404);
+    expect(await errorCode(reset)).toBeTypeOf('string');
   });
 });

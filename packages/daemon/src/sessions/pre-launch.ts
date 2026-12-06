@@ -1,4 +1,4 @@
-import type { Account, SessionStatus } from '@puddle/shared';
+import type { Account } from '@puddle/shared';
 import type { AgentAdapter } from '../agents/adapter.js';
 import { applyRetentionFloor } from '../agents/accounts/retention.js';
 import type { ProfileSharedConfig } from '../agents/accounts/shared-config.js';
@@ -7,8 +7,7 @@ import type { RuntimeStore } from '../db/stores/runtimes.js';
 import type { SessionStore } from '../db/stores/sessions.js';
 import { ApiError } from '../http/errors.js';
 import type { PuddlePaths } from '../paths.js';
-
-const LIVE_STATUSES: SessionStatus[] = ['starting', 'running', 'waiting_input'];
+import { accountHasLiveSession } from './account-activity.js';
 
 export interface AccountPreLaunchDeps {
   paths: Pick<PuddlePaths, 'profilesDir'>;
@@ -68,7 +67,7 @@ export class AccountPreLaunch {
     let sharedConfigError: string | null = null;
     try {
       await sharedConfig.applyAccount(account, {
-        accountIdle: this.accountIdle(account.id, sessionId),
+        accountIdle: !accountHasLiveSession(this.deps, account.id, sessionId),
       });
     } catch (error) {
       console.warn(`account ${account.id}: shared config not applied: ${reason(error)}`);
@@ -82,23 +81,6 @@ export class AccountPreLaunch {
       sharedConfigError ??= reason(error);
     }
     return { sharedConfigError };
-  }
-
-  /**
-   * Whether no session other than `sessionId` is live on the account: no
-   * runtime owner bound to it, and no session row in a live status. A row
-   * whose status lags behind its owner, or the other way round, counts as
-   * live, so the answer errs towards busy.
-   */
-  private accountIdle(accountId: number, sessionId: string): boolean {
-    const owners = this.deps.runtimes?.live() ?? [];
-    const owned = owners.some(
-      (owner) => owner.account_id === accountId && owner.active_session_id !== sessionId,
-    );
-    if (owned) return false;
-    return !this.deps.sessions
-      .listByStatus(LIVE_STATUSES)
-      .some((session) => session.account_id === accountId && session.id !== sessionId);
   }
 }
 

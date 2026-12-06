@@ -25,6 +25,12 @@ export interface ProfileSharedConfigDeps {
   profiles: Pick<ProfileStore, 'getSettings'>;
   paths: Pick<PuddlePaths, 'profilesDir' | 'profileSharedDir' | 'profileSessionsDir'>;
   mutex: KeyedMutex;
+  /**
+   * Whether no live session uses the account, for every apply that does not
+   * bring its own answer (startup, account creation, the routes, turning the
+   * setting on). Absent → busy.
+   */
+  isAccountIdle?: (accountId: number) => boolean;
 }
 
 /**
@@ -174,20 +180,33 @@ export class ProfileSharedConfig {
   /**
    * Brings one account up to date. Null when the setting is off or the agent
    * has no shared config. Throws when a directory is not Puddle's, the ledger
-   * is corrupt or a write fails. Only the pre-launch step passes a context
-   * with `accountIdle` true.
+   * is corrupt or a write fails. The pre-launch step passes its own context,
+   * which leaves the launching session out. Every other caller gets the
+   * `isAccountIdle` answer, read under the mutex just before the apply.
    */
   async applyAccount(
     account: Account,
-    context: SharedApplyContext = { accountIdle: false },
+    context?: SharedApplyContext,
   ): Promise<SharedConfigReport | null> {
     const hooks = this.hooksFor(account.agent_type);
     if (!hooks || !this.enabled(account.profile_id)) return null;
     return this.deps.mutex.run(this.key(account.agent_type, account.profile_id), async () => {
       assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
       const shared = this.ensureSharedDir(account.profile_id, account.agent_type, hooks);
-      return hooks.apply(account, shared.dir, context);
+      return hooks.apply(account, shared.dir, context ?? { accountIdle: this.idle(account.id) });
     });
+  }
+
+  /** The `isAccountIdle` answer. A check that throws reads as busy, which only defers writes. */
+  private idle(accountId: number): boolean {
+    try {
+      return this.deps.isAccountIdle?.(accountId) ?? false;
+    } catch (error) {
+      console.warn(
+        `account ${accountId}: activity check failed (${errorName(error)}), treated as busy`,
+      );
+      return false;
+    }
   }
 
   /**
@@ -330,6 +349,10 @@ export class ProfileSharedConfig {
     assertPuddleOwnedConfigDir(this.deps.paths, dir);
     return dir;
   }
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
 }
 
 function reason(error: unknown): string {
