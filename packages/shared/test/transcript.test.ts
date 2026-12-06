@@ -56,6 +56,7 @@ const fixtures = {
     is_error: false,
     head: 'done',
     tail: '',
+    cut: false,
     total_bytes: 4,
     images: 0,
     references: ['Read'],

@@ -86,6 +86,8 @@ export type TranscriptLine =
       /** Top-level `type` when it is a string of at most 128 characters. */
       type: string | null;
       truncated: boolean;
+      /** Something was left out with no `Cut` in its place (bounded JSON `omitted`). */
+      omitted: boolean;
       value: unknown;
     })
   /** A line over 64 KiB whose type the caller asked to skip, never built. */
@@ -321,6 +323,7 @@ export async function readLines(
           parse: 'json',
           type: topLevelType(value),
           truncated: false,
+          omitted: false,
           value,
         };
       }
@@ -336,6 +339,7 @@ export async function readLines(
         parse: 'bounded',
         type: result.type,
         truncated: result.truncated,
+        omitted: result.omitted,
         value: result.value,
       };
     };

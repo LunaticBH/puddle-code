@@ -56,6 +56,7 @@ function jsonLine(record: ClaudeRecord, offset = 0): TranscriptLine {
     parse: 'json',
     type: typeof record.type === 'string' ? record.type : null,
     truncated: false,
+    omitted: false,
     value: JSON.parse(text),
     offset,
     end: offset + bytes + 1,
@@ -301,6 +302,77 @@ describe('tool calls and results', () => {
     });
   });
 
+  /** A text, enough image data to spend the record budget, then a text the reader drops. */
+  const spendBudget = () => [
+    textBlock('first'),
+    ...Array.from({ length: 20 }, () => imageBlock('A'.repeat(15_000))),
+    textBlock('last'),
+  ];
+
+  /** The one line of a file written from the builder's records, read by the real reader. */
+  async function readOne(): Promise<TranscriptLine> {
+    const file = join(dir, 'bounded.jsonl');
+    await t.write(file);
+    const { lines } = await readLines(file);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ kind: 'record', parse: 'bounded' });
+    return lines[0]!;
+  }
+
+  it('marks a list result cut when the reader left items out, with no tail', async () => {
+    const items = Array.from({ length: 300 }, (_, i) => textBlock(`item ${i} ${'x'.repeat(300)}`));
+    t.toolResult(toolResultBlock('toolu_many', items), null);
+    const entry = checked(await readOne()).entries[0]!;
+    expect(entry).toMatchObject({ kind: 'tool_result', cut: true, tail: '' });
+    expect((entry as { head: string }).head.startsWith('item 0 ')).toBe(true);
+  });
+
+  it('marks a result cut when the record budget ran out before its last items', async () => {
+    // Twenty 15 KB images spend the 256 KiB budget, so the last text is left out unmarked.
+    t.toolResult(toolResultBlock('toolu_budget', spendBudget()), null);
+    const line = await readOne();
+    expect(line).toMatchObject({ omitted: true });
+    expect(checked(line).entries[0]).toMatchObject({
+      kind: 'tool_result',
+      cut: true,
+      head: 'first',
+      tail: '',
+    });
+  });
+
+  it('keeps a result whole when only image data was cut', async () => {
+    t.toolResult(
+      toolResultBlock('toolu_shot', [textBlock('done'), imageBlock('A'.repeat(100_000))]),
+      null,
+    );
+    const line = await readOne();
+    expect(line).toMatchObject({ truncated: true, omitted: false });
+    expect(checked(line).entries[0]).toMatchObject({
+      kind: 'tool_result',
+      cut: false,
+      head: 'done',
+      total_bytes: 4,
+      images: 1,
+    });
+  });
+
+  it('marks message text cut and counts blocks the reader left out', async () => {
+    t.assistant(spendBudget());
+    const spent = checked(await readOne());
+    const message = spent.entries.at(-1) as Extract<TranscriptEntry, { kind: 'message' }>;
+    expect(message.parts.find((part) => part.type === 'text')).toMatchObject({
+      text: 'first',
+      cut: true,
+    });
+    expect(spent.hidden).toContain('record:cut');
+
+    await rm(join(dir, 'bounded.jsonl'));
+    t = new ClaudeTranscriptBuilder();
+    t.user(Array.from({ length: 300 }, (_, i) => textBlock(`w${i}${'w'.repeat(300)}`)));
+    const many = checked(await readOne());
+    expect(many.hidden).toContain('block:cut');
+  });
+
   it('keeps the head and tail of a long result and marks an error', () => {
     const text = `${'h'.repeat(4096)}${'m'.repeat(6000)}${'t'.repeat(1024)}`;
     const entry = only(t.toolResult(toolResultBlock('toolu_long', text, true), null));
@@ -308,6 +380,7 @@ describe('tool calls and results', () => {
       is_error: true,
       head: 'h'.repeat(4096),
       tail: 't'.repeat(1024),
+      cut: false,
       total_bytes: text.length,
     });
   });

@@ -95,6 +95,16 @@ describe('bounded JSON', () => {
       BOUNDED_JSON_LIMITS.recordBytes + 64 * 1024,
     );
     expect((result.value as { type: string }).type).toBe('user');
+    // Values after the budget ran out left no Cut behind, so the result says so.
+    expect(result.omitted).toBe(true);
+  });
+
+  it('reports no silent omission when every cut left a Cut in its place', async () => {
+    const text = '€'.repeat(1024 * 1024);
+    const items = Array.from({ length: 1000 }, (_, i) => i);
+    const result = await feed(JSON.stringify({ type: 'user', text, items }));
+    expect(result.truncated).toBe(true);
+    expect(result.omitted).toBe(false);
   });
 
   it('bounds keys and long numbers', async () => {
@@ -116,6 +126,7 @@ describe('bounded JSON', () => {
     expect(result.truncated).toBe(true);
     // Neither member is kept under a name that is not its real key.
     expect(result.value).toEqual({ type: 'x', short: 3 });
+    expect(result.omitted).toBe(true);
   });
 
   it('finds the top-level type wherever it sits, and ignores nested ones', async () => {

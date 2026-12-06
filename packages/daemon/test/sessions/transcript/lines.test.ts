@@ -84,6 +84,7 @@ describe('readLines', () => {
         parse: 'json',
         type: 'user',
         truncated: false,
+        omitted: false,
         value: { type: 'user', n: 1 },
       },
       expect.objectContaining({

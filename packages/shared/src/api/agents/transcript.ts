@@ -150,6 +150,11 @@ const toolResultEntrySchema = z.object({
   /** First 4 KiB of the result's text, and the last 1 KiB when there is more. */
   head: z.string().max(L.resultHeadBytes),
   tail: z.string().max(L.resultTailBytes),
+  /**
+   * True when the reader cut or left out part of the result. Then `tail` is
+   * empty, because the real end is unknown, and `total_bytes` is a lower bound.
+   */
+  cut: z.boolean(),
   total_bytes: count,
   images: count,
   /** Names from `tool_reference` items. */

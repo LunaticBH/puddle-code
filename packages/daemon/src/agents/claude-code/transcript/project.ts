@@ -110,21 +110,57 @@ export function projectClaudeLine(line: TranscriptLine, cursor: string): ClaudeP
   return { entries, hidden };
 }
 
-function collect(record: JsonObject, line: Extract<TranscriptLine, { kind: 'record' }>): Collected {
+type RecordLine = Extract<TranscriptLine, { kind: 'record' }>;
+
+function collect(record: JsonObject, line: RecordLine): Collected {
   const type = typeof record.type === 'string' ? record.type : null;
   if (type === null) return { bodies: [unknown('untyped', line.bytes)], hidden: [] };
   if (isClaudeHiddenType(type)) return { bodies: [], hidden: [hiddenLabel(type)] };
+  let out: Collected;
   switch (type) {
     case 'user':
-      return user(record, line.bytes);
+      out = user(record, line);
+      break;
     case 'assistant':
-      return assistant(record, line);
+      out = assistant(record, line);
+      break;
     case 'system':
-      return system(record, line.bytes);
+      out = system(record, line.bytes);
+      break;
     case 'attachment':
-      return attachment(record);
+      out = attachment(record);
+      break;
     default:
       return { bodies: [unknown(type, line.bytes)], hidden: [] };
+  }
+  if (line.omitted) markOmitted(out);
+  return out;
+}
+
+/**
+ * The reader dropped values from this record without leaving a `Cut` (its
+ * budget ran out). Nothing says which, so the record is counted as cut and the
+ * last message text is marked cut: the page never shows it as complete.
+ * Tool results on such a line are already marked cut.
+ */
+function markOmitted(out: Collected): void {
+  out.hidden.push('record:cut');
+  const last = out.bodies.at(-1);
+  if (last?.kind !== 'message') return;
+  for (let index = last.parts.length - 1; index >= 0; index -= 1) {
+    const part = last.parts[index]!;
+    if (part.type === 'text' || part.type === 'thinking') {
+      part.cut = true;
+      return;
+    }
+  }
+}
+
+/** One hidden `block:cut` per array the reader cut, so dropped blocks are counted. */
+function countCutBlocks(content: unknown, out: Collected): void {
+  if (!Array.isArray(content)) return;
+  for (const item of content) {
+    if (item instanceof Cut && item.kind === 'array') out.hidden.push('block:cut');
   }
 }
 
@@ -220,7 +256,8 @@ function imagePart(block: JsonObject): MessagePart {
   return { type: 'image', media_type: label(source.media_type, L.mediaTypeChars), bytes };
 }
 
-function user(record: JsonObject, bytes: number): Collected {
+function user(record: JsonObject, line: RecordLine): Collected {
+  const bytes = line.bytes;
   const message = isObject(record.message) ? record.message : null;
   const content = message?.content;
   const text = textOf(content);
@@ -247,6 +284,7 @@ function user(record: JsonObject, bytes: number): Collected {
     return asCommand ? { bodies: [asCommand], hidden: [] } : { bodies: [], hidden: ['meta'] };
   }
   const out: Collected = { bodies: [], hidden: [] };
+  countCutBlocks(content, out);
   const results: ToolResultBody[] = [];
   let parts: MessagePart[] = [];
   const flush = () => {
@@ -274,7 +312,7 @@ function user(record: JsonObject, bytes: number): Collected {
       addPart(parts, imagePart(block), out);
     } else if (block.type === 'tool_result') {
       flush();
-      const result = toolResult(block);
+      const result = toolResult(block, line.omitted);
       results.push(result);
       out.bodies.push(result);
     } else {
@@ -299,8 +337,11 @@ function compactSummary(text: Text | null): Body {
   return { kind: 'marker', marker: 'compact_summary', detail };
 }
 
-/** The bounded head and tail of a tool result's text, and what else it held. */
-function toolResult(block: JsonObject): ToolResultBody {
+/**
+ * The bounded head and tail of a tool result's text, and what else it held.
+ * `omitted`: the reader dropped values from this record without a `Cut`.
+ */
+function toolResult(block: JsonObject, omitted: boolean): ToolResultBody {
   const texts: Text[] = [];
   let images = 0;
   let unknownItems = 0;
@@ -335,10 +376,14 @@ function toolResult(block: JsonObject): ToolResultBody {
   // Tool output normalises \r\n for display. The size counts the text as written.
   const totalBytes =
     texts.reduce((sum, text) => sum + text.bytes, 0) + Math.max(0, texts.length - 1);
-  const cut = texts.some((text) => text.cut);
+  // Cut when a text was cut, items were left out of the list (an array Cut), or
+  // the reader dropped values from the record unmarked.
+  const droppedItems =
+    Array.isArray(content) && content.some((item) => item instanceof Cut && item.kind === 'array');
+  const cut = omitted || droppedItems || texts.some((text) => text.cut);
   const joined = texts.map((text) => text.text.replace(/\r\n/g, '\n')).join('\n');
   const head = headBytes(joined, L.resultHeadBytes);
-  // A cut text has no known end, so it has no tail.
+  // A cut result has no known end, so it has no tail.
   const rest = cut ? '' : joined.slice(head.length);
   return {
     kind: 'tool_result',
@@ -346,6 +391,7 @@ function toolResult(block: JsonObject): ToolResultBody {
     is_error: block.is_error === true,
     head,
     tail: tailBytes(rest, L.resultTailBytes),
+    cut,
     total_bytes: totalBytes,
     images,
     references,
@@ -377,10 +423,7 @@ function applyToolUseResult(value: unknown, results: ToolResultBody[], out: Coll
 
 const ERROR_KINDS = new Set(['rate_limit', 'server_error', 'authentication_failed']);
 
-function assistant(
-  record: JsonObject,
-  line: Extract<TranscriptLine, { kind: 'record' }>,
-): Collected {
+function assistant(record: JsonObject, line: RecordLine): Collected {
   const message = isObject(record.message) ? record.message : {};
   if (record.isApiErrorMessage === true) {
     return { bodies: [apiErrorRow(record, message)], hidden: [] };
@@ -403,6 +446,7 @@ function assistant(
     parts = [];
   };
   const content = message.content;
+  countCutBlocks(content, out);
   const whole = textOf(content);
   if (whole) parts.push(textPart(whole, L.textBytes));
   for (const block of items(content)) {

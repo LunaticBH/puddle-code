@@ -51,6 +51,12 @@ export interface BoundedJsonResult {
   status: BoundedJsonStatus;
   /** True when any part of the value was cut or left out. */
   truncated: boolean;
+  /**
+   * True when a value or member was left out with no `Cut` in its place: once
+   * the 256 KiB budget is spent, later values are dropped unmarked, and so is
+   * a member whose key was cut. A reader cannot tell what is missing.
+   */
+  omitted: boolean;
   /** What the retained value was charged against the 256 KiB budget. */
   retainedBytes: number;
 }
@@ -120,6 +126,7 @@ export class BoundedJson {
   private skippedType = false;
   private exhausted = false;
   private truncated = false;
+  private omitted = false;
   private retained = 0;
   private type: string | null = null;
   private closed: Promise<void> | null = null;
@@ -167,6 +174,7 @@ export class BoundedJson {
         type: this.type,
         status: 'skipped',
         truncated: true,
+        omitted: true,
         retainedBytes: this.retained,
       };
     const complete = !this.failed && this.hasRoot && !this.stack.length && !this.scalar;
@@ -176,9 +184,17 @@ export class BoundedJson {
           type: this.type,
           status: 'ok',
           truncated: this.truncated,
+          omitted: this.omitted,
           retainedBytes: this.retained,
         }
-      : { value: undefined, type: null, status: 'invalid', truncated: false, retainedBytes: 0 };
+      : {
+          value: undefined,
+          type: null,
+          status: 'invalid',
+          truncated: false,
+          omitted: false,
+          retainedBytes: 0,
+        };
   }
 
   dispose(): void {
@@ -205,6 +221,7 @@ export class BoundedJson {
     if (this.retained + bytes > BOUNDED_JSON_LIMITS.recordBytes) {
       this.exhausted = true;
       this.truncated = true;
+      this.omitted = true;
       return false;
     }
     this.retained += bytes;
@@ -215,11 +232,13 @@ export class BoundedJson {
   private admit(cost = VALUE_COST): boolean {
     if (this.exhausted) {
       this.truncated = true;
+      this.omitted = true;
       return false;
     }
     const top = this.stack.at(-1);
     if (top?.kind === 'object' && top.key === null) {
       this.truncated = true;
+      this.omitted = true;
       return false;
     }
     if (top?.kind === 'array' && top.value.length >= BOUNDED_JSON_LIMITS.arrayItems) {
@@ -369,7 +388,10 @@ export class BoundedJson {
       const whole = scalar.textBytes === scalar.bytes;
       top.name = whole ? scalar.text : '';
       top.key = whole && this.charge(scalar.textBytes) ? scalar.text : null;
-      if (top.key === null) this.truncated = true;
+      if (top.key === null) {
+        this.truncated = true;
+        this.omitted = true;
+      }
       return;
     }
     if (scalar.isType) {
