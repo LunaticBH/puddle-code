@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendFile, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, open, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cut } from '../../../src/sessions/transcript/bounded-json.js';
@@ -256,6 +256,58 @@ describe('readLines', () => {
     expect(yields).toBeGreaterThanOrEqual(4);
   });
 
+  it('stops a page of tiny lines at the default line cap', async () => {
+    const count = LINE_LIMITS.maxLines + 500;
+    await writeFile(file, 'x\n1\n'.repeat(count / 2));
+    const page = await readLines(file);
+    expect(page.lines).toHaveLength(LINE_LIMITS.maxLines);
+    expect(page).toMatchObject({ done: false, next: 2 * LINE_LIMITS.maxLines });
+    // A larger request is clamped to the same cap.
+    const asked = await readLines(file, { maxLines: count });
+    expect(asked.lines).toHaveLength(LINE_LIMITS.maxLines);
+    expect(asked.done).toBe(false);
+  });
+
+  it('excludes the carriage return when an oversized line resumes at its newline', async () => {
+    const big = 9 * MiB;
+    const handle = await open(file, 'w');
+    await handle.write('{"type":"user","text":"');
+    let written = 23;
+    const filler = Buffer.alloc(MiB, 'a');
+    while (written + filler.length < big - 2) written += (await handle.write(filler)).bytesWritten;
+    await handle.write(Buffer.alloc(big - 2 - written, 'b'));
+    await handle.write('"}\r\n');
+    await handle.close();
+    // A previous request stopped with `next` exactly at the `\n`.
+    const page = await readLines(file, { from: big + 1, inside: 0 });
+    expect(page.lines).toEqual([{ kind: 'oversized', offset: 0, end: big + 2, bytes: big }]);
+    const plain = await readLines(file, { from: big, inside: 0 });
+    expect(plain.lines).toEqual([{ kind: 'oversized', offset: 0, end: big + 2, bytes: big }]);
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a symbolic link to a transcript', async () => {
+    await writeFile(file, line({ type: 'user' }));
+    const link = join(dir, 'link.jsonl');
+    await symlink(file, link);
+    await expect(readLines(link)).rejects.toMatchObject({ code: 'not_file' });
+    await expect(findLineStarts(link, { before: 0, count: 1 })).rejects.toMatchObject({
+      code: 'not_file',
+    });
+  });
+
+  it('refuses a file whose identity differs from the one the caller checked', async () => {
+    await writeFile(file, line({ type: 'user' }));
+    const info = await stat(file);
+    const same = await readLines(file, { identity: { dev: info.dev, ino: info.ino } });
+    expect(same.lines).toHaveLength(1);
+    await expect(
+      readLines(file, { identity: { dev: info.dev, ino: info.ino + 1 } }),
+    ).rejects.toMatchObject({ code: 'replaced' });
+    await expect(
+      findLineStarts(file, { before: 0, count: 1, identity: { dev: info.dev + 1, ino: info.ino } }),
+    ).rejects.toMatchObject({ code: 'replaced' });
+  });
+
   it('refuses a start beyond the end, a directory and a missing file with fixed messages', async () => {
     await writeFile(file, line({ type: 'user' }));
     await expect(readLines(file, { from: 10_000 })).rejects.toMatchObject({ code: 'beyond_end' });
@@ -329,6 +381,15 @@ describe('findLineStarts', () => {
       scannedFrom = next.scannedFrom;
     }
     expect(starts).toEqual([first.length]);
+  });
+
+  it('clamps the number of starts to the line cap', async () => {
+    const count = LINE_LIMITS.maxLines + 500;
+    await writeFile(file, '1\n'.repeat(count));
+    const found = await findLineStarts(file, { before: 2 * count, count });
+    expect(found.starts).toHaveLength(LINE_LIMITS.maxLines);
+    expect(found.reachedStart).toBe(false);
+    expect(found.starts[0]).toBe(2 * (count - LINE_LIMITS.maxLines));
   });
 
   it('resuming at a line boundary still finds the line that starts there', async () => {

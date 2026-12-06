@@ -1,4 +1,5 @@
-import { open } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { StringDecoder } from 'node:string_decoder';
 import { BoundedJson } from './bounded-json.js';
 
@@ -7,7 +8,9 @@ import { BoundedJson } from './bounded-json.js';
  *
  * Every call opens the file, reads at most `rawBytes` in 64 KiB chunks and
  * closes it again, so truncation and replacement show at the next call and no
- * handle pins a file the agent deletes. Only lines ending in `\n` are emitted.
+ * handle pins a file the agent deletes. The open refuses a symbolic link, and a
+ * caller that checked the path can pass its device and inode so a swap is
+ * refused too. Only lines ending in `\n` are emitted, at most 4096 per call.
  * An unfinished last line leaves `next` at its start. Lines up to 64 KiB go
  * through JSON.parse. Longer lines stream through bounded JSON, which can skip
  * a record once its top-level type is known. Lines over 8 MiB are reported as
@@ -22,6 +25,8 @@ export const LINE_LIMITS = Object.freeze({
   maxLineBytes: 8 * 1024 * 1024,
   /** Raw bytes one call reads, see `readLines` for the one exception. */
   rawBytes: 8 * 1024 * 1024,
+  /** Most lines one call returns, and most starts one backward scan finds. */
+  maxLines: 4096,
   yieldLines: 64,
   yieldBytes: 1024 * 1024,
 });
@@ -33,7 +38,7 @@ export interface LineFile {
     length: number,
     position: number,
   ): Promise<{ bytesRead: number }>;
-  stat(): Promise<{ size: number; isFile(): boolean }>;
+  stat(): Promise<{ size: number; isFile(): boolean; dev?: number; ino?: number }>;
   close(): Promise<void>;
 }
 
@@ -42,7 +47,27 @@ export interface LineFiles {
   open(path: string): Promise<LineFile>;
 }
 
-const nodeFiles: LineFiles = { open: (path) => open(path, 'r') };
+/** The file a caller checked, compared with the opened handle before any read. */
+export interface LineFileIdentity {
+  dev: number;
+  ino: number;
+}
+
+// A link at the final component fails with ELOOP. O_NONBLOCK keeps a FIFO from
+// blocking the open, and the regular-file check then refuses it.
+const OPEN_FLAGS =
+  fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+
+const nodeFiles: LineFiles = {
+  open: async (path) => {
+    // win32 has no O_NOFOLLOW, so check the entry itself. A swap between this
+    // check and the open is not caught there, which the roadmap accepts.
+    if (fsConstants.O_NOFOLLOW === undefined && (await lstat(path)).isSymbolicLink()) {
+      throw Object.assign(new Error('symbolic link'), { code: 'ELOOP' });
+    }
+    return open(path, OPEN_FLAGS);
+  },
+};
 
 interface LineSpan {
   /** Byte offset of the line's first byte. */
@@ -69,11 +94,12 @@ export type TranscriptLine =
   | (LineSpan & { kind: 'oversized' });
 
 export type TranscriptLinesErrorCode =
-  'missing' | 'not_file' | 'unreadable' | 'beyond_end' | 'invalid_range';
+  'missing' | 'not_file' | 'replaced' | 'unreadable' | 'beyond_end' | 'invalid_range';
 
 const ERROR_TEXT: Record<TranscriptLinesErrorCode, string> = {
   missing: 'The transcript file does not exist.',
   not_file: 'The transcript path is not a regular file.',
+  replaced: 'The transcript file is not the one that was checked.',
   unreadable: 'The transcript file could not be read.',
   beyond_end: 'The read position is beyond the end of the transcript.',
   invalid_range: 'The read range is not valid.',
@@ -94,11 +120,16 @@ export interface ReadLinesOptions {
   inside?: number;
   /** Stop before this byte offset, a line start. Default: the size at open. */
   end?: number;
-  /** Stop after this many emitted lines. Blank lines do not count. */
+  /**
+   * Stop after this many emitted lines. Blank lines do not count. Clamped to
+   * `LINE_LIMITS.maxLines`, which is also the default.
+   */
   maxLines?: number;
   maxRawBytes?: number;
   /** For lines over 64 KiB: return true to skip the record once its type is known. */
   skipType?: (type: string) => boolean;
+  /** Refuse with `replaced` unless the opened file has this device and inode. */
+  identity?: LineFileIdentity;
   files?: LineFiles;
   /** Yields to the event loop. Default: one `setImmediate` turn. */
   pause?: () => Promise<void>;
@@ -108,7 +139,7 @@ export interface ReadLinesResult {
   lines: TranscriptLine[];
   /** Where the next call starts. A line start unless `inside` is set. */
   next: number;
-  /** Start of the oversized line `next` lies inside, or null. */
+  /** Start of the oversized line `next` lies inside, or null. A resume reads one extra byte. */
   inside: number | null;
   /** True when there are no more complete lines before the end of this observation. */
   done: boolean;
@@ -125,14 +156,18 @@ const defaultPause = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 const isOffset = (value: number) => Number.isSafeInteger(value) && value >= 0;
 
-async function openFile(files: LineFiles, path: string): Promise<{ file: LineFile; size: number }> {
+async function openFile(
+  files: LineFiles,
+  path: string,
+  identity: LineFileIdentity | undefined,
+): Promise<{ file: LineFile; size: number }> {
   let file: LineFile;
   try {
     file = await files.open(path);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code;
     if (code === 'ENOENT' || code === 'ENOTDIR') throw new TranscriptLinesError('missing');
-    if (code === 'EISDIR') throw new TranscriptLinesError('not_file');
+    if (code === 'EISDIR' || code === 'ELOOP') throw new TranscriptLinesError('not_file');
     throw new TranscriptLinesError('unreadable');
   }
   try {
@@ -140,6 +175,9 @@ async function openFile(files: LineFiles, path: string): Promise<{ file: LineFil
       throw new TranscriptLinesError('unreadable');
     });
     if (!info.isFile()) throw new TranscriptLinesError('not_file');
+    // Bound to the handle, so a swap after the caller's check is refused.
+    if (identity && (info.dev !== identity.dev || info.ino !== identity.ino))
+      throw new TranscriptLinesError('replaced');
     return { file, size: info.size };
   } catch (error) {
     await file.close().catch(() => undefined);
@@ -180,18 +218,19 @@ export async function readLines(
   const from = options.from ?? 0;
   const inside = options.inside;
   const budget = options.maxRawBytes ?? LINE_LIMITS.rawBytes;
-  const maxLines = options.maxLines ?? Number.POSITIVE_INFINITY;
+  const asked = options.maxLines ?? LINE_LIMITS.maxLines;
   const pause = options.pause ?? defaultPause;
   if (
     !isOffset(from) ||
     (inside !== undefined && (!isOffset(inside) || inside >= from)) ||
     (options.end !== undefined && (!isOffset(options.end) || options.end < from)) ||
-    !(maxLines >= 1) ||
+    !(asked >= 1) ||
     !(budget >= 1)
   )
     throw new TranscriptLinesError('invalid_range');
+  const maxLines = Math.min(asked, LINE_LIMITS.maxLines);
 
-  const { file, size } = await openFile(options.files ?? nodeFiles, path);
+  const { file, size } = await openFile(options.files ?? nodeFiles, path, options.identity);
   const lines: TranscriptLine[] = [];
   const stats = { rawBytes: 0, heldBytes: 0 };
   let builder: BoundedJson | null = null;
@@ -205,6 +244,12 @@ export async function readLines(
     let mode: 'small' | 'bounded' | 'oversized' = inside === undefined ? 'small' : 'oversized';
     let lineBytes = inside === undefined ? 0 : from - inside;
     let lastByte = -1;
+    if (inside !== undefined) {
+      // The byte before `from` may be the `\r` of a `\r\n` the previous call split.
+      // This one byte is left out of the budget, so a resume always makes progress.
+      const one = Buffer.alloc(1);
+      if ((await readChunk(file, one, 1, from - 1)) === 1) lastByte = one[0]!;
+    }
     let held: Buffer[] = [];
     let heldLength = 0;
     let decoder: StringDecoder | null = null;
@@ -363,8 +408,11 @@ export interface FindLineStartsOptions {
   before: number;
   /** Resume a call that ran out of budget: scan only below this offset. */
   scannedFrom?: number;
+  /** Clamped to `LINE_LIMITS.maxLines`. */
   count: number;
   maxRawBytes?: number;
+  /** Refuse with `replaced` unless the opened file has this device and inode. */
+  identity?: LineFileIdentity;
   files?: LineFiles;
 }
 
@@ -385,18 +433,19 @@ export async function findLineStarts(
   path: string,
   options: FindLineStartsOptions,
 ): Promise<FindLineStartsResult> {
-  const { before, count } = options;
+  const { before } = options;
   const budget = options.maxRawBytes ?? LINE_LIMITS.rawBytes;
   if (
     !isOffset(before) ||
-    !Number.isSafeInteger(count) ||
-    count < 0 ||
+    !Number.isSafeInteger(options.count) ||
+    options.count < 0 ||
     !(budget >= 1) ||
     (options.scannedFrom !== undefined &&
       (!isOffset(options.scannedFrom) || options.scannedFrom > before))
   )
     throw new TranscriptLinesError('invalid_range');
-  const { file, size } = await openFile(options.files ?? nodeFiles, path);
+  const count = Math.min(options.count, LINE_LIMITS.maxLines);
+  const { file, size } = await openFile(options.files ?? nodeFiles, path, options.identity);
   try {
     if (before > size) throw new TranscriptLinesError('beyond_end');
     const buffer = Buffer.allocUnsafe(LINE_LIMITS.chunkBytes);
