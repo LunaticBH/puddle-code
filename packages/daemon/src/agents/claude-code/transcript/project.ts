@@ -128,7 +128,7 @@ function collect(record: JsonObject, line: RecordLine): Collected {
       out = system(record, line.bytes);
       break;
     case 'attachment':
-      out = attachment(record);
+      out = attachment(record, line.bytes);
       break;
     default:
       return { bodies: [unknown(type, line.bytes)], hidden: [] };
@@ -157,10 +157,10 @@ function markOmitted(out: Collected): void {
 }
 
 /** One hidden `block:cut` per array the reader cut, so dropped blocks are counted. */
-function countCutBlocks(content: unknown, out: Collected): void {
+function countCutBlocks(content: unknown, hidden: string[]): void {
   if (!Array.isArray(content)) return;
   for (const item of content) {
-    if (item instanceof Cut && item.kind === 'array') out.hidden.push('block:cut');
+    if (item instanceof Cut && item.kind === 'array') hidden.push('block:cut');
   }
 }
 
@@ -284,7 +284,7 @@ function user(record: JsonObject, line: RecordLine): Collected {
     return asCommand ? { bodies: [asCommand], hidden: [] } : { bodies: [], hidden: ['meta'] };
   }
   const out: Collected = { bodies: [], hidden: [] };
-  countCutBlocks(content, out);
+  countCutBlocks(content, out.hidden);
   const results: ToolResultBody[] = [];
   let parts: MessagePart[] = [];
   const flush = () => {
@@ -449,7 +449,7 @@ function assistant(record: JsonObject, line: RecordLine): Collected {
     parts = [];
   };
   const content = message.content;
-  countCutBlocks(content, out);
+  countCutBlocks(content, out.hidden);
   const whole = textOf(content);
   if (whole) parts.push(textPart(whole, L.textBytes));
   for (const block of items(content)) {
@@ -661,12 +661,39 @@ function systemApiError(record: JsonObject): Body {
 
 // ---------------------------------------------------------- attachment records
 
-function attachment(record: JsonObject): Collected {
+function attachment(record: JsonObject, bytes: number): Collected {
   const value = isObject(record.attachment) ? record.attachment : {};
   const type = typeof value.type === 'string' ? value.type : null;
-  if (type === 'queued_command') {
-    const text = label(value.prompt, L.noticeTextBytes) ?? '';
-    return { bodies: [{ kind: 'notice', notice: 'queued', text_head: text }], hidden: [] };
-  }
+  if (type === 'queued_command') return queued(value.prompt, bytes);
   return { bodies: [], hidden: [hiddenLabel(type ? `attachment:${type}` : 'attachment')] };
+}
+
+/**
+ * Input typed while Claude was busy (R16). The surveyed `prompt` is a string.
+ * A list of blocks, as a pasted image might give, keeps the text of its text
+ * blocks and counts the rest as hidden. Any other prompt is `unknown`, so the
+ * queued words never vanish without trace.
+ */
+function queued(prompt: unknown, bytes: number): Collected {
+  const notice = (text: string): Body => ({ kind: 'notice', notice: 'queued', text_head: text });
+  const whole = textOf(prompt);
+  if (whole) return { bodies: [notice(headBytes(whole.text, L.noticeTextBytes))], hidden: [] };
+  if (!Array.isArray(prompt)) {
+    return { bodies: [unknown('attachment:queued_command', bytes)], hidden: [] };
+  }
+  const hidden: string[] = [];
+  const texts: string[] = [];
+  let length = 0;
+  for (const block of items(prompt)) {
+    const text = isObject(block) && block.type === 'text' ? textOf(block.text) : null;
+    if (text) {
+      // Stop collecting once the notice is full: the head is cut to its bound below.
+      if (length <= L.noticeTextBytes) texts.push(text.text);
+      length += text.text.length + 1;
+    } else {
+      hidden.push(isObject(block) && block.type === 'image' ? 'queued:image' : 'queued:block');
+    }
+  }
+  countCutBlocks(prompt, hidden);
+  return { bodies: [notice(headBytes(texts.join('\n'), L.noticeTextBytes))], hidden };
 }

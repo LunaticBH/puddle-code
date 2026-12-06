@@ -561,6 +561,30 @@ describe('commands and notices', () => {
       ),
     ).toMatchObject({ kind: 'notice', notice: 'queued', text_head: 'and then this' });
   });
+
+  it('projects a queued command whose prompt is a list of blocks, and one with no prompt', () => {
+    const prompt = [
+      textBlock('look at this'),
+      imageBlock('SECRET_IMAGE_DATA'),
+      textBlock('and this'),
+    ];
+    const { entries, hidden } = project(t.attachment({ type: 'queued_command', prompt }));
+    expect(entries).toEqual([
+      expect.objectContaining({
+        kind: 'notice',
+        notice: 'queued',
+        text_head: 'look at this\nand this',
+      }),
+    ]);
+    expect(hidden).toEqual(['queued:image']);
+    const long = [textBlock('q'.repeat(3000))];
+    const cut = only(t.attachment({ type: 'queued_command', prompt: long }));
+    expect(Buffer.byteLength((cut as { text_head: string }).text_head)).toBe(1024);
+    expect(only(t.attachment({ type: 'queued_command', prompt: 7 }))).toMatchObject({
+      kind: 'unknown',
+      type: 'attachment:queued_command',
+    });
+  });
 });
 
 describe('hidden and unknown records', () => {
