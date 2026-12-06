@@ -229,35 +229,29 @@ describe('isolated runtime host', () => {
     expect(terminal(replacement.state).pid).toBe(terminal(client.state).pid);
   });
 
-  // Skipped on Windows until S2-7/S2-9 (owner retirement on Windows): the
-  // retirement proof fsyncs its fence through a read-only handle, which
-  // Windows refuses with EPERM (resources/host/retirement-proof.ts).
-  it.skipIf(process.platform === 'win32')(
-    'refuses to retire a live owner and imports its final state after exit',
-    async () => {
-      const { home, launch, client, owner } = await setup();
-      let applied: RuntimeState | null = null;
-      const retired = retireMissingRuntime(home, launch.identity, (state) => {
+  it('refuses to retire a live owner and imports its final state after exit', async () => {
+    const { home, launch, client, owner } = await setup();
+    let applied: RuntimeState | null = null;
+    const retired = retireMissingRuntime(home, launch.identity, (state) => {
+      applied = state;
+    });
+    expect(retired).toBe('owned');
+    expect(applied).toBeNull();
+    const exited = once(owner.child, 'exit');
+    await client.request({ placement: placement(client), t: 'stop' });
+    await exited;
+    expect(
+      retireMissingRuntime(home, launch.identity, (state, journal) => {
         applied = state;
-      });
-      expect(retired).toBe('owned');
-      expect(applied).toBeNull();
-      const exited = once(owner.child, 'exit');
-      await client.request({ placement: placement(client), t: 'stop' });
-      await exited;
-      expect(
-        retireMissingRuntime(home, launch.identity, (state, journal) => {
-          applied = state;
-          expect(journal?.events.at(-1)).toMatchObject({ t: 'exit', term: 'agent' });
-        }),
-      ).toBe('retired');
-      expect(applied).toMatchObject({ state: 'exited', identity: launch.identity });
-      const late = launchOwner(home, launch.identity.runtime_id);
-      const [code] = await once(late.child, 'exit');
-      expect(code).not.toBe(0);
-      expect(late.errors()).toContain('Runtime launch was retired');
-    },
-  );
+        expect(journal?.events.at(-1)).toMatchObject({ t: 'exit', term: 'agent' });
+      }),
+    ).toBe('retired');
+    expect(applied).toMatchObject({ state: 'exited', identity: launch.identity });
+    const late = launchOwner(home, launch.identity.runtime_id);
+    const [code] = await once(late.child, 'exit');
+    expect(code).not.toBe(0);
+    expect(late.errors()).toContain('Runtime launch was retired');
+  });
 
   it('fences a dispatched launch that has not started before confirmed absence is committed', async () => {
     const { home, launch, directory } = await setup();
