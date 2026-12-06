@@ -64,6 +64,10 @@ export function supervisorEnvironment(): NodeJS.ProcessEnv {
   return {
     SystemRoot: root,
     PATH: `${dirname(process.execPath)};${join(root, 'System32')}`,
+    // A shell in an owner's terminal runs a programme only by an extension listed here.
+    PATHEXT: process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD',
+    ComSpec: join(root, 'System32', 'cmd.exe'),
+    windir: root,
     TEMP: process.env.TEMP ?? tmpdir(),
     TMP: process.env.TMP ?? tmpdir(),
     // The real profile: a home inside it needs no permission check (security.ts).

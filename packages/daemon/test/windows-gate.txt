@@ -182,6 +182,7 @@ packages/daemon/test/runtime/transport/framing.test.ts
 packages/daemon/test/runtime/transport/launch-authority.test.ts
 packages/daemon/test/runtime/transport/launch-connections.test.ts
 packages/daemon/test/runtime/transport/requests.test.ts
+packages/daemon/test/runtime/windows-daemon.test.ts
 packages/daemon/test/security/claims-reparse.test.ts
 packages/daemon/test/security/connection-authority.test.ts
 packages/daemon/test/security/host-updates.test.ts
