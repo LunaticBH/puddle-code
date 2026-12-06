@@ -172,9 +172,9 @@ describe('a windows owner through the supervisor', () => {
     // A repeated call returns the recorded attempt and asks nothing.
     expect(await start(f, ask, noUser)).toEqual(record);
     expect(ask).toHaveBeenCalledOnce();
-    expect(
-      existsSync(join(runtimeDirectory(f.home, f.identity.runtime_id), 'runtime.plist')),
-    ).toBe(false);
+    expect(existsSync(join(runtimeDirectory(f.home, f.identity.runtime_id), 'runtime.plist'))).toBe(
+      false,
+    );
   });
 
   it('waits for start-runtime past the client default, within the supervisor answer bound', async () => {
