@@ -8,7 +8,11 @@ import {
   SelectValue,
 } from '../../../components/ui/select';
 import { Switch } from '../../../components/ui/switch';
-import { updateClientSettings, useClientSettings } from '../../../lib/settings/client-settings';
+import {
+  normaliseAgentSessionView,
+  updateClientSettings,
+  useClientSettings,
+} from '../../../lib/settings/client-settings';
 import { CURSOR_PACKAGES, type CursorPackageId } from '../../../lib/appearance/cursor-packages';
 import { applyTheme, storedPreference, type ThemePreference } from '../../../lib/appearance/theme';
 import { NumberField, SectionTitle, SettingRow } from '../parts';
@@ -137,6 +141,25 @@ export function AppearanceSection() {
         />
       </SettingRow>
       <RippleSetting />
+      <SettingRow
+        label="Claude Code sessions open in"
+        description="Applies to tabs you have not switched yourself. Each tab keeps its own Chat or Terminal choice."
+      >
+        <Select
+          value={settings.agentSessionView}
+          onValueChange={(value) =>
+            updateClientSettings({ agentSessionView: normaliseAgentSessionView(value) })
+          }
+        >
+          <SelectTrigger className="w-36" aria-label="Claude Code sessions open in">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="chat">Chat</SelectItem>
+            <SelectItem value="terminal">Terminal</SelectItem>
+          </SelectContent>
+        </Select>
+      </SettingRow>
       <SettingRow label="Reduced animation and motion" htmlFor="reduce-motion">
         <Switch
           id="reduce-motion"

@@ -56,3 +56,19 @@
 [data-pane-tab] {
   animation: overlay-appear 180ms ease-out;
 }
+
+/* The chat and terminal toggle sits inside a tab's controls tray, so it takes the
+   tray's compact height instead of a standalone tray's padding and button size. */
+.pane-tab-controls .terminal-view-toggle {
+  gap: 0;
+  padding: 0;
+}
+.pane-tab-controls .terminal-view-toggle > button {
+  width: auto;
+  height: 1.25rem;
+  min-width: 0;
+  padding-inline: 0.5rem;
+  font-size: 0.6875rem;
+  line-height: 1;
+  white-space: nowrap;
+}

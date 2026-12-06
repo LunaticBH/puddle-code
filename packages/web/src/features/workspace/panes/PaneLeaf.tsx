@@ -15,6 +15,7 @@ import type {
   LayoutLeaf,
   Session,
   TabRef,
+  TerminalTabView,
 } from '@puddle/shared';
 import { PuddleGlyph } from '../../../components/puddle-glyph';
 import { openCommandPalette } from '../../../lib/navigation/command-palette';
@@ -38,9 +39,27 @@ import { useTilingDragging, useDropIndicator } from '../layout/TilingDnd';
 import { paneInteractionIntent } from './pane-interaction';
 import { LazyHuddlePane } from '../../huddle/lazy-huddle';
 import { MissingHuddle } from '../../windows/recovery/MissingHuddle';
+import { ChatPane } from '../../chat/ChatPane';
+import type { TerminalViews } from '../../chat/use-terminal-views';
+import { requestViewFocus, takeViewFocus } from '../../chat/view-focus';
+import { focusTerminal } from '../../terminal/input/input';
 
-const contentKey = (ref: TabRef) =>
-  `${tabRefKey(ref)}:${ref.type === 'editor' ? (ref.tab.view ?? 'source') : 'source'}`;
+/**
+ * A tab's content identity for the pane's motion: its key and what it shows.
+ * Switching between tabs already present stays immediate, while changing what
+ * one tab shows (an editor's rendered view, an agent tab's chat or terminal)
+ * fades like any other new content.
+ */
+const contentKey = (ref: TabRef, terminalView: (ref: TerminalRef) => TerminalTabView) =>
+  `${tabRefKey(ref)}:${
+    ref.type === 'editor'
+      ? (ref.tab.view ?? 'source')
+      : ref.type === 'terminal'
+        ? terminalView(ref)
+        : 'source'
+  }`;
+
+type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
 /**
  * One leaf pane (SPEC §8): its tab strip over a body that shows the active tab —
@@ -72,6 +91,8 @@ export function PaneLeaf({
   onNewUntitled,
   onRevealFile,
   onRenameFile,
+  terminalViews,
+  onSetTerminalView,
   focused,
   scrollDriver,
   scrollChannel,
@@ -112,6 +133,10 @@ export function PaneLeaf({
   onRevealFile: (tab: EditorTab) => void;
   /** Rename a path-backed editor tab through its inline chip editor. */
   onRenameFile: (tab: EditorTab, newName: string) => Promise<boolean>;
+  /** What each agent tab shows, chat or terminal (chat-mode C7). */
+  terminalViews: TerminalViews;
+  /** Show THIS pane's agent tab as its chat or its terminal. */
+  onSetTerminalView: (leafId: string, ref: TabRef, view: TerminalTabView) => void;
   /** The workspace's logical focus, independent of DOM focus inside Monaco. */
   focused: boolean;
   /** Whether this pane currently owns the independent scroll-following focus. */
@@ -126,7 +151,12 @@ export function PaneLeaf({
     activeRef?.type === 'terminal'
       ? (sessions.find((s) => s.id === activeRef.session) ?? null)
       : null;
-  const slotRef = useKeepAliveSlot(terminalKey);
+  // An agent tab may show its chat instead (chat-mode C7). The pane then never
+  // adopts the terminal's container: the terminal stays warm in the parking
+  // area, attached and accepting input, one click away.
+  const shownView = activeRef?.type === 'terminal' ? terminalViews.viewOf(activeRef) : null;
+  const chatShown = shownView === 'chat' && shownSession !== null;
+  const slotRef = useKeepAliveSlot(chatShown ? null : terminalKey);
   const { setNodeRef } = useDroppable({ id: `leaf:${leaf.id}` });
   const indicator = useDropIndicator();
   const isDragging = useTilingDragging();
@@ -170,6 +200,15 @@ export function PaneLeaf({
     el.addEventListener('mousedown', onDown, true);
     return () => el.removeEventListener('mousedown', onDown, true);
   }, []);
+
+  // Focus follows a deliberate switch between chat and terminal. Runs after
+  // the keep-alive slot's effect above has adopted the terminal's container.
+  const shownTerminal = activeRef?.type === 'terminal' ? activeRef.session : null;
+  useEffect(() => {
+    if (!shownTerminal || !shownView || !takeViewFocus(leaf.id)) return;
+    if (shownView === 'terminal') focusTerminal(shownTerminal, 'agent');
+    else bodyRef.current?.querySelector<HTMLElement>('[data-chat-pane]')?.focus();
+  }, [leaf.id, shownTerminal, shownView]);
 
   // Native-DnD drop zone for sidebar drags (tab drags between panes ride
   // dnd-kit and the context indicator instead; the two never fire together).
@@ -296,6 +335,15 @@ export function PaneLeaf({
           onNewFile={() => onNewUntitled(leaf)}
           onRevealFile={onRevealFile}
           onRenameFile={onRenameFile}
+          terminalViewOf={(ref) =>
+            terminalViews.availability(ref.session) === 'unavailable'
+              ? null
+              : terminalViews.viewOf(ref)
+          }
+          onSetTerminalView={(ref, view) => {
+            requestViewFocus(leaf.id);
+            onSetTerminalView(leaf.id, ref, view);
+          }}
         />
       )}
       <div
@@ -314,8 +362,12 @@ export function PaneLeaf({
       >
         <ContentMotion
           className="absolute inset-0"
-          motionKey={`${leaf.activeKey ?? ''}:${activeView}`}
-          presentKeys={leaf.tabs.map(contentKey)}
+          motionKey={
+            activeRef
+              ? contentKey(activeRef, terminalViews.viewOf)
+              : `${leaf.activeKey ?? ''}:source`
+          }
+          presentKeys={leaf.tabs.map((ref) => contentKey(ref, terminalViews.viewOf))}
           preview={!!leaf.previewKey && leaf.previewKey === leaf.activeKey}
         >
           {activeRef?.type === 'editor' && (
@@ -356,8 +408,18 @@ export function PaneLeaf({
             container can be adopted into it; hidden when no terminal is active. */}
           <div
             ref={slotRef}
-            className={cn('absolute inset-0 py-1 pl-4 pr-2', !terminalKey && 'hidden')}
+            className={cn(
+              'absolute inset-0 py-1 pl-4 pr-2',
+              (!terminalKey || chatShown) && 'hidden',
+            )}
           />
+          {chatShown && shownSession && (
+            <ChatPane
+              key={shownSession.id}
+              session={shownSession}
+              readOnly={terminalViews.availability(shownSession.id) === 'read-only'}
+            />
+          )}
           {activeRef?.type === 'huddle' &&
             (() => {
               const session = sessions.find((item) => item.id === activeRef.session);

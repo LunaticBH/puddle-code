@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import type { LayoutNode } from '@puddle/shared';
+import type { LayoutNode, TabRef, TerminalTabView } from '@puddle/shared';
 // Type-only: keep-alive is eager chrome and must not pull the xterm chunk in.
 import type { FileLinkTarget } from '../terminal/links/file-links';
 import { LazyTerminal } from '../terminal/LazyTerminal';
@@ -45,10 +45,14 @@ interface KeepAliveCtx {
 
 const Ctx = createContext<KeepAliveCtx | null>(null);
 
+const storedView = (ref: Extract<TabRef, { type: 'terminal' }>): TerminalTabView =>
+  ref.view ?? 'terminal';
+
 export function KeepAliveHost({
   tree,
   parked = [],
   onOpenFile,
+  viewOf = storedView,
   children,
 }: {
   tree: LayoutNode;
@@ -61,14 +65,18 @@ export function KeepAliveHost({
   parked?: string[];
   /** A validated terminal link opened in `session`'s terminal (SPEC §7). */
   onOpenFile: (session: string, target: FileLinkTarget) => void;
+  /**
+   * What a terminal tab shows (chat-mode C7): the workspace passes the same
+   * decision its panes use. Fixtures without a chat default to the stored view.
+   */
+  viewOf?: (ref: Extract<TabRef, { type: 'terminal' }>) => TerminalTabView;
   children: React.ReactNode;
 }) {
   const parkingRef = useRef<HTMLDivElement>(null);
   const containers = useRef<Map<string, HTMLDivElement>>(new Map()).current;
   // Chat tabs keep their terminal warm: attached and unpaused while hidden, so
-  // the TUI is one click away and its input stays registered. Until the chat
-  // pane exists (chat-mode C7) only an explicit `view: 'chat'` warms a tab.
-  const warm = warmTerminalSessions(tree, (ref) => ref.view ?? 'terminal');
+  // the TUI is one click away and its input stays registered.
+  const warm = warmTerminalSessions(tree, viewOf);
 
   // Which containers a pane currently shows. A parked terminal pauses its PTY
   // viewer and stops parsing output the hidden DOM could never show. Older

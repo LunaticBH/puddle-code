@@ -72,6 +72,20 @@ describe('shellDefaultBinding', () => {
     expect(shellDefaultBinding(byId('palette.toggle'), false)).toBe('meta+KeyK');
   });
 
+  it('switches a tab between chat and terminal with one key, from inside the terminal too', () => {
+    setHotkeyOverrides(undefined);
+    const action = byId('tab.toggleView');
+    expect(action.group).toBe('Layout & tabs');
+    for (const desktop of [false, true])
+      expect(shellDefaultBinding(action, desktop)).toBe('ctrl+alt+KeyC');
+    // The terminal is half of the toggle, so it must not swallow the key.
+    expect(action.deferInTerminal).toBeUndefined();
+    expect(actionForBinding(eventBinding(keydown('KeyC', { ctrl: true, alt: true }))!)).toBe(
+      'tab.toggleView',
+    );
+    expect(formatBinding(shellDefaultBinding(action, false))).toBe('⌃⌥C');
+  });
+
   it('neither default set contains an internal conflict', () => {
     for (const desktop of [false, true]) {
       const bindings = HOTKEY_ACTIONS.map((a) => shellDefaultBinding(a, desktop));

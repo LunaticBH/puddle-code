@@ -1,0 +1,171 @@
+import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { sessionSchema, uiStateSnapshotSchema, type WsClientMessage } from '@puddle/shared';
+import { Workspace } from '../../src/features/workspace/Workspace';
+import { HotkeysHost } from '../../src/features/shell/HotkeysHost';
+import { NewSessionProvider } from '../../src/features/shell/new-session-context';
+import { CommandPalette } from '../../src/features/palette/CommandPalette';
+import { TooltipProvider } from '../../src/components/ui/tooltip';
+import {
+  installBrowserTransport,
+  type FrontendSocket,
+} from '../../src/lib/transport/browser-transport';
+import { previewRequest } from '../../src/dev/preview/requests';
+import { profile, project, repo } from '../../src/dev/preview/data';
+import { profileStore } from '../../src/features/profile/profile-store';
+import { tokenStore } from '../../src/lib/transport/auth';
+import { initClientSettings, updateClientSettings } from '../../src/lib/settings/client-settings';
+import { applyTheme, initTheme } from '../../src/lib/appearance/theme';
+import { workingSetKey } from '../../src/features/workspace/use-ui-state';
+import { makeLeaf } from '../../src/features/workspace/layout/layout-tree';
+import '../../src/styles/app.css';
+
+/**
+ * The chat and terminal toggle (chat-mode C7) in the real Workspace. Synthetic
+ * data only: one interactive Claude Code agent session and one plain shell.
+ * The socket records every client message and answers each attach with a
+ * replay, so the check can see what the warm terminal claims. No request can
+ * reach a daemon and no process runs.
+ */
+export function mountChatToggleFixture() {
+  if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
+  initTheme();
+  initClientSettings();
+  updateClientSettings({ projectBasedLayout: false, agentSessionView: 'chat' });
+  const base = {
+    project_id: project.id,
+    worktree_path: repo.path,
+    base_branch: 'main',
+    branch: 'main',
+    separate_branch: false,
+    agent_session_ref: null,
+    skip_permissions: false,
+    created_at: profile.created_at,
+    updated_at: profile.created_at,
+    last_activity_at: profile.created_at,
+  };
+  const agent = sessionSchema.parse({
+    ...base,
+    id: '00000000-0000-4000-8000-0000000000c1',
+    account_id: 1,
+    kind: 'agent',
+    agent_type: 'claude-code',
+    agent_mode: 'interactive',
+    title: 'Synthetic Claude session',
+    status: 'waiting_input',
+  });
+  const shell = sessionSchema.parse({
+    ...base,
+    id: '00000000-0000-4000-8000-0000000000c2',
+    account_id: null,
+    kind: 'terminal',
+    agent_type: null,
+    title: 'Synthetic shell',
+    status: 'running',
+  });
+  const allSessions = [agent, shell];
+
+  const sent: WsClientMessage[] = [];
+  const sockets: EventTarget[] = [];
+  installBrowserTransport({
+    scope: 'ui-preview',
+    request: async (method, path, body) => {
+      const route = new URL(path, 'http://preview').pathname;
+      if (method === 'GET' && route === `/api/projects/${project.id}`)
+        return Response.json({ project, sessions: allSessions });
+      if (method === 'GET' && route === '/api/sessions') return Response.json(allSessions);
+      const session = allSessions.find((s) => route === `/api/sessions/${s.id}`);
+      if (method === 'GET' && session) return Response.json(session);
+      return previewRequest(method, path, body);
+    },
+    input: async () => {
+      throw new Error('Synthetic terminal');
+    },
+    socket: () => {
+      const events = new EventTarget();
+      sockets.push(events);
+      const reply = (message: unknown) =>
+        queueMicrotask(() =>
+          events.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) })),
+        );
+      const socket: FrontendSocket = {
+        readyState: WebSocket.OPEN,
+        send: (data) => {
+          const message = JSON.parse(data) as WsClientMessage;
+          sent.push(message);
+          if (message.t !== 'attach') return;
+          const label = message.session === agent.id ? 'claude' : 'shell';
+          reply({
+            t: 'replay',
+            session: message.session,
+            term: message.term,
+            data: `synthetic ${label} screen\r\n`,
+            ...(message.observe ? { cols: 100, rows: 30 } : {}),
+          });
+        },
+        close: () => undefined,
+        addEventListener: (type, listener) =>
+          events.addEventListener(type, listener as EventListener),
+      };
+      queueMicrotask(() => {
+        events.dispatchEvent(new Event('open'));
+        events.dispatchEvent(
+          new MessageEvent('message', { data: JSON.stringify({ t: 'authenticated' }) }),
+        );
+      });
+      return socket;
+    },
+  });
+  tokenStore.set('synthetic-only');
+  profileStore.set(profile.id);
+  sessionStorage.setItem(
+    workingSetKey(profile.id),
+    JSON.stringify(
+      uiStateSnapshotSchema.parse({
+        layout_mode: 'profile',
+        layout_tree: makeLeaf(
+          [
+            { type: 'terminal', session: agent.id },
+            { type: 'terminal', session: shell.id },
+          ],
+          `term:${agent.id}`,
+        ),
+        sidebar_collapsed: true,
+        sessions_collapsed: true,
+        session_order: allSessions.map((s) => s.id),
+      }),
+    ),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  createRoot(document.getElementById('root')!).render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <NewSessionProvider>
+          <MemoryRouter initialEntries={[`/project/${project.id}`]} useTransitions={false}>
+            <HotkeysHost />
+            <CommandPalette />
+            <Routes>
+              <Route path="/project/:id" element={<Workspace />} />
+              <Route path="/project/:id/session/:sid" element={<Workspace />} />
+            </Routes>
+          </MemoryRouter>
+        </NewSessionProvider>
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  return {
+    agent: agent.id,
+    shell: shell.id,
+    /** Every client message so far, oldest first. */
+    sent: () => sent.map((message) => ({ ...message })),
+    /** The gateway's close when a runtime terminal changes (1012), as on every resume. */
+    drop: () =>
+      sockets.at(-1)?.dispatchEvent(new CloseEvent('close', { code: 1012, reason: 'restart' })),
+    state: () => JSON.parse(sessionStorage.getItem(workingSetKey(profile.id))!),
+    /** Settings, Appearance, "Reduced animation and motion". */
+    reduceMotion: (reduceMotion: boolean) => updateClientSettings({ reduceMotion }),
+    /** The app's own theme switch, so the terminal's colours follow too. */
+    theme: (value: 'light' | 'dark') => applyTheme(value),
+  };
+}

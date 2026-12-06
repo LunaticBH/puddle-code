@@ -14,6 +14,7 @@ import type {
   LayoutLeaf,
   Session,
   TabRef,
+  TerminalTabView,
 } from '@puddle/shared';
 import { HoverMarquee } from '../../../components/hover-marquee';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../components/ui/tooltip';
@@ -40,6 +41,7 @@ import { FileTabContextMenu } from '../../explorer/FileTabContextMenu';
 import { SessionContextMenu } from '../sessions/SessionActions';
 import { SessionTabActions } from '../sessions/SessionTabActions';
 import { TabTooltipBody } from './TabTooltip';
+import { TerminalViewToggle } from './TerminalViewToggle';
 import { tabRefKey } from '../layout/layout-tree';
 import { useDropIndicator } from '../layout/TilingDnd';
 import { PaneWindowContextMenu } from '../../windows/menus/PaneWindowContextMenu';
@@ -54,6 +56,8 @@ import {
   encodeTabTransfer,
   hasNativeTabTransfer,
 } from '../tabs/tab-transfer';
+
+type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
 // The 7.2rem floor leaves a clickable title beside the three hover controls a stopped
 // session can show (resume, archive and close). Controls overlay the right edge
@@ -98,6 +102,8 @@ export function PaneTabStrip({
   onNewFile,
   onRevealFile,
   onRenameFile,
+  terminalViewOf,
+  onSetTerminalView,
 }: {
   leaf: LayoutLeaf;
   filetreeRoot: string | null;
@@ -122,6 +128,10 @@ export function PaneTabStrip({
   onRevealFile: (tab: EditorTab) => void;
   /** Rename a path-backed editor tab on disk; true when the edit may close. */
   onRenameFile: (tab: EditorTab, newName: string) => Promise<boolean>;
+  /** What an agent tab shows, or null where the chat is not offered (chat-mode C7). */
+  terminalViewOf?: (ref: TerminalRef) => TerminalTabView | null;
+  /** Switch an agent tab between its chat and its terminal in this pane. */
+  onSetTerminalView?: (ref: TerminalRef, view: TerminalTabView) => void;
 }) {
   const { id: projectId } = useParams();
   const single = leaf.tabs.length === 1;
@@ -301,6 +311,12 @@ export function PaneTabStrip({
               onRenameFile={(newName) =>
                 ref.type === 'editor' ? onRenameFile(ref.tab, newName) : Promise.resolve(false)
               }
+              terminalView={ref.type === 'terminal' ? (terminalViewOf?.(ref) ?? null) : null}
+              onSetTerminalView={(view) => {
+                if (ref.type !== 'terminal' || !onSetTerminalView) return;
+                onActivate(ref);
+                onSetTerminalView(ref, view);
+              }}
             />
           </Fragment>
         );
@@ -499,6 +515,8 @@ function PaneTab({
   onOpenCompilationSettings,
   onRevealFile,
   onRenameFile,
+  terminalView,
+  onSetTerminalView,
 }: {
   tab: TabRef;
   single: boolean;
@@ -527,6 +545,9 @@ function PaneTab({
   onOpenCompilationSettings?: () => void;
   onRevealFile: () => void;
   onRenameFile: (newName: string) => Promise<boolean>;
+  /** The agent tab's current view, or null where it has no chat to switch to. */
+  terminalView: TerminalTabView | null;
+  onSetTerminalView: (view: TerminalTabView) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -627,6 +648,13 @@ function PaneTab({
             />
           )}
           <TabControls>
+            {terminalView && (
+              <TerminalViewToggle
+                motionId={`${leafId}:${key}`}
+                view={terminalView}
+                onSetView={onSetTerminalView}
+              />
+            )}
             {session && <SessionTabActions session={session} onArchived={onArchived} />}
             {tab.type === 'huddle' ? (
               <HuddleTabClose

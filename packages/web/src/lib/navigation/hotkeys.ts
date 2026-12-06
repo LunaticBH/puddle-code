@@ -118,6 +118,15 @@ export const HOTKEY_ACTIONS: HotkeyAction[] = [
     defaultBinding: 'ctrl+alt+BracketLeft',
     desktopBinding: 'ctrl+shift+Tab',
   },
+  // The focused pane's agent tab between its chat and its terminal (chat-mode
+  // C7). Not `deferInTerminal`: the terminal is half of the toggle, and the
+  // ⌃⌥ family keeps it clear of what a TUI or browser chrome uses.
+  {
+    id: 'tab.toggleView',
+    label: 'Switch between chat and terminal',
+    group: 'Layout & tabs',
+    defaultBinding: 'ctrl+alt+KeyC',
+  },
   {
     id: 'window.close',
     label: 'Close window',

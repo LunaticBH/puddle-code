@@ -11,7 +11,9 @@ import type {
   LayoutNode,
   Session,
   TabRef,
+  TerminalTabView,
 } from '@puddle/shared';
+import type { TerminalViews } from '../../chat/use-terminal-views';
 import { LazyModelRefcount } from '../../editor/lazy-editor-parts';
 import type { HeldBuffer } from '../../editor/buffers/ModelRefcount';
 import { tabKind, type EditorTab, type EditorView } from '../../editor/tabs/editor-tabs';
@@ -58,6 +60,9 @@ export interface TileHandlers {
   onRevealFile: (tab: EditorTab) => void;
   /** Rename a path-backed editor tab through its inline chip editor. */
   onRenameFile: (tab: EditorTab, newName: string) => Promise<boolean>;
+  /** What each agent tab shows, chat or terminal (chat-mode C7). */
+  terminalViews: TerminalViews;
+  onSetTerminalView: (leafId: string, ref: TabRef, view: TerminalTabView) => void;
   focusedLeafId: string;
   scrollDriverLeafId: string;
   /** Browser-local scroll-following channel for this layout scope. */
@@ -133,6 +138,8 @@ function TileNode({ node, ...handlers }: { node: LayoutNode } & TileHandlers) {
         onNewUntitled={handlers.onNewUntitled}
         onRevealFile={handlers.onRevealFile}
         onRenameFile={handlers.onRenameFile}
+        terminalViews={handlers.terminalViews}
+        onSetTerminalView={handlers.onSetTerminalView}
         focused={node.id === handlers.focusedLeafId}
         scrollDriver={node.id === handlers.scrollDriverLeafId}
         scrollChannel={handlers.scrollChannel}

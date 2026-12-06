@@ -204,7 +204,10 @@ export function CommandPalette({
       },
     );
     return [...items, ...collectCommands()];
+    // `open`: registered sources describe the current moment (the focused
+    // tab's chat or terminal view), so they are asked again on every open.
   }, [
+    open,
     bindings,
     projects.data,
     profileSettings.data?.projectOrder,

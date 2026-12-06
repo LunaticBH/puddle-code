@@ -53,7 +53,12 @@ import { EditorProvider } from './editor-context';
 import { toast } from 'sonner';
 import { toastError } from '../../lib/transport/errors';
 import { wsManager } from '../../lib/transport/ws';
-import { registerHotkey } from '../../lib/navigation/hotkeys';
+import { formatBinding, hotkeyBinding, registerHotkey } from '../../lib/navigation/hotkeys';
+import { MessagesSquare, TerminalSquare } from 'lucide-react';
+import { registerCommandSource, type PaletteCommand } from '../palette/commands';
+import { toggledTerminalView } from '../chat/availability';
+import { useTerminalViews } from '../chat/use-terminal-views';
+import { requestViewFocus } from '../chat/view-focus';
 import { setScratchpadInsertHandler } from '../scratchpad/scratchpad-store';
 import { LocalPhonePane } from '../mobile/LocalPhonePane';
 import { KeepAliveHost } from './keep-alive';
@@ -149,6 +154,9 @@ function WorkspaceInner() {
     [projectDetail, allSessions.data, projectId],
   );
   const tabSessions = allSessions.data ?? sessions;
+  // What each agent tab shows, chat or terminal (chat-mode C7): one decision
+  // for the panes, the warm terminal set, the hotkey and the palette.
+  const terminalViews = useTerminalViews(tabSessions);
 
   // Project-based layout (SPEC §11, client setting): the centre editor keeps a
   // layout per project instead of one profile-wide surface. Scoping waits for
@@ -559,6 +567,43 @@ function WorkspaceInner() {
     const ref = leaf.tabs[(next + leaf.tabs.length) % leaf.tabs.length];
     if (ref) onActivateTab(leaf.id, ref);
   };
+  // The focused pane's agent tab between its chat and its terminal, where the
+  // chat is offered (chat-mode C7). The hotkey and the palette both use it.
+  const focusedViewTarget = () => {
+    const leaf = layout.focusedLeaf;
+    const ref = leaf.tabs.find((t) => tabRefKey(t) === leaf.activeKey);
+    if (ref?.type !== 'terminal' || terminalViews.availability(ref.session) === 'unavailable')
+      return null;
+    return { leaf, ref, view: terminalViews.viewOf(ref) };
+  };
+  const toggleFocusedView = () => {
+    const target = focusedViewTarget();
+    if (!target) return;
+    requestViewFocus(target.leaf.id);
+    layout.setTerminalView(
+      target.leaf.id,
+      target.ref,
+      toggledTerminalView(target.view),
+      terminalViews.defaultView,
+    );
+  };
+  const paletteViewRef = useRef<() => PaletteCommand[]>(() => []);
+  paletteViewRef.current = () => {
+    const target = focusedViewTarget();
+    if (!target) return [];
+    return [
+      {
+        id: 'toggle-terminal-view',
+        group: 'Actions',
+        label: target.view === 'chat' ? 'Show terminal' : 'Show chat',
+        icon: target.view === 'chat' ? TerminalSquare : MessagesSquare,
+        keywords: 'chat terminal view switch toggle conversation',
+        shortcut: formatBinding(hotkeyBinding('tab.toggleView')),
+        run: toggleFocusedView,
+      },
+    ];
+  };
+  useEffect(() => registerCommandSource(() => paletteViewRef.current()), []);
   const openNavigator = (mode: SidebarMode) => {
     if (isNarrow) {
       uiState.update({ sidebar_mode: mode });
@@ -581,6 +626,7 @@ function WorkspaceInner() {
     'tab.newUntitled': () => void drafts.create(),
     'tab.next': () => cycleTab(1),
     'tab.prev': () => cycleTab(-1),
+    'tab.toggleView': toggleFocusedView,
     // Save is captured by the shell before Monaco and routed through this
     // LOGICAL active tab. A draggable chip can focus this pane while the DOM
     // caret remains in another pane's Monaco; document.activeElement must not
@@ -867,6 +913,10 @@ function WorkspaceInner() {
           onNewUntitled={() => void drafts.create()}
           onRevealFile={revealFileTab}
           onRenameFile={renameFileTab}
+          terminalViews={terminalViews}
+          onSetTerminalView={(leafId, ref, view) =>
+            layout.setTerminalView(leafId, ref, view, terminalViews.defaultView)
+          }
           focusedLeafId={layout.focusedLeaf.id}
           scrollDriverLeafId={scrollDriverLeafId}
           scrollChannel={`${profileId ?? ''}:${scopeKey}`}
@@ -887,6 +937,7 @@ function WorkspaceInner() {
         (id) => tabSessions.some((session) => session.id === id && session.kind !== 'huddle'),
       )}
       onOpenFile={openFromTerminal}
+      viewOf={terminalViews.viewOf}
     >
       <TilingDnd
         onDrop={layout.drop}

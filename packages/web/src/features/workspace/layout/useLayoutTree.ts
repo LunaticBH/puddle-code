@@ -298,13 +298,17 @@ export function useLayoutTree(uiState: UiStateHandle, scopeKey = 'profile'): Lay
         }
       },
       setTerminalView: (leafId, ref, view, defaultView) => {
+        // The latest tree, not this render's: the toggle activates a
+        // background tab first, in the same tick, and must not undo that.
+        const latest = uiState.current().layout_tree;
+        const base = latest ? dedupeIds(latest) : tree;
         const next = setTerminalView(
-          tree,
+          base,
           leafId,
           tabRefKey(ref),
           storedTerminalView(view, defaultView),
         );
-        if (next !== tree) persist(next);
+        if (next !== base) persist(next);
       },
       promote: (ref) => persist(promoteTab(tree, tabRefKey(ref))),
       setView: (leafId, ref, view) => {
