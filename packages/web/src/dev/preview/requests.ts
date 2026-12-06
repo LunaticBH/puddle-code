@@ -1,4 +1,5 @@
 import {
+  chatSession,
   config,
   files,
   originalFiles,
@@ -13,6 +14,7 @@ import {
   version,
 } from './data';
 import { previewCollection } from './collections';
+import { previewConversation, previewTranscriptReply } from './chat';
 import { patchProjectRequestSchema } from '@puddle/shared';
 
 const json = (value: unknown) => Response.json(value);
@@ -84,6 +86,15 @@ export async function previewRequest(
     });
   }
   if (method !== 'GET') return unavailable();
+  const transcript = /^\/api\/sessions\/([^/]+)\/transcript$/.exec(route);
+  if (transcript) {
+    if (transcript[1] === chatSession.id)
+      return previewTranscriptReply(previewConversation, url.searchParams);
+    return Response.json(
+      { error: { code: 'transcript_unsupported', message: 'No sample transcript' } },
+      { status: 404 },
+    );
+  }
   switch (route) {
     case '/frontend/local-sync':
       return new Response(null, { status: 404 });

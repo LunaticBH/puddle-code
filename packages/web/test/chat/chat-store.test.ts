@@ -1,0 +1,305 @@
+import { describe, expect, it } from 'vitest';
+import {
+  transcriptPageSchema,
+  type TranscriptEntry,
+  type TranscriptPageResponse,
+} from '@puddle/shared';
+import { chatEntry as e, previewTranscriptReply, transcriptPage } from '../../src/dev/preview/chat';
+import {
+  ChatStore,
+  type ChatPageQuery,
+  type ChatStoreOptions,
+} from '../../src/features/chat/state/chat-store';
+
+/** A fake daemon over a mutable list of entries, with the real paging rules. */
+function fakeDaemon(initial: TranscriptEntry[]) {
+  const daemon = {
+    entries: [...initial],
+    ref: 'preview-ref',
+    calls: [] as ChatPageQuery[],
+    /** Replies to send instead of a page, consumed in order. */
+    override: [] as Array<(query: ChatPageQuery) => TranscriptPageResponse | Error>,
+    async fetchPage(query: ChatPageQuery): Promise<TranscriptPageResponse> {
+      daemon.calls.push(query);
+      const replace = daemon.override.shift();
+      if (replace) {
+        const reply = replace(query);
+        if (reply instanceof Error) throw reply;
+        return reply;
+      }
+      const search = new URLSearchParams();
+      if (query.before) search.set('before', query.before);
+      if (query.after) search.set('after', query.after);
+      search.set('limit', String(query.limit));
+      const response = previewTranscriptReply(daemon.entries, search);
+      const body = await response.json();
+      if (!response.ok) throw apiError(response.status, body.error.code);
+      return transcriptPageSchema.parse({ ...body, agent_session_ref: daemon.ref });
+    },
+  };
+  return daemon;
+}
+
+function apiError(status: number, code: string): Error {
+  return Object.assign(new Error(`Server text that must never be shown: ${code}`), {
+    status,
+    code,
+  });
+}
+
+/** One entry per line, `count` lines from `start`, alternating user and assistant. */
+function conversation(count: number, start = 0): TranscriptEntry[] {
+  return Array.from({ length: count }, (_, index) => {
+    const line = start + index;
+    return line % 2 === 0
+      ? e.user(`u${line}`, line, `Question ${line}`)
+      : e.assistant(`a${line}`, line, `Answer ${line}`, `m${line}`);
+  });
+}
+
+function store(daemon: ReturnType<typeof fakeDaemon>, options: Partial<ChatStoreOptions> = {}) {
+  const timers: Array<{ run: () => void; ms: number; cancelled: boolean }> = [];
+  const chat = new ChatStore({
+    fetchPage: (query) => daemon.fetchPage(query),
+    pageLimit: 10,
+    maxEntries: 30,
+    schedule: (run, ms) => {
+      const timer = { run, ms, cancelled: false };
+      timers.push(timer);
+      return () => {
+        timer.cancelled = true;
+      };
+    },
+    ...options,
+  });
+  return { chat, timers };
+}
+
+const ids = (chat: ChatStore) => chat.getSnapshot().entries.map((entry) => entry.id);
+
+describe('chat store', () => {
+  it('loads the newest page, then older pages in front, never reordering', async () => {
+    const daemon = fakeDaemon(conversation(25));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    expect(ids(chat)).toEqual(conversation(10, 15).map((entry) => entry.id));
+    expect(chat.getSnapshot().atEnd).toBe(true);
+    await chat.loadOlder();
+    await chat.loadOlder();
+    expect(ids(chat)).toEqual(conversation(25).map((entry) => entry.id));
+    expect(chat.getSnapshot().older).toBeNull();
+    expect(daemon.calls.map((call) => Object.keys(call).sort().join())).toEqual([
+      'limit',
+      'before,limit',
+      'before,limit',
+    ]);
+  });
+
+  it('pulls appended entries after the newest, keeping shown ones where they are', async () => {
+    const daemon = fakeDaemon(conversation(6));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    const before = ids(chat);
+    daemon.entries.push(...conversation(3, 6));
+    await chat.pullNewer();
+    expect(ids(chat)).toEqual([...before, 'u6', 'a7', 'u8']);
+    expect(daemon.calls.at(-1)?.after).toBeDefined();
+    // An overlapping page (the same ids again) adds nothing and moves nothing.
+    daemon.override.push(() =>
+      transcriptPage([...conversation(2, 7), e.user('u9-late', 9, 'New')], { newer: 'l10' }),
+    );
+    await chat.pullNewer();
+    expect(ids(chat)).toEqual([...before, 'u6', 'a7', 'u8', 'u9-late']);
+  });
+
+  it('reloads the newest page when a cursor is stale (409)', async () => {
+    const daemon = fakeDaemon(conversation(6));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    daemon.entries = conversation(4, 100);
+    daemon.override.push(() => apiError(409, 'transcript_cursor_stale'));
+    await chat.pullNewer();
+    expect(ids(chat)).toEqual(['u100', 'a101', 'u102', 'a103']);
+    expect(daemon.calls.at(-1)).toEqual({ limit: 10 });
+    expect(chat.getSnapshot().status).toBe('ready');
+  });
+
+  it('reloads the newest page when a cursor is refused as invalid (400)', async () => {
+    const daemon = fakeDaemon(conversation(16));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    daemon.override.push(() => apiError(400, 'transcript_cursor_invalid'));
+    await chat.loadOlder();
+    expect(daemon.calls.at(-1)).toEqual({ limit: 10 });
+    expect(chat.getSnapshot().status).toBe('ready');
+  });
+
+  it('reloads the newest page on rebranch, never showing the rebranched page', async () => {
+    const daemon = fakeDaemon(conversation(6));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    daemon.entries = [...conversation(5), e.user('rewound', 5, 'A different question')];
+    daemon.override.push(() =>
+      transcriptPage([e.user('stray', 6, 'Second branch')], { rebranch: true, newer: 'l7' }),
+    );
+    await chat.pullNewer();
+    expect(ids(chat)).not.toContain('stray');
+    expect(ids(chat).at(-1)).toBe('rewound');
+    expect(daemon.calls.at(-1)).toEqual({ limit: 10 });
+  });
+
+  it('reloads when the conversation behind the session changed', async () => {
+    const daemon = fakeDaemon(conversation(4));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    daemon.ref = 'another-ref';
+    daemon.entries = conversation(2, 50);
+    await chat.pullNewer();
+    expect(chat.getSnapshot().ref).toBe('another-ref');
+    expect(ids(chat)).toEqual(['u50', 'a51']);
+  });
+
+  it('trims the oldest entries while reading the newest, and can page them back', async () => {
+    const daemon = fakeDaemon(conversation(30));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    await chat.loadOlder();
+    await chat.loadOlder();
+    expect(ids(chat)).toHaveLength(30);
+    chat.setReading('newest');
+    daemon.entries.push(...conversation(10, 30));
+    await chat.pullNewer();
+    const snapshot = chat.getSnapshot();
+    expect(ids(chat)).toEqual(conversation(30, 10).map((entry) => entry.id));
+    expect(snapshot.older).toBe(snapshot.entries[0]!.cursor);
+    expect(snapshot.atEnd).toBe(true);
+    await chat.loadOlder();
+    expect(ids(chat)[0]).toBe('u0');
+  });
+
+  it('trims the newest entries while reading older ones, and pulls them back after', async () => {
+    const daemon = fakeDaemon(conversation(45));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    await chat.loadOlder();
+    await chat.loadOlder();
+    await chat.loadOlder();
+    const snapshot = chat.getSnapshot();
+    expect(ids(chat)).toEqual(conversation(30, 5).map((entry) => entry.id));
+    expect(snapshot.atEnd).toBe(false);
+    expect(snapshot.newer).toBe('l35');
+    // While reading older entries, nothing is pulled at the newest side.
+    const calls = daemon.calls.length;
+    await chat.pullNewer();
+    expect(daemon.calls).toHaveLength(calls);
+    chat.setReading('newest');
+    await chat.pullNewer();
+    expect(ids(chat).at(-1)).toBe('u44');
+    expect(chat.getSnapshot().atEnd).toBe(true);
+  });
+
+  it('never splits the entries of one line when trimming', async () => {
+    // Line 0 yields three entries; the rest one each.
+    const shared = [0, 1, 2].map((n) => e.user(`s${n}`, 0, `Part ${n}`, { id: `s${n}` }));
+    const daemon = fakeDaemon([...shared, ...conversation(29, 1)]);
+    const { chat } = store(daemon, { maxEntries: 31 });
+    await chat.loadNewest();
+    await chat.loadOlder();
+    await chat.loadOlder();
+    await chat.loadOlder();
+    const shared3 = (shown: string[]) => shown.filter((id) => id.startsWith('s'));
+    expect(shared3(ids(chat))).toEqual(['s0', 's1', 's2']);
+    expect(ids(chat)).toHaveLength(31);
+    // One more entry at the newest side: dropping one oldest entry would
+    // split line 0, so its three entries go together.
+    chat.setReading('newest');
+    await chat.pullNewer();
+    expect(shared3(ids(chat))).toEqual([]);
+    expect(ids(chat)).toHaveLength(29);
+    expect(chat.getSnapshot().older).toBe('l1');
+  });
+
+  it('pulls again once when a hint arrives during a pull', async () => {
+    const daemon = fakeDaemon(conversation(4));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const original = daemon.fetchPage;
+    daemon.fetchPage = async (query) => {
+      await gate;
+      return original(query);
+    };
+    const first = chat.pullNewer();
+    daemon.entries.push(...conversation(2, 4));
+    void chat.pullNewer();
+    void chat.pullNewer();
+    release();
+    await first;
+    await chat.idle();
+    expect(daemon.calls.filter((call) => call.after !== undefined)).toHaveLength(2);
+    expect(ids(chat).slice(-2)).toEqual(['u4', 'a5']);
+  });
+
+  it('asks again for a pending newest page a bounded number of times', async () => {
+    const daemon = fakeDaemon(conversation(2));
+    const { chat, timers } = store(daemon);
+    for (let n = 0; n < 10; n += 1)
+      daemon.override.push(() => transcriptPage([], { pending: true, older: null, newer: null }));
+    await chat.loadNewest();
+    expect(chat.getSnapshot().status).toBe('pending');
+    let rounds = 0;
+    while (timers.some((timer) => !timer.cancelled) && rounds < 20) {
+      const timer = timers.find((candidate) => !candidate.cancelled)!;
+      timer.cancelled = true;
+      timer.run();
+      await chat.idle();
+      rounds += 1;
+    }
+    expect(rounds).toBeLessThan(10);
+    expect(chat.getSnapshot().status).toBe('pending');
+    const asked = daemon.calls.length;
+    // A later hint asks once more, and a built page ends the wait.
+    daemon.override.length = 0;
+    await chat.pullNewer();
+    expect(daemon.calls.length).toBe(asked + 1);
+    expect(chat.getSnapshot().status).toBe('ready');
+  });
+
+  it('stops for an unsupported or unavailable transcript, with fixed wording', async () => {
+    const daemon = fakeDaemon([]);
+    const { chat, timers } = store(daemon);
+    daemon.override.push(() => apiError(404, 'transcript_unsupported'));
+    await chat.loadNewest();
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.status).toBe('unavailable');
+    expect(snapshot.error).not.toContain('Server text');
+    expect(timers).toHaveLength(0);
+  });
+
+  it('keeps what it shows when a pull fails, and says so without quoting the error', async () => {
+    const daemon = fakeDaemon(conversation(4));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    daemon.override.push(() => new Error('socket closed: secret text'));
+    await chat.pullNewer();
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.entries).toHaveLength(4);
+    expect(snapshot.status).toBe('ready');
+    expect(snapshot.error).toBeTruthy();
+    expect(snapshot.error).not.toContain('secret');
+    await chat.pullNewer();
+    expect(chat.getSnapshot().error).toBeNull();
+  });
+
+  it('notifies subscribers with a new snapshot on each change', async () => {
+    const daemon = fakeDaemon(conversation(4));
+    const { chat } = store(daemon);
+    const seen: unknown[] = [];
+    const unsubscribe = chat.subscribe(() => seen.push(chat.getSnapshot()));
+    await chat.loadNewest();
+    unsubscribe();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+});

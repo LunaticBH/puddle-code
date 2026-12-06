@@ -56,7 +56,8 @@ packages/
 │   ├── src/features/windows/ # state/, transfers/content/, arrangements/, drag/, navigation/, lifecycle/, effects/, recovery/, menus/;
 │   │                        # native window context and renderer composition stay at the root
 │   ├── src/features/terminal/ # clipboard/, input/, links/, rich-output/, scroll/; terminal composition at the root
-│   ├── src/features/chat/ # chat mode: which tabs offer the chat (availability.ts, use-terminal-views.ts) and the pane
+│   ├── src/features/chat/ # chat mode: which tabs offer the chat (availability.ts, use-terminal-views.ts), the pane,
+│   │                      # state/ (transcript window store, turn folding) and queries.ts (page fetch, shared stores)
 │   ├── src/features/guide/ # public deployed-app /guide; edit guide.md for setup/upgrade instructions
 │   └── src/features/remote/ + mobile/ # remote account/pairing/settings + host-grouped project cards,
 │                                     # Files/Terminals workspace, session rail and touch terminal keys

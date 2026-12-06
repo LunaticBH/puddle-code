@@ -1,0 +1,259 @@
+import type { TranscriptEntry, TranscriptEvent, TranscriptMessagePart } from '@puddle/shared';
+
+/**
+ * Folds transcript entries into the turns the chat shows (chat-mode C8,
+ * roadmap 3.7). Pure: the same entries and events always give the same turns.
+ *
+ * - A user message, or a slash command the user typed, starts a "You" turn.
+ *   Everything after it until the next one is Claude's turn.
+ * - The records of one assistant response share a `message_id`. Adjacent
+ *   message entries with the same id join into one message.
+ * - Consecutive tool calls and results fold into one activity group, each
+ *   result beside its call (matched by `tool_id` within the turn), so parallel
+ *   calls read as one group.
+ * - A command's output arrives as its own record and joins the command.
+ * - A compaction is a divider. Nothing after it joins a turn above it.
+ * - Unknown entries of one type collapse into one row per turn, with a count,
+ *   at the place of the first one, even when they are not consecutive.
+ * - Placement events become dividers at their time, before the first entry
+ *   that is later.
+ *
+ * Every entry appears exactly once, and entries never change order: grouping
+ * only puts a result beside its call and an output beside its command.
+ */
+
+type EntryOf<K extends TranscriptEntry['kind']> = Extract<TranscriptEntry, { kind: K }>;
+
+export interface ChatTool {
+  /** The call's entry id, or the result's when the call is not in the window. */
+  id: string;
+  call: EntryOf<'tool_call'> | null;
+  result: EntryOf<'tool_result'> | null;
+  /** The subagent this call ran, from its result once known. */
+  agent_id: string | null;
+}
+
+export type ChatItem =
+  | {
+      kind: 'message';
+      id: string;
+      role: 'user' | 'assistant';
+      message_id: string | null;
+      parts: TranscriptMessagePart[];
+      entries: EntryOf<'message'>[];
+      model: string | null;
+      stop_reason: string | null;
+      thinking_ms: number | null;
+    }
+  | { kind: 'activity'; id: string; tools: ChatTool[] }
+  | {
+      kind: 'command';
+      id: string;
+      name: string | null;
+      args: string | null;
+      output_head: string | null;
+      entries: EntryOf<'command'>[];
+    }
+  | {
+      kind: 'unknown';
+      id: string;
+      type: string;
+      count: number;
+      bytes: number;
+      entries: EntryOf<'unknown'>[];
+    }
+  | { kind: 'marker'; id: string; entry: EntryOf<'marker'> }
+  | { kind: 'error'; id: string; entry: EntryOf<'error'> }
+  | { kind: 'notice'; id: string; entry: EntryOf<'notice'> }
+  | { kind: 'oversized'; id: string; entry: EntryOf<'oversized'> }
+  | { kind: 'event'; id: string; event: TranscriptEvent };
+
+export interface ChatTurn {
+  /** The id of the turn's first item, stable while that item stays in the window. */
+  id: string;
+  /** `divider` holds a compaction or a placement event. */
+  role: 'user' | 'assistant' | 'divider';
+  at: string | null;
+  items: ChatItem[];
+}
+
+const time = (at: string | null) => (at === null ? Number.NaN : Date.parse(at));
+
+export function buildTurns(
+  entries: readonly TranscriptEntry[],
+  events: readonly TranscriptEvent[] = [],
+): ChatTurn[] {
+  const turns: ChatTurn[] = [];
+  const pendingEvents = [...events].sort((a, b) => time(a.at) - time(b.at) || a.id - b.id);
+  // Asserted, not narrowed to null: the helpers below reassign it.
+  let turn = null as ChatTurn | null;
+  /** Calls of the current turn by `tool_id`, waiting for their results. */
+  let calls = new Map<string, ChatTool>();
+  /** Unknown rows of the current turn by type. */
+  let unknowns = new Map<string, Extract<ChatItem, { kind: 'unknown' }>>();
+  /** The newest named command still waiting for its output. */
+  let waitingCommand: Extract<ChatItem, { kind: 'command' }> | null = null;
+
+  const open = (role: ChatTurn['role'], first: ChatItem, at: string | null) => {
+    turn = { id: first.id, role, at, items: [first] };
+    turns.push(turn);
+    calls = new Map();
+    unknowns = new Map();
+  };
+  /** Adds an item to Claude's current turn, opening one when needed. */
+  const reply = (item: ChatItem, at: string | null) => {
+    if (turn?.role === 'assistant') turn.items.push(item);
+    else open('assistant', item, at);
+  };
+  const lastItem = () => (turn?.role === 'assistant' ? turn.items.at(-1) : undefined);
+
+  const flushEvents = (until: number) => {
+    while (
+      pendingEvents.length > 0 &&
+      (Number.isNaN(until) || time(pendingEvents[0]!.at) < until)
+    ) {
+      const event = pendingEvents.shift()!;
+      open('divider', { kind: 'event', id: `e${event.id}`, event }, event.at);
+      waitingCommand = null;
+    }
+  };
+
+  for (const entry of entries) {
+    const at = time(entry.at);
+    if (!Number.isNaN(at)) flushEvents(at);
+    switch (entry.kind) {
+      case 'message': {
+        const last = lastItem();
+        if (entry.role === 'user') {
+          open('user', messageItem(entry), entry.at);
+          waitingCommand = null;
+        } else if (
+          last?.kind === 'message' &&
+          last.role === 'assistant' &&
+          entry.message_id !== null &&
+          last.message_id === entry.message_id
+        ) {
+          last.parts.push(...entry.parts);
+          last.entries.push(entry);
+          last.model ??= entry.model;
+          last.stop_reason = entry.stop_reason ?? last.stop_reason;
+          last.thinking_ms = entry.thinking_ms ?? last.thinking_ms;
+        } else reply(messageItem(entry), entry.at);
+        break;
+      }
+      case 'tool_call':
+      case 'tool_result': {
+        let group = lastItem();
+        if (group?.kind !== 'activity') {
+          group = { kind: 'activity', id: entry.id, tools: [] };
+          reply(group, entry.at);
+        }
+        if (entry.kind === 'tool_call') {
+          const tool: ChatTool = {
+            id: entry.id,
+            call: entry,
+            result: null,
+            agent_id: entry.subagent?.agent_id ?? null,
+          };
+          group.tools.push(tool);
+          calls.set(entry.tool_id, tool);
+        } else {
+          const tool = calls.get(entry.tool_id);
+          if (tool && tool.result === null) {
+            tool.result = entry;
+            tool.agent_id ??= entry.agent_id;
+          } else
+            group.tools.push({ id: entry.id, call: null, result: entry, agent_id: entry.agent_id });
+        }
+        break;
+      }
+      case 'command': {
+        if (entry.name !== null) {
+          const item: Extract<ChatItem, { kind: 'command' }> = {
+            kind: 'command',
+            id: entry.id,
+            name: entry.name,
+            args: entry.args,
+            output_head: entry.output_head,
+            entries: [entry],
+          };
+          open('user', item, entry.at);
+          waitingCommand = entry.output_head === null ? item : null;
+        } else if (waitingCommand) {
+          waitingCommand.output_head = entry.output_head;
+          waitingCommand.entries.push(entry);
+          waitingCommand = null;
+        } else
+          reply(
+            {
+              kind: 'command',
+              id: entry.id,
+              name: null,
+              args: entry.args,
+              output_head: entry.output_head,
+              entries: [entry],
+            },
+            entry.at,
+          );
+        break;
+      }
+      case 'marker': {
+        const item: ChatItem = { kind: 'marker', id: entry.id, entry };
+        const current = turn;
+        if (entry.marker === 'compaction') {
+          open('divider', item, entry.at);
+          waitingCommand = null;
+        } else if (
+          entry.marker === 'compact_summary' &&
+          current?.role === 'divider' &&
+          current.items.at(-1)?.kind === 'marker'
+        )
+          current.items.push(item);
+        else if (entry.marker === 'compact_summary') open('divider', item, entry.at);
+        else reply(item, entry.at);
+        break;
+      }
+      case 'unknown': {
+        const row = turn?.role === 'assistant' ? unknowns.get(entry.type) : undefined;
+        if (row) {
+          row.count += 1;
+          row.bytes += entry.bytes;
+          row.entries.push(entry);
+        } else {
+          const item: Extract<ChatItem, { kind: 'unknown' }> = {
+            kind: 'unknown',
+            id: entry.id,
+            type: entry.type,
+            count: 1,
+            bytes: entry.bytes,
+            entries: [entry],
+          };
+          reply(item, entry.at);
+          unknowns.set(entry.type, item);
+        }
+        break;
+      }
+      case 'error':
+      case 'notice':
+      case 'oversized':
+        reply({ kind: entry.kind, id: entry.id, entry } as ChatItem, entry.at);
+        break;
+    }
+  }
+  flushEvents(Number.NaN);
+  return turns;
+}
+
+function messageItem(entry: EntryOf<'message'>): Extract<ChatItem, { kind: 'message' }> {
+  return {
+    kind: 'message',
+    id: entry.id,
+    role: entry.role,
+    message_id: entry.message_id,
+    parts: [...entry.parts],
+    entries: [entry],
+    model: entry.model,
+    stop_reason: entry.stop_reason,
+    thinking_ms: entry.thinking_ms,
+  };
+}

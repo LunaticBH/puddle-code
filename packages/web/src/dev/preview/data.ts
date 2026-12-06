@@ -54,6 +54,29 @@ export const sessions = ['Explore the interface', 'Review the layout'].map((titl
     last_activity_at: profile.created_at,
   }),
 );
+/**
+ * An interactive Claude Code session whose transcript the preview serves
+ * (`chat.ts`). It is not in `sessions`, so the preview's own workspace and the
+ * checks that count its sessions are unchanged. Fixture pages show its chat.
+ */
+export const chatSession = sessionSchema.parse({
+  id: '00000000-0000-4000-8000-0000000000c1',
+  project_id: project.id,
+  account_id: null,
+  worktree_path: repo.path,
+  base_branch: 'main',
+  branch: 'main',
+  separate_branch: false,
+  kind: 'agent',
+  agent_type: 'claude-code',
+  agent_session_ref: 'preview-ref',
+  title: 'Chat about the layout',
+  status: 'waiting_input',
+  skip_permissions: false,
+  created_at: profile.created_at,
+  updated_at: profile.created_at,
+  last_activity_at: profile.created_at,
+});
 export const settings = profileSettingsSchema.parse({});
 export const config = daemonConfigSchema.parse({ displayName: 'UI preview' });
 export const version = { version: '0.4.1', protocol: PROTOCOL_VERSION };

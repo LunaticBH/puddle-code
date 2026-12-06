@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   fileResponseSchema,
   projectDetailSchema,
+  transcriptPageSchema,
   treeResponseSchema,
   uiStateResponseSchema,
 } from '@puddle/shared';
-import { files, profile, project } from '../../src/dev/preview/data';
+import { previewConversation } from '../../src/dev/preview/chat';
+import { chatSession, files, profile, project } from '../../src/dev/preview/data';
 import { previewRequest } from '../../src/dev/preview/requests';
 
 describe('standalone UI preview', () => {
@@ -37,6 +39,39 @@ describe('standalone UI preview', () => {
     } finally {
       files.set('README.md', before.content!);
     }
+  });
+
+  it('serves the sample chat transcript in pages that cover it once each way', async () => {
+    const path = `/api/sessions/${chatSession.id}/transcript`;
+    const read = async (query: string) =>
+      transcriptPageSchema.parse(await (await previewRequest('GET', `${path}${query}`)).json());
+    const all = previewConversation.map((entry) => entry.id);
+
+    const backward: string[] = [];
+    let page = await read('?limit=7');
+    expect(page.tail).not.toBeNull();
+    backward.unshift(...page.entries.map((entry) => entry.id));
+    while (page.older !== null) {
+      page = await read(`?before=${page.older}&limit=7`);
+      expect(page.tail).toBeNull();
+      backward.unshift(...page.entries.map((entry) => entry.id));
+    }
+    expect(backward).toEqual(all);
+
+    const forward: string[] = [];
+    let cursor = previewConversation[0]!.cursor;
+    for (let guard = 0; guard < 100; guard += 1) {
+      page = await read(`?after=${cursor}&limit=9`);
+      forward.push(...page.entries.map((entry) => entry.id));
+      if (page.tail !== null) break;
+      cursor = page.newer!;
+    }
+    expect(forward).toEqual(all);
+
+    const other = await previewRequest('GET', `/api/sessions/${project.id}/transcript`);
+    expect(other.status).toBe(404);
+    expect((await other.json()).error.code).toBe('transcript_unsupported');
+    expect((await previewRequest('GET', `${path}?around=x`)).status).toBe(400);
   });
 
   it('rejects host operations and unknown paths without network fallback', async () => {

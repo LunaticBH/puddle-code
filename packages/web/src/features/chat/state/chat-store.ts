@@ -1,0 +1,560 @@
+import type {
+  TranscriptEntry,
+  TranscriptEvent,
+  TranscriptPageResponse,
+  TranscriptTail,
+} from '@puddle/shared';
+
+/**
+ * The chat's copy of one session's transcript (chat-mode C8, roadmap 3.7): a
+ * contiguous window of entries, oldest first, read from the transcript route
+ * in pages. Framework-free, so it is tested without a DOM. React reads it
+ * through `useSyncExternalStore` (`queries.ts`).
+ *
+ * - The first load and every reload take the newest page.
+ * - A hint (until C11, a status or activity change on the existing status
+ *   stream) pulls `after=<newer>`. Pages that do not reach the end are
+ *   followed by a bounded number of further pulls.
+ * - A stale cursor (409), a cursor from another conversation (400
+ *   `transcript_cursor_invalid`), a page asking for `rebranch` and a page from
+ *   another agent session ref all reload the newest page. Nothing else ever
+ *   replaces what is shown.
+ * - Entries never reorder: pages add at the ends only, and an entry whose id
+ *   is already shown is not added again.
+ * - The window keeps at most `maxEntries`. Trimming drops whole lines from the
+ *   side away from the reader: the oldest while reading the newest, the
+ *   newest while reading older entries. The cursor at the trimmed edge comes
+ *   from the first entry dropped or kept, so the trimmed part can be read
+ *   again.
+ * - One request runs at a time. A hint during a pull marks the newer side
+ *   dirty, so one more pull follows and no change is lost.
+ * - A pending newest page and a busy host (503) are asked again after a
+ *   growing delay, a bounded number of times. Then the store waits for the
+ *   next hint. Nothing polls forever.
+ * - Errors become fixed wording. Server messages are never shown.
+ */
+
+export const CHAT_WINDOW_LIMITS = Object.freeze({
+  /** Entries asked for per page. */
+  pageLimit: 100,
+  /** Entries kept in the window: six pages of 100. */
+  maxEntries: 600,
+  /** Placement events kept. */
+  maxEvents: 200,
+  /** Further `after` pulls one hint may make while pages do not reach the end. */
+  continuations: 8,
+  /** Delays before asking again for a pending page or after a busy host. */
+  retryDelaysMs: Object.freeze([1000, 2000, 4000, 8000, 16000]),
+  /** Newer record versions remembered across pages, as on a page. */
+  newerVersions: 8,
+});
+
+export const CHAT_STORE_MESSAGES = Object.freeze({
+  unsupported: 'This conversation cannot be shown as a chat. The terminal holds all of it.',
+  unavailable: 'The conversation cannot be read yet. The terminal holds all of it.',
+  loadFailed: 'The conversation could not be loaded. The terminal holds all of it.',
+  newerFailed: 'Newer messages could not be loaded yet.',
+  olderFailed: 'Earlier messages could not be loaded.',
+  busy: 'The host is busy. Trying again shortly.',
+});
+
+export interface ChatPageQuery {
+  before?: string;
+  after?: string;
+  limit: number;
+}
+
+export interface ChatStoreOptions {
+  fetchPage: (query: ChatPageQuery, signal: AbortSignal) => Promise<TranscriptPageResponse>;
+  pageLimit?: number;
+  maxEntries?: number;
+  /** Runs `run` after `ms`. Returns a cancel function. Injected by tests. */
+  schedule?: (run: () => void, ms: number) => () => void;
+}
+
+/**
+ * `loading` before the first page, `pending` while the newest page cannot be
+ * built yet (the history is loading, not empty), `unavailable` when the route
+ * refuses this session, `error` when the first load failed.
+ */
+export type ChatStoreStatus = 'idle' | 'loading' | 'ready' | 'pending' | 'unavailable' | 'error';
+/** Which side of the window the reader is at, for trimming. */
+export type ChatReading = 'newest' | 'older';
+
+export interface ChatStoreSnapshot {
+  status: ChatStoreStatus;
+  /** Fixed wording for the last failure, or null. */
+  error: string | null;
+  ref: string | null;
+  entries: readonly TranscriptEntry[];
+  /** Placement events seen on the pages, by time, without duplicates. */
+  events: readonly TranscriptEvent[];
+  /** Cursor for older entries, null at the start of the conversation. */
+  older: string | null;
+  /** Cursor for newer entries. */
+  newer: string | null;
+  /** Whether the window reaches the end of the transcript. */
+  atEnd: boolean;
+  /** The newest tail any page carried. */
+  tail: TranscriptTail | null;
+  checkedVersion: string | null;
+  newerVersions: readonly string[];
+  /** Hidden records counted on the pages loaded since the last reload. */
+  hidden: number;
+  hiddenTypes: Readonly<Record<string, number>>;
+  conflictCopies: readonly string[];
+  conflictCopiesTruncated: boolean;
+  loadingOlder: boolean;
+  reading: ChatReading;
+}
+
+type Operation = 'newest' | 'newer' | 'older';
+type Failure = 'stale' | 'unsupported' | 'unavailable' | 'busy' | 'aborted' | 'other';
+
+export const EMPTY_CHAT_SNAPSHOT: ChatStoreSnapshot = Object.freeze({
+  status: 'idle',
+  error: null,
+  ref: null,
+  entries: [],
+  events: [],
+  older: null,
+  newer: null,
+  atEnd: false,
+  tail: null,
+  checkedVersion: null,
+  newerVersions: [],
+  hidden: 0,
+  hiddenTypes: {},
+  conflictCopies: [],
+  conflictCopiesTruncated: false,
+  loadingOlder: false,
+  reading: 'newest',
+}) as ChatStoreSnapshot;
+
+/** Classifies a failed request by the daemon's status and code only. */
+function failureOf(error: unknown): Failure {
+  if (error instanceof Error && error.name === 'AbortError') return 'aborted';
+  const { status, code } = (typeof error === 'object' && error !== null ? error : {}) as {
+    status?: unknown;
+    code?: unknown;
+  };
+  if (status === 409 && code === 'transcript_cursor_stale') return 'stale';
+  if (status === 400 && code === 'transcript_cursor_invalid') return 'stale';
+  if (status === 404) return code === 'transcript_unsupported' ? 'unsupported' : 'unavailable';
+  if (status === 503) return 'busy';
+  return 'other';
+}
+
+const defaultSchedule = (run: () => void, ms: number) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
+
+export class ChatStore {
+  private readonly fetchPage: ChatStoreOptions['fetchPage'];
+  private readonly pageLimit: number;
+  private readonly maxEntries: number;
+  private readonly schedule: NonNullable<ChatStoreOptions['schedule']>;
+
+  private snapshot: ChatStoreSnapshot = EMPTY_CHAT_SNAPSHOT;
+  private readonly listeners = new Set<() => void>();
+  private readonly wants: Record<Operation, boolean> = {
+    newest: false,
+    newer: false,
+    older: false,
+  };
+  private running: Operation | null = null;
+  private controller: AbortController | null = null;
+  private idleWaiters: Array<() => void> = [];
+  private retries = 0;
+  private cancelRetry: (() => void) | null = null;
+  private disposed = false;
+  /** The last refusal said this session's kind has no transcript at all. */
+  private unsupported = false;
+
+  constructor(options: ChatStoreOptions) {
+    this.fetchPage = options.fetchPage;
+    this.pageLimit = options.pageLimit ?? CHAT_WINDOW_LIMITS.pageLimit;
+    this.maxEntries = options.maxEntries ?? CHAT_WINDOW_LIMITS.maxEntries;
+    this.schedule = options.schedule ?? defaultSchedule;
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  readonly getSnapshot = (): ChatStoreSnapshot => this.snapshot;
+
+  /** Loads the newest page unless something was loaded already. */
+  ensureLoaded(): Promise<void> {
+    return this.snapshot.status === 'idle' ? this.loadNewest() : this.idle();
+  }
+
+  /** Replaces the window with the newest page (also the "Latest" action). */
+  loadNewest(): Promise<void> {
+    this.requestNewest(true);
+    return this.idle();
+  }
+
+  /** A hint that the transcript may have grown. */
+  pullNewer(): Promise<void> {
+    const { status, newer, reading, atEnd } = this.snapshot;
+    // A refusal of this session's kind does not change with a hint. A missing
+    // file (a session before its first message) does, so that is asked again.
+    if (this.disposed || (status === 'unavailable' && this.unsupported)) return this.idle();
+    if (status !== 'ready' || newer === null) this.requestNewest(true);
+    // Reading older entries with the newest side trimmed: nothing to extend.
+    else if (reading === 'older' && !atEnd) return this.idle();
+    else {
+      this.wants.newer = true;
+      this.kick();
+    }
+    return this.idle();
+  }
+
+  /** Reads the page before the window. */
+  loadOlder(): Promise<void> {
+    if (this.disposed || this.snapshot.status !== 'ready' || this.snapshot.older === null)
+      return this.idle();
+    this.update({ reading: 'older' });
+    this.wants.older = true;
+    this.kick();
+    return this.idle();
+  }
+
+  setReading(reading: ChatReading): void {
+    if (this.snapshot.reading !== reading) this.update({ reading });
+  }
+
+  /** Resolves once no request is running or waiting. */
+  idle(): Promise<void> {
+    if (this.running === null && !this.anyWanted()) return Promise.resolve();
+    return new Promise((resolve) => this.idleWaiters.push(resolve));
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.controller?.abort();
+    this.cancelRetry?.();
+    this.cancelRetry = null;
+    this.wants.newest = this.wants.newer = this.wants.older = false;
+    this.listeners.clear();
+    this.settleIdle();
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private anyWanted(): boolean {
+    return this.wants.newest || this.wants.newer || this.wants.older;
+  }
+
+  private requestNewest(resetRetries: boolean): void {
+    if (this.disposed) return;
+    if (resetRetries) {
+      this.retries = 0;
+      this.cancelRetry?.();
+      this.cancelRetry = null;
+    }
+    this.wants.newest = true;
+    this.wants.newer = this.wants.older = false;
+    // A reload supersedes a pull or an older page in flight.
+    if (this.running === 'newer' || this.running === 'older') this.controller?.abort();
+    this.kick();
+  }
+
+  private kick(): void {
+    if (this.running !== null || this.disposed) return;
+    const next: Operation | null = this.wants.newest
+      ? 'newest'
+      : this.wants.newer
+        ? 'newer'
+        : this.wants.older
+          ? 'older'
+          : null;
+    if (next === null) {
+      this.settleIdle();
+      return;
+    }
+    this.wants[next] = false;
+    this.running = next;
+    const controller = new AbortController();
+    this.controller = controller;
+    void this.run(next, controller.signal).finally(() => {
+      this.running = null;
+      if (this.controller === controller) this.controller = null;
+      this.kick();
+    });
+  }
+
+  private settleIdle(): void {
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
+
+  private async run(operation: Operation, signal: AbortSignal): Promise<void> {
+    if (operation === 'newest') return this.runNewest(signal);
+    if (operation === 'newer') return this.runNewer(signal);
+    return this.runOlder(signal);
+  }
+
+  private async runNewest(signal: AbortSignal): Promise<void> {
+    if (this.snapshot.status === 'idle') this.update({ status: 'loading' });
+    let page: TranscriptPageResponse;
+    try {
+      page = await this.fetchPage({ limit: this.pageLimit }, signal);
+    } catch (error) {
+      if (signal.aborted || this.disposed) return;
+      const failure = failureOf(error);
+      if (failure === 'aborted') return;
+      if (failure === 'unsupported' || failure === 'unavailable') {
+        this.unsupported = failure === 'unsupported';
+        this.snapshot = { ...EMPTY_CHAT_SNAPSHOT, reading: this.snapshot.reading };
+        this.update({
+          status: 'unavailable',
+          error: CHAT_STORE_MESSAGES[failure === 'unsupported' ? 'unsupported' : 'unavailable'],
+        });
+        return;
+      }
+      const shown = this.snapshot.entries.length > 0;
+      this.update({
+        status: shown ? 'ready' : 'error',
+        error: failure === 'busy' ? CHAT_STORE_MESSAGES.busy : CHAT_STORE_MESSAGES.loadFailed,
+      });
+      if (failure === 'busy') this.retryLater('newest');
+      return;
+    }
+    if (signal.aborted || this.disposed) return;
+    this.unsupported = false;
+    if (page.pending) {
+      // The history is still loading, not empty: keep what is shown.
+      this.update({ status: this.snapshot.entries.length > 0 ? 'ready' : 'pending', error: null });
+      this.retryLater('newest');
+      return;
+    }
+    this.retries = 0;
+    this.snapshot = {
+      ...EMPTY_CHAT_SNAPSHOT,
+      status: 'ready',
+      ref: page.agent_session_ref,
+      entries: uniqueEntries(page.entries, new Set()),
+      events: sortEvents(page.events),
+      older: page.older,
+      newer: page.newer,
+      atEnd: true,
+      tail: page.tail,
+      checkedVersion: page.checked_version,
+      newerVersions: page.newer_versions.slice(0, CHAT_WINDOW_LIMITS.newerVersions),
+      hidden: page.hidden,
+      hiddenTypes: { ...page.hidden_types },
+      conflictCopies: page.conflict_copies,
+      conflictCopiesTruncated: page.conflict_copies_truncated,
+      reading: 'newest',
+    };
+    this.emit();
+  }
+
+  private async runNewer(signal: AbortSignal): Promise<void> {
+    for (let pass = 0; pass <= CHAT_WINDOW_LIMITS.continuations; pass += 1) {
+      const { newer, ref } = this.snapshot;
+      if (newer === null) {
+        this.wants.newest = true;
+        return;
+      }
+      let page: TranscriptPageResponse;
+      try {
+        page = await this.fetchPage({ after: newer, limit: this.pageLimit }, signal);
+      } catch (error) {
+        if (signal.aborted || this.disposed) return;
+        const failure = failureOf(error);
+        if (failure === 'aborted') return;
+        if (failure === 'stale' || failure === 'unavailable' || failure === 'unsupported') {
+          this.wants.newest = true;
+          return;
+        }
+        this.update({
+          error: failure === 'busy' ? CHAT_STORE_MESSAGES.busy : CHAT_STORE_MESSAGES.newerFailed,
+        });
+        if (failure === 'busy') this.retryLater('newer');
+        return;
+      }
+      if (signal.aborted || this.disposed) return;
+      if (page.rebranch || page.agent_session_ref !== ref) {
+        this.wants.newest = true;
+        return;
+      }
+      const added = this.append(page);
+      const { atEnd, reading } = this.snapshot;
+      if (atEnd || (added === 0 && page.newer === newer)) return;
+      // The newest side was trimmed for a reader further up: stop here.
+      if (reading === 'older' && this.snapshot.newer !== page.newer) return;
+    }
+  }
+
+  private async runOlder(signal: AbortSignal): Promise<void> {
+    const { older, ref } = this.snapshot;
+    if (older === null) return;
+    this.update({ loadingOlder: true });
+    let page: TranscriptPageResponse;
+    try {
+      page = await this.fetchPage({ before: older, limit: this.pageLimit }, signal);
+    } catch (error) {
+      this.update({ loadingOlder: false });
+      if (signal.aborted || this.disposed) return;
+      const failure = failureOf(error);
+      if (failure === 'aborted') return;
+      if (failure === 'stale' || failure === 'unavailable' || failure === 'unsupported') {
+        this.wants.newest = true;
+        return;
+      }
+      this.update({ error: CHAT_STORE_MESSAGES.olderFailed });
+      return;
+    }
+    if (signal.aborted || this.disposed) return;
+    if (page.agent_session_ref !== ref) {
+      this.wants.newest = true;
+      return;
+    }
+    this.prepend(page);
+  }
+
+  /** Asks again after the next delay, while the budget lasts. */
+  private retryLater(operation: 'newest' | 'newer'): void {
+    if (this.disposed || this.retries >= CHAT_WINDOW_LIMITS.retryDelaysMs.length) return;
+    const delay = CHAT_WINDOW_LIMITS.retryDelaysMs[this.retries]!;
+    this.retries += 1;
+    this.cancelRetry?.();
+    this.cancelRetry = this.schedule(() => {
+      this.cancelRetry = null;
+      if (operation === 'newest') this.requestNewest(false);
+      else {
+        this.wants.newer = true;
+        this.kick();
+      }
+    }, delay);
+  }
+
+  /** Adds a page after the window. Returns how many entries it added. */
+  private append(page: TranscriptPageResponse): number {
+    const current = this.snapshot;
+    const added = uniqueEntries(page.entries, new Set(current.entries.map((entry) => entry.id)));
+    let next: ChatStoreSnapshot = {
+      ...current,
+      ...mergedMeta(current, page),
+      error: null,
+      entries: [...current.entries, ...added],
+      newer: page.newer ?? current.newer,
+      atEnd: page.tail !== null,
+      tail: page.tail ?? current.tail,
+    };
+    if (added.length > 0) this.retries = 0;
+    next = current.reading === 'newest' ? this.trimOldest(next) : this.trimNewest(next);
+    this.snapshot = next;
+    this.emit();
+    return added.length;
+  }
+
+  /** Adds a page before the window. */
+  private prepend(page: TranscriptPageResponse): void {
+    const current = this.snapshot;
+    const added = uniqueEntries(page.entries, new Set(current.entries.map((entry) => entry.id)));
+    this.snapshot = this.trimNewest({
+      ...current,
+      ...mergedMeta(current, page),
+      error: null,
+      loadingOlder: false,
+      entries: [...added, ...current.entries],
+      older: page.older,
+    });
+    this.emit();
+  }
+
+  /** Drops whole lines at the oldest side until the window fits. */
+  private trimOldest(snapshot: ChatStoreSnapshot): ChatStoreSnapshot {
+    const { entries } = snapshot;
+    if (entries.length <= this.maxEntries) return snapshot;
+    const least = entries.length - this.maxEntries;
+    let cut = least;
+    while (cut < entries.length && entries[cut]!.cursor === entries[cut - 1]!.cursor) cut += 1;
+    // A single line longer than the window cannot be kept whole.
+    if (cut >= entries.length) cut = least;
+    const kept = entries.slice(cut);
+    const first = kept[0]!;
+    return {
+      ...snapshot,
+      entries: kept,
+      older: first.cursor,
+      events:
+        first.at === null ? snapshot.events : snapshot.events.filter((e) => e.at >= first.at!),
+    };
+  }
+
+  /** Drops whole lines at the newest side until the window fits. */
+  private trimNewest(snapshot: ChatStoreSnapshot): ChatStoreSnapshot {
+    const { entries } = snapshot;
+    if (entries.length <= this.maxEntries) return snapshot;
+    let cut = this.maxEntries;
+    while (cut > 0 && entries[cut]!.cursor === entries[cut - 1]!.cursor) cut -= 1;
+    if (cut === 0) cut = this.maxEntries;
+    const kept = entries.slice(0, cut);
+    const last = kept.at(-1)!;
+    return {
+      ...snapshot,
+      entries: kept,
+      newer: entries[cut]!.cursor,
+      atEnd: false,
+      events: last.at === null ? snapshot.events : snapshot.events.filter((e) => e.at <= last.at!),
+    };
+  }
+
+  private update(patch: Partial<ChatStoreSnapshot>): void {
+    this.snapshot = { ...this.snapshot, ...patch };
+    this.emit();
+  }
+
+  private emit(): void {
+    for (const listener of [...this.listeners]) listener();
+  }
+}
+
+/** Entries whose ids are not in `seen`, in order, each id once. */
+function uniqueEntries(entries: readonly TranscriptEntry[], seen: Set<string>): TranscriptEntry[] {
+  const out: TranscriptEntry[] = [];
+  for (const entry of entries) {
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    out.push(entry);
+  }
+  return out;
+}
+
+function sortEvents(events: readonly TranscriptEvent[]): TranscriptEvent[] {
+  const byId = new Map(events.map((event) => [event.id, event]));
+  return [...byId.values()]
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id)
+    .slice(-CHAT_WINDOW_LIMITS.maxEvents);
+}
+
+/** What a later page adds to the window's page-level fields. */
+function mergedMeta(
+  current: ChatStoreSnapshot,
+  page: TranscriptPageResponse,
+): Pick<
+  ChatStoreSnapshot,
+  'events' | 'newerVersions' | 'hidden' | 'hiddenTypes' | 'checkedVersion'
+> {
+  const hiddenTypes: Record<string, number> = { ...current.hiddenTypes };
+  for (const [label, count] of Object.entries(page.hidden_types))
+    hiddenTypes[label] = (hiddenTypes[label] ?? 0) + count;
+  return {
+    events: sortEvents([...current.events, ...page.events]),
+    newerVersions: [...new Set([...current.newerVersions, ...page.newer_versions])].slice(
+      0,
+      CHAT_WINDOW_LIMITS.newerVersions,
+    ),
+    hidden: current.hidden + page.hidden,
+    hiddenTypes,
+    checkedVersion: page.checked_version ?? current.checkedVersion,
+  };
+}
