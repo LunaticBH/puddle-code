@@ -36,17 +36,8 @@ import {
   bundleDir,
   prepare,
   admitFixtureOwner,
+  fixtureLine as line,
 } from '../helpers/runtime-fixture.js';
-
-/**
- * A line typed into the fixture's main command (runtime-fixture.ts): `/bin/sh`
- * on POSIX, as before, and Node's REPL on Windows, ended by Enter. Each
- * Windows line prints its marker by concatenation, so that the REPL's echo of
- * the line never contains it.
- */
-function line(posix: string, windows: string): string {
-  return process.platform === 'win32' ? `${windows}\r` : posix;
-}
 
 /** Raw frames over one connection to an owner's pipe; the replies to them, in order. */
 async function exchange(home: string, launch: RuntimeLaunch, requests: unknown[]) {
@@ -168,6 +159,26 @@ describe('isolated runtime host', () => {
     expect(retry.errors()).toContain('EEXIST');
     expect(readRuntimeJson(join(directory, 'state.json'))).toEqual(final);
     expect(readRuntimeJournal(directory, launch.identity)).toEqual(journal);
+  });
+
+  // Windows: node-pty's output thread used to outlive a main terminal that
+  // exited by itself, which kept the owner alive after its final state.
+  it('exits once its main terminal exits by itself', async () => {
+    const { client, owner, directory } = await setup();
+    const term = terminal(client.state);
+    const exited = once(owner.child, 'exit');
+    await client.request({
+      placement: placement(client),
+      t: 'input',
+      term: 'agent',
+      generation: term.generation,
+      source: 'human',
+      data: line('exit 0\n', 'process.exit(0)'),
+    });
+    const [code] = await exited;
+    expect(code).toBe(0);
+    const final = runtimeStateSchema.parse(readRuntimeJson(join(directory, 'state.json')));
+    expect(final).toMatchObject({ state: 'exited', terminals: [{ pid: null, exit_code: 0 }] });
   });
 
   it('replays an extra shell exit after disconnection and acknowledges only offered events', async () => {

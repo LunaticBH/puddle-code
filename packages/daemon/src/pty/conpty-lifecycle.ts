@@ -1,5 +1,10 @@
 import pty from 'node-pty';
-import { guardConsoleListKill, hangUpConsole, onRootExit } from './conpty-console-list.js';
+import {
+  guardConsoleListKill,
+  hangUpConsole,
+  onRootExit,
+  releaseConoutWorker,
+} from './conpty-console-list.js';
 import {
   ATTACH_MARGIN_MS,
   noteConptySpawn,
@@ -606,6 +611,10 @@ class ConptyPty implements ConptyTerminal {
       // Only now: until here a reap after this process died would still find
       // processes attached to its console.
       this.lifecycle.forget(this);
+      // node-pty's output thread outlives a root that exited on its own (no
+      // `kill()` disposes of it) and would keep this process alive; it goes
+      // once node-pty has drained the output (a second's grace of its own).
+      void state.drained.promise.then(() => releaseConoutWorker(this.proc));
     }
   }
 

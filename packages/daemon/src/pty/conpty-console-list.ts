@@ -64,3 +64,21 @@ export function hangUpConsole(proc: unknown): boolean {
   if (!input.destroyed) input.destroy();
   return true;
 }
+
+/**
+ * Lets node-pty's output thread go once the console's output has drained.
+ * node-pty drains a ConPTY's output on a worker thread that only its
+ * `kill()` disposes of, and `kill()` is never called for a root that exited
+ * on its own (it would close a pseudoconsole node-pty has already forgotten
+ * and end a listed pid that may have been reused). The worker then keeps the
+ * event loop alive, so a runtime owner whose last terminal exited by itself
+ * never exits. Its own disposal waits a second for late output, then ends the
+ * thread. Returns whether it could (node-pty 1.1's internals, guarded).
+ */
+export function releaseConoutWorker(proc: unknown): boolean {
+  const worker = (proc as { _agent?: { _conoutSocketWorker?: unknown } } | null)?._agent
+    ?._conoutSocketWorker as { dispose?: () => void } | undefined;
+  if (!worker || typeof worker.dispose !== 'function') return false;
+  worker.dispose();
+  return true;
+}

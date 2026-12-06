@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { guardConsoleListKill, onRootExit } from '../../src/pty/conpty-console-list.js';
+import {
+  guardConsoleListKill,
+  onRootExit,
+  releaseConoutWorker,
+} from '../../src/pty/conpty-console-list.js';
 
 /** node-pty 1.1's Windows internals that PtyManager leans on, against stand-ins. */
 
@@ -47,5 +51,20 @@ describe('onRootExit', () => {
     expect(onRootExit({}, () => {})).toBe(false);
     expect(onRootExit(null, () => {})).toBe(false);
     expect(onRootExit({ _agent: { _$onProcessExit: 1 } }, () => {})).toBe(false);
+  });
+});
+
+describe('releaseConoutWorker', () => {
+  it('disposes of node-pty’s output worker, once per call', () => {
+    let disposed = 0;
+    const proc = { _agent: { _conoutSocketWorker: { dispose: () => void (disposed += 1) } } };
+    expect(releaseConoutWorker(proc)).toBe(true);
+    expect(disposed).toBe(1);
+  });
+
+  it('says so on a node-pty without that worker', () => {
+    expect(releaseConoutWorker({})).toBe(false);
+    expect(releaseConoutWorker(null)).toBe(false);
+    expect(releaseConoutWorker({ _agent: { _conoutSocketWorker: { dispose: 1 } } })).toBe(false);
   });
 });

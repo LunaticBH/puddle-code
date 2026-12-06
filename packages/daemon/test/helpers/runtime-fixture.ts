@@ -251,6 +251,16 @@ export function fixtureCommand(home: string, platform = process.platform): Runti
   };
 }
 
+/**
+ * A line typed into the fixture's main command (fixtureCommand, and the
+ * runtime-test provider adapters): `/bin/sh` on POSIX, as before, and Node's
+ * REPL on Windows, ended by Enter. Each Windows line prints its marker by
+ * concatenation, so that the REPL's echo of the line never contains it.
+ */
+export function fixtureLine(posix: string, windows: string): string {
+  return process.platform === 'win32' ? `${windows}\r` : posix;
+}
+
 export function environment(home: string): NodeJS.ProcessEnv {
   // Deliberately do not inherit the coding agent's orchestration variables.
   return { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8' };
