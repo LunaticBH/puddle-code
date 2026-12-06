@@ -22,6 +22,10 @@ packages/daemon/test/agents/codex/native-turns.test.ts
 packages/daemon/test/agents/codex/threads-contention.test.ts
 packages/daemon/test/agents/fake-executable.test.ts
 packages/daemon/test/agents/gemini-history.test.ts
+packages/daemon/test/agents/headless-agents.test.ts
+packages/daemon/test/agents/headless/console-stop.test.ts
+packages/daemon/test/agents/headless/native-turns.test.ts
+packages/daemon/test/agents/headless/windows-headless.test.ts
 packages/daemon/test/agents/headless/writes.test.ts
 packages/daemon/test/agents/interactive-agents.test.ts
 packages/daemon/test/agents/interactive/native-turns.test.ts
@@ -159,6 +163,7 @@ packages/daemon/test/pty/windows-foreground.test.ts
 packages/daemon/test/pty/windows-pty.test.ts
 packages/daemon/test/pty/ws-compression.test.ts
 packages/daemon/test/pty/ws-gateway-output.test.ts
+packages/daemon/test/puddlang/outcomes.test.ts
 packages/daemon/test/puddlang/puddlang.test.ts
 packages/daemon/test/runtime/controller/checkpoint.test.ts
 packages/daemon/test/runtime/controller/console-reap.test.ts
@@ -182,6 +187,7 @@ packages/daemon/test/runtime/daemon-adoption.test.ts
 packages/daemon/test/runtime/execution/agent-capacity.test.ts
 packages/daemon/test/runtime/execution/agent.test.ts
 packages/daemon/test/runtime/execution/assets.test.ts
+packages/daemon/test/runtime/execution/headless-native-turns.test.ts
 packages/daemon/test/runtime/execution/native-turns.test.ts
 packages/daemon/test/runtime/execution/provider-status.test.ts
 packages/daemon/test/runtime/execution/shell-hooks.test.ts

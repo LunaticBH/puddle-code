@@ -403,6 +403,7 @@ export class LegacySessionOwner {
           env: {
             ...this.environment.capturedSpawnEnv(this.deps.sessions.get(sessionId)),
             ...adapter.env(account),
+            ...lifecycleResource?.env,
             ...(signalNonce !== null
               ? {
                   PUDDLE_AGENT_SIGNAL_URL: `http://127.0.0.1:${this.signalPort}/agent-signal`,

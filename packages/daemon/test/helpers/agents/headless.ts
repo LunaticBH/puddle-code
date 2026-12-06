@@ -136,7 +136,9 @@ export async function bridge(
   );
   const child = spawn(resource.binary!, resource.args, {
     cwd: directory,
+    ...(resource.env ? { env: { ...process.env, ...resource.env } } : {}),
     stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
   });
   const closed = once(child, 'close');
   let output = '';
@@ -157,5 +159,8 @@ export async function bridge(
     gaps,
     dispose: () => resource.dispose(),
     output: () => output,
+    /** The terminal driver process (in place of the PTY's child). */
+    terminal: child,
+    resource,
   };
 }

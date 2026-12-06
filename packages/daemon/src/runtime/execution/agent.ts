@@ -196,6 +196,7 @@ export class RuntimeAgent {
       cwd: opts.worktreePath,
       env: mergeAgentEnv([
         env,
+        ...(this.resource?.env ? [this.resource.env] : []),
         { PUDDLE_AGENT_SIGNAL_URL: signalUrl, PUDDLE_AGENT_SIGNAL_NONCE: this.nonce },
       ]),
     };

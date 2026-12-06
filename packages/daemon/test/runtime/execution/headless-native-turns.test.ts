@@ -15,9 +15,7 @@ import {
 } from '../../helpers/runtime-fixture.js';
 import { placement } from '../../helpers/runtime-placement.js';
 
-// Windows: stage 3. puddlang's runner socket is a Unix path, which Windows refuses
-// (listen EACCES).
-it.skipIf(process.platform === 'win32').each([false, true])(
+it.each([false, true])(
   'retains headless completion independently of its controller (cancelled=%s)',
   async (cancelled) => {
     const f = prepare('headless');

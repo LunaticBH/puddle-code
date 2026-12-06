@@ -80,8 +80,10 @@ What has not been verified or released yet is listed in
    the daemon's notifications and the CLI's administrative requests wait for that proof. A server
    without it counts as absent; when the daemon's, the supervisor's or a connector pipe is held by
    such a server, the installer rotates the nonce under its lock, renaming every pipe of the home. Endpoint checks never open a pipe as a client. Headless agent turns use a
-   per-launch pipe whose driver must present a per-launch token; the desktop's SSH askpass bridge
-   uses a token in a private file.
+   per-launch pipe whose driver must present a per-launch token as its first line, the token
+   reaching the driver in its environment and never its argv (Node gives every pipe a DACL that
+   lets anyone open it for reading, so nothing is written to a connection before that). The
+   desktop's SSH askpass bridge uses a token in a private file.
 4. **No shell for local host operations.** `LocalTransport.exec` refuses on Windows. Host
    operations go through `windowsOps(transport)` (`lib/host/windows-ops.ts`): in process for this
    machine, through the host helper for an SSH host (decision 19). A background cockpit for an SSH
@@ -158,7 +160,9 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
    4.5 s after a stop request, 250 ms after a SIGKILL and 5 s after a natural exit, however slow
    PowerShell is. The daemon records each PTY's root and console host in `<home>\pty-roots.json`,
    and after a crash the supervisor ends only what is still attached to a recorded console. The
-   headless agent driver and the Codex app-server stop end their console the same way, never a
+   headless agent driver's CLI (stopped by the runtime owner's helper on the driver's report of
+   the CLI's pid and start window, the turn's exit held back until then) and the Codex
+   app-server stop end their console the same way, never a
    whole live tree; without the helper, only npm's node launcher has its direct console child (the
    native server) ended by pid, and a native `codex.exe` launcher ends alone. Compile commands and
    notebook bridges start hidden with no inherited standard streams, so each has a console of its

@@ -337,8 +337,9 @@ lifecycle.ts` and its `lifecycle/` split, `agents/gemini-cli/index.ts`, `agents/
 - Claude Code jobs: `agents/claude-code/jobs/{control,launch,terminal-source}.ts` open raw Unix
   sockets (`control.sock`, `owner.sock`) in private directories. These move to `ipcPath` scopes
   with proof.
-- Headless turns: `agents/headless/terminal-source.ts` still kills with `process.kill(-pid)`. It
-  gets the token-gated pipe and the own-console stop from the fork.
+- Headless turns: done in stage 3 (S3-5). The Windows driver
+  (`WINDOWS_HEADLESS_TERMINAL_SOURCE`) uses a token-gated pipe, and the runtime owner ends the
+  CLI's own console. The POSIX driver still kills with `process.kill(-pid)`.
 - The Codex app-server stop (`stopProcess()` in `agents/codex/lifecycle.ts`), ending its console,
   never its whole live tree, and the shutdown wait for it.
 - The interactive first prompt budget (`prompt_too_long`) on session creation, which upstream moved

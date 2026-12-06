@@ -1195,3 +1195,73 @@ during real turns, the shell the real status line uses, typed input through ConP
 cancel, stop and resume, and whether Claude background jobs exist on Windows and over what
 transport, remain manual checks with a signed-in account. Codex, Gemini CLI and OpenCode are not
 installed here, so their recognition chains are the documented install shapes, not observed ones.
+
+### S3-5 Headless turns on Windows: token-gated private pipe and the owner's console stop
+
+Built on top of `b4bfbaed`:
+
+- `prepareHeadless` (`agents/headless/control.ts`) on Windows listens through `listenPrivate` on
+  a random `\\.\pipe\puddle-headless-<uuid>`. The driver gets a 32-byte token in its environment
+  (`PUDDLE_HEADLESS_TOKEN`, through a new optional `env` on the launch resource that the runtime
+  owner and the legacy owner merge over every other layer), never in its argv, and removes it
+  before starting the CLI. `admitWithToken` hands a connection to the control only once its first
+  line is a `ready` carrying the token, compared in constant time, and destroys it on any other
+  first line, after 4 KiB without a line or after 10 s. Nothing is written to a connection before.
+- The pipe's DACL is Node's default: Everyone and Anonymous may open it for reading, and only the
+  owner, SYSTEM and Administrators may write (checked on this machine with a .NET pipe client).
+  The plan's owner-only DACL is not available from Node, so the protection is the random name,
+  the write restriction and the token.
+- On Windows the control resolves the CLI before anything is sent (`headlessRun`, through
+  `agentSpawnSpec` on the owner's environment under the captured one, the driver's variables over
+  both): only absolute `Path` entries, npm `.cmd` shims unwrapped to `node.exe <script>`. A CLI
+  that is not on `Path` fails the turn with nothing written.
+- The Windows driver is a separate inline source (`WINDOWS_HEADLESS_TERMINAL_SOURCE`). It starts
+  the CLI hidden, not detached, with piped streams, so the CLI has a console of its own, and
+  answers each `run` with `spawned` (the CLI's pid and the clock around its start). Cancelling (an
+  abort, Ctrl+C in the terminal, invalid structured output, a binding failure) has the control run
+  stage 2's `stopOwnConsole` once per turn with the owner's own ConPTY helper, the root bounded by
+  that start window and the stop time. The helper's `endRoot` asks the driver to end the CLI by its
+  handle (`end-root`). The control then sends `stopped`, and the driver holds a cancelled turn's
+  exit back until then, so no turn is admitted while what the CLI left on its console still runs.
+  A stop that answers `unavailable` never falls back on the process tree: the session admits no
+  further turn and says so in the terminal. A `stopped` that cannot be sent is never sent again:
+  the control closes the driver.
+- An owner stop (`close`, awaited by the resource's `dispose`) cancels a running turn and ends its
+  console while the driver can still be asked. A driver that ends (its CLI goes with libuv's job)
+  leaves the console stop to the control, run once when its connection closes.
+- POSIX is unchanged: `HEADLESS_TERMINAL_SOURCE` keeps its bytes (a SHA-256 test), the POSIX
+  resource has no `env`, the `run` message carries the same fields and the control never asks for
+  a console stop.
+
+Tests:
+
+- Every OS, `test/agents/headless/console-stop.test.ts`: the POSIX source digest, POSIX `run`
+  fields and resource, token admission with stand-in sockets (token in one chunk, in pieces and
+  late, five refused first lines, 4 KiB without a line, an injected deadline), the Windows CLI
+  resolution (absolute CLI, case-insensitive variables, a CLI not on `Path` failing before any
+  write), and the cancel paths with an injected console stop (stop waits for `spawned`, runs once,
+  holds the turn until `stopped`, `unavailable` blocks the session, an output failure, a CLI
+  without a pid, an owner stop, a driver that has gone, a finished turn).
+- Windows, `test/agents/headless/windows-headless.test.ts`, with the spared tree of the compile
+  and notebook stops as the CLI: the pipe's DACL and token (an intruder with a wrong token and a
+  late holder of the right one both receive nothing, the driver's command line never names the
+  token). Cancel ends the CLI, its attached child and the orphan left through `cmd /c start /b`,
+  spares the detached child, the GUI programmes and the `Start-Process -WindowStyle Hidden` child,
+  and the turn ends only after they have gone. An owner stop and a driver that ends do the same.
+- `test/agents/headless/writes.test.ts` names `process.execPath` as its stand-in CLI, since a
+  bare `fake` now fails on Windows before the send capacity it tests is reached.
+- `runtime/execution/headless-native-turns.test.ts` lost its stage 3 skip and passes both rows in
+  real runtime owners.
+
+Run on Windows: typecheck and lint pass, the shared tests pass (54 files, 445 tests), and the gate
+passed in three parts on the first run (294 files, 2184 tests passed, 98 skipped, none failed) with
+no leftover process reported and no window logged by the window watcher.
+`pty/windows-pty-teardown.test.ts` passed 24 of 24. Six files joined the gate:
+`agents/headless-agents`, `agents/headless/console-stop`, `agents/headless/native-turns`,
+`agents/headless/windows-headless`, `puddlang/outcomes` and
+`runtime/execution/headless-native-turns`.
+
+Not verified: the every-OS cases on Linux and macOS are to be run there. No real agent CLI ran
+headless here (Claude Code `-p` with a signed-in account, and Codex, Gemini CLI and OpenCode,
+which are not installed). `runtime/lifecycle/programme-launch` and `programme-spawn` keep their
+stage 2 follow-up skip (their fixtures stop owners with SIGTERM).
