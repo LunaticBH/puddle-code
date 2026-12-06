@@ -659,9 +659,10 @@ before replacing its original file, and shutdown cannot reopen retention. Long a
 compilation or programme startup can still exceed the bounded pause deadline,
 causing pre-dispatch rejection and release without cancelling that work.
 
-Client admission is shared by HTTP and WebSocket handlers. A maintenance pause
+HTTP and WebSocket lifecycle commands share client admission. A daemon update pause
 refuses new commands while allowing existing terminal output/status delivery and
-version inspection. Shutdown closes admission irreversibly, fences delayed local
+version inspection. The frontend groups identical WebSocket errors into one notification.
+Shutdown closes admission irreversibly, fences delayed local
 PTY launches and waits for admitted handlers before closing terminal state and
 SQLite. Admission drainage is distinct from the accepted update's shutdown
 checkpoint, which records ownership and committed cursors before controller release.
@@ -1071,6 +1072,8 @@ own build. Only the current and previous completed collection journals are retai
 Tests include killing the helper after quarantine and continuing under fresh process
 claims. Mandatory daemon maintenance now invokes this executor outside the upkeep
 it pauses, borrowing the current controller and retaining update/installer exclusion.
+Terminal attach, input, resize and theme messages remain available during collection.
+Daemon updates and shutdown fence this terminal traffic alongside other client requests.
 It starts after 30 seconds, coalesces terminal-update observations with a five-minute
 minimum between attempts and runs every 30 minutes when idle. Successful deletion
 passes schedule another bounded pass after five minutes until a fresh review finds

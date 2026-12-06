@@ -10,9 +10,14 @@ import type { SessionService } from '../../src/sessions/service.js';
 import type { ConversationCatalogue } from '../../src/sessions/conversation-catalogue.js';
 import { WsGateway } from '../../src/ws/gateway.js';
 import { ApiError } from '../../src/http/errors.js';
+import type { RuntimeTerminals } from '../../src/runtime/controller/terminals.js';
 import { HostAdmission } from '../../src/host/lifecycle/admission.js';
 
-function fixture(snapshot: Promise<string> = Promise.resolve('restored screen')) {
+function fixture(
+  snapshot: Promise<string> = Promise.resolve('restored screen'),
+  terminalIO?: HostAdmission,
+  runtimeTerminals?: RuntimeTerminals,
+) {
   const ptys = Object.assign(new EventEmitter(), {
     resize: vi.fn(),
     write: vi.fn(),
@@ -32,6 +37,8 @@ function fixture(snapshot: Promise<string> = Promise.resolve('restored screen'))
   const token = authority.create().token;
   const gateway = new WsGateway({
     admission,
+    terminalIO,
+    runtimeTerminals,
     authority,
     ptys: ptys as unknown as PtyManager,
     logs: logs as unknown as LogStore,
@@ -99,6 +106,53 @@ describe('WebSocket terminal output batching', () => {
     hold.release();
     expect(ptys.write).not.toHaveBeenCalled();
   });
+
+  it.each(['legacy', 'runtime'])(
+    'keeps %s terminal traffic available during collection',
+    async (backend) => {
+      const view = {
+        start: vi.fn(async () => {}),
+        input: vi.fn(async () => {}),
+        resize: vi.fn(async () => {}),
+        kill: vi.fn(async () => {}),
+        dispose: vi.fn(),
+      };
+      const runtime = backend === 'runtime';
+      const terminals = { hasSession: () => runtime, open: () => view };
+      const io = new HostAdmission();
+      const { admission, attached, receive, send, ptys, service } = fixture(
+        undefined,
+        io,
+        terminals as unknown as RuntimeTerminals,
+      );
+      await attached;
+      const hold = admission.pause();
+      const target = { session: 'session-1', term: 'shell-1' };
+      receive({ t: 'attach', ...target, cols: 80, rows: 24 });
+      await Promise.resolve();
+      send.mockClear();
+      receive({ t: 'stdin', ...target, data: 'a' });
+      receive({ t: 'stdin', ...target, data: 'b' });
+      receive({ t: 'resize', ...target, cols: 100, rows: 30 });
+      receive({ t: 'theme', fg: '#ffffff', bg: '#000000' });
+      expect(runtime ? view.start : ptys.snapshot).toHaveBeenCalledTimes(2);
+      expect((runtime ? view.input : ptys.write).mock.calls.map((args) => args.at(-1))).toEqual([
+        'a',
+        'b',
+      ]);
+      if (runtime) expect(view.resize).toHaveBeenCalledWith(100, 30);
+      else expect(ptys.resize).toHaveBeenCalledWith('session-1', 'shell-1', 100, 30);
+      expect(send).not.toHaveBeenCalled();
+      receive({ t: 'spawn-shell', session: 'session-1' });
+      receive({ t: 'kill-shell', ...target });
+      expect(service.spawnShell).not.toHaveBeenCalled();
+      expect(view.kill).not.toHaveBeenCalled();
+      expect(messages(send)).toEqual(
+        Array(2).fill({ t: 'error', message: expect.stringContaining('maintenance') }),
+      );
+      hold.release();
+    },
+  );
 
   it('drains an admitted screen restore before declaring the host idle', async () => {
     let finish!: (screen: string) => void;

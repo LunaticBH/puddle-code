@@ -30,6 +30,7 @@ import { stripDeviceReplies } from './device-replies.js';
 
 export interface WsGatewayDeps {
   admission?: HostAdmission;
+  terminalIO?: HostAdmission;
   runtimeTerminals?: RuntimeTerminals;
   authority: LeaseRegistry;
   profileAccess?: ProfileAccess;
@@ -85,6 +86,7 @@ export class WsGateway {
     }
   }
   private readonly admission: HostAdmission;
+  private readonly terminalIO: HostAdmission;
   private readonly externalViews = new Map<string, Map<WSContext, RuntimeTerminalView>>();
   private readonly resources = new Map<WSContext, AuthorityResource>();
   private readonly viewers = new Map<string, Set<WSContext>>();
@@ -103,6 +105,7 @@ export class WsGateway {
 
   constructor(private readonly deps: WsGatewayDeps) {
     this.admission = deps.admission ?? new HostAdmission();
+    this.terminalIO = deps.terminalIO ?? this.admission;
     deps.ptys.on('data', (e: PtyDataEvent) => {
       this.queueOutput(e.stream, e.term, e.data);
     });
@@ -235,7 +238,11 @@ export class WsGateway {
             'profile_scope',
             'This session is outside the registered profile',
           );
-        if (msg.t !== 'detach' && msg.t !== 'subscribe-status') this.admission.assertOpen();
+        const admission =
+          msg.t === 'attach' || msg.t === 'stdin' || msg.t === 'resize' || msg.t === 'theme'
+            ? this.terminalIO
+            : this.admission;
+        if (msg.t !== 'detach' && msg.t !== 'subscribe-status') admission.assertOpen();
         switch (msg.t) {
           case 'attach': {
             const external = this.deps.runtimeTerminals?.hasSession(msg.session) ?? false;
@@ -274,7 +281,7 @@ export class WsGateway {
                 throw error;
               }
               views.set(ws, view);
-              void this.admission
+              void admission
                 .run(() => view.start(msg.cols, msg.rows))
                 .catch(() => {
                   if (this.externalViews.get(key)?.get(ws) !== view) return;
@@ -296,7 +303,7 @@ export class WsGateway {
               messages: pendingForKey.get(ws)?.messages ?? [],
             };
             pendingForKey.set(ws, pending);
-            void this.admission
+            void admission
               .run(() =>
                 this.finishAttach(
                   key,
@@ -325,7 +332,9 @@ export class WsGateway {
               responder === undefined || responder === ws ? msg.data : stripDeviceReplies(msg.data);
             if (data !== '') {
               if (external)
-                this.externalCommand(ws, msg.session, msg.term, (view) => view.input(data));
+                this.externalCommand(admission, ws, msg.session, msg.term, (view) =>
+                  view.input(data),
+                );
               else this.deps.ptys.write(msg.session, msg.term, data);
             }
             break;
@@ -340,7 +349,7 @@ export class WsGateway {
             const key = this.key(msg.session, msg.term);
             if (this.viewers.get(key)?.has(ws)) this.responders.set(key, ws);
             if (external)
-              this.externalCommand(ws, msg.session, msg.term, (view) =>
+              this.externalCommand(admission, ws, msg.session, msg.term, (view) =>
                 view.resize(msg.cols, msg.rows),
               );
             else this.deps.ptys.resize(msg.session, msg.term, msg.cols, msg.rows);
@@ -384,7 +393,7 @@ export class WsGateway {
               this.externalViews.get(this.key(msg.session, msg.term))?.has(ws) ||
               this.deps.runtimeTerminals?.hasSession(msg.session)
             ) {
-              this.externalCommand(ws, msg.session, msg.term, (view) => view.kill());
+              this.externalCommand(admission, ws, msg.session, msg.term, (view) => view.kill());
               break;
             }
             this.assertStream(msg.session);
@@ -417,6 +426,7 @@ export class WsGateway {
   }
 
   private externalCommand(
+    admission: HostAdmission,
     ws: WSContext,
     stream: string,
     term: string,
@@ -428,7 +438,7 @@ export class WsGateway {
         'terminal_not_attached',
         'Attach the runtime terminal before sending input.',
       );
-    void this.admission
+    void admission
       .run(() => command(view))
       .catch(() =>
         this.send(ws, {
