@@ -202,8 +202,13 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
     for a background copy because job attachment is refused there) with the POSIX argv and rule:
     with `PUDDLE_AGENT_HELPER_DIR` set it spawns that pinned helper on `PUDDLE_AGENT_HELPER_NODE`
     and fails when either is unusable. Without it the account's own helper runs on the Node named in
-    the account file, which is the writer's `node.exe` (the daemon at account preparation, the owner
-    at launch). Claude Code hooks use exec form (`command` plus `args`, no shell). The Claude status
+    the account file, which is the writer's `node.exe` (the daemon at account preparation and boot
+    reconcile, the owner at launch). Boot reconcile rewrites the status line, the signal hooks and
+    any Claude turn hooks already present with the daemon's `node.exe`, so a collected release
+    does not leave hand-run CLIs naming a deleted one; it adds no turn hooks. Unlike the POSIX
+    `exec`, the Node dispatcher spawns the helper, and a terminated dispatcher leaves it running
+    outside the agent's process tree, so every managed helper must end by itself (end of stdin,
+    bounded timeouts). Claude Code hooks use exec form (`command` plus `args`, no shell). The Claude status
     line and Gemini CLI hooks have only a shell form, so they are one command that cmd.exe, Windows
     PowerShell and Git Bash run alike. It is bare `/`-separated tokens when each holds only
     `[A-Za-z0-9._~-]` (paths) or `[A-Za-z0-9._-]` (words). Otherwise System32 `powershell.exe`

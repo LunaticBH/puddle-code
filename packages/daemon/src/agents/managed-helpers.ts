@@ -21,6 +21,13 @@ export const NODE_DISPATCHER = 'puddle-hooks-v1.mjs';
  * The helper names the V1 dispatchers will run, in their allowlist order.
  * Adding a name changes the dispatcher bytes, and an older live owner without
  * that helper fails closed on it, so only add names for new helpers.
+ *
+ * Every helper named here must end by itself: on end of stdin and within
+ * bounded timeouts for any I/O it does (the current ones read bounded stdin and
+ * give each request a short fetch timeout). On POSIX the dispatcher `exec`s the
+ * helper, so an agent CLI that kills the hook kills the helper; on Windows the
+ * Node dispatcher spawns it as a second process, which a terminated dispatcher
+ * does not take with it, and Windows does not reparent it into the agent's tree.
  */
 export const MANAGED_HOOK_HELPERS = [
   'puddle-signal.mjs',
@@ -86,7 +93,9 @@ exec ${quote(process.execPath)} ${quote(directory)}/"$puddle_helper" "$@"
  * account's own helper beside this file on the Node running the dispatcher,
  * which is the writer's Node named in the account file. The helper is spawned
  * rather than imported so that its argv, `import.meta`, stdin and exit status
- * are exactly what the POSIX `exec` gives it.
+ * are exactly what the POSIX `exec` gives it. Unlike `exec`, a terminated
+ * dispatcher leaves the helper running, so helpers bound their own lifetime
+ * (see {@link MANAGED_HOOK_HELPERS}).
  */
 export function nodeHookDispatcherSource(before = ''): string {
   return `// puddle hook dispatcher V1 (managed by puddled — safe to delete, reinstalled at boot)
