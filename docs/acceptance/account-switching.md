@@ -380,6 +380,22 @@ Each package adds its test files, the harness and the result here.
 - Neighbours: every file in `sessions/migration/` (including `owner.test.ts`, whose harness moved into `helpers/runtime-migration-daemon.ts`), `runtime/execution/limit-owner.test.ts`, `runtime/controller/session-controls.test.ts` and `runtime/controller/notifications.test.ts` (11 files, 123 tests passed). The fixture registry gained an adapter, so the whole `test/agents/` folder and `sessions/terminal-agent-monitor.test.ts` ran too (49 files passed and 4 skipped, 552 tests passed and 9 skipped). `claude-code/transcript-io.test.ts`, in the recorded baseline, passed in this run.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### Browser check of the auto-continue settings (2026-12-06, UI-only preview)
+
+- Run with `vite --mode ui-preview` from the Linux clone, sample data and no daemon. A scratch script drove the installed headless Chromium and saved pictures at 1280 by 800 and 375 by 812, dark and light. The pictures were looked at.
+- Settings → Sessions shows "Continue on another account at a usage limit" below the shared config row. It is off and reads "A session that reaches its usage limit waits for you. This host only." Turning it on changes the description to the longer text that names the continue message and the background command rule.
+- Launch text shows "Continue on another account" last, holding the default message, with Save and Reset to default like its neighbours.
+- Both rows sit and read like their neighbours in both themes. The page did not scroll sideways and the console stayed free of errors.
+- At 375 pixels wide the desktop Settings dialogue is cramped for every row, old and new, as recorded for the earlier rows.
+- Not covered: a real host, so the switch never changed a daemon's behaviour. A message starting with a dash was not typed, so the error toast was not seen. A host older than 28.43, where both controls should be hidden, has only the unit test.
+
+### Batch run after P13, P14a, P14b and P14c (2026-12-05, same clone)
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 748 test files passed, 5 failed and 16 skipped. 5605 tests passed, 5 failed and 43 skipped.
+- The failing files are `legacy-transition` and `executable` from the recorded baseline, `agent-launch` in its timing class, and `huddle/controller/adoption` with "database is locked", the known flake class. None was counted as new, so none was run again alone.
+- `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -415,7 +431,7 @@ Each package lists here what it could not verify and why.
 - The whole path through a running daemon and runtime owner. The coordinator test injects target selection, the preflight and the migration, and the daemon start-up tests only show it is wired in and closes cleanly. P14c now covers the owner-level run with a fake provider.
 - That Claude submits the continue message as the first turn after `--resume` on 2.1.303 (fact 11, pinned at 2.1.208 only).
 - That Claude's own wait-and-continue does not also act once Puddle has moved the session.
-- The Settings switch and message in a browser. Only the version gate has a unit test. The preview was not opened.
+- The Settings switch and message against a real host. They were looked at in the UI-only preview on 2026-12-06 (see the browser check above). The dash refusal toast and the hidden state on an older host were not seen.
 - Windows. On win32 the preflight answers `unsupported_platform`, so the coordinator refuses with one notice. That path is covered with an injected preflight only.
 - macOS. Only Linux ran the tests.
 
