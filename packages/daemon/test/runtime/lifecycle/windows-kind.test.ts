@@ -13,9 +13,10 @@ import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 
 /**
  * The owner supervision kind `windows` (stage 2 plan, S2-7, runtime 1.3):
- * recordable, but nothing dispatches through it, defines a service for it or
- * takes its removal as proven until the Windows supervisor can answer
- * (S2-8, S2-9). Runs on every OS.
+ * recordable, dispatched only on a Windows host and only through the
+ * resident supervisor (S2-9, windows-launch.test.ts), with no service
+ * definition, and removed only as a proven supervisor answers. Runs on every
+ * OS.
  */
 
 const homes: string[] = [];
@@ -33,7 +34,7 @@ const identity = (): RuntimeIdentity => ({
   canonical_worktree_path: process.platform === 'win32' ? 'C:\\repo' : '/repo',
 });
 
-it('refuses to dispatch a windows owner before writing any record or running a command', async () => {
+it('refuses to dispatch a windows owner off Windows before writing any record or running a command', async () => {
   const home = mkdtempSync(join(tmpdir(), 'puddle-kind-'));
   homes.push(home);
   const run = vi.fn();
@@ -44,8 +45,9 @@ it('refuses to dispatch a windows owner before writing any record or running a c
       nodePath: process.execPath,
       entryPath: join(home, 'puddler.mjs'),
       run,
+      platform: 'linux',
     }),
-  ).rejects.toThrow('not available yet');
+  ).rejects.toThrow('unavailable on this host');
   expect(run).not.toHaveBeenCalled();
   expect(existsSync(join(runtimeDirectory(home, id.runtime_id), 'supervisor.json'))).toBe(false);
 });
@@ -64,8 +66,16 @@ it('defines no service for a windows owner and never takes its removal as proven
   });
   expect(() => runtimeServiceDefinition('/home', record)).toThrow('no service definition');
   const run = vi.fn();
-  await expect(
-    serviceIsRemoved('/home', { kind: 'windows', name: record.name, domain: null }, run),
-  ).rejects.toThrow('not available yet');
+  // Only the supervisor answers, and an unproven answer is never removal.
+  const supervisor = vi.fn(async () => ({ kind: 'foreign' as const }));
+  expect(
+    await serviceIsRemoved(
+      '/home',
+      { kind: 'windows', name: record.name, domain: null },
+      run,
+      supervisor,
+    ),
+  ).toBe(false);
+  expect(supervisor).toHaveBeenCalledOnce();
   expect(run).not.toHaveBeenCalled();
 });

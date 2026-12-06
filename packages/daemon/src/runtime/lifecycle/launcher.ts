@@ -36,6 +36,7 @@ import { pinRuntimeShellHooks } from '../execution/shell-hooks.js';
 import type { ShellHooks } from '../../pty/shell-hooks.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
 import { selectRuntimeSupervisor } from './lifetime.js';
+import type { WindowsSupervisorClient } from './windows.js';
 import { reserveRuntimeLaunchMemory } from '../resources/host/bootstrap.js';
 import { acquireHuddleRecoverySource } from '../huddle/recovery/source.js';
 import { resolveHuddleRuntimeRelease } from '../huddle/control/release.js';
@@ -60,6 +61,14 @@ export type RuntimeLaunchConfiguration = {
   run?: CompilationCommandRunner;
   /** The host platform; process.platform by default. */
   platform?: NodeJS.Platform;
+  /** Windows: the resident supervisor's pipe client; isolated tests supply one. */
+  supervisor?: WindowsSupervisorClient;
+  /** Kind `detached`: replaces the WMI dispatch; only isolated fixtures supply one. */
+  dispatchDetached?: (
+    home: string,
+    record: RuntimeSupervisor,
+    environment?: NodeJS.ProcessEnv,
+  ) => Promise<void>;
 } & (
   | {
       /** Read the independent runtime selector for every new launch. */
@@ -261,7 +270,10 @@ export class RuntimeLauncher {
   private async supervisor(): Promise<RuntimeSupervisor['kind']> {
     if (this.configuration.kind !== undefined) return this.configuration.kind;
     try {
-      return await selectRuntimeSupervisor(this.deps.home, this.configuration.run);
+      return await selectRuntimeSupervisor(this.deps.home, this.configuration.run, {
+        platform: this.configuration.platform,
+        supervisor: this.configuration.supervisor,
+      });
     } catch {
       throw new ApiError(
         503,

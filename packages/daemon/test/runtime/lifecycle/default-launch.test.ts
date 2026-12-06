@@ -1,10 +1,24 @@
 import { expect, it, vi } from 'vitest';
 import { startDaemon } from '../../../src/daemon.js';
 import * as supervision from '../../../src/host/supervision/inspection.js';
+import * as windowsSupervision from '../../../src/runtime/lifecycle/windows.js';
 import * as releases from '../../../src/runtime/lifecycle/release.js';
 import { PtyManager } from '../../../src/pty/pty-manager.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
 import { sh } from '../../helpers/git-fixtures.js';
+
+/**
+ * The host's lifetime probe: the user service manager, or on Windows the
+ * resident supervisor that stands in for one (stage 2 plan, S2-9).
+ */
+function spyOnLifetimeProbe() {
+  return process.platform === 'win32'
+    ? vi.spyOn(windowsSupervision, 'selectWindowsSupervisor')
+    : vi.spyOn(supervision, 'inspectHostServiceManager');
+}
+const available = (
+  process.platform === 'win32' ? 'windows' : { kind: 'launchd', domain: 'gui/123' }
+) as never;
 
 it.each(['supervisor', 'installation'] as const)(
   'uses independent ownership by default and never falls back after a missing %s',
@@ -15,9 +29,9 @@ it.each(['supervisor', 'installation'] as const)(
     );
     sh(f.home, 'init', '-b', 'main');
     f.controller.release();
-    const manager = vi.spyOn(supervision, 'inspectHostServiceManager');
+    const manager = spyOnLifetimeProbe();
     if (missing === 'supervisor') manager.mockRejectedValue(new Error('No user manager'));
-    else manager.mockResolvedValue({ kind: 'launchd', domain: 'gui/123' });
+    else manager.mockResolvedValue(available);
     const selected = vi.spyOn(releases, 'resolveInstalledRuntimeRelease');
     const spawn = vi.spyOn(PtyManager.prototype, 'spawn');
     // No runtime override, installed service or provider: both failures precede dispatch.
@@ -55,12 +69,10 @@ it('fences a launch whose service-manager probe settles after shutdown starts', 
   const probe = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const manager = vi
-    .spyOn(supervision, 'inspectHostServiceManager')
-    .mockImplementation(async () => {
-      await probe;
-      return { kind: 'launchd', domain: 'gui/123' };
-    });
+  const manager = spyOnLifetimeProbe().mockImplementation(async () => {
+    await probe;
+    return available;
+  });
   const selected = vi.spyOn(releases, 'resolveInstalledRuntimeRelease');
   const spawn = vi.spyOn(PtyManager.prototype, 'spawn');
   const daemon = await startDaemon({ home: f.home, port: 0, adapters: [] });

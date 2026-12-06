@@ -4,12 +4,27 @@ import type { CompilationCommandRunner } from '../../compilation/process.js';
 import { inspectHostServiceManager } from '../../host/supervision/inspection.js';
 import { readSupervisorMarker } from '../../host/supervision/marker.js';
 import { requireIndependentProcessGroup, requireNoKillOnCloseJob } from './process.js';
+import { selectWindowsSupervisor, type WindowsSupervisorClient } from './windows.js';
+
+/** Seams for tests; production reads the host itself. */
+export interface RuntimeSupervisorSelection {
+  /** The host platform; process.platform by default. */
+  platform?: NodeJS.Platform;
+  /** Windows only: the supervisor pipe client (supervisorRequest by default). */
+  supervisor?: WindowsSupervisorClient;
+}
 
 /** A missing manager is not permission to fall back after a supervised launch attempt. */
 export async function selectRuntimeSupervisor(
   home: string,
   run?: CompilationCommandRunner,
+  selection: RuntimeSupervisorSelection = {},
 ): Promise<RuntimeSupervisor['kind']> {
+  // Windows has no user service manager this stage can use: a proven resident
+  // supervisor parents owners, and without one the daemon starts `host_session`
+  // owners through WMI. No installation marker is read before stage 4 (S2-9).
+  if ((selection.platform ?? process.platform) === 'win32')
+    return selectWindowsSupervisor(home, selection.supervisor);
   try {
     return (await inspectHostServiceManager(home, { run })).kind;
   } catch (error) {
