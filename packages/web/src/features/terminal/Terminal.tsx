@@ -206,6 +206,7 @@ function TerminalView({
 }) {
   const savedView = useRef(initialSnapshot);
   const [localReplayReady, setLocalReplayReady] = useState(!initialSnapshot);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const [richTerminal, setRichTerminal] = useState<XTerm | null>(null);
@@ -380,7 +381,8 @@ function TerminalView({
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !fontReady) return;
+    const surface = surfaceRef.current;
+    if (!container || !surface || !fontReady) return;
 
     // URL links are safe everywhere (login terminals included): plain click or
     // cmd/ctrl+click both open the URL in a new tab (SPEC §7). In SSH mode a
@@ -623,7 +625,16 @@ function TerminalView({
     const onFocusIn = () => refit();
     container.addEventListener('focusin', onFocusIn);
 
-    const observer = new ResizeObserver(() => refit());
+    const observer = new ResizeObserver(([entry]) => {
+      // A dragged workspace divider holds this box at its last visible size.
+      // Releasing the divider lets layout fit the surface and PTY together.
+      const box = entry?.contentRect;
+      if (box && box.width > 0 && box.height > 0) {
+        surface.style.setProperty('--terminal-fit-width', `${box.width}px`);
+        surface.style.setProperty('--terminal-fit-height', `${box.height}px`);
+      }
+      refit();
+    });
     observer.observe(container);
 
     const unsubscribeTheme = onThemeChange(() => {
@@ -871,6 +882,7 @@ function TerminalView({
 
   return (
     <div
+      ref={surfaceRef}
       className={cn(
         'puddle-terminal group/terminal relative size-full',
         rippleEnabled && 'puddle-terminal-ripple',

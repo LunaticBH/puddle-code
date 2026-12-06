@@ -18,6 +18,7 @@ Past releases: see docs/changelogs/.
 #### Fixed
 
 - Group identical WebSocket errors into a single notification.
+- Fit terminal grids when a workspace divider drag ends so Codex and other terminal apps keep their screen stable while the divider moves.
 
 ### Daemon
 
