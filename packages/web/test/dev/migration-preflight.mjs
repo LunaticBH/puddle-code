@@ -1,0 +1,205 @@
+/* global document, getComputedStyle, window */
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { chromium } from '@playwright/test';
+import { contrastRatio } from '../../scripts/contrast.mjs';
+
+// The migration dialog's preflight (SPEC §5, 28.42): the busy warning, the process list,
+// "Switch anyway" sending the reviewed fingerprint, "Wait" closing without a request, a
+// changed review shown again rather than sent, and a host from before the preflight.
+// Set SCREENSHOT_DIR to keep one picture per theme.
+const browser = await chromium.launch({ headless: true });
+const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
+const fixture = new URL('/test/dev/migration-preflight-fixture.html', base).href;
+const fingerprint = (digit) => digit.repeat(64);
+try {
+  const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(fixture);
+  const rows = page.locator('[data-session-hover]');
+  await rows.nth(3).waitFor();
+  const requests = () => page.evaluate(() => [...window.migrationPreflightFixture.requests]);
+  const reads = () => page.evaluate(() => [...window.migrationPreflightFixture.preflightReads]);
+  const ids = await page.evaluate(() => window.migrationPreflightFixture.sessions);
+
+  const openDialog = async (row) => {
+    await page.mouse.move(890, 690);
+    await row.hover();
+    await row.getByRole('button', { name: 'Session actions' }).click();
+    await page.getByRole('menuitem', { name: /Move to account/ }).click();
+    await page.getByRole('menuitem', { name: 'personal' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    return dialog;
+  };
+
+  // A running turn with background processes: the warning, the list, Wait and Switch anyway.
+  let dialog = await openDialog(rows.nth(0));
+  await dialog.locator('[data-migration-preflight]').waitFor();
+  assert.match(await dialog.getByRole('heading').innerText(), /Move this session to personal\?/);
+  const busy = dialog.locator('[data-preflight-busy]');
+  assert.match(await busy.innerText(), /A turn is in progress\. Switching interrupts it/);
+  const stopping = dialog.locator('[data-preflight-stopping] li');
+  assert.equal(await stopping.count(), 2, 'Only processes that would stop are listed');
+  assert.match(
+    await stopping.nth(0).innerText(),
+    /python train\.py --epochs 50 --api-key \[redacted\]/,
+  );
+  assert.match(await stopping.nth(0).innerText(), /Agent terminal · 12 min/);
+  assert.match(await stopping.nth(1).innerText(), /npm run dev/);
+  assert.match(await stopping.nth(1).innerText(), /Shell 2/);
+  assert.match(
+    await dialog.locator('[data-preflight-restarting]').innerText(),
+    /MCP servers start again on personal: node/,
+  );
+  const wait = dialog.getByRole('button', { name: 'Wait' });
+  const anyway = dialog.getByRole('button', { name: 'Switch anyway' });
+  assert.ok(await anyway.isEnabled());
+  assert.equal(await dialog.getByRole('button', { name: 'Move session' }).count(), 0);
+
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await page.waitForTimeout(150);
+    // Resolve the warning's ink and the colour behind it to sRGB through a canvas.
+    const colours = await busy.evaluate((element) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      const hex = (css) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = '#000';
+        context.fillStyle = css;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+        return '#' + [r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('');
+      };
+      let behind = element.parentElement;
+      while (behind && getComputedStyle(behind).backgroundColor === 'rgba(0, 0, 0, 0)')
+        behind = behind.parentElement;
+      return {
+        ink: hex(getComputedStyle(element).color),
+        background: hex(getComputedStyle(behind ?? document.body).backgroundColor),
+        warning: hex(getComputedStyle(document.documentElement).getPropertyValue('--warning')),
+      };
+    });
+    assert.equal(colours.ink, colours.warning, `${theme}: the warning uses the warning token`);
+    assert.ok(
+      contrastRatio(colours.ink, colours.background) >= 3,
+      `${theme}: the warning is legible (${colours.ink} on ${colours.background})`,
+    );
+    const box = await dialog.boundingBox();
+    assert.ok(box && box.width <= 900 && box.x >= 0, `${theme}: the dialog fits the window`);
+    if (process.env.SCREENSHOT_DIR) {
+      await page.screenshot({
+        path: join(process.env.SCREENSHOT_DIR, `migrate-busy-${theme}.png`),
+      });
+    }
+  }
+
+  // At phone width the dialog and its buttons stay inside the window.
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.waitForTimeout(150);
+  if (process.env.SCREENSHOT_DIR) {
+    await page.screenshot({ path: join(process.env.SCREENSHOT_DIR, 'migrate-busy-phone.png') });
+  }
+  for (const target of [dialog, wait, anyway]) {
+    const box = await target.boundingBox();
+    assert.ok(
+      box && box.x >= 0 && box.x + box.width <= 375,
+      `fits at phone width: ${JSON.stringify(box)}`,
+    );
+  }
+  await page.setViewportSize({ width: 900, height: 700 });
+
+  await wait.click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await requests(), [], 'Wait sends nothing');
+
+  dialog = await openDialog(rows.nth(0));
+  await dialog.locator('[data-migration-preflight]').waitFor();
+  await dialog.getByRole('button', { name: 'Switch anyway' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await requests(), [
+    {
+      method: 'POST',
+      path: `/api/sessions/${ids[0]}/migrate`,
+      body: { account_id: 2, expected_preflight: fingerprint('a') },
+    },
+  ]);
+
+  // Nothing to interrupt: a plain confirm that still sends the fingerprint.
+  dialog = await openDialog(rows.nth(1));
+  await dialog.locator('[data-migration-preflight]').waitFor();
+  assert.match(await dialog.innerText(), /Nothing else is running in this session/);
+  assert.equal(await dialog.locator('[data-preflight-busy]').count(), 0);
+  assert.equal(await dialog.getByRole('button', { name: 'Switch anyway' }).count(), 0);
+  await dialog.getByRole('button', { name: 'Cancel' }).waitFor();
+  await dialog.getByRole('button', { name: 'Move session' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual((await requests()).at(-1)?.body, {
+    account_id: 2,
+    expected_preflight: fingerprint('b'),
+  });
+
+  // Processes that could not be listed: the reason, and the choice stays the owner's.
+  dialog = await openDialog(rows.nth(2));
+  await dialog.locator('[data-migration-preflight]').waitFor();
+  assert.match(await dialog.innerText(), /Background processes could not be listed/);
+  assert.equal(await dialog.getByRole('button', { name: 'Switch anyway' }).count(), 1);
+  const before = (await requests()).length;
+  await dialog.getByRole('button', { name: 'Wait' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal((await requests()).length, before, 'Wait sends nothing');
+
+  // A command that starts after the review: the daemon refuses, the dialog reviews again.
+  dialog = await openDialog(rows.nth(3));
+  await dialog.locator('[data-migration-preflight]').waitFor();
+  await dialog.getByRole('button', { name: 'Move session' }).click();
+  await dialog
+    .getByRole('alert')
+    .filter({ hasText: /changed since this check/ })
+    .waitFor();
+  await dialog.locator('[data-preflight-stopping] li').filter({ hasText: 'sleep 600' }).waitFor();
+  assert.equal((await requests()).length, before + 1, 'The refused switch is not sent again');
+  await dialog.getByRole('button', { name: 'Switch anyway' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  const sent = (await requests()).slice(before).map((request) => request.body);
+  assert.deepEqual(sent, [
+    { account_id: 2, expected_preflight: fingerprint('d') },
+    { account_id: 2, expected_preflight: fingerprint('e') },
+  ]);
+  assert.deepEqual(errors, []);
+
+  // A host from before the preflight: no preflight read and no fingerprint.
+  const old = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  old.on('pageerror', (error) => errors.push(error.message));
+  old.setDefaultTimeout(10000);
+  await old.goto(`${fixture}?protocol=28.41`);
+  const oldRow = old.locator('[data-session-hover]').nth(1);
+  await oldRow.hover();
+  await oldRow.getByRole('button', { name: 'Session actions' }).click();
+  await old.getByRole('menuitem', { name: /Move to account/ }).click();
+  await old.getByRole('menuitem', { name: 'personal' }).click();
+  const oldDialog = old.getByRole('dialog');
+  await oldDialog.getByRole('button', { name: 'Move session' }).click();
+  await oldDialog.waitFor({ state: 'detached' });
+  const oldState = await old.evaluate(() => ({
+    requests: window.migrationPreflightFixture.requests,
+    reads: window.migrationPreflightFixture.preflightReads,
+  }));
+  assert.deepEqual(oldState.reads, []);
+  assert.deepEqual(
+    oldState.requests.map((request) => request.body),
+    [{ account_id: 2 }],
+  );
+
+  assert.ok((await reads()).length >= 5, 'Each opening reads a fresh preflight');
+  assert.deepEqual(errors, []);
+  console.log('Migration preflight dialog checks out in both themes.');
+} finally {
+  await browser.close();
+}

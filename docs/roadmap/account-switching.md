@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10 and P11a built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a and P11b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -698,3 +698,15 @@ Taken 2026-12-05.
 - On win32 the platform check now runs before the owner check, so a live session without an independent owner reports `unsupported_platform`, not `runtime_unavailable`. A session with nothing live still answers an empty list there, since nothing would stop.
 - The project's `.mcp.json` is followed through a link only when it resolves inside the worktree, and both MCP files are opened once (without following a final link) and read from that handle, refusing anything past the size seen or the bound. A link that resolves outside gives no project servers, which lists them as ordinary processes and fails closed. Not covered: a directory swapped between the containment check and the open can still point the read elsewhere, though only within the bound and with nothing but commands kept.
 - `owner.test.ts` now checks the route against the stop review on a live independent owner through a real daemon process: the preflight from the route is accepted by the migration, and after a `sleep` typed into the agent terminal outlives the five-second threshold the earlier fingerprint gets 409 with the owner still running. The test waits for the job to age instead of adding a daemon option for `youngSeconds`, so no test seam reaches `startDaemon`.
+
+2026-12-05, P11b:
+
+- The dialog moved out of `SessionActions.tsx` into `workspace/sessions/migration/MigrateDialog.tsx`, with the review rules in `migration/preflight.ts`. It is mounted only while open, as the runtime dialog is, so each opening reads a fresh preflight and the close has no fade.
+- Every confirm sends the fingerprint, not only "Switch anyway". With nothing to weigh, the buttons are "Cancel" and "Move session", and the move is still checked against what the dialog showed.
+- What counts as something to weigh: a running turn, any `process` entry, entries past the bound (their kind is unknown) and any `reason`. MCP entries alone do not, since they start again. The design named the busy turn and the process list only.
+- A 409 `migration_review_changed` keeps the dialog open, says nothing was stopped and reads the preflight again. The request is never retried, and the mutation has `retry: false`, because a lost reply may follow a switch that happened. A "Refresh" button reads the preflight again on request. The design did not say what the dialog does on 409.
+- The confirm stays disabled until the host's version is known, and while the preflight loads, refetches or has failed. Without that, a click while the version loads would send no fingerprint. A failed preflight shows a warning and no confirm, so a remote browser frontend, where the route is not allowlisted, can no longer press a confirm that then fails.
+- A host before 28.42, or one whose version is unknown, gets the previous flow: no preflight read and no fingerprint.
+- Section 3.6 says the manual dialog also shows each account's remaining capacity. P11b's entry lists only the preflight, and the usage data for it arrives with P13 and P15a, so it is not built here. The parity work or P14a should add it.
+- The title reads "Continue on <account>?" while the session is at its limit, matching the P10 menu label. P12 renames both for every session.
+- At phone width the dialog's grid column grew past the window, because three buttons that do not wrap and a truncated command set its minimum width. The dialog now has one shrinkable column and a wrapping footer, and commands wrap instead of truncating, since touch screens show no tooltip with the full text.

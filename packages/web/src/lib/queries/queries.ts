@@ -556,12 +556,27 @@ export function useSessionAction(action: 'resume' | 'kill') {
  * Tier-1 migration (SPEC §5/§6): move a session to another account of the same
  * (profile, agent) and resume it there. The conversation stays in the shared
  * store, so this only repoints `account_id` and resumes under the target.
+ * `expectedPreflight` (28.42) is the fingerprint of the preflight the owner reviewed: the
+ * daemon answers 409 `migration_review_changed`, stopping nothing, when it no longer holds.
+ * Never retried, since a lost reply may follow a switch that happened.
  */
 export function useMigrateSession() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ sessionId, accountId }: { sessionId: string; accountId: number }) =>
-      api<Session>('POST', `/api/sessions/${sessionId}/migrate`, { account_id: accountId }),
+    retry: false,
+    mutationFn: ({
+      sessionId,
+      accountId,
+      expectedPreflight,
+    }: {
+      sessionId: string;
+      accountId: number;
+      expectedPreflight?: string;
+    }) =>
+      api<Session>('POST', `/api/sessions/${sessionId}/migrate`, {
+        account_id: accountId,
+        ...(expectedPreflight ? { expected_preflight: expectedPreflight } : {}),
+      }),
     onSuccess: (session) => invalidateSessions(qc, session),
   });
 }

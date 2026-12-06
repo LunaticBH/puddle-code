@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10 and P11a built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a and P11b built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -22,7 +22,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P9b limit observation in the daemon | done. P10 reads the rows, P14b will act on them | schema, unit, scripted-owner and owner-process tests in WSL (Linux), see Automated coverage | `shared/src/runtime/protocol.ts` (`runtimeLimitSchema`, `limit`, `limit_events`, `limit-state`), `runtime/host.ts`, `runtime/execution/agent.ts`, `db/migrations/053-runtime-limits.ts`, `db/stores/runtime-limits.ts`, `runtime/controller/reconcile.ts` |
 | P10 session limit badge and notification | done. Needs a real limit to confirm end to end | schema, store, notification and browser fixture tests in WSL (Linux), see Automated coverage | `shared/src/api/agents/sessions.ts` (`limit_reached_at`), `db/stores/sessions.ts` (`LIMIT_REACHED_AT`), `sessions/notification-content.ts`, `runtime/controller/notifications.ts`, `workspace/sessions/sidebar/SessionRow.tsx`, `workspace/sessions/SessionActions.tsx` |
 | P11a preflight in the daemon | done. The dialog is P11b | schema, unit, owner-process and daemon e2e tests in WSL (Linux), see Automated coverage | `shared/src/api/agents/migration.ts`, `shared/src/api/agents/sessions.ts` (`expected_preflight`), `sessions/migration/preflight.ts`, `sessions/migration/service.ts`, `sessions/service.ts`, `http/routes/sessions.ts`, `runtime/controller/controls.ts` (async stop review), `agents/managed-helpers.ts` (`isManagedHelperCommand`), `agents/adapter.ts` (`mcpServerCommands`), `claude-code/mcp-commands.ts` |
-| P11b preflight dialog | not started | | |
+| P11b preflight dialog | done. Needs a real session with background work to confirm end to end | web unit test and a browser fixture script against the UI-only preview in WSL (Linux), see Automated coverage | `web/src/features/workspace/sessions/migration/MigrateDialog.tsx`, `migration/preflight.ts`, `workspace/sessions/SessionActions.tsx`, `lib/queries/queries.ts` (`useMigrateSession`), `lib/transport/protocol-support.ts` (`migrationPreflightSupported`) |
 | P12 continue prompt and the "Continue on…" label | not started | | |
 | P13 status line rate limits | not started | | |
 | P14a target selection | not started | | |
@@ -304,6 +304,15 @@ Each package adds its test files, the harness and the result here.
 - Neighbours: the whole `test/sessions/migration/` and `test/sessions/runtime/` folders, `runtime/controller/controls.test.ts`, `session-controls.test.ts`, `processes.test.ts`, `runtime/execution/assets.test.ts`, `sessions/terminal-agent-monitor.test.ts` (12 files, 96 tests), the whole `test/agents/` folder (48 files passed and 4 skipped, 507 tests passed and 9 skipped, `transcript-io` included this time), the whole `e2e.test.ts` and the whole `@puddle/shared` project (43 files, 230 tests).
 - `pnpm typecheck` and `pnpm lint` exit 0.
 
+### P11b (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/web/test/workspace/sessions/migration-preflight.test.ts` (9 tests, new). An idle session with nothing running asks for nothing. A running turn, a `process` entry, entries past the bound and every `reason` make the dialog offer Wait and Switch anyway. MCP entries alone do not, and are kept apart from the processes that stop. Ages read coarsely (`7 s`, `10 min`, `2 h`, `2 d`), terminals as `Agent terminal` and `Shell 2`. The preflight is offered only from application 28.42, and an unknown protocol reads as unsupported.
+- `packages/web/test/dev/migration-preflight.mjs` with `migration-preflight-fixture.tsx` and `.html` (new, added to `test:preview`), run against `vite --mode ui-preview` from the Linux clone with no daemon. Two accounts of one agent and four sessions, each with its own preflight, opened from the real session menu. A running session with background work shows the busy warning, lists only the two `process` entries with their terminal and age, names the MCP server in one line and offers Wait and Switch anyway, with no plain confirm. In light and dark the warning uses the `--warning` token with at least 3:1 contrast, and at 375 pixels wide the dialog and its buttons stay inside the window. Wait closes with no request. Switch anyway sends `expected_preflight` with the fingerprint shown. An idle session offers Cancel and Move session and still sends its fingerprint. A session whose processes could not be listed shows the reason and offers Wait. When the fixture answers 409 `migration_review_changed`, the dialog stays open, says nothing was stopped, reads the preflight again and lists the new `sleep 600`, the refused request is not sent again, and Switch anyway then sends the new fingerprint. A page whose host reports 28.41 reads no preflight and sends `{ account_id }` alone. No page errors. Run three times in a row. Screenshots of both themes and the phone width were looked at.
+- Playwright in the clone's lockfile wants headless shell build 1243, which is not installed, so the runs pointed `chromium.launch` at the installed build 1234 through a preload kept in the session's scratch folder, outside the repository, as P10 did. Nothing was downloaded.
+- Seen failing first: the unit test with `migration/preflight.ts` absent (module not found), and the browser script against the previous dialog in `SessionActions.tsx` (no preflight block appeared). The phone-width check was added after the first pass and failed on the first dialog: three nowrap buttons and a truncated command widened the dialog's grid column past the window. The dialog now has one shrinkable column, a wrapping footer and wrapping commands.
+- Neighbours: the whole `test/workspace/sessions/` folder and `test/dev/preview.test.ts` (7 files, 46 tests), `test/lib/transport/protocol-support.test.ts` and `test/editor/notebooks/notebook-observation.test.ts` (2 files, 19 tests), and the browser scripts `test/dev/session-limit.mjs` and `test/workspace/sessions/lifecycle.browser.mjs`, which mount the same session menu.
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -324,6 +333,15 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 
 Each package lists here what it could not verify and why.
 
+### P11b
+
+- A real daemon and a real session. The dialog was driven only by the fixture's synthetic preflights and its scripted 409. That a real background command in a Claude session appears in the dialog, and that Switch anyway then switches, needs the manual run (step 7).
+- The real workspace. The fixture mounts the sidebar row and its menu alone. The right-click menu, the tab strip and the mobile rail were not opened. The mobile rail has no migration action.
+- A remote browser frontend. The preflight route is not in the connector allowlist, so a remote browser that opens the dialog gets "The check of what switching would interrupt is unavailable" and no confirm button. Before, it got the confirm and an error after pressing it. Not run.
+- A host whose version request fails. Its protocol then reads as unknown, which the dialog treats as a host before 28.42 and sends no fingerprint, the same rule runtime inspection follows. Only the 28.41 case was run.
+- Keyboard use. Wait takes the initial focus in the screenshots, but no keyboard-only pass was made.
+- Each account's remaining capacity in the dialog, which section 3.6 lists for the manual path. It is not built here, see the roadmap's Deviations.
+
 ### P11a
 
 - macOS. The preflight reads `ps -axo pid=,ppid=,etime=,args=`, whose columns both systems document, but only Linux ran it.
@@ -331,10 +349,10 @@ Each package lists here what it could not verify and why.
 - The MCP match is a heuristic on the command line. A launcher that rewrites its arguments (for example `npm exec` in place of `npx -y`) is not matched and is listed as a `process`. A server configured with two or more arguments matches any command line that ends with them.
 - The shared `mcp.json` is not read: P16, which writes it into the accounts, is not built. Servers it would sync arrive through the account's own `mcpServers` once P16 lands.
 - A detached job surviving the stop. The design says `nohup`, `setsid` and tmux jobs leave the process tree. Not run.
-- A process whose command line holds a secret is sent to the browser as text, cut to 200 characters. The route is local and SSH only, but nothing redacts it.
+- A process whose command line holds a secret in a form the redaction patterns miss (a positional argument, a custom flag name) is sent to the browser as text, cut to 200 characters. The route is local and SSH only. (Corrected after the P11a review added redaction.)
 - Commands are cut by UTF-16 units without splitting a surrogate pair, not by grapheme.
 - Windows. `unsupported_platform` is tested with the platform injected, not on a Windows host.
-- No client sends `expected_preflight` yet. P11b adds the dialog and P14b the automatic path.
+- The automatic path does not send `expected_preflight` yet. P14b adds it. The P11b dialog sends it.
 
 ### P10
 

@@ -1,0 +1,213 @@
+import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router';
+import {
+  accountSchema,
+  migrationPreflightSchema,
+  sessionSchema,
+  type MigrationPreflight,
+} from '@puddle/shared';
+import { TooltipProvider } from '../../src/components/ui/tooltip';
+import { Toaster } from '../../src/components/ui/sonner';
+import { SessionRow } from '../../src/features/workspace/sessions/sidebar/SessionRow';
+import { selectProfile } from '../../src/features/profile/profile-store';
+import { installBrowserTransport } from '../../src/lib/transport/browser-transport';
+import { tokenStore } from '../../src/lib/transport/auth';
+import { previewRequest } from '../../src/dev/preview/requests';
+import { profile, project, repo, version } from '../../src/dev/preview/data';
+import '../../src/styles/app.css';
+import '../../src/features/workspace/sessions/session-sidebar.css';
+
+/**
+ * Synthetic data only: two accounts of one agent and four agent sessions on the first, each
+ * with its own migration preflight. `?protocol=28.41` serves a host from before the preflight.
+ * Every non-GET request is recorded in `requests`, and a migration answers like the daemon.
+ */
+const accounts = ['work', 'personal'].map((label, index) =>
+  accountSchema.parse({
+    id: index + 1,
+    profile_id: profile.id,
+    agent_type: 'claude-code',
+    label,
+    config_dir: `/preview/accounts/${label}`,
+    skip_permissions_default: false,
+    logged_in: true,
+    created_at: profile.created_at,
+  }),
+);
+const agentSession = (index: number, title: string, status: 'running' | 'waiting_input') =>
+  sessionSchema.parse({
+    id: `00000000-0000-4000-8000-0000000002${index}0`,
+    project_id: project.id,
+    account_id: accounts[0]!.id,
+    worktree_path: repo.path,
+    base_branch: 'main',
+    branch: 'preview/migrate',
+    separate_branch: true,
+    kind: 'agent',
+    agent_type: 'claude-code',
+    agent_session_ref: null,
+    title,
+    status,
+    skip_permissions: false,
+    created_at: profile.created_at,
+    updated_at: profile.created_at,
+    last_activity_at: profile.created_at,
+  });
+const sessions = [
+  agentSession(1, 'Training in the background', 'running'),
+  agentSession(2, 'Idle and quiet', 'waiting_input'),
+  agentSession(3, 'Processes not checked', 'waiting_input'),
+  agentSession(4, 'Changes after review', 'waiting_input'),
+];
+const fingerprint = (digit: string) => digit.repeat(64);
+const entry = (pid: number, command: string, kind: 'mcp' | 'process', term = 'agent') => ({
+  pid,
+  term,
+  command,
+  kind,
+  elapsed_seconds: 754,
+});
+const preflights = new Map<string, MigrationPreflight[]>(
+  [
+    [
+      {
+        busy: true,
+        processes: [
+          entry(4101, 'python train.py --epochs 50 --api-key [redacted]', 'process'),
+          entry(4102, 'npm run dev', 'process', 'shell-2'),
+          entry(4103, 'node', 'mcp'),
+        ],
+        omitted: 0,
+        reason: null,
+        fingerprint: fingerprint('a'),
+      },
+    ],
+    [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('b') }],
+    [
+      {
+        busy: false,
+        processes: null,
+        omitted: 0,
+        reason: 'inspection_failed',
+        fingerprint: fingerprint('c'),
+      },
+    ],
+    [
+      { busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('d') },
+      {
+        busy: false,
+        processes: [entry(4401, 'sleep 600', 'process')],
+        omitted: 0,
+        reason: null,
+        fingerprint: fingerprint('e'),
+      },
+    ],
+  ].map((answers, index) => [
+    sessions[index]!.id,
+    answers.map((answer) => migrationPreflightSchema.parse(answer)),
+  ]),
+);
+/** The preflight each session currently answers: the first until a migration finds it changed. */
+const current = new Map(sessions.map((session) => [session.id, 0]));
+const preflightOf = (id: string) => preflights.get(id)![current.get(id)!]!;
+
+export interface RecordedRequest {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+export function mountMigrationPreflightFixture() {
+  if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
+  const requests: RecordedRequest[] = [];
+  const preflightReads: string[] = [];
+  const [major, minor] = (new URLSearchParams(location.search).get('protocol') ?? '')
+    .split('.')
+    .map(Number);
+  const protocol = major && minor !== undefined ? { major, minor } : version.protocol;
+  installBrowserTransport({
+    scope: 'ui-preview',
+    request: async (method, path, body) => {
+      if (method === 'GET' && path.startsWith('/api/accounts')) return Response.json(accounts);
+      if (method === 'GET' && path === '/api/version')
+        return Response.json({ ...version, protocol });
+      const preflight = /^\/api\/sessions\/([^/]+)\/migrate\/preflight$/.exec(path);
+      if (method === 'GET' && preflight) {
+        preflightReads.push(preflight[1]!);
+        return Response.json(preflightOf(preflight[1]!));
+      }
+      const migrate = /^\/api\/sessions\/([^/]+)\/migrate$/.exec(path);
+      if (method === 'POST' && migrate) {
+        requests.push({ method, path, body });
+        const session = sessions.find((s) => s.id === migrate[1])!;
+        const expected = (body as { expected_preflight?: string }).expected_preflight;
+        const answers = preflights.get(session.id)!;
+        if (expected !== undefined && expected !== preflightOf(session.id).fingerprint) {
+          return conflict();
+        }
+        if (expected !== undefined && current.get(session.id)! < answers.length - 1) {
+          // The review held when it was read, but a background command started since.
+          current.set(session.id, current.get(session.id)! + 1);
+          return conflict();
+        }
+        return Response.json({
+          ...session,
+          account_id: (body as { account_id: number }).account_id,
+        });
+      }
+      if (method !== 'GET') {
+        requests.push({ method, path, body });
+        throw new Error(`Migration preflight fixture sends no ${method} ${path}`);
+      }
+      return previewRequest(method, path, body);
+    },
+    socket: () => {
+      throw new Error('Migration preflight fixture has no socket');
+    },
+    input: async () => undefined,
+  });
+  tokenStore.set('synthetic-only');
+  selectProfile(profile.id);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  const labels = new Map(accounts.map((account) => [account.id, account.label]));
+  createRoot(document.getElementById('root')!).render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <TooltipProvider delayDuration={0}>
+          <nav className="w-72 bg-surface p-2">
+            <ul>
+              {sessions.map((session) => (
+                <li key={session.id}>
+                  <SessionRow
+                    session={session}
+                    activeSessionId={null}
+                    accountLabel={labels}
+                    onArchived={() => undefined}
+                    ellipsis
+                  />
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <Toaster />
+        </TooltipProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { sessions: sessions.map((session) => session.id), requests, preflightReads };
+}
+
+function conflict() {
+  return Response.json(
+    {
+      error: {
+        code: 'migration_review_changed',
+        message: 'What the migration would interrupt changed since it was reviewed',
+      },
+    },
+    { status: 409 },
+  );
+}

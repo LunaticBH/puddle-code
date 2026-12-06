@@ -17,6 +17,14 @@ export type Protocol = VersionResponse['protocol'] | undefined;
 export const runtimeInspectionSupported = (p: Protocol): boolean =>
   supportsApplicationFeature(p, { major: 25, minor: 15 });
 
+/**
+ * The migration preflight and `expected_preflight` on migrate (28.42). Unknown reads as
+ * unsupported, like runtime inspection: an older host strips the fingerprint and switches
+ * without the review the dialog showed.
+ */
+export const migrationPreflightSupported = (p: Protocol): boolean =>
+  supportsApplicationFeature(p, { major: 28, minor: 42 });
+
 /** `protocol` is at least `major.minor` (or unknown — see above). */
 export function atLeast(protocol: Protocol, major: number, minor: number): boolean {
   if (!protocol) return true;

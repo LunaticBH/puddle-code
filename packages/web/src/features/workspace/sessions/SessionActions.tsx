@@ -59,7 +59,6 @@ import {
   useClearSessionEnv,
   useCreateSession,
   useHandoffSession,
-  useMigrateSession,
   useProfileSettings,
   useRenameSession,
   useSessionAction,
@@ -68,6 +67,7 @@ import {
 } from '../../../lib/queries/queries';
 import { browserTransport } from '../../../lib/transport/browser-transport';
 import { RuntimeDialog } from './runtime/RuntimeDialog';
+import { MigrateDialog } from './migration/MigrateDialog';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { sessionLifecycle } from './lifecycle';
 import { useOpenTabWindow } from '../../windows/transfers/use-window-transfer';
@@ -152,7 +152,6 @@ export function useSessionMenu(
   const archive = useArchiveSession();
   const unarchive = useUnarchiveSession();
   const rename = useRenameSession();
-  const migrate = useMigrateSession();
   const handoff = useHandoffSession();
   const clearEnv = useClearSessionEnv();
   const createSession = useCreateSession();
@@ -374,43 +373,9 @@ export function useSessionMenu(
         </DialogContent>
       </Dialog>
 
-      <Dialog open={migrateTo !== null} onOpenChange={(open) => !open && setMigrateTo(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Move this session to {migrateTo?.label}?</DialogTitle>
-            <DialogDescription>
-              The conversation continues under that account&rsquo;s credentials. If the session is
-              running it is stopped first, then resumed on the new account.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setMigrateTo(null)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={migrate.isPending}
-              onClick={() => {
-                if (!migrateTo) return;
-                migrate.mutate(
-                  { sessionId: session.id, accountId: migrateTo.id },
-                  {
-                    onSuccess: () => {
-                      setMigrateTo(null);
-                      toast.success(`Moved to ${migrateTo.label}`);
-                    },
-                    onError: (e) => {
-                      setMigrateTo(null);
-                      toastError(e);
-                    },
-                  },
-                );
-              }}
-            >
-              Move session
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {migrateTo && (
+        <MigrateDialog session={session} target={migrateTo} onClose={() => setMigrateTo(null)} />
+      )}
 
       <Dialog open={handoffTo !== null} onOpenChange={(open) => !open && setHandoffTo(null)}>
         <DialogContent>
