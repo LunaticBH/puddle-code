@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { TerminalTabView } from '@puddle/shared';
 import {
   DEFAULT_CURSOR_PACKAGE,
   normaliseCursorPackage,
@@ -19,6 +20,12 @@ export interface ClientSettings {
   terminalFontSize: number;
   /** Experimental reading view for agent main terminals; session choices override it. */
   rippleEnabled: boolean;
+  /**
+   * What an agent session tab shows when it has no stored view of its own
+   * (chat-mode C7): the chat or the terminal. Applies only where the chat is
+   * offered; a tab's own choice overrides it.
+   */
+  agentSessionView: TerminalTabView;
   /** Monaco text size; intentionally independent from the terminal size. */
   editorFontSize: number;
   density: 'compact' | 'comfortable';
@@ -52,6 +59,7 @@ export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   cursorPackage: DEFAULT_CURSOR_PACKAGE,
   terminalFontSize: 13,
   rippleEnabled: false,
+  agentSessionView: 'chat',
   editorFontSize: 14,
   density: 'compact',
   terminalScrollback: 20000,
@@ -107,6 +115,20 @@ export function reconcileTerminalScrollback(
     : stored;
 }
 
+/** The agent session view from storage or an import: only the two views count. */
+export function normaliseAgentSessionView(value: unknown): TerminalTabView {
+  return value === 'terminal' ? 'terminal' : 'chat';
+}
+
+/** Enumerated values a stored snapshot or an import may carry in any shape. */
+function normalise(settings: ClientSettings): ClientSettings {
+  return {
+    ...settings,
+    cursorPackage: normaliseCursorPackage(settings.cursorPackage),
+    agentSessionView: normaliseAgentSessionView(settings.agentSessionView),
+  };
+}
+
 function load(): ClientSettings {
   if (cache) return cache;
   let stored: Partial<ClientSettings> = {};
@@ -115,11 +137,10 @@ function load(): ClientSettings {
   } catch {
     // Corrupt JSON → fall back to defaults.
   }
-  const merged = {
+  cache = normalise({
     ...DEFAULT_CLIENT_SETTINGS,
     ...reconcileTerminalScrollback(reconcileProjectScopeSettings(stored)),
-  };
-  cache = { ...merged, cursorPackage: normaliseCursorPackage(merged.cursorPackage) };
+  });
   return cache;
 }
 
@@ -139,8 +160,7 @@ export function clientSettings(): ClientSettings {
 }
 
 export function updateClientSettings(patch: Partial<ClientSettings>): void {
-  const merged = { ...load(), ...patch };
-  cache = { ...merged, cursorPackage: normaliseCursorPackage(merged.cursorPackage) };
+  cache = normalise({ ...load(), ...patch });
   localStorage.setItem(KEY, JSON.stringify(cache));
   applyToDocument(cache);
   for (const listener of listeners) listener();

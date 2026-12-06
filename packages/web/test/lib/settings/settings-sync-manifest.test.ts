@@ -55,6 +55,14 @@ describe('collectExport', () => {
     expect(doc.appearance).toMatchObject({ cursorPackage: 'rangefinder', uiFontSize: 16 });
   });
 
+  it('carries the default agent session view with the appearance preferences', () => {
+    const doc = collectExport(
+      ['appearance'],
+      sources({ client: { agentSessionView: 'terminal', uiFontSize: 16 } }),
+    );
+    expect(doc.appearance).toMatchObject({ agentSessionView: 'terminal' });
+  });
+
   it('carries captureSessionEnv and strips muted_projects from notifications', () => {
     const doc = collectExport(['sessions', 'notifications'], sources());
     expect(doc.sessions).toMatchObject({ captureSessionEnv: false });

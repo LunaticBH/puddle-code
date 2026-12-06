@@ -50,6 +50,7 @@ export const SYNC_GROUPS: SyncGroup[] = [
       { key: 'uiFontSize', store: 'client' },
       { key: 'terminalFontSize', store: 'client' },
       { key: 'rippleEnabled', store: 'client' },
+      { key: 'agentSessionView', store: 'client' },
       { key: 'editorFontSize', store: 'client' },
       { key: 'density', store: 'client' },
       { key: 'reduceMotion', store: 'client' },

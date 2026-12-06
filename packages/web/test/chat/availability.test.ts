@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { PROTOCOL_VERSION, type TabRef } from '@puddle/shared';
+import {
+  chatAvailability,
+  resolveTerminalView,
+  toggledTerminalView,
+} from '../../src/features/chat/availability';
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  normaliseAgentSessionView,
+} from '../../src/lib/settings/client-settings';
+
+/**
+ * Which tabs may show the chat (chat-mode C7): interactive Claude Code agent
+ * sessions on a host that keeps a tab's `view` (28.46). Headless Claude Code
+ * gets a read-only chat. Everything else stays a terminal.
+ */
+
+const claude = { kind: 'agent', agent_type: 'claude-code', agent_mode: 'interactive' } as const;
+const v46 = { major: 28, minor: 46 };
+const term = (view?: 'chat' | 'terminal'): Extract<TabRef, { type: 'terminal' }> =>
+  view ? { type: 'terminal', session: 's', view } : { type: 'terminal', session: 's' };
+
+describe('chat availability', () => {
+  it('offers the chat for interactive Claude Code on a 28.46 host', () => {
+    expect(chatAvailability(claude, v46)).toBe('interactive');
+    expect(chatAvailability(claude, { major: 28, minor: 47 })).toBe('interactive');
+    expect(chatAvailability(claude, PROTOCOL_VERSION)).toBe('interactive');
+  });
+
+  it('treats a session without a mode as interactive, as older daemons wrote it', () => {
+    expect(chatAvailability({ kind: 'agent', agent_type: 'claude-code' }, v46)).toBe('interactive');
+  });
+
+  it('gives headless Claude Code a read-only chat', () => {
+    expect(chatAvailability({ ...claude, agent_mode: 'headless' }, v46)).toBe('read-only');
+  });
+
+  it('refuses a 28.45 host, which would strip the stored view, and older hosts', () => {
+    expect(chatAvailability(claude, { major: 28, minor: 45 })).toBe('unavailable');
+    expect(chatAvailability(claude, { major: 27, minor: 99 })).toBe('unavailable');
+    // Another application major is not compatible with this client at all.
+    expect(chatAvailability(claude, { major: 29, minor: 0 })).toBe('unavailable');
+    // Unknown while the version query is in flight: the terminal until it settles.
+    expect(chatAvailability(claude, undefined)).toBe('unavailable');
+    expect(chatAvailability(claude, null)).toBe('unavailable');
+  });
+
+  it('refuses shells, huddles, other agents and unknown sessions', () => {
+    expect(chatAvailability({ kind: 'terminal', agent_type: null }, v46)).toBe('unavailable');
+    // A shell running Claude in the foreground is still a shell.
+    expect(
+      chatAvailability(
+        { kind: 'terminal', agent_type: null, detected_agent_type: 'claude-code' },
+        v46,
+      ),
+    ).toBe('unavailable');
+    expect(chatAvailability({ kind: 'huddle', agent_type: null }, v46)).toBe('unavailable');
+    for (const agent of ['codex', 'gemini', 'opencode'])
+      expect(
+        chatAvailability({ kind: 'agent', agent_type: agent, agent_mode: 'interactive' }, v46),
+      ).toBe('unavailable');
+    expect(chatAvailability(undefined, v46)).toBe('unavailable');
+    expect(chatAvailability(null, v46)).toBe('unavailable');
+  });
+});
+
+describe('resolving what a tab shows', () => {
+  it('follows the stored view, then the default, where the chat is offered', () => {
+    expect(resolveTerminalView(term('terminal'), 'interactive', 'chat')).toBe('terminal');
+    expect(resolveTerminalView(term('chat'), 'interactive', 'terminal')).toBe('chat');
+    expect(resolveTerminalView(term(), 'interactive', 'chat')).toBe('chat');
+    expect(resolveTerminalView(term(), 'read-only', 'terminal')).toBe('terminal');
+    expect(resolveTerminalView(term(), 'read-only', 'chat')).toBe('chat');
+  });
+
+  it('shows the terminal wherever the chat is not offered, whatever was stored', () => {
+    expect(resolveTerminalView(term('chat'), 'unavailable', 'chat')).toBe('terminal');
+    expect(resolveTerminalView(term(), 'unavailable', 'chat')).toBe('terminal');
+  });
+
+  it('toggles between the two views', () => {
+    expect(toggledTerminalView('chat')).toBe('terminal');
+    expect(toggledTerminalView('terminal')).toBe('chat');
+  });
+});
+
+describe('the agent session view setting', () => {
+  it('defaults to the chat', () => {
+    expect(DEFAULT_CLIENT_SETTINGS.agentSessionView).toBe('chat');
+  });
+
+  it('keeps only the two known views, so an odd stored or imported value falls back', () => {
+    expect(normaliseAgentSessionView('terminal')).toBe('terminal');
+    expect(normaliseAgentSessionView('chat')).toBe('chat');
+    for (const value of [undefined, null, '', 'Chat', 'ripple', 1, true, {}])
+      expect(normaliseAgentSessionView(value)).toBe('chat');
+  });
+});
