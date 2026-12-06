@@ -53,10 +53,11 @@ export async function claudeJobs(
         let file;
         // Windows has no O_NOFOLLOW (Node leaves the constant undefined there),
         // so a link is refused by lstat and the opened file must be that entry.
-        let entryStats: { ino: number; dev: number } | null = null;
+        // NTFS file ids exceed 2^53, so they are compared as bigints.
+        let entryStats: { ino: bigint; dev: bigint } | null = null;
         try {
           if (platform === 'win32') {
-            const linked = await lstat(path);
+            const linked = await lstat(path, { bigint: true });
             if (linked.isSymbolicLink()) throw new Error('Claude job metadata is unavailable');
             entryStats = linked;
           }
@@ -67,10 +68,13 @@ export async function claudeJobs(
         }
         try {
           const info = await file.stat();
+          const opened = entryStats ? await file.stat({ bigint: true }) : null;
           if (
             !info.isFile() ||
             info.size > 1024 * 1024 ||
-            (entryStats && (info.ino !== entryStats.ino || info.dev !== entryStats.dev))
+            (entryStats &&
+              opened &&
+              (opened.ino !== entryStats.ino || opened.dev !== entryStats.dev))
           )
             throw new Error('Claude job metadata is unavailable');
           const buffer = Buffer.alloc(info.size + 1);
