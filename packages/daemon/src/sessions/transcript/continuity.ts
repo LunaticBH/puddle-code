@@ -15,7 +15,9 @@ import { TRANSCRIPT_EVENT_TYPES } from './service.js';
  *   resumed session appends to the same file, fact R21, unconfirmed).
  * - A `sessions-changed` of a project rechecks the followed sessions of that
  *   project, so a transcript that appears after its follower started (a new
- *   chat's first message) is found at once, not after the follower's backoff.
+ *   chat's first message) is found within a second, not after the follower's
+ *   backoff. A recheck of a missing file waits a second after the follower's
+ *   last lookup, so a busy project does not list the projects folder often.
  *
  * Event records arrive inside the recording transaction, so marks run in a
  * microtask after it, at most one per session per tick. A transaction that

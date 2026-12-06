@@ -642,7 +642,7 @@ describe('TranscriptFollower', () => {
     registry.dispose();
   });
 
-  it('finds the transcript again on a recheck no sooner than the hint floor', async () => {
+  it('finds a missing transcript on a recheck at most once a second', async () => {
     status = 'waiting_input';
     let calls = 0;
     let found = false;
@@ -658,14 +658,72 @@ describe('TranscriptFollower', () => {
     expect(calls).toBe(1);
     // Missing: the next lookup waits out the backoff.
     expect(timers.pending()).toEqual([2 * FOLLOWER_LIMITS.idleMs]);
-    found = true;
+    // A lookup of a missing file lists the account's projects folder, so a
+    // burst of session changes brings one forward no sooner than a second
+    // after the last lookup.
     subject.recheck();
+    subject.recheck();
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.recheckMissingMs]);
+    timers.advance(FOLLOWER_LIMITS.recheckMissingMs);
+    await subject.idle();
+    expect(calls).toBe(2);
+    timers.advance(FOLLOWER_LIMITS.hintMs);
+    subject.recheck();
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.recheckMissingMs - FOLLOWER_LIMITS.hintMs]);
+    found = true;
+    timers.advance(FOLLOWER_LIMITS.recheckMissingMs - FOLLOWER_LIMITS.hintMs);
+    await subject.idle();
+    expect(calls).toBe(3);
+    expect(events).toEqual([{ type: 'changed', end: await size() }]);
+    subject.dispose();
+  });
+
+  it('keeps the hint floor for a recheck of a followed file and for a mark', async () => {
+    status = 'waiting_input';
+    let calls = 0;
+    let found = false;
+    const subject = follower({
+      resolve: async () => {
+        calls += 1;
+        return found ? targetOf() : null;
+      },
+    });
+    subject.subscribe(() => undefined);
+    await subject.idle();
+    // A recorded switch is rare and its file may have just moved: 100 ms.
+    subject.mark();
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.hintMs]);
+    found = true;
+    timers.advance(FOLLOWER_LIMITS.hintMs);
+    await subject.idle();
+    expect(calls).toBe(2);
+    // Followed: the lookup goes through its cached path, so 100 ms again.
     subject.recheck();
     expect(timers.pending()).toEqual([FOLLOWER_LIMITS.hintMs]);
     timers.advance(FOLLOWER_LIMITS.hintMs);
     await subject.idle();
-    expect(calls).toBe(2);
-    expect(events).toEqual([{ type: 'changed', end: await size() }]);
+    expect(calls).toBe(3);
+    subject.dispose();
+  });
+
+  it('holds a recheck that arrives during a pass on a missing file to the second', async () => {
+    status = 'waiting_input';
+    let calls = 0;
+    const hold: { gate?: () => void } = {};
+    const subject = follower({
+      resolve: async () => {
+        calls += 1;
+        if (calls === 1) await new Promise<void>((done) => (hold.gate = done));
+        return null;
+      },
+    });
+    subject.subscribe(() => undefined);
+    await new Promise((done) => setImmediate(done));
+    subject.recheck();
+    hold.gate?.();
+    await subject.idle();
+    expect(calls).toBe(1);
+    expect(timers.pending()).toEqual([FOLLOWER_LIMITS.recheckMissingMs]);
     subject.dispose();
   });
 

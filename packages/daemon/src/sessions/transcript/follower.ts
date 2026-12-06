@@ -65,6 +65,12 @@ export const FOLLOWER_LIMITS = Object.freeze({
   backoffMs: 30_000,
   /** A watch hint starts a pass no sooner than this after the last pass started. */
   hintMs: 100,
+  /**
+   * A recheck of a missing transcript starts a lookup no sooner than this
+   * after the last one: without a cached path the lookup lists the account's
+   * projects folder, and a busy project changes its sessions often.
+   */
+  recheckMissingMs: 1000,
   ringLines: 200,
   ringBytes: 256 * 1024,
   /** Followers one registry holds. */
@@ -230,6 +236,8 @@ export class TranscriptFollower {
   private again = false;
   /** A watch hint arrived during a pass. */
   private hinted = false;
+  /** A recheck of a missing transcript arrived during a pass. */
+  private recheckHeld = false;
   private passStartedAt = Number.NEGATIVE_INFINITY;
   private watcher: { dir: string; handle: FollowerWatch | null } | null = null;
   private disposed = false;
@@ -286,22 +294,43 @@ export class TranscriptFollower {
    * (no sooner than 100 ms after the last pass started), for a change that may
    * have moved it: a session list change of its project, or a recorded switch
    * or migration. Unlike `refresh()` it keeps any backoff for later passes, so
-   * a burst of such changes costs at most one pass per 100 ms.
+   * a burst of such changes costs at most one pass per 100 ms. While the
+   * transcript is missing a lookup lists the account's projects folder, so a
+   * recheck then waits until `recheckMissingMs` after the last lookup.
    */
   recheck(): void {
     if (this.disposed || this.listeners.size === 0) return;
-    this.resolveDue = true;
-    this.hint();
+    if (this.target) {
+      this.resolveDue = true;
+      this.hint();
+      return;
+    }
+    if (this.running) {
+      this.recheckHeld = true;
+      return;
+    }
+    // A pass without a target always looks the transcript up again.
+    const now = this.timers.now();
+    const wait = Math.max(
+      0,
+      this.passStartedAt + FOLLOWER_LIMITS.hintMs - now,
+      this.resolvedAt + FOLLOWER_LIMITS.recheckMissingMs - now,
+    );
+    if (wait === 0) this.kick();
+    else if (this.timerAt > now + wait) this.arm(wait);
   }
 
   /**
    * A switch, migration or resume of the session was recorded: find the
-   * transcript again soon, and tell subscribers to pull, since the page's
-   * markers changed although the file may not have.
+   * transcript again soon (100 ms after the last pass, missing or not, since
+   * such a record is rare and may have just moved the file), and tell
+   * subscribers to pull, since the page's markers changed although the file
+   * may not have.
    */
   mark(): void {
     if (this.disposed || this.listeners.size === 0) return;
-    this.recheck();
+    this.resolveDue = true;
+    this.hint();
     this.emit({ type: 'marked' });
   }
 
@@ -423,6 +452,10 @@ export class TranscriptFollower {
       if (this.hinted) {
         this.hinted = false;
         this.hint();
+      }
+      if (this.recheckHeld) {
+        this.recheckHeld = false;
+        this.recheck();
       }
     }
   }
