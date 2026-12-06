@@ -1077,10 +1077,10 @@ Linux, Ubuntu 24.04 under WSL2 with Node 22.23.5, after each package's review fi
 typecheck, lint, build, then the whole test suite in five shards. Typecheck, lint and build passed
 every time. This covers the every-OS cases each package listed as not run on Linux.
 
-| Package | Tip        | Test files                       | Failing files not in the upstream baseline              |
-| ------- | ---------- | -------------------------------- | ------------------------------------------------------- |
-| S3-1    | `5518ba00` | 764 passed, 6 failed, 24 skipped | none                                                    |
-| S3-2    | `b1dc6fc1` | 769 passed, 5 failed, 24 skipped | none                                                    |
+| Package | Tip        | Test files                       | Failing files not in the upstream baseline                |
+| ------- | ---------- | -------------------------------- | --------------------------------------------------------- |
+| S3-1    | `5518ba00` | 764 passed, 6 failed, 24 skipped | none                                                      |
+| S3-2    | `b1dc6fc1` | 769 passed, 5 failed, 24 skipped | none                                                      |
 | S3-3    | `626a9350` | 773 passed, 4 failed, 24 skipped | `runtime/attached/lifetime`, `huddle/controller/adoption` |
 
 - `lifetime` timed out once waiting for a viewer replay under full-suite load. It passed 6 of 6
