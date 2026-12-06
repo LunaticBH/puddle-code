@@ -3,7 +3,11 @@ packages/daemon/test/agents/agent-binary.test.ts
 packages/daemon/test/agents/agent-not-installed.test.ts
 packages/daemon/test/agents/agent-notifications.test.ts
 packages/daemon/test/agents/agent-process.test.ts
+packages/daemon/test/agents/claude-code.test.ts
 packages/daemon/test/agents/claude-code/job-hooks.test.ts
+packages/daemon/test/agents/claude-code/jobs.test.ts
+packages/daemon/test/agents/claude-code/transcript-io.test.ts
+packages/daemon/test/agents/claude-code/windows-jobs.test.ts
 packages/daemon/test/agents/claude-hooks.test.ts
 packages/daemon/test/agents/claude-statusline.test.ts
 packages/daemon/test/agents/claude-usage-cli.test.ts
@@ -30,6 +34,7 @@ packages/daemon/test/agents/opencode/v2-selection.test.ts
 packages/daemon/test/agents/opencode/v2-turns.test.ts
 packages/daemon/test/agents/windows-agent-paths.test.ts
 packages/daemon/test/agents/windows-hook-commands.test.ts
+packages/daemon/test/agents/windows-recognition.test.ts
 packages/daemon/test/compilation/compilation-command.test.ts
 packages/daemon/test/compilation/compilation-service.test.ts
 packages/daemon/test/compilation/compilation-stops.test.ts
@@ -184,6 +189,7 @@ packages/daemon/test/runtime/execution/signals/allowance.test.ts
 packages/daemon/test/runtime/execution/signals/body.test.ts
 packages/daemon/test/runtime/execution/turn-control.test.ts
 packages/daemon/test/runtime/execution/turns.test.ts
+packages/daemon/test/runtime/execution/windows-claude-owner.test.ts
 packages/daemon/test/runtime/host-paths.test.ts
 packages/daemon/test/runtime/host-startup.test.ts
 packages/daemon/test/runtime/host.test.ts

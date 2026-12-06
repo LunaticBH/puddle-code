@@ -1,4 +1,5 @@
-import { inspectClaudeJob, observeClaudeJobs } from './jobs/store.js';
+import { observeClaudeJobs } from './jobs/store.js';
+import { claudeJobRuntimeProtocol } from './jobs/launch.js';
 import { prepareClaudeInteractive, refreshClaudeTurnHooks } from './control.js';
 import { prepareClaudeHeadless } from './headless.js';
 import { claudeRuntimeAssets } from './runtime-assets.js';
@@ -14,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { cp, open, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { agentEnv, execAgent } from '../agent-process.js';
 import type { AgentAdapter } from '../adapter.js';
 import { discoverClaudeRef, transcriptFiles, transcriptHead } from './transcript-files.js';
@@ -273,11 +274,8 @@ export const claudeCode: AgentAdapter = {
     discover: (account) => discoverClaudeConversations(account.config_dir),
   },
   lifecycleSignals: true,
-  async resumeRuntimeProtocol(ref, account) {
-    const job = await inspectClaudeJob(account.config_dir, ref);
-    return job && (job.pid !== null || !['done', 'failed', 'stopped'].includes(job.state))
-      ? { major: 1, minor: 1 }
-      : null;
+  resumeRuntimeProtocol(ref, account) {
+    return claudeJobRuntimeProtocol(account.config_dir, ref);
   },
   checkLifecycleSupport: (account) =>
     lifecycleVersionAtLeast(
@@ -591,7 +589,7 @@ async function readClaudeMetadata(
       const tailRead = await handle.read(tailBuffer, 0, tailBuffer.length, tailStart);
       const tail = tailBuffer.toString('utf8', 0, tailRead.bytesRead);
       const conversation = {
-        ref: path.split('/').pop()!.slice(0, -'.jsonl'.length),
+        ref: basename(path, '.jsonl'),
         cwd,
         title: pickTitle(tail) ?? pickTitle(head),
         parentRef: null,

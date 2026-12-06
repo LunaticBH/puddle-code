@@ -1,5 +1,6 @@
 import { open, readdir, realpath, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { sameNativeCwd } from '../native-cwd.js';
 
 /** Native project buckets can be symlinked into a profile's shared store. */
 export async function* transcriptFiles(configDir: string): AsyncGenerator<string> {
@@ -25,10 +26,14 @@ export async function transcriptHead(handle: FileHandle): Promise<string> {
 export async function discoverClaudeRef(
   configDir: string,
   worktreePath: string,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
   const targets = new Set([worktreePath]);
   const canonical = await realpath(worktreePath).catch(() => null);
   if (canonical) targets.add(canonical);
+  // Exact on POSIX; Windows records `C:\…` however the worktree was spelt.
+  const matchesTarget = (cwd: string) =>
+    [...targets].some((target) => sameNativeCwd(cwd, target, platform));
   let best: { ref: string; mtime: number } | null = null;
   for await (const path of transcriptFiles(configDir)) {
     const file = await open(path, 'r').catch(() => null);
@@ -46,7 +51,7 @@ export async function discoverClaudeRef(
               typeof value === 'object' &&
               'cwd' in value &&
               typeof value.cwd === 'string' &&
-              targets.has(value.cwd)
+              matchesTarget(value.cwd)
             );
           } catch {
             return false;
@@ -54,8 +59,7 @@ export async function discoverClaudeRef(
         });
       if (!matches) continue;
       const { mtimeMs } = await file.stat();
-      if (!best || mtimeMs > best.mtime)
-        best = { ref: path.split('/').pop()!.slice(0, -'.jsonl'.length), mtime: mtimeMs };
+      if (!best || mtimeMs > best.mtime) best = { ref: basename(path, '.jsonl'), mtime: mtimeMs };
     } catch {
       // Native writers can remove or replace a file while discovery is running.
     } finally {

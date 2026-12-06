@@ -4,6 +4,7 @@ import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../../adapter.js';
+import { ApiError } from '../../../http/errors.js';
 import { AgentLaunchError } from '../../launch-error.js';
 import { interactiveResource } from '../../interactive/control.js';
 import { claudeJobRequest, inspectClaudeDaemon, type ClaudeDaemon } from './control.js';
@@ -21,18 +22,61 @@ function ended(pid: number | null): boolean {
   }
 }
 
+/** A finished job whose recorded process has gone: its transcript resumes normally. */
+function finished(job: ObservedClaudeJob): boolean {
+  return ['done', 'failed', 'stopped'].includes(job.state) && ended(job.pid);
+}
+
+/**
+ * Windows refuses to attach a live Claude background job. Attachment speaks
+ * to Claude's own supervisor over Unix sockets, and which transport Claude
+ * uses for it on Windows has not been verified. A finished job still resumes
+ * as an ordinary transcript.
+ */
+const WINDOWS_JOB_REFUSAL = 'Claude background jobs are not supported on Windows hosts yet';
+function windowsJobRefusal(): AgentLaunchError {
+  return new AgentLaunchError(WINDOWS_JOB_REFUSAL);
+}
+
+/**
+ * The runtime protocol an existing native job needs (the adapter's
+ * `resumeRuntimeProtocol`). The daemon asks before any launch intent, so on
+ * Windows a live job is refused here, ahead of the owner's own check in
+ * prepareClaudeJob, as the existing `spawn_failed` error so the caller reads
+ * the reason (the session returns to exited before any launch intent). POSIX
+ * is unchanged.
+ */
+export async function claudeJobRuntimeProtocol(
+  configDir: string,
+  ref: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ major: number; minor: number } | null> {
+  const job = await inspectClaudeJob(configDir, ref);
+  if (!job) return null;
+  if (platform === 'win32') {
+    if (finished(job)) return null;
+    throw new ApiError(500, 'spawn_failed', WINDOWS_JOB_REFUSAL);
+  }
+  return job.pid !== null || !['done', 'failed', 'stopped'].includes(job.state)
+    ? { major: 1, minor: 1 }
+    : null;
+}
+
 /** Attach one existing native worker; never resume its transcript beside it. */
 export async function prepareClaudeJob(
   context: LifecycleLaunchContext,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<LifecycleLaunchResource | null> {
   if (!context.resumeRef) return null;
   try {
     let job = await inspectClaudeJob(context.account.config_dir, context.resumeRef, context.env);
     if (!job) return null;
-    const terminal = () => ['done', 'failed', 'stopped'].includes(job!.state) && ended(job!.pid);
+    const terminal = () => finished(job!);
     // A completed public native inspection with no remaining process is a
     // normal transcript resume, including when its idle supervisor has exited.
     if (terminal()) return null;
+    // Before Claude's supervisor or any Unix socket is touched.
+    if (platform === 'win32') throw windowsJobRefusal();
     const daemon = await inspectClaudeDaemon(context.account.config_dir, context.env);
     const id = job.id;
     const deadline = Date.now() + 3000;

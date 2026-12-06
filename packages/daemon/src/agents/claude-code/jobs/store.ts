@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, readdir } from 'node:fs/promises';
+import { lstat, open, readdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { agentEnv, execAgent } from '../../agent-process.js';
@@ -32,7 +32,10 @@ export interface ClaudeJob {
 }
 
 /** Metadata only, never a claim that a saved native worker is still running. */
-export async function claudeJobs(configDir: string): Promise<ClaudeJob[]> {
+export async function claudeJobs(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<ClaudeJob[]> {
   const root = join(configDir, 'jobs');
   let entries;
   try {
@@ -46,19 +49,29 @@ export async function claudeJobs(configDir: string): Promise<ClaudeJob[]> {
     const page = await Promise.all(
       entries.slice(offset, offset + 16).map(async (entry) => {
         if (!entry.isDirectory() || !/^[0-9a-f]{8}$/.test(entry.name)) return null;
+        const path = join(root, entry.name, 'state.json');
         let file;
+        // Windows has no O_NOFOLLOW (Node leaves the constant undefined there),
+        // so a link is refused by lstat and the opened file must be that entry.
+        let entryStats: { ino: number; dev: number } | null = null;
         try {
-          file = await open(
-            join(root, entry.name, 'state.json'),
-            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-          );
+          if (platform === 'win32') {
+            const linked = await lstat(path);
+            if (linked.isSymbolicLink()) throw new Error('Claude job metadata is unavailable');
+            entryStats = linked;
+          }
+          file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
           throw error;
         }
         try {
           const info = await file.stat();
-          if (!info.isFile() || info.size > 1024 * 1024)
+          if (
+            !info.isFile() ||
+            info.size > 1024 * 1024 ||
+            (entryStats && (info.ino !== entryStats.ino || info.dev !== entryStats.dev))
+          )
             throw new Error('Claude job metadata is unavailable');
           const buffer = Buffer.alloc(info.size + 1);
           let size = 0;

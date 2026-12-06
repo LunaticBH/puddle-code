@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { mergeAgentEnv } from '../../src/agents/agent-process.js';
+import { discoverClaudeRef } from '../../src/agents/claude-code/transcript-files.js';
 import { scrubbedEnv } from '../../src/agents/claude-code/usage-cli.js';
 import { sameNativeCwd } from '../../src/agents/native-cwd.js';
 
@@ -25,6 +29,39 @@ describe('native cwd identity', () => {
     );
     expect(sameNativeCwd('C:\\Users\\A\\repo-copy', wt, 'win32')).toBe(false);
     expect(sameNativeCwd('D:\\Users\\A\\repo', wt, 'win32')).toBe(false);
+  });
+});
+
+describe('Claude conversation recovery by recorded cwd', () => {
+  const homes: string[] = [];
+  afterEach(() => {
+    for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+  });
+
+  /** A config dir whose one transcript, in a Windows-named project bucket, records `cwd`. */
+  function config(cwd: string): string {
+    const home = mkdtempSync(join(tmpdir(), 'puddle-claude-cwd-'));
+    homes.push(home);
+    const bucket = join(home, 'projects', 'C--Users-A-repo');
+    mkdirSync(bucket, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(bucket, '12345678-1111-4111-8111-111111111111.jsonl'),
+      JSON.stringify({ type: 'user', cwd, message: { content: 'hi' } }) + '\n',
+    );
+    return home;
+  }
+
+  it('matches a Windows spelling of the worktree on Windows only, and names the ref by file', async () => {
+    const dir = config('C:\\Users\\A\\repo');
+    for (const worktree of ['c:/users/a/repo', 'C:\\Users\\A\\repo\\', '\\\\?\\C:\\Users\\A\\repo'])
+      expect(await discoverClaudeRef(dir, worktree, 'win32')).toBe(
+        '12345678-1111-4111-8111-111111111111',
+      );
+    expect(await discoverClaudeRef(dir, 'C:\\Users\\A\\repo-copy', 'win32')).toBeNull();
+    expect(await discoverClaudeRef(dir, 'c:/users/a/repo', 'linux')).toBeNull();
+    expect(await discoverClaudeRef(dir, 'C:\\Users\\A\\repo', 'linux')).toBe(
+      '12345678-1111-4111-8111-111111111111',
+    );
   });
 });
 

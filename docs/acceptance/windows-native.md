@@ -1140,3 +1140,58 @@ At `653fcb15`:
     `SqliteError: database is locked`, and `runtime/lifecycle/agent-launch` with a wait timeout.
     These are the timing classes recorded under the earlier re-checks.
   - The error line of each failing file was read in the shard logs.
+
+### S3-4 Claude Code in a Windows owner, recognition and background jobs refused
+
+Built on top of `6c953ff0`:
+
+- Claude conversation recovery (`discoverClaudeRef` in `claude-code/transcript-files.ts`) compares
+  the `cwd` a transcript records through `sameNativeCwd`, so `C:\Users\…` matches the worktree
+  however it is spelt (case, separators, a `\?\` prefix). Refs are taken with
+  `basename(path, '.jsonl')` there and in the catalogue reader, since Windows paths use `\`. POSIX
+  keeps exact identity.
+- Claude background jobs on Windows hosts. The daemon's `resumeRuntimeProtocol`
+  (`claudeJobRuntimeProtocol` in `claude-code/jobs/launch.ts`) refuses a live job with the
+  existing `spawn_failed` error and the reason "Claude background jobs are not supported on Windows
+  hosts yet", before any launch intent, and the owner's `prepareClaudeJob` raises the same reason
+  as an `AgentLaunchError` before Claude's supervisor or any Unix socket is touched. A finished job
+  whose recorded process has ended resumes as an ordinary transcript. POSIX is unchanged. The job
+  store reads `state.json` through an `lstat` link check on Windows, where Node has no
+  `O_NOFOLLOW`, and requires the opened file to be the one observed.
+- Recognition needed no change in `process-match.ts`: `windowsProcessCommand` already gives the
+  adapters `ps args`-shaped text. `test/agents/windows-recognition.test.ts` pins it for all four
+  adapters on every OS with injected Windows process tables (native and upper-case `claude.exe`,
+  npm `claude.cmd` to `cli.js`, `codex.cmd` to `codex.js` to the vendored `codex.exe`,
+  `gemini.cmd` to `dist/index.js`, the OpenCode chains, and five cases that must not be taken for
+  an agent).
+- `test/runtime/execution/windows-claude-owner.test.ts` (Windows only) runs a real runtime owner
+  with a fake `claude` (an npm cmd shim around Node, the only `claude` on a `PATH` of the test bin,
+  Node's directory and System32). It answers `--version` as 2.1.318, runs SessionStart,
+  UserPromptSubmit and Stop hooks from `CLAUDE_CONFIG_DIR/settings.json` in their exec form with
+  JSON on stdin, and runs the status line through cmd.exe, Windows PowerShell and Git Bash. The
+  owner reports `native_sync: full`, the lifecycle ref, running and waiting-for-input turn status,
+  each status line reaches the pinned helper, and a second owner resumes with
+  `--resume <ref>`. A second case recognises `node …/@anthropic-ai/claude-code/cli.js` below a
+  terminal owner's shell as Claude Code.
+- `claude-code.test.ts`, `claude-code/jobs.test.ts`, `claude-code/transcript-io.test.ts` and the
+  three new files joined the gate (288 files). Two supervisor socket cases in `jobs.test.ts` skip
+  on Windows, labelled "Claude Windows supervisor transport unverified".
+- Not in the plan: the runtime-test provider fixture's sidecar
+  (`test/helpers/runtime-test-adapter.ts`) was spawned without `windowsHide`, and every runtime
+  owner test that used it opened a Windows Terminal window on this desktop (39 in one gate run, by
+  the window watcher). It now passes `windowsHide: true`.
+
+Run on Windows: typecheck and lint pass, the shared tests pass (54 files, 445 tests) and the
+package's files pass. Before the sidecar fix, the first run of gate part 2 failed one case each in
+`pty/conpty-helper.test.ts` and `runtime/controller/terminal-gateway.test.ts`, and the second one
+case in `huddle/triggers/git/watches.test.ts` (a `git init` timeout). This package touches none of
+them, each passed alone and the third run was clean. After the sidecar fix the gate passed in
+three parts on the first run (288 files, 2107 tests passed, 97 skipped, none failed), no leftover
+process was reported, and the window watcher logged no window.
+
+Not verified: the every-OS cases on Linux and macOS (recognition tables, the injected-platform job
+cases and the cwd recovery case) are to be run there. No real Claude Code ran: exec-form hooks
+during real turns, the shell the real status line uses, typed input through ConPTY, Esc and
+cancel, stop and resume, and whether Claude background jobs exist on Windows and over what
+transport, remain manual checks with a signed-in account. Codex, Gemini CLI and OpenCode are not
+installed here, so their recognition chains are the documented install shapes, not observed ones.
