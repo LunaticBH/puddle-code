@@ -1,6 +1,6 @@
 # Account switching without effort
 
-Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a and P11b built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
+Status: design settled 2026-12-05, P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b and P12 built. Delivery and verification are tracked in [`docs/acceptance/account-switching.md`](../acceptance/account-switching.md). This document is the design intent. The acceptance document records what actually shipped.
 
 Branch: `chat-mode`, off upstream main at `b317da74` plus the cherry-picked accounts fix `51a385f1` (the same change is on `fork-reconcile`). Application protocol on that base is 28.36 (`packages/shared/src/protocol.ts:391`). Runtime protocol is 1.2 (`packages/shared/src/runtime/protocol.ts:10`). The latest database migration is `052-session-history.ts`.
 
@@ -714,3 +714,13 @@ Taken 2026-12-05.
 2026-12-05, P11b review:
 
 - A failed `/api/version` read no longer counts as a host before 28.42. The P11b note above and the acceptance doc said an unknown version gets the previous flow, which on a 28.42 host sent the switch with no fingerprint and stopped a running turn or background job unseen, the case P11b exists for. SPEC already said the confirm stays disabled while the version has failed, so the code disagreed with it. The dialog now shows a warning and a Refresh that reads the version again, and offers no confirm until the version is read. A version read once keeps deciding after a later failed refetch. The rule lives in `migrationHost` in `migration/preflight.ts`, and the browser script has a `?version=fail` case.
+
+2026-12-05, P12:
+
+- `migrateSessionAccount` and `SessionService.migrate` take an options object, `{ expectedPreflight, prompt }`, in place of the positional `expectedPreflight`. `Operations.resume` gains a seventh argument, the prompt. The design named only the `Operations.resume` slot.
+- A blank or whitespace-only prompt sends nothing, like a cleared restart template. The design did not say.
+- No caller sends a prompt yet. The manual route accepts none, so a browser cannot put text into the agent through it. `autoContinueTemplate` and its default text arrive with P14b, which owns the profile settings.
+- Something in the design is weaker than it reads. The prompt is one positional argument after the other flags. A template that starts with `-` may be read by Claude as an option, and whether Claude accepts `--` before it was not checked. The restart note has the same exposure today. P14b should refuse such a template or verify `--` on the binary.
+- Fact 11 (Claude submits a positional prompt after `--resume <ref>` as the first turn) is still pinned at 2.1.208 only. The adapter comment says so. If 2.1.303 no longer submits it, auto-continue resumes a session that waits for input.
+- The menu item reads "Continue on…" and the dialog "Continue on <account>?" for every agent session. The confirm keeps "Move session", which the design did not name. The P10 condition on `limit_reached_at` is gone from both. The rule for offering the item is unchanged, so `canContinueElsewhere` in the daemon still matches the web menu's `canMigrate`, and the notification and tooltip copy needed no change.
+- The web test is the two browser fixture scripts, not a vitest unit test, since the change is two strings in components those scripts mount. `docs/acceptance/tier1-migration.md` now names the new item and title.

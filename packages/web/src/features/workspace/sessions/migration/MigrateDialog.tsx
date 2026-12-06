@@ -92,11 +92,7 @@ export function MigrateDialog({
       {/* One shrinkable column, so long commands truncate instead of widening the dialog. */}
       <DialogContent className="grid-cols-[minmax(0,1fr)]">
         <DialogHeader>
-          <DialogTitle>
-            {session.limit_reached_at
-              ? `Continue on ${target.label}?`
-              : `Move this session to ${target.label}?`}
-          </DialogTitle>
+          <DialogTitle>Continue on {target.label}?</DialogTitle>
           <DialogDescription>
             The conversation continues under that account&rsquo;s credentials. If the session is
             running it is stopped first, then resumed on the new account.

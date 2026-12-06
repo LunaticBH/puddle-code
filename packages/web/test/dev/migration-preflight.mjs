@@ -29,7 +29,7 @@ try {
     await page.mouse.move(890, 690);
     await row.hover();
     await row.getByRole('button', { name: 'Session actions' }).click();
-    await page.getByRole('menuitem', { name: /Move to account/ }).click();
+    await page.getByRole('menuitem', { name: /Continue on/ }).click();
     await page.getByRole('menuitem', { name: 'personal' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.waitFor();
@@ -39,7 +39,8 @@ try {
   // A running turn with background processes: the warning, the list, Wait and Switch anyway.
   let dialog = await openDialog(rows.nth(0));
   await dialog.locator('[data-migration-preflight]').waitFor();
-  assert.match(await dialog.getByRole('heading').innerText(), /Move this session to personal\?/);
+  // Every session's dialog reads "Continue on", whether or not it is at its usage limit.
+  assert.equal((await dialog.getByRole('heading').innerText()).trim(), 'Continue on personal?');
   const busy = dialog.locator('[data-preflight-busy]');
   assert.match(await busy.innerText(), /A turn is in progress\. Switching interrupts it/);
   const stopping = dialog.locator('[data-preflight-stopping] li');
@@ -183,7 +184,7 @@ try {
   const oldRow = old.locator('[data-session-hover]').nth(1);
   await oldRow.hover();
   await oldRow.getByRole('button', { name: 'Session actions' }).click();
-  await old.getByRole('menuitem', { name: /Move to account/ }).click();
+  await old.getByRole('menuitem', { name: /Continue on/ }).click();
   await old.getByRole('menuitem', { name: 'personal' }).click();
   const oldDialog = old.getByRole('dialog');
   await oldDialog.getByRole('button', { name: 'Move session' }).click();
@@ -206,7 +207,7 @@ try {
   const failedRow = failed.locator('[data-session-hover]').nth(1);
   await failedRow.hover();
   await failedRow.getByRole('button', { name: 'Session actions' }).click();
-  await failed.getByRole('menuitem', { name: /Move to account/ }).click();
+  await failed.getByRole('menuitem', { name: /Continue on/ }).click();
   await failed.getByRole('menuitem', { name: 'personal' }).click();
   const failedDialog = failed.getByRole('dialog');
   await failedDialog.locator('[data-migration-version-failed]').waitFor();

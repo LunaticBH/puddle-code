@@ -474,8 +474,8 @@ function SessionMenuItems({ kit, menu }: { kit: MenuKit; menu: SessionMenu }) {
       {menu.canMigrate && (
         <Sub>
           <SubTrigger>
-            {/* At its usage limit the action reads as the notification names it. */}
-            <UserRoundCog /> {session.limit_reached_at ? 'Continue on…' : 'Move to account…'}
+            {/* The notification and the limit badge's tooltip name this label (SPEC §5). */}
+            <UserRoundCog /> Continue on…
           </SubTrigger>
           <SubContent>
             {menu.sameAgent.map((a) => {

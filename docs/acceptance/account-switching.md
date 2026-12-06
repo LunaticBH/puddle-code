@@ -1,6 +1,6 @@
 # Account switching: acceptance
 
-Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a and P11b built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
+Status: P1, P2, P3, P4a, P4b, P5, P6, P7, P8, P8b, P9a, P9b, P10, P11a, P11b and P12 built (2026-12-05), the rest not started. Design: [`docs/roadmap/account-switching.md`](../roadmap/account-switching.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "not tested" list in the same commit as its behaviour.
 
@@ -23,7 +23,7 @@ This document records what actually shipped and how it was verified. Each work p
 | P10 session limit badge and notification | done. Needs a real limit to confirm end to end | schema, store, notification and browser fixture tests in WSL (Linux), see Automated coverage | `shared/src/api/agents/sessions.ts` (`limit_reached_at`), `db/stores/sessions.ts` (`LIMIT_REACHED_AT`), `sessions/notification-content.ts`, `runtime/controller/notifications.ts`, `workspace/sessions/sidebar/SessionRow.tsx`, `workspace/sessions/SessionActions.tsx` |
 | P11a preflight in the daemon | done. The dialog is P11b | schema, unit, owner-process and daemon e2e tests in WSL (Linux), see Automated coverage | `shared/src/api/agents/migration.ts`, `shared/src/api/agents/sessions.ts` (`expected_preflight`), `sessions/migration/preflight.ts`, `sessions/migration/service.ts`, `sessions/service.ts`, `http/routes/sessions.ts`, `runtime/controller/controls.ts` (async stop review), `agents/managed-helpers.ts` (`isManagedHelperCommand`), `agents/adapter.ts` (`mcpServerCommands`), `claude-code/mcp-commands.ts` |
 | P11b preflight dialog | done. Needs a real session with background work to confirm end to end | web unit test and a browser fixture script against the UI-only preview in WSL (Linux), see Automated coverage | `web/src/features/workspace/sessions/migration/MigrateDialog.tsx`, `migration/preflight.ts`, `workspace/sessions/SessionActions.tsx`, `lib/queries/queries.ts` (`useMigrateSession`), `lib/transport/protocol-support.ts` (`migrationPreflightSupported`) |
-| P12 continue prompt and the "Continue on…" label | not started | | |
+| P12 continue prompt and the "Continue on…" label | done. No caller sends a prompt until P14b. Needs a real signed-in account to confirm the prompt starts a turn | unit and in-process daemon tests and browser fixture scripts against the UI-only preview in WSL (Linux), see Automated coverage | `sessions/migration/service.ts` (`prompt` option, `Operations.resume`), `sessions/service.ts` (`migrate` options, `resumeSpawn`), `http/routes/sessions.ts`, `web/src/features/workspace/sessions/SessionActions.tsx`, `migration/MigrateDialog.tsx` |
 | P13 status line rate limits | not started | | |
 | P14a target selection | not started | | |
 | P14b auto-continue coordinator with claim and guards | not started | | |
@@ -319,6 +319,16 @@ Each package adds its test files, the harness and the result here.
 - `migration-preflight.mjs` (1 case new). A page whose `/api/version` answers 500 shows the version warning and no Move session or Switch anyway. After the fixture stops failing, Refresh reads the version, the preflight is read once and Move session sends its fingerprint. Run with the same preload as P11b.
 - Seen failing first: the unit test with `migrationHost` absent, and the browser script against the P11b dialog, which waited in vain for the version warning.
 
+### P12 (2026-12-05, Linux clone in WSL Ubuntu 24.04, Node 22)
+
+- `packages/daemon/test/sessions/migration/service.test.ts` (2 tests new, 27 in all). A migration given a prompt hands it to the resume operation for the target account and the exact native ref. Without one, the resume operation gets no prompt. The existing calls now pass `{ expectedPreflight }` and the first test expects the seventh argument to be undefined.
+- `packages/daemon/test/sessions/migration/continue-prompt.test.ts` (3 tests, new). Through `SessionService.migrate` with the fake adapter and a fake independent launcher: the prompt reaches the target account's `resumeArgs` as the launch prompt, with the exact ref and the target's config dir, and the launch is dispatched once. A manual migration and a blank prompt pass no prompt.
+- `packages/daemon/test/agents/claude-code.test.ts` (1 test new). Claude's `resumeArgs` gives `--resume <ref>` first and the multi-line continue prompt as one final argument, and nothing after the ref without a prompt. This held before P12: the test pins it.
+- `packages/web/test/dev/session-limit.mjs` now expects "Continue on…" in the menu of the session that is not at its limit too, and "Move to account…" nowhere. `packages/web/test/dev/migration-preflight.mjs` opens every dialog through "Continue on…" and expects the busy session's dialog, which is not at its limit, to be titled exactly "Continue on personal?". Both run three times in a row against `vite --mode ui-preview` from the Linux clone with no daemon, with `chromium.launch` pointed at the installed headless shell build 1234 through a preload kept in the session's scratch folder, outside the repository, as P10 and P11b did. Nothing was downloaded. The phone-width screenshot was looked at.
+- Seen failing first: the two new `service.test.ts` cases and two of the three `continue-prompt.test.ts` cases (the options object was taken as a fingerprint, so the migration answered `migration_review_changed`), and both browser scripts against the previous labels (the menu listed "Move to account…", and no "Continue on" item appeared for a session not at its limit). The `claude-code.test.ts` case passed on its first run, as expected.
+- Neighbours: the whole `test/sessions/migration/` and `test/sessions/runtime/` folders, `pre-launch.test.ts`, `terminal-agent-monitor.test.ts`, `notification-limit.test.ts`, `handoff.test.ts` and `integration/e2e.test.ts` (12 files, 162 tests), the whole `test/agents/` folder (47 files passed and 4 skipped, 509 tests passed and 9 skipped, with `claude-code/transcript-io.test.ts` failing as in the recorded baseline) and the web `test/workspace/sessions/` folder (6 files, 45 tests).
+- `pnpm typecheck` and `pnpm lint` exit 0.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
@@ -338,6 +348,13 @@ Not ready. The outline is in section 9 of the roadmap. It must not be handed ove
 ## Not tested
 
 Each package lists here what it could not verify and why.
+
+### P12
+
+- That Claude 2.1.303 still submits a positional prompt after `--resume <ref>` as the first turn (fact 11 in "Still to confirm"). It was pinned at 2.1.208 and needs a signed-in account. If it no longer does, the continue prompt sits unsent and auto-continue resumes a session that waits for input.
+- A prompt that starts with `-`. Claude may read it as an option. Puddle does not guard it, and whether Claude accepts `--` before the prompt was not checked. The default template does not start with `-`. P14b validates the template it sends.
+- An end-to-end migration with a prompt through a real runtime owner. The in-process test stops at the fake launcher, so the owner's PTY never received the arguments.
+- The real workspace. The browser scripts mount the sidebar row and its menu alone. The right-click menu and the tab strip use the same item and were not opened.
 
 ### P11b
 

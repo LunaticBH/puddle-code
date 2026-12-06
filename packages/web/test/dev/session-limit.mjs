@@ -75,7 +75,7 @@ try {
     await tooltip.waitFor({ state: 'detached' });
   }
 
-  // The session menu names the action the notification offers.
+  // The session menu names the action the notification offers, for every session.
   const menuLabel = async (row) => {
     await row.hover();
     await row.getByRole('button', { name: 'Session actions' }).click();
@@ -90,8 +90,8 @@ try {
   assert.ok(limited.includes('Continue on…'), `menu items: ${limited.join(', ')}`);
   assert.ok(!limited.includes('Move to account…'));
   const plain = await menuLabel(rows.nth(1));
-  assert.ok(plain.includes('Move to account…'), `menu items: ${plain.join(', ')}`);
-  assert.ok(!plain.includes('Continue on…'));
+  assert.ok(plain.includes('Continue on…'), `menu items: ${plain.join(', ')}`);
+  assert.ok(!plain.includes('Move to account…'));
 
   // With no other account of its agent, neither the tooltip nor the menu names the action.
   const alone = rows.nth(2).getByRole('img', { name: 'Usage limit reached' });

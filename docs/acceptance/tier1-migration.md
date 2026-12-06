@@ -49,10 +49,10 @@ root) throughout.
    worktree path. (Two `<uuid>.jsonl` files now sit under `<key>/`.)
 3. **Kill and migrate via the UI.** Kill the step-1 session from the sidebar
    menu (it usually would have exited on its own from credit exhaustion; killing
-   simulates that). Open its menu → **Move to account…** → **B**. The submenu
+   simulates that). Open its menu → **Continue on…** → **B**. The submenu
    lists only same-agent accounts of `P`; `A` appears **disabled** with a
    *current* hint; had `B` been the only other account and it been removed, the
-   whole submenu would be hidden. Confirm the dialog ("Move this session to B?
+   whole submenu would be hidden. Confirm the dialog ("Continue on B?
    The conversation continues under that account's credentials.") → **Move
    session**. A success toast appears; the session's account label in the
    sidebar flips to `B` and it returns to running/waiting-input.
