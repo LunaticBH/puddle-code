@@ -38,11 +38,23 @@ function mathIsDisplay(token: Token): boolean {
   );
 }
 
+/**
+ * - `editor`: the file preview. Raw HTML passes to DOMPurify, bare URLs link,
+ *   and blocks carry source lines for scroll sync.
+ * - `terminal`: rich terminal output. No raw HTML, no images, http(s) links
+ *   only, and no bare-URL linking (the terminal owns plain URLs).
+ * - `chat`: Claude's replies in the chat (chat-mode C9). As `terminal`, but
+ *   bare URLs link, since nothing else in the chat finds them.
+ */
+type MarkdownPolicy = 'editor' | 'terminal' | 'chat';
+
 /** Independent policies share the same Markdown extensions and typesetters. */
-function createMarkdownParser(terminal = false) {
+function createMarkdownParser(policy: MarkdownPolicy = 'editor') {
+  const terminal = policy === 'terminal';
+  const editor = policy === 'editor';
   const parser = new MarkdownIt({
     breaks: false,
-    html: !terminal,
+    html: editor,
     // Native terminal candidates own plain URLs (including quoting and wraps).
     // Markdown links/autolinks still parse; private styling markers must never
     // teach Markdown's auto-linkifier a different terminal URL boundary.
@@ -50,7 +62,7 @@ function createMarkdownParser(terminal = false) {
     typographer: false,
   });
 
-  if (terminal) {
+  if (!editor) {
     parser.disable('image');
     parser.validateLink = (href) => /^https?:\/\//i.test(href);
   }
@@ -117,7 +129,7 @@ function createMarkdownParser(terminal = false) {
    * the real, reflowed DOM just as VS Code's Markdown preview does.
    */
   parser.core.ruler.after('github-alerts', 'puddle_source_lines', (state) => {
-    if (terminal) return;
+    if (!editor) return;
     for (const token of state.tokens) {
       if (!token.map || token.hidden || token.tag === '' || token.nesting < 0) continue;
       token.attrSet(SOURCE_LINE_ATTRIBUTE, String(token.map[0] + 1));
@@ -157,6 +169,7 @@ function createMarkdownParser(terminal = false) {
 
 const parser = createMarkdownParser();
 let terminalParser: ReturnType<typeof createMarkdownParser> | undefined;
+let chatParser: ReturnType<typeof createMarkdownParser> | undefined;
 
 /**
  * Markdown → annotated HTML for the preview (SPEC §8). Sanitisation remains
@@ -175,7 +188,7 @@ export function terminalMarkdownToHtml(
   text: string,
   cleanLink: (href: string) => string = (href) => href,
 ): string {
-  terminalParser ??= createMarkdownParser(true);
+  terminalParser ??= createMarkdownParser('terminal');
   const normalize = terminalParser.normalizeLink;
   // Rendering is synchronous. Restore the policy even if a plugin throws;
   // editor previews and subsequent terminal renders never inherit markers.
@@ -185,4 +198,18 @@ export function terminalMarkdownToHtml(
   } finally {
     terminalParser.normalizeLink = normalize;
   }
+}
+
+/**
+ * Claude's chat text (chat-mode C9, SPEC §8): Markdown with maths and Mermaid,
+ * but no raw HTML, no images and only http(s) links, because the transcript
+ * is written by a model reading untrusted input. `docId` scopes footnote
+ * anchors to one message. The caller still sanitises the result.
+ */
+export function chatMarkdownToHtml(text: string, docId?: string): string {
+  chatParser ??= createMarkdownParser('chat');
+  return chatParser.render(text, {
+    mathMacros: {},
+    ...(docId ? { docId } : {}),
+  } satisfies MarkdownEnvironment);
 }

@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
   type MouseEvent,
 } from 'react';
-import DOMPurify from 'dompurify';
+import { sanitizeMarkdownHtml } from './sanitize';
 import { useClientSettings } from '../../../../lib/settings/client-settings';
 import { currentTheme, onThemeChange } from '../../../../lib/appearance/theme';
 import { DomFindController } from '../../../find/dom-find';
@@ -21,14 +21,6 @@ import { useViewStateKey } from '../../tabs/view-state-context';
 import { countSourceLines, measureSourceAnchors, sourceLineAtOffset } from '../source-anchor-map';
 import { usePreviewAssets } from '../use-preview-assets';
 import { FindOverlay, editorLine, type TextPreviewProps } from '../preview-controls';
-
-/** External links open a new tab; worktree links navigate via ctrl/⌘-click below. */
-DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-  if (node.tagName === 'A' && /^https?:/i.test(node.getAttribute('href') ?? '')) {
-    node.setAttribute('target', '_blank');
-    node.setAttribute('rel', 'noopener noreferrer');
-  }
-});
 
 export function MarkdownPreview({
   session,
@@ -50,8 +42,9 @@ export function MarkdownPreview({
     currentTheme,
     currentTheme,
   );
+  // External links open a new tab; worktree links navigate via ctrl/⌘-click below.
   const html = useMemo(
-    () => DOMPurify.sanitize(markdownToHtml(text, documentId)),
+    () => sanitizeMarkdownHtml(markdownToHtml(text, documentId)),
     [text, documentId],
   );
   const lineCount = useMemo(() => countSourceLines(text), [text]);

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { markdownToHtml } from '../../../../src/features/editor/previews/markdown/markdown';
+import {
+  chatMarkdownToHtml,
+  markdownToHtml,
+  terminalMarkdownToHtml,
+} from '../../../../src/features/editor/previews/markdown/markdown';
 
 describe('markdownToHtml', () => {
   it('renders headings, emphasis, and links', () => {
@@ -121,5 +125,80 @@ describe('markdownToHtml', () => {
     // Sanitisation is DOMPurify's job in FilePreview (needs a browser DOM);
     // the parser itself must not be relied on to strip anything.
     expect(markdownToHtml('hello <script>alert(1)</script>')).toContain('<script>');
+  });
+});
+
+describe('chatMarkdownToHtml (chat-mode C9)', () => {
+  it('escapes raw HTML, including script and SVG, instead of passing it on', () => {
+    const html = chatMarkdownToHtml(
+      'hello <script>alert(1)</script>\n\n<svg onload="alert(1)"><circle r="4"/></svg>\n\n<b>bold</b>',
+    );
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('<svg');
+    expect(html).not.toContain('<b>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('&lt;svg onload=&quot;alert(1)&quot;&gt;');
+  });
+
+  it('renders no images', () => {
+    const html = chatMarkdownToHtml('![chart](https://example.com/chart.png)\n\n![x](data:a)');
+    expect(html).not.toContain('<img');
+  });
+
+  it('links only http and https targets', () => {
+    for (const source of [
+      '[run](javascript:alert(1))',
+      '[run](JAVASCRIPT:alert(1))',
+      '<javascript:alert(1)>',
+      '[data](data:text/html,hi)',
+      '[file](file:///etc/hosts)',
+      '[relative](./notes.md)',
+      '[mail](mailto:someone@example.com)',
+      'someone@example.com',
+    ]) {
+      const html = chatMarkdownToHtml(source);
+      expect(html, source).not.toContain('<a ');
+    }
+    expect(chatMarkdownToHtml('[site](https://example.com/a)')).toContain(
+      '<a href="https://example.com/a">site</a>',
+    );
+    expect(chatMarkdownToHtml('[site](http://example.com/)')).toContain(
+      '<a href="http://example.com/">',
+    );
+  });
+
+  it('links bare URLs', () => {
+    expect(chatMarkdownToHtml('See https://example.com/page for more.')).toContain(
+      '<a href="https://example.com/page">https://example.com/page</a>',
+    );
+  });
+
+  it('typesets maths and marks Mermaid fences for the browser', () => {
+    expect(chatMarkdownToHtml('mass $E=mc^2$ today')).toContain('class="katex"');
+    expect(chatMarkdownToHtml('$$\nx^2\n$$')).toContain('math math-display');
+    const mermaid = chatMarkdownToHtml('```mermaid\ngraph TD\n  A[<unsafe>] --> B\n```');
+    expect(mermaid).toContain('data-puddle-mermaid=""');
+    expect(mermaid).toContain('A[&lt;unsafe&gt;]');
+  });
+
+  it('keeps tables, task lists and fenced code, without editor source anchors', () => {
+    const html = chatMarkdownToHtml(
+      '| a | b |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n\n```ts\nconst x = 1;\n```',
+    );
+    expect(html).toContain('<td>1</td>');
+    expect(html).toContain('<input type="checkbox" disabled checked>');
+    expect(html).toContain('class="language-ts"');
+    expect(html).not.toContain('data-puddle-source-line');
+  });
+
+  it('scopes footnote anchors to the message', () => {
+    const html = chatMarkdownToHtml('Claim[^1].\n\n[^1]: Source.', 'msg-1');
+    expect(html).toContain('href="#fn-msg-1-1"');
+  });
+
+  it('leaves the editor and terminal policies as they were', () => {
+    expect(markdownToHtml('<b>x</b>')).toContain('<b>x</b>');
+    expect(terminalMarkdownToHtml('see https://example.com')).not.toContain('<a ');
+    expect(markdownToHtml('![x](https://example.com/a.png)')).toContain('<img');
   });
 });
