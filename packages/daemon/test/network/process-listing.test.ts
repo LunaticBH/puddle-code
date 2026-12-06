@@ -1,4 +1,7 @@
 import type { WindowsProcess, WindowsProcessListOptions } from '@puddle/shared/node/platform';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseProcessSnapshot } from '../../src/pty/foreground-process.js';
 import {
@@ -78,6 +81,45 @@ describe('processesBelow on an injected Windows table', () => {
     expect(listed.map((item) => item.pid)).toEqual([702]);
   });
 
+  it('refuses a root whose pid was reused after its identity was recorded', async () => {
+    // A sidecar recorded at creation time 2_000 exited; pid 300 now belongs to
+    // an unrelated process born at 9_000, whose own children are all younger.
+    const table = [
+      entry(300, 4, 9_000, 'unrelated.exe --token secret', 'unrelated.exe'),
+      entry(301, 300, 9_100, 'unrelated.exe --child --token secret', 'unrelated.exe'),
+      entry(400, 4, 1_000, 'node.exe -i'),
+      entry(401, 400, 1_100, 'node.exe child.js'),
+      entry(500, 4, null, 'withheld.exe', 'withheld.exe'),
+      entry(501, 500, 1_200, 'withheld.exe --child', 'withheld.exe'),
+    ];
+    const read = async () => table;
+    const pids = async (roots: Parameters<typeof processesBelow>[0]) =>
+      (await processesBelow(roots, { platform: 'win32', windowsProcesses: read })).map(
+        (item) => item.pid,
+      );
+    expect(await pids([{ pid: 300, createdAtMs: 2_000 }])).toEqual([]);
+    expect(await pids([{ pid: 300, notAfterMs: 5_000 }])).toEqual([]);
+    // The same pid given twice must satisfy every identity given for it.
+    expect(await pids([300, { pid: 300, createdAtMs: 2_000 }])).toEqual([]);
+    expect(await pids([{ pid: 400, createdAtMs: 1_000, notAfterMs: 5_000 }])).toEqual([401]);
+    // A withheld creation time cannot prove identity.
+    expect(await pids([{ pid: 500, notAfterMs: 5_000 }])).toEqual([]);
+    // Bare pids keep the unchecked walk.
+    expect(await pids([300, 500])).toEqual([301, 501]);
+  });
+
+  it('ignores root identities on POSIX, where ps gives no creation time', async () => {
+    const stdout = [
+      '  100     1   100   100 pts/0    Ss   /bin/sh',
+      '  101   100   101   101 pts/0    S+   sleep 30',
+    ].join('\n');
+    const listed = await processesBelow([{ pid: 100, createdAtMs: 1, notAfterMs: 0 }], {
+      platform: 'linux',
+      posixProcesses: async () => parseProcessSnapshot(stdout),
+    });
+    expect(listed.map((item) => item.pid)).toEqual([101]);
+  });
+
   it('reads nothing for no roots', async () => {
     let reads = 0;
     const listed = await processesBelow([], {
@@ -131,8 +173,20 @@ describe('runtimeProcessRoots', () => {
 
 describe('processesBelow under a real runtime owner', () => {
   const started: number[] = [];
+  const pidFiles: string[] = [];
   afterEach(() => {
+    // The marker child records its own pid, so it is stopped even when the
+    // listing never found it.
+    for (const file of pidFiles.splice(0)) {
+      try {
+        started.push(Number(readFileSync(file, 'utf8')));
+      } catch {
+        /* The child never started. */
+      }
+      rmSync(dirname(file), { recursive: true, force: true });
+    }
     for (const pid of started.splice(0)) {
+      if (!Number.isInteger(pid) || pid <= 0) continue;
       try {
         process.kill(pid);
       } catch {
@@ -144,7 +198,10 @@ describe('processesBelow under a real runtime owner', () => {
   it('lists a child of the main terminal with its command line', async () => {
     const { client } = await setup();
     const term = terminal(client.state);
-    const exec = process.execPath.replaceAll('\\', '\\\\');
+    const pidFile = join(mkdtempSync(join(tmpdir(), 'puddle-listing-')), 'marker.pid');
+    pidFiles.push(pidFile);
+    // Double quotes only: the POSIX line wraps the script in single quotes.
+    const script = `require("node:fs").writeFileSync(${JSON.stringify(pidFile.replaceAll('\\', '/'))}, String(process.pid)); setTimeout(() => {}, 30000)`;
     await client.request({
       placement: placement(client),
       t: 'input',
@@ -152,8 +209,8 @@ describe('processesBelow under a real runtime owner', () => {
       generation: term.generation,
       source: 'human',
       data: fixtureLine(
-        `'${process.execPath}' -e 'setTimeout(() => {}, 30000)' listing-marker &\n`,
-        `require('node:child_process').spawn('${exec}', ['-e', 'setTimeout(() => {}, 30000)', 'listing-' + 'marker'], { stdio: 'ignore' })`,
+        `'${process.execPath}' -e '${script}' listing-marker &\n`,
+        `require('node:child_process').spawn(${JSON.stringify(process.execPath)}, ['-e', ${JSON.stringify(script)}, 'listing-' + 'marker'], { stdio: 'ignore' })`,
       ),
     });
     const roots = runtimeProcessRoots(client.state!);
@@ -165,8 +222,8 @@ describe('processesBelow under a real runtime owner', () => {
       found = listed.find((item) => item.command.includes('listing-marker'));
       if (!found) await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    if (found) started.push(found.pid);
     expect(found).toBeDefined();
-    started.push(found!.pid);
     if (process.platform === 'win32') {
       expect(found!.command.startsWith('node ')).toBe(true);
       expect(found!.commandLine).toContain('listing-marker');

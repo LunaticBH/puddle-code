@@ -138,6 +138,22 @@ export interface ListedProcess {
   createdAtMs?: number | null;
 }
 
+/**
+ * A root with the identity its caller knows. On Windows a root is walked only
+ * when its table entry matches: `createdAtMs` must equal the entry's creation
+ * time (the pid has not been reused since it was recorded), and the entry
+ * must not be newer than `notAfterMs` (a time at which the caller knew the
+ * original process was alive, such as when it read the runtime's state). An
+ * entry whose creation time Windows withholds cannot match either check. A
+ * bare pid, or a root with neither field, keeps the unchecked behaviour. POSIX
+ * `ps` gives no creation time, so these fields are ignored there.
+ */
+export interface ProcessRoot {
+  pid: number;
+  createdAtMs?: number;
+  notAfterMs?: number;
+}
+
 export interface ProcessesBelowOptions {
   platform?: NodeJS.Platform;
   /** The Windows process table; a fresh read of the shared worker's by default. */
@@ -149,6 +165,14 @@ export interface ProcessesBelowOptions {
 /**
  * The pids whose processes processesBelow walks from for one runtime: its
  * terminals' PTY roots and its provider sidecars (shared runtime protocol).
+ *
+ * The two kinds age differently. A terminal's pid is set to null when it
+ * exits, so it is stale only for the snapshot-to-use race. A sidecar pid is
+ * never cleared after the sidecar exits and may name an unrelated process
+ * that later received the same pid, for any length of time. These are bare
+ * pids with no recorded identity: a caller that hands the result to anyone
+ * must check each root live, or pass it to processesBelow as a ProcessRoot
+ * with the creation time or bound it knows.
  */
 export function runtimeProcessRoots(state: Pick<RuntimeState, 'terminals' | 'agent'>): number[] {
   const roots = new Set<number>();
@@ -165,21 +189,34 @@ export function runtimeProcessRoots(state: Pick<RuntimeState, 'terminals' | 'age
  * (a recycled pid's orphan) and the children of a root missing from the
  * table are never listed. Empty roots read nothing.
  *
- * Pid reuse between the snapshot and the caller's use of the result is the
- * same accepted race as descendantsOf. The result is host-private process
- * data: callers decide what of it may leave the daemon.
+ * A bare pid root is trusted as given. A root that may have been reused
+ * before the snapshot (a sidecar pid, see runtimeProcessRoots) must come with
+ * its identity as a ProcessRoot, or Windows will list the whole subtree of
+ * whichever process holds that pid now. Pid reuse between the snapshot and
+ * the caller's use of the result is the same accepted race as descendantsOf.
+ * The result is host-private process data: callers decide what of it may
+ * leave the daemon.
  */
 export async function processesBelow(
-  roots: readonly number[],
+  rootsGiven: readonly (number | ProcessRoot)[],
   opts: ProcessesBelowOptions = {},
 ): Promise<ListedProcess[]> {
-  if (roots.length === 0) return [];
+  if (rootsGiven.length === 0) return [];
+  const identities = rootsGiven.map((root) => (typeof root === 'number' ? { pid: root } : root));
+  const roots = identities.map((root) => root.pid);
   const rootSet = new Set(roots);
   if ((opts.platform ?? process.platform) === 'win32') {
     const table = await (opts.windowsProcesses ?? listWindowsProcesses)({ fresh: true });
     const byPid = new Map(table.map((entry) => [entry.pid, entry]));
+    // A root whose entry fails its identity is not walked; when the same pid
+    // is given twice, every identity given for it must hold.
+    const refused = new Set<number>();
+    for (const root of identities) {
+      if (!rootMatches(root, byPid.get(root.pid))) refused.add(root.pid);
+    }
+    const walked = roots.filter((pid) => !refused.has(pid));
     const listed: ListedProcess[] = [];
-    for (const pid of windowsDescendants(roots, table)) {
+    for (const pid of windowsDescendants(walked, table)) {
       const entry = byPid.get(pid);
       if (rootSet.has(pid) || !entry) continue;
       listed.push({
@@ -213,4 +250,13 @@ export async function processesBelow(
     }
   }
   return listed;
+}
+
+function rootMatches(root: ProcessRoot, entry: WindowsProcess | undefined): boolean {
+  if (root.createdAtMs === undefined && root.notAfterMs === undefined) return true;
+  const created = entry?.createdAtMs ?? null;
+  if (created === null) return false;
+  if (root.createdAtMs !== undefined && created !== root.createdAtMs) return false;
+  if (root.notAfterMs !== undefined && created > root.notAfterMs) return false;
+  return true;
 }
