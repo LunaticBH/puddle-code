@@ -438,6 +438,22 @@ Each package adds its test files, the harness and the result here.
 - `pnpm typecheck` and `pnpm lint` exit 0.
 - The UI-preview parity fixture now compares MCP servers: `work` has one in sync, and `personal` has one not applied yet and one of its own. `packages/web/test/dev/profile-parity.mjs` checks that the server not applied yet has no action, the account's own server offers only "Make this the shared version", its dialogue says each account receives it once no session runs there, and confirming sends one adopt with category `mcp_servers` and the digests shown. Run against `vite --mode ui-preview` in the WSL clone, with `chromium.launch` pointed at the installed headless shell build through a preload kept outside the repository. Nothing was downloaded. Seen failing first with the previous fixture (the in-sync count did not match). `test/settings/parity.test.ts` and `test/lib/queries/parity-queries.test.ts` pass.
 
+### Browser check of the parity panel and the move dialog's capacity line (2026-12-06, UI-only preview)
+
+- Run with `vite --mode ui-preview` from the Linux clone on the fixture pages `test/dev/profile-parity-fixture.html` and `test/dev/migration-preflight-fixture.html`. A scratch script drove the installed headless Chromium and saved pictures, which were looked at: the panel at 1280 by 900 and 375 by 812 in dark and light, the dialog at 1280 by 800 in dark.
+- "Compare accounts" opens under the account list with its note that reading starts Claude Code once per account. The tray reads Refresh, Apply shared config and Check connectors.
+- Each account is one outlined island. `work` shows "Logged in", "62% left", its retention, the usage window and "5 items in sync". `personal` shows "Not logged in", "Capacity unknown" and seven items with their category and state. Only the items the daemon accepts an action for carry buttons, and the two MCP servers match the P16 rule: `github` (not applied yet) has none, `local-db` (only in this account) has "Make this the shared version".
+- Both themes read clearly and nothing scrolls sideways at either width. At phone width the item buttons wrap under their item. The console stayed free of errors.
+- The move dialog shows "personal has 62% left in its tightest usage window." above the turn warning.
+- Not covered by hand: pressing any action, the confirmation dialogs, the connectors answer and its link, the changed-item path, and a host older than 28.44. The repository's browser scripts cover those against fixture data. No real host produced a report.
+
+### Batch run after P15a, P15b and P16 (2026-12-06, same clone)
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 755 test files passed, 3 failed and 16 skipped. 5691 tests passed, 4 failed and 43 skipped.
+- `legacy-transition` and `executable` are in the recorded baseline. `huddle/operations/spawns/feedback` failed once under load and passed 3 of 3 runs alone. It is the timing flake recorded after P7.
+- `pnpm test:e2e`: 8 files passed and 1 skipped, 26 tests passed and 1 skipped.
+
 ## Manual script
 
 Not ready. The outline is in section 9 of the roadmap. It must not be handed over as written: `scripts/install.sh:590` writes a fixed `~/.config/systemd/user/puddled.service` whose `ExecStart` is `%h/.puddle/bin/current/puddled`, whatever `PUDDLE_HOME` says. On a host that already runs the owner's real daemon, a launch with only a temporary `PUDDLE_HOME` may overwrite that unit, and ports 7433 and 7434 may collide. The run therefore needs a throwaway `HOME` as well as a throwaway `PUDDLE_HOME`, with the real daemon stopped. It happens last, on the `integration` branch, on the owner's Windows machine or in WSL (roadmap D11). P18 makes it safe and fills in the steps:
