@@ -882,3 +882,53 @@ running Windows owner, which needs S2-9.
   retirement-fence fix, now runs on Windows and passes. One case is an open question, not a known
   limitation: `state/theme.test.ts` never sees the owner's OSC 10/11 colour reply through ConPTY
   (not yet diagnosed).
+
+### Re-checks of S2-7, S2-8 and S2-9, and the merge of upstream v0.5.11 (2026-12-06)
+
+Linux, Ubuntu 24.04 under WSL2 with Node 22.23.5, after each package's review fixes: install,
+typecheck, lint, build, then the whole test suite in five shards. Typecheck, lint and build passed
+every time.
+
+| Package | Tip        | Test files                        | Failing files not in the upstream baseline                                    |
+| ------- | ---------- | --------------------------------- | ----------------------------------------------------------------------------- |
+| S2-7    | `69d5c7c6` | 763 passed, 2 failed, 21 skipped  | none                                                                          |
+| S2-8    | `3b26826d` | 6 failed (22 failing cases added) | `supervision/windows/owners`, `huddle/operations/owner-mailbox`               |
+| S2-9    | `fefed3c4` | 764 passed, 5 failed, 23 skipped  | `supervision/windows/owners`, `runtime/lifecycle/windows-launch`              |
+
+- `owner-mailbox` timed out once under load and passed 6 of 6 runs alone on both tips. It is a
+  timing flake.
+- `owners` and `windows-launch` were real failures on Linux, in tests this branch added, and failed
+  every run alone. The batch's own check missed them because it compared each package with the
+  package before it. Both were test set-up faults, not product faults. `owners.test.ts` created a
+  runtime record directory without a private mode, which the private storage check refuses on
+  POSIX. `windows-launch.test.ts` removed `process.getuid` from the whole process while a POSIX
+  helper still needed it. It now passes an invalid uid to the one call under test. Fixed in
+  `18c9e2ce`, `1a683575` and `f6723202`: the two files pass on Linux (44 of 44 tests) and their
+  neighbours pass (20 files, 145 tests, 4 files skipped). No production code changed.
+
+Windows, on this machine at `fefed3c4`, run again after the three packages: typecheck, lint and
+build pass. The shared tests pass (54 files, 445 tests). `windows-pty-teardown.test.ts` alone
+passes 24 of 24. The daemon gate (239 files, both lists identical) passed its first two parts. The
+third had one failure in `huddle/triggers/git/controller.test.ts`, where `git init` was killed
+while the machine was under load from another run. The branch does not touch that file, and it
+passed in the run below.
+
+Upstream released v0.5.11 during the batch (`4c18c7df`: detached Codex forks and fresh chats). It
+is merged in `3fa6a2f1`. The one conflict was `packages/shared/PROTOCOL.md`, where both sides added
+a paragraph at the top, and both are kept. The application protocol stays 28.36 and the runtime
+protocol 1.3.
+
+At the merged tip `3fa6a2f1`:
+
+- Windows: install, typecheck, lint and build pass. The shared tests pass (54 files, 445 tests).
+  The daemon gate passes in three parts (239 files, 1684 tests passed, 83 skipped, none failed).
+  `windows-pty-teardown.test.ts` alone passes 24 of 24.
+- Linux: typecheck, lint and build pass. The whole suite in five shards: 766 test files passed, 3
+  failed and 24 skipped. 5600 tests passed, 4 failed and 196 skipped. `huddle/authoring/executable`
+  and `updates/continuity/legacy-transition` are in the upstream baseline.
+  `huddle/operations/two-agents` failed with `SqliteError: database is locked`, the upstream race
+  described under the earlier re-checks, and passed 3 of 3 runs alone.
+
+Still not run for real on this machine: PowerShell 7 (`pwsh.exe` is not installed), a host in
+ConstrainedLanguage mode, logoff, reboot and Fast Startup, an elevated supervisor, a
+second-account squatter, and a WMI-started owner end to end through a real daemon.
