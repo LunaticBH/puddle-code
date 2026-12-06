@@ -240,16 +240,27 @@ export const claudeCode: AgentAdapter = {
     // `auth status` with the usage probe's scrubbed environment, so an API key
     // in the daemon's environment cannot describe the wrong login (D9).
     // checkLoggedIn keeps the daemon's environment for owners who launch on a key.
+    // Only an answer that ran and parsed says logged in or out: a timeout, a
+    // non-zero exit, a missing binary or unreadable output throws a fixed error,
+    // so callers report a failed check and no output reaches a message. Verified
+    // on 2.1.303: `auth status` exits 0 with `"loggedIn": false` when logged out.
+    let stdout: string;
     try {
-      const { stdout } = await execFileAsync('claude', ['auth', 'status'], {
+      ({ stdout } = await execFileAsync('claude', ['auth', 'status'], {
         env: scrubbedClaudeEnv(account.config_dir),
         timeout: 15_000,
-      });
-      const status = JSON.parse(stdout) as { loggedIn?: boolean };
-      return status.loggedIn === true;
+      }));
     } catch {
-      return false;
+      throw new Error('claude auth status did not complete');
     }
+    let loggedIn: unknown;
+    try {
+      loggedIn = (JSON.parse(stdout) as { loggedIn?: unknown } | null)?.loggedIn;
+    } catch {
+      loggedIn = undefined;
+    }
+    if (typeof loggedIn !== 'boolean') throw new Error('claude auth status answer unreadable');
+    return loggedIn;
   },
 
   connectors: { manageUrl: CLAUDE_CONNECTORS_URL, list: listClaudeConnectors },

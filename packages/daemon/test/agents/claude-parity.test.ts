@@ -89,11 +89,25 @@ describe('Claude subscription login check', () => {
     expect(calls(target).map(([env, , args]) => [env, args])).toEqual([['', 'auth status']]);
   });
 
-  it('reads a logged-out or unparsable answer as not logged in', async () => {
+  it('reads a logged-out answer as not logged in', async () => {
     expect(
       await claudeCode.checkSubscriptionLogin!(account([`printf '{"loggedIn": false}\\n'`])),
     ).toBe(false);
-    expect(await claudeCode.checkSubscriptionLogin!(account([`printf 'not json\\n'`]))).toBe(false);
+  });
+
+  it('throws a fixed error, never the output, when the check itself fails', async () => {
+    for (const script of [
+      `printf 'not json MARKER\\n'`,
+      `printf '{"other": true}\\n'`,
+      `printf '{"loggedIn": true}\\n'; echo 'MARKER' >&2; exit 3`,
+    ]) {
+      const failure = await claudeCode.checkSubscriptionLogin!(account([script])).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(failure, script).toBeInstanceOf(Error);
+      expect(String((failure as Error).message)).not.toContain('MARKER');
+    }
   });
 });
 

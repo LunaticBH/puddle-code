@@ -116,6 +116,8 @@ afterEach(() => {
 
 interface FakeAccount {
   loggedIn?: boolean;
+  /** Replaces the `auth status` answer with these shell commands. */
+  auth?: string;
   /** Lines `claude -p /usage` prints. */
   usage?: string[];
   /** Lines `claude mcp list` prints. */
@@ -140,7 +142,7 @@ function account(profileId: string, label: string, fake: FakeAccount = {}): Acco
     join(dir, 'fake-claude.sh'),
     [
       'case "$1" in',
-      `  auth) printf '{"loggedIn": ${fake.loggedIn ?? true}}\\n' ;;`,
+      `  auth) ${fake.auth ?? `printf '{"loggedIn": ${fake.loggedIn ?? true}}\\n'`} ;;`,
       `  -p) printf '${shellText(fake.usage ?? [])}\\n' ;;`,
       `  mcp) printf '${shellText(fake.mcp ?? [])}\\n' ;;`,
       'esac',
@@ -390,6 +392,25 @@ describe('GET /api/profiles/:id/parity', () => {
     expect(warn.mock.calls.flat().join(' ')).not.toContain('MARKER');
   });
 
+  it('reports a login check that fails as failed, not as logged out', async () => {
+    const p = profile();
+    const crashed = account(p, 'crashed', { auth: `echo MARKER-err >&2; exit 3` });
+    const garbled = account(p, 'garbled', { auth: `printf 'MARKER-out\\n'` });
+    const fine = account(p, 'fine', { usage: ['Current session: 20% used'] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const reply = await parity(p);
+
+    expect(reply.accounts.map((a) => [a.account_id, a.login_check, a.logged_in])).toEqual([
+      [crashed.id, 'failed', null],
+      [garbled.id, 'failed', null],
+      [fine.id, 'checked', true],
+    ]);
+    expect(reply.accounts[2]!.usage.remaining_percentage).toBe(80);
+    expect(calls(crashed).some((call) => call.args.startsWith('-p'))).toBe(false);
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('MARKER');
+  });
+
   it('refuses a missing or unknown agent and an unknown profile', async () => {
     const p = profile();
     expect((await app.request(`/api/profiles/${p}/parity`)).status).toBe(400);
@@ -430,5 +451,18 @@ describe('POST /api/profiles/:id/parity/connectors', () => {
     ]);
     expect(calls(out).some((call) => call.args.startsWith('mcp'))).toBe(false);
     expect([...calls(full), ...calls(bare)].every((call) => call.env === '')).toBe(true);
+  });
+
+  it('answers failed, not logged out, when the login check fails', async () => {
+    const p = profile();
+    const crashed = account(p, 'crashed', { auth: 'exit 3', mcp: MCP_LIST });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const reply = await connectors(p);
+
+    expect(reply.accounts).toEqual([
+      { account_id: crashed.id, connectors: { state: 'failed', names: [], missing: [] } },
+    ]);
+    expect(calls(crashed).some((call) => call.args.startsWith('mcp'))).toBe(false);
   });
 });

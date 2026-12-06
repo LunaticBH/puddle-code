@@ -2610,7 +2610,8 @@ export interface AgentAdapter {
     worktree: string,
   ): Promise<{ command: string; args: string[] }[]>;
   // The account's own subscription login, ignoring API credentials in the daemon's
-  // environment (§5 Profile parity, 28.44). Never used to refuse a launch.
+  // environment (§5 Profile parity, 28.44). Never used to refuse a launch. Throws when the
+  // check could not run or its answer could not be read, so callers report a failed check.
   checkSubscriptionLogin?(account: AccountRow): Promise<boolean>;
   // Effective transcript retention in days, read without writing; null when unreadable.
   transcriptRetentionDays?(account: AccountRow): number | null;
@@ -2801,13 +2802,14 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            # names, states and digests only, never content. 409 shared_config_off while the setting is off. 404 for an account of another profile or an item the agent does not manage.
            # 409 shared_item_absent (nothing to copy from), shared_item_conflict (a symlink, directory or oversized entry), shared_item_changed (a side changed meanwhile, nothing discarded),
            # foreign_config_dir, corrupt_ledger and ledger_contended (another writer kept changing the ledger before anything was written).
-           GET  /api/profiles/:id/parity?agent=<id>             # (28.44, §5 Profile parity) per account of that agent: {account_id, label, logged_in, login_check, retention_days, usage, config, connectors}
-           # live scrubbed login check after the retention floor; usage windows, live report and remaining capacity; every shared config category, names, states and digests only
-           POST /api/profiles/:id/parity/connectors?agent=<id>  # (28.44) on request only: connector names per logged-in account and what each lacks → {agent_type, connectors_url, accounts: [{account_id, connectors}]}
-           # 400 without agent, 404 for an unknown profile or agent. Local and SSH only.
            # A ledger write that fails after a file was replaced is logged, not refused: the reply reports the write, and the next apply records it. Local/SSH only, not on the remote allowlist (§5)
            # apply answers 400 invalid_shared_config, writing nothing, when the shared folder holds an overlay Puddle refuses (claude-code: a settings.json that is not a JSON object,
            # a symlink, or a key among hooks, statusLine, cleanupPeriodDays, __proto__, or a value a known Claude rule refuses). The message names the key, never its value
+           GET  /api/profiles/:id/parity?agent=<id>             # (28.44, §5 Profile parity) per account of that agent: {account_id, label, logged_in, login_check, retention_days, usage, config, connectors}
+           # live scrubbed login check after the retention floor (a check that times out, exits non-zero or prints no readable answer is login_check failed, never logged out);
+           # usage windows, live report and remaining capacity; every shared config category, names, states and digests only
+           POST /api/profiles/:id/parity/connectors?agent=<id>  # (28.44) on request only: connector names per logged-in account and what each lacks → {agent_type, connectors_url, accounts: [{account_id, connectors}]}
+           # 400 without agent, 404 for an unknown profile or agent. Local and SSH only.
            GET  /api/profiles/:id/state      PUT (the profile's ui_state JSON — one workspace shared across its projects; debounced writes; 404 no_state until first write, no cross-profile seeding — §11)
            POST /api/profiles/:id/untitled   # new worktree-agnostic draft in profiles/<id>/untitled/ → {name: untitled-<n>.md} (10.3, §8)
            GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # draft content round-trip; the name pattern is the traversal guard

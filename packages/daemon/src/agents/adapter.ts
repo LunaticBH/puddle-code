@@ -417,6 +417,9 @@ export interface AgentAdapter {
    * "Profile parity"). Used by the parity check and continue target selection,
    * never to refuse a launch: an owner who runs on an API key is logged out by
    * this check and still launches. Absent → those callers use `checkLoggedIn`.
+   * Resolves only with an answer the agent gave. A check that could not run or
+   * whose answer could not be read throws an error whose message holds no
+   * command output, so callers report it as failed rather than logged out.
    */
   checkSubscriptionLogin?(account: Account): Promise<boolean>;
   /**
