@@ -23,6 +23,8 @@ function fakeDaemon(initial: TranscriptEntry[]) {
   const daemon = {
     entries: [...initial],
     calls: [] as ChatPageQuery[],
+    /** Runs once, right after the next page was read. */
+    afterRead: null as (() => void) | null,
     async fetchPage(query: ChatPageQuery): Promise<TranscriptPageResponse> {
       daemon.calls.push(query);
       const search = new URLSearchParams();
@@ -30,6 +32,9 @@ function fakeDaemon(initial: TranscriptEntry[]) {
       if (query.after) search.set('after', query.after);
       search.set('limit', String(query.limit));
       const response = previewTranscriptReply(daemon.entries, search);
+      const after = daemon.afterRead;
+      daemon.afterRead = null;
+      after?.();
       const body = await response.json();
       if (!response.ok)
         throw Object.assign(new Error('refused'), {
@@ -110,15 +115,49 @@ describe('live chat transcript', () => {
     },
   );
 
-  it('catches up with one pull when subscribed again, and not before the first page', async () => {
+  it('catches up once the first page is shown when subscribed while it loads', async () => {
     const daemon = fakeDaemon(conversation(2));
     const chat = new ChatStore({ fetchPage: (query) => daemon.fetchPage(query), pageLimit: 10 });
     const source = fakeSource();
     followTranscript(chat, 'session-1', source);
-    // Subscribed while the first page is still loading: that load reads the file.
+    // Subscribed while the first page is still loading. Claude writes its last
+    // lines after that page was read and before the follower's first pass,
+    // which takes them as its baseline and sends no hint for them.
+    daemon.afterRead = () => daemon.entries.push(...conversation(2, 2));
     const loading = chat.ensureLoaded();
     source.handlers.get('session-1')!.onSubscribed?.();
     await loading;
+    await vi.waitFor(() => expect(daemon.calls).toHaveLength(2));
+    await chat.idle();
+    expect(daemon.calls[1]).toMatchObject({ after: expect.any(String) });
+    expect(ids(chat)).toEqual(['u0', 'a1', 'u2', 'a3']);
+    // Only once: later snapshots ask nothing more.
+    chat.setReading('older');
+    chat.setReading('newest');
+    await chat.idle();
+    expect(daemon.calls).toHaveLength(2);
+    chat.dispose();
+  });
+
+  it('asks nothing after release when subscribed before the first page', async () => {
+    const daemon = fakeDaemon(conversation(2));
+    const chat = new ChatStore({ fetchPage: (query) => daemon.fetchPage(query), pageLimit: 10 });
+    const source = fakeSource();
+    const release = followTranscript(chat, 'session-1', source);
+    source.handlers.get('session-1')!.onSubscribed?.();
+    release();
+    await chat.ensureLoaded();
+    await chat.idle();
+    expect(daemon.calls).toEqual([{ limit: 10 }]);
+    chat.dispose();
+  });
+
+  it('catches up with one pull when subscribed again', async () => {
+    const daemon = fakeDaemon(conversation(2));
+    const chat = new ChatStore({ fetchPage: (query) => daemon.fetchPage(query), pageLimit: 10 });
+    const source = fakeSource();
+    followTranscript(chat, 'session-1', source);
+    await chat.ensureLoaded();
     await chat.idle();
     expect(daemon.calls).toEqual([{ limit: 10 }]);
     daemon.entries.push(...conversation(2, 2));
