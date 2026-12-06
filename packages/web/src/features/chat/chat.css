@@ -1,0 +1,29 @@
+/* The chat (chat-mode C9, SPEC §8). Claude's prose reuses the Markdown preview's
+   metrics (.md-preview) with primary text, and a message's first and last block
+   sit flush with its turn. No boxes around messages (HUMANS.md): only the soft
+   fill of the owner's own messages. */
+.chat-prose {
+  color: var(--text-primary);
+}
+.chat-prose > :first-child {
+  margin-top: 0;
+}
+.chat-prose > :last-child {
+  margin-bottom: 0;
+}
+
+/* A user message keeps its own line breaks and never widens the column. */
+.chat-user-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Secondary lines brighten on hover, without a border or a fill. The app's
+   reduced-motion rules (app.css) remove the transition. */
+.chat-secondary {
+  color: var(--text-muted);
+  transition: color 120ms ease;
+}
+.chat-secondary:hover {
+  color: var(--text-secondary);
+}

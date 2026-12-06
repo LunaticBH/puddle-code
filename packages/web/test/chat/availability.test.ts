@@ -51,12 +51,12 @@ describe('chat availability', () => {
   it('refuses shells, huddles, other agents and unknown sessions', () => {
     expect(chatAvailability({ kind: 'terminal', agent_type: null }, v46)).toBe('unavailable');
     // A shell running Claude in the foreground is still a shell.
-    expect(
-      chatAvailability(
-        { kind: 'terminal', agent_type: null, detected_agent_type: 'claude-code' },
-        v46,
-      ),
-    ).toBe('unavailable');
+    const shellWithClaude = {
+      kind: 'terminal',
+      agent_type: null,
+      detected_agent_type: 'claude-code',
+    } as const;
+    expect(chatAvailability(shellWithClaude, v46)).toBe('unavailable');
     expect(chatAvailability({ kind: 'huddle', agent_type: null }, v46)).toBe('unavailable');
     for (const agent of ['codex', 'gemini', 'opencode'])
       expect(
@@ -88,14 +88,14 @@ describe('resolving what a tab shows', () => {
 });
 
 describe('the agent session view setting', () => {
-  it('opens the terminal by default until the chat shows the conversation (C9)', () => {
-    expect(DEFAULT_AGENT_SESSION_VIEW).toBe('terminal');
-    expect(agentSessionViewOf(DEFAULT_CLIENT_SETTINGS)).toBe('terminal');
+  it('opens the chat by default now that it shows the conversation (C9)', () => {
+    expect(DEFAULT_AGENT_SESSION_VIEW).toBe('chat');
+    expect(agentSessionViewOf(DEFAULT_CLIENT_SETTINGS)).toBe('chat');
   });
 
   it('stores no value until one is chosen, so a later default reaches every browser', () => {
     // Every settings change writes the whole snapshot. A stored default would pin
-    // today's Terminal and C9's switch to Chat would never reach that browser.
+    // the old Terminal default and C9's switch to Chat would never reach that browser.
     expect('agentSessionView' in DEFAULT_CLIENT_SETTINGS).toBe(false);
     expect(JSON.stringify(DEFAULT_CLIENT_SETTINGS)).not.toContain('agentSessionView');
     expect(agentSessionViewOf({ agentSessionView: 'chat' })).toBe('chat');

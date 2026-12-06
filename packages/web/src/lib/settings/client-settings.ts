@@ -118,12 +118,12 @@ export function reconcileTerminalScrollback(
 
 /**
  * What an agent session tab opens in when neither the tab nor the browser has
- * chosen. Terminal until the chat shows the conversation: the chat is an empty
- * shell until C9 renders the transcript, and C9 turns this to Chat (SPEC §8,
- * chat-mode roadmap section 3.7 asks for Chat). Browsers that never chose
- * follow the change, because the choice is stored only when made.
+ * chosen: the chat, now that it renders the transcript (chat-mode C9, SPEC §8,
+ * roadmap section 3.7). It was Terminal while the chat was an empty shell.
+ * Browsers that never chose follow the change, because the choice is stored
+ * only when made.
  */
-export const DEFAULT_AGENT_SESSION_VIEW: TerminalTabView = 'terminal';
+export const DEFAULT_AGENT_SESSION_VIEW: TerminalTabView = 'chat';
 
 /** The view an absent tab `view` follows: the browser's choice, else the default. */
 export function agentSessionViewOf(

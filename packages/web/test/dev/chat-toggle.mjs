@@ -65,7 +65,9 @@ try {
   assert.equal(await shownTerminal.count(), 0, 'The pane does not show the terminal');
   // The shell in the same pane is a background tab: paused, so not attached at all.
   assert.equal((await forSession(shell, 'attach')).length, 0);
-  assert.match(await chat.innerText(), /The terminal holds all of it/);
+  // The chat shows the preview's synthetic conversation (C9).
+  await chat.getByRole('article', { name: 'You' }).first().waitFor();
+  assert.match(await chat.innerText(), /How is the preview workspace laid out\?/);
   assert.equal(await chat.getAttribute('data-notification-session'), agent);
 
   // Mark the stable terminal container. It must survive every toggle unchanged.

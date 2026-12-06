@@ -375,6 +375,47 @@ export function previewTranscriptReply(
   );
 }
 
+/** The long, invented reply at the end of the sample conversation. */
+export const PREVIEW_LONG_REPLY = [
+  '## The preview layout',
+  '',
+  'The workspace has three columns. Each one has a single job:',
+  '',
+  '1. The **navigator** on the left lists files, search results and changes.',
+  '2. The **tiling centre** holds editors, terminals and this chat.',
+  '3. The **session list** on the right names every conversation.',
+  '',
+  '| Column | Holds | Collapses |',
+  '| --- | --- | --- |',
+  '| Left | Files, search, changes | to a rail |',
+  '| Centre | Editors, terminals, chats | never |',
+  '| Right | Sessions | to a rail |',
+  '',
+  '```mermaid',
+  'graph LR',
+  '  Navigator --> Centre',
+  '  Centre --> Sessions',
+  '  Sessions --> Centre',
+  '```',
+  '',
+  'If each column takes a share $w_i$ of the width, the shares always add up:',
+  '',
+  '$$',
+  '\\sum_{i=1}^{3} w_i = 1',
+  '$$',
+  '',
+  'A pane split is a tree, written like this:',
+  '',
+  '```ts',
+  "type Node = { kind: 'leaf'; tabs: string[] } | { kind: 'split'; children: Node[] };",
+  '```',
+  '',
+  'Raw markup such as <script>alert(1)</script> and <b>bold tags</b> stays text, ',
+  'an image like ![diagram](https://example.com/diagram.png) is not loaded, ',
+  'and [a script link](javascript:alert(1)) is not a link.',
+  'The layout guide lives at https://example.com/layout for later.',
+].join('\n');
+
 /**
  * The preview's sample conversation: a question, a reply with thinking and
  * parallel tool calls, a slash command with its output, a compaction and a
@@ -413,5 +454,12 @@ export const previewConversation: TranscriptEntry[] = (() => {
       chatEntry.assistant(`a${turn}`, next(), `Sample answer ${turn + 1}.`, `msg-q${turn}`),
     );
   }
+  // A long reply for the chat's rendering (C9): a table, maths, a diagram,
+  // code, links, and markup the chat policy must show as text.
+  entries.push(
+    chatEntry.user('u-long', next(), 'Draw the preview layout as a diagram\nand explain it.'),
+  );
+  entries.push(chatEntry.thinking('long-think', next(), 'Sketch it first.', 'msg-long'));
+  entries.push(chatEntry.assistant('long-text', next(), PREVIEW_LONG_REPLY, 'msg-long'));
   return entries;
 })();
