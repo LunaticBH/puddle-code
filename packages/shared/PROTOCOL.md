@@ -53,6 +53,14 @@ and pulls from its own cursor. An older daemon answers both client messages with
 refuses both messages and the daemon refuses them for profile leases. No runtime, database or
 remote-framing version changes.
 
+Also on 28.47, which `events` an `after` page carries changed. A page that reaches the end now
+holds the newest events with no lower bound, so a switch, migration or resume recorded since the
+client's last page arrives even when it is older than the new lines or comes with none. The
+client drops events older than its window and merges duplicates by `id`. The shape is unchanged.
+A client that does not filter would draw such an event at the top of its window, at its own time.
+This changed before 28.47 was released, so it shares its number: every released client speaks
+28.36 or older and never reads transcript pages.
+
 Application **28.46** adds three optional fields for chat mode. A terminal tab ref
 (`tabRefSchema`, so also `ui_state` layout trees) may carry `view`, `chat` or `terminal`
 (`terminalTabViewSchema`). It is not part of tab identity. An older daemon or desktop shell
