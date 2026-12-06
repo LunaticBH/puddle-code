@@ -1026,3 +1026,47 @@ case run under an injected platform) are to be run there. No real agent CLI was 
 is the only shim shape exercised (pnpm and Bun shims are unverified). The ConPTY window title,
 which the console host sets to the programme path and the daemon stores as `osc_title`, is an
 open stage 2 question.
+
+### S3-3 Hook, turn-hook and status line commands for Windows
+
+Built in `fee608b1` on top of `b1dc6fc1`:
+
+- On Windows the account-wide V1 dispatchers have Node twins, `puddle-hooks-v1.mjs` and
+  `puddle-claude-hooks-v2.mjs`, generated from the same allowlist as the `/bin/sh` ones
+  (`MANAGED_HOOK_HELPERS`). With `PUDDLE_AGENT_HELPER_DIR` set they spawn the pinned helper on
+  `PUDDLE_AGENT_HELPER_NODE` and fail rather than fall back. Without it the account helper runs
+  on the writer's Node. The Claude twin exits 0 for a background copy, since job attachment is
+  refused on Windows.
+- Claude hooks and turn hooks use Claude's exec form through `claudeHookEntry` (chat-mode seam 1,
+  with `MANAGED_HOOK_HELPERS` and `managedHookEntry`). The Claude status line
+  (`claudeStatusLineCommand`, chat-mode seam 2) and Gemini hooks use `windowsShellCommand`: bare
+  `/` tokens when every token is plain, else System32 Windows PowerShell with `-EncodedCommand`.
+- POSIX dispatchers and settings entries are unchanged, pinned by SHA-256 under injected `linux`
+  and `darwin` in `managed-helpers-posix-invariance.test.ts`.
+
+Run on Windows at `fee608b1`: typecheck and lint pass, the shared tests pass (54 files, 445
+tests), `windows-hook-commands.test.ts` passes 30 of 30 with real runs through the exec form, cmd.exe,
+Windows PowerShell 5.1 and Git Bash against a real `RuntimeSignals` server and pinned helpers, with
+an account path holding `'`, a backtick, `$(...)`, spaces and non-ASCII characters and a writer
+Node copied to a different path from the pinned one. Each of the six files joining the gate passed
+alone three times. The gate is now 282 files and passes in three parts (2057 tests passed, 95
+skipped). Owner shutdown, PtyManager and the ConPTY lifecycle were not touched, so
+`windows-pty-teardown.test.ts` was not rerun.
+
+One sample each on this machine, each including a Node start and the signal POST: exec form about
+480 ms (the first run of the copied `node.exe`), plain through cmd.exe 320 ms, Windows PowerShell
+550 ms and Git Bash 290 ms, encoded through cmd.exe 560 ms, Windows PowerShell 925 ms and Git Bash
+540 ms. An outer PowerShell `-Command` reported the helper's exit 3 as 1, as section 4 of the plan
+recorded.
+
+Skips added on Windows, each with its reason in the test: the two Claude job router cases in
+`claude-code/job-hooks.test.ts` (job attachment is refused on Windows, and a Windows case checks the
+twin's refusal instead), and six OpenCode cases in `opencode-gemini.test.ts` that spell XDG roots
+and worktrees as POSIX paths (S3-7).
+
+Not verified: the every-OS cases on Linux and macOS (the invariance digests, the
+`windowsShellCommand` and recognition cases, and the converted dispatch, status line and hook
+cases) are to be run there. No real Claude Code or Gemini CLI ran a hook: which shell Claude Code
+2.1.303 picks for the status line, exec-form hooks during real turns, and Gemini's real hook shell
+remain manual checks with signed-in accounts. PowerShell 7 is not installed here, so `pwsh` as the
+outer shell was not run.
