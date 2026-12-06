@@ -335,14 +335,16 @@ describe('TranscriptService', () => {
     await until(() => started === 4);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(started).toBe(4);
+    // The first gate belongs to whichever page reached its build first, which
+    // need not be pages[0], so wait for any page to finish.
     gates.shift()!();
     await until(() => started === 5);
-    await expect(pages[0]).resolves.toMatchObject({ agent_session_ref: REF });
+    await expect(Promise.race(pages)).resolves.toMatchObject({ agent_session_ref: REF });
 
     const more = Array.from({ length: 32 }, () => service.page(SESSION, {}));
     // Four running and thirty-two waiting: the thirty-seventh is refused at once.
     expect((await errorOf(service.page(SESSION, {}))).code).toBe('transcript_busy');
-    const rest = [...pages.slice(1), ...more];
+    const rest = [...pages, ...more];
     let finished = 0;
     for (const promise of rest)
       promise.then(
