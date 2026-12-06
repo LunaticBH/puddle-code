@@ -36,13 +36,7 @@ import { MarkerFileSync } from '../../src/sessions/onboarding.js';
 import { SessionService, type SessionServiceDeps } from '../../src/sessions/service.js';
 import { WorktreeManager } from '../../src/worktrees/manager.js';
 import { initRepo } from './git-fixtures.js';
-
-/** Stable store-key from a worktree path (mirrors claude's escaped-cwd dir). */
-function fakeStoreKey(worktreePath: string): string {
-  let h = 5381;
-  for (let i = 0; i < worktreePath.length; i++) h = ((h << 5) + h + worktreePath.charCodeAt(i)) | 0;
-  return `fake-${(h >>> 0).toString(16)}`;
-}
+import { fakeStoreKey, withNodeFakeAgent } from './node-fake-agent.js';
 
 /**
  * A deterministic agent for tests: bash echoing its launch/resume arguments,
@@ -57,18 +51,27 @@ function fakeStoreKey(worktreePath: string): string {
  * exercisable without a real claude. The default (no options) is unchanged so
  * the rest of the suite keeps its simple marker-based conversation model.
  */
-export function fakeAdapter(
-  opts: {
-    share?: boolean;
-    binary?: string;
-    /** Hold back the first PTY output so tests can exercise `starting`. */
-    startDelayMs?: number;
-    /** Distinct id, for tests needing two agent types (e.g. cross-agent hand-off). */
-    id?: string;
-    /** Renders a transcript; absent exercises the hand-off's PTY-log fallback. */
-    exportTranscript?: AgentAdapter['exportTranscript'];
-  } = {},
-): AgentAdapter {
+export function fakeAdapter(opts: FakeAdapterOptions = {}): AgentAdapter {
+  // Windows has no bash Puddle may rely on (bare `bash` can even be the WSL
+  // launcher), so there the same fake runs as one Node script.
+  return process.platform === 'win32'
+    ? withNodeFakeAgent(bashFakeAdapter(opts), opts)
+    : bashFakeAdapter(opts);
+}
+
+export interface FakeAdapterOptions {
+  share?: boolean;
+  binary?: string;
+  /** Hold back the first PTY output so tests can exercise `starting`. */
+  startDelayMs?: number;
+  /** Distinct id, for tests needing two agent types (e.g. cross-agent hand-off). */
+  id?: string;
+  /** Renders a transcript; absent exercises the hand-off's PTY-log fallback. */
+  exportTranscript?: AgentAdapter['exportTranscript'];
+}
+
+/** The POSIX fake: bash scripts echoing their arguments. */
+function bashFakeAdapter(opts: FakeAdapterOptions): AgentAdapter {
   const base: AgentAdapter = {
     id: opts.id ?? 'fake',
     displayName: opts.id === undefined ? 'Fake Agent' : `Fake Agent ${opts.id}`,

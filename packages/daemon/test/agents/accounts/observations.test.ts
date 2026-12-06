@@ -21,7 +21,10 @@ function fixture(options: { binary?: string; noCheck?: boolean } = {}) {
   };
   const check = vi.fn(async () => true);
   const adapter = {
-    ...fakeAdapter({ binary: options.binary ?? '/bin/sh' }),
+    // Any installed executable will do; Windows has no `/bin/sh`.
+    ...fakeAdapter({
+      binary: options.binary ?? (process.platform === 'win32' ? process.execPath : '/bin/sh'),
+    }),
     checkLoggedIn: options.noCheck ? undefined : check,
   };
   const save = vi.fn((_id: number, value: boolean) => {

@@ -95,13 +95,19 @@ it.each(['startup', 'login'] as const)(
     const probe = new Promise<boolean>((resolve) => {
       finish = resolve;
     });
-    // Auth checks are fake; the login PTY only echoes a marker through /bin/sh.
+    // Auth checks are fake; the login PTY only echoes a marker through /bin/sh (Node on
+    // Windows, where the fixture agent is a Node script).
     const checkLoggedIn = vi.fn(() => probe);
     if (source === 'login') checkLoggedIn.mockResolvedValueOnce(false);
     const daemon = await startDaemon({
       home,
       port: 0,
-      adapters: [{ ...fakeAdapter({ binary: '/bin/sh' }), checkLoggedIn }],
+      adapters: [
+        {
+          ...fakeAdapter({ binary: process.platform === 'win32' ? process.execPath : '/bin/sh' }),
+          checkLoggedIn,
+        },
+      ],
     });
     let stopping: Promise<void> | undefined;
     try {

@@ -57,36 +57,46 @@ describe('cross-agent hand-off', () => {
     await f.service.kill(handed.id).catch(() => undefined);
   });
 
-  it('seeds the new session with a briefing carrying the git context', async () => {
-    const { f, session } = await withSession();
-    const handed = await f.service.handoff(session.id, f.ids.account2!);
+  // Windows: S3-8 (hand-off on Windows, including its prompt budget). The briefing travels as
+  // one command-line argument and the readiness check reads raw ConPTY output.
+  it.skipIf(process.platform === 'win32')(
+    'seeds the new session with a briefing carrying the git context',
+    async () => {
+      const { f, session } = await withSession();
+      const handed = await f.service.handoff(session.id, f.ids.account2!);
 
-    // The fake agent echoes its prompt as PROMPT<<...>>, so the briefing is
-    // observable in the new session's own PTY log.
-    await waitFor(() => />>\r?\nREADY\r?\n$/.test(f.logs.readTail(handed.id, 'agent')), 10_000);
-    const log = f.logs.readTail(handed.id, 'agent');
-    expect(log).toContain('taking over a coding session');
-    expect(log).toContain('Commits on this branch');
-    expect(log).toContain('Working tree');
+      // The fake agent echoes its prompt as PROMPT<<...>>, so the briefing is
+      // observable in the new session's own PTY log.
+      await waitFor(() => />>\r?\nREADY\r?\n$/.test(f.logs.readTail(handed.id, 'agent')), 10_000);
+      const log = f.logs.readTail(handed.id, 'agent');
+      expect(log).toContain('taking over a coding session');
+      expect(log).toContain('Commits on this branch');
+      expect(log).toContain('Working tree');
 
-    await f.service.kill(session.id).catch(() => undefined);
-    await f.service.kill(handed.id).catch(() => undefined);
-  });
+      await f.service.kill(session.id).catch(() => undefined);
+      await f.service.kill(handed.id).catch(() => undefined);
+    },
+  );
 
-  it('falls back to the PTY log when the source adapter cannot export', async () => {
-    // The primary 'fake' adapter has no exportTranscript, so this hand-off can
-    // only have been seeded from the recorded terminal output.
-    const { f, session } = await withSession();
-    expect(f.adapters.get('fake').exportTranscript).toBeUndefined();
-    const handed = await f.service.handoff(session.id, f.ids.account2!);
+  // Windows: S3-8 (hand-off on Windows, including its prompt budget). The briefing travels as
+  // one command-line argument and the readiness check reads raw ConPTY output.
+  it.skipIf(process.platform === 'win32')(
+    'falls back to the PTY log when the source adapter cannot export',
+    async () => {
+      // The primary 'fake' adapter has no exportTranscript, so this hand-off can
+      // only have been seeded from the recorded terminal output.
+      const { f, session } = await withSession();
+      expect(f.adapters.get('fake').exportTranscript).toBeUndefined();
+      const handed = await f.service.handoff(session.id, f.ids.account2!);
 
-    await waitFor(() => />>\r?\nREADY\r?\n$/.test(f.logs.readTail(handed.id, 'agent')), 10_000);
-    // 'LAUNCH skip=' is a line the source agent printed to its terminal.
-    expect(f.logs.readTail(handed.id, 'agent')).toContain('LAUNCH skip=');
+      await waitFor(() => />>\r?\nREADY\r?\n$/.test(f.logs.readTail(handed.id, 'agent')), 10_000);
+      // 'LAUNCH skip=' is a line the source agent printed to its terminal.
+      expect(f.logs.readTail(handed.id, 'agent')).toContain('LAUNCH skip=');
 
-    await f.service.kill(session.id).catch(() => undefined);
-    await f.service.kill(handed.id).catch(() => undefined);
-  });
+      await f.service.kill(session.id).catch(() => undefined);
+      await f.service.kill(handed.id).catch(() => undefined);
+    },
+  );
 
   it('rejects a same-agent target — that is what migrate is for', async () => {
     const { f, session } = await withSession();
