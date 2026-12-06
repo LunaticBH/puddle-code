@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
-import type { RuntimeState } from '@puddle/shared';
+import { describe, expect, it, vi } from 'vitest';
+import type { MigrationPreflight, RuntimeState } from '@puddle/shared';
 import { migrateSessionAccount } from '../../../src/sessions/migration/service.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
@@ -13,6 +13,18 @@ import { runtimeDatabase } from '../../helpers/runtime-database.js';
 import { runtimeTestAdapter } from '../../helpers/runtime-test-adapter.js';
 import { runtimeRelease } from '../../helpers/runtime-release.js';
 import { resolveInstalledRuntimeRelease } from '../../../src/runtime/lifecycle/release.js';
+
+/** A preflight that lists nothing, with a fingerprint of 64 copies of `digit`. */
+function reviewed(digit: string, change: Partial<MigrationPreflight> = {}): MigrationPreflight {
+  return {
+    busy: false,
+    processes: [],
+    omitted: 0,
+    reason: null,
+    fingerprint: digit.repeat(64),
+    ...change,
+  };
+}
 
 function fixture() {
   const f = runtimeDatabase('interactive');
@@ -66,7 +78,7 @@ function fixture() {
       return f.sessions.get(f.session.id);
     }),
     resume: resumed,
-    preflight: vi.fn(async (_id: string, _state: RuntimeState | null) => 'a'.repeat(64)),
+    preflight: vi.fn(async (_id: string, _state: RuntimeState | null) => reviewed('a')),
   } satisfies Parameters<typeof migrateSessionAccount>[4];
   const deps = {
     ...f,
@@ -379,7 +391,7 @@ it('rechecks a reviewed preflight inside the stop review before stopping', async
     f.operations.preflight.mockImplementation(async (_id, state) => {
       expect(state).toBe(f.state);
       expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('running');
-      return 'a'.repeat(64);
+      return reviewed('a');
     });
     await f.migrate({ expectedPreflight: 'a'.repeat(64) });
     expect(f.operations.preflight).toHaveBeenCalledTimes(1);
@@ -392,7 +404,7 @@ it('rechecks a reviewed preflight inside the stop review before stopping', async
 it('answers migration_review_changed and stops nothing when the preflight changed', async () => {
   const f = fixture();
   try {
-    f.operations.preflight.mockResolvedValue('b'.repeat(64));
+    f.operations.preflight.mockResolvedValue(reviewed('b'));
     await expect(f.migrate({ expectedPreflight: 'a'.repeat(64) })).rejects.toMatchObject({
       status: 409,
       code: 'migration_review_changed',
@@ -410,7 +422,7 @@ it('answers migration_review_changed and stops nothing when the preflight change
 it('checks a reviewed preflight without an owner before the legacy stop', async () => {
   const f = fixture();
   try {
-    f.operations.preflight.mockResolvedValue('b'.repeat(64));
+    f.operations.preflight.mockResolvedValue(reviewed('b'));
     await expect(
       migrateSessionAccount(
         { ...f.deps, runtimes: undefined, runtimeControls: undefined },
@@ -463,4 +475,58 @@ it('sends no prompt on the manual path', async () => {
   } finally {
     await f.close();
   }
+});
+
+describe('an automatic switch that may interrupt nothing', () => {
+  const young = {
+    pid: 4242,
+    term: 'main',
+    command: 'sleep 600',
+    kind: 'process' as const,
+    elapsed_seconds: 1,
+  };
+
+  it.each([
+    ['a process younger than the fingerprint threshold', { processes: [young] }],
+    ['entries past the list bound', { omitted: 1 }],
+    ['a running turn', { busy: true }],
+    ['processes it could not list', { processes: null, reason: 'inspection_failed' as const }],
+  ])('refuses inside the stop review on %s, stopping nothing', async (_name, change) => {
+    const f = fixture();
+    try {
+      f.operations.preflight.mockResolvedValue(reviewed('a', change));
+      await expect(
+        f.migrate({ expectedPreflight: 'a'.repeat(64), refuseInterruption: true }),
+      ).rejects.toMatchObject({ status: 409, code: 'migration_review_changed' });
+      expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('running');
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+      expect(f.operations.resume).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('switches when the recomputed preflight lists only MCP servers', async () => {
+    const f = fixture();
+    try {
+      f.operations.preflight.mockResolvedValue(
+        reviewed('a', { processes: [{ ...young, kind: 'mcp', command: 'node' }] }),
+      );
+      await f.migrate({ expectedPreflight: 'a'.repeat(64), refuseInterruption: true });
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('keeps the manual review unchanged: a young process alone does not refuse', async () => {
+    const f = fixture();
+    try {
+      f.operations.preflight.mockResolvedValue(reviewed('a', { processes: [young] }));
+      await f.migrate({ expectedPreflight: 'a'.repeat(64) });
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+    } finally {
+      await f.close();
+    }
+  });
 });

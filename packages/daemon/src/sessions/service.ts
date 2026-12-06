@@ -1092,6 +1092,8 @@ export class SessionService extends EventEmitter {
       expectedPreflight?: string;
       /** The continue prompt for the resumed agent. The manual route sends none. */
       prompt?: string;
+      /** Auto-continue: also refuse when the recomputed preflight shows anything to interrupt. */
+      refuseInterruption?: boolean;
     } = {},
   ): Promise<Session> {
     await this.lifecycleAdmission.run(() =>
@@ -1111,8 +1113,7 @@ export class SessionService extends EventEmitter {
                 prompt,
                 beforeLaunch,
               }),
-            preflight: async (sessionId, state) =>
-              (await this.preflights.review(sessionId, state)).fingerprint,
+            preflight: (sessionId, state) => this.preflights.review(sessionId, state),
           },
           options,
         ),

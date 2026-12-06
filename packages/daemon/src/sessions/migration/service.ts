@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import {
   continuePromptRefusal,
   type Account,
+  type MigrationPreflight,
   type RuntimeState,
   type Session,
 } from '@puddle/shared';
@@ -43,7 +44,21 @@ interface Operations {
    * The migration preflight fingerprint (SPEC §5) for the current session and
    * the owner state the stop review inspected, null when no owner is bound.
    */
-  preflight?(id: string, state: RuntimeState | null): Promise<string>;
+  preflight?(id: string, state: RuntimeState | null): Promise<MigrationPreflight>;
+}
+
+/**
+ * Whether a preflight shows anything a switch would interrupt: a running turn,
+ * any `process` entry whatever its age, entries past the list bound, or
+ * processes it could not list. MCP servers start again and never count.
+ */
+export function preflightInterrupts(preflight: MigrationPreflight): boolean {
+  return (
+    preflight.busy ||
+    preflight.reason !== null ||
+    preflight.omitted > 0 ||
+    (preflight.processes ?? []).some((entry) => entry.kind === 'process')
+  );
 }
 
 const accountIdentity = (account: Account) =>
@@ -77,16 +92,25 @@ export async function migrateSessionAccount(
     expectedPreflight?: string;
     /** Sent to the resumed agent on the target account (SPEC §5). The manual path sends none. */
     prompt?: string;
+    /**
+     * Auto-continue's stricter review: also refuse when the recomputed preflight
+     * shows anything the switch would interrupt (`preflightInterrupts`), young
+     * processes the fingerprint leaves out included. Needs `expectedPreflight`.
+     */
+    refuseInterruption?: boolean;
   } = {},
 ): Promise<void> {
-  const { expectedPreflight, prompt } = options;
+  const { expectedPreflight, prompt, refuseInterruption } = options;
   const changed = () =>
     ApiError.conflict('session_changed', 'The session or account changed during migration.');
   const reviewPreflight = async (state: RuntimeState | null) => {
     if (expectedPreflight === undefined) return;
     const current = operations.preflight ? await operations.preflight(id, state) : null;
     authority();
-    if (current !== expectedPreflight)
+    if (
+      current?.fingerprint !== expectedPreflight ||
+      (refuseInterruption && preflightInterrupts(current))
+    )
       throw ApiError.conflict(
         'migration_review_changed',
         'What the switch would interrupt changed. Review it again before switching.',
