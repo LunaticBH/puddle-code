@@ -21,7 +21,7 @@ Past releases: see docs/changelogs/.
 - Add "Compare accounts" under each agent in Settings → Accounts on hosts with application 28.44 or later. It shows one island per account with its live login state, remaining capacity, transcript retention and the shared config items that need a look, offers "Use shared" and "Make this the shared version" where the daemon accepts them, and has Refresh, "Apply shared config" and "Check connectors". It is read only when opened or refreshed, because each read starts the agent for every account, and an item that changed since it was shown is read again instead of being sent twice. A login, an account added, renamed or deleted, or a profile settings change makes the next opening read afresh.
 - Show the target account's remaining capacity, or that it has no subscription login, in the "Continue on <account>?" dialog on hosts with application 28.44 or later.
 - Offer "Make this the shared version" for a Claude account's own MCP servers in "Compare accounts", and list shared MCP servers that have not reached an account yet.
-- Keep a session tab's chat or terminal view in the layout (protocol 28.46), and keep the terminal of a pane's chat tab attached while it is hidden, so it is ready the moment it is shown. A native clear, resume or fork opens the new tab in the same view.
+- Keep a session tab's chat or terminal view in the layout (protocol 28.46), and keep the terminal of a pane's chat tab attached while it is hidden, so it is ready the moment it is shown. A native clear, resume or fork opens the new tab in the same view, taken from the focused pane, even when the new tab opens in another project.
 
 #### Changed
 

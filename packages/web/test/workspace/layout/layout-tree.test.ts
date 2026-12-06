@@ -18,6 +18,7 @@ import {
   focusTab,
   leafContainingKey,
   makeLeaf,
+  makeSplit,
   moveTab,
   normalise,
   openPreview,
@@ -731,6 +732,20 @@ describe('terminal tab view (28.46)', () => {
     });
     expect(withTerminalView(term('s3'), undefined)).toEqual(term('s3'));
     expect(withTerminalView(ed('a.ts'), 'chat')).toEqual(ed('a.ts'));
+  });
+
+  it('reads the view from the preferred pane when two panes hold the session', () => {
+    const chatPane = makeLeaf([{ type: 'terminal', session: 's1', view: 'chat' }]);
+    const terminalPane = makeLeaf([term('s1')]);
+    const tree = makeSplit('row', [chatPane, terminalPane]);
+    // The focused pane's tab decides, even when an earlier pane holds the session.
+    expect(terminalViewOf(tree, 's1', terminalPane.id)).toBeUndefined();
+    expect(terminalViewOf(tree, 's1', chatPane.id)).toBe('chat');
+    // A preferred pane without the session falls back to the first pane holding it.
+    const other = makeLeaf([ed('a.ts')]);
+    const wider = makeSplit('row', [chatPane, terminalPane, other]);
+    expect(terminalViewOf(wider, 's1', other.id)).toBe('chat');
+    expect(terminalViewOf(wider, 's1', 'no-such-leaf')).toBe('chat');
   });
 
   it('lets a native switch carry the source view into the new tab', () => {

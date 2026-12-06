@@ -627,10 +627,23 @@ export function setTerminalView(
   return updateTabInLeaf(tree, leafId, withTerminalView(current, view));
 }
 
-/** The view stored on `session`'s terminal tab, from the first pane holding it. */
-export function terminalViewOf(tree: LayoutNode, session: string): TerminalTabView | undefined {
+/**
+ * The view stored on `session`'s terminal tab. The same session may sit in
+ * several panes with different views, so `preferredLeafId` (the focused pane)
+ * decides when it holds the session; otherwise the first pane holding it does.
+ */
+export function terminalViewOf(
+  tree: LayoutNode,
+  session: string,
+  preferredLeafId?: string,
+): TerminalTabView | undefined {
   const key = `term:${session}`;
-  const tab = leafContainingKey(tree, key)?.tabs.find((candidate) => tabRefKey(candidate) === key);
+  const holds = (leaf: LayoutLeaf | null) =>
+    leaf?.tabs.some((candidate) => tabRefKey(candidate) === key) ? leaf : null;
+  const leaf =
+    (preferredLeafId ? holds(findLeaf(tree, preferredLeafId)) : null) ??
+    leafContainingKey(tree, key);
+  const tab = leaf?.tabs.find((candidate) => tabRefKey(candidate) === key);
   return tab?.type === 'terminal' ? tab.view : undefined;
 }
 

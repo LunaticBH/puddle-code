@@ -6,6 +6,7 @@ import { huddleSourcePaths } from '@puddle/shared';
 import { tabKind } from '../../editor/tabs/editor-tabs';
 import { wsManager } from '../../../lib/transport/ws';
 import { rememberClosedTab, takeClosedTab } from './closed-tabs';
+import { pendingOpenOptions, type PendingOpen } from './pending-open';
 import {
   allLeaves,
   findLeaf,
@@ -101,7 +102,8 @@ export function useWorkspaceTabs({
   // whether the gesture meant permanent (a drop, a double-click) or preview (a
   // single click). This survives the switch because the query keeps the previous
   // detail, so the workspace re-renders rather than remounting.
-  const pendingOpen = useRef<{ session: string; pin: boolean } | null>(null);
+  // A native switch also carries the source tab's view (see `PendingOpen`).
+  const pendingOpen = useRef<PendingOpen | null>(null);
   // Follow an exact native switch only in the viewer that was focused on the
   // source session. Native new/clear/fork preserve both terminal tabs; explicit
   // resume keeps the existing preview-navigation behaviour.
@@ -110,16 +112,23 @@ export function useWorkspaceTabs({
       wsManager.onSessionSwitched((event) => {
         if (event.source_session !== activeSessionId) return;
         const creation = event.cause !== 'resume';
-        pendingOpen.current = { session: event.target_session, pin: creation };
+        // The conversation continues in the target, so its tab keeps the view
+        // the owner was reading it in (chat or terminal). The focused pane
+        // decides when the session is open in more than one.
+        const { tree, focusedLeaf } = layoutRef.current;
+        const view = terminalViewOf(tree, event.source_session, focusedLeaf.id);
+        pendingOpen.current = {
+          session: event.target_session,
+          pin: creation,
+          view: { stored: view },
+        };
         if (event.target_project === projectId) {
           layoutRef.current.ensureSession(
             { id: event.target_session, kind: 'agent' },
             {
               preview: !creation,
               ...(creation ? { keepSession: event.source_session } : {}),
-              // The conversation continues in the target, so its tab keeps
-              // the view the owner was reading it in (chat or terminal).
-              view: terminalViewOf(layoutRef.current.tree, event.source_session),
+              view,
             },
           );
         }
@@ -196,9 +205,8 @@ export function useWorkspaceTabs({
     // (VSCode-style); double-clicking its tab promotes it to permanent.
     const selected = tabSessions.find((session) => session.id === activeSessionId);
     if (!selected || (selected.kind === 'huddle' && !huddleShellSupported())) return;
-    layoutRef.current.ensureSession(selected, {
-      preview: intent?.session === activeSessionId ? !intent.pin : true,
-    });
+    // A native switch into another project's layout lands here with its view.
+    layoutRef.current.ensureSession(selected, pendingOpenOptions(intent, activeSessionId));
     const ui = uiStateRef.current;
     if (ui.snapshot.active_session !== activeSessionId) {
       ui.update({ active_session: activeSessionId });
