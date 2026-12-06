@@ -756,3 +756,4 @@ Taken 2026-12-05.
 
 - The note above on the retention floor was wrong about the order. The floor was applied after the login check, but `claude auth status` is a start of Claude in the account directory too, and section 3.2 treats any start as able to begin the sweep. The floor now comes before the login check, as `agents/accounts/observations.ts` already does. A candidate whose floor cannot be confirmed starts nothing.
 - A candidate whose adapter hook throws is now excluded as `check_failed`, and the other candidates still answer. Before, one throw rejected the whole selection. The log line names the error kind only, never its message, since a message may hold command output.
+- The usage source from the live report is now named `live_report`, not `status_line`, so the core names no Claude concept. CLAUDE.md now names the `liveRateLimits` hook.

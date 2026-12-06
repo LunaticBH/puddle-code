@@ -54,7 +54,8 @@ export interface ContinueCandidate {
   outcome: ContinueCandidateOutcome;
   /** Smallest remaining percentage across the known windows, or null when unknown. */
   remaining_percentage: number | null;
-  usage_source: 'status_line' | 'usage' | 'both' | null;
+  /** `live_report` is the adapter's `liveRateLimits`, `usage` its `subscriptionUsage`. */
+  usage_source: 'live_report' | 'usage' | 'both' | null;
 }
 
 export interface ContinueTargetSelection {
@@ -151,7 +152,7 @@ async function evaluate(
   const probed = (await adapter.subscriptionUsage?.(account)) ?? null;
   const used = [...(live ?? []), ...(probed ?? [])].map((window) => window.used_percentage);
   if (used.length === 0) return result('usage_unknown');
-  const source = live?.length ? (probed?.length ? 'both' : 'status_line') : 'usage';
+  const source = live?.length ? (probed?.length ? 'both' : 'live_report') : 'usage';
   const remaining = Math.max(0, 100 - Math.max(...used));
   if (remaining <= 0) return result('exhausted', remaining, source);
   if (context.recentlyLimited && Math.max(...used) >= RECENT_LIMIT_MAX_USED)

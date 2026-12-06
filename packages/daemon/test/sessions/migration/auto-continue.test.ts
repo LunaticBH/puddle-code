@@ -339,7 +339,7 @@ describe('auto-continue target selection', () => {
     expect(result.target).toMatchObject({
       account_id: snap.id,
       remaining_percentage: 55,
-      usage_source: 'status_line',
+      usage_source: 'live_report',
     });
   });
 
