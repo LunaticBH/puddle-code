@@ -7,7 +7,7 @@ type Participant = Pick<HostAdmission, 'pause'>;
 
 /** Application writers drain while their downstream launch/observation services stay live. */
 export function daemonUpdatePause(deps: {
-  clients: Participant;
+  clients: readonly Participant[];
   upkeep: Participant;
   retention: Participant;
   programmes: Participant;
@@ -30,7 +30,7 @@ export function daemonUpdatePause(deps: {
   refreshAccounts(): void;
 }) {
   const pause = new HostUpdatePause([
-    [deps.clients, deps.upkeep, deps.retention],
+    [...deps.clients, deps.upkeep, deps.retention],
     [
       deps.programmes,
       ...(deps.huddles ? [deps.huddles] : []),

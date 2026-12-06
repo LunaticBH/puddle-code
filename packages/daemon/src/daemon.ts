@@ -165,6 +165,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const config = loadConfig(paths);
   const authority = new LeaseRegistry();
   const admission = new HostAdmission();
+  const terminalIO = new HostAdmission();
   const upkeep = new HostBackgroundTasks();
   let updateCoordinator: HostUpdateCoordinator | null = null;
   let remoteUpdates: RemoteHostUpdates | null = null;
@@ -650,6 +651,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     const tracker = new ProxySocketTracker();
     const gateway = new WsGateway({
       admission,
+      terminalIO,
       runtimeTerminals,
       profileAccess: new ProfileAccess({ profiles, projects, sessions }),
       authority,
@@ -821,8 +823,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     announceHostUpdates = () => gateway.hostUpdatesChanged();
     const releaseChecks = new HostReleaseChecks({ home: paths.home, changed: announceHostUpdates });
     failedStartup.push(() => releaseChecks.close());
-    const pauseDaemon = daemonUpdatePause({
-      clients: admission,
+    const pauseParticipants = {
       upkeep,
       retention,
       programmes: puddlang,
@@ -843,7 +844,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       connections: runtimeConnections,
       reconciler: runtimeReconciler,
       refreshAccounts: () => accountObservations.refresh(),
-    });
+    };
     updateCoordinator = new HostUpdateCoordinator({
       home: paths.home,
       operations: new HostUpdateOperations(paths.home),
@@ -856,7 +857,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           releases: releaseChecks,
         }),
       inspection: updateInspection,
-      pauseDaemon,
+      pauseDaemon: daemonUpdatePause({ ...pauseParticipants, clients: [admission, terminalIO] }),
       observeAdoption: (operation, nonce) => updateAdoption.review(operation, nonce),
       inspectAdoption: (operation) => updateAdoption.review(operation),
       continueRecovery: async (operation, authorised) => {
@@ -898,7 +899,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     releaseCollection = new ReleaseCollectionMaintenance({
       home: paths.home,
       runtimes,
-      pause: pauseDaemon,
+      // Existing terminal I/O cannot create or change a release reference.
+      pause: daemonUpdatePause({ ...pauseParticipants, clients: [admission] }),
       controller: () => runtimeConnections.controllerIdentity(),
       reclaimResults: () => runtimeReconciler.observations.reclaimResults(),
       retireRuntimeResults: (id) => runtimeReconciler.retireResultReservations(id),
@@ -947,6 +949,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         shutdownUpdate = updateKey;
         // Close admission synchronously, before any asynchronous cleanup yields.
         admission.close();
+        terminalIO.close();
         upkeep.beginShutdown();
         accountObservations.close();
         clearInterval(fetchTimer);
@@ -990,7 +993,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           // Disposing execution managers settles their outstanding HTTP calls.
           // Finish admitted handlers before closing terminal state or SQLite;
           // closing a socket alone does not cancel its asynchronous handler.
-          await admission.drain();
+          await Promise.all([admission.drain(), terminalIO.drain()]);
           await service.drainObservations();
           await upkeep.close();
           ptys.killAll();
@@ -1040,6 +1043,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     };
   } catch (err) {
     admission.close();
+    terminalIO.close();
     upkeep.beginShutdown();
     controlInfo = null;
     authority.dispose();

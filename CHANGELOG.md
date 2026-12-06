@@ -9,6 +9,17 @@ Past releases: see docs/changelogs/.
 
 ## [Unreleased]
 
+### Frontend
+
+#### Changed
+
+- Conserve SSH bandwidth with verified helper reuse, compressed helper and installer uploads and local tunnel health checks; allow faster JSON reads after measured high throughput.
+
+#### Fixed
+
+- Group identical WebSocket errors into a single notification.
+- Fit terminal grids when a workspace divider drag ends so Codex and other terminal apps keep their screen stable while the divider moves.
+
 ### Daemon
 
 #### Added
@@ -28,6 +39,10 @@ Past releases: see docs/changelogs/.
 - Keep the Windows daemon and runtime owners from running a programme found in the current directory when a name reaches spawn unresolved. Terminals and LaTeX or code compile commands restore the search for the programmes users run in them; host-management commands keep it off.
 - Stop Windows compile commands and notebook kernels by ending their own hidden console, one stop at a time per command or bridge: what is attached to that console ends, including what a `cmd /c start /b` left there, and what left it (a `start` or `Start-Process` child, a detached process, a GUI programme) runs on, as a POSIX process group spares what `setsid` moved out. Without the ConPTY helper the creation-time-checked process tree ends instead, never a GUI programme. The daemon's shutdown waits for these stops, on Windows alongside its terminals' teardown within one bound.
 - Recognise a Windows terminal's foreground agent and attribute its listening ports from the Windows process table and `netstat -ano` instead of `ps`, `lsof` and `ss`: every creation-consistent descendant of the terminal's root counts, a recycled pid is never taken for the root or an agent, listeners are found by address rather than the localised state column, and the proxy dials `::1` for a port that listens on IPv6 loopback alone.
+
+#### Fixed
+
+- Keep terminal input, resizing and attachment available during scheduled release cleanup.
 
 ### Runtime
 

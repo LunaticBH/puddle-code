@@ -52,11 +52,10 @@ function fixture(kind: 'local' | 'ssh' = 'local') {
   const transport: Transport = {
     kind,
     label: 'isolated fixture',
-    async exec(command, options) {
+    async exec(command) {
       commands.push(command);
       if (command.includes('/VERSION')) return { code: 0, stdout: '0.4.37\n', stderr: '' };
-      if (command.includes('/bin/node -e ') && options?.stdin)
-        return { code: 0, stdout: '', stderr: '' }; // Existing SSH control-helper staging.
+      if (command.includes('/bin/node -e ')) return { code: 0, stdout: '', stderr: '' }; // Existing SSH control-helper staging.
       if (command.includes('HOST_CAPABILITIES.json'))
         return {
           code: state.legacy ? 3 : 0,

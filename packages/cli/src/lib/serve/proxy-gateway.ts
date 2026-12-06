@@ -67,5 +67,5 @@ fetch('./exchange', {method:'POST',headers:{'content-type':'application/json'},b
   if (!browser)
     return fail(res, 401, 'browser_rejected', 'Open this forwarding link from Puddle again.');
   if (authority.state !== 'ready') return fail(res, 503, authority.state);
-  proxyRequest(req, res, target, { authority, browsers, browser }, true);
+  proxyRequest(req, res, target, { authority, browsers, browser }, { application: true });
 }

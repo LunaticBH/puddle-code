@@ -176,6 +176,28 @@ describe('WsManager', () => {
     });
   });
 
+  it('gives identical socket errors the same notification id and distinct errors their own', async () => {
+    const ws = await manager();
+    const { toast } = await import('sonner');
+    const show = vi.spyOn(toast, 'error').mockReturnValue('fixture');
+    try {
+      ws.onStatus(() => undefined);
+      const socket = FakeWebSocket.instances[0]!;
+      socket.emit('open', {});
+      socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+      for (const message of ['Host maintenance', 'Host maintenance', 'Terminal changed']) {
+        socket.emit('message', { data: JSON.stringify({ t: 'error', message }) });
+      }
+      const ids = show.mock.calls.map(([, options]) => options?.id);
+      expect(ids).toHaveLength(3);
+      expect(ids[0]).toBeDefined();
+      expect(ids[1]).toBe(ids[0]);
+      expect(ids[2]).not.toBe(ids[0]);
+    } finally {
+      show.mockRestore();
+    }
+  });
+
   it('routes host update invalidations and removes disposed listeners', async () => {
     const ws = await manager();
     const changed = vi.fn();

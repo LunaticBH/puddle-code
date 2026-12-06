@@ -434,7 +434,10 @@ export class WsManager {
         });
         break;
       case 'error':
-        toast.error('Connection error', { description: msg.message });
+        toast.error('Connection error', {
+          id: `ws-error:${msg.message}`,
+          description: msg.message,
+        });
         break;
     }
   }

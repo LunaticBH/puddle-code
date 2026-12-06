@@ -1,3 +1,4 @@
+import { SshBandwidth } from './ssh-bandwidth.js';
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import {
@@ -65,6 +66,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   const target = { ...opts.target };
   const authority = opts.authority;
   const tracker = new ProxySocketTracker();
+  const bandwidth = opts.identity === 'local' ? undefined : new SshBandwidth();
   const serveStatic = createStaticHandler(opts.assetsDir);
   const handleRemoteAccess = remoteAccessHandler(opts.remoteAccess);
   const handleHostUpdates = hostUpdatesHandler(opts.hostUpdates);
@@ -184,7 +186,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
       }
       if (!url.pathname.startsWith('/api/')) return fail(res, 404, 'not_found');
       if (authority.state !== 'ready') return fail(res, 503, authority.state);
-      proxyRequest(req, res, target, { authority, browsers, browser });
+      proxyRequest(req, res, target, { authority, browsers, browser }, { bandwidth });
     })().catch(() => {
       if (!res.headersSent) fail(res, 400, 'bad_request');
       else res.destroy();

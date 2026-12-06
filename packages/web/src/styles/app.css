@@ -455,6 +455,14 @@
   height: var(--ui-surface-gap);
 }
 
+/* The pane clips the live terminal while its divider moves. Releasing it
+   restores the usual layout and triggers one fit at the settled geometry. */
+[data-group]:has(> [data-separator='active']) .puddle-terminal {
+  box-sizing: content-box;
+  width: var(--terminal-fit-width, revert-layer);
+  height: var(--terminal-fit-height, revert-layer);
+}
+
 /* Disable animation work, rather than merely shortening it. */
 html[data-reduce-motion='true'] *,
 html[data-reduce-motion='true'] *::before,

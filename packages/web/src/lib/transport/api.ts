@@ -34,6 +34,7 @@ export async function api<T>(
     : await fetch(path, {
         method,
         headers: {
+          accept: 'application/json',
           ...(token ? { authorization: `Bearer ${token}` } : {}),
           ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
         },
