@@ -27,6 +27,20 @@ export function tcpListening(port: number, timeoutMs = 500): Promise<boolean> {
   });
 }
 
+/** Test the local binding without opening a channel through the SSH forward. */
+export function loopbackPortOccupied(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = createServer();
+    probe.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EADDRINUSE') resolve(true);
+      else resolve(tcpListening(port));
+    });
+    probe.listen({ host: '127.0.0.1', port, exclusive: true }, () => {
+      probe.close(() => resolve(false));
+    });
+  });
+}
+
 /** Poll until a TCP listener appears; false on timeout. */
 export async function waitForTcp(port: number, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;

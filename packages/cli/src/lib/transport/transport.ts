@@ -12,7 +12,7 @@ export interface ExecResult {
 
 export interface ExecOptions {
   /** Piped to the command's stdin (how the embedded install.sh travels). */
-  stdin?: string;
+  stdin?: string | Buffer;
   /** Kill the command after this long; the result carries code -1. */
   timeoutMs?: number;
   /** Stream stdout as it arrives (for `logs -f` and installer progress). */

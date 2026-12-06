@@ -116,7 +116,7 @@ it.each(['local', 'ssh'] as const)(
     expect(endpoint.authority.credential()).toMatch(/^cn_/);
     expect(f.starts()).toBe(1);
     expect(confirmDaemonUpgrade).not.toHaveBeenCalled();
-    expect(f.commands.some((command) => command.startsWith('sh -s'))).toBe(false);
+    expect(f.commands.some((command) => command.includes('sh -s --'))).toBe(false);
     const attached = await ensureDaemon(f.transport, {});
     cleanups.push(() => attached.authority.close());
     expect(attached.bootstrapped).toBe(false);
@@ -142,7 +142,7 @@ it('does not reinstall or use the attached fallback when selected startup is ref
     hint: expect.stringContaining('explicit recovery'),
   });
   expect(f.starts()).toBe(1);
-  expect(f.commands.some((command) => command.startsWith('sh -s'))).toBe(false);
+  expect(f.commands.some((command) => command.includes('sh -s --'))).toBe(false);
   expect(attachedFallback).not.toHaveBeenCalled();
 });
 
@@ -181,7 +181,7 @@ it.each(['local', 'ssh'] as const)(
     expect(confirmInterruption).toHaveBeenCalledExactlyOnceWith(review);
     expect(hostUpgrade).toHaveBeenCalledOnce();
     expect(f.starts()).toBe(1);
-    expect(f.commands.some((command) => command.startsWith('sh -s'))).toBe(false);
+    expect(f.commands.some((command) => command.includes('sh -s --'))).toBe(false);
   },
 );
 it.each(['declined', 'missing', 'no-upgrade'] as const)(
@@ -204,6 +204,6 @@ it.each(['declined', 'missing', 'no-upgrade'] as const)(
     });
     expect(hostUpgrade).not.toHaveBeenCalled();
     expect(confirmInterruption).not.toHaveBeenCalled();
-    expect(f.commands.some((command) => command.startsWith('sh -s'))).toBe(false);
+    expect(f.commands.some((command) => command.includes('sh -s --'))).toBe(false);
   },
 );

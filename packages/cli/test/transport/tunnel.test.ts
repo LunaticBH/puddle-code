@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { findFreePort, tcpListening } from '../../src/lib/transport/net.js';
+import { findFreePort, loopbackPortOccupied, tcpListening } from '../../src/lib/transport/net.js';
 import { openTunnel, type Tunnel } from '../../src/lib/transport/tunnel.js';
 import { SshTransport } from '../../src/lib/transport/ssh.js';
 import type { CliEvent } from '../../src/lib/types.js';
@@ -99,6 +99,23 @@ describe('tunnel outage announcements', () => {
       openTunnel(ssh, upstreamPort, { sshBinary: FAKE_SSH, ready: async () => false }),
     ).rejects.toThrow(/could not open a tunnel/);
   }, 20_000);
+
+  it('checks an idle loopback listener without sending connections through it', async () => {
+    let connections = 0;
+    const listener = createServer((socket) => {
+      connections++;
+      socket.end();
+    });
+    const port = await findFreePort();
+    await new Promise<void>((r) => listener.listen(port, '127.0.0.1', r));
+    try {
+      expect(await loopbackPortOccupied(port)).toBe(true);
+      expect(connections).toBe(0);
+    } finally {
+      await new Promise<void>((r) => listener.close(() => r()));
+    }
+    expect(await loopbackPortOccupied(port)).toBe(false);
+  });
 
   it('opens once the end-to-end probe passes', async () => {
     const ssh = new SshTransport('alice@devbox', { platform: 'darwin', sshBinary: FAKE_SSH });
