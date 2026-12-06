@@ -178,7 +178,10 @@ function runtime(
     canonical_worktree_path: made.home,
   };
   const directory = join(made.home, 'runtimes', id);
-  mkdirSync(directory, { recursive: true });
+  // Private like the daemon's own runtime records (runtimeDirectory):
+  // atomicPrivateJson refuses a group- or other-readable directory on POSIX.
+  // Windows ignores the mode.
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
   atomicPrivateJson(join(directory, 'launch.json'), {
     format: 1,
     identity,
