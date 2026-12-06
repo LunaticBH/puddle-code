@@ -9,8 +9,10 @@ import { readRuntimeJson } from '../../../src/runtime/ownership/storage.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
 import {
   clients,
+  fixtureLine,
   launchOwner,
   setup,
+  stopFixtureProcess,
   terminal,
   waitForOwner,
   waitForSnapshot,
@@ -18,56 +20,52 @@ import {
 import { waitFor } from '../../helpers/daemon-fixtures.js';
 import { placement } from '../../helpers/runtime-placement.js';
 
-// Windows: stage 3 (agent adapters). The runtime-test fake agent is a POSIX
-// script, which ConPTY cannot start (node-pty: File not found).
-it.skipIf(process.platform === 'win32')(
-  'reads a bounded preview only for the current exact attention condition',
-  async () => {
-    const f = await setup('interactive');
-    const main = terminal(f.client.state);
-    await f.client.request({
-      t: 'input',
-      placement: placement(f.client),
-      term: 'agent',
-      generation: main.generation,
-      source: 'human',
-      data: "stty -echo; printf 'current-attention-preview\\n'\n",
+it('reads a bounded preview only for the current exact attention condition', async () => {
+  const f = await setup('interactive');
+  const main = terminal(f.client.state);
+  await f.client.request({
+    t: 'input',
+    placement: placement(f.client),
+    term: 'agent',
+    generation: main.generation,
+    source: 'human',
+    data: fixtureLine(
+      "stty -echo; printf 'current-attention-preview\\n'\n",
+      "console.log('current-attention-' + 'preview')",
+    ),
+  });
+  await waitForSnapshot(f.client, main.generation, 'current-attention-preview');
+  const hook = readRuntimeJson(join(f.home, `${f.launch.identity.session_id}.signals.json`)) as {
+    url: string;
+    nonce: string;
+  };
+  const signal = async (state: string) => {
+    const response = await fetch(hook.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nonce: hook.nonce, state }),
     });
-    await waitForSnapshot(f.client, main.generation, 'current-attention-preview');
-    const hook = readRuntimeJson(join(f.home, `${f.launch.identity.session_id}.signals.json`)) as {
-      url: string;
-      nonce: string;
-    };
-    const signal = async (state: string) => {
-      const response = await fetch(hook.url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ nonce: hook.nonce, state }),
-      });
-      expect(response.status).toBe(204);
-      await response.arrayBuffer();
-    };
-    await signal('waiting_input');
-    await f.client.request({ t: 'inspect' });
-    const request = {
-      t: 'attention-preview' as const,
-      placement: placement(f.client),
-      attention_id: f.client.state!.attention!.id,
-    };
-    const preview = await f.client.request(request);
-    expect(preview).toMatchObject({
-      t: 'attention-preview',
-      attention_id: request.attention_id,
-      text: expect.stringContaining('current-attention-preview'),
-    });
-    await signal('working');
-    await expect(f.client.request(request)).rejects.toMatchObject({ code: 'result_unavailable' });
-  },
-);
+    expect(response.status).toBe(204);
+    await response.arrayBuffer();
+  };
+  await signal('waiting_input');
+  await f.client.request({ t: 'inspect' });
+  const request = {
+    t: 'attention-preview' as const,
+    placement: placement(f.client),
+    attention_id: f.client.state!.attention!.id,
+  };
+  const preview = await f.client.request(request);
+  expect(preview).toMatchObject({
+    t: 'attention-preview',
+    attention_id: request.attention_id,
+    text: expect.stringContaining('current-attention-preview'),
+  });
+  await signal('working');
+  await expect(f.client.request(request)).rejects.toMatchObject({ code: 'result_unavailable' });
+});
 
-// Windows: stage 3 (agent adapters). The runtime-test fake agent is a POSIX
-// script, which ConPTY cannot start (node-pty: File not found).
-it.skipIf(process.platform === 'win32').each([false, true])(
+it.each([false, true])(
   'delivers only current offline attention through real daemon replacements (natural exit=%s)',
   async (naturalExit) => {
     const f = runtimeDatabase('interactive');
@@ -99,7 +97,8 @@ it.skipIf(process.platform === 'win32').each([false, true])(
     };
     const stop = async () => {
       const exited = once(daemon!.child, 'exit');
-      daemon!.child.kill('SIGTERM');
+      // SIGTERM on POSIX, as before; a `stop` line on Windows.
+      await stopFixtureProcess(daemon!.child);
       expect((await exited)[0]).toBe(0);
     };
     try {
@@ -115,7 +114,10 @@ it.skipIf(process.platform === 'win32').each([false, true])(
           term: 'agent',
           generation: original.generation,
           source: 'human',
-          data: 'while [ ! -f "$HOME/test-natural-exit" ]; do sleep 0.05; done; exit 0\n',
+          data: fixtureLine(
+            'while [ ! -f "$HOME/test-natural-exit" ]; do sleep 0.05; done; exit 0\n',
+            `setInterval(() => require('node:fs').existsSync(${JSON.stringify(join(f.home, 'test-natural-exit'))}) && process.exit(0), 50)`,
+          ),
         });
       const hook = readRuntimeJson(join(f.home, `${f.session.id}.signals.json`)) as {
         url: string;

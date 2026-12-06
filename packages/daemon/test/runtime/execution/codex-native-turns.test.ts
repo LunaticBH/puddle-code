@@ -15,8 +15,8 @@ import {
 } from '../../helpers/runtime-fixture.js';
 import { placement } from '../../helpers/runtime-placement.js';
 
-// Windows: stage 3 (agent adapters). The runtime-test fake agent is a POSIX
-// script, which ConPTY cannot start (node-pty: File not found).
+// Windows: S3-6 (Codex in Windows owners). This case drives prepareCodexLifecycle
+// with the fake Codex CLI, whose Windows launch is S3-6's.
 it.skipIf(process.platform === 'win32')(
   'retains external Codex turns without a controller and exact huddle attribution through the production bridge',
   async () => {

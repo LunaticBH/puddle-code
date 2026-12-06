@@ -15,6 +15,7 @@ import { readRuntimeJournal } from '../../../src/runtime/state/journal.js';
 import {
   clients,
   controllers,
+  fixtureLine,
   launchOwner,
   launchOwnerWhenAvailable,
   prepare,
@@ -51,46 +52,42 @@ async function sidecar(port: number) {
 }
 
 describe('runtime-owned provider resources', () => {
-  // Windows: stage 3 (agent adapters). The runtime-test fake agent is a POSIX
-  // script, which ConPTY cannot start (node-pty: File not found).
-  it.skipIf(process.platform === 'win32')(
-    'supplies owned helpers to both provider control and its PTY despite captured overrides',
-    async () => {
-      const { home, launch, controller, directory } = prepare('interactive');
-      launch.capture_env = { enabled: true, values: { CAPTURED_FOR_TEST: 'seed' } };
-      Object.assign(launch.main.env, {
-        PUDDLE_AGENT_HELPER_DIR: '/invalid/captured/helpers',
-        PUDDLE_AGENT_HELPER_NODE: '/invalid/captured/node',
-        PUDDLE_AGENT_TURN_STATE_DIR: '/invalid/captured/state',
-      });
-      atomicPrivateJson(join(directory, 'launch.json'), launch);
-      const owner = launchOwner(home, launch.identity.runtime_id, 'provider-owner.mjs');
-      await waitForOwner(owner, directory);
-      expect(hook(home, launch.identity.session_id)).toMatchObject({
-        helpers: join(directory, 'helpers'),
-        node: realpathSync(process.execPath),
-        turnState: join(directory, 'hook-state'),
-        captured: 'seed',
-      });
-      const client = await RuntimeClient.open(home, launch, controller.record);
-      clients.push(client);
-      const term = terminal(client.state);
-      await client.request({
-        placement: placement(client),
-        t: 'input',
-        term: 'agent',
-        generation: term.generation,
-        source: 'human',
-        data: '"$PUDDLE_AGENT_HELPER_NODE" "$PUDDLE_AGENT_HELPER_DIR/puddle-signal.mjs"; printf \'captured-%s\\n\' "$CAPTURED_FOR_TEST"\n',
-      });
-      await waitForSnapshot(client, term.generation, 'pinned-runtime-helper');
-      await waitForSnapshot(client, term.generation, 'captured-seed');
-    },
-  );
+  it('supplies owned helpers to both provider control and its PTY despite captured overrides', async () => {
+    const { home, launch, controller, directory } = prepare('interactive');
+    launch.capture_env = { enabled: true, values: { CAPTURED_FOR_TEST: 'seed' } };
+    Object.assign(launch.main.env, {
+      PUDDLE_AGENT_HELPER_DIR: '/invalid/captured/helpers',
+      PUDDLE_AGENT_HELPER_NODE: '/invalid/captured/node',
+      PUDDLE_AGENT_TURN_STATE_DIR: '/invalid/captured/state',
+    });
+    atomicPrivateJson(join(directory, 'launch.json'), launch);
+    const owner = launchOwner(home, launch.identity.runtime_id, 'provider-owner.mjs');
+    await waitForOwner(owner, directory);
+    expect(hook(home, launch.identity.session_id)).toMatchObject({
+      helpers: join(directory, 'helpers'),
+      node: realpathSync(process.execPath),
+      turnState: join(directory, 'hook-state'),
+      captured: 'seed',
+    });
+    const client = await RuntimeClient.open(home, launch, controller.record);
+    clients.push(client);
+    const term = terminal(client.state);
+    await client.request({
+      placement: placement(client),
+      t: 'input',
+      term: 'agent',
+      generation: term.generation,
+      source: 'human',
+      data: fixtureLine(
+        '"$PUDDLE_AGENT_HELPER_NODE" "$PUDDLE_AGENT_HELPER_DIR/puddle-signal.mjs"; printf \'captured-%s\\n\' "$CAPTURED_FOR_TEST"\n',
+        "process.stdout.write(require('node:child_process').spawnSync(process.env.PUDDLE_AGENT_HELPER_NODE, [require('node:path').join(process.env.PUDDLE_AGENT_HELPER_DIR, 'puddle-signal.mjs')]).stdout.toString()); console.log('captured-' + process.env.CAPTURED_FOR_TEST)",
+      ),
+    });
+    await waitForSnapshot(client, term.generation, 'pinned-runtime-helper');
+    await waitForSnapshot(client, term.generation, 'captured-seed');
+  });
 
-  // Windows: stage 3 (agent adapters). The runtime-test fake agent is a POSIX
-  // script, which ConPTY cannot start (node-pty: File not found).
-  it.skipIf(process.platform === 'win32').each(['interactive', 'headless'] as const)(
+  it.each(['interactive', 'headless'] as const)(
     'retains %s sidecars and exact lifecycle observations without a controller',
     async (mode) => {
       const { home, launch, controller, client, owner, directory } = await setup(mode);
@@ -160,119 +157,107 @@ describe('runtime-owned provider resources', () => {
     },
   );
 
-  // Windows: stage 3 (agent adapters). The runtime-test fake agent is a POSIX
-  // script, which ConPTY cannot start (node-pty: File not found).
-  it.skipIf(process.platform === 'win32')(
-    'rejects unrelated authority, browser origins and malformed lifecycle data',
-    async () => {
-      const { home, launch, client } = await setup('interactive');
-      const signal = hook(home, launch.identity.session_id);
-      expect(await send(signal, { nonce: 'x'.repeat(36), state: 'waiting_input' })).toBe(404);
-      expect(await send(signal, { nonce: launch.secret, state: 'waiting_input' })).toBe(404);
-      expect(await send(signal, { event: 'session_start', cwd: home, source: 'clear' })).toBe(404);
-      expect(
-        await send(signal, {
-          event: 'session_start',
-          agent_session_ref: 'x'.repeat(201),
-          cwd: home,
-          source: 'clear',
-        }),
-      ).toBe(404);
-      const response = await fetch(signal.url, {
-        method: 'POST',
-        headers: { origin: 'http://localhost:7433', 'content-type': 'application/json' },
-        body: JSON.stringify({ nonce: signal.nonce, state: 'waiting_input' }),
-      });
-      expect(response.status).toBe(403);
-      await response.arrayBuffer();
-      await client.request({ t: 'inspect' });
-      expect(client.state?.agent?.agent_session_ref).toBeNull();
-    },
-  );
-
-  // Windows: stage 3 (agent adapters). The runtime-test fake agent is a POSIX
-  // script, which ConPTY cannot start (node-pty: File not found).
-  it.skipIf(process.platform === 'win32')(
-    'stops a colliding incoming runtime while the existing conversation keeps running',
-    async () => {
-      const { home, launch, controller, client } = await setup('interactive');
-      const first = hook(home, launch.identity.session_id);
-      const native = {
+  it('rejects unrelated authority, browser origins and malformed lifecycle data', async () => {
+    const { home, launch, client } = await setup('interactive');
+    const signal = hook(home, launch.identity.session_id);
+    expect(await send(signal, { nonce: 'x'.repeat(36), state: 'waiting_input' })).toBe(404);
+    expect(await send(signal, { nonce: launch.secret, state: 'waiting_input' })).toBe(404);
+    expect(await send(signal, { event: 'session_start', cwd: home, source: 'clear' })).toBe(404);
+    expect(
+      await send(signal, {
         event: 'session_start',
-        agent_session_ref: 'shared-native',
+        agent_session_ref: 'x'.repeat(201),
         cwd: home,
-        source: 'resume',
-      };
-      expect(await send(first, native)).toBe(204);
-      const competing = {
-        ...launch,
-        identity: {
-          ...launch.identity,
-          runtime_id: randomUUID(),
-          incarnation: randomUUID(),
-          launch_id: randomUUID(),
-          session_id: randomUUID(),
-        },
-      };
-      const directory = runtimeDirectory(home, competing.identity.runtime_id);
-      atomicPrivateJson(join(directory, 'launch.json'), competing);
-      const incoming = await launchOwnerWhenAvailable(
-        home,
-        competing.identity.runtime_id,
-        'provider-owner.mjs',
-      );
-      await waitForOwner(incoming, directory);
-      const second = hook(home, competing.identity.session_id);
-      const exited = once(incoming.child, 'exit');
-      // The losing owner's socket can close while its hook receives the response.
-      await send(second, native).catch(() => {});
-      await exited;
-      expect(readRuntimeJournal(directory, competing.identity).events).toContainEqual(
-        expect.objectContaining({ t: 'native-collision', agent_session_ref: 'shared-native' }),
-      );
-      const next = await RuntimeClient.open(home, launch, controller.record);
-      clients.push(next);
-      expect(terminal(next.state).pid).toBe(terminal(client.state).pid);
-      expect(await sidecar(first.port)).toMatchObject({ pid: first.pid });
-      expect(() => process.kill(second.pid, 0)).toThrow();
-    },
-  );
+        source: 'clear',
+      }),
+    ).toBe(404);
+    const response = await fetch(signal.url, {
+      method: 'POST',
+      headers: { origin: 'http://localhost:7433', 'content-type': 'application/json' },
+      body: JSON.stringify({ nonce: signal.nonce, state: 'waiting_input' }),
+    });
+    expect(response.status).toBe(403);
+    await response.arrayBuffer();
+    await client.request({ t: 'inspect' });
+    expect(client.state?.agent?.agent_session_ref).toBeNull();
+  });
 
-  // Windows: stage 3 (agent adapters). The runtime-test fake agent is a POSIX
-  // script, which ConPTY cannot start (node-pty: File not found).
-  it.skipIf(process.platform === 'win32')(
-    'falls back on unsupported interactive integration and refuses unsupported headless execution',
-    async () => {
-      for (const mode of ['interactive', 'headless'] as const) {
-        const { home, launch, controller, directory } = prepare(mode);
-        launch.main.env['PUDDLE_TEST_UNSUPPORTED'] = '1';
-        atomicPrivateJson(join(directory, 'launch.json'), launch);
-        const owner = launchOwner(home, launch.identity.runtime_id, 'provider-owner.mjs');
-        if (mode === 'headless') {
-          const [code] = await once(owner.child, 'exit');
-          expect(code).not.toBe(0);
-          expect(owner.errors()).toContain('Unsupported test version');
-          expect(readRuntimeJson(join(directory, 'state.json'))).toMatchObject({
-            state: 'failed',
-            agent: { status: 'exited' },
-          });
-        } else {
-          await waitForOwner(owner, directory);
-          const client = await RuntimeClient.open(home, launch, controller.record);
-          clients.push(client);
-          expect(client.state?.agent?.native_sync).toBe('fallback');
-          const term = terminal(client.state);
-          await client.request({
-            placement: placement(client),
-            t: 'input',
-            term: 'agent',
-            generation: term.generation,
-            source: 'human',
-            data: "stty -echo; printf 'fallback-running\\n'\n",
-          });
-          await waitForSnapshot(client, term.generation, 'fallback-running');
-        }
+  it('stops a colliding incoming runtime while the existing conversation keeps running', async () => {
+    const { home, launch, controller, client } = await setup('interactive');
+    const first = hook(home, launch.identity.session_id);
+    const native = {
+      event: 'session_start',
+      agent_session_ref: 'shared-native',
+      cwd: home,
+      source: 'resume',
+    };
+    expect(await send(first, native)).toBe(204);
+    const competing = {
+      ...launch,
+      identity: {
+        ...launch.identity,
+        runtime_id: randomUUID(),
+        incarnation: randomUUID(),
+        launch_id: randomUUID(),
+        session_id: randomUUID(),
+      },
+    };
+    const directory = runtimeDirectory(home, competing.identity.runtime_id);
+    atomicPrivateJson(join(directory, 'launch.json'), competing);
+    const incoming = await launchOwnerWhenAvailable(
+      home,
+      competing.identity.runtime_id,
+      'provider-owner.mjs',
+    );
+    await waitForOwner(incoming, directory);
+    const second = hook(home, competing.identity.session_id);
+    const exited = once(incoming.child, 'exit');
+    // The losing owner's socket can close while its hook receives the response.
+    await send(second, native).catch(() => {});
+    await exited;
+    expect(readRuntimeJournal(directory, competing.identity).events).toContainEqual(
+      expect.objectContaining({ t: 'native-collision', agent_session_ref: 'shared-native' }),
+    );
+    const next = await RuntimeClient.open(home, launch, controller.record);
+    clients.push(next);
+    expect(terminal(next.state).pid).toBe(terminal(client.state).pid);
+    expect(await sidecar(first.port)).toMatchObject({ pid: first.pid });
+    expect(() => process.kill(second.pid, 0)).toThrow();
+  });
+
+  it('falls back on unsupported interactive integration and refuses unsupported headless execution', async () => {
+    for (const mode of ['interactive', 'headless'] as const) {
+      const { home, launch, controller, directory } = prepare(mode);
+      launch.main.env['PUDDLE_TEST_UNSUPPORTED'] = '1';
+      atomicPrivateJson(join(directory, 'launch.json'), launch);
+      const owner = launchOwner(home, launch.identity.runtime_id, 'provider-owner.mjs');
+      if (mode === 'headless') {
+        const [code] = await once(owner.child, 'exit');
+        expect(code).not.toBe(0);
+        expect(owner.errors()).toContain('Unsupported test version');
+        expect(readRuntimeJson(join(directory, 'state.json'))).toMatchObject({
+          state: 'failed',
+          agent: { status: 'exited' },
+        });
+      } else {
+        await waitForOwner(owner, directory);
+        const client = await RuntimeClient.open(home, launch, controller.record);
+        clients.push(client);
+        expect(client.state?.agent?.native_sync).toBe('fallback');
+        const term = terminal(client.state);
+        await client.request({
+          placement: placement(client),
+          t: 'input',
+          term: 'agent',
+          generation: term.generation,
+          source: 'human',
+          data: fixtureLine(
+            "stty -echo; printf 'fallback-running\\n'\n",
+            "console.log('fallback-' + 'running')",
+          ),
+        });
+        await waitForSnapshot(client, term.generation, 'fallback-running');
       }
-    },
-  );
+    }
+  });
 });
