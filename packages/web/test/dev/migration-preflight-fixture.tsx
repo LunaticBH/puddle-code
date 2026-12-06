@@ -154,6 +154,9 @@ export function mountMigrationPreflightFixture() {
   const requests: RecordedRequest[] = [];
   const preflightReads: string[] = [];
   const parityReads: string[] = [];
+  // When each parity read was made (performance.now()), so a long run can tell a read the
+  // one-minute cache allowed from one it should have shared.
+  const parityReadTimes: number[] = [];
   const [major, minor] = (new URLSearchParams(location.search).get('protocol') ?? '')
     .split('.')
     .map(Number);
@@ -175,6 +178,7 @@ export function mountMigrationPreflightFixture() {
       }
       if (method === 'GET' && path === `/api/profiles/${profile.id}/parity?agent=claude-code`) {
         parityReads.push(path);
+        parityReadTimes.push(performance.now());
         return Response.json(parity);
       }
       const preflight = /^\/api\/sessions\/([^/]+)\/migrate\/preflight$/.exec(path);
@@ -247,6 +251,7 @@ export function mountMigrationPreflightFixture() {
     requests,
     preflightReads,
     parityReads,
+    parityReadTimes,
     state,
   };
 }

@@ -239,11 +239,16 @@ try {
   );
 
   assert.ok((await reads()).length >= 5, 'Each opening reads a fresh preflight');
-  assert.equal(
-    await page.evaluate(() => window.migrationPreflightFixture.parityReads.length),
-    1,
-    'Openings within a minute share one capacity read, since each read starts the agent',
-  );
+  // Openings within a minute share one capacity read, since each read starts the agent. A slow
+  // run may pass the minute, so the check is that no two reads came less than a minute apart.
+  const parityTimes = await page.evaluate(() => window.migrationPreflightFixture.parityReadTimes);
+  assert.ok(parityTimes.length >= 1, 'The dialog reads capacity');
+  for (let index = 1; index < parityTimes.length; index += 1) {
+    assert.ok(
+      parityTimes[index] - parityTimes[index - 1] >= 59_000,
+      'Openings within a minute share one capacity read',
+    );
+  }
   assert.deepEqual(errors, []);
   console.log('Migration preflight dialog checks out in both themes.');
 } finally {
