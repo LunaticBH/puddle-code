@@ -73,5 +73,3 @@ Past releases: see docs/changelogs/.
 #### Fixed
 
 - Keep the user's settings when installing Claude turn hooks at launch: a missing `hooks` key or `settings.json` no longer fails the launch, and the file is replaced atomically.
-- Keep the original Codex terminal and its shells in place when `/fork` opens a writable copy in another tab, and keep side chats inside Codex.
-- Open Codex `/new` and `/clear` in a fresh tab while keeping the original conversation writable in its terminal with its shells.
