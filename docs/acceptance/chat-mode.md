@@ -132,6 +132,18 @@ All runs in the WSL (Linux) clone of `chat-mode`.
 - `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. 25 tests passed, 1 failed and 1 skipped. `e2e/updates/frontend-inspection.test.ts` expects two helper calls and sees three. Upstream's new `host-control-helper.ts` checks for the helper before it uploads it, and upstream did not update this test. This branch does not differ from upstream in `packages/cli/src/lib/auth` or `packages/cli/e2e`. Before the merge e2e passed 26 of 26.
 - Neither upstream failure is fixed here, so that a later upstream fix merges cleanly.
 
+### C6 to C9 (2026-12-06, same clone)
+
+- Sixteen commits from `1120f747` to `e5580557`. Each package was built test-first, reviewed by a second reader and repaired. The protocol is 28.46 (C6). There is no migration.
+- Every command ran inside WSL. Nothing ran on the Windows side, and the browser checks used headless Chromium only.
+- At `e5580557`: `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 779 test files passed, 3 failed and 16 skipped. 6037 tests passed, 4 failed and 43 skipped.
+- The three failing files are in the recorded baseline: `web test/ports/forward-link.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` and `daemon test/huddle/authoring/executable.test.ts`.
+- `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. The failure is the recorded upstream one in `e2e/updates/frontend-inspection.test.ts`.
+- The batch's own full run saw one more failure, in `daemon test/huddle/operations/spawns/feedback.test.ts`: an outcome read `failed` where the test expects `completed`, under full-suite load. It did not fail in the second full run, and it passed 13 of 13 runs alone. This branch does not differ from upstream in the huddle code, the huddle tests or session creation. Two neighbours in the same directory are recorded load flakes on unmodified upstream. It is recorded as the same class and is not explained further.
+- Screenshots of the chat were read in light and dark at 1280 by 800 and 390 by 844. The owner's messages are soft filled blocks on the right. Claude's prose sits on the pane background with a table, a Mermaid diagram, display maths and a code block. Thinking, tool use, commands and the compaction marker are single muted lines.
+- Not covered by this batch: a real Claude Code transcript, a real daemon, the Electron shell, Windows, and a screen reader. The chat is read-only until C10.
+
 ## Not tested
 
 - The script has not been run on a real Claude Code session. R1 to R7 need the owner and one signed-in account.
