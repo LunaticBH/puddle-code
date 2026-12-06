@@ -240,12 +240,29 @@ function expectNoMarker(output: string) {
   expect(output).not.toMatch(/MARKER/);
 }
 
+/** A scratch home for a child: os.homedir() reads HOME on POSIX and USERPROFILE on Windows. */
+function homeEnv(home: string): Record<string, string> {
+  return { HOME: home, USERPROFILE: home };
+}
+
 function run(args: string[], env: Record<string, string> = {}) {
   return spawnSync(process.execPath, [SCRIPT, ...args], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH ?? '', HOME: scratch(), ...env },
+    env: { PATH: process.env.PATH ?? '', ...homeEnv(scratch()), ...env },
     timeout: 20_000,
   });
+}
+
+// Windows ends a child on SIGINT without running its handler, and symbolic links need
+// Developer Mode or administrator rights there.
+const posixIt = process.platform === 'win32' ? it.skip : it;
+
+async function waitUntil(predicate: () => boolean) {
+  const deadline = Date.now() + 10_000;
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('timed out');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 describe('transcript-shapes', () => {
@@ -369,22 +386,69 @@ describe('transcript-shapes', () => {
     expectNoMarker(result.stdout + result.stderr);
   });
 
-  it('starts at the end of the file and follows appends, truncation and replacement', async () => {
-    const dir = scratch();
-    const file = writeFixture(dir);
-    const child = spawn(process.execPath, [SCRIPT, file, '--json', '--interval', '25'], {
-      env: { PATH: process.env.PATH ?? '', HOME: scratch() },
+  it('prints the summary after a long piped --once run', async () => {
+    const lines = Array.from({ length: 20_000 }, (_, i) =>
+      JSON.stringify({ type: 'mode', mode: 'normal', n: i }),
+    );
+    const file = writeFixture(scratch(), lines);
+    const child = spawn(process.execPath, [SCRIPT, file, '--once', '--from-start', '--json'], {
+      env: { PATH: process.env.PATH ?? '', ...homeEnv(scratch()) },
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => (out += chunk));
-    const waitFor = async (predicate: () => boolean) => {
-      const deadline = Date.now() + 10_000;
-      while (!predicate()) {
-        if (Date.now() > deadline) throw new Error('timed out');
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-    };
+    const code = await new Promise((resolve) => child.once('close', resolve));
+    expect(code).toBe(0);
+    const tail = out.trimEnd().split('\n');
+    expect(tail).toHaveLength(lines.length + 2);
+    expect(JSON.parse(tail[tail.length - 1]!)).toMatchObject({ kind: 'summary', lines: 20_000 });
+  });
+
+  posixIt('stops when the followed file comes back as a link into ~/.claude', async () => {
+    const home = scratch();
+    const claudeDir = join(home, '.claude', 'projects', 'key');
+    mkdirSync(claudeDir, { recursive: true });
+    const target = join(claudeDir, 'other.jsonl');
+    writeFileSync(target, JSON.stringify({ type: 'cost-state' }) + '\n');
+    const file = writeFixture(scratch());
+    const child = spawn(process.execPath, [SCRIPT, file, '--json', '--interval', '25'], {
+      env: { PATH: process.env.PATH ?? '', ...homeEnv(home) },
+    });
+    let out = '';
+    let err = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => (out += chunk));
+    child.stderr.on('data', (chunk: string) => (err += chunk));
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    try {
+      await waitUntil(() => out.includes('"kind":"start"'));
+      rmSync(file);
+      symlinkSync(target, file);
+      const code = await Promise.race([
+        exited,
+        new Promise((resolve) => setTimeout(() => resolve('running'), 5_000)),
+      ]);
+      expect(code).toBe(2);
+    } finally {
+      child.kill('SIGTERM');
+      await exited;
+    }
+    expect(err).toContain('inside ~/.claude');
+    expect(out).not.toContain('cost-state');
+  });
+
+  posixIt('follows appends, truncation and replacement from the end of the file', async () => {
+    const dir = scratch();
+    const file = writeFixture(dir);
+    const child = spawn(process.execPath, [SCRIPT, file, '--json', '--interval', '25'], {
+      env: { PATH: process.env.PATH ?? '', ...homeEnv(scratch()) },
+    });
+    let out = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => (out += chunk));
+    const waitFor = waitUntil;
     try {
       await waitFor(() => out.includes('"kind":"start"'));
       // Nothing from before the start is printed.
@@ -416,14 +480,14 @@ describe('transcript-shapes', () => {
     const claudeDir = join(home, '.claude', 'projects', 'key');
     mkdirSync(claudeDir, { recursive: true });
     const real = writeFixture(claudeDir);
-    const viaLink = join(scratch(), 'linked.jsonl');
-    symlinkSync(real, viaLink);
-    for (const target of [real, viaLink]) {
-      const result = run([target, '--once', '--from-start'], { HOME: home });
-      expect(result.status).toBe(2);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toContain('inside ~/.claude');
-    }
+    const result = run([real, '--once', '--from-start'], homeEnv(home));
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('inside ~/.claude');
+    // A folder whose name only starts with two dots is still inside ~/.claude.
+    const dotted = join(home, '.claude', '..cache');
+    mkdirSync(dotted);
+    expect(refusePath(writeFixture(dotted), { home })).toMatch(/inside ~\/\.claude/);
     const dir = scratch();
     const credentials = join(dir, '.credentials.json');
     writeFileSync(credentials, '{}\n');
@@ -434,6 +498,18 @@ describe('transcript-shapes', () => {
     const usage = run([]);
     expect(usage.status).toBe(2);
     expect(usage.stderr).toMatch(/usage/);
+  });
+
+  posixIt('refuses a link that points into ~/.claude', () => {
+    const home = scratch();
+    const claudeDir = join(home, '.claude', 'projects', 'key');
+    mkdirSync(claudeDir, { recursive: true });
+    const viaLink = join(scratch(), 'linked.jsonl');
+    symlinkSync(writeFixture(claudeDir), viaLink);
+    const result = run([viaLink, '--once', '--from-start'], homeEnv(home));
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('inside ~/.claude');
   });
 });
 

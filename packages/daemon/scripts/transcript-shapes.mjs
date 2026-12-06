@@ -20,7 +20,15 @@
 // file inside ~/.claude: use a transcript in a Puddle test account folder. It starts
 // nothing, opens nothing else and writes nothing.
 import { Buffer } from 'node:buffer';
-import { closeSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants as fsConstants,
+  lstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setImmediate } from 'node:timers';
@@ -455,8 +463,12 @@ export function formatShape(shape, json) {
 function within(child, parent) {
   const fold = process.platform === 'win32' ? (value) => value.toLowerCase() : (value) => value;
   const relative = path.relative(fold(parent), fold(child));
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  // A child folder may be named '..cache': only '..' itself or '../' leaves the parent.
+  const leaves = relative === '..' || relative.startsWith(`..${path.sep}`);
+  return !leaves && !path.isAbsolute(relative);
 }
+
+const NOT_FOUND = 'File not found.';
 
 /** Why the file must not be read, or null when it may be. */
 export function refusePath(file, { home = os.homedir() } = {}) {
@@ -465,7 +477,7 @@ export function refusePath(file, { home = os.homedir() } = {}) {
     lstatSync(file);
     real = realpathSync(file);
   } catch {
-    return 'File not found.';
+    return NOT_FOUND;
   }
   if (!real.endsWith('.jsonl') || !statSync(real).isFile()) {
     return 'Give one .jsonl transcript file.';
@@ -482,9 +494,14 @@ export function refusePath(file, { home = os.homedir() } = {}) {
   return null;
 }
 
+// The followed path is already resolved, so its last part is never a link. Refusing to
+// open a link there stops a file swapped for one between checks from being read.
+// Windows has no such flag: there the per-tick check in follow() is the guard.
+const READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+
 function readRange(file, offset, length) {
   const buffer = Buffer.alloc(length);
-  const fd = openSync(file, 'r');
+  const fd = openSync(file, READ_FLAGS);
   try {
     let done = 0;
     while (done < length) {
@@ -534,10 +551,37 @@ function follow(file, options) {
     splitter = createLineSplitter({ onLine });
     resetShapeChain(state);
   };
-  const finish = () => {
+  // Never call process.exit after writing: stdout to a Windows terminal or a pipe can
+  // still be flushing, and the last lines and the summary would be lost. Stopping the
+  // timer and the signal handlers lets the process end once the output has drained.
+  let stopped = false;
+  const stop = (code) => {
+    stopped = true;
     clearTimeout(timer);
+    process.off('SIGINT', finish);
+    process.off('SIGTERM', finish);
+    process.exitCode = code;
+  };
+  function finish() {
+    if (stopped) return;
     write(summaryOf(state));
-    process.exit(0);
+    stop(0);
+  }
+  const refuse = (reason) => {
+    process.stderr.write(`transcript-shapes: ${reason}\n`);
+    stop(2);
+  };
+  // The path was checked at start, but it is opened by name again on every tick, so a
+  // file swapped for a link (into ~/.claude, say) must be caught before it is read.
+  const recheck = () => {
+    const refusal = refusePath(file);
+    if (refusal) return refusal;
+    try {
+      if (realpathSync(file) === file) return null;
+    } catch {
+      return NOT_FOUND;
+    }
+    return 'The file was replaced by a link. Give the file it points to instead.';
   };
   process.on('SIGINT', finish);
   process.on('SIGTERM', finish);
@@ -550,14 +594,33 @@ function follow(file, options) {
   }
   write({ kind: 'start', from: fromStart ? 'start' : 'end', bytes: offset });
 
+  const markMissing = () => {
+    if (!missing) write({ kind: 'event', event: 'missing' });
+    missing = true;
+    timer = setTimeout(tick, interval);
+  };
   const tick = () => {
+    if (stopped) return;
     let current;
+    try {
+      lstatSync(file);
+    } catch {
+      markMissing();
+      return;
+    }
+    const refusal = recheck();
+    if (refusal === NOT_FOUND) {
+      markMissing();
+      return;
+    }
+    if (refusal) {
+      refuse(refusal);
+      return;
+    }
     try {
       current = statSync(file).size;
     } catch {
-      if (!missing) write({ kind: 'event', event: 'missing' });
-      missing = true;
-      timer = setTimeout(tick, interval);
+      markMissing();
       return;
     }
     if (missing) {
@@ -567,17 +630,24 @@ function follow(file, options) {
     } else if (current < offset) {
       write({ kind: 'event', event: 'shrank' });
       restart();
-    } else if (offset > 0 && !guardAt(file, offset).equals(guard)) {
-      write({ kind: 'event', event: 'replaced' });
-      restart();
     }
-    const end = Math.min(current, offset + READ_BUDGET);
-    while (offset < end) {
-      const chunk = readRange(file, offset, Math.min(CHUNK, end - offset));
-      if (chunk.length === 0) break;
-      offset += chunk.length;
-      guard = Buffer.concat([guard, chunk]).subarray(-GUARD_BYTES);
-      splitter.push(chunk);
+    try {
+      if (offset > 0 && !guardAt(file, offset).equals(guard)) {
+        write({ kind: 'event', event: 'replaced' });
+        restart();
+      }
+      const end = Math.min(current, offset + READ_BUDGET);
+      while (offset < end) {
+        const chunk = readRange(file, offset, Math.min(CHUNK, end - offset));
+        if (chunk.length === 0) break;
+        offset += chunk.length;
+        guard = Buffer.concat([guard, chunk]).subarray(-GUARD_BYTES);
+        splitter.push(chunk);
+      }
+    } catch {
+      // Removed or swapped for a link mid-read: the next tick looks at it again.
+      timer = setTimeout(tick, interval);
+      return;
     }
     // Yield between budgets so Ctrl+C is handled during a long first read.
     if (offset < current) setImmediate(tick);
