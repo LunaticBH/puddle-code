@@ -74,6 +74,10 @@ function ChatFixture({
       /** The gateway's close when a runtime terminal changes (1012), as on every resume. */
       drop: () => live?.drop(),
       sockets: () => live?.count() ?? 0,
+      /** From now on the fixture daemon refuses subscriptions as busy. */
+      refuse: () => {
+        if (live) live.refuse = true;
+      },
     },
   });
   return (
@@ -91,6 +95,8 @@ interface LongConversation {
 
 interface LiveSocket {
   sent: WsClientMessage[];
+  /** Refuse subscriptions as a host following 64 sessions does. */
+  refuse: boolean;
   send(message: WsServerMessage): void;
   drop(): void;
   count(): number;
@@ -104,6 +110,7 @@ function liveSocket(): { live: LiveSocket; socket: () => FrontendSocket } {
   const sockets: EventTarget[] = [];
   const live: LiveSocket = {
     sent: [],
+    refuse: false,
     send: (message) =>
       sockets.at(-1)?.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) })),
     drop: () =>
@@ -113,9 +120,24 @@ function liveSocket(): { live: LiveSocket; socket: () => FrontendSocket } {
   const socket = () => {
     const events = new EventTarget();
     sockets.push(events);
+    const reply = (message: WsServerMessage) =>
+      queueMicrotask(() =>
+        events.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) })),
+      );
     const frontend: FrontendSocket = {
       readyState: WebSocket.OPEN,
-      send: (data) => live.sent.push(JSON.parse(data) as WsClientMessage),
+      send: (data) => {
+        const message = JSON.parse(data) as WsClientMessage;
+        live.sent.push(message);
+        // The daemon answers each subscription once (28.47).
+        if (message.t !== 'subscribe-transcript') return;
+        const { session } = message;
+        reply(
+          live.refuse
+            ? { t: 'transcript-unavailable', session, reason: 'busy' }
+            : { t: 'transcript-subscribed', session },
+        );
+      },
       close: () => undefined,
       addEventListener: (type, listener) =>
         events.addEventListener(type, listener as EventListener),

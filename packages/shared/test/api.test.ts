@@ -68,6 +68,24 @@ describe('shared API schemas', () => {
     expect(TRANSCRIPT_SUBSCRIPTION_LIMIT).toBe(16);
   });
 
+  it('answers each transcript subscription with one reply that names the session', () => {
+    expect(wsServerMessageSchema.parse({ t: 'transcript-subscribed', session: 'x' })).toEqual({
+      t: 'transcript-subscribed',
+      session: 'x',
+    });
+    for (const reason of ['busy', 'refused'])
+      expect(
+        wsServerMessageSchema.parse({ t: 'transcript-unavailable', session: 'x', reason }),
+      ).toEqual({ t: 'transcript-unavailable', session: 'x', reason });
+    expect(
+      wsServerMessageSchema.safeParse({ t: 'transcript-unavailable', session: 'x' }).success,
+    ).toBe(false);
+    expect(
+      wsServerMessageSchema.safeParse({ t: 'transcript-unavailable', session: 'x', reason: 'gone' })
+        .success,
+    ).toBe(false);
+  });
+
   it('keeps auto-continue off by default with an optional continue message', () => {
     const settings = profileSettingsSchema.parse({});
     expect(settings.autoContinue).toBe(false);

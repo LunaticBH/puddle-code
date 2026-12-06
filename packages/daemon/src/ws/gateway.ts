@@ -450,6 +450,19 @@ export class WsGateway {
             break;
         }
       } catch (e) {
+        if (msg.t === 'subscribe-transcript') {
+          // The one reply to a subscription names its session, so the client
+          // knows which one failed and whether to try again later (28.47).
+          const busy =
+            e instanceof ApiError &&
+            (e.code === 'transcript_busy' || e.code === 'transcript_subscriptions');
+          this.send(ws, {
+            t: 'transcript-unavailable',
+            session: msg.session,
+            reason: busy ? 'busy' : 'refused',
+          });
+          return;
+        }
         const message = e instanceof ApiError ? e.message : 'internal error';
         this.send(ws, { t: 'error', message });
       }
@@ -469,7 +482,9 @@ export class WsGateway {
   /**
    * Follow one session's transcript for this connection (28.47). Local and SSH
    * leases only: remote devices get live transcripts in one reviewed package
-   * (roadmap chat-mode C33). A repeated subscription is kept as it is. Hints
+   * (roadmap chat-mode C33). A repeated subscription is kept as it is. Each
+   * subscription gets one reply, `transcript-subscribed` here or
+   * `transcript-unavailable` from the caller when this throws. Hints
    * are held for 100 ms and sent as one per session, a reset winning over
    * changes, so a burst of writes costs the browser one pull.
    */
@@ -493,7 +508,10 @@ export class WsGateway {
         'Live transcripts are not available on this host.',
       );
     this.deps.service.get(session); // throws 404 for unknown sessions
-    if (transcripts.has(session)) return;
+    if (transcripts.has(session)) {
+      this.send(ws, { t: 'transcript-subscribed', session });
+      return;
+    }
     if (transcripts.size >= TRANSCRIPT_SUBSCRIPTION_LIMIT)
       throw ApiError.conflict(
         'transcript_subscriptions',
@@ -530,6 +548,7 @@ export class WsGateway {
       );
     subscription.release = release;
     transcripts.set(session, subscription);
+    this.send(ws, { t: 'transcript-subscribed', session });
   }
 
   private endTranscript(transcripts: Map<string, TranscriptSubscription>, session: string): void {

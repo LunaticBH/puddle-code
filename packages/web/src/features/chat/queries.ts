@@ -8,7 +8,12 @@ import {
   type ChatStoreOptions,
   type ChatStoreSnapshot,
 } from './state/chat-store';
-import { followTranscript, type TranscriptHintSource } from './state/live';
+import {
+  followTranscript,
+  pullsOnStatusChange,
+  type ChatStatusHint,
+  type TranscriptHintSource,
+} from './state/live';
 
 /** `GET /api/sessions/:id/transcript` (28.45) with only the keys the query sets. */
 export function transcriptPagePath(sessionId: string, query: ChatPageQuery): string {
@@ -63,32 +68,59 @@ export function releaseChatStore(sessionId: string): void {
   held.store.dispose();
 }
 
+interface Follow {
+  store: ChatStore;
+  release: () => void;
+  users: number;
+  /** The daemon confirmed the subscription and has not refused or lost it since. */
+  following: boolean;
+  watchers: Set<(following: boolean) => void>;
+}
+
 /** One live subscription per session, however many panes show its chat. */
-const follows = new Map<string, { store: ChatStore; release: () => void; users: number }>();
+const follows = new Map<string, Follow>();
 
 /**
  * Follows a session's transcript hints into its store (C11), reference counted
  * so two panes showing one chat cost one subscription and one pull per hint.
+ * `onFollowing` hears the current state at once and every change after.
  * Returns the release.
  */
 export function followChatTranscript(
   sessionId: string,
   store: ChatStore,
   source: TranscriptHintSource,
+  onFollowing?: (following: boolean) => void,
 ): () => void {
   let held = follows.get(sessionId);
   if (!held || held.store !== store) {
     held?.release();
-    held = { store, release: followTranscript(store, sessionId, source), users: 0 };
-    follows.set(sessionId, held);
+    const created: Follow = {
+      store,
+      release: () => undefined,
+      users: 0,
+      following: false,
+      watchers: new Set(),
+    };
+    created.release = followTranscript(store, sessionId, source, (following) => {
+      created.following = following;
+      for (const watcher of [...created.watchers]) watcher(following);
+    });
+    follows.set(sessionId, created);
+    held = created;
   }
   const entry = held;
   entry.users += 1;
+  if (onFollowing) {
+    entry.watchers.add(onFollowing);
+    onFollowing(entry.following);
+  }
   let released = false;
   return () => {
     if (released) return;
     released = true;
     entry.users -= 1;
+    if (onFollowing) entry.watchers.delete(onFollowing);
     if (entry.users > 0 || follows.get(sessionId) !== entry) return;
     follows.delete(sessionId);
     entry.release();
@@ -103,8 +135,9 @@ const emptySnapshot = () => EMPTY_CHAT_SNAPSHOT;
  * page once. With `hints` (a 28.47 host) it follows the transcript's own WS
  * hints, and still pulls when the session's status or agent session ref
  * changes, which the hints may not cover (a native switch, a turn ending).
- * Without them it pulls on every change of status, last activity or agent
- * session ref on the existing status stream, as before 28.47.
+ * While the transcript is not followed (no hints, a subscription not yet
+ * confirmed, or one the daemon refused) it also pulls on every change of last
+ * activity on the existing status stream, as before 28.47.
  */
 export function useChatTranscript(
   session: Pick<Session, 'id' | 'status' | 'last_activity_at' | 'agent_session_ref'> | null,
@@ -128,19 +161,27 @@ export function useChatTranscript(
     store?.getSnapshot ?? emptySnapshot,
   );
 
+  const [following, setFollowing] = useState(false);
   useEffect(() => {
     if (store === null || id === null || hints === null) return;
-    return followChatTranscript(id, store, hints);
+    const release = followChatTranscript(id, store, hints, setFollowing);
+    return () => {
+      release();
+      setFollowing(false);
+    };
   }, [store, id, hints]);
 
-  const activity = hints === null ? session?.last_activity_at : null;
-  const hint = `${session?.status}\n${activity}\n${session?.agent_session_ref}`;
-  const seen = useRef(hint);
+  const status = session?.status;
+  const activity = session?.last_activity_at;
+  const ref = session?.agent_session_ref;
+  const seen = useRef<ChatStatusHint>({ status, activity, ref });
   useEffect(() => {
-    if (store === null || seen.current === hint) return;
-    seen.current = hint;
-    void store.pullNewer();
-  }, [store, hint]);
+    if (store === null) return;
+    const next = { status, activity, ref };
+    const previous = seen.current;
+    seen.current = next;
+    if (pullsOnStatusChange(previous, next, hints !== null && following)) void store.pullNewer();
+  }, [store, status, activity, ref, hints, following]);
 
   return { snapshot, store };
 }

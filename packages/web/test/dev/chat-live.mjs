@@ -7,8 +7,8 @@ import { chromium } from '@playwright/test';
 // recording fixture socket behind the real WebSocket manager. The chat subscribes to the
 // transcript, each `transcript-changed` pulls the new lines once and the list follows at the
 // bottom, a reader scrolled up keeps their place, a 1012 close re-subscribes and catches up with
-// one pull, and `transcript-reset` reloads. Set SCREENSHOT_DIR to keep one picture per theme and
-// width.
+// one pull, `transcript-reset` reloads, and a refused subscription falls back to the activity on
+// the status stream. Set SCREENSHOT_DIR to keep one picture per theme and width.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 try {
@@ -106,6 +106,26 @@ try {
     await item('ra5').waitFor();
     assert.equal(await item('la705').count(), 0, 'the old conversation is gone');
     await waitAtBottom();
+
+    // A host already following 64 sessions refuses the subscription after the next reconnect.
+    // The refusal names the session, raises no toast, and the chat falls back to the activity
+    // on the status stream until it is followed again.
+    await fixture('refuse');
+    const before = await fixture('sockets');
+    await fixture('drop');
+    await page.waitForFunction((count) => window.chatFixture.sockets() > count, before);
+    await page.waitForFunction(
+      () =>
+        window.chatFixture.sent().filter((message) => message.t === 'subscribe-transcript')
+          .length === 3,
+    );
+    await page.waitForTimeout(200);
+    await fixture('appendQuietly', 2);
+    pulls = await afterPulls();
+    await fixture('hint');
+    await item('ra7').waitFor();
+    assert.equal(await afterPulls(), pulls + 1, 'the activity pulls once while refused');
+    assert.equal(await page.locator('[data-sonner-toast]').count(), 0, 'no toast for a refusal');
 
     assert.deepEqual(errors, []);
     await page.close();

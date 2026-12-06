@@ -55,6 +55,14 @@ export const TRANSCRIPT_SUBSCRIPTION_LIMIT = 16;
 export const transcriptResetReasonSchema = z.enum(['truncated', 'replaced', 'missing']);
 export type TranscriptResetReason = z.infer<typeof transcriptResetReasonSchema>;
 
+/**
+ * Why a transcript subscription was refused (28.47): `busy` for a limit that
+ * frees up (the host's followers, or the connection's 16), `refused` for the
+ * rest (an unknown session, a remote lease, a host without followers).
+ */
+export const transcriptUnavailableReasonSchema = z.enum(['busy', 'refused']);
+export type TranscriptUnavailableReason = z.infer<typeof transcriptUnavailableReasonSchema>;
+
 const transcriptSession = z.string().min(1).max(128);
 
 /**
@@ -176,6 +184,17 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
     t: z.literal('transcript-reset'),
     session: z.string(),
     reason: transcriptResetReasonSchema,
+  }),
+  /**
+   * The one reply to each `subscribe-transcript` (28.47), in the order they
+   * were sent: the session is followed now (a repeat is kept as it is).
+   */
+  z.object({ t: z.literal('transcript-subscribed'), session: z.string() }),
+  /** The one reply to a refused `subscribe-transcript` (28.47): nothing is followed. */
+  z.object({
+    t: z.literal('transcript-unavailable'),
+    session: z.string(),
+    reason: transcriptUnavailableReasonSchema,
   }),
   z.object({ t: z.literal('error'), message: z.string() }),
 ]);

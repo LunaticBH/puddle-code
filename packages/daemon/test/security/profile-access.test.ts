@@ -261,8 +261,10 @@ describe('profile-bound host authority', () => {
     for (const session of [own, foreign]) {
       const changed = { t: 'transcript-changed' as const, session };
       const reset = { t: 'transcript-reset' as const, session, reason: 'replaced' as const };
-      expect(f.access.event(f.one.profile.id, changed)).toEqual(session === own ? changed : null);
-      expect(f.access.event(f.one.profile.id, reset)).toEqual(session === own ? reset : null);
+      const subscribed = { t: 'transcript-subscribed' as const, session };
+      const refused = { t: 'transcript-unavailable' as const, session, reason: 'refused' as const };
+      for (const message of [changed, reset, subscribed, refused])
+        expect(f.access.event(f.one.profile.id, message)).toEqual(session === own ? message : null);
     }
   });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { transcriptPageQuerySchema } from '@puddle/shared';
 import { transcriptPage } from '../../src/dev/preview/chat';
+import type { TranscriptHintHandlers } from '../../src/features/chat/state/live';
 import {
   acquireChatStore,
   followChatTranscript,
@@ -73,5 +74,31 @@ describe('live chat hints', () => {
     followChatTranscript('session-live', store, source)();
     expect(subscribed).toEqual(['session-live', 'session-live']);
     releaseChatStore('session-live');
+  });
+
+  it('tells every pane whether the shared subscription is followed', () => {
+    const held: { handlers: TranscriptHintHandlers | null } = { handlers: null };
+    const source = {
+      subscribeTranscript: (_session: string, given: TranscriptHintHandlers) => {
+        held.handlers = given;
+        return () => undefined;
+      },
+    };
+    const store = acquireChatStore('session-state', async () => transcriptPage([]));
+    const one: boolean[] = [];
+    const two: boolean[] = [];
+    const releaseOne = followChatTranscript('session-state', store, source, (f) => one.push(f));
+    held.handlers!.onSubscribed?.();
+    // A pane joining later hears the current state at once.
+    const releaseTwo = followChatTranscript('session-state', store, source, (f) => two.push(f));
+    held.handlers!.onUnavailable?.();
+    expect(one).toEqual([false, true, false]);
+    expect(two).toEqual([true, false]);
+    releaseOne();
+    held.handlers!.onSubscribed?.();
+    expect(one).toEqual([false, true, false]);
+    expect(two).toEqual([true, false, true]);
+    releaseTwo();
+    releaseChatStore('session-state');
   });
 });

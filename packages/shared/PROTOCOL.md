@@ -41,8 +41,13 @@ lines were appended, and `{t: 'transcript-reset', session, reason}` with `reason
 `truncated`, `replaced` or `missing` (`transcriptResetReasonSchema`) when what was read no longer
 holds. The client pulls `after=<newer>` on a change and reloads the newest page on a reset. Hints
 are coalesced to one per session per 100 ms per connection, and a connection holds at most 16
-subscriptions (`TRANSCRIPT_SUBSCRIPTION_LIMIT`). Refusals use the existing `error` message. The
-roadmap's `newer` field on `transcript-changed` was left out: a client never knows byte offsets
+subscriptions (`TRANSCRIPT_SUBSCRIPTION_LIMIT`). The daemon answers each `subscribe-transcript`
+once, in order: `{t: 'transcript-subscribed', session}` when it is followed (a repeat included), or
+`{t: 'transcript-unavailable', session, reason}` with `reason` `busy` (the host's 64 followers or
+the connection's 16 are taken) or `refused` (`transcriptUnavailableReasonSchema`). A refusal names
+its session, so the client never shows it as a connection error, tries a `busy` one again later and
+keeps its activity fallback for that chat. These two replies were added before 28.47 was released,
+so they share its number. The roadmap's `newer` field on `transcript-changed` was left out: a client never knows byte offsets
 and pulls from its own cursor. An older daemon answers both client messages with
 `malformed message`, so a client sends them only to a 28.47 host. Local/SSH only: the connector
 refuses both messages and the daemon refuses them for profile leases. No runtime, database or

@@ -64,20 +64,39 @@ export interface TerminalHandlers {
 /** A followed transcript's hints (28.47). */
 export interface TranscriptHintHandlers {
   /**
-   * The subscription was sent: first, after a reconnect and when it leaves the
-   * queue. Hints may have been missed before it, so the listener catches up.
+   * The daemon confirmed the subscription: first, after a reconnect, when it
+   * leaves the queue and after a retry. Hints may have been missed before it,
+   * so the listener catches up. A listener joining a followed session hears it
+   * at once.
    */
   onSubscribed?(): void;
+  /**
+   * The session is not followed (any more): the daemon refused it, or the
+   * socket closed after it was confirmed. No hints come until `onSubscribed`.
+   */
+  onUnavailable?(): void;
   /** Complete lines were appended: pull `after=<newer>`. */
   onChanged(): void;
   /** What was read no longer holds: reload the newest page. */
   onReset(reason: TranscriptResetReason): void;
 }
 
+/**
+ * Retries of a subscription the daemon refused as `busy`: after 5, 10, 20, 40
+ * and 80 seconds, then not again until the next reconnect.
+ */
+export const TRANSCRIPT_RETRY_LIMITS = Object.freeze({ baseMs: 5_000, attempts: 5 });
+
 interface TranscriptRegistration {
   handlers: Set<TranscriptHintHandlers>;
-  /** The subscription went out on the current socket. */
-  sent: boolean;
+  /**
+   * `waiting` to be sent, `sent` on the current socket and awaiting its reply,
+   * `live` once confirmed, `refused` until a retry or the next reconnect.
+   */
+  state: 'waiting' | 'sent' | 'live' | 'refused';
+  /** Busy refusals since the last confirmation or reconnect. */
+  attempts: number;
+  retry: ReturnType<typeof setTimeout> | null;
 }
 
 interface Registration {
@@ -128,6 +147,12 @@ export class WsManager {
   private readonly terminals = new Map<string, Registration>();
   /** Followed transcripts by session, in subscription order (28.47). */
   private readonly transcripts = new Map<string, TranscriptRegistration>();
+  /**
+   * Replies still due on this socket for subscriptions released before their
+   * reply, by session. The daemon answers each subscription once, in order, so
+   * these are skipped and never reach a later subscription of the session.
+   */
+  private readonly staleTranscriptReplies = new Map<string, number>();
   private readonly notificationListeners = new Set<(e: AgentNotification) => void>();
   private readonly statusListeners = new Set<(e: StatusEvent) => void>();
   private readonly renameListeners = new Set<(e: RenameEvent) => void>();
@@ -227,19 +252,21 @@ export class WsManager {
   /**
    * Follow a session's transcript (28.47 hosts only: an older daemon refuses
    * the message). One subscription per session however many listeners, at
-   * most 16 sent at once, the rest waiting in order until one is released.
-   * Subscriptions are sent again on every reconnect, like terminal attaches.
+   * most 16 out at once, the rest waiting in order until one is released or
+   * refused. Subscriptions are sent again on every reconnect, like terminal
+   * attaches. The daemon answers each one: a refusal names the session, so it
+   * raises no toast, and a `busy` one is tried again a few times.
    */
   subscribeTranscript(session: string, handlers: TranscriptHintHandlers): () => void {
     let registration = this.transcripts.get(session);
     if (!registration) {
-      registration = { handlers: new Set(), sent: false };
+      registration = { handlers: new Set(), state: 'waiting', attempts: 0, retry: null };
       this.transcripts.set(session, registration);
     }
     const held = registration;
     held.handlers.add(handlers);
     this.ensureConnected();
-    if (held.sent) handlers.onSubscribed?.();
+    if (held.state === 'live') handlers.onSubscribed?.();
     else this.sendTranscriptSubscriptions();
     let released = false;
     return () => {
@@ -248,7 +275,14 @@ export class WsManager {
       held.handlers.delete(handlers);
       if (held.handlers.size > 0 || this.transcripts.get(session) !== held) return;
       this.transcripts.delete(session);
-      if (held.sent) {
+      if (held.retry) clearTimeout(held.retry);
+      held.retry = null;
+      if (held.state === 'sent' || held.state === 'live') {
+        if (held.state === 'sent')
+          this.staleTranscriptReplies.set(
+            session,
+            (this.staleTranscriptReplies.get(session) ?? 0) + 1,
+          );
         this.send({ t: 'unsubscribe-transcript', session });
         this.sendTranscriptSubscriptions();
       }
@@ -259,14 +293,59 @@ export class WsManager {
   private sendTranscriptSubscriptions(): void {
     if (!this.open) return;
     let out = 0;
-    for (const registration of this.transcripts.values()) if (registration.sent) out += 1;
+    for (const { state } of this.transcripts.values())
+      if (state === 'sent' || state === 'live') out += 1;
     for (const [session, registration] of this.transcripts) {
       if (out >= TRANSCRIPT_SUBSCRIPTION_LIMIT) break;
-      if (registration.sent) continue;
-      registration.sent = true;
+      if (registration.state !== 'waiting') continue;
+      registration.state = 'sent';
       out += 1;
       this.send({ t: 'subscribe-transcript', session });
-      for (const handlers of [...registration.handlers]) handlers.onSubscribed?.();
+    }
+  }
+
+  /** The daemon's reply to the oldest subscription of `session` still due, or null. */
+  private transcriptReply(session: string): TranscriptRegistration | null {
+    const stale = this.staleTranscriptReplies.get(session) ?? 0;
+    if (stale > 0) {
+      if (stale === 1) this.staleTranscriptReplies.delete(session);
+      else this.staleTranscriptReplies.set(session, stale - 1);
+      return null;
+    }
+    const registration = this.transcripts.get(session);
+    return registration?.state === 'sent' ? registration : null;
+  }
+
+  private transcriptRefused(session: string, busy: boolean): void {
+    const registration = this.transcriptReply(session);
+    if (!registration) return;
+    registration.state = 'refused';
+    if (busy && registration.attempts < TRANSCRIPT_RETRY_LIMITS.attempts) {
+      const delay = TRANSCRIPT_RETRY_LIMITS.baseMs * 2 ** registration.attempts;
+      registration.attempts += 1;
+      registration.retry = setTimeout(() => {
+        registration.retry = null;
+        if (this.transcripts.get(session) !== registration || registration.state !== 'refused')
+          return;
+        registration.state = 'waiting';
+        this.sendTranscriptSubscriptions();
+      }, delay);
+    }
+    for (const handlers of [...registration.handlers]) handlers.onUnavailable?.();
+    // Its slot is free for a waiting session.
+    this.sendTranscriptSubscriptions();
+  }
+
+  /** The socket went: every subscription goes out again on the next one. */
+  private resetTranscripts(): void {
+    this.staleTranscriptReplies.clear();
+    for (const registration of this.transcripts.values()) {
+      const wasLive = registration.state === 'live';
+      if (registration.retry) clearTimeout(registration.retry);
+      registration.retry = null;
+      registration.state = 'waiting';
+      registration.attempts = 0;
+      if (wasLive) for (const handlers of [...registration.handlers]) handlers.onUnavailable?.();
     }
   }
 
@@ -344,7 +423,9 @@ export class WsManager {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.terminals.clear();
+    for (const { retry } of this.transcripts.values()) if (retry) clearTimeout(retry);
     this.transcripts.clear();
+    this.staleTranscriptReplies.clear();
     for (const waiters of this.shellWaiters.values())
       for (const waiter of waiters) waiter.reject(new Error('Host changed'));
     this.shellWaiters.clear();
@@ -393,8 +474,9 @@ export class WsManager {
           registration.pendingResize = false;
           this.send(attachMessage(registration));
         }
-        // Hints sent while the socket was down are lost: each listener catches up.
-        for (const registration of this.transcripts.values()) registration.sent = false;
+        // Hints sent while the socket was down are lost: each listener catches
+        // up when the daemon confirms its subscription again.
+        this.resetTranscripts();
         this.sendTranscriptSubscriptions();
         for (const listener of this.connectionListeners) listener(true);
       } else if (this.open) this.handle(message);
@@ -404,7 +486,7 @@ export class WsManager {
       const wasOpen = this.open;
       this.open = false;
       this.ws = null;
-      for (const registration of this.transcripts.values()) registration.sent = false;
+      this.resetTranscripts();
       for (const waiters of this.shellWaiters.values())
         for (const waiter of waiters)
           waiter.reject(new Error('Connection lost; operation outcome is unknown'));
@@ -537,6 +619,17 @@ export class WsManager {
       case 'transcript-reset':
         for (const handlers of [...(this.transcripts.get(msg.session)?.handlers ?? [])])
           handlers.onReset(msg.reason);
+        break;
+      case 'transcript-subscribed': {
+        const registration = this.transcriptReply(msg.session);
+        if (!registration) break;
+        registration.state = 'live';
+        registration.attempts = 0;
+        for (const handlers of [...registration.handlers]) handlers.onSubscribed?.();
+        break;
+      }
+      case 'transcript-unavailable':
+        this.transcriptRefused(msg.session, msg.reason === 'busy');
         break;
       case 'shell-spawned': {
         const waiters = this.shellWaiters.get(msg.session);

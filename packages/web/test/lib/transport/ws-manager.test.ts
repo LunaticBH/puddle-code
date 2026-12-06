@@ -446,20 +446,27 @@ describe('WsManager transcript subscriptions (28.47)', () => {
     socket.emit('open', {});
     socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
   }
+  const receive = (socket: FakeWebSocket, message: object) =>
+    socket.emit('message', { data: JSON.stringify(message) });
+  /** The daemon's one reply to each subscription it was sent, in order. */
+  const confirm = (socket: FakeWebSocket, ...sessions: string[]) => {
+    for (const session of sessions) receive(socket, { t: 'transcript-subscribed', session });
+  };
   const transcriptMessages = (socket: FakeWebSocket) =>
     socket.messages.filter((m) => m.t.endsWith('-transcript'));
+  const recorder = (seen: string[], name: string) => ({
+    onSubscribed: () => seen.push(`${name}:subscribed`),
+    onUnavailable: () => seen.push(`${name}:unavailable`),
+    onChanged: () => seen.push(`${name}:changed`),
+    onReset: (reason: string) => seen.push(`${name}:reset:${reason}`),
+  });
 
   it('subscribes once per session, routes hints and unsubscribes after the last release', async () => {
     const ws = await manager();
     const seen: string[] = [];
-    const handlers = (name: string) => ({
-      onSubscribed: () => seen.push(`${name}:subscribed`),
-      onChanged: () => seen.push(`${name}:changed`),
-      onReset: (reason: string) => seen.push(`${name}:reset:${reason}`),
-    });
-    const releaseA = ws.subscribeTranscript('session-1', handlers('a'));
-    const releaseB = ws.subscribeTranscript('session-1', handlers('b'));
-    ws.subscribeTranscript('session-2', handlers('c'));
+    const releaseA = ws.subscribeTranscript('session-1', recorder(seen, 'a'));
+    const releaseB = ws.subscribeTranscript('session-1', recorder(seen, 'b'));
+    ws.subscribeTranscript('session-2', recorder(seen, 'c'));
     const socket = FakeWebSocket.instances[0]!;
     expect(socket.messages).toHaveLength(0);
     connect(socket);
@@ -467,15 +474,17 @@ describe('WsManager transcript subscriptions (28.47)', () => {
       { t: 'subscribe-transcript', session: 'session-1' },
       { t: 'subscribe-transcript', session: 'session-2' },
     ]);
+    // Following starts with the daemon's reply, not with the send.
+    expect(seen).toEqual([]);
+    confirm(socket, 'session-1', 'session-2');
     expect(seen).toEqual(['a:subscribed', 'b:subscribed', 'c:subscribed']);
     seen.length = 0;
-    socket.emit('message', {
-      data: JSON.stringify({ t: 'transcript-changed', session: 'session-1' }),
-    });
-    socket.emit('message', {
-      data: JSON.stringify({ t: 'transcript-reset', session: 'session-2', reason: 'missing' }),
-    });
+    receive(socket, { t: 'transcript-changed', session: 'session-1' });
+    receive(socket, { t: 'transcript-reset', session: 'session-2', reason: 'missing' });
     expect(seen).toEqual(['a:changed', 'b:changed', 'c:reset:missing']);
+    // A listener joining a followed session hears so at once.
+    ws.subscribeTranscript('session-2', recorder(seen, 'd'));
+    expect(seen.at(-1)).toBe('d:subscribed');
     releaseA();
     expect(transcriptMessages(socket)).toHaveLength(2);
     releaseB();
@@ -498,12 +507,14 @@ describe('WsManager transcript subscriptions (28.47)', () => {
     const socket = FakeWebSocket.instances[0]!;
     connect(socket);
     expect(transcriptMessages(socket)).toHaveLength(16);
+    confirm(socket, ...Array.from({ length: 16 }, (_, index) => `session-${index}`));
     expect(subscribed).not.toContain('session-16');
     releases[3]!();
     expect(transcriptMessages(socket).slice(16)).toEqual([
       { t: 'unsubscribe-transcript', session: 'session-3' },
       { t: 'subscribe-transcript', session: 'session-16' },
     ]);
+    confirm(socket, 'session-16');
     expect(subscribed.at(-1)).toBe('session-16');
     // A waiting session that is released was never sent, so nothing goes out for it.
     const extra = ws.subscribeTranscript('session-17', {
@@ -516,15 +527,14 @@ describe('WsManager transcript subscriptions (28.47)', () => {
 
   it('keeps the socket coming back for a transcript alone and re-subscribes after a 1012 close', async () => {
     const ws = await manager();
-    const subscribed = vi.fn();
-    ws.subscribeTranscript('session-1', {
-      onSubscribed: subscribed,
-      onChanged: () => undefined,
-      onReset: () => undefined,
-    });
+    const seen: string[] = [];
+    ws.subscribeTranscript('session-1', recorder(seen, 'a'));
     const first = FakeWebSocket.instances[0]!;
     connect(first);
+    confirm(first, 'session-1');
     first.emit('close', { code: 1012, reason: 'runtime_terminal_changed' });
+    // Hints are lost while the socket is down: the listener is told it is not followed.
+    expect(seen).toEqual(['a:subscribed', 'a:unavailable']);
     vi.advanceTimersByTime(500);
     const second = FakeWebSocket.instances[1]!;
     expect(second).toBeDefined();
@@ -532,7 +542,83 @@ describe('WsManager transcript subscriptions (28.47)', () => {
     expect(transcriptMessages(second)).toEqual([
       { t: 'subscribe-transcript', session: 'session-1' },
     ]);
-    expect(subscribed).toHaveBeenCalledTimes(2);
+    confirm(second, 'session-1');
+    expect(seen).toEqual(['a:subscribed', 'a:unavailable', 'a:subscribed']);
+  });
+
+  it('takes a busy refusal without a toast and tries again later, a bounded number of times', async () => {
+    const ws = await manager();
+    const { TRANSCRIPT_RETRY_LIMITS } = await import('../../../src/lib/transport/ws');
+    // The module registry the manager was loaded from, so this is its toast.
+    const { toast } = await import('sonner');
+    const shown = vi.spyOn(toast, 'error').mockReturnValue('test');
+    const seen: string[] = [];
+    ws.subscribeTranscript('session-1', recorder(seen, 'a'));
+    const socket = FakeWebSocket.instances[0]!;
+    connect(socket);
+    const subscriptions = () =>
+      transcriptMessages(socket).filter((m) => m.t === 'subscribe-transcript').length;
+    for (let attempt = 0; attempt <= TRANSCRIPT_RETRY_LIMITS.attempts; attempt += 1) {
+      expect(subscriptions()).toBe(attempt + 1);
+      receive(socket, { t: 'transcript-unavailable', session: 'session-1', reason: 'busy' });
+      vi.advanceTimersByTime(TRANSCRIPT_RETRY_LIMITS.baseMs * 2 ** attempt - 1);
+      expect(subscriptions()).toBe(attempt + 1);
+      vi.advanceTimersByTime(1);
+    }
+    // The last refusal starts no timer: the chat keeps its status-stream fallback.
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    expect(subscriptions()).toBe(TRANSCRIPT_RETRY_LIMITS.attempts + 1);
+    expect(seen.every((entry) => entry === 'a:unavailable')).toBe(true);
+    expect(shown).not.toHaveBeenCalled();
+    // A reconnect tries again, from a fresh budget.
+    socket.emit('close', { code: 1012, reason: 'runtime_terminal_changed' });
+    vi.advanceTimersByTime(500);
+    const next = FakeWebSocket.instances[1]!;
+    connect(next);
+    expect(transcriptMessages(next)).toEqual([{ t: 'subscribe-transcript', session: 'session-1' }]);
+    confirm(next, 'session-1');
+    expect(seen.at(-1)).toBe('a:subscribed');
+    shown.mockRestore();
+  });
+
+  it('does not try a refused session again on this socket, and frees its slot', async () => {
+    const ws = await manager();
+    const seen: string[] = [];
+    for (let index = 0; index < 17; index += 1)
+      ws.subscribeTranscript(`session-${index}`, recorder(seen, `s${index}`));
+    const socket = FakeWebSocket.instances[0]!;
+    connect(socket);
+    expect(transcriptMessages(socket)).toHaveLength(16);
+    receive(socket, { t: 'transcript-unavailable', session: 'session-0', reason: 'refused' });
+    expect(seen).toEqual(['s0:unavailable']);
+    // The refused one no longer holds a slot, so the waiting one goes out.
+    expect(transcriptMessages(socket).at(-1)).toEqual({
+      t: 'subscribe-transcript',
+      session: 'session-16',
+    });
+    vi.advanceTimersByTime(60 * 60 * 1000);
+    expect(transcriptMessages(socket)).toHaveLength(17);
+  });
+
+  it('matches replies to subscriptions in order, so an earlier reply never reaches a later one', async () => {
+    const ws = await manager();
+    const seen: string[] = [];
+    const releaseOld = ws.subscribeTranscript('session-1', recorder(seen, 'old'));
+    const live = FakeWebSocket.instances[0]!;
+    connect(live);
+    // Released before its reply, then subscribed again (a remount does this).
+    releaseOld();
+    ws.subscribeTranscript('session-1', recorder(seen, 'new'));
+    expect(transcriptMessages(live)).toEqual([
+      { t: 'subscribe-transcript', session: 'session-1' },
+      { t: 'unsubscribe-transcript', session: 'session-1' },
+      { t: 'subscribe-transcript', session: 'session-1' },
+    ]);
+    // The first reply answers the released subscription and is not the new one's.
+    receive(live, { t: 'transcript-unavailable', session: 'session-1', reason: 'busy' });
+    expect(seen).toEqual([]);
+    confirm(live, 'session-1');
+    expect(seen).toEqual(['new:subscribed']);
   });
 
   it('forgets transcript subscriptions when the host changes', async () => {
@@ -540,14 +626,19 @@ describe('WsManager transcript subscriptions (28.47)', () => {
     const changed = vi.fn();
     ws.subscribeTranscript('session-1', { onChanged: changed, onReset: () => undefined });
     connect(FakeWebSocket.instances[0]!);
+    receive(FakeWebSocket.instances[0]!, {
+      t: 'transcript-unavailable',
+      session: 'session-1',
+      reason: 'busy',
+    });
     ws.switchHost();
     ws.onStatus(() => undefined);
     const next = FakeWebSocket.instances.at(-1)!;
     connect(next);
+    // Nor does a retry timer from the old host send anything to the new one.
+    vi.advanceTimersByTime(60 * 60 * 1000);
     expect(transcriptMessages(next)).toEqual([]);
-    next.emit('message', {
-      data: JSON.stringify({ t: 'transcript-changed', session: 'session-1' }),
-    });
+    receive(next, { t: 'transcript-changed', session: 'session-1' });
     expect(changed).not.toHaveBeenCalled();
   });
 });

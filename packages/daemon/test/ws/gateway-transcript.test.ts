@@ -118,6 +118,9 @@ describe('WS transcript subscriptions', () => {
     const browser = socket();
     browser.receive({ t: 'subscribe-transcript', session: SESSION });
     expect(followers.acquired).toEqual([SESSION]);
+    // Every subscription gets one reply naming its session.
+    expect(browser.messages()).toEqual([{ t: 'transcript-subscribed', session: SESSION }]);
+    browser.send.mockClear();
     followers.emit(SESSION, { type: 'changed', end: 100 });
     expect(browser.messages()).toEqual([]);
     vi.advanceTimersByTime(TRANSCRIPT_HINT_MS);
@@ -130,6 +133,7 @@ describe('WS transcript subscriptions', () => {
     const { followers, socket } = fixture();
     const browser = socket();
     browser.receive({ t: 'subscribe-transcript', session: SESSION });
+    browser.send.mockClear();
     for (let index = 0; index < 10; index += 1) {
       followers.emit(SESSION, { type: 'changed', end: 100 + index });
       vi.advanceTimersByTime(5);
@@ -156,6 +160,8 @@ describe('WS transcript subscriptions', () => {
     one.receive({ t: 'subscribe-transcript', session: SESSION });
     one.receive({ t: 'subscribe-transcript', session: OTHER });
     two.receive({ t: 'subscribe-transcript', session: SESSION });
+    one.send.mockClear();
+    two.send.mockClear();
     followers.emit(SESSION, { type: 'changed', end: 1 });
     followers.emit(OTHER, { type: 'reset', reason: 'missing' });
     vi.advanceTimersByTime(TRANSCRIPT_HINT_MS);
@@ -175,11 +181,20 @@ describe('WS transcript subscriptions', () => {
       browser.receive({ t: 'subscribe-transcript', session: `session-${index}` });
     browser.receive({ t: 'subscribe-transcript', session: 'session-0' });
     expect(followers.acquired).toHaveLength(TRANSCRIPT_SUBSCRIPTION_LIMIT);
-    expect(browser.messages()).toEqual([]);
+    // One reply per subscription, in order, the repeat included.
+    expect(browser.messages()).toEqual([
+      ...Array.from({ length: TRANSCRIPT_SUBSCRIPTION_LIMIT }, (_, index) => ({
+        t: 'transcript-subscribed',
+        session: `session-${index}`,
+      })),
+      { t: 'transcript-subscribed', session: 'session-0' },
+    ]);
+    browser.send.mockClear();
     browser.receive({ t: 'subscribe-transcript', session: 'one-too-many' });
     expect(followers.acquired).not.toContain('one-too-many');
+    // A refusal names the session, so the client knows which one to try again.
     expect(browser.messages()).toEqual([
-      { t: 'error', message: 'Too many live transcripts on this connection.' },
+      { t: 'transcript-unavailable', session: 'one-too-many', reason: 'busy' },
     ]);
     // Letting one go makes room again.
     browser.receive({ t: 'unsubscribe-transcript', session: 'session-3' });
@@ -195,6 +210,7 @@ describe('WS transcript subscriptions', () => {
     const browser = socket();
     browser.receive({ t: 'subscribe-transcript', session: SESSION });
     browser.receive({ t: 'subscribe-transcript', session: OTHER });
+    browser.send.mockClear();
     followers.emit(SESSION, { type: 'changed', end: 1 });
     browser.close();
     expect(followers.released.sort()).toEqual([SESSION, OTHER].sort());
@@ -208,6 +224,7 @@ describe('WS transcript subscriptions', () => {
     const { followers, socket } = fixture();
     const browser = socket();
     browser.receive({ t: 'subscribe-transcript', session: SESSION });
+    browser.send.mockClear();
     followers.emit(SESSION, { type: 'changed', end: 1 });
     browser.receive({ t: 'unsubscribe-transcript', session: SESSION });
     vi.advanceTimersByTime(TRANSCRIPT_HINT_MS);
@@ -226,9 +243,11 @@ describe('WS transcript subscriptions', () => {
     browser.receive({ t: 'subscribe-transcript', session: SESSION });
     browser.receive({ t: 'subscribe-transcript', session: OTHER });
     expect(full.acquired).toEqual([SESSION]);
+    // Session-tagged, and never the generic error the client shows as a toast.
     expect(browser.messages()).toEqual([
-      { t: 'error', message: expect.stringContaining('missing') },
-      { t: 'error', message: 'Too many transcripts are being followed. Try again shortly.' },
+      { t: 'transcript-unavailable', session: 'missing', reason: 'refused' },
+      { t: 'transcript-subscribed', session: SESSION },
+      { t: 'transcript-unavailable', session: OTHER, reason: 'busy' },
     ]);
     browser.close();
   });
@@ -248,9 +267,9 @@ describe('WS transcript subscriptions', () => {
     remote.receive({ t: 'subscribe-transcript', session: SESSION });
     remote.receive({ t: 'subscribe-transcript', session: OTHER });
     expect(followers.acquired).toEqual([]);
+    // Profile scope holds the reply for a foreign session back, like any hint for it.
     expect(remote.messages()).toEqual([
-      { t: 'error', message: 'Live transcripts are not available to remote devices.' },
-      { t: 'error', message: 'This session is outside the registered profile' },
+      { t: 'transcript-unavailable', session: SESSION, reason: 'refused' },
     ]);
     remote.close();
   });
@@ -263,7 +282,10 @@ describe('WS transcript subscriptions', () => {
     browser.receive({ t: 'subscribe-transcript', session: SESSION });
     followers.emit(SESSION, { type: 'changed', end: 1 });
     vi.advanceTimersByTime(TRANSCRIPT_HINT_MS);
-    expect(browser.messages()).toEqual([{ t: 'transcript-changed', session: SESSION }]);
+    expect(browser.messages()).toEqual([
+      { t: 'transcript-subscribed', session: SESSION },
+      { t: 'transcript-changed', session: SESSION },
+    ]);
     browser.receive({ t: 'unsubscribe-transcript', session: SESSION });
     expect(followers.released).toEqual([SESSION]);
     hold.release();
@@ -295,7 +317,7 @@ describe('WS transcript subscriptions', () => {
     send.mockClear();
     receive({ t: 'subscribe-transcript', session: SESSION });
     expect(send.mock.calls.map(([raw]) => JSON.parse(String(raw)))).toEqual([
-      { t: 'error', message: 'Live transcripts are not available on this host.' },
+      { t: 'transcript-unavailable', session: SESSION, reason: 'refused' },
     ]);
     connection.onClose({}, ws);
   });
@@ -366,7 +388,8 @@ describe('WS transcript subscriptions with the real follower', () => {
     browser.receive({ t: 'subscribe-transcript', session: SESSION });
     await registry.get(SESSION)!.idle();
     vi.advanceTimersByTime(TRANSCRIPT_HINT_MS);
-    expect(browser.messages()).toEqual([]);
+    expect(browser.messages()).toEqual([{ t: 'transcript-subscribed', session: SESSION }]);
+    browser.send.mockClear();
 
     const first = builder.records.length;
     builder.user('next question');

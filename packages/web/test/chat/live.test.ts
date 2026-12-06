@@ -9,6 +9,7 @@ import { chatEntry as e, previewTranscriptReply } from '../../src/dev/preview/ch
 import { ChatStore, type ChatPageQuery } from '../../src/features/chat/state/chat-store';
 import {
   followTranscript,
+  pullsOnStatusChange,
   type TranscriptHintHandlers,
   type TranscriptHintSource,
 } from '../../src/features/chat/state/live';
@@ -152,6 +153,20 @@ describe('live chat transcript', () => {
     chat.dispose();
   });
 
+  it('reports whether the transcript is followed, from confirmation to refusal', async () => {
+    const daemon = fakeDaemon(conversation(2));
+    const chat = new ChatStore({ fetchPage: (query) => daemon.fetchPage(query), pageLimit: 10 });
+    const source = fakeSource();
+    const following: boolean[] = [];
+    followTranscript(chat, 'session-1', source, (value) => following.push(value));
+    await chat.ensureLoaded();
+    expect(following).toEqual([]);
+    source.handlers.get('session-1')!.onSubscribed?.();
+    source.handlers.get('session-1')!.onUnavailable?.();
+    expect(following).toEqual([true, false]);
+    chat.dispose();
+  });
+
   it('catches up with one pull when subscribed again', async () => {
     const daemon = fakeDaemon(conversation(2));
     const chat = new ChatStore({ fetchPage: (query) => daemon.fetchPage(query), pageLimit: 10 });
@@ -167,6 +182,32 @@ describe('live chat transcript', () => {
     expect(daemon.calls[1]).toMatchObject({ after: expect.any(String) });
     expect(ids(chat)).toEqual(['u0', 'a1', 'u2', 'a3']);
     chat.dispose();
+  });
+});
+
+describe('pulls from the status stream beside live hints', () => {
+  const at = (status: string, activity: string | null, ref: string | null) => ({
+    status,
+    activity,
+    ref,
+  });
+
+  it('pulls on a status or agent session ref change whether followed or not', () => {
+    for (const following of [true, false]) {
+      expect(pullsOnStatusChange(at('idle', 'a', 'r'), at('running', 'a', 'r'), following)).toBe(
+        true,
+      );
+      expect(pullsOnStatusChange(at('idle', 'a', 'r'), at('idle', 'a', 's'), following)).toBe(true);
+      expect(pullsOnStatusChange(at('idle', 'a', 'r'), at('idle', 'a', 'r'), following)).toBe(
+        false,
+      );
+    }
+  });
+
+  it('pulls on activity only while the transcript is not followed', () => {
+    // Refused, still waiting for its reply or queued: the activity is the only hint.
+    expect(pullsOnStatusChange(at('running', 'a', 'r'), at('running', 'b', 'r'), false)).toBe(true);
+    expect(pullsOnStatusChange(at('running', 'a', 'r'), at('running', 'b', 'r'), true)).toBe(false);
   });
 });
 
@@ -232,8 +273,11 @@ describe('live chat through the WebSocket manager', () => {
     first.emit('open', {});
     first.receive({ t: 'authenticated' });
     expect(first.messages).toContainEqual({ t: 'subscribe-transcript', session: 'session-1' });
+    first.receive({ t: 'transcript-subscribed', session: 'session-1' });
     await chat.ensureLoaded();
     await chat.idle();
+    // The first page, then one catch-up once it showed.
+    expect(daemon.calls).toHaveLength(2);
     const before = daemon.calls.length;
 
     // The gateway closes the socket when a runtime terminal changes (resume).
@@ -245,6 +289,10 @@ describe('live chat through the WebSocket manager', () => {
     second.emit('open', {});
     second.receive({ t: 'authenticated' });
     expect(second.messages).toContainEqual({ t: 'subscribe-transcript', session: 'session-1' });
+    // Nothing is pulled until the daemon confirms: only then are hints certain again.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(daemon.calls).toHaveLength(before);
+    second.receive({ t: 'transcript-subscribed', session: 'session-1' });
     await vi.waitFor(() => expect(daemon.calls).toHaveLength(before + 1));
     await chat.idle();
     expect(daemon.calls.at(-1)).toMatchObject({ after: expect.any(String) });
