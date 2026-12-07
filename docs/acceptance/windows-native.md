@@ -1746,3 +1746,36 @@ there. MiKTeX is not installed, so its on-the-fly package installer prompt was n
 turned off. ipykernel and Jupyter are not installed, so the real kernel cases still skip and open
 question 7 stays open. `pwsh` is not installed, so PowerShell scripts were run with Windows
 PowerShell only.
+
+#### S3-9 review fixes
+
+Four findings from the review of `2b311561..19384935`, each fixed in its own commit with a test that
+failed before the fix:
+
+- `e551724b`: a host whose only Python is the Microsoft Store's (aliases `python.exe` and
+  `python3.exe`, no `py.exe`) could run notebooks but not `.py` files, which reported
+  `compiler_not_installed`. Code discovery now takes a Python App Execution Alias for `python` or
+  `python3` once no name in the recipe has an installed program, by the same rule notebooks use
+  (`isWindowsPython`, moved to `pty/shell.ts`; the redirector stub is still refused). The same
+  commit orders versioned install folders numerically: `Python312` before `Python39`, `R-4.10.1`
+  before `R-4.9.3`. A Windows-only case reads this machine's real Store Python 3.12 alias and gets
+  the answer notebook discovery gives.
+- `248ed7b7`: MiKTeX engines run with `--disable-installer`, directly or through latexmk's
+  `-pdflatex`/`-xelatex`/`-lualatex` option for the engine it runs, so a missing package fails the
+  build instead of opening MiKTeX's dialogue. Discovery marks an engine as MiKTeX's by a
+  `miktex\bin` path, on Windows only. Other TeX installs and POSIX keep their command lines.
+- `3e3a0f99`: the notebook bridge retries removing its private runtime directory for about a
+  second on Windows when an exiting kernel holds `kernel.json`. Before, the error was ignored and
+  the directory, with the pinned kernelspec and the connection key, stayed behind for good. (This
+  replaces "left for later removal" in the S3-9 notes above: nothing removed it later.) A
+  Windows-only case runs the cleanup snippet with real Python 3.13 against a held file. It printed
+  `True` (directory left) with the old code and `False` with the fix.
+
+Run on Windows after the fixes: typecheck, lint and build pass, the shared tests pass (54 files,
+446 tests), and the gate passes in three parts (315 files: 708, 903 and 743 tests passed, 98
+skipped). No file joined the gate. The window watcher logged nothing and no test process was left
+running.
+
+Not verified: MiKTeX is still not installed, so `--disable-installer` has not been seen to stop
+the dialogue in a real build, and latexmk's engine option has not been run with MiKTeX's Perl.
+MiKTeX's `bibtex` and `makeindex` still run without the flag.
