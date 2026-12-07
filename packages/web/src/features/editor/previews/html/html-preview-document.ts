@@ -137,6 +137,90 @@ function inlineMime(path: string, fromServer: string): string {
     : 'application/octet-stream';
 }
 
+/**
+ * The chat mode's policy (chat-mode C19, roadmap 3.7). Model HTML may run its
+ * own inline scripts and styles and use inline (`data:`) images, fonts and
+ * media, but reaches nothing outside the frame: no connections, frames,
+ * workers, form posts, base URL, plugins or external resources. A meta policy
+ * cannot forbid the frame navigating itself, and the sandbox already keeps
+ * that away from the app.
+ */
+export const CHAT_HTML_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data:',
+  'font-src data:',
+  'media-src data:',
+  "connect-src 'none'",
+  "frame-src 'none'",
+  "child-src 'none'",
+  "worker-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "object-src 'none'",
+].join('; ');
+
+/** The message kind a chat document posts its content height with. */
+export const CHAT_HTML_HEIGHT = 'puddle-chat-frame-height';
+
+const CHAT_CHANNEL = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * The document an inline chat frame shows: the policy meta first in `head`,
+ * then a small script that posts the content's height on `channel`, then the
+ * model's HTML in `body`. The source is never parsed or rewritten here. The
+ * browser's parser merges its own `html`, `head` and `body` tags into these
+ * and keeps its head elements where they stand, so nothing in it can come
+ * before the policy. None of the editor's source locations, scroll or find
+ * bridges, assets or maths are added.
+ */
+export function chatHtmlDocument(source: string, channel: string): string {
+  if (!CHAT_CHANNEL.test(channel)) throw new Error('Invalid preview channel.');
+  const script =
+    `(function(){var c=${JSON.stringify(channel)},k=${JSON.stringify(CHAT_HTML_HEIGHT)},l=-1;` +
+    'function p(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);' +
+    "if(h!==l){l=h;parent.postMessage({kind:k,channel:c,height:h},'*');}}" +
+    "if(typeof ResizeObserver==='function')new ResizeObserver(p).observe(document.documentElement);" +
+    "addEventListener('load',p);})();";
+  return (
+    `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CHAT_HTML_CSP}">` +
+    `<script>${script}</script>` +
+    '<style>:where(html){color-scheme:light;background:transparent}</style>' +
+    `</head><body>${source}</body></html>`
+  );
+}
+
+export const CHAT_FRAME_LIMITS = {
+  /** Share of the viewport a frame may take before its document scrolls inside. */
+  viewportShare: 0.6,
+  /** Smallest frame height, so an empty document still shows as a frame. */
+  minHeight: 16,
+} as const;
+
+/**
+ * A chat frame's height for its reported content height: the content's,
+ * rounded up, at least the minimum and at most 60% of the viewport. Null for
+ * a report that is not a height.
+ */
+export function chatFrameHeight(reported: number, viewportHeight: number): number | null {
+  if (!Number.isFinite(reported) || reported < 0) return null;
+  const cap = Math.max(
+    CHAT_FRAME_LIMITS.minHeight,
+    Math.floor(viewportHeight * CHAT_FRAME_LIMITS.viewportShare),
+  );
+  return Math.min(cap, Math.max(CHAT_FRAME_LIMITS.minHeight, Math.ceil(reported)));
+}
+
+/** A chat document's height report on `channel`, or null for anything else. */
+export function chatHtmlHeight(data: unknown, channel: string): number | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const message = data as Record<string, unknown>;
+  if (message['kind'] !== CHAT_HTML_HEIGHT || message['channel'] !== channel) return null;
+  const height = message['height'];
+  return typeof height === 'number' && Number.isFinite(height) ? height : null;
+}
+
 function base64Of(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binary = '';
