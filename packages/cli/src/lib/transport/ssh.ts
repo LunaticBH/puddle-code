@@ -10,6 +10,7 @@ import { CliError } from '../types.js';
 import type { ExecOptions, ExecResult, Transport } from './transport.js';
 import { collectExecOutput } from './exec-output.js';
 import { consoleAttached, spawnClient } from './spawn.js';
+import { collectSshStderr, sshSaidLines, sshSaidSuffix, sshStderrMode } from './ssh-stderr.js';
 
 /** A remote command whose SSH channel deliberately stays open with it. */
 export interface RunningSshCommand {
@@ -124,6 +125,15 @@ export class SshTransport implements Transport {
     this.keepaliveArgs = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'];
   }
 
+  /**
+   * Where a forward's or scp's stderr goes: piped on a Windows client in
+   * askpass mode, so the hidden child gets no console window, inherited
+   * otherwise (`sshStderrMode`).
+   */
+  get childStderr(): 'pipe' | 'inherit' {
+    return sshStderrMode(this.clientPlatform, this.askpassProgram !== undefined);
+  }
+
   get hasControlMaster(): boolean {
     return this.controlArgs.length > 0;
   }
@@ -216,7 +226,7 @@ export class SshTransport implements Transport {
             new SshOpenError(
               `could not open an SSH connection to ${this.host}`,
               `check that '${this.ssh} ${this.host}' works on its own`,
-              lastLines(said),
+              sshSaidLines(said),
             ),
           );
         }
@@ -319,12 +329,20 @@ export class SshTransport implements Transport {
     await this.exec(`mkdir -p $(dirname ${destPath})`, { timeoutMs: 15_000 });
     await new Promise<void>((resolve, reject) => {
       const child = this.spawnChild(this.scp, this.args(localPath, `${this.host}:${destPath}`), {
-        stdio: ['ignore', 'ignore', 'inherit'],
+        stdio: ['ignore', 'ignore', this.childStderr],
       });
+      const said = collectSshStderr(child);
       child.on('error', reject);
       child.on('close', (code) => {
         if (code === 0) resolve();
-        else reject(new CliError('ssh_unreachable', `scp to ${this.host} failed (exit ${code})`));
+        else {
+          reject(
+            new CliError(
+              'ssh_unreachable',
+              `scp to ${this.host} failed (exit ${code})${sshSaidSuffix(said())}`,
+            ),
+          );
+        }
       });
     });
   }
@@ -351,16 +369,6 @@ export class SshTransport implements Transport {
 
 /** The most of a failed open's stderr that `openReporting` keeps. */
 const SSH_SAID_MAX_CHARS = 4096;
-
-/** The last non-empty lines of ssh's stderr (at most three), joined on one line. */
-function lastLines(text: string): string {
-  return text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .slice(-3)
-    .join(' / ');
-}
 
 /** An ssh that ran and failed to connect; `sshSaid` is what it reported, when kept. */
 export class SshOpenError extends CliError {

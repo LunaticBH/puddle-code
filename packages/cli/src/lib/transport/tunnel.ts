@@ -7,6 +7,7 @@ import {
 import { findFreePort, loopbackPortOccupied, sleep, tcpListening, waitForTcp } from './net.js';
 import { clientStopped, startedThroughCmd } from './spawn.js';
 import type { SshTransport } from './ssh.js';
+import { collectSshStderr, sshSaidSuffix } from './ssh-stderr.js';
 import { CliError, type CliEvent, type Logger, silentLogger } from '../types.js';
 
 /**
@@ -175,11 +176,13 @@ export async function openCallbackForward(
     child = ssh.spawnChild(
       opts.sshBinary ?? 'ssh',
       ssh.args('-N', '-L', `${port}:127.0.0.1:${port}`, ssh.host),
-      { stdio: ['ignore', 'ignore', 'inherit'] },
+      { stdio: ['ignore', 'ignore', ssh.childStderr] },
     );
   } catch {
     return skip('ssh could not be started');
   }
+  // Piped only for a Windows client in askpass mode; reported on failure only.
+  const said = collectSshStderr(child);
   child.on('error', () => {}); // a failed start shows as the forward not coming up
   const up =
     ssh.clientPlatform === 'win32'
@@ -189,7 +192,7 @@ export async function openCallbackForward(
     child.kill('SIGTERM');
     void ssh.cancelForward(port, port);
     await clientStopped(child);
-    return skip('forward did not come up');
+    return skip(`forward did not come up${sshSaidSuffix(said())}`);
   }
   return async () => {
     child.kill('SIGTERM');
@@ -263,6 +266,9 @@ export async function openTunnel(
   // down and lets that loop resume it on completion.
   let reconnectActive = false;
   let healthTimer: ReturnType<typeof setTimeout> | null = null;
+  // What the last forward that failed to come up said on a piped stderr
+  // (a Windows client in askpass mode); empty when inherited.
+  let lastSaid = '';
 
   const spawnForward = async (port: number): Promise<boolean> => {
     if (stopping) return false;
@@ -271,19 +277,25 @@ export async function openTunnel(
       child = ssh.spawnChild(
         sshBinary,
         ssh.args('-N', '-L', `${port}:127.0.0.1:${remotePort}`, ssh.host),
-        { stdio: ['ignore', 'ignore', 'inherit'] },
+        { stdio: ['ignore', 'ignore', ssh.childStderr] },
       );
     } catch (err) {
       logger.warn(err instanceof Error ? err.message : String(err));
       return false;
     }
+    // Piped only for a Windows client in askpass mode; reported on failure only.
+    const said = collectSshStderr(child);
     state.child = child;
     // Readiness by the forward, not the client: the local end accepts and the
     // daemon answers through it. We deliberately do not require this ssh child
     // to still be running — under a mux master it may have already handed the
     // forward off and exited (see the header comment).
     const ready = (await waitForTcp(port, 5000)) && (await isReady(port));
-    if (!ready) discard(child, port);
+    if (!ready) {
+      discard(child, port);
+      lastSaid = sshSaidSuffix(said());
+      if (lastSaid !== '') logger.warn(`tunnel forward to ${ssh.host} failed${lastSaid}`);
+    }
     return ready;
   };
 
@@ -390,7 +402,7 @@ export async function openTunnel(
     stopping = true; // no Tunnel handle will exist — nothing may keep respawning
     throw new CliError(
       'ssh_unreachable',
-      `could not open a tunnel to ${ssh.host}:${remotePort}`,
+      `could not open a tunnel to ${ssh.host}:${remotePort}${lastSaid}`,
       'is the daemon running on the host? try: puddle status ' + ssh.host,
     );
   }

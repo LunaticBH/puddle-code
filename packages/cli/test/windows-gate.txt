@@ -42,5 +42,7 @@ packages/cli/test/transport/local.test.ts
 packages/cli/test/transport/posix-invariance.test.ts
 packages/cli/test/transport/ssh-console.test.ts
 packages/cli/test/transport/ssh-spawn.test.ts
+packages/cli/test/transport/ssh-stderr-stdio.test.ts
+packages/cli/test/transport/ssh-stderr.test.ts
 packages/cli/test/transport/ssh-windows-client.test.ts
 packages/cli/test/transport/tunnel.test.ts
