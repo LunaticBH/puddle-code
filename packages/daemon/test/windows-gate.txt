@@ -317,5 +317,6 @@ packages/daemon/test/worktrees/git-status.test.ts
 packages/daemon/test/worktrees/repositories.test.ts
 packages/daemon/test/worktrees/restore.test.ts
 packages/daemon/test/worktrees/windows-git.test.ts
+packages/daemon/test/worktrees/windows-removal.test.ts
 packages/daemon/test/worktrees/worktree-prune.test.ts
 packages/daemon/test/worktrees/worktrees.test.ts

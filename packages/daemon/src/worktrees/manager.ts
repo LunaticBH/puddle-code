@@ -7,7 +7,6 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
-  rmSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { normaliseHostPath, type Repo, type WorktreeInfo } from '@puddle/shared';
@@ -21,7 +20,7 @@ import { ApiError } from '../http/errors.js';
 import type { PuddlePaths } from '../paths.js';
 import { memorableName } from './names.js';
 import { promptSlug, slugify } from './slug.js';
-import { assertNotHeldOpen, worktreeBusy } from './windows-removal.js';
+import { assertNotHeldOpen, removeLeftoverTree } from './windows-removal.js';
 
 export interface CreateWorktreeResult {
   worktreePath: string;
@@ -385,7 +384,7 @@ export class WorktreeManager {
       assertReleased();
       const args = ['worktree', 'remove', ...(opts.force ? ['--force'] : []), opts.worktreePath];
       if (this.platform === 'win32') {
-        await this.removeOnWindows(opts.repo, opts.worktreePath, args);
+        await this.removeOnWindows(opts.repo, opts.worktreePath, args, assertReleased);
         return;
       }
       await git(args, { cwd: opts.repo.path });
@@ -398,8 +397,15 @@ export class WorktreeManager {
    * dropping the registration; the leftover tree is then removed with
    * retries, or reported as busy, and never left registered but half-deleted.
    */
-  private async removeOnWindows(repo: Repo, worktreePath: string, args: string[]): Promise<void> {
-    assertNotHeldOpen(worktreePath);
+  private async removeOnWindows(
+    repo: Repo,
+    worktreePath: string,
+    args: string[],
+    assertReleased: () => void,
+  ): Promise<void> {
+    await assertNotHeldOpen(worktreePath);
+    // Read again after the await: a runtime may have taken the tree meanwhile.
+    assertReleased();
     try {
       await git(args, { cwd: repo.path });
       return;
@@ -413,10 +419,7 @@ export class WorktreeManager {
       if (registered || !existsSync(worktreePath)) throw error;
     }
     try {
-      // Linear backoff: about 1.5 s in all before the tree is reported busy.
-      rmSync(worktreePath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {
-      throw worktreeBusy(worktreePath);
+      await removeLeftoverTree(worktreePath);
     } finally {
       await git(['worktree', 'prune'], { cwd: repo.path }).catch(() => undefined);
     }

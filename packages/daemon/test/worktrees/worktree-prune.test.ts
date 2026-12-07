@@ -177,7 +177,11 @@ describe('DELETE /api/repos/:id/worktrees (prune)', () => {
       try {
         await new Promise((resolve) => holder.stdout.once('data', resolve));
         const res = await prune(worktree);
-        expect(res.status).toBe(409);
+        // Records whether the holder was still running should the prune succeed.
+        expect({ status: res.status, holderExit: holder.exitCode }).toEqual({
+          status: 409,
+          holderExit: null,
+        });
         const body = (await res.json()) as { error: { code: string; details?: unknown } };
         expect(body.error.code).toBe('worktree_busy');
         expect(body.error.details).toEqual({ cause: 'open_handle' });
