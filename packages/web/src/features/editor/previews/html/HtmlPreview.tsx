@@ -21,12 +21,8 @@ import {
 } from '../preview-scroll-store';
 import { useViewStateKey } from '../../tabs/view-state-context';
 import { countSourceLines } from '../source-anchor-map';
-import {
-  chatFrameHeight,
-  chatHtmlDocument,
-  chatHtmlHeight,
-  inlineWorktreeAssets,
-} from './html-preview-document';
+import { chatHtmlDocument, chatHtmlHeight, inlineWorktreeAssets } from './html-preview-document';
+import { INITIAL_CHAT_FRAME_SIZE, nextChatFrameSize, type ChatFrameSize } from './chat-frame-size';
 import { FindOverlay, editorLine, type TextPreviewProps } from '../preview-controls';
 
 export function HtmlPreview({
@@ -195,7 +191,9 @@ const INLINE_INITIAL_HEIGHT = 96;
  * The compact inline variant (chat-mode C19): model HTML from the chat in the
  * same sandboxed frame, built by the document's chat mode. Its height follows
  * the content up to 60% of the viewport, past which the document scrolls in
- * the frame. No worktree assets, maths, find, scroll sync or source reveal.
+ * the frame, and a document sized by its own viewport gets a fixed default
+ * (`chat-frame-size.ts`). No worktree assets, maths, find, scroll sync or
+ * source reveal.
  */
 export function InlineHtmlPreview({
   source,
@@ -209,7 +207,8 @@ export function InlineHtmlPreview({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [channel] = useState(createHtmlPreviewScrollChannel);
   const doc = useMemo(() => chatHtmlDocument(source, channel), [source, channel]);
-  const [height, setHeight] = useState<number | null>(null);
+  const [size, setSize] = useState<ChatFrameSize>(INITIAL_CHAT_FRAME_SIZE);
+  const height = size.height;
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
@@ -217,8 +216,7 @@ export function InlineHtmlPreview({
       if (frame === null || event.source !== frame) return;
       const reported = chatHtmlHeight(event.data, channel);
       if (reported === null) return;
-      const bounded = chatFrameHeight(reported, window.innerHeight);
-      if (bounded !== null) setHeight(bounded);
+      setSize((current) => nextChatFrameSize(current, reported, window.innerHeight));
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);

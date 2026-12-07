@@ -125,6 +125,7 @@ function ChatFixture({
       /** The `?frames` conversation's sources, probe reports and editor document (C19). */
       frames: () => framesFixture?.sources ?? null,
       probes: () => framesFixture?.probes() ?? [],
+      heightReports: () => framesFixture?.heightReports() ?? [],
       editorDocument: () => framesFixture?.editorDocument() ?? null,
       /**
        * Changes the session as a status broadcast would (C17): its status,

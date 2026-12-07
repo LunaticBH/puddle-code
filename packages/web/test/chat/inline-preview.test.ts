@@ -39,16 +39,20 @@ describe('inline previews in the chat (chat-mode C19)', () => {
     expect(chatFrameHeight(-1, 1000)).toBeNull();
   });
 
-  it('accepts a height report only on its own channel', () => {
-    expect(chatHtmlHeight({ kind: CHAT_HTML_HEIGHT, channel: 'c1', height: 40 }, 'c1')).toBe(40);
-    expect(chatHtmlHeight({ kind: CHAT_HTML_HEIGHT, channel: 'c2', height: 40 }, 'c1')).toBeNull();
-    expect(chatHtmlHeight({ kind: 'other', channel: 'c1', height: 40 }, 'c1')).toBeNull();
-    expect(
-      chatHtmlHeight({ kind: CHAT_HTML_HEIGHT, channel: 'c1', height: '40' }, 'c1'),
-    ).toBeNull();
-    expect(
-      chatHtmlHeight({ kind: CHAT_HTML_HEIGHT, channel: 'c1', height: Infinity }, 'c1'),
-    ).toBeNull();
+  it('accepts a height report only on its own channel, with the frame it was measured in', () => {
+    const report = (height: unknown, viewport: unknown = 96, channel = 'c1') => ({
+      kind: CHAT_HTML_HEIGHT,
+      channel,
+      height,
+      viewport,
+    });
+    expect(chatHtmlHeight(report(40), 'c1')).toEqual({ height: 40, viewport: 96 });
+    expect(chatHtmlHeight(report(40, 96, 'c2'), 'c1')).toBeNull();
+    expect(chatHtmlHeight({ ...report(40), kind: 'other' }, 'c1')).toBeNull();
+    expect(chatHtmlHeight(report('40'), 'c1')).toBeNull();
+    expect(chatHtmlHeight(report(Infinity), 'c1')).toBeNull();
+    expect(chatHtmlHeight(report(40, null), 'c1')).toBeNull();
+    expect(chatHtmlHeight(report(40, Number.NaN), 'c1')).toBeNull();
     expect(chatHtmlHeight(null, 'c1')).toBeNull();
   });
 });

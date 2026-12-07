@@ -3,19 +3,25 @@ import type { ChatPageQuery } from '../../src/features/chat/state/chat-store';
 import { chatSession } from '../../src/dev/preview/data';
 import { chatEntry, previewTranscriptReply } from '../../src/dev/preview/chat';
 import { acquireChatStore } from '../../src/features/chat/queries';
-import { inlineWorktreeAssets } from '../../src/features/editor/previews/html/html-preview-document';
+import {
+  CHAT_HTML_HEIGHT,
+  inlineWorktreeAssets,
+} from '../../src/features/editor/previews/html/html-preview-document';
 
 /**
  * The `?frames` conversation of the chat fixture (chat-mode C19): fenced HTML
  * and SVG that try to reach the preview's own server, a tall document, more
- * HTML blocks than may be live at once, and links to artifacts. Synthetic
+ * HTML blocks than may be live at once, documents sized by their own viewport,
+ * and links to artifacts. Synthetic
  * only. Every address the blocks try carries `probe=`, so a script can watch
  * the server's requests for any that got through.
  */
 export interface FramesFixture {
-  sources: { probe: string; tall: string; svg: string; small: string[] };
+  sources: { probe: string; tall: string; svg: string; small: string[]; viewport: string[] };
   /** Reports the probe document posted to the page, oldest first. */
   probes(): Array<{ name: string; value: string }>;
+  /** The last 200 height reports any chat frame posted, oldest first, to explain a failure. */
+  heightReports(): Array<{ channel: string; height: number; viewport: number }>;
   /** The editor mode's document for a small file, to compare with the chat mode. */
   editorDocument(): Promise<string>;
 }
@@ -66,6 +72,13 @@ export function holdFramesConversation(): {
     '</svg>',
   ].join('\n');
   const small = Array.from({ length: 5 }, (_, index) => `<p>Small frame ${index + 1}</p>`);
+  // Documents sized by their own viewport: exactly the frame, half of it, and the frame plus the
+  // body's default margins (chat-mode C19 review).
+  const viewport = [
+    '<style>html,body{margin:0;height:100%}</style><div style="height:100%;background:#cde">Fills</div>',
+    '<style>body{margin:0}</style><div style="height:50vh;background:#dec">Half</div>',
+    '<style>body{height:100vh}</style><div>Viewport and margins</div>',
+  ];
   const fence = (language: string, code: string) => ['```' + language, code, '```'].join('\n');
   const entries: TranscriptEntry[] = [
     chatEntry.user('fq0', 0, 'Draw me something.'),
@@ -88,6 +101,7 @@ export function holdFramesConversation(): {
         fence('html', tall),
         '',
         ...small.flatMap((source) => [fence('html', source), '']),
+        ...viewport.flatMap((source) => [fence('html', source), '']),
       ].join('\n'),
       'msg-f1',
     ),
@@ -108,16 +122,27 @@ export function holdFramesConversation(): {
     });
   });
   const probes: Array<{ name: string; value: string }> = [];
+  const heights: Array<{ channel: string; height: number; viewport: number }> = [];
   window.addEventListener('message', (event: MessageEvent<unknown>) => {
     const data = event.data as { kind?: unknown; name?: unknown; value?: unknown } | null;
+    if (data?.kind === CHAT_HTML_HEIGHT) {
+      const report = data as { channel?: unknown; height?: unknown; viewport?: unknown };
+      heights.push({
+        channel: String(report.channel),
+        height: Number(report.height),
+        viewport: Number(report.viewport),
+      });
+      if (heights.length > 200) heights.shift();
+    }
     if (data?.kind !== 'chat-frame-probe') return;
     probes.push({ name: String(data.name), value: String(data.value) });
   });
   return {
     requests,
     fixture: {
-      sources: { probe, tall, svg, small },
+      sources: { probe, tall, svg, small, viewport },
       probes: () => probes.map((report) => ({ ...report })),
+      heightReports: () => heights.map((report) => ({ ...report })),
       editorDocument: () =>
         inlineWorktreeAssets(
           chatSession.id,

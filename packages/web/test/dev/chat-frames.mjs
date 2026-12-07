@@ -8,7 +8,8 @@ import { chromium } from '@playwright/test';
 // remote app's path, where the chat document's own meta policy must bind after document.write).
 // In both, the probe document's fetch, external image and form post to the preview's own server
 // are refused and never reach it, an SVG's script never runs and its image never loads, a frame's
-// height follows its content up to 60% of the viewport, at most four frames are live and Preview
+// height follows its content up to 60% of the viewport, a document sized by its own viewport
+// settles at the fill height (400px or 60% of the viewport), at most four frames are live and Preview
 // takes a slot, Show code shows the source, and artifact links show as cards that open the
 // canonical address. The editor's own document keeps its bridges. Set SCREENSHOT_DIR to keep one
 // picture per theme and width.
@@ -40,7 +41,7 @@ try {
     const sources = await fixture('frames');
     const inline = page.locator('[data-chat-inline]');
     await inline.first().waitFor();
-    assert.equal(await inline.count(), 8, 'one SVG and seven HTML blocks render inline');
+    assert.equal(await inline.count(), 11, 'one SVG and ten HTML blocks render inline');
     const frames = page.locator('[data-chat-inline="html"] iframe');
     const into = (locator) =>
       locator.evaluate((element) => element.scrollIntoView({ block: 'center' }));
@@ -100,6 +101,44 @@ try {
       [await tallFrame.elementHandle(), cap],
     );
 
+    // Documents sized by their own viewport (all of it, half of it, all of it plus margins) neither
+    // stay at the starting height, halve away nor creep up to the cap: each settles at the fill
+    // height and stays there.
+    const fill = Math.min(400, cap);
+    for (let offset = 0; offset < sources.viewport.length; offset += 1) {
+      const block = inline.nth(8 + offset);
+      await into(block);
+      await page.waitForTimeout(300);
+      if ((await block.getAttribute('data-chat-inline-state')) === 'waiting') {
+        await block.locator('[data-chat-inline-preview]').click();
+      }
+      const viewportFrame = block.locator('iframe');
+      await viewportFrame.waitFor();
+      const handle = await viewportFrame.elementHandle();
+      await page
+        .waitForFunction(
+          ([element, limit]) => Math.round(element.getBoundingClientRect().height) === limit,
+          [handle, fill],
+        )
+        .catch(async (error) => {
+          const now = await handle.evaluate((element) => element.getBoundingClientRect().height);
+          const reports = JSON.stringify((await fixture('heightReports')).slice(-12));
+          throw new Error(
+            `${label}: viewport document ${offset} is ${now}px, not ${fill}px. ${reports}`,
+            { cause: error },
+          );
+        });
+      await page.waitForTimeout(500);
+      const held = await viewportFrame.evaluate(
+        (element) => element.getBoundingClientRect().height,
+      );
+      assert.equal(
+        Math.round(held),
+        fill,
+        `${label}: viewport document ${offset} holds its height`,
+      );
+    }
+
     // The SVG is an image: it loaded, its script never ran and its own image was never asked for.
     const svg = inline.nth(0);
     await into(svg);
@@ -148,7 +187,7 @@ try {
     // back at once, from another block if all four are taken.
     const index = middle.indexOf('preview');
     const chosen = inline.nth(index + 1);
-    const source = [sources.probe, sources.tall, ...sources.small][index];
+    const source = [sources.probe, sources.tall, ...sources.small, ...sources.viewport][index];
     await chosen.locator('[data-chat-inline-code]').click();
     await page.waitForFunction(
       (element) => element.dataset.chatInlineState === 'code',
@@ -198,6 +237,20 @@ try {
         await page.waitForTimeout(400);
         await page.screenshot({
           path: join(process.env.SCREENSHOT_DIR, `chat-frames-${label}-${theme}-top.png`),
+        });
+        // The block may take a slot on its own while it scrolls in, so Preview is pressed only if it
+        // still waits once the slots have settled.
+        await into(inline.nth(8));
+        await page.waitForTimeout(500);
+        await inline.nth(8).evaluate((element) => {
+          if (element.getAttribute('data-chat-inline-state') !== 'waiting') return;
+          element.querySelector('[data-chat-inline-preview]')?.click();
+        });
+        await page.waitForTimeout(600);
+        await into(inline.nth(9));
+        await page.waitForTimeout(400);
+        await page.screenshot({
+          path: join(process.env.SCREENSHOT_DIR, `chat-frames-${label}-${theme}-viewport.png`),
         });
         await cards.nth(1).hover();
         await into(cards.nth(0));

@@ -107,6 +107,9 @@ describe('the chat mode of the HTML preview document (chat-mode C19)', () => {
     const html = chatHtmlDocument('<p data-puddle-source-line="3">x</p>', 'chan_1');
     expect(html).toContain(CHAT_HTML_HEIGHT);
     expect(html).toContain('"chan_1"');
+    // It reports the frame it measured in, again whenever the frame itself is resized.
+    expect(html).toContain('viewport:innerHeight');
+    expect(html).toContain("addEventListener('resize',p)");
     expect(html).not.toContain('puddle-preview-scroll');
     expect(html).not.toContain('puddle-preview-source-reveal');
     expect(html).not.toContain('puddle-preview-find');

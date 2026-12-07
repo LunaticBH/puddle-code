@@ -178,10 +178,13 @@ const CHAT_CHANNEL = /^[A-Za-z0-9_-]{1,64}$/;
 export function chatHtmlDocument(source: string, channel: string): string {
   if (!CHAT_CHANNEL.test(channel)) throw new Error('Invalid preview channel.');
   const script =
-    `(function(){var c=${JSON.stringify(channel)},k=${JSON.stringify(CHAT_HTML_HEIGHT)},l=-1;` +
-    'function p(){var h=Math.ceil(document.documentElement.getBoundingClientRect().height);' +
-    "if(h!==l){l=h;parent.postMessage({kind:k,channel:c,height:h},'*');}}" +
+    `(function(){var c=${JSON.stringify(channel)},k=${JSON.stringify(CHAT_HTML_HEIGHT)},l='';` +
+    "function p(){if(document.readyState==='loading')return;" +
+    'var h=Math.ceil(document.documentElement.getBoundingClientRect().height),' +
+    "s=h+' '+innerHeight;if(s!==l){l=s;" +
+    "parent.postMessage({kind:k,channel:c,height:h,viewport:innerHeight},'*');}}" +
     "if(typeof ResizeObserver==='function')new ResizeObserver(p).observe(document.documentElement);" +
+    "addEventListener('resize',p);addEventListener('DOMContentLoaded',p);" +
     "addEventListener('load',p);})();";
   return (
     `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CHAT_HTML_CSP}">` +
@@ -212,13 +215,22 @@ export function chatFrameHeight(reported: number, viewportHeight: number): numbe
   return Math.min(cap, Math.max(CHAT_FRAME_LIMITS.minHeight, Math.ceil(reported)));
 }
 
+/** A chat document's content height and the frame height it was measured in. */
+export interface ChatFrameReport {
+  height: number;
+  viewport: number;
+}
+
 /** A chat document's height report on `channel`, or null for anything else. */
-export function chatHtmlHeight(data: unknown, channel: string): number | null {
+export function chatHtmlHeight(data: unknown, channel: string): ChatFrameReport | null {
   if (typeof data !== 'object' || data === null) return null;
   const message = data as Record<string, unknown>;
   if (message['kind'] !== CHAT_HTML_HEIGHT || message['channel'] !== channel) return null;
   const height = message['height'];
-  return typeof height === 'number' && Number.isFinite(height) ? height : null;
+  const viewport = message['viewport'];
+  if (typeof height !== 'number' || !Number.isFinite(height)) return null;
+  if (typeof viewport !== 'number' || !Number.isFinite(viewport)) return null;
+  return { height, viewport };
 }
 
 function base64Of(buffer: ArrayBuffer): string {
