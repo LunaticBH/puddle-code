@@ -7,12 +7,12 @@ import { Button } from '../../../components/ui/button';
 import {
   PROMPT_CARD_TEXT,
   attachPrompt,
-  bytesText,
   promptCardText,
   promptCardView,
   promptPreviewLines,
   type PromptCall,
 } from './prompt-card';
+import { PromptPreview } from './PromptPreview';
 import { usePromptAnswer } from './use-prompt-answer';
 
 /**
@@ -85,35 +85,7 @@ export function PromptCard({
         <ShieldQuestion aria-hidden="true" className="size-3.5 shrink-0 text-waiting" />
         <span className="min-w-0 flex-1 font-medium">{text.title}</span>
       </div>
-      {lines.length > 0 ? (
-        <div data-chat-prompt-preview className="flex min-w-0 flex-col gap-0.5 pl-5.5">
-          {lines.map((line, index) =>
-            line.kind === 'command' ? (
-              <pre
-                key={index}
-                className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[0.75rem] text-fg-secondary"
-              >
-                {line.text}
-              </pre>
-            ) : (
-              <span
-                key={index}
-                className={cn(
-                  'min-w-0 break-all',
-                  line.kind === 'path' || line.kind === 'target'
-                    ? 'font-mono text-[0.75rem] text-fg-secondary'
-                    : 'text-fg-muted',
-                )}
-              >
-                {line.text}
-                {line.kind === 'path' && line.bytes !== null ? (
-                  <span className="text-fg-muted"> · {bytesText(line.bytes)}</span>
-                ) : null}
-              </span>
-            ),
-          )}
-        </div>
-      ) : null}
+      {lines.length > 0 ? <PromptPreview lines={lines} /> : null}
       {text.detail !== null ? (
         <p data-chat-prompt-detail aria-live="polite" className="pl-5.5 text-fg-muted">
           {text.detail}
