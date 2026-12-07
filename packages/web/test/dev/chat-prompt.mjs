@@ -105,6 +105,7 @@ try {
   assert.equal(await approve.count(), 1);
   await call('update', { pending_prompt: prompt(ids[0]) });
   await page.locator('[data-chat-prompt-view="answer"]').waitFor();
+  const approveBox = await approve.boundingBox();
 
   // Approve sends the shown id once. The owner then keeps a notice for the same call.
   await call('reply', 'sent');
@@ -161,6 +162,13 @@ try {
   assert.equal(await approve.count(), 0);
   assert.equal(await deny.count(), 0);
   assert.equal((await terminal.textContent()).trim(), 'Answer in terminal');
+  // The terminal action never stands where Approve was, so a click aimed at it cannot land on an
+  // Approve that a new prompt puts there.
+  const terminalBox = await terminal.boundingBox();
+  assert.ok(
+    terminalBox.x >= approveBox.x + approveBox.width,
+    'Answer in terminal keeps clear of where Approve stands',
+  );
   assert.equal(
     await page.evaluate(() => document.activeElement?.hasAttribute('data-chat-prompt-terminal')),
     true,

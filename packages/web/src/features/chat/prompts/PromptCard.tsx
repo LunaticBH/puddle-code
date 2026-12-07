@@ -24,7 +24,8 @@ import { usePromptAnswer } from './use-prompt-answer';
  *
  * An answer is sent once (`usePromptAnswer`). When the clicked button goes,
  * focus moves to the action that is left, so the keyboard never drops to the
- * page. Answer in terminal is named only where the pane can show the terminal.
+ * page. Answer in terminal is named only where the pane can show the terminal,
+ * and it keeps one place in every view, at the far end of the action row.
  */
 export function PromptCard({
   session,
@@ -120,7 +121,9 @@ export function PromptCard({
             ref={actionRef}
             type="button"
             data-chat-prompt-terminal
-            className={cn(textAction, 'pointer-coarse:min-h-8', answering && 'ml-auto')}
+            // Always at the row's far end: Approve must never appear under a
+            // pointer that was resting on this button when a new prompt arrives.
+            className={cn(textAction, 'ml-auto pointer-coarse:min-h-8')}
             onClick={onShowTerminal}
           >
             {terminalLabel}
