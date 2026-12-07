@@ -7,7 +7,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { UploadResponse } from '@puddle/shared';
 import { ApiError } from '../../../errors.js';
-import { containedPath } from '../worktree-shared.js';
+import { wireRelative } from '../../../../host-path.js';
+import { assertStorableName, containedPath } from '../worktree-shared.js';
 import { admitFileTransfer } from './admission.js';
 
 export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
@@ -22,12 +23,20 @@ export function uploadTooLarge(maxBytes = MAX_UPLOAD_BYTES): ApiError {
   );
 }
 
-/** Stage bounded streams privately; malformed/cancelled bodies never touch destinations. */
+/**
+ * Stage bounded streams privately; malformed/cancelled bodies never touch destinations.
+ *
+ * Windows also splits a multipart filename on `\` (legal inside a POSIX name,
+ * so it would otherwise smuggle `..` past the segment filter) and refuses the
+ * whole batch with 400 `invalid_name` before any destination is written when a
+ * name cannot be stored there (application 28.39).
+ */
 export async function uploadFiles(
   request: Request,
   root: string,
   rel: string,
   maxBytes = MAX_UPLOAD_BYTES,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<UploadResponse> {
   if (Number(request.headers.get('content-length')) > maxBytes) throw uploadTooLarge(maxBytes);
   const release = admitFileTransfer();
@@ -78,12 +87,21 @@ export async function uploadFiles(
     parser.on('file', (_field, file, info) => {
       file.on('error', fail);
       const name = info.filename
-        .split('/')
+        .split(platform === 'win32' ? /[\\/]/ : '/')
         .filter((part) => part !== '' && part !== '.' && part !== '..')
         .join('/');
       if (!name) {
         file.resume();
         return;
+      }
+      if (platform === 'win32') {
+        try {
+          assertStorableName(name);
+        } catch (error) {
+          fail(error);
+          file.resume();
+          return;
+        }
       }
       pathBytes += Buffer.byteLength(name);
       if (pathBytes > MAX_PATH_BYTES) {
@@ -97,10 +115,10 @@ export async function uploadFiles(
         file.resume();
         return;
       }
-      const path = rel ? `${rel}/${name}` : name;
+      const path = wireRelative(rel ? `${rel}/${name}` : name, platform);
       const entry = {
         path,
-        dest: containedPath(root, path),
+        dest: containedPath(root, path, platform),
         staged: join(scratch!, String(files.length)),
         size: 0,
       };

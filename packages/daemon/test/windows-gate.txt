@@ -73,9 +73,11 @@ packages/daemon/test/host/services.test.ts
 packages/daemon/test/host/supervision/inspection.test.ts
 packages/daemon/test/host/supervision/removed.test.ts
 packages/daemon/test/host/supervision/stopped.test.ts
+packages/daemon/test/http/accounts-routes.test.ts
 packages/daemon/test/http/app.test.ts
 packages/daemon/test/http/compilation-routes.test.ts
 packages/daemon/test/http/compression.test.ts
+packages/daemon/test/http/file-transfer.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
 packages/daemon/test/http/notebook-observation.test.ts
 packages/daemon/test/http/notebook-routes.test.ts
@@ -83,7 +85,14 @@ packages/daemon/test/http/projects-routes.test.ts
 packages/daemon/test/http/repos-routes.test.ts
 packages/daemon/test/http/revalidation.test.ts
 packages/daemon/test/http/scratchpad-routes.test.ts
+packages/daemon/test/http/windows-file-listing.test.ts
+packages/daemon/test/http/windows-fs-ops.test.ts
+packages/daemon/test/http/windows-paths.test.ts
+packages/daemon/test/http/windows-worktree-paths.test.ts
+packages/daemon/test/http/worktree-files-routes.test.ts
+packages/daemon/test/http/worktree-fs-ops-routes.test.ts
 packages/daemon/test/http/worktree-git-routes.test.ts
+packages/daemon/test/http/worktree-routes.test.ts
 packages/daemon/test/huddle/authoring/templates.test.ts
 packages/daemon/test/huddle/control/history-agent.test.ts
 packages/daemon/test/huddle/control/review/compare.test.ts

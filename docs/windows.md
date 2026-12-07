@@ -195,11 +195,12 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
     `%VAR%`, and defaults to `~\.local\bin;%APPDATA%\npm;%LOCALAPPDATA%\pnpm;~\.bun\bin;~\scoop\shims`.
 11. **Paths on the wire.** Absolute host paths are native and canonical (`C:\Users\a\repo`).
     Root-relative paths always use `/`, and the daemon accepts either separator on input (including
-    `~\`). `GET /api/host` reports `platform` and `osBuild` (protocol 25.7). Browsing stops at a
-    drive root. Writes refuse names Windows cannot store (`invalid_name`); a rename or delete
-    refused because the entry is open or access is denied answers `path_busy` with
-    `details.cause`; a cross-drive move that cannot remove its source answers `source_not_removed`;
-    pruning a worktree with open handles answers `worktree_busy` with `details.cause: 'open_handle'`
+    `~\`). `GET /api/host` reports `platform` and `osBuild` (application 28.39). Browsing stops at a
+    drive root, which lists the files the system holds open (`pagefile.sys`) without a size.
+    Writes refuse names Windows cannot store (`invalid_name`), as do account labels; a rename or
+    delete refused because the entry is open or access is denied answers `path_busy` with
+    `details.cause`; a cross-drive move that cannot remove its source answers `source_not_removed`
+    (these three application 28.39); pruning a worktree with open handles answers `worktree_busy` with `details.cause: 'open_handle'`
     and leaves it intact; a repository refused by git `safe.directory` answers `unsafe_repository`
     (both application 28.38). `GET /resolve` never opens a UNC
     or device path outside the session's tree, and the UI never offers one as a terminal link.

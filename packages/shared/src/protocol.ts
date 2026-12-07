@@ -392,7 +392,10 @@
 // with 400 `prompt_too_long`.
 // 28.38: Windows daemons answer 400 `unsafe_repository` for git's safe.directory refusal, and
 // `worktree_busy` gains `details.cause: 'open_handle'` for a worktree held open on Windows.
-export const PROTOCOL_VERSION = { major: 28, minor: 38 } as const;
+// 28.39: `GET /api/host` gains optional `platform` and, on Windows, `osBuild`; Windows
+// daemons answer file routes with native canonical paths and add `invalid_name`, `path_busy`
+// and `source_not_removed` refusals.
+export const PROTOCOL_VERSION = { major: 28, minor: 39 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

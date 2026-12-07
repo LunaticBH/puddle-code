@@ -1,4 +1,4 @@
-import { createReadStream, type Dir, type ReadStream } from 'node:fs';
+import { createReadStream, type Dir, type ReadStream, type Stats } from 'node:fs';
 import { lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -20,7 +20,25 @@ export function webFileStream(stream: Readable): ReadableStream<Uint8Array> {
   }) as ReadableStream<Uint8Array>;
 }
 
-export function directoryZip(root: string, requestSignal: AbortSignal): ReadableStream<Uint8Array> {
+/**
+ * `lstat` for a zip entry. Windows denies it for files the system holds open
+ * (a drive root's `pagefile.sys`), which are left out of the zip there rather
+ * than failing the whole download; POSIX keeps failing it as before.
+ */
+async function zipEntryMetadata(path: string, platform: NodeJS.Platform): Promise<Stats | null> {
+  if (platform !== 'win32') return lstat(path);
+  try {
+    return await lstat(path);
+  } catch {
+    return null;
+  }
+}
+
+export function directoryZip(
+  root: string,
+  requestSignal: AbortSignal,
+  platform: NodeJS.Platform = process.platform,
+): ReadableStream<Uint8Array> {
   const release = admitFileTransfer();
   const zip = new ZipFile();
   const output = zip.outputStream as PassThrough;
@@ -57,8 +75,9 @@ export function directoryZip(root: string, requestSignal: AbortSignal): Readable
         if (entry.name === '.git' || entry.isSymbolicLink()) continue;
         const path = join(parent.dir.path, entry.name);
         const name = parent.prefix ? `${parent.prefix}/${entry.name}` : entry.name;
-        const metadata = await lstat(path);
+        const metadata = await zipEntryMetadata(path, platform);
         signal.throwIfAborted();
+        if (!metadata) continue;
         if (metadata.isDirectory()) {
           if (directories.length >= MAX_DEPTH)
             throw new Error('ZIP directory depth limit exceeded');

@@ -42,6 +42,36 @@ refused for dispatch, and its removal is never taken as proven. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
 remote framing and database versions are unchanged.
 
+Application **28.39** adds the host platform and the Windows file routes. `GET /api/host`
+gains an optional `platform` (the daemon's `process.platform`, such as `win32`, `linux` or
+`darwin`) and, on Windows hosts only, `osBuild` (the Windows build number, the third part of
+`os.release()`). An absent `platform` means an older daemon, which is a POSIX host. On a
+Windows daemon every absolute host path a route answers with is native and canonical (`C:\x`,
+an upper-case drive letter, `\` separators, the case the filesystem stores), the `home` of
+`GET /api/host` included, and every root-relative path keeps `/` separators, as on POSIX. The
+worktree file routes accept either separator in a relative path there, a bare drive (`C:`) as
+`?root=` for its drive root, and `~\` as well as `~/`. They answer a path in the case Windows
+stores it (`GET /resolve`, and `PUT /file`'s `path`), and refuse `/x`, `\x` and `C:x` as
+roots (`invalid_root`), as they already refuse every non-absolute root. `GET /resolve`
+answers 404 for a UNC or device path (`\\server\share`, `\\?\`, `\\.\`) outside the session's
+own tree without opening it. Three error codes are added, sent only by Windows daemons:
+`invalid_name` (400) when a path about to be created (create, save, rename, copy and transfer
+destinations, uploads) has a segment Windows cannot store (a reserved device name such as
+`CON`, one of `<>:"|?*` or a control character, or a trailing dot or space), and when an
+account label cannot name a directory there (`POST /api/accounts` and `PATCH
+/api/accounts/:id`, while a label that differs from another of the same agent and profile only
+in case, or whose directory is still held by a renamed account, answers the existing 409
+`account_exists`). The code was already sent by the profile routes for untitled drafts.
+`path_busy` (409, `details: { cause }` with `EBUSY`, `EPERM` or `EACCES`) when a rename,
+delete or move fails because another programme holds the entry or something inside it open,
+or because access is denied (Windows reports both as `EPERM`). `source_not_removed` (409, the
+same `details`) when a move across volumes copied everything but could not remove its source,
+so the move is not one to retry. A drive root's listing includes entries the system holds
+open (`pagefile.sys`) without a size, and a directory download leaves them out. POSIX daemons
+send `platform` and are otherwise unchanged. Clients feature-detect `platform` and show the
+new codes as they show any other error. No runtime, database or remote-framing version
+changes.
+
 Application **28.38** adds two git refusals, sent only by Windows daemons. The error code
 `unsafe_repository` (400) answers `POST /api/repos` and the source-control mutation routes
 under `/api/worktrees/:sid/git-*` when git refuses a repository through its `safe.directory`

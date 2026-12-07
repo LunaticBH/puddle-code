@@ -13,6 +13,7 @@ import {
   diffStatusSchema,
   editorTabRefSchema,
   errorResponseSchema,
+  hostInfoSchema,
   fileResponseSchema,
   logResponseSchema,
   latexSynctexRequestSchema,
@@ -32,8 +33,40 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.38 for the Windows git refusals', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 38 });
+  it('declares protocol 28.39 for the Windows file routes and host platform', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 39 });
+  });
+
+  it('carries the optional host platform and Windows build, and still reads older replies', () => {
+    const windows = hostInfoSchema.parse({
+      username: 'a',
+      hostname: 'h',
+      home: 'C:\\Users\\a',
+      platform: 'win32',
+      osBuild: 26200,
+    });
+    expect(windows).toMatchObject({ platform: 'win32', osBuild: 26200 });
+    expect(hostInfoSchema.parse({ username: 'a', hostname: 'h', home: '/home/a' })).toEqual({
+      username: 'a',
+      hostname: 'h',
+      home: '/home/a',
+    });
+    expect(() =>
+      hostInfoSchema.parse({ username: 'a', hostname: 'h', home: '/', osBuild: -1 }),
+    ).toThrow();
+  });
+
+  it('carries the Windows file refusals in the ordinary error envelope', () => {
+    for (const [code, details] of [
+      ['invalid_name', undefined],
+      ['path_busy', { cause: 'EBUSY' }],
+      ['source_not_removed', { cause: 'EPERM' }],
+    ] as const) {
+      const parsed = errorResponseSchema.parse({
+        error: { code, message: 'x', ...(details ? { details } : {}) },
+      });
+      expect(parsed.error).toMatchObject({ code, ...(details ? { details } : {}) });
+    }
   });
 
   it('carries unsafe_repository and the open-handle worktree_busy in the error envelope', () => {

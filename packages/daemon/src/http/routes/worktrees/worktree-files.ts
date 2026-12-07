@@ -14,14 +14,17 @@ import {
   type TreeResponse,
   type UploadResponse,
 } from '@puddle/shared';
+import { wireRelative } from '../../../host-path.js';
 import { ApiError } from '../../errors.js';
 import { parseBody } from '../../validate.js';
 import {
   browseRoot,
   containedPath,
+  containedWritePath,
   resolveWorktree,
   type WorktreeDeps,
 } from './worktree-shared.js';
+import { onDiskRelative } from './windows-paths.js';
 
 /** Editor read cap: generous for source files, hostile to accidentally opening a media dump. */
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -30,6 +33,17 @@ const SNIFF_BYTES = 8 * 1024;
 
 function contentDisposition(filename: string): string {
   return `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
+
+/**
+ * The path a save answers with. Windows answers the case the file is stored
+ * in, so a save typed as `Docs/notes.md` into an existing `docs/` names the
+ * tree's own row; POSIX (where `onDiskRelative` is always null) answers the
+ * request's own `rel`.
+ */
+async function savedPath(root: string, target: string, rel: string): Promise<string> {
+  const onDisk = await onDiskRelative(root, target);
+  return onDisk === null ? rel : wireRelative(onDisk);
 }
 
 /**
@@ -82,7 +96,7 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
       // GET read. The fs mutation routes take it too, since 12.3.
       const root = browseRoot(c, resolveWorktree(deps, c).root);
       const rel = c.req.query('path') ?? '';
-      const target = containedPath(root, rel);
+      const target = containedWritePath(root, rel);
       const body = await parseBody(c, putFileRequestSchema);
 
       const parent = dirname(target);
@@ -100,7 +114,11 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
         }
         const st = statSync(target);
         deps.compilation?.fileChanged(target);
-        return c.json<PutFileResponse>({ path: rel, mtime_ms: st.mtimeMs, size: st.size });
+        return c.json<PutFileResponse>({
+          path: await savedPath(root, target, rel),
+          mtime_ms: st.mtimeMs,
+          size: st.size,
+        });
       }
       if (body.expected_mtime_ms !== undefined) {
         if (!existsSync(target)) {
@@ -127,7 +145,7 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
       ) {
         deps.compilation?.fileResolved(target);
         return c.json<PutFileResponse>({
-          path: rel,
+          path: await savedPath(root, target, rel),
           mtime_ms: existing.mtimeMs,
           size: existing.size,
         });
@@ -138,7 +156,11 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
       writeFileSync(target, content, 'utf8');
       const st = statSync(target);
       deps.compilation?.fileChanged(target);
-      return c.json<PutFileResponse>({ path: rel, mtime_ms: st.mtimeMs, size: st.size });
+      return c.json<PutFileResponse>({
+        path: await savedPath(root, target, rel),
+        mtime_ms: st.mtimeMs,
+        size: st.size,
+      });
     })
 
     .post('/:sid/upload', async (c) => {

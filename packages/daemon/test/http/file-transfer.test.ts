@@ -158,6 +158,9 @@ describe('bounded asynchronous file transfer', () => {
     const dir = await root();
     await writeFile(join(dir, 'existing'), 'old');
     await chmod(join(dir, 'existing'), 0o755);
+    // Windows keeps only the read-only bit (chmod 0o755 leaves it clear, read
+    // back as 0o666), so there the preserved mode is the one read back here.
+    const modeBefore = (await stat(join(dir, 'existing'))).mode & 0o777;
     await symlink('existing', join(dir, 'link'));
     await link(join(dir, 'existing'), join(dir, 'hard'));
     const payload = Buffer.alloc(64 * 1024, 42);
@@ -184,7 +187,9 @@ describe('bounded asynchronous file transfer', () => {
       expect(await stat(join(dir, 'nested/写真.bin'))).toMatchObject({ size: 16 * 1024 * 1024 });
       expect(await readFile(join(dir, 'existing'), 'utf8')).toBe('last');
       expect(await readFile(join(dir, 'hard'), 'utf8')).toBe('last');
-      expect((await stat(join(dir, 'existing'))).mode & 0o777).toBe(0o755);
+      expect((await stat(join(dir, 'existing'))).mode & 0o777).toBe(
+        process.platform === 'win32' ? modeBefore : 0o755,
+      );
     } finally {
       clearInterval(timer);
     }

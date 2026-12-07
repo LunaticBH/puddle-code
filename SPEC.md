@@ -2745,11 +2745,13 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
            POST /api/profiles/:id/untitled   # new worktree-agnostic draft in profiles/<id>/untitled/ → {name: untitled-<n>.md} (10.3, §8)
            GET  /api/profiles/:id/untitled/:name   PUT {content}   DELETE      # draft content round-trip; the name pattern is the traversal guard
 Config     GET  /api/config                  PATCH (daemon-scope settings; affects all profiles; the port lives in config.json / --port only and is never surfaced in the UI)
-Host       GET  /api/host                    # daemon identity {username, hostname, home, displayName?} — the UI's location indicator; displayName is config.json's user-chosen host label, shown in place of the hostname when set (ssh commands always use the real hostname); the origin/port never appears in the UI
+Host       GET  /api/host                    # daemon identity {username, hostname, home, displayName?, platform?, osBuild?} (28.39: `platform` is the daemon's process.platform, absent from older POSIX daemons, and `osBuild` is the Windows build number, Windows only, and a Windows `home` is canonical) — the UI's location indicator; displayName is config.json's user-chosen host label, shown in place of the hostname when set (ssh commands always use the real hostname); the origin/port never appears in the UI
 Agents     GET  /api/agents                  # registered adapters: id, display name, capabilities the UI gates on,
                                              # plus `binary` and `available` (is that executable on the daemon's PATH)
 Accounts   GET  /api/accounts?profile=…      POST /api/accounts {profile_id, agent_type, label, skip_permissions_default?, import_dir?}   # import_dir: copy a pre-existing config dir (§2)
            PATCH /api/accounts/:id {label?, skip_permissions_default?}   # rename (label only; config dir stays put) + §11 gate opt-in
+                # Windows daemons (28.39): a label Windows cannot store as a folder → 400 invalid_name, and one differing from another label
+                # of the same agent and profile only in case, or (on create) whose folder a renamed account still holds → 409 account_exists
            DELETE /api/accounts/:id                  # 409 while any of its sessions is non-archived; removes the config dir (logs the account out)
            POST /api/accounts/:id/login      # spawns interactive login PTY; UI attaches like a session; response may carry an adapter `hint` (13.1) the dialogue shows
            GET  /api/accounts/:id/usage      # session counts + last activity (puddle); best-effort agent token totals; live_usage (context fill %, cost) via the status line; subscription rate-limit windows via the agent's own CLI (logged-in accounts, daemon-cached) — all nullable
@@ -2869,6 +2871,14 @@ Files      GET  /api/worktrees/:sid/tree?path=…      # + optional absolute `ro
                 # server-local cross-filetree transfer into the URL/root-addressed destination; copy suffixes collisions,
                 # move rejects them and falls back to copy-then-delete only when rename crosses filesystems (§8)
            POST /api/worktrees/:sid/delete {path}           # recursive remove — no host trash (§8)
+                # Windows daemons (28.39): absolute paths answered canonical and native (C:\x, stored case), relative ones with /.
+                # Either separator and ~\ are accepted, and a bare C: root browses the drive root. resolve 404s UNC/device paths
+                # outside the target without opening them. A drive root lists held-open system files (pagefile.sys) with size null,
+                # and a directory zip leaves them out. create/PUT/rename/copy/transfer destinations and uploads refuse names Windows
+                # cannot store with 400 invalid_name before writing. rename/delete/move held open or denied → 409 path_busy
+                # {details.cause: EBUSY|EPERM|EACCES}. A cross-volume move first proves its source can go, and answers 409
+                # source_not_removed {details.cause} when the copy succeeded but the source could not be removed. A case-only
+                # rename of one entry is allowed. POSIX daemons are unchanged
 Git        # every route below takes the same optional absolute `root=` since 12.4 (ignored before it), so the
            # Changes, History, and Search navigators can report a DIRECTORY target's git state (the nil `:sid` above)
 Git        GET  /api/worktrees/:sid/git-status                # whole-worktree porcelain map [{path, status}] for tree decorations; status ∈ untracked|modified|added|deleted|renamed|conflicted|ignored (§8)

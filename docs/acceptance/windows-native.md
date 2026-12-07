@@ -1919,3 +1919,68 @@ then once in `pty/conpty-helper` (GUI cases) and in `worktrees/worktree-prune`'s
 which answered 200 instead of 409. That case passed alone three times and four times in parallel,
 and part 2 then passed. The case now records whether its holder was still running should the
 prune succeed. The window watcher logged nothing and no test process was left running.
+
+### S3-11 File routes with native Windows paths, and `platform`/`osBuild` on `GET /api/host`
+
+Built on top of `2d12b043`, carrying the fork's `http/routes/worktrees/windows-paths.ts`,
+`worktree-fs-ops.ts`, `worktrees.ts`, `http/fs-cleanup.ts`, `http/tilde.ts`, `http/routes/fs.ts`,
+`http/routes/host.ts` and the shared host schema whole (upstream had not changed them), and the
+`worktree-shared.ts`, `worktree-files.ts` and `accounts.ts` hunks rebuilt on upstream's split of
+the file routes into `files/tree.ts`, `files/download.ts` and `files/upload.ts`:
+
+- `GET /api/host` reports `platform` on every host and `osBuild` on Windows, and a Windows `home`
+  is canonical.
+- On Windows the file routes accept either separator and `~\`, read a bare `C:` root as its
+  drive root and refuse `/x`, `\x` and `C:x` roots. They confine relative paths without case or
+  separator differences and answer absolute paths canonically and relative ones with `/`, in
+  the case Windows stores (`GET /resolve`, `PUT /file`). A browse root takes the stored case only
+  when following links leaves it in place, so a root reached through a junction keeps naming it.
+- A drive root lists the files the system holds open (`pagefile.sys`) without a size, and a
+  directory download leaves them out.
+- Creating, saving, renaming, copying, transferring and uploading refuse a name Windows cannot
+  store with `400 invalid_name` before anything is written, and an account label that cannot
+  name a folder is refused the same way. A label that differs from another only in case, or
+  whose folder a renamed account still holds, answers `409 account_exists`.
+- A rename, delete or move refused because something holds the entry open, or access is denied,
+  answers `409 path_busy` with `details.cause`. A move across volumes first proves its source can
+  go and answers `409 source_not_removed` when the copy succeeded but the source stayed. A
+  case-only rename of one entry is allowed, copying into a drive root keeps the whole name, and
+  `GET /resolve` never opens a UNC or device path outside the session's tree.
+- Wire: application 28.39, with `PROTOCOL.md`, the shared test, SPEC (§6 host, accounts and file
+  routes), `docs/windows.md` decision 11 and the changelog.
+
+Tests:
+
+- Every OS: `windows-paths`, `windows-worktree-paths`, `windows-fs-ops` and the new
+  `windows-file-listing` drive the Windows rules through an injected platform (tilde expansion,
+  autocomplete prefixes, confinement, storable names, roots, `unlessInUse`, `sameEntry`,
+  `uniqueDestination`, `moveAcrossRoots` with an injected `EXDEV`, `onDiskRelative`,
+  `refusesForeignNetworkPath`, the held-open listing and zip with a wrapped `lstat`), and check
+  that the POSIX branches answer and fail as before. `accounts-routes` covers the label rules
+  under an injected platform and on POSIX. `app.test` checks `platform` on every host, `osBuild`
+  only on Windows, and that a reply without the new fields still parses.
+- Windows, real: drive-root browsing including `pagefile.sys`, reserved names and `:` giving
+  `invalid_name`, a node child holding a directory open giving `path_busy` on rename, delete and a
+  cross-volume move, a case-only rename, `\\server\share`, `\\?\` and `\\.\` refused by
+  `/resolve`, stored-case answers, a junction browse root, and the account label rules over HTTP.
+- `file-transfer` joined the gate with its mode assertion reading the mode back on Windows,
+  where chmod keeps only the read-only bit. POSIX still asserts 0o755.
+
+Run on Windows: typecheck, lint and build pass, the shared tests pass (449 passed, 14 skipped),
+and the gate passes in three parts (331 files, 2615 tests passed, 102 skipped). Nine files joined the gate: `http/accounts-routes`,
+`http/file-transfer`, `http/windows-file-listing`, `http/windows-fs-ops`, `http/windows-paths`,
+`http/windows-worktree-paths`, `http/worktree-files-routes`, `http/worktree-fs-ops-routes` and
+`http/worktree-routes`. Part 3 first failed in `compilation/latex` (a symlinked browse root's
+dependencies were reported under the link's target), fixed in this package as described above,
+and then all three parts passed. After the fix part 1 failed once in
+`compilation/compilation-windows-tree` (the grandchild case, still listed when dispose resolved)
+and once in `runtime/execution/agent` (the colliding incoming runtime case, a 60 s timeout), both
+known load flakes that passed alone, and then passed. The window watcher logged nothing during the runs and no test
+process was left running.
+
+Not verified: the every-OS cases on Linux and macOS are to be run there. A real copy into a drive
+root and a real move to a second volume were not run, since both write outside temporary
+directories. They are covered with an injected existence probe and an injected `EXDEV`. A share
+reached over SMB was not used (the UNC cases never open the path). `integration/e2e` still fails
+on Windows for its POSIX path assertions and stays out of the gate. The web does not use the new
+fields yet (stage 5).
