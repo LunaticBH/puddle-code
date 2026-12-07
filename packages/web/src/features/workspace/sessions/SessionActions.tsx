@@ -68,6 +68,7 @@ import {
 import { browserTransport } from '../../../lib/transport/browser-transport';
 import { RuntimeDialog } from './runtime/RuntimeDialog';
 import { MigrateDialog } from './migration/MigrateDialog';
+import { canMigrateSession, migrationMenuAccounts } from './migration/targets';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { sessionLifecycle } from './lifecycle';
 import { useOpenTabWindow } from '../../windows/transfers/use-window-transfer';
@@ -175,13 +176,10 @@ export function useSessionMenu(
 
   // Migration targets: accounts of the same agent on this profile (SPEC §5).
   // The current account is shown but disabled; a session with no other same-
-  // agent account has no target, so the whole submenu is hidden.
-  const sameAgent = (accounts.data ?? []).filter((a) => a.agent_type === session.agent_type);
-  const canMigrate =
-    session.kind === 'agent' &&
-    !session.worktree_missing &&
-    session.status !== 'archived' &&
-    sameAgent.some((a) => a.id !== session.account_id);
+  // agent account has no target, so the whole submenu is hidden. The chat's
+  // limit banner shares these rules (`migration/targets.ts`).
+  const sameAgent = migrationMenuAccounts(accounts.data ?? [], session);
+  const canMigrate = canMigrateSession(session, accounts.data ?? []);
 
   // Hand-off targets: a DIFFERENT agent, logged in (SPEC §5 tier 2). Same-agent
   // accounts belong on migrate, which keeps the conversation rather than
