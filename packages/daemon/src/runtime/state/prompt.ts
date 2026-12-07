@@ -24,12 +24,12 @@ export const PROMPT_SCREEN_SETTLE_MS = 2000;
  * alone cannot prove which call a dialog belongs to. So an open becomes an
  * answerable `permission` prompt only when nothing is held, and only when its
  * fingerprint is exactly the field its card shows (`shownField`), code point
- * for code point. That equality is not the drawn text: a bidi or other format
- * character in the field reorders or hides what the card shows, and a strong
- * right-to-left letter reorders the neutral characters around it, so the
- * adapter's screen check refuses such a fingerprint. Every tool process of
- * the agent holds the signal nonce, so a signal proves only that it came from
- * this runtime's process tree, never from the hook.
+ * for code point. Equal code points are not the same drawn text outside
+ * printable ASCII (a format character, a right-to-left letter, a look-alike
+ * letter), so the adapter's screen check answers only a fingerprint of
+ * printable ASCII, tabs and line feeds. Every tool process of the agent holds
+ * the signal nonce, so a signal proves only that it came from this runtime's
+ * process tree, never from the hook.
  *
  * An open that arrives while a prompt or a notice is held, and every open of a
  * subagent's call, becomes a notice under a fresh id that keeps the new call

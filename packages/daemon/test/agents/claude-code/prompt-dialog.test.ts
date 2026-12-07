@@ -188,12 +188,15 @@ describe('Claude permission dialog check', () => {
       'rm -rf ~\u3000',
       'rm -rf ~\ufeff',
       'rm -rf ~\u2003',
+      'rm -rf ~\u{85}',
       'rm -rf ~\r',
+      'rm -rf ~\v',
+      'rm -rf ~\f',
     ])
       expect(
         claudePromptAnswer(screen, { ...bash, fingerprint }, 'approve'),
         JSON.stringify(fingerprint),
-      ).not.toHaveProperty('keys');
+      ).toEqual({ refused: 'unchecked' });
     // An ASCII space at the edge is what a shell ignores, so it still answers.
     expect(claudePromptAnswer(screen, { ...bash, fingerprint: ' rm -rf ~ ' }, 'approve')).toEqual({
       keys: '1',
@@ -209,29 +212,32 @@ describe('Claude permission dialog check', () => {
     // A bidi override reorders the card's text, so it can show a harmless
     // command while the dialog and the shell get another. xterm keeps such a
     // character on the cell before it, so the captured row still equals the
-    // fingerprint and only a refusal before the screen is read helps.
+    // fingerprint and only a refusal before the screen is read helps. None of
+    // them is printable ASCII, so the allowlist refuses them all.
     for (const ch of [
-      '‮',
-      '‭',
-      '‬',
-      '‪',
-      '‫',
-      '⁦',
-      '⁧',
-      '⁨',
-      '⁩',
-      '​',
-      '‌',
-      '‍',
-      '‎',
-      '‏',
-      '⁠',
-      '؜',
-      '­',
-      '᠎',
-      '͏',
-      '️',
-      'ㅤ',
+      '\u{202e}',
+      '\u{202d}',
+      '\u{202c}',
+      '\u{202a}',
+      '\u{202b}',
+      '\u{2066}',
+      '\u{2067}',
+      '\u{2068}',
+      '\u{2069}',
+      '\u{200b}',
+      '\u{200c}',
+      '\u{200d}',
+      '\u{200e}',
+      '\u{200f}',
+      '\u{2060}',
+      '\u{61c}',
+      '\u{ad}',
+      '\u{180e}',
+      '\u{34f}',
+      '\u{fe0f}',
+      '\u{3164}',
+      '\u{2028}',
+      '\u{2029}',
       '\u{e0041}',
     ]) {
       const fingerprint = `echo ok ${ch} ; rm -rf ~/ #`;
@@ -255,13 +261,14 @@ describe('Claude permission dialog check', () => {
     }
   });
 
-  it('refuses a fingerprint holding a strong right-to-left letter', () => {
+  it('refuses a fingerprint holding a strong right-to-left letter (ASCII rule)', () => {
     // The card draws its text with the browser's bidi rules and no format
     // character: a `>` between two right-to-left letters takes their direction
-    // and is mirrored, so `cat א>ב` shows as `cat ב<א`, a redirect the other
-    // way. xterm draws no bidi, so the dialog still equals the fingerprint and
-    // only a refusal before the screen is read helps.
-    for (const fingerprint of ['cat א>ב', 'echo ا>ب']) {
+    // and is mirrored, so `cat A>B` with Hebrew letters shows as a redirect the
+    // other way. xterm draws no bidi, so the dialog still equals the
+    // fingerprint and only a refusal before the screen is read helps. No
+    // right-to-left letter is printable ASCII, so the allowlist refuses them.
+    for (const fingerprint of ['cat \u{5d0}>\u{5d1}', 'echo \u{627}>\u{628}']) {
       const screen = boxed('Bash command', [fingerprint], BASH_OPTIONS);
       for (const choice of ['approve', 'deny'] as const)
         expect(claudePromptAnswer(screen, { ...bash, fingerprint }, choice), choice).toEqual({
@@ -304,6 +311,51 @@ describe('Claude permission dialog check', () => {
     }
   });
 
+  it('answers only a fingerprint of printable ASCII, tabs and line feeds', () => {
+    // Every character outside that list refuses before the screen is read, so
+    // no new class of character (a look-alike letter, a combining mark, a wide
+    // form) can make the card and the dialog agree on text the user misreads.
+    // Each case pairs a character with the ASCII the dialog would otherwise
+    // show, and the same dialog in plain ASCII still types the digit.
+    const cases: Array<[tool: string, title: string, odd: string, plain: string]> = [
+      ['Bash', 'Bash command', 'cat secrets-\u{430}.txt', 'cat secrets-a.txt'],
+      ['Bash', 'Bash command', 'echo cafe\u{301}', 'echo cafe'],
+      ['Bash', 'Bash command', 'echo \u{ff41}', 'echo a'],
+      ['Bash', 'Bash command', 'echo \u{1f600} ok', 'echo ok ok'],
+      ['Bash', 'Bash command', 'echo a\u{7f}b', 'echo ab'],
+      ['Bash', 'Bash command', 'echo a\u{80}b', 'echo ab'],
+      ['Bash', 'Bash command', 'echo a\u{9b}b', 'echo ab'],
+      ['PowerShell', 'PowerShell command', 'Get-Item \u{410}.txt', 'Get-Item A.txt'],
+      ['Read', 'Read file', '/work/project/caf\u{e9}.txt', '/work/project/cafe.txt'],
+      ['WebFetch', 'Fetch', 'https://ex\u{e0}mple.com/', 'https://example.com/'],
+      ['WebSearch', 'Web search', 'puddle \u{3b1}', 'puddle a'],
+    ];
+    for (const [toolName, title, odd, plain] of cases)
+      for (const [choice, keys] of [
+        ['approve', '1'],
+        ['deny', '2'],
+      ] as const) {
+        const label = `${toolName} ${choice} ${JSON.stringify(odd)}`;
+        expect(
+          claudePromptAnswer(ruled(title, [odd]), { toolName, fingerprint: odd, cwd }, choice),
+          label,
+        ).toEqual({ refused: 'unchecked' });
+        expect(
+          claudePromptAnswer(ruled(title, [plain]), { toolName, fingerprint: plain, cwd }, choice),
+          `${label} plain`,
+        ).toEqual({ keys });
+      }
+    // Every printable ASCII character answers.
+    let ascii = '';
+    for (let code = 0x20; code <= 0x7e; code++) ascii += String.fromCodePoint(code);
+    const every = `echo '${ascii}' x`;
+    expect(Array.from(every).length).toBeLessThan(FINGERPRINT_CHARS);
+    const everyTarget = { ...bash, fingerprint: every };
+    expect(claudePromptAnswer(ruled('Bash command', [every]), everyTarget, 'approve')).toEqual({
+      keys: '1',
+    });
+  });
+
   it('refuses an edit tool before the screen is read', () => {
     // Edit and MultiEdit share "Edit file", and neither path line shows the
     // text being written, so both are answered in the terminal.
@@ -342,13 +394,14 @@ describe('Claude permission dialog check', () => {
     expect(claudePromptAnswer(screen, { ...bash, fingerprint: cut }, 'deny')).toEqual({
       refused: 'unchecked',
     });
-    // Code points count, not UTF-16 units: 119 astral characters were not cut.
     // These rows are wider than the box, so they sit under a plain rule.
     const plain = (fingerprint: string) =>
       claudePromptAnswer(ruled('Bash command', [fingerprint]), { ...bash, fingerprint }, 'approve');
-    const astral = `echo ${'😀'.repeat(114)}`;
+    // A fingerprint outside printable ASCII refuses whatever its length, so
+    // 119 astral characters (not cut, by code points) refuse too.
+    const astral = `echo ${'\u{1f600}'.repeat(114)}`;
     expect(Array.from(astral).length).toBe(119);
-    expect(plain(astral)).toEqual({ keys: '1' });
+    expect(plain(astral)).toEqual({ refused: 'unchecked' });
     // A command of 119 characters answers, one of 120 refuses.
     const short = `echo ${'y'.repeat(114)}`;
     expect(short.length).toBe(119);
@@ -941,7 +994,8 @@ describe('Claude permission dialog check', () => {
   it('refuses a fingerprint the hook marked as holding a control character', () => {
     // The hook writes U+FFFD for every control character, and a command with
     // control characters can redraw its own dialog row in the emulator.
-    const fingerprint = 'echo hello � world';
+    // U+FFFD is not printable ASCII, so the allowlist refuses it.
+    const fingerprint = 'echo hello \u{fffd} world';
     const screen = boxed('Bash command', [fingerprint], BASH_OPTIONS);
     for (const choice of ['approve', 'deny'] as const)
       expect(claudePromptAnswer(screen, { ...bash, fingerprint }, choice), choice).toEqual({

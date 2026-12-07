@@ -16,13 +16,13 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * two calls can share one) until a turn boundary, a subagent's request is held
  * the same way, and any input written to the agent terminal retires the prompt
  * before it is written. An open becomes answerable only when its fingerprint
- * is the field its card shows, code point for code point. That is not the
- * text the user saw when the field holds a bidi or other format character,
- * which reorders or hides what is drawn, or a strong right-to-left letter,
- * which reorders the neutral characters around it, so such a fingerprint
- * refuses below. Every tool process of the agent holds the signal nonce and could send signals of
- * its own, so the record cannot prove a signal came from the hook. This check
- * is the second line of defence, for a signal that was lost, not the first.
+ * is the field its card shows, code point for code point. Equal code points
+ * are not equal drawn text once a character outside printable ASCII is in
+ * play (a format character, a right-to-left letter, a look-alike letter, a
+ * combining mark), so only printable ASCII is answered below. Every tool
+ * process of the agent holds the signal nonce and could send signals of its
+ * own, so the record cannot prove a signal came from the hook. This check is
+ * the second line of defence, for a signal that was lost, not the first.
  *
  * The rules:
  *
@@ -41,31 +41,24 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   sent) of `FINGERPRINT_CHARS` code points or more may have been cut by the
  *   hook, which adds no marker. A cut fingerprint can only ever equal some
  *   other, shorter command, so it refuses before the screen is read.
- * - A fingerprint holding U+FFFD refuses before the screen is read. The hook
- *   writes that character for every control character, a carriage return
- *   included (a command keeps only its tabs and line feeds), and a command
- *   with control characters can move the cursor and redraw its own dialog row.
- * - A fingerprint holding a format character (category Cf: a bidi override or
- *   isolate, a zero-width space or joiner, a soft hyphen), a line or paragraph
- *   separator, or any other default-ignorable character refuses before the
- *   screen is read. Such a character draws nothing of its own, and a bidi
- *   control makes the card show the text in another order than the shell
- *   reads it. xterm keeps it on the cell before it, so the captured row can
- *   still equal the fingerprint.
- * - A fingerprint holding a strong right-to-left letter (Hebrew, Arabic and
- *   the other right-to-left scripts, `RIGHT_TO_LEFT`) refuses before the
- *   screen is read. The card applies the browser's bidi rules with no format
- *   character needed: a neutral such as `>` between two such letters takes
- *   their direction and is mirrored, so `cat א>ב` shows as `cat ב<א`. xterm
- *   draws no bidi, so the dialog still equals the fingerprint.
+ * - A fingerprint is answered only when every code point is printable ASCII
+ *   (U+0020 to U+007E), a tab or a line feed (`ANSWERABLE`). Anything else
+ *   refuses before the screen is read. That covers the U+FFFD the hook writes
+ *   for every control character (a command with control characters can redraw
+ *   its own dialog row), DEL and the C1 controls, format and other
+ *   default-ignorable characters (they draw nothing, and xterm keeps them on
+ *   the cell before), right-to-left letters (the card's bidi rules reorder the
+ *   text around them, xterm does not), no-break and other odd spaces (not
+ *   shell separators), combining marks, letters of other scripts that look
+ *   like Latin ones, wide forms and emoji. Tabs and line feeds pass only so
+ *   that the rules below decide them.
  * - A screen does not show whitespace at the end of a line, and a shell reads
  *   whitespace at the start of one (an indented heredoc terminator is data).
- *   So a fingerprint refuses before the screen is read when it holds any
- *   whitespace but a space, a tab or a line break (a no-break space is not a
- *   shell separator), when any line but the first starts with whitespace, any
- *   line but the last ends with it, any line ends in a backslash or a
- *   backtick, or a command of several lines holds a heredoc or here-string
- *   (`<<`, `@'`, `@"`). Only spaces and tabs are trimmed at a line's ends.
+ *   So a fingerprint refuses before the screen is read when any line but the
+ *   first starts with whitespace, any line but the last ends with it, any line
+ *   ends in a backslash or a backtick, or a command of several lines holds a
+ *   heredoc or here-string (`<<`, `@'`, `@"`). Only spaces and tabs are
+ *   trimmed at a line's ends.
  * - The dialog is the text between the nearest top edge (a `╭` border or a
  *   plain rule) above the options and the first option. That edge must start
  *   at the first column: a command row carries the dialog's inset, so an
@@ -161,10 +154,12 @@ const TITLES: Readonly<Record<string, RegExp>> = {
 export const FINGERPRINT_CHARS = 120;
 
 /**
- * The character the prompt hook writes for every control character (`clean`
- * in the hook source in prompt-hooks.ts).
+ * The only characters an answerable fingerprint may hold: printable ASCII, a
+ * tab and a line feed. A list of good characters, since each list of bad ones
+ * (control marks, format characters, right-to-left letters) was outrun by the
+ * next class the card and the terminal draw differently.
  */
-const CONTROL_MARK = '�';
+const ANSWERABLE = /^[\u{20}-\u{7e}\t\n]*$/u;
 
 /** How far above its options a dialog's top edge may be. */
 const DIALOG_LINES = 24;
@@ -197,7 +192,8 @@ const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 /**
  * A line without the spaces and tabs at its ends. Only those two are trimmed
  * for the comparison: a shell does not separate words at any other whitespace
- * character, so a no-break space at an edge is part of the command.
+ * character. A fingerprint holds no other whitespace (`ANSWERABLE`), but a
+ * screen row may, and then it stays part of the row and the match fails.
  */
 const edge = (line: string) => line.replace(/^[ \t]+|[ \t]+$/g, '');
 
@@ -261,26 +257,12 @@ function composerAt(raw: string[], lines: string[], index: number): boolean {
 const pinned = (toolName: string) => Object.prototype.hasOwnProperty.call(TITLES, toolName);
 
 /**
- * Whether the fingerprint holds characters, whitespace or escapes whose meaning
- * the screen or the card cannot show: a format or other default-ignorable
- * character, a strong right-to-left letter, whitespace at the start of any line but the first or at the end
- * of any line but the last, a line ending in a backslash or a backtick, or a
- * heredoc or here-string in a command of more than one line.
+ * Whether an all-ASCII fingerprint holds whitespace or escapes whose meaning
+ * the screen cannot show: whitespace at the start of any line but the first or
+ * at the end of any line but the last, a line ending in a backslash or a
+ * backtick, or a heredoc or here-string in a command of more than one line.
  */
 function invisibleMeaning(fingerprint: string): boolean {
-  // A format character (a bidi override or isolate, a zero-width character)
-  // or any other default-ignorable one draws nothing of its own, and a bidi
-  // control reorders the text the card shows. xterm keeps it on the cell
-  // before it, so the captured row would still equal the fingerprint.
-  if (/[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(fingerprint)) return true;
-  // A right-to-left letter reorders the card with no format character: a
-  // neutral such as `>` between two takes their direction and is mirrored.
-  // xterm draws no bidi, so the dialog still equals the fingerprint.
-  if (RIGHT_TO_LEFT.test(fingerprint)) return true;
-  // Any whitespace but a space, a tab or a line break, such as a no-break
-  // space, may not show and is not a shell separator. The prompt hook sends a
-  // carriage return as the control mark, which refuses above.
-  if (/[^\S \t\n]/.test(fingerprint)) return true;
   const lines = fingerprint.split('\n');
   const first = lines.findIndex((line) => line.trim() !== '');
   let last = lines.length - 1;
@@ -293,15 +275,6 @@ function invisibleMeaning(fingerprint: string): boolean {
   }
   return last > first && /<<|@['"]/.test(fingerprint);
 }
-
-/**
- * The blocks that hold Unicode's strong right-to-left letters (bidi classes R
- * and AL): Hebrew to Arabic Extended-A, the Hebrew and Arabic presentation
- * forms, and the right-to-left ranges beyond the BMP. JavaScript has no bidi
- * class escape. The blocks also hold marks and Arabic digits, which refuse too.
- */
-const RIGHT_TO_LEFT =
-  /[\u{590}-\u{8ff}\u{fb1d}-\u{fdff}\u{fe70}-\u{feff}\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 
 /** Leading spaces and tabs of a line, in characters. */
 const indent = (line: string) => /^[ \t]*/.exec(line)![0].length;
@@ -343,7 +316,7 @@ export function claudePromptAnswer(
     Array.from(target.fingerprint).length >= FINGERPRINT_CHARS ||
     !target.toolName ||
     !pinned(target.toolName) ||
-    target.fingerprint.includes(CONTROL_MARK) ||
+    !ANSWERABLE.test(target.fingerprint) ||
     invisibleMeaning(target.fingerprint) ||
     !screen.trim()
   )
