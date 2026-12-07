@@ -2082,3 +2082,100 @@ repository owned by another account was tried, no sign-in through Git Credential
 copy into a drive root and no real move across volumes. Stage 3 as a whole has not been run with a
 real agent CLI other than Claude Code, and MiKTeX, Conda, Jupyter and PowerShell 7 are absent
 from this machine.
+
+## Stage 4 progress
+
+### S4-1 CLI and connector test harness, gate baselines, POSIX invariance, local shell refusal
+
+Built on top of `19ac09ce`. The case list follows the fork's `posix-invariance.test.ts`
+(`07f49490`) and its ControlMaster stripping (`e1d0ed9e`). The refusal follows `e2b587e1`. The
+harness is rebuilt on upstream's call sites.
+
+- The daemon's process guard now lives in `packages/shared/test/helpers/process-guard/`. The
+  daemon keeps its ConPTY parts and imports the rest. The CLI and connector projects use the same
+  guard through `profile-run.global.ts` and `setup.ts`.
+- On Windows each CLI or connector run gets its own `%TEMP%\puddle-run-*` directory as `TEMP` and
+  `TMP`. `USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA` and `PUDDLE_HOME` point into a profile
+  inside it. `CLAUDECODE` and `CLAUDE_CODE_*` are removed. At the end the run stops any process
+  whose command line names the directory, then removes it. A leaked process fails the run. Off
+  Windows nothing changes.
+- New gate lists: `packages/cli/test/windows-gate.txt` (42 files),
+  `packages/connector/test/windows-gate.txt` (9 files) and `packages/cli/e2e/windows-gate.txt`
+  (empty). `scripts/check-windows-gates.mjs` checks them and the daemon list in `pnpm lint`. Each
+  list must be sorted, unique, LF only and name existing test files.
+- POSIX invariance snapshots pin what a POSIX host or service manager receives:
+  - `packages/cli/test/transport/posix-invariance.test.ts` drives the real call sites through
+    `test/helpers/recording-transport.ts` under `linux` and `darwin`. It covers bootstrap, presence,
+    start, the helper, removal, purge, restore, the control channel, remote access, `puddle remote`,
+    logs, the sweep, the attached daemon and the nohup check. It pins the `ssh`, `scp`, tunnel and
+    callback argv through a mocked `node:child_process`. It also pins the SHA-256 of
+    `scripts/install.sh` and `scripts/install-cli.sh`.
+  - `packages/connector/test/posix-invariance.test.ts` pins the systemd unit, the launchd plist
+    and their `systemctl` and `launchctl` argv.
+  - `packages/daemon/test/host/posix-invariance.test.ts` pins the `host/services.ts` definitions
+    and the `flock` and `perl` argv of the install lock.
+  - `packages/daemon/test/host/startup/posix-invariance.test.ts` pins the `systemctl` and
+    `launchctl` argv of `startSelectedDaemon`.
+  - The snapshots live in `__snapshots__/` folders. Prettier skips them, since they are compared
+    byte for byte.
+- `LocalTransport.exec` on Windows now refuses with `CliError('unsupported_platform')` before any
+  spawn. The message names the command. Off Windows it runs `sh -c` as before. This is the only
+  behaviour change. `detachedNohupWasReaped` is exported so the snapshot can drive it.
+- No wire change.
+
+Baseline, measured before the refusal from PowerShell with no `sh` on PATH, the profile and
+guard active and the watcher running:
+
+- CLI: 58 test files. A static audit excluded 6 that spawn `sh`, `tar` or `gzip` without
+  `windowsHide` through `helpers/host-installation.ts`. They are `installation/install-script`,
+  `installation/standalone-installer`, `installation/host/locking`,
+  `installation/host/bootstrap-receipt`, `installation/host/removal` and
+  `installation/host/staging`. Of the 52 measured, 39 passed (367 tests passed, 32 failed, 7
+  skipped). By area, passed and failed: `auth` 1 and 2, `cli` 7 and 0, `connection` 5 and 3,
+  `host` 5 and 0, `huddle` 8 and 0, `installation` 6 and 3, `serve` 6 and 2, `transport` 1 and 3.
+- CLI failures and their causes:
+  - `auth/host-inspection`, `connection/connect`, `connection/frontend` and
+    `serve/file-manager-gateway` make a Puddle home under `%TEMP%`. The stage 1 rule refuses it,
+    because this machine's `%TEMP%` gives modify rights to `CodexSandboxUsers` and an unknown SID
+    through inherited entries.
+  - `connection/attached-daemon` and `transport/tunnel` start fake `ssh` scripts with a shebang,
+    which fail with `EFTYPE`. S4-2 adds the `.cmd` shim.
+  - `auth/connection-migration`, `installation/upgrade`, `transport/exec-output` and
+    `transport/host-control-helper` run host commands through `sh`. They now meet the refusal.
+  - `installation/component-versions` finds no installed daemon in its fixture home, so the
+    metadata it expects is missing. The cause was not traced further.
+    `installation/desktop-update` checks the POSIX execute bit on a staged AppImage.
+    `serve/file-manager` expects the Linux D-Bus argv.
+- Connector: 17 test files, all measured. 8 passed (67 tests passed, 29 failed). By area: root 5
+  and 4, `host` 0 and 3, `maintenance` 2 and 2, `releases` 1 and 0. Seven files fail on the same
+  `%TEMP%` home refusal. `host/inspection` fails with `EPERM` on a named pipe. `host/removal`
+  refuses a home that holds a link.
+- The e2e project (9 files) was not measured. Its helpers start `node` and `git` without
+  `windowsHide`, so a run could open windows on this desktop. Its list stays empty until S4-10.
+
+Every file that passed joined its list. The new files `helpers/process-guard`, `transport/local`
+and `transport/posix-invariance` joined the CLI list. `posix-invariance` joined the connector
+list. The two daemon invariance files joined the daemon list, which now has 332 files. After the
+changes the CLI project measured 42 of 55 files passing (379 tests passed, 32 failed), which
+matches the list.
+
+Run on Windows: typecheck, lint and build pass. The shared tests pass (449 passed, 14 skipped).
+The CLI list passed twice (42 files, 336 tests). The connector list passed twice (9 files, 51
+tests). The daemon gate passed in three parts (332 files, 2617 tests passed, 102 skipped). Parts
+2 and 3 first ran at the same time and each failed once, in `pty/conpty-helper` (the GUI
+programme case) and `runtime/execution/turn-control` (the runtime did not start). Both are load
+flakes. Both files passed alone, and both parts then passed when run one after the other. The
+window watcher logged nothing and no test process was left running.
+
+Not verified:
+
+- The invariance snapshots were taken on Windows with injected platforms. They have not been run
+  on Linux or macOS, which are the reference.
+- On Windows the connector's launchd case lends `process.getuid` for one synchronous call. A
+  macOS run uses the real uid.
+- The e2e project was not measured.
+- The 6 audited CLI files and the failing files were not run in the gate.
+
+Manual steps left: run `posix-invariance` in the CLI, connector and daemon projects on Linux and
+on macOS, and check that the snapshots stay unchanged. Measure the e2e project once its helpers
+hide every child.
