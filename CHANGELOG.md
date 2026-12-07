@@ -45,6 +45,7 @@ Past releases: see docs/changelogs/.
 - Show a whole tool result with Windows line endings as whole in the chat instead of "Shown in part", and join a result's head and tail with no "…" when nothing was left out between them, on hosts with application 28.48 or later.
 - Say "Shown in part" in the chat under a command output or compaction summary that Puddle kept only the start of.
 - Keep an opened tool call open and focused in the chat when Claude starts a second call and the line becomes a group.
+- Reopen the chat of a session that is working where you left it, instead of at the newest message when Claude wrote a line while it reopened, and keep trying your place while the host is busy or still loading the history.
 
 ### Daemon
 

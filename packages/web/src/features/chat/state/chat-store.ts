@@ -13,7 +13,9 @@ import type {
  *
  * - The first load and every reload take the newest page, unless the first
  *   load restores a saved line (C15): the page after its cursor, then the
- *   page before it.
+ *   page before it. A hint during a restore is applied to the restored
+ *   window, and a busy host or a pending page keeps the saved line for the
+ *   next attempt.
  * - A hint (until C11, a status or activity change on the existing status
  *   stream) pulls `after=<newer>`. Pages that do not reach the end are
  *   followed by a bounded number of further pulls.
@@ -121,6 +123,8 @@ export interface ChatStoreSnapshot {
 }
 
 type Operation = 'newest' | 'newer' | 'older';
+/** How a restore ended: its window is set, the newest page loads instead, or neither for now. */
+type RestoreOutcome = 'restored' | 'fallback' | 'stopped';
 /** One page's hidden counts and how many shown entries came from it. */
 interface PageCount {
   owned: number;
@@ -193,8 +197,16 @@ export class ChatStore {
   /** Hidden counts per loaded page, and the page each shown entry came from. */
   private readonly counts = new Set<PageCount>();
   private readonly countOwners = new Map<string, PageCount>();
-  /** A saved line the next newest load opens at instead (C15), used once. */
+  /**
+   * A saved line the next newest load opens at instead (C15). Kept while the
+   * host is busy or the page is pending, so a retry or the next hint tries it
+   * again. Cleared by a definite answer, a success or an explicit reload.
+   */
   private restoreAt: string | null = null;
+  /** A restore is in flight. Hints wait for it instead of asking for a reload. */
+  private restoring = false;
+  /** A hint arrived while restoring. It is applied to the restored window. */
+  private hintedWhileRestoring = false;
 
   constructor(options: ChatStoreOptions) {
     this.fetchPage = options.fetchPage;
@@ -228,8 +240,12 @@ export class ChatStore {
     return this.idle();
   }
 
-  /** Replaces the window with the newest page (also the "Latest" action). */
+  /**
+   * Replaces the window with the newest page (also the "Latest" action and a
+   * transcript reset). A saved line still waiting to be restored is dropped.
+   */
   loadNewest(): Promise<void> {
+    this.restoreAt = null;
     this.requestNewest(true);
     return this.idle();
   }
@@ -240,6 +256,12 @@ export class ChatStore {
     // A refusal of this session's kind does not change with a hint. A missing
     // file (a session before its first message) does, so that is asked again.
     if (this.disposed || (status === 'unavailable' && this.unsupported)) return this.idle();
+    // A reload now would throw the restored window away. The hint is applied
+    // to that window once it is set (C15 review).
+    if (this.restoring) {
+      this.hintedWhileRestoring = true;
+      return this.idle();
+    }
     if (status !== 'ready' || newer === null) this.requestNewest(true);
     // Reading older entries with the newest side trimmed: nothing to extend.
     else if (reading === 'older' && !atEnd) return this.idle();
@@ -350,7 +372,24 @@ export class ChatStore {
     if (this.snapshot.status === 'idle') this.update({ status: 'loading' });
     const restoreAt = this.restoreAt;
     this.restoreAt = null;
-    if (restoreAt !== null && (await this.runRestore(restoreAt, signal))) return;
+    if (restoreAt !== null) {
+      this.restoring = true;
+      this.hintedWhileRestoring = false;
+      let outcome: RestoreOutcome;
+      try {
+        outcome = await this.runRestore(restoreAt, signal);
+      } finally {
+        this.restoring = false;
+      }
+      const hinted = this.hintedWhileRestoring;
+      this.hintedWhileRestoring = false;
+      if (outcome !== 'fallback') {
+        // A restored window at the end pulls newer, one in the middle ignores
+        // the hint, and one still waiting asks again now.
+        if (hinted) void this.pullNewer();
+        return;
+      }
+    }
     if (signal.aborted || this.disposed) return;
     let page: TranscriptPageResponse;
     try {
@@ -421,36 +460,45 @@ export class ChatStore {
 
   /**
    * The restored window (C15): the page from `cursor` on, then the page
-   * before it. Returns false when the newest page should load instead: the
+   * before it. `fallback` when the newest page should load instead: the
    * cursor no longer matches the file, the pages disagree on the
-   * conversation, or there is nothing to show. True when the window was set
-   * or the load was aborted.
+   * conversation, or there is nothing to show. `restored` when the window was
+   * set. `stopped` when the load was aborted, or when the host was busy or the
+   * page pending: the saved line is then kept and asked again after a delay,
+   * and once the delays run out on the next hint.
    */
-  private async runRestore(cursor: string, signal: AbortSignal): Promise<boolean> {
+  private async runRestore(cursor: string, signal: AbortSignal): Promise<RestoreOutcome> {
     let after: TranscriptPageResponse;
     try {
       after = await this.fetchPage({ after: cursor, limit: this.pageLimit }, signal);
     } catch (error) {
-      return signal.aborted || this.disposed || failureOf(error) === 'aborted';
+      if (signal.aborted || this.disposed) return 'stopped';
+      const failure = failureOf(error);
+      if (failure === 'aborted') return 'stopped';
+      // Only a busy host is asked again. Any other failure could repeat for
+      // this cursor forever, so the newest page loads instead.
+      if (failure === 'busy') return this.waitToRestore(cursor, 'busy');
+      return 'fallback';
     }
-    if (signal.aborted || this.disposed) return true;
-    if (after.pending || after.rebranch) return false;
+    if (signal.aborted || this.disposed) return 'stopped';
+    if (after.pending) return this.waitToRestore(cursor, 'pending');
+    if (after.rebranch) return 'fallback';
     let before: TranscriptPageResponse | null = null;
     try {
       before = await this.fetchPage({ before: cursor, limit: this.pageLimit }, signal);
     } catch (error) {
-      if (signal.aborted || this.disposed) return true;
+      if (signal.aborted || this.disposed) return 'stopped';
       const failure = failureOf(error);
-      if (failure === 'aborted') return true;
+      if (failure === 'aborted') return 'stopped';
       // Earlier lines that cannot be read for now leave the saved part shown,
       // with "Show earlier messages" to try again.
-      if (failure !== 'other' && failure !== 'busy') return false;
+      if (failure !== 'other' && failure !== 'busy') return 'fallback';
     }
-    if (signal.aborted || this.disposed) return true;
-    if (before && before.agent_session_ref !== after.agent_session_ref) return false;
+    if (signal.aborted || this.disposed) return 'stopped';
+    if (before && before.agent_session_ref !== after.agent_session_ref) return 'fallback';
     const olderEntries = before ? uniqueEntries(before.entries, new Set()) : [];
     const newerEntries = uniqueEntries(after.entries, new Set(olderEntries.map((e) => e.id)));
-    if (olderEntries.length + newerEntries.length === 0) return false;
+    if (olderEntries.length + newerEntries.length === 0) return 'fallback';
     this.retries = 0;
     this.unsupported = false;
     this.resetCounts([]);
@@ -479,7 +527,23 @@ export class ChatStore {
     };
     this.snapshot = { ...next, events: eventsInWindow(next), ...this.hiddenTotals() };
     this.emit();
-    return true;
+    return 'restored';
+  }
+
+  /**
+   * Keeps the saved line for the next attempt instead of opening at the
+   * newest page, since the cursor itself was not refused. Nothing is shown
+   * yet, as a restore only runs on a store that has loaded nothing.
+   */
+  private waitToRestore(cursor: string, why: 'pending' | 'busy'): RestoreOutcome {
+    this.restoreAt = cursor;
+    this.update(
+      why === 'pending'
+        ? { status: 'pending', error: null }
+        : { status: 'error', error: CHAT_STORE_MESSAGES.busy },
+    );
+    this.retryLater('newest');
+    return 'stopped';
   }
 
   private async runNewer(signal: AbortSignal): Promise<void> {

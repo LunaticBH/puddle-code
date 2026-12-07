@@ -550,6 +550,99 @@ describe('chat store restore (C15)', () => {
     expect(daemon.calls).toEqual([{ limit: 10 }]);
   });
 
+  it('keeps the restored window when a hint arrives during the restore', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon);
+    const restored = chat.ensureRestored('l20');
+    // The live hint of an active session, while both pages are in flight.
+    void chat.pullNewer();
+    await restored;
+    await chat.idle();
+    expect(ids(chat)).toEqual(conversation(20, 10).map((entry) => entry.id));
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.reading).toBe('older');
+    expect(snapshot.generation).toBe(1);
+    expect(daemon.calls).toEqual([
+      { after: 'l20', limit: 10 },
+      { before: 'l20', limit: 10 },
+    ]);
+  });
+
+  it('pulls newer after a restore that reaches the end when a hint arrived during it', async () => {
+    const daemon = fakeDaemon(conversation(25));
+    const { chat } = store(daemon);
+    const restored = chat.ensureRestored('l20');
+    daemon.entries.push(...conversation(2, 25));
+    void chat.pullNewer();
+    await restored;
+    await chat.idle();
+    expect(ids(chat)[0]).toBe('u10');
+    expect(ids(chat).slice(-2)).toEqual(['a25', 'u26']);
+    expect(chat.getSnapshot().generation).toBe(1);
+    expect(daemon.calls.some((call) => !call.after && !call.before)).toBe(false);
+  });
+
+  it('still replaces a restored window when the transcript is reset during the restore', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon);
+    const restored = chat.ensureRestored('l20');
+    void chat.loadNewest();
+    await restored;
+    await chat.idle();
+    expect(daemon.calls.at(-1)).toEqual({ limit: 10 });
+    expect(ids(chat)).toEqual(conversation(10, 40).map((entry) => entry.id));
+    expect(chat.getSnapshot().generation).toBe(2);
+    expect(chat.getSnapshot().reading).toBe('newest');
+  });
+
+  it('tries the saved line again when its page is pending or the host is busy', async () => {
+    for (const reply of [
+      () => transcriptPage([], { pending: true, older: null, newer: null }),
+      () => apiError(503, 'transcript_busy'),
+    ]) {
+      const daemon = fakeDaemon(conversation(50));
+      const { chat, timers } = store(daemon);
+      daemon.override.push(reply);
+      await chat.ensureRestored('l20');
+      // The newest page is not read in its place.
+      expect(daemon.calls).toEqual([{ after: 'l20', limit: 10 }]);
+      expect(chat.getSnapshot().entries).toHaveLength(0);
+      const timer = timers.find((candidate) => !candidate.cancelled)!;
+      timer.cancelled = true;
+      timer.run();
+      await chat.idle();
+      expect(daemon.calls.slice(1)).toEqual([
+        { after: 'l20', limit: 10 },
+        { before: 'l20', limit: 10 },
+      ]);
+      expect(ids(chat)).toEqual(conversation(20, 10).map((entry) => entry.id));
+      expect(chat.getSnapshot().error).toBeNull();
+    }
+  });
+
+  it('tries the saved line again on the next hint once the retries run out', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat, timers } = store(daemon);
+    for (let n = 0; n < 10; n += 1)
+      daemon.override.push(() => transcriptPage([], { pending: true, older: null, newer: null }));
+    await chat.ensureRestored('l20');
+    let rounds = 0;
+    while (timers.some((timer) => !timer.cancelled) && rounds < 20) {
+      const timer = timers.find((candidate) => !candidate.cancelled)!;
+      timer.cancelled = true;
+      timer.run();
+      await chat.idle();
+      rounds += 1;
+    }
+    expect(rounds).toBeLessThan(10);
+    expect(chat.getSnapshot().status).toBe('pending');
+    expect(daemon.calls.every((call) => call.after === 'l20')).toBe(true);
+    daemon.override.length = 0;
+    await chat.pullNewer();
+    expect(daemon.calls.at(-1)).toEqual({ before: 'l20', limit: 10 });
+    expect(ids(chat)[0]).toBe('u10');
+  });
+
   it('counts the hidden records of both pages once', async () => {
     const daemon = fakeDaemon(conversation(40));
     const { chat } = store(daemon);
