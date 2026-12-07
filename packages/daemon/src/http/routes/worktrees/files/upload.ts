@@ -1,6 +1,6 @@
 import busboy from 'busboy';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, open, rm, stat, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -10,7 +10,7 @@ import { ApiError } from '../../../errors.js';
 import { containedPath } from '../worktree-shared.js';
 import { admitFileTransfer } from './admission.js';
 import { attachmentName, numberedName } from './attachment-names.js';
-import { checkUploadsDir, ensureUploadsDir } from './uploads-dir.js';
+import { checkUploadsDir, ensureUploadsDir, type UploadsDir } from './uploads-dir.js';
 
 export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const MAX_FILES = 10_000;
@@ -217,15 +217,12 @@ export async function uploadFiles(
 }
 
 /** Copy a staged file to the first free numbered name in `dir`, created exclusively. */
-async function createUnique(dir: string, name: string, staged: string): Promise<string> {
+async function createUnique(dir: UploadsDir, name: string, staged: string): Promise<string> {
   for (let n = 1; n <= MAX_NAME_ATTEMPTS; n++) {
     const candidate = numberedName(name, n);
-    const dest = join(dir, candidate);
     let handle;
     try {
-      // `wx` never follows or replaces an existing entry, link or not, and a
-      // case-insensitive filesystem reports a differently cased twin as taken.
-      handle = await open(dest, 'wx', 0o644);
+      handle = await dir.create(candidate);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
       throw error;
@@ -233,7 +230,7 @@ async function createUnique(dir: string, name: string, staged: string): Promise<
     try {
       await pipeline(createReadStream(staged), handle.createWriteStream());
     } catch (error) {
-      await unlink(dest).catch(() => undefined);
+      await dir.remove(candidate);
       throw error;
     }
     return candidate;
@@ -250,9 +247,11 @@ export interface AttachmentLimits {
 /**
  * Attachments (protocol 28.52, chat mode C26): files land flat in the
  * worktree's own `uploads/` under sanitised names and never overwrite
- * anything. `uploads` is checked before the body is read and again when it is
- * created, and `prepare` (the git exclusion) runs only once the whole request
- * staged, before the first file is written.
+ * anything. `uploads` is checked before the body is read. `prepare` (the git
+ * exclusion, which may wait for the Git lock) runs only once the whole request
+ * staged, and `uploads` is created and checked again after it, then around
+ * every exclusive create. A request that fails partway removes the files it
+ * already wrote, so the reply never hides a written file.
  */
 export async function uploadAttachments(
   request: Request,
@@ -276,15 +275,25 @@ export async function uploadAttachments(
     name: (raw) => (raw === '' ? null : attachmentName(raw)),
     commit: async (staged, signal) => {
       signal.throwIfAborted();
-      const dir = await ensureUploadsDir(root);
+      await checkUploadsDir(root);
       await options.prepare();
-      const written: UploadResponse['files'] = [];
-      for (const entry of staged) {
-        signal.throwIfAborted();
-        const name = await createUnique(dir, entry.name, entry.staged);
-        written.push({ path: `${UPLOADS_DIR}/${name}`, size: entry.size });
+      signal.throwIfAborted();
+      const dir = await ensureUploadsDir(root);
+      const names: string[] = [];
+      try {
+        for (const entry of staged) {
+          signal.throwIfAborted();
+          names.push(await createUnique(dir, entry.name, entry.staged));
+        }
+      } catch (error) {
+        // Every name here was created exclusively by this request.
+        for (const name of names) await dir.remove(name);
+        throw error;
       }
-      return written;
+      return staged.map((entry, index) => ({
+        path: `${UPLOADS_DIR}/${names[index]}`,
+        size: entry.size,
+      }));
     },
   });
   return { files };

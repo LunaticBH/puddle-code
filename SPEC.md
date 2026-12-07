@@ -2974,12 +2974,14 @@ Files      GET  /api/worktrees/:sid/tree?path=…      # + optional absolute `ro
                 # 512 MiB actual-byte per-request cap (413 `upload_too_large`), enforced while streaming into private disk staging; up to 10,000 files / 8 MiB of relative filenames per request — the web batches big drops into ~64 MiB requests; a same-name file already there is overwritten silently
            POST /api/worktrees/:sid/upload?destination=uploads  # 28.52, local/SSH only: chat attachments (chat mode C26) → {files, uploads_tracked?}
                 # needs a session and takes no `dir` or `root` (400 `invalid_destination`, as is any other destination value); files land flat in the worktree's own uploads/,
-                # created on first use; a link or file named `uploads` is 409 `uploads_not_a_directory`, checked before the body is read and again on creation;
+                # created on first use; a link or file named `uploads` is 409 `uploads_not_a_directory`, checked before the body is read, again after the git exclusion
+                # (which may wait for the Git lock) and around every exclusive create; a request that fails partway removes the files it already wrote;
                 # each name keeps only its last path part (either separator), letters, digits, `.`, `_`, `-` and space (anything else becomes `_`), drops leading and
                 # trailing dots and spaces, suffixes Windows device names (`CON_.txt`) and is cut to 120 bytes keeping the extension; a taken name becomes `report-2.pdf`
                 # (exclusive create, never overwrites or follows a link; 409 `upload_name_taken` after 1,000 tries); 64 MiB per file, 128 MiB and 20 files per request (413)
                 # before the first file is written, `/uploads/` joins `<git common dir>/info/exclude` once, anchored to the root, unless this worktree's index tracks a
-                # file under uploads/: then nothing is excluded and `uploads_tracked: true` says new attachments show in `git status`; an exclusion failure leaves it absent
+                # file under uploads/: the tracked check runs in the calling worktree on every attachment, and `uploads_tracked: true` reports it; the exclude file is
+                # shared by all worktrees, so a line another worktree wrote stays and still hides new untracked files beside the tracked ones; a failure leaves it absent
            GET  /api/worktrees/:sid/download?path=…         # file → bytes; directory → zip stream excluding `.git` and symlinks (Content-Disposition attachment) (§8)
                 # asynchronous traversal, one active file plus one successor; ZIP metadata capped at 10,000 files / 8 MiB of paths / depth 128; exceeding a bound fails the stream rather than returning a truncated archive
                 # uploads and directory downloads share four active transfer slots (503 `transfer_busy`); cancellation closes source streams and enumeration handles

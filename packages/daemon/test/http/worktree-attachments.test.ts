@@ -282,6 +282,91 @@ describe('POST /api/worktrees/:sid/paste with destination', () => {
   });
 });
 
+/** Replace `uploads` with a link to `outside`, as an agent in the worktree could. */
+function swapForLink(outside: string): void {
+  mkdirSync(outside, { recursive: true });
+  rmSync(join(worktree, 'uploads'), { recursive: true, force: true });
+  symlinkSync(outside, join(worktree, 'uploads'));
+}
+
+describe('a link swapped in while the Git lock is awaited', () => {
+  const outside = () => join(worktree, 'swapped-target');
+
+  beforeEach(() => {
+    rmSync(outside(), { recursive: true, force: true });
+  });
+
+  it('refuses an upload and writes nothing through the link', async () => {
+    mkdirSync(join(worktree, 'uploads'));
+    const request = new Request('http://localhost/upload', {
+      method: 'POST',
+      body: form(['report.pdf', 'x']),
+    });
+    try {
+      await expect(
+        uploadAttachments(request, worktree, { prepare: async () => swapForLink(outside()) }),
+      ).rejects.toMatchObject({ status: 409, code: 'uploads_not_a_directory' });
+      expect(readdirSync(outside())).toEqual([]);
+    } finally {
+      rmSync(join(worktree, 'uploads'), { force: true });
+    }
+  });
+
+  it('refuses an image paste and writes nothing through the link', async () => {
+    const swapping = new Hono();
+    swapping.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json({ error: { code: err.code, message: err.message } }, err.status as 400)
+        : c.json({ error: { code: 'internal', message: String(err) } }, 500),
+    );
+    swapping.route(
+      '/api/worktrees',
+      worktreeRoutes({
+        sessions: fx.stores.sessions,
+        repos: fx.stores.repos,
+        worktrees: {
+          runGitMutation: fx.worktrees.runGitMutation.bind(fx.worktrees),
+          excludeUploadsDir: async () => {
+            swapForLink(outside());
+            return { tracked: false };
+          },
+        },
+      }),
+    );
+    try {
+      const reply = await swapping.request(`/api/worktrees/${sessionId}/paste`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          mime: 'image/png',
+          data: PNG_BYTES.toString('base64'),
+          destination: 'uploads',
+        }),
+      });
+      expect(reply.status).toBe(409);
+      expect(await errorCode(reply)).toBe('uploads_not_a_directory');
+      expect(readdirSync(outside())).toEqual([]);
+    } finally {
+      rmSync(join(worktree, 'uploads'), { force: true });
+    }
+  });
+});
+
+describe('a request that fails partway', () => {
+  it('removes the files it already wrote when a later one fails', async () => {
+    // Every numbered name for b.txt is taken, so the last file is 409.
+    mkdirSync(join(worktree, 'uploads'));
+    writeFileSync(join(worktree, 'uploads', 'b.txt'), 'taken');
+    for (let n = 2; n <= 1000; n++) writeFileSync(join(worktree, 'uploads', `b-${n}.txt`), 'taken');
+    const before = uploads();
+    const reply = await upload(form(['a.txt', 'first'], ['c.txt', 'second'], ['b.txt', 'third']));
+    expect(reply.status).toBe(409);
+    expect(await errorCode(reply)).toBe('upload_name_taken');
+    expect(uploads()).toEqual(before);
+    expect(readFileSync(join(worktree, 'uploads', 'b.txt'), 'utf8')).toBe('taken');
+  });
+});
+
 describe('uploadAttachments limits', () => {
   it('413s a file over the per-file cap and writes none of the request', async () => {
     const request = new Request('http://localhost/upload', {
