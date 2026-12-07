@@ -215,6 +215,14 @@ function preview(tool, input) {
   return { ...out, fingerprint };
 }
 
+// Short, so a slow owner delays Claude's dialog as little as possible. Tests on a
+// loaded machine may raise it through PUDDLE_PROMPT_HOOK_TIMEOUT_MS, within 10 s.
+function timeout() {
+  const raw = process.env.PUDDLE_PROMPT_HOOK_TIMEOUT_MS;
+  const value = raw && /^[0-9]{1,5}$/.test(raw) ? Number(raw) : 0;
+  return value >= 1 && value <= 10000 ? value : 700;
+}
+
 async function main() {
   const chunks = [];
   let size = 0;
@@ -270,8 +278,7 @@ async function main() {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-    // Short, so a slow owner delays Claude's dialog as little as possible.
-    signal: AbortSignal.timeout(700),
+    signal: AbortSignal.timeout(timeout()),
   });
   await response.body?.cancel();
 }

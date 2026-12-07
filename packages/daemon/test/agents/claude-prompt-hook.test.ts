@@ -76,6 +76,9 @@ async function run(
       PATH: process.env['PATH'] ?? '/usr/bin:/bin',
       PUDDLE_AGENT_SIGNAL_URL: url,
       PUDDLE_AGENT_SIGNAL_NONCE: NONCE,
+      // A fresh Node child loads fetch lazily, which can exceed the 700 ms
+      // default on a loaded machine and then sends nothing.
+      PUDDLE_PROMPT_HOOK_TIMEOUT_MS: '10000',
       ...env,
     },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -346,6 +349,36 @@ describe('the prompt hook helper', () => {
     // Malformed and empty input change nothing either.
     await hook(command('PermissionRequest'), '{ not json', url);
     await hook(command('PermissionRequest'), '', url);
+  });
+
+  it('waits for a slow owner only as long as its bounded timeout', async () => {
+    const { command } = installed();
+    const held: Array<() => void> = [];
+    const slow = createServer((_request, response) => {
+      const timer = setTimeout(() => response.writeHead(204).end(), 4000);
+      held.push(() => clearTimeout(timer));
+    });
+    await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+    cleanups.push(async () => {
+      for (const release of held) release();
+      slow.closeAllConnections();
+      await new Promise<void>((resolve) => slow.close(() => resolve()));
+    });
+    const address = slow.address();
+    if (!address || typeof address === 'string') throw new Error('No test port');
+    const url = `http://127.0.0.1:${address.port}/agent-signal`;
+    const timed = async (value: string) => {
+      const started = Date.now();
+      await hook(command('PermissionRequest'), request('Bash', { command: 'ls' }), url, {
+        PUDDLE_PROMPT_HOOK_TIMEOUT_MS: value,
+      });
+      return Date.now() - started;
+    };
+    // A raised timeout waits out the slow reply.
+    expect(await timed('5000')).toBeGreaterThanOrEqual(3900);
+    // Out of range or malformed values fall back to the 700 ms default.
+    for (const value of ['600000', '0', '-1', 'soon'])
+      expect(await timed(value)).toBeLessThan(3500);
   });
 
   it('sends nothing for a subagent, a background job or a run outside Puddle', async () => {
