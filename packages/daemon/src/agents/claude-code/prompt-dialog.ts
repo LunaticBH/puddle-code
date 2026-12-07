@@ -42,23 +42,22 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   hook, which adds no marker. A cut fingerprint can only ever equal some
  *   other, shorter command, so it refuses before the screen is read.
  * - A fingerprint is answered only when every code point is printable ASCII
- *   (U+0020 to U+007E), a tab or a line feed (`ANSWERABLE`). Anything else
- *   refuses before the screen is read. That covers the U+FFFD the hook writes
- *   for every control character (a command with control characters can redraw
- *   its own dialog row), DEL and the C1 controls, format and other
- *   default-ignorable characters (they draw nothing, and xterm keeps them on
- *   the cell before), right-to-left letters (the card's bidi rules reorder the
- *   text around them, xterm does not), no-break and other odd spaces (not
- *   shell separators), combining marks, letters of other scripts that look
- *   like Latin ones, wide forms and emoji. Tabs and line feeds pass only so
- *   that the rules below decide them.
- * - A screen does not show whitespace at the end of a line, and a shell reads
- *   whitespace at the start of one (an indented heredoc terminator is data).
- *   So a fingerprint refuses before the screen is read when any line but the
- *   first starts with whitespace, any line but the last ends with it, any line
- *   ends in a backslash or a backtick, or a command of several lines holds a
- *   heredoc or here-string (`<<`, `@'`, `@"`). Only spaces and tabs are
- *   trimmed at a line's ends.
+ *   (U+0020 to U+007E) or a tab (`ANSWERABLE`). Anything else refuses before
+ *   the screen is read. That covers the U+FFFD the hook writes for every
+ *   control character (a command with control characters can redraw its own
+ *   dialog row), DEL and the C1 controls, format and other default-ignorable
+ *   characters (they draw nothing, and xterm keeps them on the cell before),
+ *   right-to-left letters (the card's bidi rules reorder the text around them,
+ *   xterm does not), no-break and other odd spaces (not shell separators),
+ *   combining marks, letters of other scripts that look like Latin ones, wide
+ *   forms and emoji. It also covers every line feed. A command of several
+ *   lines cannot be told from a shorter command with a description below it,
+ *   and blank lines before or after the one shown line are dropped by the
+ *   dialog but stay on the card, where leading ones push that line out of the
+ *   card's command box. A tab passes only so that the rules below decide it.
+ * - A screen does not show whitespace at the end of a line. So a fingerprint
+ *   that ends in a backslash or a backtick refuses before the screen is read.
+ *   Only spaces and tabs are trimmed at the fingerprint's ends.
  * - The dialog is the text between the nearest top edge (a `╭` border or a
  *   plain rule) above the options and the first option. That edge must start
  *   at the first column: a command row carries the dialog's inset, so an
@@ -83,12 +82,10 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   line is the question, which must begin "Do you want to", end with a
  *   question mark and hold no shell punctuation.
  * - Everything between the title and the question, without the blank lines at
- *   its start and end, must be exactly one line, equal to the one-line
- *   fingerprint. Spaces inside it are never collapsed. It must sit at the
- *   dialog's own inset, two columns right of the title, and may not start or
- *   end with `|`, `│` or `┃`. A command of several lines refuses even when
- *   every line is equal: it cannot be told from a shorter command with a
- *   description below it, and the model writes both.
+ *   its start and end, must be exactly one line, equal to the fingerprint,
+ *   which holds no line feed. Spaces inside it are never collapsed. It must
+ *   sit at the dialog's own inset, two columns right of the title, and may not
+ *   start or end with `|`, `│` or `┃`.
  * - A path is matched whole only, never relative to a folder or by its name.
  * - Options must run 1, 2, 3 from the top. Approve types the option labelled
  *   exactly "Yes", deny the one option starting "No". It never picks "Yes, and
@@ -154,12 +151,14 @@ const TITLES: Readonly<Record<string, RegExp>> = {
 export const FINGERPRINT_CHARS = 120;
 
 /**
- * The only characters an answerable fingerprint may hold: printable ASCII, a
- * tab and a line feed. A list of good characters, since each list of bad ones
- * (control marks, format characters, right-to-left letters) was outrun by the
- * next class the card and the terminal draw differently.
+ * The only characters an answerable fingerprint may hold: printable ASCII and
+ * a tab. A list of good characters, since each list of bad ones (control
+ * marks, format characters, right-to-left letters) was outrun by the next
+ * class the card and the terminal draw differently. No line feed: the shown
+ * field must be one line, and blank lines around it would push it out of the
+ * card's command box while the dialog drops them.
  */
-const ANSWERABLE = /^[\u{20}-\u{7e}\t\n]*$/u;
+const ANSWERABLE = /^[\u{20}-\u{7e}\t]*$/u;
 
 /** How far above its options a dialog's top edge may be. */
 const DIALOG_LINES = 24;
@@ -207,12 +206,12 @@ function inset(lines: string[]): string[] {
 }
 
 /**
- * The fingerprint as the dialog must show it, line by line. A path is matched
- * whole only: which folder Claude measures a relative path from is
- * unconfirmed (R9), and after a `cd` it may not be the worktree.
+ * The fingerprint as the dialog must show it: its one line, without spaces and
+ * tabs at its ends. A path is matched whole only: which folder Claude measures
+ * a relative path from is unconfirmed (R9), and after a `cd` it may not be the
+ * worktree.
  */
-const shownForm = (target: PromptAnswerTarget): string[] =>
-  inset(target.fingerprint.split('\n').map(edge));
+const shownForm = (target: PromptAnswerTarget): string[] => [edge(target.fingerprint)];
 
 const sameLines = (a: string[], b: string[]) =>
   a.length === b.length && a.every((line, index) => line === b[index]);
@@ -257,24 +256,10 @@ function composerAt(raw: string[], lines: string[], index: number): boolean {
 const pinned = (toolName: string) => Object.prototype.hasOwnProperty.call(TITLES, toolName);
 
 /**
- * Whether an all-ASCII fingerprint holds whitespace or escapes whose meaning
- * the screen cannot show: whitespace at the start of any line but the first or
- * at the end of any line but the last, a line ending in a backslash or a
- * backtick, or a heredoc or here-string in a command of more than one line.
+ * Whether a one-line, all-ASCII fingerprint ends in a backslash or a backtick,
+ * an escape whose meaning depends on whitespace the screen cannot show.
  */
-function invisibleMeaning(fingerprint: string): boolean {
-  const lines = fingerprint.split('\n');
-  const first = lines.findIndex((line) => line.trim() !== '');
-  let last = lines.length - 1;
-  while (last > first && lines[last]!.trim() === '') last--;
-  for (let index = first; index <= last; index++) {
-    const line = lines[index]!;
-    if (index > first && line !== line.trimStart()) return true;
-    if (index < last && line !== line.trimEnd()) return true;
-    if (/[\\`]$/.test(line.trimEnd())) return true;
-  }
-  return last > first && /<<|@['"]/.test(fingerprint);
-}
+const invisibleMeaning = (fingerprint: string): boolean => /[\\`]$/.test(edge(fingerprint));
 
 /** Leading spaces and tabs of a line, in characters. */
 const indent = (line: string) => /^[ \t]*/.exec(line)![0].length;
@@ -392,9 +377,8 @@ export function claudePromptAnswer(
   if (questionAt <= titleAt || !QUESTION.test(body[questionAt]!)) return { refused: 'unchecked' };
   // Everything between the title and the question is the command or path. It
   // must be one line and equal the fingerprint, so a longer command, a second
-  // command line or a description never matches. A command of several lines
-  // cannot be told from a shorter command with a description below it, so it
-  // refuses even when every line is equal. Every line sits at the dialog's own
+  // command line or a description never matches. A fingerprint of several
+  // lines refused before the screen was read. Every line sits at the dialog's own
   // inset, two columns right of its title, and no line starts or ends with a
   // bar that a border could hide.
   const shownRows = rows.slice(titleAt + 1, questionAt);

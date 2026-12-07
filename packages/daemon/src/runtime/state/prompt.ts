@@ -26,8 +26,8 @@ export const PROMPT_SCREEN_SETTLE_MS = 2000;
  * fingerprint is exactly the field its card shows (`shownField`), code point
  * for code point. Equal code points are not the same drawn text outside
  * printable ASCII (a format character, a right-to-left letter, a look-alike
- * letter), so the adapter's screen check answers only a fingerprint of
- * printable ASCII, tabs and line feeds. Every tool process of the agent holds
+ * letter), so the adapter's screen check answers only a one-line fingerprint
+ * of printable ASCII and tabs. Every tool process of the agent holds
  * the signal nonce, so a signal proves only that it came from this runtime's
  * process tree, never from the hook.
  *
