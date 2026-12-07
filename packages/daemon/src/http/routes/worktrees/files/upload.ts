@@ -197,10 +197,15 @@ export async function uploadFiles(
         .filter((part) => part !== '' && part !== '.' && part !== '..')
         .join('/') || null,
     commit: async (staged, signal) => {
-      const written: UploadResponse['files'] = [];
-      for (const entry of staged) {
+      // Resolve every destination before the first write: a part that escapes
+      // the root (a Windows separator survives the '/' split) must refuse the
+      // whole request, not land after earlier parts have overwritten files.
+      const targets = staged.map((entry) => {
         const path = rel ? `${rel}/${entry.name}` : entry.name;
-        const dest = containedPath(root, path);
+        return { entry, path, dest: containedPath(root, path) };
+      });
+      const written: UploadResponse['files'] = [];
+      for (const { entry, path, dest } of targets) {
         signal.throwIfAborted();
         await mkdir(dirname(dest), { recursive: true });
         signal.throwIfAborted();

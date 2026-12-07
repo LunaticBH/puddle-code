@@ -246,6 +246,58 @@ describe('bounded asynchronous file transfer', () => {
     expect(await readFile(join(dir, 'keep'), 'utf8')).toBe('old');
   });
 
+  it('checks every destination before writing the first one', async () => {
+    // Through the route `dir` is contained first, so no Linux name escapes. A
+    // direct `..` target makes the later part escape while the earlier one
+    // stays inside, which is the order Windows separators produce in a name.
+    const parent = await root();
+    const dir = join(parent, 'wt');
+    await mkdir(dir);
+    await writeFile(join(dir, 'ok.txt'), 'original');
+    await expect(
+      uploadFiles(
+        request(
+          chunks([
+            part('wt/ok.txt'),
+            Buffer.from('replaced\r\n'),
+            part('evil.txt'),
+            Buffer.from('x'),
+            end,
+          ]),
+        ),
+        dir,
+        '..',
+      ),
+    ).rejects.toMatchObject({ code: 'path_outside_worktree', status: 400 });
+    expect(await readFile(join(dir, 'ok.txt'), 'utf8')).toBe('original');
+    await expect(stat(join(parent, 'evil.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  // The quoted filename parameter escapes each backslash, so `..\\\\` arrives as `..\`.
+  it.runIf(process.platform === 'win32').each(['..\\\\..\\\\evil.txt', '\\\\evil.txt'])(
+    'refuses a Windows name %s before overwriting an earlier part',
+    async (name) => {
+      const dir = await root();
+      await writeFile(join(dir, 'ok.txt'), 'original');
+      await expect(
+        uploadFiles(
+          request(
+            chunks([
+              part('ok.txt'),
+              Buffer.from('replaced\r\n'),
+              part(name),
+              Buffer.from('x'),
+              end,
+            ]),
+          ),
+          dir,
+          '',
+        ),
+      ).rejects.toMatchObject({ code: 'path_outside_worktree', status: 400 });
+      expect(await readFile(join(dir, 'ok.txt'), 'utf8')).toBe('original');
+    },
+  );
+
   it('handles destination failures without leaking staging files or transfer admission', async () => {
     const dir = await root();
     await mkdir(join(dir, 'is-dir'));
