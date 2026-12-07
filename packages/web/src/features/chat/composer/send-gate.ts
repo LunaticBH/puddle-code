@@ -51,8 +51,9 @@ export interface ChatSendGateInput {
   /** The owner chose "Send after it" for a draft in the terminal's prompt. */
   sendAfterDraft: boolean;
   /**
-   * The current launch has not settled in time (C17, roadmap 3.9 row 1):
-   * a trust dialog or another screen may be up whatever the guard last read.
+   * The current launch has not settled in time (C17, roadmap 3.9 row 1): a
+   * trust dialog or another screen may be up. It blocks until the guard reads
+   * Claude's composer, and the send's own fresh read decides at the write.
    */
   waitingInTerminal: boolean;
 }
@@ -92,13 +93,16 @@ export function chatSendGate(input: ChatSendGateInput): ChatSendGate {
     stop,
     reason,
   });
-  if (input.waitingInTerminal)
+  const guard = input.guard;
+  // A reading of Claude's composer (idle or with a draft) is positive evidence
+  // that no dialog is up, so it ends the launch's wait (roadmap 3.9).
+  const composerShown = guard?.state === 'idle' || guard?.state === 'draft';
+  if (input.waitingInTerminal && !composerShown)
     return gate(false, { text: CHAT_SEND_TEXT.waiting, actions: ['show-terminal'] });
   if (input.pendingPrompt)
     return gate(false, { text: CHAT_SEND_TEXT.prompt, actions: ['show-terminal'] });
   if (status === 'waiting_input' && input.openTools > 0)
     return gate(false, { text: CHAT_SEND_TEXT.permission, actions: ['show-terminal'] });
-  const guard = input.guard;
   if (guard === null) return gate(false, null);
   if (guard.state === 'idle') return gate(true, null);
   if (guard.state === 'draft')

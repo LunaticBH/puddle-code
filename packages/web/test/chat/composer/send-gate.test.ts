@@ -86,11 +86,26 @@ describe('the send gate', () => {
     expect(gate.reason).toEqual({ text: CHAT_SEND_TEXT.reconnecting, actions: [] });
   });
 
-  it('is disabled while a launch waits in the terminal, whatever the screen shows (C17)', () => {
+  it('is disabled while a launch waits in the terminal, until the guard reads the composer (C17)', () => {
     for (const status of ['waiting_input', 'running'] as const) {
-      const gate = chatSendGate({ ...open, status, waitingInTerminal: true });
-      expect(gate.send).toBe(false);
-      expect(gate.reason).toEqual({ text: CHAT_SEND_TEXT.waiting, actions: ['show-terminal'] });
+      for (const guard of [null, { state: 'unknown' } as const]) {
+        const gate = chatSendGate({ ...open, status, guard, waitingInTerminal: true });
+        expect(gate.send).toBe(false);
+        expect(gate.reason).toEqual({ text: CHAT_SEND_TEXT.waiting, actions: ['show-terminal'] });
+      }
+      // Claude's idle composer is positive evidence that no dialog is up.
+      expect(chatSendGate({ ...open, status, waitingInTerminal: true })).toMatchObject({
+        send: true,
+        reason: null,
+      });
+      // A draft in it gets the draft's own reason.
+      const draft = chatSendGate({
+        ...open,
+        status,
+        guard: { state: 'draft', text: 'half' },
+        waitingInTerminal: true,
+      });
+      expect(draft.reason?.text).toBe(CHAT_SEND_TEXT.draft);
     }
     // Not past a re-attach: that reason is more exact.
     expect(chatSendGate({ ...open, ready: false, waitingInTerminal: true }).reason?.text).toBe(

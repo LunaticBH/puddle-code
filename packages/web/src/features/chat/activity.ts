@@ -17,7 +17,8 @@ import { mcpTool } from './tool-summary';
  * stays the only sign, because prompt hooks cannot run there yet.
  * Unconfirmed (R24, R28): how long a resumed TUI takes to accept input, and
  * whether the trust dialog shows first on the other account. The 8 s below is
- * a guess. A wrong guess shows the waiting banner, and Send stays blocked.
+ * a guess. A wrong guess shows the waiting banner, and Send stays blocked
+ * until the guard reads Claude's composer.
  */
 
 export const CHAT_ACTIVITY_LIMITS = Object.freeze({
@@ -102,7 +103,19 @@ const NOTHING: ChatActivity = Object.freeze({
 const live = (status: SessionStatus | null) =>
   status === 'starting' || status === 'running' || status === 'waiting_input';
 
-/** The launch is still unsettled `unsettledMs` after it started, so Send is blocked. */
+/**
+ * The guard positively reads Claude's composer (idle or holding a draft): no
+ * dialog is up. While `starting` nothing is drawn yet, so it never counts then.
+ */
+function guardSeesComposer(status: SessionStatus, guard: TuiDraft['state'] | null): boolean {
+  return status !== 'starting' && (guard === 'idle' || guard === 'draft');
+}
+
+/**
+ * The launch is still unsettled `unsettledMs` after it started, so Send is
+ * blocked, until the guard reads Claude's composer. A resumed TUI at its
+ * prompt fires no hook and writes no record, so the guard is its only sign.
+ */
 export function launchWaits(input: ChatActivityInput): boolean {
   const { launch } = input;
   return (
@@ -110,7 +123,8 @@ export function launchWaits(input: ChatActivityInput): boolean {
     live(input.status) &&
     launch !== null &&
     !launch.settled &&
-    input.now - launch.at >= CHAT_ACTIVITY_LIMITS.unsettledMs
+    input.now - launch.at >= CHAT_ACTIVITY_LIMITS.unsettledMs &&
+    !guardSeesComposer(input.status, input.guard)
   );
 }
 

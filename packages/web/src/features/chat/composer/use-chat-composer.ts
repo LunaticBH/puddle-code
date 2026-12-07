@@ -68,8 +68,9 @@ export function useChatComposer({
     agentType: session.agent_type ?? undefined,
     ready,
     poll: focused || draft.draft !== '',
-    // While Claude waits, an unplaced screen may be a dialog: read until it clears (C17).
-    pollUnknown: session.status === 'waiting_input' && !readOnly,
+    // While Claude waits, or a launch has not settled, an unplaced screen may be
+    // a dialog: read until it clears (C17).
+    pollUnknown: (session.status === 'waiting_input' || waitingInTerminal) && !readOnly,
     changeKey: `${session.status}\n${entries.length}\n${tail?.last_at ?? ''}\n${openTools}`,
   });
   /**

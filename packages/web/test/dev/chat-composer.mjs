@@ -186,6 +186,30 @@ try {
   await page.locator(`[data-chat-composer="${agent}"] [data-chat-resume]`).waitFor();
   assert.equal(await send.count(), 0);
 
+  // An ordinary resume (C17 review): the TUI sits at its prompt, so the status stays running,
+  // no hook fires and no record is written. Past the launch's 8 s the guard's reading of the idle
+  // composer keeps Send open, and no waiting banner shows.
+  await call('status', 'running');
+  await call('output', idle);
+  await field.fill('After the resume');
+  await page.waitForFunction(
+    (id) => !document.querySelector(`[data-chat-composer="${id}"] [data-chat-send]`).disabled,
+    agent,
+  );
+  await page.waitForTimeout(9000);
+  assert.equal(await banner.count(), 0, 'No waiting banner over an idle composer');
+  assert.equal(await send.isDisabled(), false, 'Send stays open after the launch’s 8 s');
+  // An unplaced screen in the same launch: the banner, and Send closes.
+  await call('output', screen([...reply, RULE, ...dialog]));
+  await banner.waitFor();
+  assert.equal(await send.isDisabled(), true);
+  // The composer back: the guard reads it again by itself and the banner clears.
+  await call('output', idle);
+  await banner.waitFor({ state: 'detached' });
+  await field.fill('');
+  await call('status', 'exited');
+  await page.locator(`[data-chat-composer="${agent}"] [data-chat-resume]`).waitFor();
+
   if (process.env.SCREENSHOT_DIR) {
     await call('status', 'waiting_input');
     await call('output', idle);

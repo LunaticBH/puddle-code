@@ -7,6 +7,7 @@ import {
   attentionText,
   chatActivity,
   elapsedText,
+  launchWaits,
   limitText,
   nextActivityChange,
   reasonExplained,
@@ -61,7 +62,11 @@ const openTool = (name: string, at: string | null = '2026-12-07T11:59:48.000Z') 
 describe('chatActivity', () => {
   it('waits in the terminal when a launch has not settled after 8 s', () => {
     for (const status of ['starting', 'running', 'waiting_input'] as SessionStatus[]) {
-      const result = activity({ status, launch: unsettled(CHAT_ACTIVITY_LIMITS.unsettledMs + 1) });
+      const result = activity({
+        status,
+        launch: unsettled(CHAT_ACTIVITY_LIMITS.unsettledMs + 1),
+        guard: null,
+      });
       expect(result).toMatchObject({ attention: 'waiting', line: null });
     }
     // Within 8 s it is still starting, not waiting.
@@ -94,6 +99,26 @@ describe('chatActivity', () => {
       guard: 'unknown',
     });
     expect(notified.attention).toBe('waiting');
+  });
+
+  it('lets the guard’s idle composer settle a running launch that wrote nothing', () => {
+    // An ordinary resume: the TUI sits at its prompt, fires no hook and writes
+    // no record, but the guard reads Claude's idle composer (or a draft in it).
+    for (const guard of ['idle', 'draft'] as const) {
+      const result = activity({ status: 'running', launch: unsettled(9_000), guard });
+      expect(result.attention).toBeNull();
+      expect(result.line).toEqual({ kind: 'working' });
+      expect(launchWaits({ ...base, status: 'running', launch: unsettled(9_000), guard })).toBe(
+        false,
+      );
+    }
+    // An unplaced screen, or no reading yet, still waits.
+    for (const guard of ['unknown', null] as const)
+      expect(activity({ status: 'running', launch: unsettled(9_000), guard }).attention).toBe(
+        'waiting',
+      );
+    // While starting nothing is drawn yet, so a reading cannot settle it.
+    expect(activity({ status: 'starting', launch: unsettled(9_000) }).attention).toBe('waiting');
   });
 
   it('only takes the guard as a sign when nothing else explains it', () => {
