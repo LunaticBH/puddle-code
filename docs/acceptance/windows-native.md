@@ -1443,3 +1443,25 @@ around the changed modules do not run on Windows today (fake ssh scripts with sh
 `EFTYPE`, POSIX mode bits, Linux paths). The real browser, Explorer, npm and ssh openings were not
 run, by design. Each hidden git call now gets a hidden console host of its own on Windows, whose
 cost was not measured.
+
+#### S3-W review fixes
+
+- The guard counts only the literal `windowsHide: true` (or `x.windowsHide = true`). `false`, a
+  platform test, a shorthand or a variable needs a reasoned marker. One marker exempts exactly one
+  call: the call containing it, else the call it trails on the same line, else the next call
+  after it. A marker inside `Promise.all([…])` no longer covers the second call. The nine
+  `hideConsole` ssh/scp sites now carry markers, and no test file's count changed.
+  `check.test.mjs` now has 12 cases, and both new ones fail on the previous checker.
+- Measured inside a process that owns a windowless console (60 runs per way, twice each):
+  `git status --porcelain` had a median of 86-87 ms sharing that console and 113-114 ms with
+  `windowsHide`, which gives each call a windowless conhost.exe of its own. `git()` and
+  `gitBuffer()` now hide only when the daemon has no console, which they check on every call by
+  opening `\\.\CONOUT$`. A child that inherits its parent's console never gets a window. A hidden
+  child (CREATE_NO_WINDOW) answers `console` and a detached child answers `EBADF`, as
+  `worktrees/git-console-probe.test.ts` checks for real on Windows. POSIX keeps `true`.
+- The desktop's tunnels and `copyTo` inherit stderr, so libuv withholds CREATE_NO_WINDOW and
+  only SW_HIDE hides their new console. Public Windows Terminal reports (microsoft/terminal#12464)
+  say a default terminal does not honour a hide request made at start. These sites are therefore
+  not claimed hidden in docs/windows.md decision 20. Piping their stderr needs the owner's decision
+  and belongs to stage 4 (the desktop's SSH from Windows clients). They were not tried by hand,
+  because that could open a visible window.

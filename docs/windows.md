@@ -297,10 +297,21 @@ install/upgrade desktop` runs them silently and `puddle remove desktop` runs the
     `scripts/check-windows-hide.mjs` (run by `pnpm lint`) refuses one that does not unless a
     `windows-hide-exempt:` comment gives the reason: POSIX-only tools, and GUI programmes that must
     stay visible (the browser opener `rundll32 url.dll,FileProtocolHandler` and Explorer), since
-    `windowsHide` hands SW_HIDE to the window they open. The terminal CLI's ssh keeps its console,
-    where Windows OpenSSH reads passwords, and the desktop's ssh is hidden because askpass carries
-    its prompts. The detached frontend and the detached test owners keep `detached`: a child that
-    is not detached joins libuv's kill-on-close job and would end with its launcher. Tests are held
+    `windowsHide` hands SW_HIDE to the window they open. The guard counts only the literal
+    `windowsHide: true`; a computed value needs a marker, and one marker exempts one call. Git and
+    the desktop's ssh are the computed sites. `git/exec.ts` hides git exactly when the daemon has no console, which it
+    checks by opening `\\.\CONOUT$` on every call. A child that inherits its parent's console never
+    gets a window, and sharing saves a windowless conhost.exe per call (measured on this machine at
+    a median of 113 ms against 87 ms for `git status`). The terminal CLI's ssh keeps its console,
+    where Windows OpenSSH reads passwords. The desktop's ssh and scp set `windowsHide` when askpass
+    carries their prompts, and children with pipe or ignore stdio then get CREATE_NO_WINDOW. libuv
+    sets CREATE_NO_WINDOW only when no stdio entry is inherited, though, so the tunnels
+    (`openTunnel`, `openCallbackForward`) and `copyTo`, which inherit stderr, get a new console
+    shown only with SW_HIDE. Public Windows Terminal reports say a default terminal does not honour
+    a hide request made when the process starts, so these three are not proven hidden. Piping
+    their stderr changes how errors reach the user and is left to the stage that brings the
+    desktop's SSH to Windows clients (stage 4). The detached frontend and the detached test owners
+    keep `detached`: a child that is not detached joins libuv's kill-on-close job and would end with its launcher. Tests are held
     to a baseline that only goes down (`scripts/lib/windows-hide/test-baseline.json`).
 
 ## Known limitations

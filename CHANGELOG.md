@@ -48,7 +48,7 @@ Past releases: see docs/changelogs/.
 #### Fixed
 
 - Keep terminal input, resizing and attachment available during scheduled release cleanup.
-- Start every git call, agent CLI probe and spawn, compile command, puddlang runner and huddle fixture run hidden on Windows hosts, so a daemon without a console (started by a service, a scheduled task or the desktop) no longer opens a console window for each one. A lint check (`scripts/check-windows-hide.mjs`) refuses a new child process started without `windowsHide` unless a marker comment gives the reason (POSIX only, or a GUI programme that must stay visible).
+- Start every agent CLI probe and spawn, compile command, puddlang runner and huddle fixture run hidden on Windows hosts, and every git call hidden whenever the daemon has no console of its own (a daemon with one lets git share it, which opens no window and saves a console host per call), so a daemon without a console (started by a service, a scheduled task or the desktop) no longer opens a console window for each one. A lint check (`scripts/check-windows-hide.mjs`) refuses a new child process that does not set `windowsHide: true` unless a marker comment gives the reason (POSIX only, a GUI programme that must stay visible, or a deliberately computed value); one marker exempts one call.
 
 ### Runtime
 
