@@ -148,6 +148,19 @@ describe('profile-bound host authority', () => {
     expect((await f.req(`/api/sessions/${f.two.session.id}/transcript`)).status).toBe(403);
     expect(f.dispatch).not.toHaveBeenCalled();
   });
+  it('denies prompt answers to remote profile leases, even for an owned session', async () => {
+    const f = fixture();
+    // Answering types into the agent's terminal (28.51, roadmap chat-mode C24).
+    // It stays local/SSH until the reviewed remote package (C33).
+    const body = { prompt_id: randomUUID(), choice: 'approve' };
+    for (const session of [f.one.session.id, f.two.session.id]) {
+      expect((await f.req(`/api/sessions/${session}/prompt/answer`, 'POST', body)).status).toBe(
+        403,
+      );
+      expect((await f.req(`/api/sessions/${session}/prompt/answer`)).status).toBe(403);
+    }
+    expect(f.dispatch).not.toHaveBeenCalled();
+  });
   it('denies host-wide storage diagnostics to remote profile leases', async () => {
     const f = fixture();
     expect((await f.req('/api/storage')).status).toBe(403);

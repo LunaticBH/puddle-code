@@ -7,6 +7,8 @@ import type {
   CreateSessionRequest,
   MigrationPreflight,
   ProjectSessionCounts,
+  PromptAnswerRequest,
+  PromptAnswerResponse,
   RestartSessionRuntimeRequest,
   Session,
   SessionEnvResponse,
@@ -38,6 +40,7 @@ import type { PtyManager } from '../pty/pty-manager.js';
 import type { ShellHooks } from '../pty/shell-hooks.js';
 import type { ProgrammeOperation } from '../puddlang/runtime-turn-store.js';
 import type { RuntimeControls } from '../runtime/controller/controls.js';
+import { promptRefused } from '../runtime/controller/prompt-refusals.js';
 import type { RuntimeProgrammeTurns } from '../runtime/controller/programme-turns.js';
 import type { RuntimeLauncher, RuntimeLaunchGuard } from '../runtime/lifecycle/launcher.js';
 import type { StorageMonitor } from '../storage/monitor.js';
@@ -1505,6 +1508,28 @@ export class SessionService extends EventEmitter {
     if (!authorised()) throw new ApiError(401, 'upstream_expired', 'Connection authority expired');
     this.assertLegacyRuntime(id);
     return { cleared: this.deps.sessions.clearEnv(id) };
+  }
+
+  /**
+   * POST /api/sessions/:id/prompt/answer (28.51, roadmap chat-mode C24). Only
+   * an independent runtime owner keeps prompts and can check its screen, so
+   * every other session answers in the terminal.
+   */
+  async answerPrompt(
+    id: string,
+    body: PromptAnswerRequest,
+    authorised: () => boolean,
+  ): Promise<PromptAnswerResponse> {
+    const session = this.deps.sessions.get(id);
+    if (
+      session.kind !== 'agent' ||
+      session.status === 'archived' ||
+      !this.deps.runtimeControls ||
+      !this.deps.runtimes?.ownerOf(id)
+    )
+      throw promptRefused('prompt_unsupported');
+    await this.deps.runtimeControls.answerPrompt(id, body.prompt_id, body.choice, authorised);
+    return { sent: true };
   }
 
   private async spawnAgent(

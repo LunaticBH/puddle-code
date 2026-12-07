@@ -45,7 +45,7 @@ absent. An older daemon strips the field and ignores the event, and a newer daem
 owner that omits them as one that cannot report prompts. No runtime protocol bump,
 following the limit entry above.
 
-Unversioned, on 28.50 and runtime 1.2 (chat mode C24): an owner that can answer prompts
+Unversioned, on 28.51 and runtime 1.2 (chat mode C24): an owner that can answer prompts
 also sets `prompt_answers: 1` in its agent state. Only then does the daemon send the request
 `answer-prompt` with `placement`, `prompt_id` and `choice` (`approve` or `deny`). The owner
 replies `prompt-answer` with the same `prompt_id` and an `outcome`: `sent`, `prompt_changed`,
@@ -69,6 +69,17 @@ Unversioned, on 28.40: `POST /api/profiles/:id/shared-config/apply` can answer
 daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
+
+Application **28.51** adds the local/SSH route `POST /api/sessions/:id/prompt/answer`
+(chat mode C24). The body is `promptAnswerRequestSchema`, `{prompt_id, choice}` with
+`choice` `approve` or `deny` and no other key. The reply is `{sent: true}` once the runtime
+owner has typed the answer. Every refusal is the usual `{error: {code, message}}` with fixed
+wording. 409 `prompt_changed`, `prompt_not_on_screen`, `prompt_unchecked` and
+`prompt_unsupported` typed nothing. 502 `prompt_uncertain` means the answer may or may not
+have reached the terminal, and it was not sent again. A client never retries an answer. A
+client sends it only to a 28.51 host and only for the `pending_prompt` the session shows.
+Remote leases cannot use it: profile access and the connector both refuse the route until
+C33. No database or remote-framing version changes.
 
 Application **28.50** adds an optional `pending_prompt` field to session rows
 (`sessionSchema`) and the WS server message `agent-prompt` (chat mode C23). The field is

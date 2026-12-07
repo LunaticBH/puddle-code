@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { permittedEvent } from '../src/policy.js';
+import { permittedEvent, permittedRequest } from '../src/policy.js';
 
 /**
  * Pending prompts (protocol 28.50, roadmap chat-mode C23) are local/SSH only
@@ -30,4 +30,32 @@ it('never forwards agent-prompt to a remote device', () => {
   };
   expect(permittedEvent(status)).toBe(status);
   expect(permittedEvent({ t: 'authenticated' })).toEqual({ t: 'authenticated' });
+});
+
+/**
+ * Answering a prompt (protocol 28.51, roadmap chat-mode C24) types into the
+ * agent's terminal, so it is local/SSH only as well. The connector refuses the
+ * route with any body and method, while the neighbouring resume still passes.
+ */
+it('refuses the prompt answer route for remote devices', () => {
+  const session = crypto.randomUUID();
+  const body = { prompt_id: crypto.randomUUID(), choice: 'approve' };
+  const request = (method: 'GET' | 'POST', path: string, payload?: unknown) => ({
+    t: 'request' as const,
+    id: crypto.randomUUID(),
+    method,
+    path,
+    ...(payload !== undefined ? { body: payload } : {}),
+  });
+  expect(permittedRequest(request('POST', `/api/sessions/${session}/resume`))).toMatchObject({
+    method: 'POST',
+  });
+  for (const [method, path, payload] of [
+    ['POST', `/api/sessions/${session}/prompt/answer`, body],
+    ['POST', `/api/sessions/${session}/prompt/answer`, { ...body, choice: 'deny' }],
+    ['POST', `/api/sessions/${session}/prompt/answer`, undefined],
+    ['POST', `/api/sessions/${session}/prompt`, body],
+    ['GET', `/api/sessions/${session}/prompt/answer`, undefined],
+  ] as const)
+    expect(() => permittedRequest(request(method, path, payload)), `${method} ${path}`).toThrow();
 });

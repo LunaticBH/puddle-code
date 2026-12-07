@@ -6,11 +6,13 @@ import {
   handoffSessionRequestSchema,
   migrateSessionRequestSchema,
   patchSessionRequestSchema,
+  promptAnswerRequestSchema,
   sessionStatusSchema,
   restartSessionRuntimeRequestSchema,
   transcriptPageQuerySchema,
   type ClearSessionEnvResponse,
   type MigrationPreflight,
+  type PromptAnswerResponse,
   type Session,
   type SessionEnvResponse,
   type SessionPortsResponse,
@@ -155,6 +157,15 @@ export function sessionRoutes(deps: {
         } catch (error) {
           throw error instanceof TranscriptServiceError ? transcriptApiError(error) : error;
         }
+      })
+      // Answer the open permission prompt (SPEC §5 and §6, 28.51). The runtime
+      // owner types the dialog's digit only after its own screen check. Local/SSH
+      // only: neither the connector nor profile access admits it.
+      .post('/:id/prompt/answer', async (c) => {
+        const body = await parseBody(c, promptAnswerRequestSchema);
+        return c.json<PromptAnswerResponse>(
+          await deps.service.answerPrompt(c.req.param('id'), body, requestAuthority(c)),
+        );
       })
       .get('/:id/env', (c) =>
         c.json<SessionEnvResponse>(deps.service.capturedEnv(c.req.param('id'))),

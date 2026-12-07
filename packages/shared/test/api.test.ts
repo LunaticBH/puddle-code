@@ -23,6 +23,9 @@ import {
   DEFAULT_TRANSCRIPT_RETENTION_DAYS,
   MAX_TRANSCRIPT_RETENTION_DAYS,
   PROTOCOL_VERSION,
+  PROMPT_ANSWER_ERROR_CODES,
+  promptAnswerRequestSchema,
+  promptAnswerResponseSchema,
   TRANSCRIPT_SUBSCRIPTION_LIMIT,
   puddlangSpawnSchema,
   sessionEnvResponseSchema,
@@ -40,8 +43,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.50 for pending prompts on sessions', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 50 });
+  it('declares protocol 28.51 for prompt answers', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 51 });
   });
 
   it('subscribes to a transcript and carries its hints with the session only', () => {
@@ -349,6 +352,29 @@ describe('shared API schemas', () => {
     expect(sessionPromptSchema.safeParse({ ...prompt, input_sha256: 'A'.repeat(64) }).success).toBe(
       false,
     );
+  });
+
+  it('answers a pending prompt with its id and a plain choice only (28.51)', () => {
+    const body = { prompt_id: '22222222-2222-4222-8222-222222222222', choice: 'approve' };
+    expect(promptAnswerRequestSchema.parse(body)).toEqual(body);
+    expect(promptAnswerRequestSchema.parse({ ...body, choice: 'deny' }).choice).toBe('deny');
+    for (const bad of [
+      { ...body, choice: 'always' },
+      { ...body, choice: '1' },
+      { ...body, prompt_id: 'x' },
+      { choice: 'approve' },
+      { ...body, keys: '1' },
+    ])
+      expect(promptAnswerRequestSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    expect(promptAnswerResponseSchema.parse({ sent: true })).toEqual({ sent: true });
+    expect(promptAnswerResponseSchema.safeParse({ sent: false }).success).toBe(false);
+    expect([...PROMPT_ANSWER_ERROR_CODES].sort()).toEqual([
+      'prompt_changed',
+      'prompt_not_on_screen',
+      'prompt_uncertain',
+      'prompt_unchecked',
+      'prompt_unsupported',
+    ]);
   });
 
   it('carries agent-prompt with the session and an optional pending_prompt (28.50)', () => {

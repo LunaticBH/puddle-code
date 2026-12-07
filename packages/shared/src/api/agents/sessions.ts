@@ -27,6 +27,38 @@ export const sessionPromptSchema = z.object({
 });
 export type SessionPrompt = z.infer<typeof sessionPromptSchema>;
 
+/**
+ * The plain answers to a permission prompt (28.51, roadmap chat-mode C24). The
+ * runtime owner types the dialog's own "Yes" or "No" option. "Yes, and don't
+ * ask again" is never offered, since it saves a lasting rule.
+ */
+export const promptAnswerChoiceSchema = z.enum(['approve', 'deny']);
+export type PromptAnswerChoice = z.infer<typeof promptAnswerChoiceSchema>;
+
+/** `POST /api/sessions/:id/prompt/answer` (28.51): the prompt the user saw, by its id. */
+export const promptAnswerRequestSchema = z
+  .object({ prompt_id: z.uuid(), choice: promptAnswerChoiceSchema })
+  .strict();
+export type PromptAnswerRequest = z.infer<typeof promptAnswerRequestSchema>;
+
+/** The answer was typed into the dialog the screen check matched. */
+export const promptAnswerResponseSchema = z.object({ sent: z.literal(true) });
+export type PromptAnswerResponse = z.infer<typeof promptAnswerResponseSchema>;
+
+/**
+ * Every refusal of the answer route. All are 409 and typed nothing, except
+ * `prompt_uncertain` (502): the owner's reply was lost, so whether the key was
+ * typed is unknown and it is never sent again. Each one means "Answer in terminal".
+ */
+export const PROMPT_ANSWER_ERROR_CODES = [
+  'prompt_changed',
+  'prompt_not_on_screen',
+  'prompt_unchecked',
+  'prompt_unsupported',
+  'prompt_uncertain',
+] as const;
+export type PromptAnswerErrorCode = (typeof PROMPT_ANSWER_ERROR_CODES)[number];
+
 export const sessionStatusSchema = z.enum([
   'starting',
   'running',

@@ -1,16 +1,23 @@
 import {
   RUNTIME_LIMITS,
+  type PromptAnswerChoice,
   type RuntimeCommand,
   type RuntimePlacement,
+  type RuntimeResponse,
   type RuntimeState,
   type HuddleSessionFeedCursor,
 } from '@puddle/shared';
 import type { RuntimeStore } from '../../db/stores/runtimes.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { ApiError } from '../../http/errors.js';
-import { RuntimeConnectionLost, type RuntimeClient } from '../transport/client.js';
+import {
+  RuntimeConnectionLost,
+  RuntimeRequestRejected,
+  type RuntimeClient,
+} from '../transport/client.js';
 import type { RuntimeConnections } from '../transport/connections.js';
 import type { RuntimeReconciler } from './reconcile.js';
+import { promptRefused } from './prompt-refusals.js';
 import {
   HuddleRuntimeControls,
   type HuddleCompletionBaselineCapture,
@@ -234,6 +241,53 @@ export class RuntimeControls {
         'runtime_stop_unconfirmed',
         'The stop request is recorded, but clean runtime shutdown is not confirmed. Inspect the runtime before cleanup.',
       );
+    });
+  }
+
+  /**
+   * Answers the open permission prompt `promptId` (protocol 28.51, roadmap
+   * chat-mode C24). The owner checks the id and its own screen in its serial
+   * queue and types the dialog's digit only on a match. This sends the request
+   * once, only to an owner that advertises it and only for the prompt the
+   * session shows. Nothing is ever sent again: a lost or unreadable reply is
+   * 502 `prompt_uncertain`, and every other refusal is a 409 that typed nothing.
+   */
+  async answerPrompt(
+    sessionId: string,
+    promptId: string,
+    choice: PromptAnswerChoice,
+    authorised: Authorised,
+  ): Promise<void> {
+    await this.run(sessionId, authorised, async (target) => {
+      const agent = target.client.state?.agent;
+      if (agent?.prompt_events !== 1 || agent.prompt_answers !== 1)
+        throw promptRefused('prompt_unsupported');
+      const pending = this.reconciler.prompts.pending(sessionId);
+      if (pending?.id !== promptId) throw promptRefused('prompt_changed');
+      if (pending.kind !== 'permission') throw promptRefused('prompt_unchecked');
+      let response: RuntimeResponse;
+      try {
+        response = await target.client.request({
+          t: 'answer-prompt',
+          placement: target.placement,
+          prompt_id: promptId,
+          choice,
+        });
+      } catch (error) {
+        // A refusal is the owner's own reply before it typed anything. Only a
+        // failure inside the owner or a lost reply leaves the outcome unknown.
+        if (error instanceof RuntimeRequestRejected && error.code !== 'failed')
+          throw promptRefused(
+            error.code === 'invalid_request' || error.code === 'incompatible'
+              ? 'prompt_unsupported'
+              : 'prompt_changed',
+          );
+        throw promptRefused('prompt_uncertain');
+      }
+      if (response.t !== 'prompt-answer' || response.prompt_id !== promptId)
+        throw promptRefused('prompt_uncertain');
+      if (response.outcome === 'sent') return;
+      throw promptRefused(response.outcome === 'uncertain' ? 'prompt_uncertain' : response.outcome);
     });
   }
 

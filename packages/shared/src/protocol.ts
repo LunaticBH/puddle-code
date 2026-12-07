@@ -402,7 +402,8 @@
 // 28.48: optional cut flags on transcript entries (tool result gap, command output, marker detail).
 // 28.49: optional agent query on the transcript route, a subagent's own conversation.
 // 28.50: optional pending_prompt on sessions and the WS agent-prompt message.
-export const PROTOCOL_VERSION = { major: 28, minor: 50 } as const;
+// 28.51: local/SSH prompt answer route, typed only after the owner's screen check.
+export const PROTOCOL_VERSION = { major: 28, minor: 51 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(
