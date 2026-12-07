@@ -446,11 +446,14 @@ export type TranscriptPageResponse = z.infer<typeof transcriptPageSchema>;
 
 /**
  * The page query: at most one of `before` and `after`, and a decimal `limit`
- * from 1 to 200. Any other key is refused, so a client never believes a
- * parameter a daemon ignored took effect.
+ * from 1 to 200. `agent` (28.49) pages a subagent's own conversation instead
+ * of the session's, named by the id its launching call's result carries. Any
+ * other key is refused, so a client never believes a parameter a daemon
+ * ignored took effect. A daemon before 28.49 refuses `agent` the same way.
  */
 export const transcriptPageQuerySchema = z
   .strictObject({
+    agent: transcriptAgentIdSchema.optional(),
     before: transcriptCursorSchema.optional(),
     after: transcriptCursorSchema.optional(),
     limit: z

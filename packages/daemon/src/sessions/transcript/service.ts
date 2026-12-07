@@ -2,6 +2,7 @@ import { opendir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import {
   TRANSCRIPT_PAGE_LIMITS,
+  transcriptAgentIdSchema,
   transcriptConflictLabelSchema,
   type Account,
   type Session,
@@ -104,6 +105,8 @@ export interface TranscriptRing {
 }
 
 export interface TranscriptPageQuery {
+  /** A subagent's own conversation instead of the session's (28.49, chat-mode C18). */
+  agent?: string;
   before?: string;
   after?: string;
   limit?: number;
@@ -232,33 +235,39 @@ export class TranscriptService {
     const ref = session.agent_session_ref;
     const account = session.account_id === null ? null : this.account(session.account_id);
     if (!ref || !account) throw new TranscriptServiceError('transcript_unavailable');
-    const ring = await this.fromRing(session, ref, query);
+    const agent = query.agent ?? null;
+    // The follower's ring holds the session's own conversation only.
+    const ring = agent === null ? await this.fromRing(session, ref, query) : null;
     if (ring) return ring;
     const build = this.deps.build ?? buildTranscriptPage;
     // A file swapped between the check and a read is checked again once.
     for (let attempt = 0; ; attempt += 1) {
       const located = await hooks.locate(ref, account).catch(() => null);
       if (!located) throw new TranscriptServiceError('transcript_unavailable');
-      const target = await this.guard(hooks, located, ref);
+      const transcript = await this.guard(hooks, located, ref);
+      const target =
+        agent === null ? transcript : await this.guardSubagent(hooks, transcript.path, agent);
       let page: TranscriptPage;
       let events: TranscriptEvent[];
       try {
         page = await build(hooks, {
           path: target.path,
           ref,
+          agent,
           before: query.before,
           after: query.after,
           limit: query.limit,
           identity: target.identity,
         });
-        events = this.events(session.id, page, newest(query));
+        // Placement events and conflict copies belong to the session's own conversation.
+        events = agent === null ? this.events(session.id, page, newest(query)) : [];
       } catch (error) {
         if (error instanceof TranscriptLinesError && error.code === 'replaced' && attempt === 0)
           continue;
         throw mapError(error);
       }
       const copies =
-        newest(query) && !page.pending
+        agent === null && newest(query) && !page.pending
           ? await conflictCopies(hooks, target.path, ref)
           : { labels: [], truncated: false };
       return checkReply({
@@ -325,6 +334,51 @@ export class TranscriptService {
       if (named && isPathWithin(root, real, platform)) {
         const info = await stat(real);
         if (info.isFile()) return { path: real, identity: { dev: info.dev, ino: info.ino } };
+      }
+    } catch {
+      // Fall through to the fixed refusal: never the path or the system message.
+    }
+    throw new TranscriptServiceError('transcript_unavailable');
+  }
+
+  /**
+   * A subagent's file (chat-mode C18), placed by the adapter beside the
+   * checked transcript. Its folder's real path must lie inside the real
+   * transcript's folder, the file itself must be no link (its real path sits
+   * in that folder) and keep the name the adapter gives it, and it must lie
+   * under the real profiles folder. So a link from the subagent's name, or
+   * from its folder, to anything else is refused. Its device and inode bind
+   * every later read, as for the transcript.
+   */
+  private async guardSubagent(
+    hooks: ChatTranscriptHooks,
+    transcript: string,
+    agent: string,
+  ): Promise<{ path: string; identity: LineFileIdentity }> {
+    const platform = this.deps.platform ?? process.platform;
+    const candidate = hooks.subagentPath(transcript, agent);
+    const expected = hooks.subagentName(agent);
+    try {
+      if (candidate !== null && expected !== null) {
+        const root = await realpath(this.deps.profilesDir);
+        const folder = await realpath(dirname(candidate));
+        const real = await realpath(candidate);
+        const name = basename(real);
+        const named =
+          platform === 'win32' ? name.toLowerCase() === expected.toLowerCase() : name === expected;
+        const inFolder =
+          platform === 'win32'
+            ? dirname(real).toLowerCase() === folder.toLowerCase()
+            : dirname(real) === folder;
+        if (
+          named &&
+          inFolder &&
+          isPathWithin(dirname(transcript), folder, platform) &&
+          isPathWithin(root, real, platform)
+        ) {
+          const info = await stat(real);
+          if (info.isFile()) return { path: real, identity: { dev: info.dev, ino: info.ino } };
+        }
       }
     } catch {
       // Fall through to the fixed refusal: never the path or the system message.
@@ -406,8 +460,9 @@ function toEvent(row: EventRow, label: (value: unknown) => string | null): Trans
 }
 
 function checkQuery(query: TranscriptPageQuery): void {
-  const { before, after, limit } = query;
+  const { agent, before, after, limit } = query;
   if (
+    (agent !== undefined && !transcriptAgentIdSchema.safeParse(agent).success) ||
     (before !== undefined && !isCursorText(before)) ||
     (after !== undefined && !isCursorText(after)) ||
     (before !== undefined && after !== undefined) ||

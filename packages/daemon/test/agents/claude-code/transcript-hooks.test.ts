@@ -58,6 +58,12 @@ describe('subagentPath', () => {
     }
     expect(claudeChatTranscript.subagentPath(join('/store', 'notes.txt'), 'a1')).toBeNull();
   });
+
+  it('names the subagent file the guard expects, for a hex id only (C18)', () => {
+    expect(claudeChatTranscript.subagentName('a1b2')).toBe('agent-a1b2.jsonl');
+    for (const id of ['../x', 'A1B2', 'a'.repeat(65), '', 'a/b'])
+      expect(claudeChatTranscript.subagentName(id)).toBeNull();
+  });
 });
 
 describe('file names', () => {

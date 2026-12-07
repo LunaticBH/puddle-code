@@ -322,9 +322,19 @@ describe('transcript page (protocol 28.45)', () => {
       { limit: ' 5' },
       { before: 'a', after: 'b' },
       { before: 'a+b' },
-      { agent: 'ab12' },
+      { agent: '' },
+      { agent: '../x' },
+      { agent: 'AB12' },
+      { agent: 'a'.repeat(65) },
+      { agent: 'ab12.jsonl' },
       { order: 'asc' },
     ])
       expect(parse(value).success, JSON.stringify(value)).toBe(false);
+    // 28.49: a subagent's own conversation, by its lowercase hex id.
+    expect(parse({ agent: 'ab12', before: 'eyJ2IjoxfQ' }).data).toEqual({
+      agent: 'ab12',
+      before: 'eyJ2IjoxfQ',
+    });
+    expect(parse({ agent: 'f'.repeat(64) }).success).toBe(true);
   });
 });

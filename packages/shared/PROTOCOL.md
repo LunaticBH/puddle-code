@@ -34,6 +34,18 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.49** adds an optional `agent` query parameter to the local/SSH transcript route
+`GET /api/sessions/:id/transcript` (`transcriptPageQuerySchema`). With it the page is a
+subagent's own conversation instead of the session's, named by the id the launching call's
+result carries (`tool_result.agent_id`, 1 to 64 lowercase hex characters,
+`transcriptAgentIdSchema`). `before`, `after` and `limit` work as before, and a cursor made for
+another conversation is 400 `transcript_cursor_invalid`. A subagent page carries no placement
+events and no conflict copies. A subagent with no file, or a file whose real path leaves the
+transcript's own subagent folder, is 404 `transcript_unavailable`. A daemon before 28.49
+refuses the key as 400 `transcript_invalid_request`, so a client sends it only to a 28.49 host.
+Local/SSH only: the connector and profile access refuse the route with or without it. The page
+schema does not change. No runtime, database or remote-framing version changes.
+
 Application **28.48** adds an optional `gap` boolean to `tool_result` transcript entries. It is
 true when text between `head` and `tail` was left out and false when the two meet, so a client
 joins them with nothing between. Before it, a client compared the kept bytes with `total_bytes`,

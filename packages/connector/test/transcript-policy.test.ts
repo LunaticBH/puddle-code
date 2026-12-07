@@ -21,6 +21,9 @@ it('refuses the session transcript route for remote devices', () => {
     `/api/sessions/${session}/transcript?limit=5`,
     `/api/sessions/${session}/transcript?before=eyJ2IjoxfQ`,
     `/api/sessions/${session}/transcript?after=eyJ2IjoxfQ`,
+    // A subagent's own conversation (protocol 28.49) stays local/SSH too.
+    `/api/sessions/${session}/transcript?agent=ab12`,
+    `/api/sessions/${session}/transcript?agent=ab12&before=eyJ2IjoxfQ`,
   ])
     expect(() => permittedRequest(request(path)), path).toThrow();
 });

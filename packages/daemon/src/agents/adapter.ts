@@ -400,6 +400,12 @@ export interface ChatTranscriptHooks extends TranscriptProjector {
   conflictCopyLabel(name: string, ref: string): string | null;
   /** The file of subagent `agentId` beside a transcript, or null for an unsafe id. */
   subagentPath(transcriptPath: string, agentId: string): string | null;
+  /**
+   * The file name subagent `agentId`'s file must still have once its links
+   * are resolved (chat-mode C18), as `transcriptName` is for the transcript.
+   * Null for an unsafe id.
+   */
+  subagentName(agentId: string): string | null;
 }
 
 export interface AgentAdapter {

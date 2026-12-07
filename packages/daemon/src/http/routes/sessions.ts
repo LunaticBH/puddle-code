@@ -143,8 +143,9 @@ export function sessionRoutes(deps: {
         const ports = await deps.scanner.scan(id);
         return c.json<SessionPortsResponse>({ ports, scanned_at: new Date().toISOString() });
       })
-      // Chat transcript pages (SPEC §5 and §6, 28.45). Local/SSH only: neither
-      // the connector nor profile access admits it.
+      // Chat transcript pages (SPEC §5 and §6, 28.45), and a subagent's own
+      // conversation with `agent` (28.49). Local/SSH only: neither the
+      // connector nor profile access admits it.
       .get('/:id/transcript', async (c) => {
         const query = transcriptQuery(c.req.queries());
         try {

@@ -39,8 +39,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.48 for transcript cut flags', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 48 });
+  it('declares protocol 28.49 for subagent transcript pages', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 49 });
   });
 
   it('subscribes to a transcript and carries its hints with the session only', () => {

@@ -134,7 +134,14 @@ describe('profile-bound host authority', () => {
   it('denies the session transcript to remote profile leases, even for an owned session', async () => {
     const f = fixture();
     // Chat reads stay local/SSH until the reviewed remote package (roadmap chat-mode C33).
-    for (const query of ['', '?limit=5', '?before=eyJ2IjoxfQ'])
+    // A subagent's own conversation (28.49) is denied the same way.
+    for (const query of [
+      '',
+      '?limit=5',
+      '?before=eyJ2IjoxfQ',
+      '?agent=ab12',
+      '?agent=ab12&limit=5',
+    ])
       expect((await f.req(`/api/sessions/${f.one.session.id}/transcript${query}`)).status).toBe(
         403,
       );

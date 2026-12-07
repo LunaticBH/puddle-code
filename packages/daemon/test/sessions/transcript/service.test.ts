@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   TRANSCRIPT_PAGE_LIMITS,
   transcriptEntrySchema,
@@ -493,6 +493,58 @@ describe('TranscriptService', () => {
     const page = await service.page(SESSION, {});
     expect(page.entries).toHaveLength(4);
     expect(page.conflict_copies).toEqual(['home']);
+  });
+
+  it('takes the subagent file and its name from the adapter (C18)', async () => {
+    // An agent that keeps subagents as `helpers/<id>.log` beside the transcript.
+    const other: AgentAdapter = {
+      ...claudeCode,
+      id: 'other-agent',
+      chatTranscript: {
+        ...claudeChatTranscript,
+        subagentPath: (transcript, agent) => join(dirname(transcript), 'helpers', `${agent}.log`),
+        subagentName: (agent) => `${agent}.log`,
+      },
+    };
+    sessions.set(SESSION, session(SESSION, { agent_type: 'other-agent' }));
+    await writeTranscript(1);
+    await mkdir(join(storeDir, 'helpers'));
+    await writeTranscript(2, join(storeDir, 'helpers', 'abc1.log'));
+    // Claude's own layout is not consulted for this agent.
+    await mkdir(join(storeDir, REF, 'subagents'), { recursive: true });
+    await writeTranscript(3, join(storeDir, REF, 'subagents', 'agent-abc1.jsonl'));
+    const service = new TranscriptService(
+      deps({ adapters: new AdapterRegistry([claudeCode, other]) }),
+    );
+    const page = await service.page(SESSION, { agent: 'abc1' });
+    expect(page.entries).toHaveLength(4);
+    expect(page.events).toEqual([]);
+    expect((await errorOf(service.page(SESSION, { agent: 'abc2' }))).code).toBe(
+      'transcript_unavailable',
+    );
+    expect((await errorOf(service.page(SESSION, { agent: 'ABC1' }))).code).toBe(
+      'transcript_invalid_request',
+    );
+  });
+
+  it('never answers a subagent page from the follower ring', async () => {
+    await writeTranscript(1);
+    await mkdir(join(storeDir, REF, 'subagents'), { recursive: true });
+    await writeTranscript(2, join(storeDir, REF, 'subagents', 'agent-abc1.jsonl'));
+    let asked = 0;
+    const service = new TranscriptService(
+      deps({
+        live: () => ({
+          page: async () => {
+            asked += 1;
+            return null;
+          },
+        }),
+      }),
+    );
+    const first = await service.page(SESSION, { agent: 'abc1' });
+    await service.page(SESSION, { agent: 'abc1', after: first.newer! });
+    expect(asked).toBe(0);
   });
 
   it('answers unavailable with fixed wording when the page builder throws', async () => {

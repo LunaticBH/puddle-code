@@ -223,7 +223,8 @@ describe('GET /api/sessions/:id/transcript', () => {
     };
     const target = app(counting);
     for (const query of [
-      '?agent=ab12',
+      '?agent=AB12',
+      '?agent=..%2Fx',
       '?around=eyJ2IjoxfQ',
       '?limit=5&limit=6',
       '?before=eyJ2IjoxfQ&before=eyJ2IjoyfQ',
@@ -251,9 +252,11 @@ describe('GET /api/sessions/:id/transcript', () => {
     };
     await get(app(recording), '?before=eyJ2IjoxfQ&limit=7');
     await get(app(recording));
+    await get(app(recording), '?agent=ab12&after=eyJ2IjoxfQ');
     expect(seen).toEqual([
       [SESSION, { before: 'eyJ2IjoxfQ', limit: 7 }],
       [SESSION, {}],
+      [SESSION, { agent: 'ab12', after: 'eyJ2IjoxfQ' }],
     ]);
   });
 
@@ -272,7 +275,7 @@ describe('GET /api/sessions/:id/transcript', () => {
       // A JSON 404 from the session store, not the router's plain 404 for a missing route.
       expect(reply.status).toBe(404);
       expect(((await reply.json()) as { error: { code: string } }).error.code).toBe('not_found');
-      const refused = await fetch(`${url}?agent=ab12`, {
+      const refused = await fetch(`${url}?agent=AB12`, {
         headers: { authorization: `Bearer ${daemon.token}` },
       });
       expect(refused.status).toBe(400);
