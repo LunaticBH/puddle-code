@@ -857,6 +857,62 @@ describe('Claude permission dialog check', () => {
     expect(claudePromptAnswer(listed, bash, 'approve')).toEqual({ refused: 'not_on_screen' });
   });
 
+  it('never reads a half-redrawn dialog whose command draws a box as the idle composer', () => {
+    const fingerprint = 'true\n╭────────╮\n│ >      │\n╭────────╮\n│ >      │';
+    const target = { toolName: 'Bash', fingerprint, cwd };
+    const half = [
+      '',
+      '─'.repeat(70),
+      ' Bash command',
+      '',
+      '   true',
+      '   ╭────────╮',
+      '   │ >      │',
+      '   ╭────────╮',
+      '   │ >',
+      '',
+      '',
+      '',
+    ].join('\n');
+    // A transcript ending in a model-drawn box, with the live frame cleared.
+    const cleared = ['● Done', '  ╭──────╮', '  │ >    │', '  ╰──────╯', '', ''].join('\n');
+    const gone = { refused: 'not_on_screen' };
+    for (const screen of [half, cleared])
+      for (const choice of ['approve', 'deny'] as const)
+        expect(claudePromptAnswer(screen, target, choice)).not.toEqual(gone);
+    // A box at the first column that is not closed, or not closed in line, is no proof either.
+    const box = idle.split('\n');
+    const unclosed = box.slice(0, 5).join('\n');
+    const skewed = [...box.slice(0, 5), `╰${'─'.repeat(60)}╯`, box[6]!].join('\n');
+    const footed = [...box, ' one', ' two', ' three'].join('\n');
+    for (const screen of [unclosed, skewed, footed])
+      expect(claudePromptAnswer(screen, bash, 'approve')).not.toEqual(gone);
+    // The real composer still proves the dialog is gone.
+    expect(claudePromptAnswer(idle, bash, 'approve')).toEqual(gone);
+  });
+
+  it('refuses a suffixed tool title', () => {
+    const target = { toolName: 'Bash', fingerprint: 'make deploy', cwd };
+    const screen = boxed('Bash command (sandbox disabled)', ['make deploy'], BASH_OPTIONS);
+    for (const choice of ['approve', 'deny'] as const)
+      expect(claudePromptAnswer(screen, target, choice), choice).not.toHaveProperty('keys');
+    const read = { toolName: 'Read', fingerprint: '/work/a.ts', cwd };
+    const shown = (title: string) => boxed(title, ['/work/a.ts'], ['1. Yes', '2. No']);
+    const suffixed = shown('Read file in background');
+    expect(claudePromptAnswer(suffixed, read, 'approve')).not.toHaveProperty('keys');
+    expect(claudePromptAnswer(shown('Read file'), read, 'approve')).toEqual({ keys: '1' });
+  });
+
+  it('deny refuses when two options start with No', () => {
+    const screen = boxed(
+      'Bash command',
+      ['npm run deploy-secret-step'],
+      ['1. Yes', '2. No', '3. No, and tell Claude what to do differently'],
+    );
+    expect(claudePromptAnswer(screen, bash, 'deny')).toEqual({ refused: 'other_dialog' });
+    expect(claudePromptAnswer(screen, bash, 'approve')).toEqual({ keys: '1' });
+  });
+
   it('checks nothing it cannot read', () => {
     const screen = boxed('Bash command', ['npm run deploy-secret-step'], BASH_OPTIONS);
     // An unreadable screen, or a prompt with nothing to find on it.

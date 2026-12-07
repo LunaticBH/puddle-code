@@ -22,7 +22,11 @@ import { writeManagedHelper } from '../managed-helpers.js';
  *   how long the hook delays it, and whether `tool_input` equals the
  *   transcript's `tool_use.input` (so `input_sha256` matches) are not checked.
  * - R9: what the dialog shows, and so whether `fingerprint` (the first 120
- *   characters of the command, or the first path) can be found on screen.
+ *   characters of the command, the WebFetch URL or WebSearch query, the first
+ *   path, or else the search pattern) can be found on screen. A shell call
+ *   with any input but `command`, `description` and `timeout` gets an empty
+ *   fingerprint, since its command line does not bind it. A carriage return in
+ *   a command is marked like any other control character.
  * - R10: which closing events fire after approve, deny and a wait.
  * - R12: whether a `settings.json` holding these events loads at all. One key
  *   Claude refuses drops the whole file, including Puddle's turn and status
@@ -121,11 +125,17 @@ const cut = (text, max) => {
   return out;
 };
 const chars = (text, max) => Array.from(text).slice(0, max).join('');
-// Control characters become U+FFFD. A command keeps its tabs and line breaks.
+// Control characters become U+FFFD. A command keeps only its tabs and line feeds:
+// a carriage return, alone or before a line feed, is marked too, since a shell
+// reads it as part of a word and neither the card nor the dialog shows it.
 const clean = (text, lines) =>
   lines
-    ? text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '�')
+    ? text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '�')
     : text.replace(/[\u0000-\u001f\u007f-\u009f]/g, '�');
+// A shell call's command line binds the call only when nothing else changes what
+// it does: a description and a timeout do not, while a sandbox or background
+// flag, or any input this list does not know, does and is not shown.
+const SHELL_KEYS = ['command', 'description', 'timeout'];
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value) => (typeof value === 'string' && value.length > 0 ? value : null);
 const length = (value) => (typeof value === 'string' ? bytes(value) : 0);
@@ -159,7 +169,7 @@ function preview(tool, input) {
   } else if ((tool === 'Bash' || tool === 'PowerShell') && text(input.command)) {
     const command = clean(input.command, true);
     put('preview_command', command, 1024);
-    fingerprint = chars(command, 120);
+    if (Object.keys(input).every((key) => SHELL_KEYS.includes(key))) fingerprint = chars(command, 120);
   } else if ((tool === 'WebFetch' && text(input.url)) || (tool === 'WebSearch' && text(input.query))) {
     const target = clean(tool === 'WebFetch' ? input.url : input.query, false);
     put('preview_target', target, 512);

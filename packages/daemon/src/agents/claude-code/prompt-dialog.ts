@@ -11,27 +11,37 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * the emulator has already consumed any control characters a command held, and
  * a path line carries no file content. So the owner keeps a prompt answerable
  * only while its own record is unambiguous: an open becomes answerable only
- * when nothing else was open, a subagent's request is held as a notice that
- * nothing can answer, and any input written to the agent terminal retires the
- * prompt before it is written. This check is the second line of defence, for a
- * signal that was lost, not the first.
+ * when nothing else is held, an open that arrives beside another is held as a
+ * notice that no close ends (closes are matched by tool and input digest, and
+ * two calls can share one) until a turn boundary, a subagent's request is held
+ * the same way, and any input written to the agent terminal retires the prompt
+ * before it is written. An open becomes answerable only when its fingerprint
+ * is the field its card shows, so the digit binds what the user saw. Every
+ * tool process of the agent holds the signal nonce and could send signals of
+ * its own, so the record cannot prove a signal came from the hook. This check
+ * is the second line of defence, for a signal that was lost, not the first.
  *
  * The rules:
  *
  * - Only a tool whose dialog title is pinned in `TITLES` is answered: Bash,
- *   PowerShell, Read, WebFetch and WebSearch, whose one shown line binds
- *   everything that changes what the call does. Every other tool refuses as
- *   `unchecked` before the screen is read. Write, NotebookEdit, Edit and
- *   MultiEdit refuse because their dialog shows a path, which does not carry
- *   the content being written, and the hook's input digest never reaches the
- *   dialog. They are answered in the terminal.
+ *   PowerShell, Read, WebFetch and WebSearch, and only when the dialog's title
+ *   line is exactly that title. The shown line binds only the command, URL,
+ *   query or path. The prompt hook sends no fingerprint for a shell call with
+ *   any input but `command`, `description` and `timeout` (a sandbox or
+ *   background flag, for example), so that call refuses as `unchecked`. A
+ *   shell's current directory, left by an earlier `cd`, is not bound either.
+ *   Every other tool refuses as `unchecked` before the screen is read. Write,
+ *   NotebookEdit, Edit and MultiEdit refuse because their dialog shows a path,
+ *   which does not carry the content being written, and the hook's input
+ *   digest never reaches the dialog. They are answered in the terminal.
  * - A fingerprint (the command, first path, URL or pattern the prompt hook
  *   sent) of `FINGERPRINT_CHARS` code points or more may have been cut by the
  *   hook, which adds no marker. A cut fingerprint can only ever equal some
  *   other, shorter command, so it refuses before the screen is read.
  * - A fingerprint holding U+FFFD refuses before the screen is read. The hook
- *   writes that character for every control character, and a command with
- *   control characters can move the cursor and redraw its own dialog row.
+ *   writes that character for every control character, a carriage return
+ *   included (a command keeps only its tabs and line feeds), and a command
+ *   with control characters can move the cursor and redraw its own dialog row.
  * - A screen does not show whitespace at the end of a line, and a shell reads
  *   whitespace at the start of one (an indented heredoc terminator is data).
  *   So a fingerprint refuses before the screen is read when it holds any
@@ -60,7 +70,7 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   The real defence is the owner's rules above. Under a plain rule nothing is
  *   removed, so a `|` or `│` that ends a command line stays part of the
  *   command.
- * - Its first non-blank line is the tool's pinned title. Its last non-blank
+ * - Its first non-blank line is exactly the tool's pinned title. Its last non-blank
  *   line is the question, which must begin "Do you want to", end with a
  *   question mark and hold no shell punctuation.
  * - Everything between the title and the question, without the blank lines at
@@ -98,7 +108,10 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * come from Claude Code's documentation and the plan's survey. Until R9 runs,
  * every doubt refuses: the browser then offers Answer in terminal.
  *
- * Refusals: `not_on_screen` only when the idle composer is at the bottom,
+ * Refusals: `not_on_screen` only when the idle composer is at the bottom, in a
+ * complete box at the first column whose edges line up, with at most two hint
+ * lines below it (`composerAt`). Its layout is part of R9 too: a composer
+ * drawn without that box never proves a dialog gone, and the prompt stays.
  * `other_dialog` when a dialog is there but it is not provably this prompt, and
  * `unchecked` when the screen or the prompt gives nothing to check, including a
  * bottom of the screen this parser cannot read. Only `not_on_screen` lets the
@@ -106,19 +119,23 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  */
 
 /**
- * The dialog title Claude shows for each tool (R9, unconfirmed). Only a tool
- * whose one shown line binds everything that changes what the call does is
- * here. Every other tool refuses before the screen is read: a bare tool name
- * proves nothing, since a model-written dialog can show one too, and a path
- * line does not carry the content Write, NotebookEdit, Edit or MultiEdit would
- * write. No two patterns accept the same title.
+ * The dialog title Claude shows for each tool (R9, unconfirmed), matched as the
+ * whole title line: a suffix such as a sandbox note may mark a call the
+ * fingerprint does not bind. Only a tool whose one shown line is its command,
+ * URL, query or path is here. The prompt hook sends no fingerprint for a shell
+ * call with any other input than `command`, `description` and `timeout`, so
+ * such a call refuses before the screen is read. Every other tool refuses
+ * there too: a bare tool name proves nothing, since a model-written dialog can
+ * show one too, and a path line does not carry the content Write,
+ * NotebookEdit, Edit or MultiEdit would write. No two patterns accept the same
+ * title.
  */
 const TITLES: Readonly<Record<string, RegExp>> = {
-  Bash: /^Bash command\b/,
-  PowerShell: /^PowerShell command\b/,
-  Read: /^Read file\b/,
-  WebFetch: /^Fetch\b/,
-  WebSearch: /^Web ?search\b/i,
+  Bash: /^Bash command$/,
+  PowerShell: /^PowerShell command$/,
+  Read: /^Read file$/,
+  WebFetch: /^Fetch$/,
+  WebSearch: /^Web ?search$/i,
 };
 
 /**
@@ -189,15 +206,38 @@ const sameLines = (a: string[], b: string[]) =>
   a.length === b.length && a.every((line, index) => line === b[index]);
 
 /**
- * The idle composer: a prompt-marked line that is the first line of its own box,
- * straight under a top edge. A dialog's highlighted option always has the
- * dialog's title and question above it, so it never reads as the composer.
+ * The idle composer: a prompt-marked line that is the first line of Claude's
+ * own complete box at the first column. Its top edge `╭─…─╮` and its bottom
+ * edge `╰─…─╯` start at the first column, every row between them is `│ … │`
+ * with both bars at the corners' columns, only empty box rows sit between the
+ * top and the prompt line, and below the bottom edge there are only blank rows
+ * and at most `FOOTER_LINES` hint lines. A dialog's highlighted option always
+ * has the dialog's title and question above it, a command row carries the
+ * dialog's inset and a transcript box is indented, so none of them reads as
+ * the composer. A box half redrawn, not yet closed, or closed out of line is
+ * not the composer either, and an unreadable bottom keeps the prompt.
  */
 function composerAt(raw: string[], lines: string[], index: number): boolean {
   if (!COMPOSER.test(lines[index]!)) return false;
+  let top = -1;
   for (let above = index - 1; above >= 0; above--) {
-    if (TOP_EDGE.test(raw[above]!)) return true;
-    if (!EDGE_ONLY.test(raw[above]!)) return false;
+    if (/^╭─*╮\s*$/.test(raw[above]!)) {
+      top = above;
+      break;
+    }
+    if (!/^│\s*│\s*$/.test(raw[above]!)) return false;
+  }
+  if (top < 0) return false;
+  const right = raw[top]!.lastIndexOf('╮');
+  const boxRow = (row: string) => /^│.*│\s*$/.test(row) && row.lastIndexOf('│') === right;
+  for (let row = top + 1; row < raw.length; row++) {
+    const text = raw[row]!;
+    if (/^╰─*╯\s*$/.test(text)) {
+      if (text.lastIndexOf('╯') !== right) return false;
+      const after = raw.slice(row + 1).filter((line) => line.trim() !== '');
+      return after.length <= FOOTER_LINES && after.every((line) => !EDGE_ONLY.test(line));
+    }
+    if (!boxRow(text)) return false;
   }
   return false;
 }
@@ -211,8 +251,9 @@ const pinned = (toolName: string) => Object.prototype.hasOwnProperty.call(TITLES
  * heredoc or here-string in a command of more than one line.
  */
 function invisibleMeaning(fingerprint: string): boolean {
-  // Any whitespace but a space, a tab or a line break, such as a carriage
-  // return or a no-break space, may not show and is not a shell separator.
+  // Any whitespace but a space, a tab or a line break, such as a no-break
+  // space, may not show and is not a shell separator. The prompt hook sends a
+  // carriage return as the control mark, which refuses above.
   if (/[^\S \t\n]/.test(fingerprint)) return true;
   const lines = fingerprint.split('\n');
   const first = lines.findIndex((line) => line.trim() !== '');

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agentPromptSignalSchema, type AgentPromptSignal } from '@puddle/shared';
 import { installClaudeTurnHooks } from '../../src/agents/claude-code/control.js';
+import { claudePromptAnswer } from '../../src/agents/claude-code/prompt-dialog.js';
 import {
   CLAUDE_PROMPT_HOOKS_FROM,
   CLAUDE_PROMPT_SOURCE,
@@ -189,6 +190,83 @@ describe('the prompt hook helper', () => {
       preview_tool: 'PowerShell',
       preview_command: 'Get-ChildItem C:\\work',
       fingerprint: 'Get-ChildItem C:\\work',
+    });
+  });
+
+  it('turns a carriage return in a command into the control mark, so the screen check refuses it', async () => {
+    const { command } = installed();
+    const http = await server();
+    // A trailing CR stays part of the last word (`--dry-run\r` is not
+    // `--dry-run`), and neither the card nor the dialog shows it.
+    for (const text of ['rm -rf build\r', 'rm -rf build\r\n', '\rrm -rf build'])
+      await hook(command('PermissionRequest'), request('Bash', { command: text }), http.url);
+    await hook(
+      command('PermissionRequest'),
+      request('PowerShell', { command: 'Remove-Item build\r\n' }),
+      http.url,
+    );
+    const screen = [
+      '',
+      '─'.repeat(40),
+      ' Bash command',
+      '',
+      '   rm -rf build',
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No, and tell Claude what to do differently (esc)',
+    ].join('\n');
+    for (const signal of http.signals()) {
+      expect(signal.fingerprint).toContain('�');
+      expect(signal.preview_command).toContain('�');
+      expect(signal.fingerprint).not.toContain('\r');
+      expect(
+        claudePromptAnswer(
+          screen,
+          { toolName: signal.tool_name!, fingerprint: signal.fingerprint!, cwd: '/work' },
+          'approve',
+        ),
+      ).toEqual({ refused: 'unchecked' });
+    }
+    // A line feed alone is still a line break.
+    await hook(
+      command('PermissionRequest'),
+      request('Bash', { command: 'echo a\n\techo b' }),
+      http.url,
+    );
+    expect(http.signals().at(-1)!.fingerprint).toBe('echo a\n\techo b');
+  });
+
+  it('does not fingerprint a shell call with hidden behaviour-changing inputs', async () => {
+    const { command } = installed();
+    const http = await server();
+    // Neither the card nor the dialog's command line shows these inputs, so a
+    // twin call that differs only in them would draw the same dialog.
+    const hidden = [
+      { command: 'make deploy', dangerouslyDisableSandbox: true },
+      { command: 'make deploy', run_in_background: true },
+      { command: 'make deploy', description: 'Deploy', somethingNew: 1 },
+    ];
+    for (const input of hidden)
+      await hook(command('PermissionRequest'), request('Bash', input), http.url);
+    await hook(
+      command('PermissionRequest'),
+      request('PowerShell', { command: 'make deploy', run_in_background: true }),
+      http.url,
+    );
+    // The command, a description and a timeout alone keep the fingerprint.
+    await hook(
+      command('PermissionRequest'),
+      request('Bash', { command: 'make deploy', description: 'Deploy', timeout: 60000 }),
+      http.url,
+    );
+    const signals = http.signals();
+    for (const signal of signals.slice(0, 4)) {
+      expect(signal).toMatchObject({ preview_command: 'make deploy', fingerprint: '' });
+    }
+    expect(signals[4]).toMatchObject({
+      preview_command: 'make deploy',
+      fingerprint: 'make deploy',
     });
   });
 
