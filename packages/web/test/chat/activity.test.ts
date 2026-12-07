@@ -52,6 +52,7 @@ const unsettled = (ago: number, tailAt: string | null = null): ChatLaunch => ({
   at: NOW - ago,
   settled: false,
   tailAt,
+  tailKnown: true,
 });
 const openTool = (name: string, at: string | null = '2026-12-07T11:59:48.000Z') => ({
   tool_id: `tool-${name}`,
@@ -76,7 +77,7 @@ describe('chatActivity', () => {
     // A settled launch is ordinary.
     const settled = activity({
       status: 'starting',
-      launch: { at: NOW - 60_000, settled: true, tailAt: null },
+      launch: { at: NOW - 60_000, settled: true, tailAt: null, tailKnown: true },
     });
     expect(settled.attention).toBeNull();
   });
@@ -95,7 +96,7 @@ describe('chatActivity', () => {
     // dialog stays up: the guard's reading alone still says so.
     const notified = activity({
       status: 'waiting_input',
-      launch: { at: NOW - 70_000, settled: true, tailAt: null },
+      launch: { at: NOW - 70_000, settled: true, tailAt: null, tailKnown: true },
       guard: 'unknown',
     });
     expect(notified.attention).toBe('waiting');
@@ -226,7 +227,12 @@ describe('chatActivity', () => {
     expect(
       activity({
         tail: error(null, '2026-12-07T11:59:30.000Z'),
-        launch: { at: NOW - 5_000, settled: false, tailAt: '2026-12-07T11:59:30.000Z' },
+        launch: {
+          at: NOW - 5_000,
+          settled: false,
+          tailAt: '2026-12-07T11:59:30.000Z',
+          tailKnown: true,
+        },
       }).limit,
     ).toBeNull();
     // The session's own limit still uses the tail's reset time.
@@ -269,12 +275,18 @@ describe('trackLaunch', () => {
     const exited = trackLaunch(first, 'exited', 'a', NOW);
     expect(exited.launch).toBeNull();
     const starting = trackLaunch(exited, 'starting', 'a', NOW + 1);
-    expect(starting.launch).toEqual({ at: NOW + 1, settled: false, tailAt: 'a' });
+    expect(starting.launch).toEqual({
+      at: NOW + 1,
+      settled: false,
+      tailAt: 'a',
+      tailKnown: true,
+    });
     // Straight back to waiting_input counts as settled.
     expect(trackLaunch(exited, 'waiting_input', 'a', NOW + 1).launch).toEqual({
       at: NOW + 1,
       settled: true,
       tailAt: 'a',
+      tailKnown: true,
     });
     // A restart without an exit in between.
     const live = trackLaunch(first, 'waiting_input', 'a', NOW);
@@ -286,6 +298,7 @@ describe('trackLaunch', () => {
       at: NOW,
       settled: false,
       tailAt: null,
+      tailKnown: true,
     });
     expect(trackLaunch(first, 'running', null, NOW).launch).toBeNull();
   });
@@ -305,7 +318,30 @@ describe('trackLaunch', () => {
       at: NOW,
       settled: true,
       tailAt: 'a',
+      tailKnown: true,
     });
+  });
+
+  it('takes the first loaded tail as the baseline when the launch began before it', () => {
+    // The pane opened, or its store reloaded, while starting: no tail yet.
+    const unknown = trackLaunch(first, 'starting', undefined, NOW);
+    expect(unknown.launch).toEqual({ at: NOW, settled: false, tailAt: null, tailKnown: false });
+    // Still unknown: nothing changes.
+    expect(trackLaunch(unknown, 'running', undefined, NOW + 1).launch).toBe(unknown.launch);
+    // The first tail carries the old newest record: the baseline, not a new record.
+    const loaded = trackLaunch(unknown, 'starting', 'old', NOW + 2);
+    expect(loaded.launch).toEqual({ at: NOW, settled: false, tailAt: 'old', tailKnown: true });
+    // A record after it settles the launch.
+    expect(trackLaunch(loaded, 'running', 'new', NOW + 3).launch?.settled).toBe(true);
+    // An empty transcript loaded first is a baseline too.
+    const empty = trackLaunch(unknown, 'starting', null, NOW + 2);
+    expect(empty.launch).toMatchObject({ settled: false, tailKnown: true, tailAt: null });
+    expect(trackLaunch(empty, 'starting', 'c', NOW + 3).launch?.settled).toBe(true);
+    // waiting_input still settles while the tail is unknown.
+    expect(trackLaunch(unknown, 'waiting_input', undefined, NOW + 1).launch?.settled).toBe(true);
+    // A launch beginning straight into waiting_input is settled whatever the tail.
+    const exited = trackLaunch(first, 'exited', undefined, NOW);
+    expect(trackLaunch(exited, 'waiting_input', undefined, NOW + 1).launch?.settled).toBe(true);
   });
 });
 

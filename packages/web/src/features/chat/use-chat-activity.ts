@@ -6,9 +6,13 @@ import { trackLaunch, type ChatLaunch, type LaunchTrack } from './activity';
  * The current launch of the session's terminal (chat-mode C17, roadmap 3.9),
  * followed from the status the pane sees and the transcript's newest record.
  * It lives as long as the pane: a pane opened later takes a first sight of
- * `starting` as the launch's start, and anything else as settled.
+ * `starting` as the launch's start, and anything else as settled. `tailAt` is
+ * undefined while no tail has loaded.
  */
-export function useChatLaunch(status: SessionStatus, tailAt: string | null): ChatLaunch | null {
+export function useChatLaunch(
+  status: SessionStatus,
+  tailAt: string | null | undefined,
+): ChatLaunch | null {
   const [track, setTrack] = useState<LaunchTrack>(() =>
     trackLaunch({ status: null, launch: null }, status, tailAt, Date.now()),
   );

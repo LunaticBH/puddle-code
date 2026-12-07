@@ -47,12 +47,15 @@ export const CHAT_ACTIVITY_TEXT = Object.freeze({
  * whether it has since reached its first `waiting_input` or appended a
  * transcript record. `tailAt` is the transcript's newest record time when it
  * started, so a record is new when the tail moves past it (no clocks are
- * compared across the host and the browser).
+ * compared across the host and the browser). When the tail was not loaded yet
+ * (`tailKnown` false), the first tail that arrives is the baseline, not a new
+ * record.
  */
 export interface ChatLaunch {
   at: number;
   settled: boolean;
   tailAt: string | null;
+  tailKnown: boolean;
 }
 
 export interface ChatActivityInput {
@@ -215,10 +218,14 @@ export interface LaunchTrack {
   launch: ChatLaunch | null;
 }
 
+/**
+ * `tailAt` is the tail's newest record time: null for an empty transcript,
+ * undefined while no tail has loaded.
+ */
 export function trackLaunch(
   previous: LaunchTrack,
   status: SessionStatus,
-  tailAt: string | null,
+  tailAt: string | null | undefined,
   now: number,
 ): LaunchTrack {
   const before = previous.status;
@@ -226,10 +233,23 @@ export function trackLaunch(
     before === null
       ? status === 'starting'
       : status !== before && (status === 'starting' || (!live(before) && live(status)));
-  if (begins) return { status, launch: { at: now, settled: status === 'waiting_input', tailAt } };
+  if (begins)
+    return {
+      status,
+      launch: {
+        at: now,
+        settled: status === 'waiting_input',
+        tailAt: tailAt ?? null,
+        tailKnown: tailAt !== undefined,
+      },
+    };
   const launch = previous.launch;
   if (launch === null || launch.settled) return { status, launch };
-  const settled = status === 'waiting_input' || (tailAt !== null && tailAt !== launch.tailAt);
+  if (status === 'waiting_input') return { status, launch: { ...launch, settled: true } };
+  if (tailAt === undefined) return { status, launch };
+  // The first tail after a launch that began without one: its baseline.
+  if (!launch.tailKnown) return { status, launch: { ...launch, tailAt, tailKnown: true } };
+  const settled = tailAt !== null && tailAt !== launch.tailAt;
   return { status, launch: settled ? { ...launch, settled: true } : launch };
 }
 

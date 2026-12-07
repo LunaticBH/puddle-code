@@ -304,7 +304,10 @@ export function ChatPane({
 
   // What Claude is doing (C17, roadmap 3.9). A launch that has not settled
   // in time blocks Send until the guard reads Claude's composer.
-  const launch = useChatLaunch(session.status, snapshot.tail?.last_at ?? null);
+  const launch = useChatLaunch(
+    session.status,
+    snapshot.tail === null ? undefined : snapshot.tail.last_at,
+  );
   const now = Date.now();
   const activityInput: ChatActivityInput = {
     status: session.status,
