@@ -230,6 +230,24 @@ All runs in the WSL (Linux) clone of `chat-mode`.
 - The states page and the phone page have no terminal, so their composer shows "Reconnecting. Your draft stays here." with Send dimmed. A ready composer beside a banner was not pictured.
 - Not covered by this batch: a real Claude Code session, a real daemon, the Electron shell, Windows, the remote app and a screen reader. No message has been sent to a real Claude from the chat. The composer and dialog screens the guard reads are synthetic guesses (facts R9, R16 to R19, R24 and R28).
 
+### C18 to C20 (2026-12-07, same clone)
+
+- Nine commits from `6e127088` to `067bd4d6`. Each package was built test-first, reviewed by a second reader and repaired. All eight review findings were real and are fixed. C18 moves the protocol to 28.49 with the optional `agent` query parameter. C19 and C20 change no wire shape. There is no migration.
+- This batch adds three things. A subagent's own conversation opens inside its call. Fenced HTML and SVG render inline in a sandboxed frame, and links to Claude artifacts become cards. The local phone layout shows the chat beside the terminal.
+- Every command ran inside WSL. Nothing ran on the Windows side, and the browser checks used headless Chromium only.
+- At `067bd4d6`: `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 807 test files passed, 5 failed and 16 skipped. 6384 tests passed, 6 failed and 43 skipped.
+- Four failing files are in the recorded baseline: `web test/ports/forward-link.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts`, `daemon test/huddle/authoring/executable.test.ts` and `daemon test/agents/claude-code/transcript-io.test.ts`.
+- The fifth is `daemon test/host/removal/coordinator-process.test.ts`, again with `SqliteError: database is locked` at `runtime/resources/host/ledger.ts:134`. Run alone at this tip it passed 3 of 3.
+- An earlier full run of the same tip, by the batch's own check, failed in three other files and passed this one. Two are recorded classes: `huddle/controller/removal` (database is locked) and `runtime/lifecycle/agent-launch` (a wait timeout). The third was new to this list: `daemon test/huddle/operations/dispatcher.test.ts` failed once with "Huddle adoption observation timed out" from `test/helpers/huddle/controller.ts:23`. Run alone it passed 5 of 5. That is the same timing failure already recorded for `huddle/triggers/completions/execution`. It did not fail in the second full run.
+- `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. The failure is the recorded upstream one in `e2e/updates/frontend-inspection.test.ts`.
+- All fifteen chat browser scripts pass at `067bd4d6` in one run: the twelve from the last batch and `chat-subagent`, `chat-frames` and `chat-phone`.
+- Their screenshots were read in light and dark at desktop and phone widths.
+  - Subagent: the open call shows a muted "Subagent conversation" line with the subagent's turns indented below it, with no box of their own.
+  - Frames: each block keeps the soft code fill, with the language at the left and "Show code" at the right. The frame and the SVG sit on a white page ground, so they read white in dark mode. A viewport-sized document holds a 400 pixel frame. A block without a live frame shows its code with "Preview" and "Copy". Artifact cards are filled rows without borders, with the kind above the id.
+  - Phone: the session picker takes the first row and reads "Synthetic Claude session · waiting". The chat and terminal switch and Review sit on the row below. The chat shows prose, maths and a code block in one column, pending bubbles at the right and the chat composer at the bottom with no terminal keys. The terminal view shows the key strip and the phone composer, holding the draft typed in the chat.
+- Not covered by this batch: a real Claude Code session, a real daemon, the Electron shell, Windows, the remote app, a real phone and a screen reader. The subagent file layout (fact R6) and the artifact address shapes (fact R23) are unconfirmed. The remote app has no chat yet, and that work now sits in C33.
+
 ## Not tested
 
 - The script has not been run on a real Claude Code session. R1 to R7 need the owner and one signed-in account.
