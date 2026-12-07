@@ -406,6 +406,37 @@ describe('Windows-spelt native directories', () => {
     ]);
   });
 
+  it('never guesses between Gemini projects that spell one Windows directory differently', () => {
+    const cfg = mkdtempSync(join(tmpdir(), 'gm-cfg-'));
+    const dir = join(cfg, '.gemini');
+    for (const name of ['old', 'new', 'same'])
+      mkdirSync(join(dir, 'tmp', name, 'chats'), { recursive: true });
+    const write = (projects: Record<string, string>) =>
+      writeFileSync(join(dir, 'projects.json'), JSON.stringify({ projects }));
+    // An older CLI's key comes first in the file; the lower-cased key Gemini
+    // writes on Windows names the current project and wins whatever the order.
+    write({ 'C:\\Users\\Me\\Projects\\wt': 'old', 'c:\\users\\me\\projects\\wt': 'new' });
+    expect(geminiChatsDir(cfg, 'C:/Users/Me/Projects/wt', 'win32')).toBe(
+      join(dir, 'tmp', 'new', 'chats'),
+    );
+    expect(geminiChatsDir(cfg, 'C:\\USERS\\me\\Projects\\wt\\', 'win32')).toBe(
+      join(dir, 'tmp', 'new', 'chats'),
+    );
+    // With no lower-cased key among differing names, discovery refuses.
+    write({ 'C:\\Users\\Me\\Projects\\wt': 'old', 'C:/Users/Me/Projects/wt': 'new' });
+    expect(geminiChatsDir(cfg, 'c:\\users\\ME\\projects\\wt', 'win32')).toBeNull();
+    // Several spellings that agree on the project name are not ambiguous.
+    write({ 'C:\\Users\\Me\\Projects\\wt': 'same', 'C:/Users/Me/Projects/wt': 'same' });
+    expect(geminiChatsDir(cfg, 'c:\\users\\ME\\projects\\wt', 'win32')).toBe(
+      join(dir, 'tmp', 'same', 'chats'),
+    );
+    // POSIX stays exact.
+    expect(geminiChatsDir(cfg, 'C:/Users/Me/Projects/wt', 'linux')).toBe(
+      join(dir, 'tmp', 'same', 'chats'),
+    );
+    expect(geminiChatsDir(cfg, 'c:\\users\\ME\\projects\\wt', 'linux')).toBeNull();
+  });
+
   it('joins the OpenCode headless XDG roots natively on Windows and keeps the POSIX text', () => {
     const context = (configDir: string) =>
       ({

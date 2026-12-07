@@ -4,7 +4,7 @@ import { geminiRuntimeAssets } from './runtime-assets.js';
 import { geminiHistory } from './history.js';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import type { AgentAdapter } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { sameNativeCwd } from '../native-cwd.js';
@@ -208,9 +208,7 @@ export function geminiChatsDir(
     const map = (JSON.parse(raw) as { projects?: Record<string, string> }).projects ?? {};
     name =
       map[worktreePath] ??
-      (platform === 'win32'
-        ? Object.entries(map).find(([cwd]) => sameNativeCwd(cwd, worktreePath, platform))?.[1]
-        : undefined);
+      (platform === 'win32' ? windowsProjectName(map, worktreePath) : undefined);
   } catch {
     return null;
   }
@@ -224,6 +222,25 @@ export function geminiChatsDir(
     if (existsSync(candidate)) return candidate;
   }
   return null;
+}
+
+/**
+ * The Windows fallback for `geminiChatsDir`. Several keys can name one
+ * directory (an older CLI kept the original spelling, a newer one the
+ * lower-cased form). Keys that agree on a project name are not ambiguous;
+ * when they differ, only the lower-cased normalised form Gemini writes on
+ * Windows is taken, and otherwise discovery refuses rather than reading
+ * whichever stale project happens to come first in the file.
+ */
+function windowsProjectName(map: Record<string, string>, worktreePath: string): string | undefined {
+  const matches = Object.entries(map).filter(([cwd]) => sameNativeCwd(cwd, worktreePath, 'win32'));
+  const names = new Set(matches.map(([, name]) => name));
+  if (names.size <= 1) return matches[0]?.[1];
+  const normalised = win32.normalize(worktreePath);
+  const lowered = (
+    normalised.length > 3 ? normalised.replace(/\\+$/, '') : normalised
+  ).toLowerCase();
+  return matches.find(([cwd]) => cwd === lowered)?.[1];
 }
 
 function safeReaddir(dir: string): string[] {

@@ -226,7 +226,8 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
     stores stay where each CLI keeps them. Working directories an agent records (Claude's
     transcripts, Codex's thread index, Gemini CLI's `projects.json` keys, which it lower-cases
     there, and OpenCode's session directories) are matched without the `\\?\` prefix, ignoring
-    separators and case, and an exact Gemini key still wins. OpenCode's four XDG roots, headless
+    separators and case, and an exact Gemini key still wins. When several Gemini keys name one
+    directory with different projects, only the lower-cased key is taken, else none. OpenCode's four XDG roots, headless
     turns included, are joined natively under the account directory, and that relocation is the
     account's credential boundary, so OpenCode has no Windows support claim until a signed-in run
     shows `auth.json` under the account's `XDG_DATA_HOME`. Conversation sharing uses directory junctions and never
