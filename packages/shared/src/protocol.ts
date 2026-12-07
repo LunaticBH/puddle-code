@@ -390,7 +390,9 @@
 // 28.36: optional desktop profile registration and profile-scoped notification claims.
 // 28.37: Windows daemons refuse an interactive first prompt too long for a command line
 // with 400 `prompt_too_long`.
-export const PROTOCOL_VERSION = { major: 28, minor: 37 } as const;
+// 28.38: Windows daemons answer 400 `unsafe_repository` for git's safe.directory refusal, and
+// `worktree_busy` gains `details.cause: 'open_handle'` for a worktree held open on Windows.
+export const PROTOCOL_VERSION = { major: 28, minor: 38 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

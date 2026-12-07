@@ -15,7 +15,9 @@ import {
   pullRepository,
   pushRepository,
   stagePaths,
+  unsafeRepository,
   unstagePaths,
+  withPathspecs,
 } from '../../src/worktrees/repositories.js';
 import { cloneRepo, commitFile, initRepo, sh } from '../helpers/git-fixtures.js';
 
@@ -149,7 +151,10 @@ describe('source-control mutations and baselines', () => {
   it('handles partial staging, literal pathspecs, commit, unstage, and conflicts', async () => {
     const repo = initRepo();
     cleanup.push(repo);
-    const magic = ':(glob)literal.txt';
+    // NTFS cannot store `:`. Windows uses wildcard magic it can store instead,
+    // with a decoy the wildcard would also match unless paths stay literal.
+    const magic = process.platform === 'win32' ? '[x]literal.txt' : ':(glob)literal.txt';
+    if (process.platform === 'win32') writeFileSync(join(repo, 'xliteral.txt'), 'decoy\n');
     const dash = '-dash.txt';
     writeFileSync(join(repo, magic), 'magic\n');
     writeFileSync(join(repo, dash), 'dash\n');
@@ -191,6 +196,62 @@ describe('source-control mutations and baselines', () => {
     await stagePaths(repo, repo, ['README.md']);
     status = await gitRepositories(repo);
     expect(status.repositories[0]?.conflicts).toEqual([]);
+  });
+
+  it('stages and unstages more paths than a Windows command line can carry', async () => {
+    const repo = initRepo();
+    cleanup.push(repo);
+    const names = Array.from({ length: 400 }, (_, i) => `${'deep-name-'.repeat(10)}${i}.txt`);
+    for (const name of names) writeFileSync(join(repo, name), `${name}\n`);
+    expect(names.join(' ').length).toBeGreaterThan(32_767);
+    await stagePaths(repo, repo, names);
+    expect((await gitRepositories(repo)).repositories[0]?.staged).toHaveLength(names.length);
+    await unstagePaths(repo, repo, names);
+    expect((await gitRepositories(repo)).repositories[0]?.staged).toEqual([]);
+  });
+
+  it('passes literal pathspecs on stdin under the Windows rules, on any host', async () => {
+    const repo = initRepo();
+    cleanup.push(repo);
+    const paths = ['a b.txt', '-dash.txt', '[x].txt'];
+    for (const name of [...paths, 'x.txt']) writeFileSync(join(repo, name), `${name}\n`);
+    await withPathspecs(repo, ['--literal-pathspecs', 'add', '-A'], paths, 'win32');
+    const staged = (await gitRepositories(repo)).repositories[0]?.staged.map((entry) => entry.path);
+    expect(staged?.sort()).toEqual([...paths].sort()); // the decoy x.txt stays unstaged
+  });
+
+  it('commits a message longer than a Windows command line', async () => {
+    const repo = initRepo();
+    cleanup.push(repo);
+    writeFileSync(join(repo, 'long.txt'), 'long\n');
+    await stagePaths(repo, repo, ['long.txt']);
+    const message = `subject\n\n${'a body line that keeps going\n'.repeat(2000)}`;
+    expect(message.length).toBeGreaterThan(32_767);
+    const head = await commitRepository(repo, repo, message, false);
+    expect(sh(repo, 'log', '-1', '--format=%B', head)).toBe(message.trim());
+  });
+
+  it('maps a git safe.directory refusal to unsafe_repository on Windows only', async () => {
+    const repo = initRepo();
+    cleanup.push(repo);
+    // Git's own switch for a repository owned by another account; nothing global is changed.
+    const refusal = await gitExec
+      .git(['rev-parse', '--git-dir'], {
+        cwd: repo,
+        env: { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' },
+      })
+      .catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(gitExec.GitError);
+    expect(unsafeRepository(refusal, 'win32')).toMatchObject({
+      status: 400,
+      code: 'unsafe_repository',
+      message: expect.stringContaining('safe.directory'),
+    });
+    expect(unsafeRepository(refusal, 'linux')).toBeNull();
+    expect(unsafeRepository(refusal, 'darwin')).toBeNull();
+    const other = new gitExec.GitError(['status'], 128, 'fatal: not a git repository');
+    expect(unsafeRepository(other, 'win32')).toBeNull();
+    expect(unsafeRepository(new Error('safe.directory'), 'win32')).toBeNull();
   });
 
   it('reads HEAD and index independently across renames, ignored files, and nested repos', async () => {

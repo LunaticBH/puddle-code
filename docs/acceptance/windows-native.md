@@ -1817,3 +1817,79 @@ passed whole.
 Not covered: everything listed as not verified under S3-7, S3-8 and S3-9 above still stands. No
 real agent CLI other than Claude Code is installed here, MiKTeX, Conda, Jupyter and PowerShell 7
 are absent, and no junction was tried on a network volume.
+
+### S3-10 Git through git.exe, safe fetches and worktree removal
+
+Built on top of `66cd2de1`, carrying the fork's `git/exec.ts`, `worktrees/windows-removal.ts`, the
+`repos.ts`, `manager.ts`, `repositories.ts`, `search.ts` and `worktree-git.ts` hunks and the tests
+`git/exec`, `fetch-environment`, `repositories`, `worktree-prune` and `worktree-git-routes` (at
+the fork tip `fork/windows-port`), merged with upstream's abort, timeout and close handling:
+
+- `git/exec.ts`: on Windows every git call runs the `git.exe` or `git.com` found on `PATH`
+  (`gitExecutable`, never the working directory, cached per `PATH`) with `-c core.longpaths=true`
+  in front of the caller's argv (`gitArgv`), and `GitError.args` keeps the caller's argv. A new
+  `input` option writes git's stdin and ignores a stream error when git exits before reading it.
+  `backgroundGitEnv` switches credential prompts off on Windows. `gitExecFileCall` is the exact
+  call `git()` makes, and on POSIX it is upstream's call unchanged. `gitWindowsHide` (S3-W) is
+  kept.
+- `worktrees/repositories.ts`: pathspec lists go to git on stdin on Windows (`withPathspecs`), a
+  commit message too (`commit -F -`), and `unsafeRepository` maps git's `safe.directory`
+  refusal to `400 unsafe_repository`, matched on the config key, on Windows only. `POST
+/api/repos` and the source-control mutation routes use it.
+- `worktrees/manager.ts`: an injectable `platform`. Paths compare through a new `identity`
+  (lower-cased canonical native paths on Windows, `realOf` on POSIX), and `realOf` still keys
+  `hasUnreleasedWorktree`. Other worktrees are listed in native canonical form. A Windows
+  removal first proves nothing holds the tree open by renaming it aside and back
+  (`assertNotHeldOpen`), else `409 worktree_busy` with `details.cause: 'open_handle'`, and a
+  leftover tree after git dropped the registration is removed with retries or reported busy.
+  Unattended fetches use `backgroundGitEnv`, and `fetchRepo(repo, { interactive: true })` (the
+  Fetch now route) keeps the inherited environment. `info/exclude` is read through CRLF lines.
+- `http/routes/repos.ts`: native absolute check, canonical registration matched without case,
+  prune matching through canonical paths, and the onboarding watch released before a Windows
+  prune (a new optional `onboarding` in the app's dependencies).
+- `worktree-git.ts`: `gitRelativePath` works in `path.posix` and reads either separator on
+  Windows, so `file-at`, `index-file` and `git-original` no longer refuse every path there.
+  `worktrees/search.ts` drops the carriage return of CRLF matches on Windows.
+- Wire: application 28.38 (`unsafe_repository`, and the `worktree_busy` open-handle cause, both
+  Windows daemons only), with `PROTOCOL.md`, the shared test, SPEC (§6 repos and source-control
+  routes, §8 prune), `docs/windows.md` decisions 11 and 12 and the changelog.
+
+Tests:
+
+- Every OS: `gitExecFileCall` for linux and darwin deep-equals upstream's call (bare `git`, the
+  caller's argv, the same option object), and `git-exec-console.test.ts` spies on `execFile` and
+  checks the argv each platform receives. `gitArgv`, `gitExecutable` and `backgroundGitEnv` under
+  injected platforms, stdin input, a 4,000-path stdin that git never reads because of a held
+  `index.lock`, `withPathspecs` under the Windows rules on any host, 400 paths staged and
+  unstaged, a commit message longer than 32,767 characters, `unsafeRepository` with a real git
+  refusal (git's `GIT_TEST_ASSUME_DIFFERENT_OWNER=1` on that one call) giving null on linux and
+  darwin, `gitRelativePath` for both platforms, and the fetch environments for an injected win32
+  and linux manager. A running-session prune refusal carries no details.
+- Windows, real (`C:\Program Files\Git\cmd\git.exe`, Git 2.51.0): a `git.exe` planted in the
+  working directory is never run, by `git()` or `gitBuffer()`. A session worktree with a file
+  path over 260 characters is created, clean, and removed. A node child whose working directory
+  is in the worktree gets `worktree_busy` with the open-handle cause and leaves the worktree
+  registered and complete, then the prune succeeds once it exits. `POST /api/repos` answers
+  `unsafe_repository` for git's refusal and registers once without it, and a lower-cased `/`
+  spelling of a registered path returns the same repository. A CRLF search match loses its
+  carriage return, and an aborted real git rejects only after it closes.
+- The upstream abort case uses a POSIX shebang stand-in for git and skips on Windows with that
+  reason. Fixture repositories set `core.autocrlf=false` on Windows, since this machine's global
+  `core.autocrlf=true` checked them out with CRLF. The literal-pathspec cases use `[x]literal.txt`
+  and `[k]eep.txt` on Windows, names NTFS can store whose wildcard would match a decoy.
+
+Run on Windows: typecheck, lint and build pass, the shared tests pass (447 passed, 14 skipped), and
+the gate passes in three parts (321 files, 2443 tests passed, 99 skipped), each part first time.
+Six files joined the gate: `worktrees/fetch-environment`, `worktrees/git-exec`,
+`worktrees/repositories`, `worktrees/restore`, `worktrees/windows-git` and
+`http/worktree-git-routes`. The window watcher logged nothing during the runs and no test process
+was left running. `sessions/migration/service`, `sessions/onboarding-pause`,
+`sessions/runtime/service` and `sessions/session-refs` already pass on Windows at `66cd2de1` and
+were not added here.
+
+Not verified: the every-OS cases on Linux and macOS are to be run there (the `safe.directory` case
+needs a git that honours `GIT_TEST_ASSUME_DIFFERENT_OWNER`, 2.35.2 or newer). A repository really
+owned by another account, and Git Credential Manager signing a user in on Fetch now, are manual
+checks that need another account or a signed-in remote. The other worktree route files
+(`worktree-files-routes`, `worktree-fs-ops-routes`, `worktree-routes`, `file-transfer`) still fail
+on Windows and belong to S3-11.

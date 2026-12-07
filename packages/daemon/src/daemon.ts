@@ -694,6 +694,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         puddlang,
         huddles,
         huddleExecution,
+        onboarding,
       },
       ws: { gateway, upgradeWebSocket },
     });

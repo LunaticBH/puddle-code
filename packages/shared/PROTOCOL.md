@@ -42,6 +42,21 @@ refused for dispatch, and its removal is never taken as proven. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
 remote framing and database versions are unchanged.
 
+Application **28.38** adds two git refusals, sent only by Windows daemons. The error code
+`unsafe_repository` (400) answers `POST /api/repos` and the source-control mutation routes
+under `/api/worktrees/:sid/git-*` when git refuses a repository through its `safe.directory`
+ownership check (common there for a repository on another drive, a share, or one created by
+an elevated process). It is recognised by the untranslated config key `safe.directory` in
+git's message, and the message is git's own, including the `git config --global --add
+safe.directory` command that trusts the repository. Those requests answered
+`not_a_git_repo` (400) and `git_failed` (409) before. `worktree_busy` (409) on
+`DELETE /api/repos/:id/worktrees` gains `details: { cause: 'open_handle' }` when another
+programme holds a file, a watch or a working directory inside the worktree: the daemon proves
+the tree can go before git deletes anything, so the worktree is left registered and intact.
+The existing refusal for a running session keeps no details. POSIX daemons never send either.
+Clients show the message as they show any other error. No runtime, database or
+remote-framing version changes.
+
 Application **28.37** adds the error code `prompt_too_long` (400) to `POST /api/sessions`
 and `POST /api/sessions/:id/handoff`, sent only by Windows daemons. An interactive agent
 there receives its first prompt as one command-line argument, and Windows caps a command

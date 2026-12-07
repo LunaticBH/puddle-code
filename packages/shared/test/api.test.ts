@@ -32,8 +32,26 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.37 for the Windows first-prompt refusal', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 37 });
+  it('declares protocol 28.38 for the Windows git refusals', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 38 });
+  });
+
+  it('carries unsafe_repository and the open-handle worktree_busy in the error envelope', () => {
+    const unsafe = errorResponseSchema.parse({
+      error: {
+        code: 'unsafe_repository',
+        message: "fatal: detected dubious ownership in repository at 'C:/x/repo'",
+      },
+    });
+    expect(unsafe.error.code).toBe('unsafe_repository');
+    const busy = errorResponseSchema.parse({
+      error: {
+        code: 'worktree_busy',
+        message: 'files in C:/x are open in another program',
+        details: { cause: 'open_handle' },
+      },
+    });
+    expect(busy.error).toMatchObject({ code: 'worktree_busy', details: { cause: 'open_handle' } });
   });
 
   it('carries the Windows prompt_too_long refusal in the ordinary error envelope', () => {

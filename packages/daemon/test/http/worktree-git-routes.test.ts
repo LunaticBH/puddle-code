@@ -14,6 +14,7 @@ import {
 } from '@puddle/shared';
 import { sessionRoutes } from '../../src/http/routes/sessions.js';
 import { worktreeRoutes } from '../../src/http/routes/worktrees/worktrees.js';
+import { gitRelativePath } from '../../src/http/routes/worktrees/worktree-git.js';
 import { ApiError } from '../../src/http/errors.js';
 import { cloneRepo, commitFile, sh } from '../helpers/git-fixtures.js';
 import { fixture, waitFor, type Fixture } from '../helpers/daemon-fixtures.js';
@@ -347,6 +348,8 @@ describe('protocol 15.3 repository-aware source control routes', () => {
   });
 });
 
+const CRLF = String.fromCharCode(13, 10);
+
 describe('GET /api/worktrees/:sid/search', () => {
   let sid: string;
   let worktree: string;
@@ -368,6 +371,22 @@ describe('GET /api/worktrees/:sid/search', () => {
     expect(alpha.matches[0]!.line).toBe(1);
     expect(alpha.matches[0]!.text).toContain('authenticate');
   });
+
+  it.runIf(process.platform === 'win32')(
+    'drops the carriage return of CRLF lines from matches on Windows',
+    async () => {
+      writeFileSync(
+        join(worktree, 'src', 'crlf.txt'),
+        'first crlfneedle line' + CRLF + 'second' + CRLF,
+      );
+      const body = searchResponseSchema.parse(
+        await (await search(sid, { q: 'crlfneedle' })).json(),
+      );
+      expect(body.content.find((f) => f.path === 'src/crlf.txt')?.matches).toEqual([
+        { line: 1, text: 'first crlfneedle line' },
+      ]);
+    },
+  );
 
   it('matches file names (untracked files included)', async () => {
     const res = await search(sid, { q: 'alpha' });
@@ -637,6 +656,8 @@ describe('GET /api/sessions/:id — git_summary', () => {
   });
 
   it('is null once the worktree dir is removed', async () => {
+    // Windows cannot delete a directory that the live agent uses as its cwd.
+    if (process.platform === 'win32') await fx.service.kill(sid);
     rmSync(worktree, { recursive: true, force: true });
     const res = await app.request(`/api/sessions/${sid}`);
     expect(res.status).toBe(200);
@@ -664,11 +685,43 @@ describe('worktree-git: shared error conditions', () => {
   it('409s every endpoint once the worktree is gone from disk', async () => {
     const { sid, worktree } = await newSession('worktree-missing target');
     const sha = sh(worktree, 'rev-parse', 'HEAD');
+    // Windows cannot delete a directory that the live agent uses as its cwd.
+    if (process.platform === 'win32') await fx.service.kill(sid);
     rmSync(worktree, { recursive: true, force: true });
 
     expect((await diff(sid)).status).toBe(409);
     expect((await fileAt(sid, 'HEAD', 'README.md')).status).toBe(409);
     expect((await logReq(sid)).status).toBe(409);
     expect((await show(sid, sha)).status).toBe(409);
+  });
+});
+
+describe('git blob paths', () => {
+  it('keeps the POSIX rules on POSIX', () => {
+    for (const platform of ['linux', 'darwin'] as const) {
+      expect(gitRelativePath('src/a.ts', platform)).toBe('src/a.ts');
+      expect(gitRelativePath('src/../b.ts', platform)).toBe('b.ts');
+      expect(gitRelativePath('', platform)).toBe('');
+      expect(() => gitRelativePath('/etc/passwd', platform)).toThrow(/relative/);
+      expect(() => gitRelativePath('../x', platform)).toThrow(/escapes/);
+    }
+  });
+
+  it('reads either separator on Windows and answers the git spelling', () => {
+    expect(gitRelativePath('src/a.ts', 'win32')).toBe('src/a.ts');
+    expect(gitRelativePath(String.raw`src\deep\a.ts`, 'win32')).toBe('src/deep/a.ts');
+    expect(gitRelativePath(String.raw`src\..\b.ts`, 'win32')).toBe('b.ts');
+    expect(gitRelativePath('', 'win32')).toBe('');
+    for (const escape of [
+      String.raw`C:\x`,
+      'c:x',
+      '/x',
+      String.raw`\x`,
+      String.raw`\\server\share\x`,
+    ]) {
+      expect(() => gitRelativePath(escape, 'win32')).toThrow(/relative/);
+    }
+    expect(() => gitRelativePath(String.raw`..\x`, 'win32')).toThrow(/escapes/);
+    expect(() => gitRelativePath('a/../../x', 'win32')).toThrow(/escapes/);
   });
 });

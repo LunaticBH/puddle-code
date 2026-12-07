@@ -45,6 +45,7 @@ import { hostRoutes } from './routes/host.js';
 import { profileRoutes } from './routes/profiles.js';
 import { projectRoutes } from './routes/projects.js';
 import { repoRoutes } from './routes/repos.js';
+import type { MarkerFileSync } from '../sessions/onboarding.js';
 import { layoutRoutes } from './routes/layouts.js';
 import { latexRoutes } from './routes/execution/latex.js';
 import { scratchpadRoutes } from './routes/scratchpad.js';
@@ -90,6 +91,8 @@ export interface AppDeps {
     puddlang?: PuddlangService;
     huddles?: HuddleService;
     huddleExecution?: HuddleExecutionService;
+    /** Onboarding marker watchers, released before a Windows worktree prune. */
+    onboarding?: Pick<MarkerFileSync, 'unwatch'>;
   };
   ws?: {
     gateway: WsGateway;

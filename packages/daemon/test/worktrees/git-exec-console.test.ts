@@ -2,7 +2,9 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 
 // Records the options of every git and agent child, and answers at once.
-const calls = vi.hoisted(() => [] as { kind: string; file: string; options: unknown }[]);
+const calls = vi.hoisted(
+  () => [] as { kind: string; file: string; args?: string[]; options: unknown }[],
+);
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   const child = () => {
@@ -12,8 +14,8 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
   return {
     ...actual,
-    execFile: (file: string, _args: string[], options: unknown, callback?: unknown) => {
-      calls.push({ kind: 'execFile', file, options });
+    execFile: (file: string, args: string[], options: unknown, callback?: unknown) => {
+      calls.push({ kind: 'execFile', file, args, options });
       const done = typeof options === 'function' ? options : callback;
       setImmediate(() => (done as (...args: unknown[]) => void)(null, 'out\n', ''));
       return child();
@@ -56,9 +58,19 @@ describe('console windows for git and agent children', () => {
     await gitBuffer(['show', 'HEAD:file'], { cwd: '/repo' });
     expect(calls).toHaveLength(2);
     for (const call of calls) {
-      expect(call.file).toBe('git');
+      // POSIX runs the bare name with the caller's argv; Windows the git.exe on PATH, long paths on.
+      if (process.platform === 'win32') {
+        expect(call.file).toMatch(/[\\/]git\.(exe|com)$/i);
+        expect(call.args?.slice(0, 2)).toEqual(['-c', 'core.longpaths=true']);
+      } else {
+        expect(call.file).toBe('git');
+      }
       expect(call.options).toMatchObject({ cwd: '/repo', windowsHide: true });
     }
+    const argv = calls.map((call) =>
+      process.platform === 'win32' ? call.args?.slice(2) : call.args,
+    );
+    expect(argv).toEqual([['status'], ['show', 'HEAD:file']]);
   });
 
   it('lets git share a console this process has on Windows, and keeps hiding on POSIX', async () => {

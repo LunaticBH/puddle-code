@@ -7,18 +7,21 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { Repo, WorktreeInfo } from '@puddle/shared';
+import { normaliseHostPath, type Repo, type WorktreeInfo } from '@puddle/shared';
 import type { RepoStore } from '../db/stores/repos.js';
 import type { SessionStore } from '../db/stores/sessions.js';
-import { git } from '../git/exec.js';
+import { backgroundGitEnv, git } from '../git/exec.js';
 import { resolveDefaultBaseBranch } from '../git/base-branch.js';
 import { gitMutexKey, type KeyedMutex } from '../git/mutex.js';
+import { canonicalHostPath } from '../host-path.js';
 import { ApiError } from '../http/errors.js';
 import type { PuddlePaths } from '../paths.js';
 import { memorableName } from './names.js';
 import { promptSlug, slugify } from './slug.js';
+import { assertNotHeldOpen, worktreeBusy } from './windows-removal.js';
 
 export interface CreateWorktreeResult {
   worktreePath: string;
@@ -30,6 +33,8 @@ export interface CreateWorktreeResult {
 }
 
 export class WorktreeManager {
+  private readonly platform: NodeJS.Platform;
+
   constructor(
     private readonly deps: {
       paths: PuddlePaths;
@@ -38,8 +43,12 @@ export class WorktreeManager {
       repos: RepoStore;
       sessions: SessionStore;
       runtimes?: RuntimeStore;
+      /** Path identity, removal and fetch rules; the host's own by default. */
+      platform?: NodeJS.Platform;
     },
-  ) {}
+  ) {
+    this.platform = deps.platform ?? process.platform;
+  }
 
   /** Share the manager's canonical common-dir lock with source-control routes. */
   async runGitMutation<T>(repoRoot: string, run: () => Promise<T>): Promise<T> {
@@ -201,17 +210,29 @@ export class WorktreeManager {
   }
 
   /**
+   * A path's identity for comparisons. POSIX keeps `realOf`. Windows compares
+   * canonical native paths without case, so git's `C:/Users/...` listing, a
+   * stored `C:\Users\...` and a registration typed in another case are one
+   * worktree (JS `realpathSync` keeps the input's case there).
+   */
+  private identity(p: string): string {
+    if (this.platform !== 'win32') return this.realOf(p);
+    return canonicalHostPath(p, 'win32').toLowerCase();
+  }
+
+  /**
    * Every git worktree currently checked out for this repo. The primary (main
    * working tree) reports the repo's own clone path verbatim, and any worktree
    * a session already uses reports that session's stored path — so the paths
    * here match `sessions.worktree_path` byte-for-byte (avoiding symlink drift)
-   * and can be handed straight back as `join_worktree`.
+   * and can be handed straight back as `join_worktree`. Any other worktree is
+   * git's own spelling, made canonical on Windows (git prints `C:/x` there).
    */
   async listWorktrees(repo: Repo): Promise<WorktreeInfo[]> {
     const raw = await git(['worktree', 'list', '--porcelain'], { cwd: repo.path });
-    const primaryReal = this.realOf(repo.path);
+    const primaryReal = this.identity(repo.path);
     const sessionByReal = new Map(
-      this.deps.sessions.allWorktreePaths().map((p) => [this.realOf(p), p]),
+      this.deps.sessions.allWorktreePaths().map((p) => [this.identity(p), p]),
     );
 
     const out: WorktreeInfo[] = [];
@@ -220,9 +241,11 @@ export class WorktreeManager {
     let bare = false;
     const flush = () => {
       if (path && !bare) {
-        const real = this.realOf(path);
+        const real = this.identity(path);
         const isPrimary = real === primaryReal;
-        const canonical = isPrimary ? repo.path : (sessionByReal.get(real) ?? path);
+        const canonical = isPrimary
+          ? repo.path
+          : (sessionByReal.get(real) ?? canonicalHostPath(path, this.platform));
         out.push({ path: canonical, branch, is_primary: isPrimary });
       }
       path = null;
@@ -310,8 +333,8 @@ export class WorktreeManager {
   async joinWorktree(opts: { repo: Repo; worktreePath: string }): Promise<CreateWorktreeResult> {
     const { repo } = opts;
     return this.runGitMutation(repo.path, async () => {
-      const wanted = this.realOf(opts.worktreePath);
-      const match = (await this.listWorktrees(repo)).find((w) => this.realOf(w.path) === wanted);
+      const wanted = this.identity(opts.worktreePath);
+      const match = (await this.listWorktrees(repo)).find((w) => this.identity(w.path) === wanted);
       if (!match) {
         throw ApiError.badRequest('unknown_worktree', 'not a worktree of this repository');
       }
@@ -347,7 +370,7 @@ export class WorktreeManager {
       };
       // Never remove the repo's own clone — a shared session may have landed in
       // it (SPEC §4), but it is the user's checkout, not a puddle worktree.
-      if (this.realOf(opts.worktreePath) === this.realOf(opts.repo.path)) return;
+      if (this.identity(opts.worktreePath) === this.identity(opts.repo.path)) return;
       assertReleased();
       if (!existsSync(opts.worktreePath)) {
         await git(['worktree', 'prune'], { cwd: opts.repo.path }).catch(() => undefined);
@@ -361,17 +384,55 @@ export class WorktreeManager {
       }
       assertReleased();
       const args = ['worktree', 'remove', ...(opts.force ? ['--force'] : []), opts.worktreePath];
+      if (this.platform === 'win32') {
+        await this.removeOnWindows(opts.repo, opts.worktreePath, args);
+        return;
+      }
       await git(args, { cwd: opts.repo.path });
     });
+  }
+
+  /**
+   * `git worktree remove` once nothing holds the tree open (see
+   * `assertNotHeldOpen`). Should a handle appear in between, git fails after
+   * dropping the registration; the leftover tree is then removed with
+   * retries, or reported as busy, and never left registered but half-deleted.
+   */
+  private async removeOnWindows(repo: Repo, worktreePath: string, args: string[]): Promise<void> {
+    assertNotHeldOpen(worktreePath);
+    try {
+      await git(args, { cwd: repo.path });
+      return;
+    } catch (error) {
+      // Read again after the await: git may have dropped the registration.
+      const wanted = this.identity(worktreePath);
+      const registered = (await this.listWorktrees(repo)).some(
+        (w) => this.identity(w.path) === wanted,
+      );
+      // Still registered: git refused before deleting anything (dirty, locked).
+      if (registered || !existsSync(worktreePath)) throw error;
+    }
+    try {
+      // Linear backoff: about 1.5 s in all before the tree is reported busy.
+      rmSync(worktreePath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      throw worktreeBusy(worktreePath);
+    } finally {
+      await git(['worktree', 'prune'], { cwd: repo.path }).catch(() => undefined);
+    }
   }
 
   async isClean(worktreePath: string): Promise<boolean> {
     return (await git(['status', '--porcelain'], { cwd: worktreePath })) === '';
   }
 
-  /** Mutexed fetch for project-open, periodic and manual fetches. Throws on failure. */
-  fetchRepo(repo: Repo): Promise<void> {
-    return this.runGitMutation(repo.path, () => this.fetchCore(repo));
+  /**
+   * Mutexed fetch for project-open, periodic and manual fetches. Throws on
+   * failure. `interactive` (Settings' "Fetch now") keeps the inherited
+   * environment, so Git Credential Manager can sign the user in on Windows.
+   */
+  fetchRepo(repo: Repo, opts: { interactive?: boolean } = {}): Promise<void> {
+    return this.runGitMutation(repo.path, () => this.fetchCore(repo, opts));
   }
 
   /**
@@ -382,16 +443,26 @@ export class WorktreeManager {
   findOrphanWorktrees(repo: Repo): string[] {
     const dir = join(this.deps.paths.worktreesDir, String(repo.id));
     if (!existsSync(dir)) return [];
-    const known = new Set(this.deps.sessions.allWorktreePaths());
+    // Windows: a stored path that differs in case or separators is still the same directory.
+    const key =
+      this.platform === 'win32'
+        ? (path: string) => normaliseHostPath(path).toLowerCase()
+        : (path: string) => path;
+    const known = new Set(this.deps.sessions.allWorktreePaths().map(key));
     return readdirSync(dir)
       .map((name) => join(dir, name))
-      .filter((path) => !known.has(path));
+      .filter((path) => !known.has(key(path)));
   }
 
-  private async fetchCore(repo: Repo): Promise<void> {
+  /**
+   * Never prompts on Windows unless `interactive`: the other fetches run
+   * unattended (see `backgroundGitEnv`).
+   */
+  private async fetchCore(repo: Repo, opts: { interactive?: boolean } = {}): Promise<void> {
     if (!repo.fetch_enabled) return;
     if (!(await this.hasOrigin(repo))) return; // no remote → freshness degrades silently (SPEC §4)
-    await git(['fetch', 'origin'], { cwd: repo.path });
+    const env = opts.interactive ? undefined : backgroundGitEnv(this.platform);
+    await git(['fetch', 'origin'], { cwd: repo.path, env });
     this.deps.repos.setLastFetchedAt(repo.id, new Date().toISOString());
   }
 
@@ -457,7 +528,9 @@ export class WorktreeManager {
     mkdirSync(infoDir, { recursive: true });
     const excludeFile = join(infoDir, 'exclude');
     const current = existsSync(excludeFile) ? readFileSync(excludeFile, 'utf8') : '';
-    if (!current.split('\n').includes('.puddle/')) {
+    // Windows editors and autocrlf tooling leave CRLF lines; read through them.
+    const lines = current.split(this.platform === 'win32' ? /\r?\n/ : '\n');
+    if (!lines.includes('.puddle/')) {
       appendFileSync(
         excludeFile,
         (current.endsWith('\n') || current === '' ? '' : '\n') + '.puddle/\n',

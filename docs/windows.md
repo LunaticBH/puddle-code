@@ -199,11 +199,13 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
     drive root. Writes refuse names Windows cannot store (`invalid_name`); a rename or delete
     refused because the entry is open or access is denied answers `path_busy` with
     `details.cause`; a cross-drive move that cannot remove its source answers `source_not_removed`;
-    pruning a worktree with open handles answers `worktree_busy` and leaves it intact; a repository
-    refused by git `safe.directory` answers `unsafe_repository`. `GET /resolve` never opens a UNC
+    pruning a worktree with open handles answers `worktree_busy` with `details.cause: 'open_handle'`
+    and leaves it intact; a repository refused by git `safe.directory` answers `unsafe_repository`
+    (both application 28.38). `GET /resolve` never opens a UNC
     or device path outside the session's tree, and the UI never offers one as a terminal link.
-12. **Git.** `git.exe` is resolved on `PATH`, never run from a repository, and runs hidden with long
-    paths enabled. Background and create-time fetches never prompt (`GIT_TERMINAL_PROMPT=0`,
+12. **Git.** `git.exe` is resolved on `PATH`, never run from a repository, and runs with long
+    paths enabled (hidden when the daemon has no console, decision 20). Pathspec lists and commit
+    messages go to git on standard input. Background and create-time fetches never prompt (`GIT_TERMINAL_PROMPT=0`,
     `GCM_INTERACTIVE=never`); user-initiated fetches, pulls and pushes may show Git Credential
     Manager.
 13. **Agents.** Account files keep naming a stable account-wide V1 dispatcher. On Windows it is a
