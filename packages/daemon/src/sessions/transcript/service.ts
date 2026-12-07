@@ -343,12 +343,14 @@ export class TranscriptService {
 
   /**
    * A subagent's file (chat-mode C18), placed by the adapter beside the
-   * checked transcript. Its folder's real path must lie inside the real
-   * transcript's folder, the file itself must be no link (its real path sits
-   * in that folder) and keep the name the adapter gives it, and it must lie
-   * under the real profiles folder. So a link from the subagent's name, or
-   * from its folder, to anything else is refused. Its device and inode bind
-   * every later read, as for the transcript.
+   * checked transcript. Its folder's real path must be exactly the folder the
+   * adapter names for this conversation, the file itself must be no link (its
+   * real path sits in that folder) and keep the name the adapter gives it,
+   * and it must lie under the real profiles folder. So a link from the
+   * subagent's name, from its folder or from the conversation's folder to
+   * anything else, even another conversation's subagents in the same store,
+   * is refused. Its device and inode bind every later read, as for the
+   * transcript.
    */
   private async guardSubagent(
     hooks: ChatTranscriptHooks,
@@ -361,19 +363,17 @@ export class TranscriptService {
     try {
       if (candidate !== null && expected !== null) {
         const root = await realpath(this.deps.profilesDir);
-        const folder = await realpath(dirname(candidate));
+        const same = (a: string, b: string) =>
+          platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+        // The transcript's path is already real, so its own subagent folder
+        // resolves to itself only when no link sits anywhere below the store.
+        const own = dirname(candidate);
+        const folder = await realpath(own);
         const real = await realpath(candidate);
-        const name = basename(real);
-        const named =
-          platform === 'win32' ? name.toLowerCase() === expected.toLowerCase() : name === expected;
-        const inFolder =
-          platform === 'win32'
-            ? dirname(real).toLowerCase() === folder.toLowerCase()
-            : dirname(real) === folder;
         if (
-          named &&
-          inFolder &&
-          isPathWithin(dirname(transcript), folder, platform) &&
+          same(basename(real), expected) &&
+          same(folder, own) &&
+          same(dirname(real), folder) &&
           isPathWithin(root, real, platform)
         ) {
           const info = await stat(real);

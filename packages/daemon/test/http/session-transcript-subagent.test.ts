@@ -281,6 +281,28 @@ describe('GET /api/sessions/:id/transcript?agent=', () => {
     expect(code(reply.body)).toBe('transcript_unavailable');
   });
 
+  it.skipIf(!linkable)(
+    "refuses another conversation's subagents folder in the same store",
+    async () => {
+      // A sibling conversation in the same project folder, with its own subagent.
+      const other = '00000000-0000-4000-8000-0000000000c9';
+      const otherSubagents = join(storeDir, other, 'subagents');
+      await mkdir(otherSubagents, { recursive: true });
+      await writeSubagent(1, join(otherSubagents, `agent-${AGENT}.jsonl`));
+      // The session's `subagents` folder, then its whole `<ref>` folder, linked to the sibling's.
+      await rm(subagentsDir, { recursive: true });
+      await symlink(otherSubagents, subagentsDir, 'dir');
+      const viaFolder = await get(app(), `?agent=${AGENT}`);
+      expect(viaFolder.status).toBe(404);
+      expect(code(viaFolder.body)).toBe('transcript_unavailable');
+      await rm(join(storeDir, REF), { recursive: true });
+      await symlink(join(storeDir, other), join(storeDir, REF), 'dir');
+      const viaRef = await get(app(), `?agent=${AGENT}`);
+      expect(viaRef.status).toBe(404);
+      expect(code(viaRef.body)).toBe('transcript_unavailable');
+    },
+  );
+
   it('does not serve workflow subagents', async () => {
     const workflow = join(subagentsDir, 'workflows', 'run-1');
     await mkdir(workflow, { recursive: true });
