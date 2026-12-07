@@ -260,7 +260,9 @@ packages/daemon/test/sessions/conversation-share.test.ts
 packages/daemon/test/sessions/creation/caller.test.ts
 packages/daemon/test/sessions/dynamic-base-branch.test.ts
 packages/daemon/test/sessions/exit-notices.test.ts
+packages/daemon/test/sessions/handoff-budget.test.ts
 packages/daemon/test/sessions/handoff.test.ts
+packages/daemon/test/sessions/launch-prompt.test.ts
 packages/daemon/test/sessions/naming.test.ts
 packages/daemon/test/sessions/native-background.test.ts
 packages/daemon/test/sessions/native-creation.test.ts
@@ -271,6 +273,7 @@ packages/daemon/test/sessions/shared-sessions.test.ts
 packages/daemon/test/sessions/terminal-agent-monitor.test.ts
 packages/daemon/test/sessions/terminal-sessions.test.ts
 packages/daemon/test/sessions/unborn-sessions.test.ts
+packages/daemon/test/sessions/windows-prompt.test.ts
 packages/daemon/test/sessions/windows-terminal-refusal.test.ts
 packages/daemon/test/sessions/worktree-directory-target.test.ts
 packages/daemon/test/storage/atomic/directory-flush.test.ts

@@ -1591,3 +1591,72 @@ the working tree, complete for both findings. They were checked and committed by
 Run on Windows after the fixes: `agents/opencode-gemini.test.ts` and
 `agents/opencode/launch.test.ts` pass (2 files, 31 tests). Typecheck and lint pass. The whole gate
 was run again with the batch, see the re-check below.
+
+### S3-8 Shared conversation store through junctions, hand-off budget, `prompt_too_long`
+
+Built on top of `1da270cf`, carrying fork commits `469de242`, `a4471f4c`, `7c37f2df` and
+`3b44cbfc`:
+
+- Conversation sharing (`sessions/conversation-share.ts`, copied from the fork tip, unchanged
+  upstream since): Windows links store dirs with directory junctions, which need no Developer
+  Mode or elevation. A store dir is replaced only after its junction exists under a staging name
+  beside it, so an entry that cannot hold one keeps its own dir with sharing off and the reason
+  logged. A dir a live agent holds a file open in is put back as it was and adopted on a later
+  pass. Boot reconcile removes a staged junction a crash left behind, and link targets compare
+  case-insensitively there. Nothing is ever copied. The manager takes an injectable `platform`.
+- First prompt budget: the new `sessions/windows-prompt.ts` (`assertWindowsPromptFits`, on stage
+  2's `quoteWindowsArgument`) and `sessions/launch-prompt.ts` (`launchPrompt`,
+  `worktreeFreshness`). `SessionService.create` refuses an interactive first prompt whose quoted
+  launch text passes 24,000 characters with `400 prompt_too_long`, after the account and
+  permission checks and before any worktree, session row or launch intent. It measures every
+  launch text the worktree may give it (onboarding preamble with the notes, or the concurrency
+  note). Headless prompts go on stdin and are not measured. POSIX composes nothing there.
+- Hand-off (`sessions/handoff.ts`): on Windows the briefing is composed to fit the same budget
+  with the concurrency note before it (`launchPromptFor`), the git sections keep their first
+  4,000 characters each, and the transcript tail shrinks by the measured overflow. POSIX text is
+  unchanged.
+- Catalogue (`sessions/conversation-catalogue.ts`): on Windows the native cwd's worktree and the
+  listed worktrees are compared through `canonicalHostPath`/`sameHostPath`.
+- Wire: application 28.37 (`prompt_too_long`, Windows daemons only), with `PROTOCOL.md`, the
+  shared test, SPEC (§5 hand-off and shared store, §6 `POST /api/sessions` and hand-off) and the
+  changelog.
+
+Tests:
+
+- Every OS: `sessions/handoff-budget.test.ts` (the budget under injected win32, with and without
+  launch text, and the POSIX prompt for linux and darwin pinned by the SHA-256 taken from the
+  module before the change), `sessions/launch-prompt.test.ts` and `sessions/windows-prompt.test.ts`
+  (refusal under injected win32, a no-op that composes nothing on linux and darwin, quoting
+  measured). `sessions/conversation-share.test.ts` runs its manager cases twice off Windows, the
+  second time forced onto the win32 paths, and has a staged-junction case.
+- Windows, real: in `conversation-share.test.ts` the live Node fake agent's store is adopted
+  through a junction (checked with `dir /AL`) and grows through it, deleting an account and
+  removing a junction recursively leave the canonical store whole, and a store dir held open is
+  left in place with no staged junction behind, then adopted once released. In
+  `windows-prompt.test.ts` a prompt past the budget, and one that long onboarding notes push past
+  it, are refused with no row, worktree or directory left, and a joined worktree measures only the
+  concurrency note. The two `handoff.test.ts` cases skipped for S3-8 run on Windows, reading the
+  ConPTY output without escape sequences. A Windows catalogue case maps a cwd spelt in lower case
+  with `/` to its worktree.
+
+Run on Windows: typecheck, lint and build pass, the shared tests pass (54 files, 446 tests), and
+the gate passes in three parts (307 files, 2267 tests passed, 91 skipped). Three files joined the
+gate: `sessions/handoff-budget`, `sessions/launch-prompt` and `sessions/windows-prompt`. Parts
+two and three each failed once under load in files this package does not touch and passed on a
+rerun of the part: a 5 second `git init` in `huddle/triggers/git/watches`, then
+`claude-code/transcript-io`, `host/lifecycle/shutdown`, `huddle/triggers/custom/worker` and
+`runtime/windows-daemon` (`runtime_stop_unconfirmed`), then `notebooks/kernel-windows-tree`
+("timed out waiting for the whole tree"), each passing alone. `claude-code/transcript-io` also
+failed once alone at `1da270cf` without this package, so it is an existing flake. The window
+watcher logged nothing and no test process was left running. The run guard stopped a fake agent
+and its conhost left by `agents/agent-notifications.test.ts`: its second case never kills the
+session it creates, which explains the leftover of stage 2 lesson (k).
+
+Not verified: the every-OS cases on Linux and macOS are to be run there (the POSIX hand-off digest
+was taken on Windows from the unchanged module, whose POSIX output involves no platform text).
+Developer Mode is on here, so this machine also allows directory symlinks: the junction path is
+shown by `dir /AL`, not by a refusal of symlinks. A volume that cannot hold a junction (a network
+share) was not available, so that case runs only as a POSIX stand-in. The catalogue case also
+passed before the change, because Git prints the real case for `--show-toplevel`. Real Claude
+Code reading a conversation through a junction, and a real hand-off between two signed-in CLIs,
+remain manual checks.

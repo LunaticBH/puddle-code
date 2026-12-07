@@ -42,6 +42,22 @@ refused for dispatch, and its removal is never taken as proven. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
 remote framing and database versions are unchanged.
 
+Application **28.37** adds the error code `prompt_too_long` (400) to `POST /api/sessions`
+and `POST /api/sessions/:id/handoff`, sent only by Windows daemons. An interactive agent
+there receives its first prompt as one command-line argument, and Windows caps a command
+line at 32,767 characters, so the daemon measures the prompt after the launch text it may
+get (the profile's onboarding preamble with the repository's notes, or its concurrency
+note for a joined worktree), quoted as the command line quotes it, against a budget of
+24,000 characters. A longer one is refused before any worktree, session row or launch
+intent exists, and the message names the budget and how far it is exceeded. Headless agents
+receive their prompt on standard input and are not measured. A Windows hand-off composes
+its briefing to fit the same budget (the transcript tail shrinks, and the commit and
+working-tree sections keep their first 4,000 characters each), so a hand-off is refused
+only when the profile's concurrency note leaves too little room even with no transcript.
+POSIX daemons never send the
+code and compose prompts as before. Clients show the message as they show any other error.
+No runtime, database or remote-framing version changes.
+
 Application **28.36** adds optional private desktop notification-profile registration
 and an optional `profileId` on notification claims. The renderer capability-detects
 `setNotificationProfile`; older shells receive the original claim shape. Main binds

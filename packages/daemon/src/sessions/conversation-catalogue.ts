@@ -15,6 +15,7 @@ import type { RepoStore } from '../db/stores/repos.js';
 import type { SessionStore } from '../db/stores/sessions.js';
 import { git } from '../git/exec.js';
 import { gitMutexKey } from '../git/mutex.js';
+import { canonicalHostPath, sameHostPath } from '../host-path.js';
 import type { WorktreeManager } from '../worktrees/manager.js';
 import { HostAdmission } from '../host/lifecycle/admission.js';
 
@@ -84,6 +85,8 @@ export class ConversationCatalogue extends EventEmitter {
       sessions: SessionStore;
       adapters: AdapterRegistry;
       worktrees: WorktreeManager;
+      /** Selects Windows path identity; the host's by default. */
+      platform?: NodeJS.Platform;
     },
     private readonly timings: {
       watchDebounceMs?: number;
@@ -512,8 +515,8 @@ export class ConversationCatalogue extends EventEmitter {
       if (this.inactive) return null;
       if (repoKey !== commonKey) continue;
       const canonicalPath = this.realOf(worktreePath);
-      const exposed = (await this.deps.worktrees.listWorktrees(repo)).find(
-        (worktree) => this.realOf(worktree.path) === canonicalPath,
+      const exposed = (await this.deps.worktrees.listWorktrees(repo)).find((worktree) =>
+        sameHostPath(this.realOf(worktree.path), canonicalPath, this.platform),
       );
       if (this.inactive || !exposed?.branch) return null;
       return {
@@ -526,7 +529,17 @@ export class ConversationCatalogue extends EventEmitter {
     return null;
   }
 
+  private get platform(): NodeJS.Platform {
+    return this.deps.platform ?? process.platform;
+  }
+
+  /**
+   * Git prints `C:/…` on Windows, and an agent may record any spelling of a
+   * directory there, so Windows compares the canonical host spelling
+   * (docs/windows.md decision 11). POSIX keeps the realpath.
+   */
   private realOf(path: string): string {
+    if (this.platform === 'win32') return canonicalHostPath(path, this.platform);
     try {
       return realpathSync(path);
     } catch {

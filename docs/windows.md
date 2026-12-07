@@ -188,7 +188,8 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
    and bun `.cmd` shims run as `node.exe <script>`; other batch files run through `cmd.exe /d /s
 /c` with strict quoting, refusing `%`, `!`, `"` and control characters. PTY command lines are
    built by Puddle and checked against the 32,767-character limit; an interactive agent's composed
-   first prompt may be at most 24,000 quoted characters (`400 prompt_too_long`).
+   first prompt, after the launch text before it, may be at most 24,000 quoted characters
+   (`400 prompt_too_long`, application 28.37), and a hand-off briefing is composed to fit.
 10. **Environment.** Windows environment keys are case-insensitive: helpers set and read
     `Path`/`PATH` without duplicates. The agent search path is `;`-separated, expands `~` and
     `%VAR%`, and defaults to `~\.local\bin;%APPDATA%\npm;%LOCALAPPDATA%\pnpm;~\.bun\bin;~\scoop\shims`.

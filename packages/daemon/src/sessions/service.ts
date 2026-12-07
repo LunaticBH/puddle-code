@@ -48,11 +48,9 @@ import { SessionIdentity } from './identity.js';
 import { LegacySessionOwner } from './legacy/owner.js';
 import { migrateSessionAccount } from './migration/service.js';
 import type { MarkerFileSync } from './onboarding.js';
-import {
-  buildConcurrentWorktreeNote,
-  buildInterruptedResumeNote,
-  buildOnboardingPreamble,
-} from './onboarding.js';
+import { buildConcurrentWorktreeNote, buildInterruptedResumeNote } from './onboarding.js';
+import { launchPrompt, worktreeFreshness } from './launch-prompt.js';
+import { assertWindowsPromptFits } from './windows-prompt.js';
 import { providerResumeGuard } from './runtime/provider.js';
 import { SessionRuntimeService } from './runtime/service.js';
 import { attachNativeBackground, type NativeBackgroundFork } from './native-background.js';
@@ -514,6 +512,18 @@ export class SessionService extends EventEmitter {
 
     const separateBranch = input.separate_branch !== false;
     const separateWorktree = input.separate_worktree !== false; // agents: own dir by default
+    // Windows: an interactive agent's first prompt goes on its command line
+    // (headless turns send it on stdin), so one too long is refused here,
+    // before any worktree, session row or launch intent exists. It is measured
+    // with each launch text the worktree it lands in may give it, onboarding
+    // notes too. POSIX hosts compose nothing here.
+    if (agentMode === 'interactive')
+      assertWindowsPromptFits(() => {
+        const settings = this.deps.profiles.getSettings(project.profile_id);
+        return worktreeFreshness(input, separateBranch, separateWorktree).map((fresh) =>
+          launchPrompt(settings, repo.onboarding_notes, input.prompt, fresh),
+        );
+      }, this.deps.platform ?? process.platform);
     const sessionId = randomUUID();
     const worktree = await this.resolveSessionWorktree({
       repo,
@@ -552,13 +562,7 @@ export class SessionService extends EventEmitter {
     // heads-up rather than going in bare. The launch text is the profile's
     // template (Settings → Sessions), falling back to the built-in default.
     const settings = this.deps.profiles.getSettings(project.profile_id);
-    const preamble = worktree.created
-      ? buildOnboardingPreamble(
-          settings.onboardingTemplate,
-          repo.onboarding_notes,
-          input.prompt ?? null,
-        )
-      : buildConcurrentWorktreeNote(settings.concurrentTemplate, input.prompt ?? null);
+    const preamble = launchPrompt(settings, repo.onboarding_notes, input.prompt, worktree.created);
     const launchOpts = {
       worktreePath: worktree.worktreePath,
       sessionId,
@@ -1166,12 +1170,21 @@ export class SessionService extends EventEmitter {
     assertBinaryAvailable(targetAdapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(target, targetAdapter);
 
-    const prompt = await buildHandoffPrompt({
-      adapter: this.deps.adapters.get(session.agent_type),
-      account: this.deps.accounts.get(session.account_id),
-      session,
-      logs: this.deps.logs,
-    });
+    const prompt = await buildHandoffPrompt(
+      {
+        adapter: this.deps.adapters.get(session.agent_type),
+        account: this.deps.accounts.get(session.account_id),
+        session,
+        logs: this.deps.logs,
+        // Joining the worktree puts the concurrency note before the briefing.
+        launchPromptFor: (briefing) =>
+          buildConcurrentWorktreeNote(
+            this.deps.profiles.getSettings(project.profile_id).concurrentTemplate,
+            briefing,
+          ),
+      },
+      this.deps.platform ?? process.platform,
+    );
     // `join_worktree` lands the new session in the source's directory, on
     // whatever branch is checked out there — no second `git worktree add`, and
     // no onboarding, since the worktree is a reuse rather than a fresh one.

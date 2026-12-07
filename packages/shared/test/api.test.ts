@@ -32,8 +32,21 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.36 for profile-scoped desktop notifications', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 36 });
+  it('declares protocol 28.37 for the Windows first-prompt refusal', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 37 });
+  });
+
+  it('carries the Windows prompt_too_long refusal in the ordinary error envelope', () => {
+    const parsed = errorResponseSchema.parse({
+      error: {
+        code: 'prompt_too_long',
+        message:
+          'on a Windows host the first prompt and the launch text before it, onboarding notes ' +
+          'included, must fit in 24,000 characters, because Windows limits a command line to ' +
+          '32,767; shorten them by 1',
+      },
+    });
+    expect(parsed.error.code).toBe('prompt_too_long');
   });
 
   it('accepts headless mode and rejects the previous scripted name', () => {

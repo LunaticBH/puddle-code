@@ -599,6 +599,35 @@ describe('ConversationCatalogue', () => {
     expect(placements.some((session) => session.project_id === foreign.id)).toBe(false);
   });
 
+  // Windows: Git prints `C:/…`, and an agent may record its directory in any case or
+  // separator, so the mapping compares the canonical host spelling.
+  it.runIf(process.platform === 'win32')(
+    'maps a native cwd spelled with another case and separator to its worktree on Windows',
+    async () => {
+      const { f, catalogue, setNative } = setup();
+      const spelled = f.repoPath.toLowerCase().replaceAll('\\', '/');
+      expect(spelled).not.toBe(f.repoPath);
+      setNative([
+        {
+          ref: 'native-spelled',
+          cwd: spelled,
+          title: 'Spelled',
+          parentRef: null,
+          createdAt: '2026-08-20T00:00:00.000Z',
+          updatedAt: '2026-08-21T00:00:00.000Z',
+        },
+      ]);
+      catalogue.refreshProject(f.ids.project);
+      await waitFor(() =>
+        f.service.list().some((session) => session.agent_session_ref === 'native-spelled'),
+      );
+      const placements = f.service
+        .list()
+        .filter((session) => session.agent_session_ref === 'native-spelled');
+      expect(placements.map((session) => session.worktree_path)).toEqual([f.repoPath]);
+    },
+  );
+
   it('never unarchives through polling and confirms missing state on two successful scans', async () => {
     const { f, catalogue, discover, setNative, setFail } = setup();
     const metadata: NativeConversation = {
