@@ -1,6 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
 import type { Session, TranscriptEntry, TranscriptTail } from '@puddle/shared';
-import { sendTerminalInput, useTerminalInputReady } from '../../terminal/input/input';
+import {
+  sendTerminalInput,
+  sendTerminalMessage,
+  useTerminalInputReady,
+} from '../../terminal/input/input';
+import { deliveryFailure } from './delivery';
 import { useSessionAction } from '../../../lib/queries/queries';
 import { chatSendGate, messageProblem, pasteAfterDraft, CHAT_SEND_TEXT } from './send-gate';
 import { useComposerDraft } from './use-composer-draft';
@@ -19,19 +24,14 @@ const TERM = 'agent';
  */
 const INTERRUPT = '\x1b';
 
-/** Fixed wording for a refused or failed write (lesson i: never quote an error). */
-const failureText = (error: unknown) =>
-  error instanceof Error && error.message
-    ? error.message
-    : 'Delivery is uncertain. Check the terminal before sending again.';
-
 /**
  * Everything the chat's composer needs (chat-mode C16b, roadmap 3.8): the
  * shared draft, the pending messages, the draft guard's reading and the send
  * gate, plus the three actions. Send reads the guard once more immediately
  * before its one write and writes nothing unless the gate still opens. The
  * text moves to a pending bubble before the write and comes back to the
- * field if the write throws. Nothing is sent automatically, ever: not after
+ * field only when Puddle refused the write, which proves nothing was sent
+ * (`delivery.ts`). Nothing is sent automatically, ever: not after
  * a resume, not after a reconnect, not when a pending message is not seen.
  */
 export function useChatComposer({
@@ -119,12 +119,15 @@ export function useChatComposer({
         draft.save('');
         try {
           const data = after === null ? text : pasteAfterDraft(text);
-          await sendTerminalInput(now.session.id, TERM, data, true);
+          await sendTerminalMessage(now.session.id, TERM, data);
           onSent?.();
         } catch (error) {
-          // Nothing reached Claude, or nothing certain did: the text goes back.
-          draft.save(pending.putBackInto(record.id, draft.draftRef.current));
-          setMessage(failureText(error));
+          // Only a refusal proves nothing reached Claude, and only then does the
+          // text go back. Otherwise the bubble stays, to match or turn overdue.
+          const failure = deliveryFailure(error);
+          if (failure.nothingSent)
+            draft.save(pending.putBackInto(record.id, draft.draftRef.current));
+          setMessage(failure.text);
         }
       } finally {
         inFlight.current = false;
@@ -140,7 +143,7 @@ export function useChatComposer({
     try {
       await sendTerminalInput(session.id, TERM, INTERRUPT);
     } catch (error) {
-      setMessage(failureText(error));
+      setMessage(deliveryFailure(error).text);
     }
   }, [session.id]);
 

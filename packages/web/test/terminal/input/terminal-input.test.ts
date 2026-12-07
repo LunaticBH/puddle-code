@@ -6,8 +6,12 @@ import {
 import { wsManager } from '../../../src/lib/transport/ws';
 import {
   consumeTerminalModifiers,
+  isTerminalRefusal,
+  PASTE_NOT_BRACKETED,
   registerTerminalInput,
   sendTerminalInput,
+  sendTerminalMessage,
+  TERMINAL_NOT_ATTACHED,
   TERMINAL_NOT_READY,
   toggleTerminalModifier,
 } from '../../../src/features/terminal/input/input';
@@ -138,5 +142,34 @@ describe('terminal modifier lifetime and delivery', () => {
     dispose();
     register();
     expect(consumeTerminalModifiers('session', 'agent', 'x')).toBe('x');
+  });
+});
+
+describe('a chat message', () => {
+  const BRACKETED = (text: string) => `\u001b[200~${text}\u001b[201~`;
+  it('refuses lines the terminal would not take as one paste, writing nothing', async () => {
+    register();
+    await expect(sendTerminalMessage('session', 'agent', 'line one\nline two')).rejects.toThrow(
+      PASTE_NOT_BRACKETED,
+    );
+    expect(wsManager.write).not.toHaveBeenCalled();
+    await sendTerminalMessage('session', 'agent', 'one line');
+    expect(wsManager.write).toHaveBeenCalledWith('session', 'agent', 'one line\r');
+  });
+  it('writes lines once in paste brackets, with Enter after them', async () => {
+    disposers.push(registerTerminalInput('session', 'agent', BRACKETED));
+    await sendTerminalMessage('session', 'agent', 'line one\nline two');
+    expect(wsManager.write).toHaveBeenCalledOnce();
+    expect(wsManager.write).toHaveBeenCalledWith(
+      'session',
+      'agent',
+      `${BRACKETED('line one\nline two')}\r`,
+    );
+  });
+  it('names its refusals, and no other failure, as nothing sent', () => {
+    for (const refusal of [TERMINAL_NOT_READY, TERMINAL_NOT_ATTACHED, PASTE_NOT_BRACKETED])
+      expect(isTerminalRefusal(new Error(refusal))).toBe(true);
+    expect(isTerminalRefusal(new Error('The host did not answer.'))).toBe(false);
+    expect(isTerminalRefusal(TERMINAL_NOT_READY)).toBe(false);
   });
 });

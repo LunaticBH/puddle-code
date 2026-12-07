@@ -35,6 +35,24 @@ const subscribeReady = (listener: () => void) => {
 };
 /** The refusal for input to a terminal that is not ready (C16a). */
 export const TERMINAL_NOT_READY = 'The terminal is reconnecting. Nothing was sent.';
+/** The refusal for input to a terminal with no registered xterm. */
+export const TERMINAL_NOT_ATTACHED = 'Wait for the terminal to attach; nothing was sent';
+/** The refusal for a multi-line message the terminal would not take as one paste. */
+export const PASTE_NOT_BRACKETED =
+  'The terminal is not taking pasted lines as one message. Nothing was sent. Use the terminal.';
+const REFUSALS: ReadonlySet<string> = new Set([
+  TERMINAL_NOT_READY,
+  TERMINAL_NOT_ATTACHED,
+  PASTE_NOT_BRACKETED,
+]);
+/**
+ * Puddle's own refusal, thrown before anything left the browser. Any other
+ * failure may have reached the host.
+ */
+export function isTerminalRefusal(error: unknown): error is Error {
+  return error instanceof Error && REFUSALS.has(error.message);
+}
+const BRACKETED_PASTE_START = '\x1b[200~';
 /**
  * Input would be delivered now: an xterm is registered for the terminal and
  * its attachment is ready (its canonical screen has arrived on an open socket).
@@ -146,12 +164,40 @@ export async function sendTerminalInput(
   text: string,
   paste = false,
 ): Promise<void> {
+  return deliver(session, term, text, paste, false);
+}
+
+/**
+ * Sends one chat message: a paste plus Enter, as `sendTerminalInput` with
+ * `paste`. A message with a line break is refused unless the encoder wrapped
+ * it in paste brackets (the TUI has bracketed paste on). Without them xterm
+ * turns each line break into Enter, and the lines would arrive as separate
+ * messages.
+ */
+export async function sendTerminalMessage(
+  session: string,
+  term: string,
+  text: string,
+): Promise<void> {
+  return deliver(session, term, text, true, true);
+}
+
+async function deliver(
+  session: string,
+  term: string,
+  text: string,
+  paste: boolean,
+  whole: boolean,
+): Promise<void> {
   const id = key(session, term);
   const encode = encoders.get(id);
-  if (!encode) throw new Error('Wait for the terminal to attach; nothing was sent');
+  if (!encode) throw new Error(TERMINAL_NOT_ATTACHED);
   if (!wsManager.isReady(session, term)) throw new Error(TERMINAL_NOT_READY);
+  const encoded = paste ? encode(text) : '';
+  if (whole && /[\r\n]/.test(text) && !encoded.startsWith(BRACKETED_PASTE_START))
+    throw new Error(PASTE_NOT_BRACKETED);
   const value = paste ? 0 : takeModifiers(id, text);
-  let data = paste ? `${encode(text)}\r` : value ? touchModifiedInput(text, value) : text;
+  let data = paste ? `${encoded}\r` : value ? touchModifiedInput(text, value) : text;
   if (!paste && isArrowInput(data) && cursorModes.get(id)?.()) data = `\x1bO${data.slice(-1)}`;
   try {
     await writeTerminalInput(session, term, data);

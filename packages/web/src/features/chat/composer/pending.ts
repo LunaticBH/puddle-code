@@ -183,7 +183,6 @@ export function createPending({
   if (!atEnd && newest === null) return null;
   let strict = !atEnd;
   if (newest !== null && (baseline === null || newest > baseline)) {
-    baseline = newest;
     baselineAt = newestAt;
     strict = true;
   }

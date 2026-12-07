@@ -100,6 +100,21 @@ try {
   assert.equal((await writes()).length, 2, 'Nothing was written into the dialog');
   assert.equal(await field.inputValue(), 'Should not reach the dialog');
 
+  // Bracketed paste off: lines would arrive as separate messages, so nothing is written and the
+  // text comes back to the field with the refusal.
+  await call('output', `${idle}\x1b[?2004l`);
+  await field.fill('first line\nsecond line');
+  await page.waitForFunction(
+    (id) => !document.querySelector(`[data-chat-composer="${id}"] [data-chat-send]`).disabled,
+    agent,
+  );
+  await send.click();
+  const note = page.locator(`[data-chat-composer="${agent}"] [data-chat-composer-note]`);
+  await note.filter({ hasText: 'not taking pasted lines as one message' }).waitFor();
+  assert.equal((await writes()).length, 2, 'Nothing was written without paste brackets');
+  assert.equal(await field.inputValue(), 'first line\nsecond line', 'The text came back');
+  assert.equal(await page.locator('[data-chat-pending-item]').count(), 2, 'No bubble was left');
+
   // A half-typed draft in the terminal blocks too, and "Send after it" sends once after it.
   await call('output', screen([...reply, RULE, '❯ half a thought', RULE, ...footer]));
   await reason.filter({ hasText: 'holds text you have not sent' }).waitFor();
