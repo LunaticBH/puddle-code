@@ -175,6 +175,19 @@ describe('chatActivity', () => {
       tail: tail({ open_tools: [openTool('Bash')] }),
     });
     expect(result).toMatchObject({ attention: 'prompt', line: null });
+    // C25: the prompt hook reports the dialog before the status turns
+    // `waiting_input` (about six seconds, docs), so a known prompt wins over
+    // the running line. Starting still says Starting.
+    const running = activity({
+      status: 'running',
+      pendingPrompt: true,
+      tail: tail({ last_kind: 'tool_call', open_tools: [openTool('Bash')] }),
+    });
+    expect(running).toMatchObject({ attention: 'prompt', line: null });
+    expect(activity({ status: 'starting', pendingPrompt: true })).toMatchObject({
+      attention: null,
+      line: { kind: 'starting' },
+    });
   });
 
   it('waits in the terminal for a probable permission without a known prompt', () => {

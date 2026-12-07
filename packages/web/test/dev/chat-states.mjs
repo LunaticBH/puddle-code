@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 // conversation: the limit banner only with a usage limit, its action opening "Continue on" for the
 // account the session menu offers first, the working line static (no animation, with or without
 // reduced motion), the waiting banner after a launch that never settles, the permission banner,
-// the prompt banner from a known `pending_prompt` (C23), and the approximate mark. Synthetic data only. Set SCREENSHOT_DIR to keep pictures in light and
+// the prompt card from a known `pending_prompt` (C23, C25), and the approximate mark. Synthetic data only. Set SCREENSHOT_DIR to keep pictures in light and
 // dark at desktop and phone widths.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -132,8 +132,13 @@ try {
       preview: { tool: 'Bash', command: 'npm test' },
     },
   });
-  await page.locator('[data-chat-attention="prompt"]').waitFor();
-  assert.match(await attention.textContent(), /asking for permission/);
+  // Since C25 the prompt card stands in for the banner. This fixture's host
+  // cannot answer from the chat, so the card offers the terminal only.
+  const card = page.locator('[data-chat-prompt][data-chat-prompt-view="terminal"]');
+  await card.waitFor();
+  assert.equal(await attention.count(), 0, 'The card stands in for the banner');
+  assert.match(await card.textContent(), /Claude asks to use Bash/);
+  assert.equal(await card.locator('[data-chat-prompt-answer]').count(), 0);
   assert.equal(await send.isDisabled(), true, 'Send is blocked while a prompt is open');
   for (const theme of ['light', 'dark']) {
     await call('theme', theme);
@@ -208,7 +213,7 @@ try {
     await phone.call('theme', theme);
     await shot(phone.page, `chat-states-waiting-phone-${theme}`);
   }
-  // A known prompt at phone width (C23).
+  // A known prompt at phone width (C23): the prompt card since C25.
   await phone.call('update', {
     status: 'waiting_input',
     pending_prompt: {
@@ -219,7 +224,7 @@ try {
       preview: { tool: 'Bash', command: 'npm test' },
     },
   });
-  await phone.page.locator('[data-chat-attention="prompt"]').waitFor();
+  await phone.page.locator('[data-chat-prompt]').waitFor();
   for (const theme of ['light', 'dark']) {
     await phone.call('theme', theme);
     await shot(phone.page, `chat-states-prompt-phone-${theme}`);

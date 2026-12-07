@@ -40,6 +40,8 @@ import { useActivityClock, useChatLaunch } from './use-chat-activity';
 import { StatusLine } from './StatusLine';
 import { AttentionBanner } from './AttentionBanner';
 import { LimitBanner } from './LimitBanner';
+import { PromptCard } from './prompts/PromptCard';
+import { promptCalls } from './prompts/prompt-card';
 import './chat.css';
 
 /**
@@ -80,6 +82,7 @@ export function ChatPane({
   readOnly,
   hints = null,
   subagents = false,
+  promptAnswers = false,
   onShowTerminal,
 }: {
   session: Session;
@@ -87,6 +90,8 @@ export function ChatPane({
   hints?: TranscriptHintSource | null;
   /** The host pages a subagent's own conversation (28.49, C18). */
   subagents?: boolean;
+  /** The host answers a known permission prompt from the chat (28.51, C25). */
+  promptAnswers?: boolean;
   /** Switches the tab to its terminal, where the pane can (Show in terminal). */
   onShowTerminal?: () => void;
 }) {
@@ -429,6 +434,13 @@ export function ChatPane({
   const activity = chatActivity(withGuard);
   useActivityClock(nextActivityChange(withGuard));
   const reasonShown = composer.reason === null || !reasonExplained(composer.reason.text, activity);
+  // The calls a known prompt can belong to (C25): the shown entries, then the
+  // tail's open calls beyond them.
+  const calls = useMemo(
+    () => promptCalls(snapshot.entries, snapshot.tail?.open_tools),
+    [snapshot.entries, snapshot.tail],
+  );
+  const prompt = activity.attention === 'prompt' ? (session.pending_prompt ?? null) : null;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const hasComposer = composer.gate.composer !== 'hidden';
@@ -575,7 +587,15 @@ export function ChatPane({
             {activity.limit !== null ? (
               <LimitBanner session={session} limit={activity.limit} now={now} />
             ) : null}
-            {activity.attention !== null ? (
+            {prompt !== null ? (
+              <PromptCard
+                session={session.id}
+                prompt={prompt}
+                calls={calls}
+                answers={promptAnswers}
+                onShowTerminal={onShowTerminal}
+              />
+            ) : activity.attention !== null ? (
               <AttentionBanner attention={activity.attention} onShowTerminal={onShowTerminal} />
             ) : null}
             {activity.line !== null ? (

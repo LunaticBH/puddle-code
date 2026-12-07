@@ -11,10 +11,11 @@ import { mcpTool } from './tool-summary';
  * usage limit is separate, because it can stand beside any row.
  *
  * Unconfirmed (R7): when the status turns `waiting_input` while a permission
- * dialog waits, and what is on disk then. Until the prompt hook exists (C21 to
- * C25) a prompt reads as running for about six seconds (docs), and
- * `waiting_input` with an open tool call is the only sign of one. On win32 it
- * stays the only sign, because prompt hooks cannot run there yet.
+ * dialog waits, and what is on disk then. Without a known prompt (C21 to C25:
+ * an owner below the hook gate, or prompts unknown) a prompt reads as running
+ * for about six seconds (docs), and `waiting_input` with an open tool call is
+ * the only sign of one. On win32 it stays the only sign, because prompt hooks
+ * cannot run there yet. A known prompt shows the prompt card while running too.
  * Unconfirmed (R24, R28): how long a resumed TUI takes to accept input, and
  * whether the trust dialog shows first on the other account. The 8 s below is
  * a guess. A wrong guess shows the waiting banner, and Send stays blocked
@@ -198,6 +199,10 @@ export function chatActivity(input: ChatActivityInput): ChatActivity {
     case 'starting':
       return result({ kind: 'starting' });
     case 'running': {
+      // A known prompt (C25): the prompt hook reports the dialog before the
+      // status turns `waiting_input` (about six seconds, docs), and Claude
+      // is held by it meanwhile, so the card stands in for the line.
+      if (input.pendingPrompt) return result(null, 'prompt');
       const open = openTools.at(-1);
       if (open) return result({ kind: 'tool', name: open.name, since: open.at });
       const last = tail?.last_kind ?? null;

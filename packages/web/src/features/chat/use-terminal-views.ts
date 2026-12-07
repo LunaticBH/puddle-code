@@ -9,6 +9,7 @@ import {
   type ChatAvailability,
 } from './availability';
 import { subagentTranscripts } from './subagent';
+import { promptAnswers } from './prompts/prompt-card';
 
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
@@ -24,6 +25,8 @@ export interface TerminalViews {
   liveTranscripts: boolean;
   /** The host pages a subagent's own conversation (28.49), so calls open it. */
   subagentTranscripts: boolean;
+  /** The host answers a known permission prompt from the chat (28.51, C25). */
+  promptAnswers: boolean;
   availability(session: string): ChatAvailability;
   viewOf(ref: TerminalRef): TerminalTabView;
 }
@@ -38,6 +41,7 @@ export function useTerminalViews(sessions: readonly Session[]): TerminalViews {
       defaultView,
       liveTranscripts: liveTranscripts(protocol),
       subagentTranscripts: subagentTranscripts(protocol),
+      promptAnswers: promptAnswers(protocol),
       availability,
       viewOf: (ref) => resolveTerminalView(ref, availability(ref.session), defaultView),
     };

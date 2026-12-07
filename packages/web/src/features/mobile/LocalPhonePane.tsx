@@ -99,6 +99,7 @@ export function LocalPhonePane({
               readOnly={availability === 'read-only'}
               hints={terminalViews.liveTranscripts ? wsManager : null}
               subagents={terminalViews.subagentTranscripts}
+              promptAnswers={terminalViews.promptAnswers}
               onShowTerminal={onSetView ? () => onSetView('terminal') : undefined}
             />
           </TabViewStateContext.Provider>
