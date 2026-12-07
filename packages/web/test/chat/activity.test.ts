@@ -1,0 +1,358 @@
+import { describe, expect, it } from 'vitest';
+import type { SessionStatus, TranscriptTail } from '@puddle/shared';
+import {
+  CHAT_ACTIVITY_LIMITS,
+  CHAT_ACTIVITY_TEXT,
+  activityLineText,
+  attentionText,
+  chatActivity,
+  elapsedText,
+  limitText,
+  nextActivityChange,
+  reasonExplained,
+  trackLaunch,
+  type ChatActivityInput,
+  type ChatLaunch,
+  type LaunchTrack,
+} from '../../src/features/chat/activity';
+import { CHAT_SEND_TEXT } from '../../src/features/chat/composer/send-gate';
+
+/**
+ * What the chat says Claude is doing (chat-mode C17, roadmap 3.9). One case
+ * per row of the table, checked top to bottom, plus the launch that has not
+ * settled, the trust dialog after a move to the other account, an
+ * approximate status and the usage limit with "Continue on…".
+ */
+
+const NOW = Date.parse('2026-12-07T12:00:00.000Z');
+
+const tail = (fields: Partial<TranscriptTail> = {}): TranscriptTail => ({
+  last_kind: 'assistant_text',
+  last_at: '2026-12-07T11:59:00.000Z',
+  open_tools: [],
+  last_error: null,
+  ...fields,
+});
+
+const base: ChatActivityInput = {
+  status: 'waiting_input',
+  readOnly: false,
+  limitReachedAt: null,
+  tail: tail(),
+  nativeSync: 'full',
+  pendingPrompt: false,
+  launch: null,
+  guard: 'idle',
+  now: NOW,
+};
+
+const activity = (fields: Partial<ChatActivityInput>) => chatActivity({ ...base, ...fields });
+const unsettled = (ago: number, tailAt: string | null = null): ChatLaunch => ({
+  at: NOW - ago,
+  settled: false,
+  tailAt,
+});
+const openTool = (name: string, at: string | null = '2026-12-07T11:59:48.000Z') => ({
+  tool_id: `tool-${name}`,
+  name,
+  at,
+});
+
+describe('chatActivity', () => {
+  it('waits in the terminal when a launch has not settled after 8 s', () => {
+    for (const status of ['starting', 'running', 'waiting_input'] as SessionStatus[]) {
+      const result = activity({ status, launch: unsettled(CHAT_ACTIVITY_LIMITS.unsettledMs + 1) });
+      expect(result).toMatchObject({ attention: 'waiting', line: null });
+    }
+    // Within 8 s it is still starting, not waiting.
+    const early = activity({ status: 'starting', launch: unsettled(2_000) });
+    expect(early.attention).toBeNull();
+    expect(early.line).toEqual({ kind: 'starting' });
+    // A settled launch is ordinary.
+    const settled = activity({
+      status: 'starting',
+      launch: { at: NOW - 60_000, settled: true, tailAt: null },
+    });
+    expect(settled.attention).toBeNull();
+  });
+
+  it('waits in the terminal for a trust dialog after a move to the other account', () => {
+    // The resume on account B never reached waiting_input and wrote nothing:
+    // the trust dialog is up. The guard cannot place the screen.
+    const resumed = activity({
+      status: 'starting',
+      launch: unsettled(9_000, '2026-12-07T11:59:00.000Z'),
+      guard: 'unknown',
+      limitReachedAt: null,
+    });
+    expect(resumed.attention).toBe('waiting');
+    // An idle notification turned the status to waiting_input while the
+    // dialog stays up: the guard's reading alone still says so.
+    const notified = activity({
+      status: 'waiting_input',
+      launch: { at: NOW - 70_000, settled: true, tailAt: null },
+      guard: 'unknown',
+    });
+    expect(notified.attention).toBe('waiting');
+  });
+
+  it('only takes the guard as a sign when nothing else explains it', () => {
+    // Running: the screen keeps changing while Claude works.
+    expect(activity({ status: 'running', guard: 'unknown' }).attention).toBeNull();
+    // Starting: the TUI is still drawing.
+    expect(activity({ status: 'starting', guard: 'unknown' }).attention).toBeNull();
+    // An open tool call while waiting is the permission row.
+    expect(
+      activity({ guard: 'unknown', tail: tail({ open_tools: [openTool('Bash')] }) }).attention,
+    ).toBe('permission');
+    // A known prompt is the prompt row.
+    expect(activity({ guard: 'unknown', pendingPrompt: true }).attention).toBe('prompt');
+    // No reading yet, or a draft, is not a sign.
+    expect(activity({ guard: null }).attention).toBeNull();
+    expect(activity({ guard: 'draft' }).attention).toBeNull();
+    // A read-only (headless) chat has no TUI to wait in.
+    expect(
+      activity({ readOnly: true, guard: 'unknown', launch: unsettled(60_000) }).attention,
+    ).toBeNull();
+  });
+
+  it('says Starting while the session starts', () => {
+    expect(activity({ status: 'starting' }).line).toEqual({ kind: 'starting' });
+  });
+
+  it('says Running <name> with the call’s start for an open tool call', () => {
+    const result = activity({
+      status: 'running',
+      tail: tail({ last_kind: 'tool_call', open_tools: [openTool('Read'), openTool('Bash')] }),
+    });
+    expect(result.line).toEqual({ kind: 'tool', name: 'Bash', since: '2026-12-07T11:59:48.000Z' });
+    expect(activityLineText(result.line!, NOW)).toBe('Running Bash, 12 s');
+    expect(activityLineText({ kind: 'tool', name: 'mcp__docs__search', since: null }, NOW)).toBe(
+      'Running search on docs',
+    );
+  });
+
+  it('says Thinking after a user message, a result or thinking', () => {
+    for (const last_kind of ['user_message', 'tool_result', 'thinking'] as const)
+      expect(activity({ status: 'running', tail: tail({ last_kind }) }).line).toEqual({
+        kind: 'thinking',
+      });
+    expect(activity({ status: 'running', tail: null }).line).toEqual({ kind: 'thinking' });
+    // Claude writing its reply is still at work.
+    expect(activity({ status: 'running' }).line).toEqual({ kind: 'working' });
+    expect(activityLineText({ kind: 'thinking' }, NOW)).toBe(CHAT_ACTIVITY_TEXT.thinking);
+  });
+
+  it('defers to the prompt when a prompt is known', () => {
+    const result = activity({
+      pendingPrompt: true,
+      tail: tail({ open_tools: [openTool('Bash')] }),
+    });
+    expect(result).toMatchObject({ attention: 'prompt', line: null });
+  });
+
+  it('waits in the terminal for a probable permission without a known prompt', () => {
+    const result = activity({ tail: tail({ open_tools: [openTool('Bash')] }) });
+    expect(result).toMatchObject({ attention: 'permission', line: null });
+    expect(attentionText('permission')).toBe(
+      'Claude is waiting in the terminal, probably for a permission.',
+    );
+  });
+
+  it('says nothing when Claude has answered', () => {
+    expect(activity({})).toEqual({ line: null, attention: null, limit: null, approximate: false });
+  });
+
+  it('shows a usage limit from the session or the tail', () => {
+    const fromSession = activity({ limitReachedAt: '2026-12-07T11:00:00.000Z' });
+    expect(fromSession.limit).toEqual({ resetsAt: null });
+    const fromTail = activity({
+      tail: tail({
+        last_kind: 'error',
+        last_error: {
+          error: 'rate_limit',
+          resets_at: '2026-12-07T15:30:00.000Z',
+          at: '2026-12-07T11:59:30.000Z',
+        },
+      }),
+    });
+    expect(fromTail.limit).toEqual({ resetsAt: '2026-12-07T15:30:00.000Z' });
+    // Beside any other row, and while stopped.
+    expect(
+      activity({ status: 'exited', limitReachedAt: '2026-12-07T11:00:00.000Z' }),
+    ).toMatchObject({ line: { kind: 'stopped' }, limit: { resetsAt: null } });
+    // Other errors are not limits.
+    expect(
+      activity({
+        tail: tail({ last_error: { error: 'server_error', resets_at: null, at: null } }),
+      }).limit,
+    ).toBeNull();
+  });
+
+  it('drops a tail limit that has reset or that came before the latest launch', () => {
+    const error = (resets_at: string | null, at: string) =>
+      tail({ last_kind: 'error', last_error: { error: 'rate_limit', resets_at, at } });
+    // Reset already.
+    expect(
+      activity({ tail: error('2026-12-07T11:30:00.000Z', '2026-12-07T10:00:00.000Z') }).limit,
+    ).toBeNull();
+    // Moved to the other account since: the session's own limit is gone and
+    // the error is older than the launch.
+    expect(
+      activity({
+        tail: error(null, '2026-12-07T11:59:30.000Z'),
+        launch: { at: NOW - 5_000, settled: false, tailAt: '2026-12-07T11:59:30.000Z' },
+      }).limit,
+    ).toBeNull();
+    // The session's own limit still uses the tail's reset time.
+    expect(
+      activity({
+        limitReachedAt: '2026-12-07T11:59:30.000Z',
+        tail: error('2026-12-07T15:00:00.000Z', '2026-12-07T11:59:30.000Z'),
+      }).limit,
+    ).toEqual({ resetsAt: '2026-12-07T15:00:00.000Z' });
+  });
+
+  it('says Not running when stopped', () => {
+    expect(activity({ status: 'exited' }).line).toEqual({ kind: 'stopped' });
+    expect(activity({ status: 'interrupted' }).line).toEqual({ kind: 'stopped' });
+    expect(activityLineText({ kind: 'stopped' }, NOW)).toBe(CHAT_ACTIVITY_TEXT.stopped);
+  });
+
+  it('shows nothing for an archived session', () => {
+    expect(activity({ status: 'archived', limitReachedAt: '2026-12-07T11:00:00.000Z' })).toEqual({
+      line: null,
+      attention: null,
+      limit: null,
+      approximate: false,
+    });
+  });
+
+  it('marks the line approximate with native_sync fallback', () => {
+    expect(activity({ status: 'running', nativeSync: 'fallback' }).approximate).toBe(true);
+    expect(activity({ status: 'running', nativeSync: 'full' }).approximate).toBe(false);
+    expect(activity({ status: 'running', nativeSync: undefined }).approximate).toBe(false);
+    // Nothing to qualify when there is no line.
+    expect(activity({ nativeSync: 'fallback' }).approximate).toBe(false);
+  });
+});
+
+describe('trackLaunch', () => {
+  const first: LaunchTrack = { status: null, launch: null };
+
+  it('starts a launch when the agent turns live again or starts', () => {
+    const exited = trackLaunch(first, 'exited', 'a', NOW);
+    expect(exited.launch).toBeNull();
+    const starting = trackLaunch(exited, 'starting', 'a', NOW + 1);
+    expect(starting.launch).toEqual({ at: NOW + 1, settled: false, tailAt: 'a' });
+    // Straight back to waiting_input counts as settled.
+    expect(trackLaunch(exited, 'waiting_input', 'a', NOW + 1).launch).toEqual({
+      at: NOW + 1,
+      settled: true,
+      tailAt: 'a',
+    });
+    // A restart without an exit in between.
+    const live = trackLaunch(first, 'waiting_input', 'a', NOW);
+    expect(trackLaunch(live, 'starting', 'a', NOW + 2).launch?.at).toBe(NOW + 2);
+  });
+
+  it('treats a first sight of starting as a launch and anything else as settled', () => {
+    expect(trackLaunch(first, 'starting', null, NOW).launch).toEqual({
+      at: NOW,
+      settled: false,
+      tailAt: null,
+    });
+    expect(trackLaunch(first, 'running', null, NOW).launch).toBeNull();
+  });
+
+  it('settles on the first waiting_input or a new transcript record', () => {
+    const launched = trackLaunch(trackLaunch(first, 'exited', 'a', NOW), 'starting', 'a', NOW);
+    expect(trackLaunch(launched, 'starting', 'a', NOW + 9_000).launch?.settled).toBe(false);
+    expect(trackLaunch(launched, 'running', 'a', NOW + 1).launch?.settled).toBe(false);
+    expect(trackLaunch(launched, 'starting', 'b', NOW + 1).launch?.settled).toBe(true);
+    expect(trackLaunch(launched, 'waiting_input', 'a', NOW + 1).launch?.settled).toBe(true);
+    // A first record after an empty transcript settles too.
+    const empty = trackLaunch(first, 'starting', null, NOW);
+    expect(trackLaunch(empty, 'starting', 'c', NOW + 1).launch?.settled).toBe(true);
+    // Settled stays settled, and keeps its moment.
+    const settled = trackLaunch(launched, 'waiting_input', 'a', NOW + 1);
+    expect(trackLaunch(settled, 'running', 'a', NOW + 2).launch).toEqual({
+      at: NOW,
+      settled: true,
+      tailAt: 'a',
+    });
+  });
+});
+
+describe('the wording', () => {
+  it('counts elapsed time plainly', () => {
+    expect(elapsedText(0)).toBe('0 s');
+    expect(elapsedText(59_400)).toBe('59 s');
+    expect(elapsedText(61_000)).toBe('1 min');
+    expect(elapsedText(3_725_000)).toBe('1 h 2 min');
+    // A host clock ahead of the browser never reads as negative.
+    expect(elapsedText(-4_000)).toBe('0 s');
+  });
+
+  it('names the reset time when known', () => {
+    const at = (iso: string) => limitText({ resetsAt: iso }, NOW, 'UTC');
+    expect(at('2026-12-07T15:30:00.000Z')).toBe('Usage limit reached. It resets at 15:30.');
+    expect(at('2026-12-08T09:05:00.000Z')).toBe(
+      'Usage limit reached. It resets on 8 Dec at 09:05.',
+    );
+    expect(limitText({ resetsAt: null }, NOW, 'UTC')).toBe('Usage limit reached.');
+    expect(limitText({ resetsAt: 'not a time' }, NOW, 'UTC')).toBe('Usage limit reached.');
+  });
+
+  it('hides a send reason the activity already gives', () => {
+    const waiting = activity({ status: 'starting', launch: unsettled(9_000) });
+    for (const text of [
+      CHAT_SEND_TEXT.starting,
+      CHAT_SEND_TEXT.unknown,
+      CHAT_SEND_TEXT.permission,
+      CHAT_SEND_TEXT.prompt,
+      CHAT_SEND_TEXT.waiting,
+    ])
+      expect(reasonExplained(text, waiting)).toBe(true);
+    expect(reasonExplained(CHAT_SEND_TEXT.reconnecting, waiting)).toBe(false);
+    expect(reasonExplained(CHAT_SEND_TEXT.draft, waiting)).toBe(false);
+    expect(reasonExplained(CHAT_SEND_TEXT.starting, activity({ status: 'starting' }))).toBe(true);
+    expect(reasonExplained(CHAT_SEND_TEXT.stopped, activity({ status: 'exited' }))).toBe(true);
+    const permission = activity({ tail: tail({ open_tools: [openTool('Bash')] }) });
+    expect(reasonExplained(CHAT_SEND_TEXT.permission, permission)).toBe(true);
+    // While Claude runs, the guard's own reason still shows.
+    expect(reasonExplained(CHAT_SEND_TEXT.unknown, activity({ status: 'running' }))).toBe(false);
+  });
+});
+
+describe('nextActivityChange', () => {
+  it('wakes once the unsettled launch reaches 8 s, every second for a running tool, else never', () => {
+    expect(nextActivityChange({ ...base, status: 'starting', launch: unsettled(3_000) })).toBe(
+      CHAT_ACTIVITY_LIMITS.unsettledMs - 3_000,
+    );
+    expect(
+      nextActivityChange({
+        ...base,
+        status: 'running',
+        tail: tail({ open_tools: [openTool('Bash')] }),
+      }),
+    ).toBe(1_000);
+    expect(nextActivityChange(base)).toBeNull();
+    expect(
+      nextActivityChange({ ...base, status: 'starting', launch: unsettled(9_000) }),
+    ).toBeNull();
+    // A tail limit that resets later wakes at its reset.
+    expect(
+      nextActivityChange({
+        ...base,
+        tail: tail({
+          last_error: {
+            error: 'rate_limit',
+            resets_at: new Date(NOW + 60_000).toISOString(),
+            at: null,
+          },
+        }),
+      }),
+    ).toBe(60_000);
+  });
+});

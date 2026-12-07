@@ -15,7 +15,10 @@ const same = (a: TuiDraft | null, b: TuiDraft) =>
  * (C16a), for showing whether Send is open. It reads again when `changeKey`
  * changes (status, readiness, new transcript lines) and every second while
  * `poll` holds (the field is focused or holds text), never two reads at once:
- * a change during a read asks for one more read after it.
+ * a change during a read asks for one more read after it. With
+ * `pollUnknown` it also reads every second while the last reading is
+ * `unknown`, so a waiting banner built on it (C17) clears once Claude's
+ * composer is back.
  *
  * The reading shown is advisory. `read()` is the authoritative check a send
  * makes immediately before its write.
@@ -26,6 +29,7 @@ export function useDraftGuard({
   agentType,
   ready,
   poll,
+  pollUnknown = false,
   changeKey,
 }: {
   session: string;
@@ -33,9 +37,11 @@ export function useDraftGuard({
   agentType: string | undefined;
   ready: boolean;
   poll: boolean;
+  pollUnknown?: boolean;
   changeKey: string;
 }) {
   const [guard, setGuard] = useState<TuiDraft | null>(null);
+  const polls = poll || (pollUnknown && guard?.state === 'unknown');
   const work = useRef({ running: false, dirty: false, live: true });
   useEffect(() => {
     const state = work.current;
@@ -73,11 +79,11 @@ export function useDraftGuard({
     else setGuard(null);
   }, [ready, changeKey, refresh]);
   useEffect(() => {
-    if (!poll || !ready) return;
+    if (!polls || !ready) return;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') refresh();
     }, GUARD_POLL_MS);
     return () => clearInterval(timer);
-  }, [poll, ready, refresh]);
+  }, [polls, ready, refresh]);
   return { guard: ready ? guard : null, read, refresh };
 }

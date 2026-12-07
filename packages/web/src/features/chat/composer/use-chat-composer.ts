@@ -41,6 +41,7 @@ export function useChatComposer({
   atEnd,
   tail,
   onSent,
+  waitingInTerminal = false,
 }: {
   session: Session;
   readOnly: boolean;
@@ -50,6 +51,8 @@ export function useChatComposer({
   tail: TranscriptTail | null;
   /** The message was written: the pane goes to the newest message. */
   onSent?: () => void;
+  /** The current launch waits in the terminal (C17, `activity.ts`). */
+  waitingInTerminal?: boolean;
 }) {
   const ready = useTerminalInputReady(session.id, TERM);
   const draft = useComposerDraft(session.id, TERM);
@@ -65,6 +68,8 @@ export function useChatComposer({
     agentType: session.agent_type ?? undefined,
     ready,
     poll: focused || draft.draft !== '',
+    // While Claude waits, an unplaced screen may be a dialog: read until it clears (C17).
+    pollUnknown: session.status === 'waiting_input' && !readOnly,
     changeKey: `${session.status}\n${entries.length}\n${tail?.last_at ?? ''}\n${openTools}`,
   });
   /**
@@ -80,6 +85,7 @@ export function useChatComposer({
       openTools,
       guard: current,
       sendAfterDraft: current?.state === 'draft' && after !== null && current.text === after,
+      waitingInTerminal,
     });
   const gate = gateFor(guard);
   const problem = messageProblem(draft.draft);
@@ -160,6 +166,8 @@ export function useChatComposer({
     draft,
     pending,
     gate,
+    /** The draft guard's latest reading, for the activity's waiting row (C17). */
+    guard,
     reason,
     problem: problem === 'empty' ? null : problem,
     canSend,

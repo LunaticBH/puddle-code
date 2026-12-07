@@ -20,6 +20,7 @@ export const CHAT_SEND_TEXT = Object.freeze({
   stopped: 'Claude is not running.',
   prompt: 'Claude is asking for permission in the terminal.',
   permission: 'Claude is waiting in the terminal, probably for a permission.',
+  waiting: 'Claude is waiting in the terminal.',
   unknown: 'Claude is showing something in the terminal.',
   draft: 'The terminal’s prompt holds text you have not sent.',
   control: 'This message holds control characters. Remove them or use the terminal.',
@@ -49,6 +50,11 @@ export interface ChatSendGateInput {
   guard: TuiDraft | null;
   /** The owner chose "Send after it" for a draft in the terminal's prompt. */
   sendAfterDraft: boolean;
+  /**
+   * The current launch has not settled in time (C17, roadmap 3.9 row 1):
+   * a trust dialog or another screen may be up whatever the guard last read.
+   */
+  waitingInTerminal: boolean;
 }
 
 export interface ChatSendGate {
@@ -86,6 +92,8 @@ export function chatSendGate(input: ChatSendGateInput): ChatSendGate {
     stop,
     reason,
   });
+  if (input.waitingInTerminal)
+    return gate(false, { text: CHAT_SEND_TEXT.waiting, actions: ['show-terminal'] });
   if (input.pendingPrompt)
     return gate(false, { text: CHAT_SEND_TEXT.prompt, actions: ['show-terminal'] });
   if (status === 'waiting_input' && input.openTools > 0)

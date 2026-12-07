@@ -22,6 +22,7 @@ const open: ChatSendGateInput = {
   openTools: 0,
   guard: { state: 'idle' },
   sendAfterDraft: false,
+  waitingInTerminal: false,
 };
 
 describe('the send gate', () => {
@@ -83,6 +84,18 @@ describe('the send gate', () => {
     expect(gate.send).toBe(false);
     expect(gate.composer).toBe('compose');
     expect(gate.reason).toEqual({ text: CHAT_SEND_TEXT.reconnecting, actions: [] });
+  });
+
+  it('is disabled while a launch waits in the terminal, whatever the screen shows (C17)', () => {
+    for (const status of ['waiting_input', 'running'] as const) {
+      const gate = chatSendGate({ ...open, status, waitingInTerminal: true });
+      expect(gate.send).toBe(false);
+      expect(gate.reason).toEqual({ text: CHAT_SEND_TEXT.waiting, actions: ['show-terminal'] });
+    }
+    // Not past a re-attach: that reason is more exact.
+    expect(chatSendGate({ ...open, ready: false, waitingInTerminal: true }).reason?.text).toBe(
+      CHAT_SEND_TEXT.reconnecting,
+    );
   });
 
   it('is disabled while Claude starts, whatever the screen shows', () => {

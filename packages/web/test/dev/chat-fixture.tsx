@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
+  accountSchema,
   transcriptPageSchema,
   type Session,
   type TranscriptEntry,
@@ -18,7 +19,8 @@ import type { ChatPageQuery } from '../../src/features/chat/state/chat-store';
 import { tokenStore } from '../../src/lib/transport/auth';
 import { applyTheme } from '../../src/lib/appearance/theme';
 import { previewRequest } from '../../src/dev/preview/requests';
-import { chatSession } from '../../src/dev/preview/data';
+import { chatSession, profile } from '../../src/dev/preview/data';
+import { selectProfile } from '../../src/features/profile/profile-store';
 import { chatEntry, fixtureAt, previewTranscriptReply } from '../../src/dev/preview/chat';
 import { acquireChatStore } from '../../src/features/chat/queries';
 import { ChatPane } from '../../src/features/chat/ChatPane';
@@ -40,7 +42,9 @@ import '../../src/styles/app.css';
  * With `?code` it reads code blocks (C14): a TypeScript block, one whose
  * whitespace must survive, an unknown language, one over 2,000 lines and
  * code inside thinking. With `?huge` it reads 5,000 lines of turns of
- * differing heights with a diagram in the middle (C15).
+ * differing heights with a diagram in the middle (C15). With `?states` it
+ * reads a short conversation on the "Work" account whose tail `tail` sets,
+ * and `update` changes the session's status, limit and `native_sync` (C17).
  */
 function ChatFixture({
   initial,
@@ -101,6 +105,21 @@ function ChatFixture({
       terminalShown: () => terminalShown,
       /** The code of the `?code` conversation, exactly as written (C14). */
       code: () => ({ ...CODE_SAMPLES }),
+      /**
+       * Changes the session as a status broadcast would (C17): its status,
+       * usage limit or `native_sync`. The store takes it as a hint and pulls.
+       */
+      update: (patch: Partial<Session>) =>
+        setSession((current) => ({
+          ...current,
+          ...patch,
+          last_activity_at: new Date().toISOString(),
+        })),
+      /** Sets what the `?states` conversation's tail reports, then hints (C17). */
+      tail: (patch: StatesTail) => {
+        conversation.setTail?.(patch);
+        changed();
+      },
     },
   });
   return (
@@ -120,7 +139,18 @@ interface LongConversation {
   replace(count: number): void;
   /** Records a placement event after the last line (the markers conversation only). */
   mark?(): void;
+  /** Overrides the tail of end-reaching pages (the states conversation only). */
+  setTail?(patch: StatesTail): void;
   requests: ChatPageQuery[];
+}
+
+/**
+ * What the `?states` conversation's tail reports (C17). `openTool` is a call
+ * still running that started this many seconds ago, by the browser's clock.
+ */
+interface StatesTail {
+  openTool?: { name: string; secondsAgo: number } | null;
+  limit?: { resetsInMinutes: number } | null;
 }
 
 interface LiveSocket {
@@ -533,6 +563,91 @@ function holdGrowingConversation(): LongConversation {
   };
 }
 
+/**
+ * A short conversation whose tail a script sets (C17): a running tool call or
+ * a usage limit with its reset time, as the daemon's tail would report them.
+ */
+function holdStatesConversation(): LongConversation {
+  const entries: TranscriptEntry[] = [
+    chatEntry.user('sq0', 0, 'Summarise the notes in the uploads folder.'),
+    chatEntry.assistant('sa1', 1, 'Here is a short summary of the notes.', 'msg-s1'),
+  ];
+  let patch: StatesTail = {};
+  const requests: ChatPageQuery[] = [];
+  acquireChatStore(chatSession.id, async (query) => {
+    requests.push(query);
+    const search = new URLSearchParams();
+    if (query.before !== undefined) search.set('before', query.before);
+    if (query.after !== undefined) search.set('after', query.after);
+    search.set('limit', String(query.limit));
+    const reply = previewTranscriptReply(entries, search);
+    const body = await reply.json();
+    if (!reply.ok) throw Object.assign(new Error('Fixture refusal'), { status: reply.status });
+    const now = Date.now();
+    const { openTool, limit } = patch;
+    const tail =
+      body.tail === null
+        ? null
+        : {
+            ...body.tail,
+            ...(openTool
+              ? {
+                  last_kind: 'tool_call',
+                  open_tools: [
+                    {
+                      tool_id: 'tool-states',
+                      name: openTool.name,
+                      at: new Date(now - openTool.secondsAgo * 1000).toISOString(),
+                    },
+                  ],
+                }
+              : {}),
+            ...(limit
+              ? {
+                  last_kind: 'error',
+                  last_error: {
+                    error: 'rate_limit',
+                    resets_at: new Date(now + limit.resetsInMinutes * 60_000).toISOString(),
+                    at: entries.at(-1)!.at,
+                  },
+                }
+              : {}),
+          };
+    return transcriptPageSchema.parse({
+      ...body,
+      tail,
+      agent_session_ref: chatSession.agent_session_ref,
+    });
+  });
+  return {
+    requests,
+    append: () => undefined,
+    replace: () => undefined,
+    setTail: (next) => {
+      patch = next;
+    },
+  };
+}
+
+/** Two accounts of Claude Code and one of another agent, for "Continue on…" (C17). */
+const statesAccounts = [
+  ['Work', 'claude-code', true],
+  ['Codex', 'codex', true],
+  ['Spare', 'claude-code', false],
+  ['Home', 'claude-code', true],
+].map(([label, agent, loggedIn], index) =>
+  accountSchema.parse({
+    id: index + 1,
+    profile_id: profile.id,
+    agent_type: agent,
+    label,
+    config_dir: `/preview/accounts/${String(label).toLowerCase()}`,
+    skip_permissions_default: false,
+    logged_in: loggedIn,
+    created_at: profile.created_at,
+  }),
+);
+
 const noConversation: LongConversation = {
   requests: [],
   append: () => undefined,
@@ -543,10 +658,12 @@ export function mountChatFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
   const search = new URLSearchParams(window.location.search);
   const live = search.has('live') ? liveSocket() : null;
+  const states = search.has('states');
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
       if (method !== 'GET') throw new Error(`Chat fixture sends no ${method}`);
+      if (states && path.startsWith('/api/accounts')) return Response.json(statesAccounts);
       return previewRequest(method, path, body);
     },
     socket:
@@ -566,14 +683,18 @@ export function mountChatFixture() {
     ['activity', holdActivityConversation],
     ['growing', holdGrowingConversation],
     ['code', holdCodeConversation],
+    ['states', holdStatesConversation],
   ];
   const hold = conversations.find(([mode]) => search.has(mode))?.[1];
   const conversation = hold ? hold() : noConversation;
+  // The limit banner reads the profile's accounts (C17): the session is on "Work".
+  if (states) selectProfile(profile.id);
+  const initial = states ? { ...chatSession, account_id: 1 } : chatSession;
   // The composer's Resume (C16b) is a session mutation, which needs a query client.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={client}>
-      <ChatFixture initial={chatSession} conversation={conversation} live={live?.live ?? null} />
+      <ChatFixture initial={initial} conversation={conversation} live={live?.live ?? null} />
     </QueryClientProvider>,
   );
   return { session: chatSession.id };

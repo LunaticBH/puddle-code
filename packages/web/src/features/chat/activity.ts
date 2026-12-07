@@ -1,0 +1,332 @@
+import type { SessionStatus, TranscriptTail } from '@puddle/shared';
+import type { TuiDraft } from '../terminal/ripple/tui-draft';
+import { CHAT_SEND_TEXT } from './composer/send-gate';
+import { mcpTool } from './tool-summary';
+
+/**
+ * What the chat says Claude is doing (chat-mode C17, roadmap 3.9): one pure
+ * function over the session's status, its usage limit, the transcript's tail,
+ * how well its status is synchronised, a known permission prompt, the current
+ * launch and the draft guard's reading. Rows are checked top to bottom. The
+ * usage limit is separate, because it can stand beside any row.
+ *
+ * Unconfirmed (R7): when the status turns `waiting_input` while a permission
+ * dialog waits, and what is on disk then. Until the prompt hook exists (C21 to
+ * C25) a prompt reads as running for about six seconds (docs), and
+ * `waiting_input` with an open tool call is the only sign of one. On win32 it
+ * stays the only sign, because prompt hooks cannot run there yet.
+ * Unconfirmed (R24, R28): how long a resumed TUI takes to accept input, and
+ * whether the trust dialog shows first on the other account. The 8 s below is
+ * a guess. A wrong guess shows the waiting banner, and Send stays blocked.
+ */
+
+export const CHAT_ACTIVITY_LIMITS = Object.freeze({
+  /** A launch that has neither reached `waiting_input` nor written a record by now waits in the terminal. */
+  unsettledMs: 8_000,
+  /** How often a running tool's elapsed time is counted again. */
+  tickMs: 1_000,
+});
+
+export const CHAT_ACTIVITY_TEXT = Object.freeze({
+  starting: 'Starting',
+  thinking: 'Thinking',
+  working: 'Working',
+  stopped: 'Not running',
+  approximate: 'approximate',
+  approximateTitle: 'This session’s status comes without Claude’s hooks, so it can lag.',
+  // The same words as the send reasons they stand in for.
+  waiting: CHAT_SEND_TEXT.waiting,
+  permission: CHAT_SEND_TEXT.permission,
+  prompt: CHAT_SEND_TEXT.prompt,
+  limit: 'Usage limit reached.',
+});
+
+/**
+ * When the current terminal generation started, in the browser's clock, and
+ * whether it has since reached its first `waiting_input` or appended a
+ * transcript record. `tailAt` is the transcript's newest record time when it
+ * started, so a record is new when the tail moves past it (no clocks are
+ * compared across the host and the browser).
+ */
+export interface ChatLaunch {
+  at: number;
+  settled: boolean;
+  tailAt: string | null;
+}
+
+export interface ChatActivityInput {
+  status: SessionStatus;
+  /** Headless sessions: there is no TUI to wait in. */
+  readOnly: boolean;
+  /** The session's own `limit_reached_at` (phase 1). */
+  limitReachedAt: string | null;
+  tail: TranscriptTail | null;
+  nativeSync: 'pending' | 'full' | 'fallback' | undefined;
+  /** An open permission prompt is known (C23, always false before it). */
+  pendingPrompt: boolean;
+  launch: ChatLaunch | null;
+  /** The draft guard's latest reading, null before the first or while not ready. */
+  guard: TuiDraft['state'] | null;
+  now: number;
+}
+
+export type ChatActivityLine =
+  | { kind: 'starting' }
+  | { kind: 'tool'; name: string; since: string | null }
+  | { kind: 'thinking' }
+  | { kind: 'working' }
+  | { kind: 'stopped' };
+
+/** Something in the terminal needs the owner: always offered with Show terminal. */
+export type ChatAttention = 'waiting' | 'permission' | 'prompt';
+
+export interface ChatLimit {
+  resetsAt: string | null;
+}
+
+export interface ChatActivity {
+  line: ChatActivityLine | null;
+  attention: ChatAttention | null;
+  limit: ChatLimit | null;
+  /** With `native_sync: 'fallback'` the line is approximate. */
+  approximate: boolean;
+}
+
+const NOTHING: ChatActivity = Object.freeze({
+  line: null,
+  attention: null,
+  limit: null,
+  approximate: false,
+}) as ChatActivity;
+
+const live = (status: SessionStatus | null) =>
+  status === 'starting' || status === 'running' || status === 'waiting_input';
+
+/** The launch is still unsettled `unsettledMs` after it started, so Send is blocked. */
+export function launchWaits(input: ChatActivityInput): boolean {
+  const { launch } = input;
+  return (
+    !input.readOnly &&
+    live(input.status) &&
+    launch !== null &&
+    !launch.settled &&
+    input.now - launch.at >= CHAT_ACTIVITY_LIMITS.unsettledMs
+  );
+}
+
+const time = (iso: string | null | undefined): number | null => {
+  if (!iso) return null;
+  const value = Date.parse(iso);
+  return Number.isNaN(value) ? null : value;
+};
+
+/**
+ * The usage limit, from the session or the tail. A tail error counts only
+ * while it can still hold: not after its reset time, and not when it is older
+ * than the latest launch (a "Continue on…" since, whose account has no limit
+ * known). The session's own limit is the owner's and always counts.
+ */
+function usageLimit(input: ChatActivityInput): ChatLimit | null {
+  const error = input.tail?.last_error ?? null;
+  const rate = error?.error === 'rate_limit' ? error : null;
+  const resets = time(rate?.resets_at);
+  const reset = resets !== null && resets <= input.now;
+  const beforeLaunch =
+    rate !== null &&
+    rate.at !== null &&
+    input.launch !== null &&
+    input.launch.tailAt !== null &&
+    rate.at <= input.launch.tailAt;
+  const resetsAt = rate !== null && !reset ? (rate.resets_at ?? null) : null;
+  if (input.limitReachedAt) return { resetsAt };
+  if (rate === null || reset || beforeLaunch) return null;
+  return { resetsAt };
+}
+
+export function chatActivity(input: ChatActivityInput): ChatActivity {
+  const { status, tail } = input;
+  if (status === 'archived') return NOTHING;
+  const limit = usageLimit(input);
+  const openTools = tail?.open_tools ?? [];
+  const result = (
+    line: ChatActivityLine | null,
+    attention: ChatAttention | null = null,
+  ): ChatActivity => ({
+    line,
+    attention,
+    limit,
+    approximate: line !== null && input.nativeSync === 'fallback',
+  });
+
+  // Row 1: a launch that never settled, or a screen the guard cannot place
+  // while nothing else explains it (no prompt, no open call, Claude idle).
+  if (launchWaits(input)) return result(null, 'waiting');
+  if (
+    !input.readOnly &&
+    status === 'waiting_input' &&
+    input.guard === 'unknown' &&
+    !input.pendingPrompt &&
+    openTools.length === 0
+  )
+    return result(null, 'waiting');
+
+  switch (status) {
+    case 'starting':
+      return result({ kind: 'starting' });
+    case 'running': {
+      const open = openTools.at(-1);
+      if (open) return result({ kind: 'tool', name: open.name, since: open.at });
+      const last = tail?.last_kind ?? null;
+      if (last === null || last === 'user_message' || last === 'tool_result' || last === 'thinking')
+        return result({ kind: 'thinking' });
+      return result({ kind: 'working' });
+    }
+    case 'waiting_input':
+      if (input.pendingPrompt) return result(null, 'prompt');
+      if (openTools.length > 0) return result(null, 'permission');
+      return result(null);
+    default:
+      return result({ kind: 'stopped' });
+  }
+}
+
+/**
+ * Follows the session's status into the current launch. A launch begins when
+ * the agent turns live again, or enters `starting` from any other status. A
+ * first sight of `starting` is a launch too. Any other first sight is taken as
+ * settled, since nothing says when it started.
+ */
+export interface LaunchTrack {
+  status: SessionStatus | null;
+  launch: ChatLaunch | null;
+}
+
+export function trackLaunch(
+  previous: LaunchTrack,
+  status: SessionStatus,
+  tailAt: string | null,
+  now: number,
+): LaunchTrack {
+  const before = previous.status;
+  const begins =
+    before === null
+      ? status === 'starting'
+      : status !== before && (status === 'starting' || (!live(before) && live(status)));
+  if (begins) return { status, launch: { at: now, settled: status === 'waiting_input', tailAt } };
+  const launch = previous.launch;
+  if (launch === null || launch.settled) return { status, launch };
+  const settled = status === 'waiting_input' || (tailAt !== null && tailAt !== launch.tailAt);
+  return { status, launch: settled ? { ...launch, settled: true } : launch };
+}
+
+/** Elapsed time in plain words: "12 s", "3 min", "1 h 2 min". */
+export function elapsedText(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+/** The working line's text. A tool's elapsed time counts from its call. */
+export function activityLineText(line: ChatActivityLine, now: number): string {
+  switch (line.kind) {
+    case 'starting':
+      return CHAT_ACTIVITY_TEXT.starting;
+    case 'thinking':
+      return CHAT_ACTIVITY_TEXT.thinking;
+    case 'working':
+      return CHAT_ACTIVITY_TEXT.working;
+    case 'stopped':
+      return CHAT_ACTIVITY_TEXT.stopped;
+    case 'tool': {
+      const mcp = mcpTool(line.name);
+      const name = mcp ? `${mcp.tool} on ${mcp.server}` : line.name || 'a tool';
+      const since = time(line.since);
+      return since === null ? `Running ${name}` : `Running ${name}, ${elapsedText(now - since)}`;
+    }
+  }
+}
+
+export function attentionText(attention: ChatAttention): string {
+  return CHAT_ACTIVITY_TEXT[attention];
+}
+
+/**
+ * The limit banner's text, with the reset time when it is known: the time
+ * alone today, the day and time otherwise. Unconfirmed (R14): the unit of
+ * `quotaLimits.resetsAt`, which the daemon turns into this ISO time.
+ */
+export function limitText(limit: ChatLimit, now: number, timeZone?: string): string {
+  const resets = time(limit.resetsAt);
+  if (resets === null) return CHAT_ACTIVITY_TEXT.limit;
+  const zone = timeZone === undefined ? {} : { timeZone };
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    ...zone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(resets);
+  const day = new Intl.DateTimeFormat('en-GB', {
+    ...zone,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  if (day.format(resets) === day.format(now))
+    return `${CHAT_ACTIVITY_TEXT.limit} It resets at ${clock}.`;
+  const date = new Intl.DateTimeFormat('en-GB', { ...zone, day: 'numeric', month: 'short' }).format(
+    resets,
+  );
+  return `${CHAT_ACTIVITY_TEXT.limit} It resets on ${date} at ${clock}.`;
+}
+
+/**
+ * Whether the composer's send reason only repeats what the activity already
+ * says (HUMANS.md: no duplicate state indicators). Then the composer leaves
+ * it out and keeps Send disabled.
+ */
+export function reasonExplained(reason: string, activity: ChatActivity): boolean {
+  switch (activity.attention) {
+    case 'waiting':
+      return (
+        reason === CHAT_SEND_TEXT.waiting ||
+        reason === CHAT_SEND_TEXT.starting ||
+        reason === CHAT_SEND_TEXT.unknown ||
+        reason === CHAT_SEND_TEXT.permission ||
+        reason === CHAT_SEND_TEXT.prompt
+      );
+    case 'permission':
+      return reason === CHAT_SEND_TEXT.permission;
+    case 'prompt':
+      return reason === CHAT_SEND_TEXT.prompt;
+    default:
+      break;
+  }
+  if (activity.line?.kind === 'starting') return reason === CHAT_SEND_TEXT.starting;
+  if (activity.line?.kind === 'stopped') return reason === CHAT_SEND_TEXT.stopped;
+  return false;
+}
+
+/**
+ * How long until time alone can change the activity: the unsettled launch
+ * reaching its limit, a running tool's count, or a tail limit's reset.
+ * Null when only new data can change it, so an idle chat runs no timer.
+ */
+export function nextActivityChange(input: ChatActivityInput): number | null {
+  const waits: number[] = [];
+  const { launch } = input;
+  if (!input.readOnly && live(input.status) && launch !== null && !launch.settled) {
+    const left = CHAT_ACTIVITY_LIMITS.unsettledMs - (input.now - launch.at);
+    if (left > 0) waits.push(left);
+  }
+  const activity = chatActivity(input);
+  if (activity.line?.kind === 'tool' && activity.line.since !== null)
+    waits.push(CHAT_ACTIVITY_LIMITS.tickMs);
+  const rate = input.tail?.last_error;
+  const resets = rate?.error === 'rate_limit' ? time(rate.resets_at) : null;
+  if (resets !== null && resets > input.now) waits.push(resets - input.now);
+  return waits.length === 0 ? null : Math.min(...waits);
+}

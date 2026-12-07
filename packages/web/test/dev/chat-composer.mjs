@@ -49,12 +49,15 @@ try {
   const reason = page.locator(`[data-chat-composer="${agent}"] [data-chat-send-reason]`);
   await field.waitFor();
 
-  // Before Claude's composer is on screen, Send stays closed and says why.
+  // Before Claude's composer is on screen, Send stays closed and says why. While Claude waits,
+  // the waiting banner says it (C17), and the composer does not repeat it.
+  const banner = page.locator('[data-chat-attention="waiting"]');
   await field.fill('Hello from the chat');
-  await reason.filter({ hasText: 'Claude is showing something in the terminal.' }).waitFor();
+  await banner.filter({ hasText: 'Claude is waiting in the terminal.' }).waitFor();
   assert.equal(await send.isDisabled(), true);
+  assert.equal(await reason.count(), 0, 'The composer does not repeat the banner');
   assert.equal(
-    await reason.locator('[data-chat-send-action="show-terminal"]').count(),
+    await banner.locator('[data-chat-attention-action]').count(),
     1,
     'Show terminal is offered beside the reason',
   );
@@ -94,7 +97,7 @@ try {
   const dialog = [' Bash command', '   ls', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'];
   await call('output', screen([...reply, RULE, ...dialog]));
   await field.fill('Should not reach the dialog');
-  await reason.filter({ hasText: 'Claude is showing something in the terminal.' }).waitFor();
+  await banner.waitFor();
   await field.press('Enter');
   await page.waitForTimeout(1500);
   assert.equal((await writes()).length, 2, 'Nothing was written into the dialog');
@@ -132,7 +135,9 @@ try {
     agent,
   );
   await call('status', 'starting');
-  await reason.filter({ hasText: 'Claude is starting.' }).waitFor();
+  // The working line says it (C17), so the composer does not.
+  await page.locator('[data-chat-status-line="starting"]').waitFor();
+  assert.equal(await reason.count(), 0);
   assert.equal(await send.isDisabled(), true);
   await field.press('Enter');
   await page.waitForTimeout(1500);

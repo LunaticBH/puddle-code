@@ -25,6 +25,17 @@ import { chatPositionOf, itemCursors, readChatView, saveChatView } from './view-
 import { useChatComposer } from './composer/use-chat-composer';
 import { ChatComposer } from './composer/ChatComposer';
 import { PendingMessages } from './composer/PendingMessages';
+import {
+  chatActivity,
+  launchWaits,
+  nextActivityChange,
+  reasonExplained,
+  type ChatActivityInput,
+} from './activity';
+import { useActivityClock, useChatLaunch } from './use-chat-activity';
+import { StatusLine } from './StatusLine';
+import { AttentionBanner } from './AttentionBanner';
+import { LimitBanner } from './LimitBanner';
 import './chat.css';
 
 /** How long scrolling must pause before the reading position is saved. */
@@ -291,6 +302,23 @@ export function ChatPane({
     else void storeRef.current?.loadNewest();
   }, [place]);
 
+  // What Claude is doing (C17, roadmap 3.9). A launch that has not settled
+  // in time blocks Send, whatever the guard last read.
+  const launch = useChatLaunch(session.status, snapshot.tail?.last_at ?? null);
+  const now = Date.now();
+  const activityInput: ChatActivityInput = {
+    status: session.status,
+    readOnly,
+    limitReachedAt: session.limit_reached_at ?? null,
+    tail: snapshot.tail,
+    nativeSync: session.native_sync,
+    // Until C23 no prompt is known.
+    pendingPrompt: false,
+    launch,
+    guard: null,
+    now,
+  };
+
   // Sending (C16b). The composer lies over the bottom of the list on a
   // translucent band, so the list keeps room for it below its last line.
   const composer = useChatComposer({
@@ -300,10 +328,17 @@ export function ChatPane({
     atEnd: snapshot.atEnd,
     tail: snapshot.tail,
     onSent: goLatest,
+    waitingInTerminal: launchWaits(activityInput),
   });
+  const withGuard = { ...activityInput, guard: composer.guard?.state ?? null };
+  const activity = chatActivity(withGuard);
+  useActivityClock(nextActivityChange(withGuard));
+  const reasonShown = composer.reason === null || !reasonExplained(composer.reason.text, activity);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const hasComposer = composer.gate.composer !== 'hidden';
+  const hasFooter =
+    hasComposer || activity.line !== null || activity.attention !== null || activity.limit !== null;
   useLayoutEffect(() => {
     const root = rootRef.current;
     const band = composerRef.current;
@@ -318,7 +353,7 @@ export function ChatPane({
     const observer = new ResizeObserver(() => set(band.getBoundingClientRect().height));
     observer.observe(band);
     return () => observer.disconnect();
-  }, [hasComposer]);
+  }, [hasFooter]);
 
   return (
     <div
@@ -431,8 +466,33 @@ export function ChatPane({
           ) : null}
         </div>
       </div>
-      {hasComposer ? (
-        <ChatComposer ref={composerRef} composer={composer} onShowTerminal={onShowTerminal} />
+      {hasFooter ? (
+        // The band over the bottom of the list: the limit and attention
+        // banners, the working line, then the composer (C16b, C17).
+        <div
+          ref={composerRef}
+          data-chat-footer={session.id}
+          className="absolute inset-x-0 bottom-0 bg-ground/75 backdrop-blur-md"
+        >
+          <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-1.5 px-6 pb-4 pt-2">
+            {activity.limit !== null ? (
+              <LimitBanner session={session} limit={activity.limit} now={now} />
+            ) : null}
+            {activity.attention !== null ? (
+              <AttentionBanner attention={activity.attention} onShowTerminal={onShowTerminal} />
+            ) : null}
+            {activity.line !== null ? (
+              <StatusLine line={activity.line} approximate={activity.approximate} now={now} />
+            ) : null}
+            {hasComposer ? (
+              <ChatComposer
+                composer={composer}
+                onShowTerminal={onShowTerminal}
+                reasonShown={reasonShown}
+              />
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </div>
   );

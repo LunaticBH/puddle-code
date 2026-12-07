@@ -1,0 +1,193 @@
+/* global window, document, getComputedStyle */
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { chromium } from '@playwright/test';
+
+// What the chat says Claude is doing (chat-mode C17, roadmap 3.9), on the chat fixture's `?states`
+// conversation: the limit banner only with a usage limit, its action opening "Continue on" for the
+// account the session menu offers first, the working line static (no animation, with or without
+// reduced motion), the waiting banner after a launch that never settles, the permission banner,
+// and the approximate mark. Synthetic data only. Set SCREENSHOT_DIR to keep pictures in light and
+// dark at desktop and phone widths.
+const browser = await chromium.launch({ headless: true });
+const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
+const fixture = new URL('/test/dev/chat-fixture.html?states', base).href;
+
+async function open(options) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(fixture);
+  await page.locator('[data-chat-pane][data-chat-status="ready"]').waitFor();
+  const call = (name, ...args) =>
+    page.evaluate(([method, rest]) => window.chatFixture[method](...rest), [name, args]);
+  return { context, page, errors, call };
+}
+
+const shot = async (page, name) => {
+  if (!process.env.SCREENSHOT_DIR) return;
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(process.env.SCREENSHOT_DIR, `${name}.png`) });
+};
+
+try {
+  const { context, page, errors, call } = await open({ viewport: { width: 1440, height: 900 } });
+  const limit = page.locator('[data-chat-limit]');
+  const line = page.locator('[data-chat-status-line]');
+  const attention = page.locator('[data-chat-attention]');
+  const reason = page.locator('[data-chat-send-reason]');
+
+  // Claude answered and waits: nothing to say.
+  await page.waitForTimeout(300);
+  assert.equal(await limit.count(), 0, 'No limit banner without a limit');
+  assert.equal(await line.count(), 0, 'No working line while Claude waits for the owner');
+  assert.equal(await attention.count(), 0);
+
+  // The session's own limit: the banner, with the first signed-in other account.
+  await call('update', { limit_reached_at: '2026-12-07T10:00:00.000Z' });
+  await limit.waitFor();
+  assert.equal((await limit.locator('span').first().textContent()).trim(), 'Usage limit reached.');
+  const action = limit.locator('[data-chat-limit-action]');
+  // "Spare" is listed before "Home" but is not signed in.
+  assert.equal((await action.textContent()).trim(), 'Continue on Home');
+  assert.equal(await action.getAttribute('data-chat-limit-action'), '4');
+  // A reset time from the transcript's tail.
+  await call('tail', { limit: { resetsInMinutes: 90 } });
+  await limit.filter({ hasText: /It resets (at|on)/ }).waitFor();
+  await action.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  assert.match(await dialog.getByRole('heading').first().textContent(), /Continue on Home\?/);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+
+  // Light and dark: the limit banner with the composer under it.
+  for (const theme of ['light', 'dark']) {
+    await call('theme', theme);
+    await shot(page, `chat-states-limit-desktop-${theme}`);
+  }
+
+  // No limit, no banner, even with an old rate-limit error that has reset.
+  await call('tail', { limit: { resetsInMinutes: -5 } });
+  await call('update', { limit_reached_at: null });
+  await limit.waitFor({ state: 'detached' });
+
+  // Running a tool: a static line that counts its time.
+  await call('tail', { openTool: { name: 'Bash', secondsAgo: 5 } });
+  await call('update', { status: 'running' });
+  await line.filter({ hasText: /^Running Bash, \d+ s/ }).waitFor();
+  const first = await line.textContent();
+  await page.waitForFunction(
+    (before) => document.querySelector('[data-chat-status-line]')?.textContent !== before,
+    first,
+    { timeout: 3000 },
+  );
+  const motionless = async () =>
+    line.evaluate((element) => {
+      const nodes = [element, ...element.querySelectorAll('*')];
+      return {
+        animations: element.getAnimations({ subtree: true }).length,
+        moving: nodes.filter((node) => {
+          const style = getComputedStyle(node);
+          return style.animationName !== 'none' || style.transitionDuration !== '0s';
+        }).length,
+      };
+    });
+  assert.deepEqual(await motionless(), { animations: 0, moving: 0 }, 'The line never moves');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await call('update', { status: 'running' });
+  await page.waitForTimeout(1200);
+  assert.deepEqual(await motionless(), { animations: 0, moving: 0 }, 'Still static, reduced');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  // Approximate without Claude's hooks.
+  await call('update', { native_sync: 'fallback' });
+  await page.locator('[data-chat-status-approximate]').waitFor();
+  for (const theme of ['light', 'dark']) {
+    await call('theme', theme);
+    await shot(page, `chat-states-running-desktop-${theme}`);
+  }
+  await call('update', { native_sync: 'full' });
+
+  // A probable permission: waiting with a call still open.
+  await call('update', { status: 'waiting_input' });
+  await page.locator('[data-chat-attention="permission"]').waitFor();
+  assert.equal(await line.count(), 0, 'The banner stands in for the line');
+  assert.equal(
+    await reason.filter({ hasText: 'probably for a permission' }).count(),
+    0,
+    'The composer does not repeat the banner',
+  );
+  await call('tail', {});
+
+  // A launch that never settles: Starting, then the waiting banner after 8 s.
+  await call('update', { status: 'exited' });
+  await line.filter({ hasText: 'Not running' }).waitFor();
+  assert.equal(await reason.count(), 0, 'Resume is the composer’s only word while stopped');
+  await call('update', { status: 'starting' });
+  await line.filter({ hasText: 'Starting' }).waitFor();
+  await page.locator('[data-chat-attention="waiting"]').waitFor({ timeout: 12000 });
+  assert.equal(await line.count(), 0);
+  assert.equal(await reason.count(), 0, 'The composer does not repeat the banner');
+  assert.equal(
+    await page.locator('[data-chat-composer] [data-chat-send]').isDisabled(),
+    true,
+    'Send stays blocked',
+  );
+  const shown = await call('terminalShown');
+  await page.locator('[data-chat-attention-action]').click();
+  assert.equal(await call('terminalShown'), shown + 1, 'Show terminal switches to the terminal');
+  for (const theme of ['light', 'dark']) {
+    await call('theme', theme);
+    await shot(page, `chat-states-waiting-desktop-${theme}`);
+  }
+  // Reaching waiting_input settles the launch.
+  await call('update', { status: 'waiting_input' });
+  await attention.waitFor({ state: 'detached' });
+
+  // Latest stays above the band, whatever the band holds.
+  await call('update', { limit_reached_at: '2026-12-07T10:00:00.000Z' });
+  await limit.waitFor();
+  const footer = await page.locator('[data-chat-footer]').boundingBox();
+  const pane = page.locator('[data-chat-pane]');
+  await pane.evaluate((element) => (element.scrollTop = 0));
+  const latest = page.locator('[data-chat-latest]');
+  if ((await latest.count()) > 0) {
+    const box = await latest.boundingBox();
+    assert.ok(box.y + box.height <= footer.y, 'Latest sits above the band');
+  }
+
+  assert.deepEqual(errors, []);
+  await context.close();
+
+  // Phone width, with a touch screen: the same banner, with larger targets.
+  const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await phone.call('update', { limit_reached_at: '2026-12-07T10:00:00.000Z' });
+  await phone.call('tail', { limit: { resetsInMinutes: 90 } });
+  const phoneAction = phone.page.locator('[data-chat-limit-action]');
+  await phoneAction.waitFor();
+  const target = await phoneAction.boundingBox();
+  assert.ok(target.height >= 32, `Continue is ${target.height}px tall on a touch screen`);
+  for (const theme of ['light', 'dark']) {
+    await phone.call('theme', theme);
+    await shot(phone.page, `chat-states-limit-phone-${theme}`);
+  }
+  await phone.call('update', { limit_reached_at: null, status: 'exited' });
+  await phone.call('tail', {});
+  await phone.call('update', { status: 'starting' });
+  const phoneWaiting = phone.page.locator('[data-chat-attention="waiting"]');
+  await phoneWaiting.waitFor({ timeout: 12000 });
+  const show = await phone.page.locator('[data-chat-attention-action]').boundingBox();
+  assert.ok(show.height >= 32, `Show terminal is ${show.height}px tall on a touch screen`);
+  for (const theme of ['light', 'dark']) {
+    await phone.call('theme', theme);
+    await shot(phone.page, `chat-states-waiting-phone-${theme}`);
+  }
+  assert.deepEqual(phone.errors, []);
+  await phone.context.close();
+  console.log('The chat states its activity, its waits and its limit honestly.');
+} finally {
+  await browser.close();
+}
