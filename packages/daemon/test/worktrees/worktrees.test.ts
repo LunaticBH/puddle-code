@@ -213,6 +213,31 @@ describe('WorktreeManager.excludeUploadsDir', () => {
     writeFileSync(join(repoPath, 'uploads', 'new.pdf'), 'pdf');
     expect(sh(repoPath, 'status', '--porcelain')).toBe('?? uploads/new.pdf');
   });
+
+  it('checks each worktree even after another one wrote the shared line', async () => {
+    // info/exclude lives in the common dir, so the line one worktree adds is
+    // already there when a worktree on a branch that tracks uploads/ asks.
+    const repoPath = initRepo();
+    const { manager, repo } = setup(repoPath);
+    const plain = await manager.create({
+      repo,
+      sessionId: randomUUID(),
+      title: 'plain',
+      branchPrefix: '',
+    });
+    const tracking = await manager.create({
+      repo,
+      sessionId: randomUUID(),
+      title: 'tracking',
+      branchPrefix: '',
+    });
+    mkdirSync(join(tracking.worktreePath, 'uploads'));
+    commitFile(tracking.worktreePath, 'uploads/readme.txt', 'tracked');
+    expect(await manager.excludeUploadsDir(plain.worktreePath)).toEqual({ tracked: false });
+    expect(await manager.excludeUploadsDir(tracking.worktreePath)).toEqual({ tracked: true });
+    expect(await manager.excludeUploadsDir(plain.worktreePath)).toEqual({ tracked: false });
+    expect(excludeLines(repoPath)).toEqual(['/uploads/']);
+  });
 });
 
 describe('WorktreeManager.remove', () => {

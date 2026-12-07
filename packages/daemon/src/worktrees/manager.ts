@@ -455,13 +455,14 @@ export class WorktreeManager {
    * project's own nested `uploads` folders keep showing new files. Skipped,
    * and reported as `tracked`, when this worktree's index tracks any file
    * under `uploads/`: excluding it would hide new files beside tracked ones.
+   * The exclude file is shared by every worktree of the repository, so the
+   * check runs in the calling worktree every time, even when another
+   * worktree already wrote the line. A worktree that tracks `uploads/` never
+   * removes that line: it would show the other worktrees' attachments again.
    * Runs under the repository's Git lock like every other exclude write.
    */
   async excludeUploadsDir(worktreePath: string): Promise<{ tracked: boolean }> {
     return this.runGitMutation(worktreePath, async () => {
-      const excludeFile = await this.excludeFile(worktreePath);
-      const current = existsSync(excludeFile) ? readFileSync(excludeFile, 'utf8') : '';
-      if (current.split('\n').includes(UPLOADS_EXCLUDE)) return { tracked: false };
       // Any output at all means tracked. More than the bound fails, which also
       // means tracked, so the folder is never hidden on an unexpected answer.
       const tracked = await git(['ls-files', '--', `${UPLOADS_DIR}/`], {
@@ -471,7 +472,11 @@ export class WorktreeManager {
         (listed) => listed !== '',
         () => true,
       );
-      if (!tracked) appendLine(excludeFile, current, UPLOADS_EXCLUDE);
+      if (tracked) return { tracked };
+      const excludeFile = await this.excludeFile(worktreePath);
+      const current = existsSync(excludeFile) ? readFileSync(excludeFile, 'utf8') : '';
+      if (!current.split('\n').includes(UPLOADS_EXCLUDE))
+        appendLine(excludeFile, current, UPLOADS_EXCLUDE);
       return { tracked };
     });
   }
