@@ -1,6 +1,12 @@
 import { browserScope, browserTransport } from '../../../lib/transport/browser-transport';
 import { wsManager } from '../../../lib/transport/ws';
 import { useSyncExternalStore } from 'react';
+import {
+  settleTuiDraft,
+  TUI_DRAFT_CLOCK,
+  type TuiDraft,
+  type TuiDraftClock,
+} from '../ripple/tui-draft';
 import { isArrowInput, isModifiableInput, touchModifiedInput } from './touch-modifiers';
 
 type PasteEncoder = (text: string) => string;
@@ -19,8 +25,67 @@ const changed = () => {
   for (const listener of listeners) listener();
 };
 const key = (session: string, term: string) => browserScope(JSON.stringify([session, term]));
+const subscribeReady = (listener: () => void) => {
+  const local = subscribe(listener);
+  const socket = wsManager.onReadyChange(listener);
+  return () => {
+    local();
+    socket();
+  };
+};
+/** The refusal for input to a terminal that is not ready (C16a). */
+export const TERMINAL_NOT_READY = 'The terminal is reconnecting. Nothing was sent.';
+/**
+ * Input would be delivered now: an xterm is registered for the terminal and
+ * its attachment is ready (its canonical screen has arrived on an open socket).
+ */
 export function useTerminalInputReady(session: string, term: string): boolean {
-  return useSyncExternalStore(subscribe, () => encoders.has(key(session, term)));
+  return useSyncExternalStore(
+    subscribeReady,
+    () => encoders.has(key(session, term)) && wsManager.isReady(session, term),
+  );
+}
+
+/** Reads a registered xterm's live screen for the draft guard (`ripple/tui-draft.ts`). */
+export interface TerminalDraftReader {
+  read(agentType: string | undefined): TuiDraft;
+  /** When the screen last changed, on the draft clock's time line. */
+  changedAt(): number;
+}
+const drafts = new Map<string, TerminalDraftReader>();
+export function registerTerminalDraft(
+  session: string,
+  term: string,
+  reader: TerminalDraftReader,
+): () => void {
+  const id = key(session, term);
+  drafts.set(id, reader);
+  return () => {
+    if (drafts.get(id) === reader) drafts.delete(id);
+  };
+}
+/**
+ * What Claude's TUI shows in its composer, read only from a ready terminal
+ * whose screen has settled. Fails closed: no reader, a terminal that is not
+ * ready, a screen that keeps changing or a replaced reader all read `unknown`.
+ */
+export async function readTerminalDraft(
+  session: string,
+  term: string,
+  agentType: string | undefined,
+  clock: TuiDraftClock = TUI_DRAFT_CLOCK,
+): Promise<TuiDraft> {
+  const id = key(session, term);
+  const reader = drafts.get(id);
+  if (!reader) return { state: 'unknown' };
+  return settleTuiDraft(
+    {
+      ready: () => drafts.get(id) === reader && wsManager.isReady(session, term),
+      read: () => reader.read(agentType),
+      changedAt: () => reader.changedAt(),
+    },
+    clock,
+  );
 }
 export function registerTerminalInput(
   session: string,
@@ -114,11 +179,14 @@ export async function pasteTerminalClipboard(
   if (text) await writeTerminalInput(session, term, encode(text));
 }
 
+/**
+ * Delivers input or throws: a terminal that is not ready (reconnecting, or
+ * re-attaching after a resume, restart or migration) refuses instead of
+ * dropping the write, over the local socket and the remote transport alike.
+ */
 async function writeTerminalInput(session: string, term: string, data: string): Promise<void> {
+  if (!wsManager.isReady(session, term)) throw new Error(TERMINAL_NOT_READY);
   const remote = browserTransport();
   if (remote) await remote.input(session, term, data);
-  else {
-    if (!wsManager.isConnected()) throw new Error('Terminal is disconnected; nothing was sent');
-    wsManager.write(session, term, data);
-  }
+  else if (!wsManager.write(session, term, data)) throw new Error(TERMINAL_NOT_READY);
 }

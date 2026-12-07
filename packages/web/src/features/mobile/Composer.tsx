@@ -1,10 +1,15 @@
 import { Textarea } from '../../components/ui/input';
 import { useEffect, useRef, useState } from 'react';
-import { browserScope } from '../../lib/transport/browser-transport';
 import { sendTerminalInput, useTerminalInputReady } from '../terminal/input/input';
 
 import { Button } from '../../components/ui/button';
 import { TerminalKeys } from './TerminalKeys';
+import {
+  composerDraftKey,
+  loadComposerDraft,
+  sendComposerDraft,
+  storeComposerDraft,
+} from './composer-draft';
 
 /** Keyed by placement + terminal; draft storage never contains submitted history. */
 export function Composer({
@@ -19,14 +24,8 @@ export function Composer({
   compact?: boolean;
 }) {
   const ready = useTerminalInputReady(session, term) && connected;
-  const storageKey = browserScope(`puddle.phone.draft:${session}:${term}`);
-  const [draft, setDraft] = useState(() => {
-    try {
-      return sessionStorage.getItem(storageKey) ?? '';
-    } catch {
-      return '';
-    }
-  });
+  const storageKey = composerDraftKey(session, term);
+  const [draft, setDraft] = useState(() => loadComposerDraft(storageKey));
   const draftRef = useRef(draft);
   const prompt = useRef<HTMLTextAreaElement>(null);
   // Chosen images go to whichever input was used last: this prompt or its terminal.
@@ -45,12 +44,7 @@ export function Composer({
   const save = (text: string) => {
     draftRef.current = text;
     setDraft(text);
-    try {
-      if (text) sessionStorage.setItem(storageKey, text);
-      else sessionStorage.removeItem(storageKey);
-    } catch {
-      /* The live textarea still retains the draft. */
-    }
+    storeComposerDraft(storageKey, text);
   };
   // Insert at the draft's caret (or its end once the prompt has closed), never submitting.
   const insertIntoDraft = (text: string) => {
@@ -67,18 +61,15 @@ export function Composer({
     if (!ready || busy) return;
     setBusy(true);
     setMessage('');
-    try {
-      await sendTerminalInput(session, term, data, paste);
-      if (paste) save('');
-    } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : 'Delivery is uncertain. Check the terminal before resending.',
-      );
-    } finally {
-      setBusy(false);
-    }
+    // A terminal that is not ready refuses the write, so the draft stays.
+    const failed = await sendComposerDraft(
+      () => sendTerminalInput(session, term, data, paste),
+      () => {
+        if (paste) save('');
+      },
+    );
+    if (failed) setMessage(failed);
+    setBusy(false);
   };
   return (
     <div className="phone-composer">

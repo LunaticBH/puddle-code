@@ -11,7 +11,11 @@ import {
 } from '../../../src/features/terminal/input/input';
 
 vi.mock('../../../src/lib/transport/ws', () => ({
-  wsManager: { isConnected: vi.fn(() => true), write: vi.fn() },
+  wsManager: {
+    isConnected: vi.fn(() => true),
+    isReady: vi.fn(() => true),
+    write: vi.fn(() => true),
+  },
 }));
 
 const readText = vi.fn<() => Promise<string>>();

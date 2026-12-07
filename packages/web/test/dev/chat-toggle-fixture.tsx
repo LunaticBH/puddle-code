@@ -19,6 +19,7 @@ import { initClientSettings, updateClientSettings } from '../../src/lib/settings
 import { applyTheme, initTheme } from '../../src/lib/appearance/theme';
 import { workingSetKey } from '../../src/features/workspace/use-ui-state';
 import { makeLeaf } from '../../src/features/workspace/layout/layout-tree';
+import { readTerminalDraft } from '../../src/features/terminal/input/input';
 import '../../src/styles/app.css';
 
 /**
@@ -167,5 +168,14 @@ export function mountChatToggleFixture() {
     reduceMotion: (reduceMotion: boolean) => updateClientSettings({ reduceMotion }),
     /** The app's own theme switch, so the terminal's colours follow too. */
     theme: (value: 'light' | 'dark') => applyTheme(value),
+    /** Output from the agent terminal on the current socket, as Claude would draw it. */
+    output: (data: string) =>
+      sockets.at(-1)?.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({ t: 'output', session: agent.id, term: 'agent', data }),
+        }),
+      ),
+    /** The draft guard (C16a) on the warm agent terminal. */
+    readDraft: () => readTerminalDraft(agent.id, 'agent', 'claude-code'),
   };
 }

@@ -13,7 +13,7 @@ import {
 import { TOUCH_MODIFIERS } from '../../../src/features/terminal/input/touch-modifiers';
 
 vi.mock('../../../src/lib/transport/ws', () => ({
-  wsManager: { isConnected: () => true, write: vi.fn() },
+  wsManager: { isConnected: () => true, isReady: () => true, write: vi.fn(() => true) },
 }));
 const disposers: Array<() => void> = [];
 afterEach(() => {

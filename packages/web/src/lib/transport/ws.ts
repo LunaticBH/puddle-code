@@ -161,6 +161,7 @@ export class WsManager {
   private readonly sessionsChangedListeners = new Set<(e: SessionsChangedEvent) => void>();
   private readonly hostUpdatesListeners = new Set<() => void>();
   private readonly connectionListeners = new Set<ConnectionListener>();
+  private readonly readyListeners = new Set<() => void>();
   private readonly shellWaiters = new Map<
     string,
     Array<{ resolve(term: string): void; reject(error: Error): void }>
@@ -190,23 +191,57 @@ export class WsManager {
       live: false,
       pendingResize: false,
     };
+    const replaced = this.terminals.get(key(session, term))?.ready === true;
     this.terminals.set(key(session, term), registration);
     this.ensureConnected();
     if (this.open) this.send(attachMessage(registration));
+    if (replaced) this.readyChanged();
     return () => this.detach(session, term);
   }
 
   detach(session: string, term: string): void {
+    const registration = this.terminals.get(key(session, term));
     if (this.terminals.delete(key(session, term)) && this.open) {
       this.send({ t: 'detach', session, term });
     }
+    if (registration?.ready) this.readyChanged();
   }
 
-  write(session: string, term: string, data: string): void {
-    // Never queue keystrokes across a process replacement or send them to an
-    // attachment whose canonical screen has not arrived yet.
-    if (this.open && this.terminals.get(key(session, term))?.ready)
-      this.send({ t: 'stdin', session, term, data });
+  /**
+   * Whether input to this terminal would be delivered now: the socket is open
+   * and its canonical screen has arrived. False through every re-attach (a
+   * resume, restart, migration or reconnect) until its replay.
+   */
+  isReady(session: string, term: string): boolean {
+    return this.open && this.terminals.get(key(session, term))?.ready === true;
+  }
+
+  /** Called whenever any terminal's readiness may have changed. */
+  onReadyChange(listener: () => void): () => void {
+    this.readyListeners.add(listener);
+    return () => this.readyListeners.delete(listener);
+  }
+
+  /**
+   * Sends input only to a ready terminal and says whether it did. Keystrokes
+   * are never queued across a process replacement or sent to an attachment
+   * whose canonical screen has not arrived yet. Callers that must not lose
+   * input check `isReady` first and refuse with a reason.
+   */
+  write(session: string, term: string, data: string): boolean {
+    if (!this.isReady(session, term)) return false;
+    this.send({ t: 'stdin', session, term, data });
+    return true;
+  }
+
+  private setReady(registration: Registration, ready: boolean): void {
+    if (registration.ready === ready) return;
+    registration.ready = ready;
+    this.readyChanged();
+  }
+
+  private readyChanged(): void {
+    for (const listener of [...this.readyListeners]) listener();
   }
 
   resize(session: string, term: string, cols: number, rows: number): void {
@@ -431,6 +466,7 @@ export class WsManager {
     this.shellWaiters.clear();
     socket?.close();
     for (const listener of this.connectionListeners) listener(false);
+    this.readyChanged();
   }
 
   private ensureConnected(): void {
@@ -470,7 +506,7 @@ export class WsManager {
         this.send({ t: 'subscribe-status' });
         if (this.theme) this.send({ t: 'theme', ...this.theme });
         for (const registration of this.terminals.values()) {
-          registration.ready = false;
+          this.setReady(registration, false);
           registration.pendingResize = false;
           this.send(attachMessage(registration));
         }
@@ -491,7 +527,10 @@ export class WsManager {
         for (const waiter of waiters)
           waiter.reject(new Error('Connection lost; operation outcome is unknown'));
       this.shellWaiters.clear();
+      // Nothing is ready until each terminal's next replay on a new socket.
+      for (const registration of this.terminals.values()) registration.ready = false;
       if (wasOpen) for (const listener of this.connectionListeners) listener(false);
+      if (wasOpen) this.readyChanged();
       if (event.code === 4401 && event.reason === 'browser_rejected') {
         clearToken();
         return;
@@ -533,7 +572,7 @@ export class WsManager {
       case 'replay': {
         const registration = this.terminals.get(key(msg.session, msg.term));
         if (!registration) break;
-        registration.ready = true;
+        this.setReady(registration, true);
         if (registration.pendingResize) {
           registration.pendingResize = false;
           const { session, term, cols, rows } = registration;
@@ -552,7 +591,7 @@ export class WsManager {
       case 'exit': {
         const registration = this.terminals.get(key(msg.session, msg.term));
         if (registration) {
-          registration.ready = false;
+          this.setReady(registration, false);
           registration.handlers.onExit?.(msg.code);
         }
         // An agent exit can precede (or be coalesced out of) the status feed.
@@ -569,7 +608,7 @@ export class WsManager {
           if (live && !registration.live) {
             // Independent owners pin attachments to one terminal generation.
             // A resume must resolve a new attachment, even on the same socket.
-            registration.ready = false;
+            this.setReady(registration, false);
             registration.pendingResize = false;
             this.send(attachMessage(registration));
           }

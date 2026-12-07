@@ -51,8 +51,10 @@ import { registerFileLinks, type FileLinkTarget } from './links/file-links';
 import {
   consumeTerminalModifiers,
   pasteTerminalClipboard,
+  registerTerminalDraft,
   registerTerminalInput,
 } from './input/input';
+import { readTuiDraft, TUI_DRAFT_CLOCK } from './ripple/tui-draft';
 import { useRippleBoundary } from './ripple/preferences';
 import { RIPPLE_RESERVED_ROWS } from './ripple/view';
 import { preserveXtermScrollUp } from './scroll/xterm-scrollback';
@@ -225,6 +227,12 @@ function TerminalView({
   // Initial fitting sees an empty buffer. Only a completed snapshot can
   // replace this PTY's saved viewport from an earlier workspace mount.
   const hasReplayRef = useRef(false);
+  // Output received but not yet parsed into the buffer: batched for the next
+  // frame (characters) or handed to xterm and not yet called back (writes).
+  // The draft guard (C16a) treats the screen as still changing until both are
+  // zero, so it never reads a buffer that lags data already received.
+  const screenQueuedRef = useRef(0);
+  const screenWritesRef = useRef(0);
   const settings = useClientSettings();
   const sessionTerminal =
     term === 'agent' && stream !== HOME_STREAM && !stream.startsWith('login-');
@@ -440,6 +448,9 @@ function TerminalView({
     preserveXtermSynchronisedDirtyRows(xterm);
     hasReplayRef.current = false;
     replayingRef.current = false;
+    // A disposed instance never calls back its pending writes.
+    screenQueuedRef.current = 0;
+    screenWritesRef.current = 0;
     xtermRef.current = xterm;
     const fit = new FitAddon();
     const search = new SearchAddon();
@@ -533,6 +544,25 @@ function TerminalView({
       () => xterm.focus(),
       () => xterm.modes.applicationCursorKeysMode,
     );
+    // The draft guard (C16a) reads the live screen only once it has settled:
+    // every parsed write and every resize counts as a change, and output not
+    // yet parsed keeps the screen changing.
+    let screenChangedAt = TUI_DRAFT_CLOCK.now();
+    const screenChanged = () => {
+      screenChangedAt = TUI_DRAFT_CLOCK.now();
+    };
+    const writeParsed = xterm.onWriteParsed(screenChanged);
+    const screenResized = xterm.onResize(screenChanged);
+    const unregisterDraft = registerTerminalDraft(stream, term, {
+      read: (agentType) =>
+        replayingRef.current || !hasReplayRef.current
+          ? { state: 'unknown' }
+          : readTuiDraft(xterm, agentType),
+      changedAt: () =>
+        screenQueuedRef.current > 0 || screenWritesRef.current > 0
+          ? TUI_DRAFT_CLOCK.now()
+          : screenChangedAt,
+    });
     const stdin = xterm.onData((data) => {
       if (capturedPaste) {
         capturedPaste.push(data);
@@ -683,6 +713,9 @@ function TerminalView({
       urlLinks.dispose();
       fileLinks?.dispose();
       unregisterInput();
+      unregisterDraft();
+      writeParsed.dispose();
+      screenResized.dispose();
       stdin.dispose();
       xterm.dispose();
       setRichTerminal(null);
@@ -737,9 +770,12 @@ function TerminalView({
       const data = outputChunks.join('');
       outputChunks = [];
       outputChars = 0;
+      screenQueuedRef.current = 0;
       const guard = resizeScrollGuardRef.current;
       guard.beginManagedScroll();
+      screenWritesRef.current += 1;
       xterm.write(data, () => {
+        screenWritesRef.current -= 1;
         try {
           // Most applications merely repaint the visible screen and leave the
           // marker intact. A TUI that purges and replays its transcript after
@@ -754,6 +790,7 @@ function TerminalView({
     const queueOutput = (data: string) => {
       outputChunks.push(data);
       outputChars += data.length;
+      screenQueuedRef.current = outputChars;
       if (outputChars >= 64 * 1024) {
         flushOutput();
       } else if (outputFrame === 0) {
@@ -769,6 +806,7 @@ function TerminalView({
           outputFrame = 0;
           outputChars = 0;
           outputChunks = [];
+          screenQueuedRef.current = 0;
           // `reset()` and replay both land xterm at the bottom. Preserve the
           // last viewport this browser window saw; an absent entry means the
           // terminal has always followed the bottom and needs no override.
@@ -788,7 +826,9 @@ function TerminalView({
           if (grid && (grid.cols !== xterm.cols || grid.rows !== xterm.rows))
             xterm.resize(grid.cols, grid.rows);
           xterm.reset();
+          screenWritesRef.current += 1;
           xterm.write(data, () => {
+            screenWritesRef.current -= 1;
             try {
               if (xtermRef.current !== xterm) return;
               replayingRef.current = false;
@@ -819,6 +859,7 @@ function TerminalView({
     const detach = wsManager.attach(stream, term, xterm.cols, xterm.rows, handlers, { observe });
     return () => {
       if (outputFrame !== 0) cancelAnimationFrame(outputFrame);
+      screenQueuedRef.current = 0;
       clipboardRef.current?.reset();
       detach();
     };
