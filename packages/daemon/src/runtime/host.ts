@@ -237,7 +237,11 @@ export class RuntimeHost {
           providerLaunch,
           adapters.get(host.launch.provider.id),
           {
-            writeInput: (data) => host.ptys.write(id, 'agent', data, 'script'),
+            writeInput: (data) => {
+              // An automated ask reaches an open dialog like a typed key.
+              host.retirePrompt();
+              host.ptys.write(id, 'agent', data, 'script');
+            },
             limit: (source) => {
               if (source) host.limits.reached(host.segments.state().current.id, source);
               else host.limits.clear();
@@ -985,6 +989,7 @@ export class RuntimeHost {
           fail('invalid_request', 'Terminal input exceeds its byte limit');
           return;
         }
+        if (request.term === 'agent') this.retirePrompt();
         if (request.term === 'agent' && request.source === 'human') {
           this.agent?.humanInput();
           this.turns.interrupt('Human input interrupted the automated turn');
@@ -1108,6 +1113,19 @@ export class RuntimeHost {
       case 'unchecked':
         return 'prompt_unchecked';
     }
+  }
+
+  /**
+   * Anything written to the agent terminal may answer the dialog on screen, and
+   * Claude may then show the next call's dialog without any signal reaching the
+   * owner. So an answerable prompt is retired first, as a notice that keeps its
+   * call: only that call's close or a turn boundary ends it, and a chat answer
+   * for its old id is `prompt_changed`. The owner's own answer marks the prompt
+   * answered itself before it types.
+   */
+  private retirePrompt(): void {
+    const open = this.prompts.get();
+    if (open?.kind === 'permission') this.prompts.answered(open.id);
   }
 
   stop(expected = true): Promise<void> {

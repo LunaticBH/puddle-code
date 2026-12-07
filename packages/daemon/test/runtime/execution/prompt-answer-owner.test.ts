@@ -120,7 +120,12 @@ async function fixture() {
       source: 'script',
       data,
     });
-  /** Clear the screen, print `screen`, then record one raw byte, as a dialog would read it. */
+  /**
+   * Clear the screen, print `screen`, then record one raw byte, as a dialog would
+   * read it. It types into the agent terminal, which retires an open prompt, so
+   * tests draw the dialog before they open the prompt. Claude draws its dialog
+   * as output, which retires nothing.
+   */
   const show = async (screen: string, ready = '3. No') => {
     writeFileSync(join(f.home, 'screen.txt'), screen);
     await type(
@@ -163,8 +168,8 @@ describe('runtime owner prompt answers', () => {
 
   it('types the Yes digit once and holds a notice until the call closes', async () => {
     const f = await fixture();
-    const prompt = await f.open('npm run deploy-secret-step');
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']));
+    const prompt = await f.open('npm run deploy-secret-step');
     expect(await f.answer(prompt!.id)).toMatchObject({
       t: 'prompt-answer',
       prompt_id: prompt!.id,
@@ -191,16 +196,16 @@ describe('runtime owner prompt answers', () => {
 
   it('types the No digit to deny', async () => {
     const f = await fixture();
-    const prompt = await f.open('npm run deploy-secret-step');
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']));
+    const prompt = await f.open('npm run deploy-secret-step');
     expect(await f.answer(prompt!.id, 'deny')).toMatchObject({ outcome: 'sent' });
     await vi.waitFor(() => expect(typedBytes(f.typed)).toBe('3'));
   });
 
   it('writes nothing for a stale id', async () => {
     const f = await fixture();
-    const prompt = await f.open('npm run deploy-secret-step');
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']));
+    const prompt = await f.open('npm run deploy-secret-step');
     expect(await f.answer(randomUUID())).toMatchObject({ outcome: 'prompt_changed' });
     await settle();
     expect(typedBytes(f.typed)).toBe('');
@@ -209,8 +214,8 @@ describe('runtime owner prompt answers', () => {
 
   it('writes nothing for a dialog naming another tool, and holds a notice instead', async () => {
     const f = await fixture();
-    const prompt = await f.open('npm run deploy-secret-step');
     await f.show(dialog('Edit file', ['npm run deploy-secret-step']));
+    const prompt = await f.open('npm run deploy-secret-step');
     expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_changed' });
     await settle();
     expect(typedBytes(f.typed)).toBe('');
@@ -228,8 +233,8 @@ describe('runtime owner prompt answers', () => {
     const f = await fixture();
     // The first prompt is open. The second dialog's open signal never arrived,
     // so the owner still holds the first while the second is on screen.
-    const first = await f.open('npm run deploy-secret-step');
     await f.show(dialog('Bash command', ['rm -rf build']));
+    const first = await f.open('npm run deploy-secret-step');
     expect(await f.answer(first!.id)).toMatchObject({ outcome: 'prompt_changed' });
     await settle();
     expect(typedBytes(f.typed)).toBe('');
@@ -239,8 +244,8 @@ describe('runtime owner prompt answers', () => {
   // unit tests of RuntimePromptState.stale pin with explicit times.
   it('writes nothing when the idle composer shows instead of a dialog', async () => {
     const f = await fixture();
-    const prompt = await f.open('npm run deploy-secret-step');
     await f.show(IDLE, 'for shortcuts');
+    const prompt = await f.open('npm run deploy-secret-step');
     expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_not_on_screen' });
     await settle();
     expect(typedBytes(f.typed)).toBe('');
@@ -258,17 +263,61 @@ describe('runtime owner prompt answers', () => {
 
   it('checks nothing for a prompt without a fingerprint', async () => {
     const f = await fixture();
-    const prompt = await f.open('');
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']));
+    const prompt = await f.open('');
     expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_unchecked' });
     await settle();
     expect(typedBytes(f.typed)).toBe('');
   });
 
+  it('refuses a chat answer after the agent terminal received human input', async () => {
+    const f = await fixture();
+    await f.show(dialog('Bash command', ['npm run deploy-secret-step']));
+    const prompt = await f.open('npm run deploy-secret-step');
+    // The user answers in the terminal first. The fixture's dialog stays drawn,
+    // as Claude's may until it has read the key and redrawn.
+    await f.client.request({
+      placement: placement(f.client),
+      t: 'input',
+      term: 'agent',
+      generation: terminal(f.client.state).generation,
+      source: 'human',
+      data: '1',
+    });
+    await vi.waitFor(() => expect(typedBytes(f.typed)).toBe('1'));
+    const outcome = await f.answer(prompt!.id);
+    expect(outcome).toMatchObject({ t: 'prompt-answer', outcome: 'prompt_changed' });
+    await settle();
+    expect(typedBytes(f.typed)).toBe('1');
+    // The prompt was retired as a notice that keeps its call, so its close ends it.
+    const held = (await f.inspect()).prompt;
+    expect(held).toMatchObject({ kind: 'notice', tool_name: 'Bash', preview: {} });
+    expect(held!.id).not.toBe(prompt!.id);
+  });
+
+  it('refuses a chat answer after any other input reached the agent terminal', async () => {
+    const f = await fixture();
+    await f.show(dialog('Bash command', ['npm run deploy-secret-step']));
+    const prompt = await f.open('npm run deploy-secret-step');
+    // A composer send or an automated ask writes as a script, and reaches the dialog too.
+    await f.client.request({
+      placement: placement(f.client),
+      t: 'input',
+      term: 'agent',
+      generation: terminal(f.client.state).generation,
+      source: 'script',
+      data: 'x',
+    });
+    await vi.waitFor(() => expect(typedBytes(f.typed)).toBe('x'));
+    expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_changed' });
+    await settle();
+    expect(typedBytes(f.typed)).toBe('x');
+  });
+
   it('refuses an answer addressed to another placement before reading anything', async () => {
     const f = await fixture();
-    const prompt = await f.open('npm run deploy-secret-step');
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']));
+    const prompt = await f.open('npm run deploy-secret-step');
     await expect(
       f.client.request({
         t: 'answer-prompt',

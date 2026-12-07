@@ -205,7 +205,14 @@ describe('runtime owner prompt state', () => {
       source: 'human',
       data: 'exit\n',
     });
-    await vi.waitFor(() => expect(f.announced).toEqual([expect.anything(), null]));
+    // The typed input first retires the prompt to a notice, then the exit ends it.
+    await vi.waitFor(() =>
+      expect(f.announced).toEqual([
+        expect.objectContaining({ kind: 'permission' }),
+        expect.objectContaining({ kind: 'notice' }),
+        null,
+      ]),
+    );
     await exited;
   });
 
