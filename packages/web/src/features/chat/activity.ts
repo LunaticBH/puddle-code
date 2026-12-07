@@ -182,6 +182,8 @@ export function chatActivity(input: ChatActivityInput): ChatActivity {
 
   // Row 1: a launch that never settled, or a screen the guard cannot place
   // while nothing else explains it (no prompt, no open call, Claude idle).
+  // `starting` (still drawing) and `running` (a changing screen) already
+  // explain an unplaced screen, so the guard alone counts only while waiting.
   if (launchWaits(input)) return result(null, 'waiting');
   if (
     !input.readOnly &&
