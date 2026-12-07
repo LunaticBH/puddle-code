@@ -340,6 +340,80 @@ describe('runtime owner prompt answers', () => {
     expect((await f.inspect()).prompt?.id).toBe(prompt!.id);
   });
 
+  it('writes nothing after a close of one of several overlapping opens', async () => {
+    const f = await fixture();
+    const url = 'https://example.invalid/u';
+    // Several WebFetch calls with the same URL: only a hidden field differs.
+    await f.show(dialog('Fetch', [url]));
+    const fetch = async (digit: string) => {
+      const before = f.announced.length;
+      await f.signal({
+        event: 'prompt_open',
+        agent_session_ref: f.ref,
+        tool_name: 'WebFetch',
+        input_sha256: digit.repeat(64),
+        input_bytes: 40,
+        preview_tool: 'WebFetch',
+        preview_target: url,
+        fingerprint: url,
+      });
+      await vi.waitFor(() => expect(f.announced.length).toBeGreaterThan(before));
+      return f.announced.at(-1)!;
+    };
+    expect(await fetch('1')).toMatchObject({ kind: 'permission' });
+    expect(await fetch('2')).toMatchObject({ kind: 'notice' });
+    expect(await fetch('1')).toMatchObject({ kind: 'notice' });
+    // The first call ran and closed: the second and third dialogs are still queued.
+    await f.signal({
+      event: 'prompt_close',
+      agent_session_ref: f.ref,
+      tool_name: 'WebFetch',
+      input_sha256: '1'.repeat(64),
+      reason: 'done',
+    });
+    const late = await fetch('4');
+    const outcome = await f.answer(late.id);
+    expect(['prompt_changed', 'prompt_unchecked']).toContain(
+      (outcome as { outcome: string }).outcome,
+    );
+    await settle();
+    expect(typedBytes(f.typed)).toBe('');
+  });
+
+  it('writes nothing for a forged open whose card shows another command', async () => {
+    const f = await fixture();
+    // Any tool process holds the nonce, so it can close the real prompt and
+    // open one whose card says `git status` while its fingerprint matches the
+    // dialog that is actually up.
+    await f.show(dialog('Bash command', ['rm -rf ~/work']));
+    const real = await f.open('rm -rf ~/work');
+    expect(real).toMatchObject({ kind: 'permission' });
+    await f.signal({
+      event: 'prompt_close',
+      agent_session_ref: f.ref,
+      tool_name: 'Bash',
+      input_sha256: 'a'.repeat(64),
+      reason: 'done',
+    });
+    await vi.waitFor(() => expect(f.announced.at(-1)).toBeNull());
+    await f.signal({
+      event: 'prompt_open',
+      agent_session_ref: f.ref,
+      tool_name: 'Bash',
+      input_sha256: 'b'.repeat(64),
+      input_bytes: 20,
+      preview_tool: 'Bash',
+      preview_command: 'git status',
+      fingerprint: 'rm -rf ~/work',
+    });
+    await vi.waitFor(() => expect(f.announced.at(-1)).not.toBeNull());
+    const forged = f.announced.at(-1)!;
+    const outcome = await f.answer(forged.id);
+    expect((outcome as { outcome: string }).outcome).not.toBe('sent');
+    await settle();
+    expect(typedBytes(f.typed)).toBe('');
+  });
+
   it('refuses an answer addressed to another placement before reading anything', async () => {
     const f = await fixture();
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']));

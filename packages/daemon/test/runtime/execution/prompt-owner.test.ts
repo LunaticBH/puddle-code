@@ -101,31 +101,31 @@ describe('runtime owner prompt state', () => {
       fingerprint: 'npm run deploy-secret-step',
       preview: { tool: 'Bash', command: 'npm run deploy-secret-step' },
     });
+    const close = (digit: string) =>
+      f.signal({
+        event: 'prompt_close',
+        agent_session_ref: f.ref,
+        tool_name: 'Bash',
+        input_sha256: digit.repeat(64),
+        reason: 'denied',
+      });
+    // A close for another call leaves it, the matching close clears it.
+    await close('b');
+    expect((await f.inspect()).prompt).toEqual(f.announced[0]);
+    await close('a');
+    await vi.waitFor(() => expect(f.announced).toHaveLength(2));
+    expect(f.announced[1]).toBeNull();
+    expect((await f.inspect()).prompt).toBeNull();
     // A second open while one is held is a notice under a new id that keeps its call.
     await f.open();
-    await vi.waitFor(() => expect(f.announced).toHaveLength(2));
-    expect(f.announced[1]!.id).not.toBe(f.announced[0]!.id);
-    expect(f.announced[1]).toMatchObject({ kind: 'notice', tool_name: 'Bash', preview: {} });
-    expect(f.announced[1]).not.toHaveProperty('fingerprint');
-    // A close for another call leaves it, the matching close clears it.
-    await f.signal({
-      event: 'prompt_close',
-      agent_session_ref: f.ref,
-      tool_name: 'Bash',
-      input_sha256: 'b'.repeat(64),
-      reason: 'done',
-    });
-    expect((await f.inspect()).prompt).toEqual(f.announced[1]);
-    await f.signal({
-      event: 'prompt_close',
-      agent_session_ref: f.ref,
-      tool_name: 'Bash',
-      input_sha256: 'a'.repeat(64),
-      reason: 'denied',
-    });
-    await vi.waitFor(() => expect(f.announced).toHaveLength(3));
-    expect(f.announced[2]).toBeNull();
-    expect((await f.inspect()).prompt).toBeNull();
+    await f.open();
+    await vi.waitFor(() => expect(f.announced).toHaveLength(4));
+    expect(f.announced[3]!.id).not.toBe(f.announced[2]!.id);
+    expect(f.announced[3]).toMatchObject({ kind: 'notice', tool_name: 'Bash', preview: {} });
+    expect(f.announced[3]).not.toHaveProperty('fingerprint');
+    // Two calls with one input share a digest, so no close ends it: only a turn boundary.
+    await close('a');
+    expect((await f.inspect()).prompt).toEqual(f.announced[3]);
   });
 
   it('holds the prompt in memory only, never in the journal or the state file', async () => {

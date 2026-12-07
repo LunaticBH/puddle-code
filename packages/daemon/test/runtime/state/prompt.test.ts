@@ -103,11 +103,12 @@ describe('runtime prompt state', () => {
     expect(third).not.toHaveProperty('fingerprint');
     expect(third.id).not.toBe(second.id);
     expect(changes).toEqual([first, second, third]);
-    // The newest call's close ends it, and only then is an open answerable again.
+    // No close ends it: other dialogs of the overlapping opens may still be
+    // queued. Only a turn boundary does, and only then is an open answerable.
     prompts.signal(segment, close({ tool_name: 'Write', input_sha256: 'b'.repeat(64) }));
-    expect(prompts.get()).toEqual(third);
     prompts.signal(segment, close());
-    expect(prompts.get()).toBeNull();
+    expect(prompts.get()).toEqual(third);
+    prompts.clear();
     prompts.signal(segment, write);
     expect(prompts.get()).toMatchObject({
       kind: 'permission',
@@ -131,7 +132,7 @@ describe('runtime prompt state', () => {
     expect(prompts.get()).not.toHaveProperty('fingerprint');
   });
 
-  it('never makes a subagent request answerable, and its own close ends it', () => {
+  it('never makes a subagent request answerable, and only a turn boundary ends it', () => {
     const changes: unknown[] = [];
     const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
     const segment = randomUUID();
@@ -149,8 +150,10 @@ describe('runtime prompt state', () => {
       input_bytes: 42,
       preview: {},
     });
+    // Another subagent may have a call with the same input, so no close ends it.
     prompts.signal(segment, close({ subagent: true, input_sha256: 'd'.repeat(64) }));
-    expect(prompts.get()).toBeNull();
+    expect(prompts.get()).toEqual(held);
+    prompts.clear();
     // An open permission prompt is retired by a subagent's open.
     prompts.signal(segment, open());
     const main = prompts.get()!;
@@ -172,6 +175,8 @@ describe('runtime prompt state', () => {
     prompts.signal(randomUUID(), close({ tool_name: undefined }));
     expect(prompts.get()).toEqual(held);
     expect(changes).toHaveLength(1);
+    prompts.signal(randomUUID(), close());
+    expect(prompts.get()).toBeNull();
     for (const reason of ['done', 'failed', 'denied'] as const) {
       prompts.signal(randomUUID(), open());
       prompts.signal(randomUUID(), close({ reason }));
@@ -284,6 +289,101 @@ describe('runtime prompt state', () => {
     // The old id can never act again.
     prompts.stale(held.id, false, Date.parse(held.opened_at) + PROMPT_SCREEN_SETTLE_MS);
     expect(prompts.get()).toEqual(notice);
+  });
+
+  it('a close does not end a notice that stands for overlapping opens', () => {
+    const prompts = new RuntimePromptState(() => {});
+    const segment = randomUUID();
+    const url = 'https://example.invalid/u';
+    const fetch = (digit: string, fields: Partial<AgentPromptSignal> = {}) =>
+      open({
+        tool_name: 'WebFetch',
+        input_sha256: digit.repeat(64),
+        preview_tool: 'WebFetch',
+        preview_command: undefined,
+        preview_target: url,
+        fingerprint: url,
+        ...fields,
+      });
+    prompts.signal(segment, fetch('1'));
+    expect(prompts.get()!.kind).toBe('permission');
+    prompts.signal(segment, fetch('2'));
+    expect(prompts.get()!.kind).toBe('notice');
+    // Byte-identical input to the first call: the same digest.
+    prompts.signal(segment, fetch('1'));
+    expect(prompts.get()!.kind).toBe('notice');
+    // The first call's close: the second and third dialogs may still be queued.
+    prompts.signal(segment, close({ tool_name: 'WebFetch', input_sha256: '1'.repeat(64) }));
+    expect(prompts.get()).toMatchObject({ kind: 'notice' });
+    // So a later open is still not provably the dialog on screen.
+    prompts.signal(segment, fetch('4'));
+    expect(prompts.get()!.kind).toBe('notice');
+    expect(prompts.get()).not.toHaveProperty('fingerprint');
+    // Only a turn boundary (or exit, a native switch or stop) ends the record.
+    prompts.clear();
+    prompts.signal(segment, fetch('5'));
+    expect(prompts.get()!.kind).toBe('permission');
+  });
+
+  it('never lets a subagent close end a record, nor any close end a subagent notice', () => {
+    const prompts = new RuntimePromptState(() => {});
+    const segment = randomUUID();
+    // A subagent call with the same input as the main call has the same digest.
+    prompts.signal(segment, open());
+    prompts.signal(segment, close({ subagent: true }));
+    expect(prompts.get()).toMatchObject({ kind: 'permission' });
+    prompts.answered(prompts.get()!.id);
+    prompts.signal(segment, close({ subagent: true }));
+    expect(prompts.get()).toMatchObject({ kind: 'notice', tool_name: 'Bash' });
+    // The answered notice still ends on the main call's own close.
+    prompts.signal(segment, close());
+    expect(prompts.get()).toBeNull();
+    // Two subagents may run calls with the same input, so a subagent's notice
+    // waits for a turn boundary whichever close arrives.
+    prompts.signal(segment, open({ subagent: true }));
+    prompts.signal(segment, close({ subagent: true }));
+    prompts.signal(segment, close());
+    expect(prompts.get()).toMatchObject({ kind: 'notice' });
+  });
+
+  it('holds an open whose preview is not its fingerprint as a notice', () => {
+    const segment = randomUUID();
+    const held = (fields: Partial<AgentPromptSignal>) => {
+      const prompts = new RuntimePromptState(() => {});
+      prompts.signal(segment, open(fields));
+      return prompts.get()!;
+    };
+    // The card would show one command while the digit approves another.
+    const forged = held({ preview_command: 'git status', fingerprint: 'rm -rf ~/work' });
+    expect(forged.kind).toBe('notice');
+    expect(forged).not.toHaveProperty('fingerprint');
+    expect(forged).toMatchObject({ tool_name: 'Bash', preview: {} });
+    expect(held({ preview_tool: 'Read' }).kind).toBe('notice');
+    expect(held({ preview_tool: undefined }).kind).toBe('notice');
+    expect(held({ preview_command: undefined }).kind).toBe('notice');
+    // The hook's own shape stays answerable: the fingerprint is the shown field.
+    expect(held({}).kind).toBe('permission');
+    const long = `echo ${'x'.repeat(200)}`;
+    const cut = Array.from(long).slice(0, 120).join('');
+    expect(held({ preview_command: long, fingerprint: cut }).kind).toBe('permission');
+    // Web tools show their target, path tools their first path.
+    const url = 'https://a.example';
+    const web = { tool_name: 'WebFetch', preview_tool: 'WebFetch', preview_command: undefined };
+    expect(held({ ...web, preview_target: url, fingerprint: url })).toMatchObject({
+      kind: 'permission',
+      fingerprint: url,
+    });
+    expect(held({ ...web, preview_target: url, fingerprint: 'https://b' }).kind).toBe('notice');
+    const read = { tool_name: 'Read', preview_tool: 'Read', preview_command: undefined };
+    const path = '/w/a.ts';
+    expect(held({ ...read, preview_paths: path, fingerprint: path }).kind).toBe('permission');
+    const second = `/w/b.ts\n${path}`;
+    expect(held({ ...read, preview_paths: second, fingerprint: path }).kind).toBe('notice');
+    // A search shows its pattern when it names no path.
+    const grep = { tool_name: 'Grep', preview_tool: 'Grep', preview_command: undefined };
+    expect(held({ ...grep, preview_target: 'TODO', fingerprint: 'TODO' }).kind).toBe('permission');
+    // An empty fingerprint checks nothing, so the card keeps its preview.
+    expect(held({ preview_command: 'ls', fingerprint: '' }).kind).toBe('permission');
   });
 
   it('clears once and returns copies that callers cannot change', () => {

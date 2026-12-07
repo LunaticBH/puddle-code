@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentPromptPreview, AgentPromptSignal, RuntimePrompt } from '@puddle/shared';
+import {
+  AGENT_PROMPT_LIMITS,
+  type AgentPromptPreview,
+  type AgentPromptSignal,
+  type RuntimePrompt,
+} from '@puddle/shared';
 
 export type { RuntimePrompt };
 
@@ -17,23 +22,34 @@ export const PROMPT_SCREEN_SETTLE_MS = 2000;
  *
  * A prompt is answerable only while this record is unambiguous: the screen
  * alone cannot prove which call a dialog belongs to. So an open becomes an
- * answerable `permission` prompt only when nothing is held. An open that
- * arrives while a prompt or a notice is held, and every open of a subagent's
- * call, becomes a notice under a fresh id that keeps only the new call (tool,
- * digest, bytes), so that call's close ends it. The host retires an answerable
- * prompt the same way before anything is written to the agent terminal, since
- * a key typed there may answer the dialog and then never send a close the
- * prompt could wait for. The cost: after a lost close or an unknown notice,
- * prompts are answered in the terminal until a close or a turn boundary clears
- * the record. A close ends the prompt only when it names the same call: the
- * same tool and the same input digest. A notice opens a generic prompt only
- * when none is held, and no close can match it. A prompt answered from the
- * chat becomes a notice that keeps its call, so only that call's close (or a
- * turn boundary) ends it.
- * The agent and the owner end it at turn boundaries, native switches and exit.
+ * answerable `permission` prompt only when nothing is held, and only when its
+ * fingerprint is exactly the field its card shows (`shownField`), so the digit
+ * binds the text the user saw. Every tool process of the agent holds the
+ * signal nonce, so a signal proves only that it came from this runtime's
+ * process tree, never from the hook.
+ *
+ * An open that arrives while a prompt or a notice is held, and every open of a
+ * subagent's call, becomes a notice under a fresh id that keeps the new call
+ * (tool, digest, bytes) and is marked overlapping: other dialogs it stood
+ * beside may still be queued. No close ends an overlapping record, since two
+ * calls with the same input share a digest and a close cannot say which
+ * dialogs are left. Only a turn boundary, a native switch, exit or stop does.
+ * The host retires an answerable prompt before anything is written to the
+ * agent terminal, since a key typed there may answer the dialog and then never
+ * send a close the prompt could wait for.
+ *
+ * A close ends a record only when that record stands for one main-agent open
+ * (an answerable prompt, or the notice it became when answered or retired),
+ * the close is not a subagent's, and it names the same tool and input digest.
+ * A notice opens a generic prompt only when none is held, and no close can
+ * match it. The cost: after a lost close, an unknown notice or overlapping
+ * opens, prompts are answered in the terminal until a turn boundary or a
+ * matching close clears the record.
  */
 export class RuntimePromptState {
   private current: RuntimePrompt | null = null;
+  /** The record stands for exactly one main-agent open, so its call's close may end it. */
+  private single = false;
   constructor(private readonly changed: (prompt: RuntimePrompt | null) => void) {}
 
   get(): RuntimePrompt | null {
@@ -43,43 +59,56 @@ export class RuntimePromptState {
   /** Apply one prompt hook signal observed while `segment` is the owner's current one. */
   signal(segment: string, signal: AgentPromptSignal): void {
     if (signal.event === 'prompt_open') {
-      if (this.current || signal.subagent === true) {
-        this.set({
+      if (this.current || signal.subagent === true || !consistent(signal)) {
+        // Overlapping, a subagent's, or a card that would not show what the
+        // digit binds: a notice nothing can answer and no close ends.
+        this.set(
+          {
+            id: randomUUID(),
+            segment_id: segment,
+            opened_at: new Date().toISOString(),
+            kind: 'notice',
+            ...call(signal),
+            preview: {},
+          },
+          false,
+        );
+        return;
+      }
+      this.set(
+        {
           id: randomUUID(),
           segment_id: segment,
           opened_at: new Date().toISOString(),
-          kind: 'notice',
+          kind: 'permission',
           ...call(signal),
-          preview: {},
-        });
-        return;
-      }
-      this.set({
-        id: randomUUID(),
-        segment_id: segment,
-        opened_at: new Date().toISOString(),
-        kind: 'permission',
-        ...call(signal),
-        preview: preview(signal),
-        ...(signal.fingerprint !== undefined ? { fingerprint: signal.fingerprint } : {}),
-      });
+          preview: preview(signal),
+          ...(signal.fingerprint !== undefined ? { fingerprint: signal.fingerprint } : {}),
+        },
+        true,
+      );
       return;
     }
     if (signal.event === 'prompt_notice') {
       if (this.current) return;
-      this.set({
-        id: randomUUID(),
-        segment_id: segment,
-        opened_at: new Date().toISOString(),
-        kind: 'notice',
-        preview: {},
-      });
+      this.set(
+        {
+          id: randomUUID(),
+          segment_id: segment,
+          opened_at: new Date().toISOString(),
+          kind: 'notice',
+          preview: {},
+        },
+        false,
+      );
       return;
     }
     // A notice from an answered prompt keeps its call, so its close matches too.
     const open = this.current;
     if (
       open &&
+      this.single &&
+      signal.subagent !== true &&
       open.tool_name !== undefined &&
       open.input_sha256 !== undefined &&
       signal.tool_name === open.tool_name &&
@@ -91,6 +120,7 @@ export class RuntimePromptState {
   clear(): void {
     if (!this.current) return;
     this.current = null;
+    this.single = false;
     this.changed(null);
   }
 
@@ -99,19 +129,23 @@ export class RuntimePromptState {
    * dialog may still be up, since whether the digit alone confirms it is
    * unconfirmed (R9), so a notice under a fresh id replaces it and keeps Send
    * blocked. Nothing can answer a notice. It keeps the call's tool name and
-   * digest, so Claude's close for that call ends it, as do turn boundaries.
+   * digest, so Claude's close for that call ends it when the record stood for
+   * one main-agent open, as do turn boundaries.
    */
   answered(id: string): void {
     const open = this.current;
     if (open?.id !== id) return;
-    this.set({
-      id: randomUUID(),
-      segment_id: open.segment_id,
-      opened_at: new Date().toISOString(),
-      kind: 'notice',
-      ...call(open),
-      preview: {},
-    });
+    this.set(
+      {
+        id: randomUUID(),
+        segment_id: open.segment_id,
+        opened_at: new Date().toISOString(),
+        kind: 'notice',
+        ...call(open),
+        preview: {},
+      },
+      this.single,
+    );
   }
 
   /**
@@ -125,22 +159,55 @@ export class RuntimePromptState {
     const open = this.current;
     if (open?.id !== id) return;
     if (dialogOnScreen) {
-      this.set({
-        id: randomUUID(),
-        segment_id: open.segment_id,
-        opened_at: new Date(now).toISOString(),
-        kind: 'notice',
-        preview: {},
-      });
+      this.set(
+        {
+          id: randomUUID(),
+          segment_id: open.segment_id,
+          opened_at: new Date(now).toISOString(),
+          kind: 'notice',
+          preview: {},
+        },
+        false,
+      );
       return;
     }
     if (now - Date.parse(open.opened_at) >= PROMPT_SCREEN_SETTLE_MS) this.clear();
   }
 
-  private set(prompt: RuntimePrompt): void {
+  private set(prompt: RuntimePrompt, single: boolean): void {
     this.current = prompt;
+    this.single = single;
     this.changed(this.get());
   }
+}
+
+/**
+ * The field the prompt card shows for a call, as the prompt hook derives the
+ * fingerprint from it: the command for a shell, the URL or query for a web
+ * tool, otherwise the first path, or the search pattern when there is none.
+ */
+function shownField(signal: AgentPromptSignal): string | undefined {
+  const tool = signal.tool_name;
+  if (tool === 'Bash' || tool === 'PowerShell') return signal.preview_command;
+  if (tool === 'WebFetch' || tool === 'WebSearch') return signal.preview_target;
+  if (signal.preview_paths !== undefined) return signal.preview_paths.split('\n')[0];
+  return signal.preview_target;
+}
+
+/**
+ * Whether an open's card shows what its fingerprint binds: the preview names
+ * the same tool, and a non-empty fingerprint is the first 120 code points of
+ * the shown field. The real hook always sends this shape. An empty fingerprint
+ * checks nothing, so an answer refuses anyway and the card keeps its preview.
+ */
+function consistent(signal: AgentPromptSignal): boolean {
+  if ((signal.preview_tool ?? '') !== (signal.tool_name ?? '')) return false;
+  if (!signal.fingerprint) return true;
+  const shown = shownField(signal);
+  return (
+    shown !== undefined &&
+    Array.from(shown).slice(0, AGENT_PROMPT_LIMITS.fingerprintChars).join('') === signal.fingerprint
+  );
 }
 
 /** The call's identity alone: what a close is matched against. */

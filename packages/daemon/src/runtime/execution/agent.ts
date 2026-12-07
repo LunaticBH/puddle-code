@@ -274,10 +274,12 @@ export class RuntimeAgent {
     // launch's prompt hooks nothing can end a prompt reliably, so none is kept,
     // and a late hook from a previous conversation says nothing about this one.
     // A subagent's open is the exception: which session id it carries is
-    // unconfirmed (R32), the nonce proves it comes from this runtime, and its
-    // dialog may be up in this terminal. The owner only ever makes it a notice,
-    // so forwarding it can only refuse more. Its close stays bound to this
-    // conversation, since ending a prompt is never a refusal.
+    // unconfirmed (R32), the nonce shows it comes from this runtime's process
+    // tree (every tool process of the agent holds it too, so it never proves
+    // the hook), and its dialog may be up in this terminal. The owner only ever
+    // makes it a notice, so forwarding it can only refuse more. Its close stays
+    // bound to this conversation, and the owner never lets a subagent's close
+    // end a record, since ending a prompt is never a refusal.
     if (isAgentPromptSignal(signal)) {
       const attributed =
         signal.agent_session_ref === this.ref ||

@@ -6,8 +6,11 @@ import { z } from 'zod';
  * the daemon's own host (e.g. Claude Code's Stop/Notification hooks), which
  * has no bearer token. It authenticates with the per-session `nonce` the
  * daemon injected into the agent PTY's environment at spawn — single-purpose,
- * unguessable, dead once the session's PTY exits. `state` maps to the session
- * status: `working` → running, `waiting_input` → waiting_input.
+ * unguessable, dead once the session's PTY exits. Every process the agent
+ * starts inherits that environment, its tool commands included, so the nonce
+ * shows a signal comes from the agent's process tree, never that a hook sent
+ * it. `state` maps to the session status: `working` → running,
+ * `waiting_input` → waiting_input.
  */
 const statusSignalSchema = z.object({
   nonce: z.string().min(16),
