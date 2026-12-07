@@ -26,6 +26,11 @@ export const CHAT_ACTIVITY_LIMITS = Object.freeze({
   unsettledMs: 8_000,
   /** How often a running tool's elapsed time is counted again. */
   tickMs: 1_000,
+  /**
+   * The longest single wait. A reset time can be far off, and browsers fire a
+   * timer above 2^31 - 1 ms at once, so a far reset is looked at again hourly.
+   */
+  longestWaitMs: 3_600_000,
 });
 
 export const CHAT_ACTIVITY_TEXT = Object.freeze({
@@ -362,5 +367,5 @@ export function nextActivityChange(input: ChatActivityInput): number | null {
   const rate = input.tail?.last_error;
   const resets = rate?.error === 'rate_limit' ? time(rate.resets_at) : null;
   if (resets !== null && resets > input.now) waits.push(resets - input.now);
-  return waits.length === 0 ? null : Math.min(...waits);
+  return waits.length === 0 ? null : Math.min(...waits, CHAT_ACTIVITY_LIMITS.longestWaitMs);
 }

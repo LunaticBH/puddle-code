@@ -416,4 +416,20 @@ describe('nextActivityChange', () => {
       }),
     ).toBe(60_000);
   });
+
+  it('never waits longer than a browser timer can hold', () => {
+    // A reset 60 days away is past 2^31 - 1 ms, which browsers fire at once.
+    const far = nextActivityChange({
+      ...base,
+      tail: tail({
+        last_error: {
+          error: 'rate_limit',
+          resets_at: new Date(NOW + 60 * 24 * 3_600_000).toISOString(),
+          at: null,
+        },
+      }),
+    });
+    expect(far).toBe(CHAT_ACTIVITY_LIMITS.longestWaitMs);
+    expect(CHAT_ACTIVITY_LIMITS.longestWaitMs).toBeLessThanOrEqual(2 ** 31 - 1);
+  });
 });

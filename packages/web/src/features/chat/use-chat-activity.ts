@@ -32,7 +32,9 @@ export function useActivityClock(delay: number | null): void {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (delay === null) return;
-    const timer = setTimeout(() => setTick((value) => value + 1), Math.max(0, delay));
+    // Browsers fire a timer above 2^31 - 1 ms at once, so never ask for more.
+    const wait = Math.min(Math.max(0, delay), 2 ** 31 - 1);
+    const timer = setTimeout(() => setTick((value) => value + 1), wait);
     return () => clearTimeout(timer);
   }, [delay, tick]);
 }
