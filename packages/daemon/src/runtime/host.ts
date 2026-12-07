@@ -1123,12 +1123,18 @@ export class RuntimeHost {
   }
 
   /**
-   * Anything written to the agent terminal may answer the dialog on screen, and
+   * Input written to the agent terminal may answer the dialog on screen, and
    * Claude may then show the next call's dialog without any signal reaching the
    * owner. So an answerable prompt is retired first, as a notice that keeps its
    * call: only that call's close or a turn boundary ends it, and a chat answer
-   * for its old id is `prompt_changed`. The owner's own answer marks the prompt
-   * answered itself before it types.
+   * for its old id is `prompt_changed`. Terminal input of either source comes
+   * through the request queue. An automated turn's writes come from its
+   * control's own timers and abort listener, outside that queue: they retire
+   * the prompt too, and `answerPrompt` rechecks the id with no await before it
+   * types, so neither can race the digit. The owner's own answer marks the
+   * prompt answered itself before it types. The PTY manager's replies to OSC 10
+   * and 11 colour queries are written straight to the agent PTY and retire
+   * nothing.
    */
   private retirePrompt(): void {
     const open = this.prompts.get();

@@ -79,6 +79,26 @@ describe('TerminalScreenStateStore', () => {
     }
   });
 
+  it('includes scrollback rows above the viewport in a visible tail of a short terminal', async () => {
+    // The prompt screen check reads this tail: on a terminal under 32 rows it
+    // also holds rows a person can no longer see.
+    const store = new TerminalScreenStateStore();
+    try {
+      store.resize('session', 'agent', 40, 12);
+      store.write(
+        'session',
+        'agent',
+        Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join('\r\n'),
+      );
+      const tail = await store.textTail('session', 'agent', true);
+      expect(tail.split('\n')).toEqual(
+        Array.from({ length: 32 }, (_, index) => `line ${index + 9}`),
+      );
+    } finally {
+      await store.closeAll();
+    }
+  });
+
   it('counts accepted output before it is parsed, and a read never moves the count', async () => {
     const store = new TerminalScreenStateStore();
     try {

@@ -39,9 +39,10 @@ export const PROMPT_SCREEN_SETTLE_MS = 2000;
  * beside may still be queued. No close ends an overlapping record, since two
  * calls with the same input share a digest and a close cannot say which
  * dialogs are left. Only a turn boundary, a native switch, exit or stop does.
- * The host retires an answerable prompt before anything is written to the
- * agent terminal, since a key typed there may answer the dialog and then never
- * send a close the prompt could wait for.
+ * The host retires an answerable prompt before terminal input or an automated
+ * turn's input is written to the agent terminal, since a key typed there may
+ * answer the dialog and then never send a close the prompt could wait for.
+ * The PTY manager's own colour query replies retire nothing.
  *
  * A close ends a record only when that record stands for one main-agent open
  * (an answerable prompt, or the notice it became when answered or retired),

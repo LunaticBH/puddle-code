@@ -2,8 +2,9 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
 
 /**
  * The screen check behind chat prompt answers (roadmap chat-mode 3.10, package
- * C24). The runtime owner reads the agent's visible screen inside its serial
- * command queue and asks this function for the key to type. It answers only
+ * C24). The runtime owner captures the agent's screen inside its serial
+ * command queue (the last 32 emulator rows ending at the bottom of the
+ * viewport) and asks this function for the key to type. It answers only
  * when the dialog at the bottom of the screen is provably the prompt the user
  * saw, and refuses at every doubt.
  *
@@ -14,8 +15,10 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * when nothing else is held, an open that arrives beside another is held as a
  * notice that no close ends (closes are matched by tool and input digest, and
  * two calls can share one) until a turn boundary, a subagent's request is held
- * the same way, and any input written to the agent terminal retires the prompt
- * before it is written. An open becomes answerable only when its fingerprint
+ * the same way, and terminal input of either source and an automated turn's
+ * input retire the prompt before they are written. The owner's own replies to
+ * OSC 10 and 11 colour queries go straight to the agent terminal and retire
+ * nothing. An open becomes answerable only when its fingerprint
  * is the field its card shows, code point for code point. Equal code points
  * are not equal drawn text once a character outside printable ASCII is in
  * play (a format character, a right-to-left letter, a look-alike letter, a
@@ -63,8 +66,9 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   at the first column: a command row carries the dialog's inset, so an
  *   indented edge may be one a command drew after the real top scrolled off.
  *   It may not be the first captured row either: the owner passes the last 32
- *   emulator rows with wrapped rows joined, not the whole visible screen, and
- *   a command row soft-wrapped by the emulator can start that window at the
+ *   emulator rows with wrapped rows joined, which on a terminal of 32 rows or
+ *   more is only part of the visible screen and on a shorter one also holds
+ *   rows already scrolled into scrollback, and a command row soft-wrapped by the emulator can start that window at the
  *   first column. A real dialog whose top sits exactly there is answered in
  *   the terminal. If any edge further up the captured rows has a non-blank
  *   line between it and that top, the top is not provably the dialog's own, so
