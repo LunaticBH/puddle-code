@@ -36,6 +36,9 @@ import '../../src/styles/app.css';
  * With `?activity` it reads a short conversation with everything that is not
  * prose, behind closed disclosures (C13). With `?growing` it reads a turn
  * whose lone tool call is running, and `append` adds calls to that turn.
+ * With `?code` it reads code blocks (C14): a TypeScript block, one whose
+ * whitespace must survive, an unknown language, one over 2,000 lines and
+ * code inside thinking.
  */
 function ChatFixture({
   initial,
@@ -94,6 +97,8 @@ function ChatFixture({
       },
       /** How many times the pane asked to show the terminal (C13's Show in terminal). */
       terminalShown: () => terminalShown,
+      /** The code of the `?code` conversation, exactly as written (C14). */
+      code: () => ({ ...CODE_SAMPLES }),
     },
   });
   return (
@@ -385,6 +390,75 @@ function holdActivityConversation(): LongConversation {
  * records one more call of the same reply, so the lone call's line becomes a
  * group of calls while the owner may have it open.
  */
+/** The code in the `?code` conversation, exactly as written between its fences (C14). */
+const CODE_SAMPLES = {
+  ts: [
+    '// Splits a pane in two.',
+    "type Node = { kind: 'leaf'; tabs: string[] } | { kind: 'split'; children: Node[] };",
+    'export function split(node: Node, count = 2): Node {',
+    "  return { kind: 'split', children: Array.from({ length: count }, () => node) };",
+    '}',
+  ].join('\n'),
+  // Tabs, trailing spaces, a blank line and characters a renderer might rewrite.
+  exact: '\tindented with a tab   \n\n  two spaces  &lt; <b>not markup</b> 🎉\nend',
+  unknown: 'frobnicate --all\nsecond line of an invented language',
+  thinking: 'const answer: number = 42;',
+};
+
+/** Code blocks: a coloured TypeScript block, exact text, plain blocks and code in thinking. */
+function holdCodeConversation(): LongConversation {
+  const long = Array.from({ length: 2001 }, (_, line) => `value_${line} = ${line}`).join('\n');
+  const fence = (language: string, code: string) => ['```' + language, code, '```'].join('\n');
+  const entries: TranscriptEntry[] = [
+    chatEntry.user('kq0', 0, 'Show me some code.'),
+    chatEntry.thinking(
+      'kt1',
+      1,
+      `Start with a constant.\n\n${fence('ts', CODE_SAMPLES.thinking)}`,
+      'msg-k1',
+      { thinking_ms: 1200 },
+    ),
+    chatEntry.assistant(
+      'kx2',
+      2,
+      [
+        'A pane split is a tree:',
+        '',
+        fence('ts', CODE_SAMPLES.ts),
+        '',
+        'Whitespace stays as written:',
+        '',
+        fence('', CODE_SAMPLES.exact),
+        '',
+        'An invented language stays plain:',
+        '',
+        fence('not-a-language', CODE_SAMPLES.unknown),
+        '',
+        'So does a block over 2,000 lines:',
+        '',
+        fence('python', long),
+      ].join('\n'),
+      'msg-k1',
+    ),
+  ];
+  const requests: ChatPageQuery[] = [];
+  acquireChatStore(chatSession.id, async (query) => {
+    requests.push(query);
+    const search = new URLSearchParams();
+    if (query.before !== undefined) search.set('before', query.before);
+    if (query.after !== undefined) search.set('after', query.after);
+    search.set('limit', String(query.limit));
+    const reply = previewTranscriptReply(entries, search);
+    const body = await reply.json();
+    if (!reply.ok) throw Object.assign(new Error('Fixture refusal'), { status: reply.status });
+    return transcriptPageSchema.parse({
+      ...body,
+      agent_session_ref: chatSession.agent_session_ref,
+    });
+  });
+  return { requests, append: () => undefined, replace: () => undefined };
+}
+
 function holdGrowingConversation(): LongConversation {
   const entries: TranscriptEntry[] = [
     chatEntry.user('gq0', 0, 'Run the tests.'),
@@ -464,7 +538,9 @@ export function mountChatFixture() {
         ? holdActivityConversation()
         : search.has('growing')
           ? holdGrowingConversation()
-          : noConversation;
+          : search.has('code')
+            ? holdCodeConversation()
+            : noConversation;
   createRoot(document.getElementById('root')!).render(
     <ChatFixture initial={chatSession} conversation={conversation} live={live?.live ?? null} />,
   );

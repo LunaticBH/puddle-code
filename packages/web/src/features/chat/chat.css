@@ -47,6 +47,51 @@
   color: var(--text-secondary);
 }
 
+/* A code block in Claude's prose (C14): the preview's soft code fill, with the
+   language and Copy on a quiet line inside it and no border. The line is not
+   selectable, so selecting across the block takes only the code. */
+.chat-code {
+  margin: 0.6em 0;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+}
+.chat-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35em 0.5em 0 1em;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  user-select: none;
+}
+.chat-prose .chat-code > pre {
+  margin: 0;
+  padding-top: 0.25em;
+  background: none;
+}
+
+/* Colours of the editor theme's rules (monacoThemeFrom in lib/appearance/theme.ts). */
+.chat-code-comment {
+  color: var(--text-muted);
+  font-style: italic;
+}
+.chat-code-string {
+  color: var(--ansi-green);
+}
+.chat-code-number {
+  color: var(--ansi-yellow);
+}
+.chat-code-keyword {
+  color: var(--ansi-blue);
+}
+.chat-code-type {
+  color: var(--ansi-cyan);
+}
+.chat-code-function {
+  color: var(--ansi-magenta);
+}
+
 /* Thinking and compaction summaries read as prose, one step quieter. */
 .chat-quiet .chat-prose {
   color: var(--text-secondary);

@@ -1,16 +1,28 @@
-import { useEffect, useId, useMemo, useRef, useSyncExternalStore, type MouseEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
 // KaTeX's glyph layout. Without it maths shows as its unstyled MathML fallback.
 import 'katex/dist/katex.min.css';
 import { currentTheme, onThemeChange } from '../../lib/appearance/theme';
 import { chatMarkdownToHtml } from '../editor/previews/markdown/markdown';
 import { renderMermaidDiagrams } from '../editor/previews/markdown/markdown-mermaid';
 import { sanitizeMarkdownHtml } from '../editor/previews/markdown/sanitize';
+import { CodeBlock, takeCodeBlocks, type CodeBlockSlot } from './CodeBlock';
 
 /**
  * One block of Claude's prose in the chat (chat-mode C9): the chat Markdown
  * policy (no raw HTML, no images, http(s) links only, maths and Mermaid),
  * then DOMPurify with the preview's link rule. Mermaid diagrams render after
- * mount and again when the theme changes.
+ * mount and again when the theme changes. Code blocks become `CodeBlock`s
+ * (C14), portalled into the sanitised markup before it is first painted.
  */
 export function AssistantText({ source }: { source: string }) {
   // Footnote anchors must be unique in the page, even when two panes show
@@ -28,6 +40,15 @@ export function AssistantText({ source }: { source: string }) {
     [source, docId, theme],
   );
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [codeBlocks, setCodeBlocks] = useState<readonly CodeBlockSlot[]>([]);
+
+  // A layout effect, so the plain blocks are replaced in the same frame and
+  // never flash without their Copy action. React leaves the markup alone until
+  // `html` changes, and then the blocks are taken again from the new markup.
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    setCodeBlocks(body ? takeCodeBlocks(body) : []);
+  }, [html]);
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -57,13 +78,22 @@ export function AssistantText({ source }: { source: string }) {
   };
 
   return (
-    <div
-      ref={bodyRef}
-      onClick={onClick}
-      data-chat-prose=""
-      className="md-preview chat-prose"
-      // Sanitised above: the chat policy renders no raw HTML, then DOMPurify.
-      dangerouslySetInnerHTML={html}
-    />
+    <>
+      <div
+        ref={bodyRef}
+        onClick={onClick}
+        data-chat-prose=""
+        className="md-preview chat-prose"
+        // Sanitised above: the chat policy renders no raw HTML, then DOMPurify.
+        dangerouslySetInnerHTML={html}
+      />
+      {codeBlocks.map((slot, index) =>
+        createPortal(
+          <CodeBlock source={slot.source} language={slot.language} />,
+          slot.host,
+          String(index),
+        ),
+      )}
+    </>
   );
 }

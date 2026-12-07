@@ -46,7 +46,11 @@ try {
         .evaluate((element) => getComputedStyle(element).fontFamily),
       /KaTeX_Main/,
     );
-    assert.equal(await reply.locator('pre code.language-ts').count(), 1);
+    // A code block renders through the chat's own block (C14), with its language and Copy.
+    assert.equal(
+      await reply.locator('[data-chat-code][data-chat-code-language="ts"] pre').count(),
+      1,
+    );
     await reply.locator('.mermaid-diagram svg').waitFor();
 
     // Markup is shown as text, nothing loads, and only http(s) targets are links.
