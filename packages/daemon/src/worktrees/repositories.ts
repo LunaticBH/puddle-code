@@ -565,7 +565,9 @@ export async function stagePaths(
  * Runs a git command over literal pathspecs. Windows passes them on stdin
  * (`--pathspec-from-file=- --pathspec-file-nul`, Git 2.26+): a Windows command
  * line holds at most 32,767 characters, which a few hundred deep paths exceed.
- * POSIX keeps them in argv after `--`.
+ * POSIX keeps them in argv after `--`. A path holding NUL, which argv refuses
+ * outright, is refused on Windows too: on stdin it would split into two
+ * pathspecs and reach a file the request never named.
  */
 export function withPathspecs(
   cwd: string,
@@ -574,6 +576,12 @@ export function withPathspecs(
   platform: NodeJS.Platform = process.platform,
 ): Promise<string> {
   if (platform !== 'win32') return git([...args, '--', ...paths], { cwd });
+  const split = paths.find((path) => path.includes('\0'));
+  if (split !== undefined) {
+    return Promise.reject(
+      ApiError.badRequest('path_outside_repository', 'a path contains a NUL character'),
+    );
+  }
   return git([...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
     cwd,
     input: paths.join('\0'),

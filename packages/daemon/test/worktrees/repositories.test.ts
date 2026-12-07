@@ -220,6 +220,17 @@ describe('source-control mutations and baselines', () => {
     expect(staged?.sort()).toEqual([...paths].sort()); // the decoy x.txt stays unstaged
   });
 
+  it('refuses a path holding NUL under the Windows rules instead of splitting it', async () => {
+    const repo = initRepo();
+    cleanup.push(repo);
+    for (const name of ['notes.txt', 'secret.env']) writeFileSync(join(repo, name), `${name}\n`);
+    // On stdin the NUL would become a second pathspec, naming secret.env.
+    await expect(
+      withPathspecs(repo, ['--literal-pathspecs', 'add', '-A'], ['notes.txt\0secret.env'], 'win32'),
+    ).rejects.toMatchObject({ status: 400, code: 'path_outside_repository' });
+    expect((await gitRepositories(repo)).repositories[0]?.staged).toEqual([]);
+  });
+
   it('commits a message longer than a Windows command line', async () => {
     const repo = initRepo();
     cleanup.push(repo);
