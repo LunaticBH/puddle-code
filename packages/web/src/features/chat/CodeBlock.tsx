@@ -51,7 +51,8 @@ export function takeCodeBlocks(body: HTMLElement): CodeBlockSlot[] {
  * text at once, coloured by Monaco's tokenisers once it first comes into view,
  * with its language and a Copy action above it. Copy takes the code exactly as
  * written, never the coloured markup. The action is always shown, so it needs
- * no hover and is reached with Tab.
+ * no hover and is reached with Tab. On a touch screen it is 32px tall, so a
+ * thumb lands on it rather than on the code.
  */
 export function CodeBlock({ source, language }: { source: string; language: string | null }) {
   // The runs belong to the source they were cut from. A block whose code
@@ -114,7 +115,7 @@ export function CodeBlock({ source, language }: { source: string; language: stri
           data-chat-code-copy=""
           aria-label={copied ? 'Copied' : 'Copy code'}
           onClick={() => void copy()}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-fg-muted transition-colors hover:bg-border/60 hover:text-fg [&_svg]:size-3.5"
+          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-fg-muted transition-colors hover:bg-border/60 hover:text-fg pointer-coarse:min-h-8 pointer-coarse:px-2.5 [&_svg]:size-3.5"
         >
           {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
           {copied ? 'Copied' : 'Copy'}

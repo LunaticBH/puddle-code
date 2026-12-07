@@ -1,4 +1,4 @@
-/* global document, getComputedStyle, navigator, window */
+/* global document, getComputedStyle, navigator, requestAnimationFrame, window */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -7,10 +7,13 @@ import { chromium } from '@playwright/test';
 // coloured by Monaco's tokenisers with the editor theme's colours, and its text is still exactly
 // the source. Its Copy action is reached with Tab, works with Enter and copies the exact code, as
 // does the action of a block whose tabs, trailing spaces and entities must survive. An unknown
-// language and a block over 2,000 lines stay plain. Code inside thinking is coloured too. Set
+// language and a block over 2,000 lines stay plain. Code inside thinking is coloured too. On a touch
+// screen Copy is at least 32 pixels tall. Set
 // SCREENSHOT_DIR to keep one picture per theme and width.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
+// The Copy action's text size with a mouse, which a touch screen keeps.
+let mouseFontSize = '';
 try {
   for (const [width, height, label] of [
     [1280, 800, 'desktop'],
@@ -69,10 +72,28 @@ try {
     assert.ok((await ts.locator('.chat-code-string').count()) >= 2, 'strings are coloured');
     assert.equal(await ts.locator('.chat-code-header').innerText(), 'ts\nCopy');
 
-    // An unknown language and a block over 2,000 lines stay plain, even in view.
+    // An unknown language and a block over 2,000 lines stay plain, even in view. Each is scrolled
+    // into view and given two frames for its observer to fire. Opening the thinking then colours its
+    // block, and blocks are coloured one at a time in order, so once that block is coloured any
+    // colouring the plain blocks asked for has settled.
+    const frames = () =>
+      page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      );
     await unknown.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await frames();
     await long.evaluate((element) => element.scrollIntoView({ block: 'start' }));
-    await page.waitForTimeout(1500);
+    await frames();
+    const thinking = page.locator('details[data-chat-segment="thinking"]');
+    await thinking.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await thinking.locator(':scope > summary').click();
+    // Code inside thinking is coloured the same way once the thinking is opened.
+    const thought = thinking.locator('[data-chat-code][data-chat-code-language="ts"]');
+    await thought.locator('pre[data-chat-code-state="coloured"]').waitFor();
+    assert.equal(
+      await thought.locator('code').evaluate((node) => node.textContent),
+      samples.thinking,
+    );
     for (const plain of [unknown, long, exact]) {
       assert.equal(await plain.locator('pre').getAttribute('data-chat-code-state'), 'plain');
       assert.equal(await plain.locator('code span').count(), 0);
@@ -99,8 +120,9 @@ try {
     await page.waitForFunction(() => document.activeElement?.textContent === 'Copied', undefined, {
       timeout: 3000,
     });
-    assert.equal(await clipboard(), samples.ts);
+    // Read before the clipboard: "Copied" reads "Copy" again after two seconds.
     assert.equal(await copyTs.getAttribute('aria-label'), 'Copied');
+    assert.equal(await clipboard(), samples.ts);
 
     // The block whose whitespace and entities must survive copies exactly too.
     await exact.locator('[data-chat-code-copy]').click();
@@ -124,18 +146,8 @@ try {
       'Copy changes its fill on hover',
     );
     assert.equal(await copyExact.evaluate((node) => getComputedStyle(node).cursor), 'pointer');
+    mouseFontSize = await copyExact.evaluate((node) => getComputedStyle(node).fontSize);
     await page.mouse.move(0, 0);
-
-    // Code inside thinking is coloured the same way once the thinking is opened.
-    const thinking = page.locator('details[data-chat-segment="thinking"]');
-    await thinking.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-    await thinking.locator(':scope > summary').click();
-    const thought = thinking.locator('[data-chat-code][data-chat-code-language="ts"]');
-    await thought.locator('pre[data-chat-code-state="coloured"]').waitFor();
-    assert.equal(
-      await thought.locator('code').evaluate((node) => node.textContent),
-      samples.thinking,
-    );
 
     // Nothing scrolls sideways: a long line scrolls inside its own block.
     const overflow = await page.evaluate(() => {
@@ -164,6 +176,33 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
+
+  // On a touch screen at phone width, Copy is at least 32 pixels tall, so a thumb lands on it and
+  // not on the code beside it. Its text keeps the same size.
+  const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const touchPage = await touch.newPage();
+  touchPage.setDefaultTimeout(15000);
+  await touchPage.goto(new URL('/test/dev/chat-fixture.html?code', base).href);
+  await touchPage.locator('[data-chat-pane][data-chat-status="ready"]').waitFor();
+  assert.ok(
+    await touchPage.evaluate(() => window.matchMedia('(pointer: coarse)').matches),
+    'the touch context has a coarse pointer',
+  );
+  const touchCopy = touchPage.locator('[data-chat-code] [data-chat-code-copy]').first();
+  await touchCopy.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  const box = await touchCopy.boundingBox();
+  assert.ok(box && box.height >= 32, `Copy is ${box?.height}px tall on a touch screen`);
+  assert.equal(await touchCopy.evaluate((node) => getComputedStyle(node).fontSize), mouseFontSize);
+  if (process.env.SCREENSHOT_DIR) {
+    for (const theme of ['light', 'dark']) {
+      await touchPage.evaluate((value) => window.chatFixture.theme(value), theme);
+      await touchPage.waitForTimeout(300);
+      await touchPage.screenshot({
+        path: join(process.env.SCREENSHOT_DIR, `chat-code-touch-${theme}.png`),
+      });
+    }
+  }
+  await touch.close();
   console.log('Code blocks are coloured, stay exact and copy their code by keyboard.');
 } finally {
   await browser.close();
