@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   anchorShift,
   firstReaching,
+  innerShift,
   isAtBottom,
   pickAnchors,
+  pickInnerAnchor,
   type AnchorBox,
 } from '../../src/features/chat/scroll-anchor';
 
@@ -90,6 +92,83 @@ describe('chat scroll anchor', () => {
     expect(firstReaching(3, () => -1)).toBe(3);
     expect(firstReaching(3, () => 5)).toBe(0);
     expect(firstReaching(0, () => 5)).toBe(0);
+  });
+
+  describe('inside an open subagent (C18 review)', () => {
+    const sections = (...boxes: AnchorBox[]) => boxes;
+    const itemsOf = (map: Record<string, AnchorBox[]>) => (id: string) => map[id] ?? [];
+    const inner = (map: Record<string, AnchorBox[]>) => (section: string, id: string) =>
+      measured(map[section] ?? [])(id);
+
+    it('anchors on the subagent items at the reading line', () => {
+      const picked = pickInnerAnchor(
+        sections({ id: 's1', top: -800, bottom: 600 }),
+        itemsOf({ s1: stack(['x', 'y', 'z', 'w'], -120) }),
+        300,
+      );
+      expect(picked).toEqual({
+        section: 's1',
+        anchors: [
+          { id: 'y', top: -20 },
+          { id: 'z', top: 80 },
+          { id: 'w', top: 180 },
+        ],
+        end: 600,
+      });
+      // An earlier page inside the subagent added 500 px above y: the reader stays on y.
+      const earlier = inner({ s1: stack(['x', 'y', 'z', 'w'], 380) });
+      expect(innerShift(picked!, earlier, () => 1100)).toBe(500);
+      // Growth below the reading line, a pull of newer turns, moves nothing.
+      expect(
+        innerShift(picked!, inner({ s1: stack(['x', 'y', 'z', 'w', 'v'], -120) }), () => 700),
+      ).toBe(0);
+    });
+
+    it('takes the last section that starts above the reading line', () => {
+      const picked = pickInnerAnchor(
+        sections(
+          { id: 'early', top: -900, bottom: -500 },
+          { id: 'held', top: -300, bottom: 200 },
+          { id: 'below', top: 250, bottom: 900 },
+        ),
+        itemsOf({ held: stack(['h1', 'h2'], -250, 200), below: stack(['b1'], 260) }),
+        600,
+      );
+      expect(picked?.section).toBe('held');
+      expect(picked?.anchors[0]).toEqual({ id: 'h2', top: -50 });
+    });
+
+    it('anchors on the end of a subagent the reader has passed', () => {
+      const picked = pickInnerAnchor(
+        sections({ id: 's1', top: -900, bottom: -100 }),
+        itemsOf({ s1: stack(['x', 'y'], -880) }),
+        300,
+      );
+      expect(picked).toEqual({ section: 's1', anchors: [], end: -100 });
+      // It grew above the reader by 240 px.
+      expect(innerShift(picked!, inner({}), () => 140)).toBe(240);
+      expect(innerShift(picked!, inner({}), () => null)).toBeNull();
+    });
+
+    it('leaves a subagent that starts at or below the reading line to the session items', () => {
+      expect(
+        pickInnerAnchor(
+          sections({ id: 's1', top: 0, bottom: 400 }, { id: 's2', top: 500, bottom: 900 }),
+          itemsOf({ s1: stack(['x'], 10) }),
+          300,
+        ),
+      ).toBeNull();
+      expect(pickInnerAnchor([], itemsOf({}), 300)).toBeNull();
+    });
+
+    it('gives no shift when its anchored items are gone, so the session items decide', () => {
+      const picked = pickInnerAnchor(
+        sections({ id: 's1', top: -200, bottom: 300 }),
+        itemsOf({ s1: stack(['x', 'y'], -150) }),
+        300,
+      );
+      expect(innerShift(picked!, inner({ s1: [] }), () => 300)).toBeNull();
+    });
   });
 
   it('counts the bottom within a small slack as reading the newest messages', () => {

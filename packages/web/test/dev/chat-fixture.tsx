@@ -91,6 +91,10 @@ function ChatFixture({
       requests: () => conversation.requests.map((query) => ({ ...query })),
       /** Subagent page paths so far, oldest first (C18). */
       subagentRequests: () => [...subagentRequests],
+      /** Adds `count` turns to the end of the subagent's own conversation (C18 review). */
+      growSubagent: (count: number) => {
+        subagentLater += count;
+      },
       /** Client messages so far, oldest first. */
       sent: () => live?.sent.map((message) => ({ ...message })) ?? [],
       /** The gateway's close when a runtime terminal changes (1012), as on every resume. */
@@ -664,6 +668,8 @@ const SUBAGENT_TURNS = 60;
 
 /** Paths of every subagent page asked for, oldest first. */
 const subagentRequests: string[] = [];
+/** Turns the subagent wrote after its first answer, which `growSubagent` adds. */
+let subagentLater = 0;
 
 /**
  * The subagent's own conversation: its prompt, then question and answer
@@ -690,6 +696,8 @@ function subagentEntries(): TranscriptEntry[] {
     }),
     chatEntry.assistant('sa-end', line + 2, 'The **scripts** folder holds two files.', 'msg-s-z'),
   );
+  for (let later = 1; later <= subagentLater; later += 1)
+    entries.push(chatEntry.user(`sl${later}`, line + 2 + later, `Helper later note ${later}.`));
   return entries;
 }
 
@@ -741,7 +749,16 @@ function holdSubagentConversation(): LongConversation {
       agent_session_ref: chatSession.agent_session_ref,
     });
   });
-  return { requests, append: () => undefined, replace: () => undefined };
+  // `append` moves the session's own conversation on, which an open subagent follows with a pull.
+  const append = (count: number) => {
+    for (let index = 0; index < count; index += 1) {
+      const line = entries.length;
+      entries.push(
+        chatEntry.assistant(`gm${line}`, line, `Still waiting ${line}.`, `msg-gm${line}`),
+      );
+    }
+  };
+  return { requests, append, replace: () => undefined };
 }
 
 const noConversation: LongConversation = {

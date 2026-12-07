@@ -1,4 +1,4 @@
-/* global document, window */
+/* global document, window, requestAnimationFrame */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -82,13 +82,76 @@ try {
     assert.equal(await nested.locator('[data-chat-subagent-line]').count(), 0);
     assert.equal(await nested.locator('[data-chat-subagent-offer]').count(), 0);
 
-    // Earlier messages come on request, from the cursor the first page gave.
+    // Reading inside the subagent (C18 review): its own turns hold the reader's place. Its item
+    // starts far above the reading line, so anchoring on it alone would let anything that grows
+    // inside the subagent above the reader move the text being read.
+    const READ_AT = 30;
+    const readingTop = (text) =>
+      pane.evaluate(
+        (scroller, [wanted, agent]) => {
+          const inside = scroller.querySelector(`[data-chat-subagent="${agent}"]`);
+          const item = Array.from(inside.querySelectorAll('[data-chat-item]')).find((node) =>
+            node.textContent.includes(wanted),
+          );
+          return item.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        },
+        [text, AGENT],
+      );
+    const settle = () =>
+      page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      );
+    const readAt = async (text) => {
+      const top = await readingTop(text);
+      await pane.evaluate((scroller, by) => scroller.scrollBy(0, by), top - READ_AT);
+      await page.waitForTimeout(150);
+      await settle();
+      const reached = await readingTop(text);
+      assert.ok(Math.abs(reached - READ_AT) < 2, `reading inside the subagent at ${reached}`);
+      const start = await pane.evaluate(
+        (scroller, agent) =>
+          scroller.querySelector(`[data-chat-subagent="${agent}"]`).getBoundingClientRect().top -
+          scroller.getBoundingClientRect().top,
+        AGENT,
+      );
+      assert.ok(start < 0, 'the subagent starts above the reading line');
+    };
+    const stays = async (text, what) => {
+      await settle();
+      const top = await readingTop(text);
+      assert.ok(Math.abs(top - READ_AT) < 2, `${what}: the text read moved to ${top}`);
+    };
+    await readAt('Helper note 50.');
+    // A turn above the reader grows, as one rendered for the first time does.
+    await pane.evaluate((scroller, agent) => {
+      const inside = scroller.querySelector(`[data-chat-subagent="${agent}"]`);
+      const item = Array.from(inside.querySelectorAll('[data-chat-item]')).find((node) =>
+        node.textContent.includes('Helper note 45.'),
+      );
+      item.style.marginTop = '240px';
+    }, AGENT);
+    await stays('Helper note 50.', 'growth above inside the subagent');
+    // The session's own conversation moves on, so the open subagent pulls its newer turns.
+    await fixture('growSubagent', 4);
+    await fixture('append', 1);
+    await section.getByText('Helper later note 4.').waitFor({ state: 'attached' });
+    const pulled = await fixture('subagentRequests');
+    assert.equal(pulled.length, 2, JSON.stringify(pulled));
+    assert.ok(new URL(pulled[1], 'http://fixture').searchParams.has('after'));
+    await stays('Helper note 50.', 'a pull of newer subagent turns');
+
+    // Earlier messages come on request, from the cursor the first page gave, and the text being
+    // read inside the subagent stays where it is while they arrive above it.
     const earlier = section.locator('[data-chat-subagent-earlier]');
-    await earlier.click();
-    await section.getByText('Survey the scripts folder and report back.').waitFor();
+    await readAt('Helper note 42.');
+    await earlier.evaluate((button) => button.click());
+    await section
+      .getByText('Survey the scripts folder and report back.')
+      .waitFor({ state: 'attached' });
+    await stays('Helper note 42.', 'an earlier page inside the subagent');
     const second = await fixture('subagentRequests');
-    assert.equal(second.length, 2);
-    const older = new URL(second[1], 'http://fixture').searchParams;
+    assert.equal(second.length, 3);
+    const older = new URL(second[2], 'http://fixture').searchParams;
     assert.equal(older.get('agent'), AGENT);
     assert.ok(older.has('before'), 'the earlier page carries its cursor');
     assert.equal(await section.locator('[data-chat-subagent-earlier]').count(), 0);
@@ -124,7 +187,7 @@ try {
       .locator(`[data-chat-subagent="${AGENT}"][data-chat-subagent-status="ready"]`)
       .waitFor();
     assert.equal(await line.evaluate((node) => node.open), true);
-    assert.equal((await fixture('subagentRequests')).length, 3);
+    assert.equal((await fixture('subagentRequests')).length, 4);
 
     assert.deepEqual(errors, []);
     await page.close();

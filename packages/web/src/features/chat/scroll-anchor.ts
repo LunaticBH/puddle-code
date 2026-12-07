@@ -76,6 +76,67 @@ export function firstReaching(count: number, bottomAt: (index: number) => number
 }
 
 /**
+ * The reader's place inside an open subagent conversation (C18 review). The
+ * session's own item that holds the subagent usually starts far above the
+ * reading line, so keeping it still lets anything that grows inside the
+ * subagent above the reader (an earlier page, a turn rendered for the first
+ * time, a trimmed edge) move the text being read. While a subagent starts
+ * above the reading line, its own items at the reading line anchor instead,
+ * or its end once the reader has passed it.
+ */
+export interface InnerAnchor {
+  /** The subagent section, by its agent id. */
+  section: string;
+  /** Its items at the reading line, empty when the reader is past them all. */
+  anchors: ChatAnchor[];
+  /** The section's bottom relative to the reading line when it was measured. */
+  end: number;
+}
+
+/**
+ * The inner anchor among the open subagent sections of the item at the
+ * reading line, in document order: the last one that starts above the
+ * reading line, or null when none does and the session's items decide.
+ */
+export function pickInnerAnchor(
+  sections: readonly AnchorBox[],
+  itemsOf: (section: string) => readonly AnchorBox[],
+  viewportHeight: number,
+): InnerAnchor | null {
+  let held: AnchorBox | null = null;
+  for (const section of sections) if (section.top < 0) held = section;
+  if (held === null) return null;
+  const reaching = held.bottom > 0 ? itemsOf(held.id).filter((box) => box.bottom > 0) : [];
+  return {
+    section: held.id,
+    anchors: reaching.length > 0 ? pickAnchors(reaching, viewportHeight) : [],
+    end: held.bottom,
+  };
+}
+
+/**
+ * How far to move the scroll so the reader stays on the same subagent
+ * content: how far its first anchored item still present moved, or its end
+ * when it anchors on that. Null when nothing anchored is still shown, so the
+ * session's own anchors decide.
+ */
+export function innerShift(
+  inner: InnerAnchor,
+  topOf: (section: string, id: string) => number | null,
+  endOf: (section: string) => number | null,
+): number | null {
+  if (inner.anchors.length > 0) {
+    for (const anchor of inner.anchors) {
+      const top = topOf(inner.section, anchor.id);
+      if (top !== null) return top - anchor.top;
+    }
+    return null;
+  }
+  const end = endOf(inner.section);
+  return end === null ? null : end - inner.end;
+}
+
+/**
  * How far to move the scroll so the reading line stays on the same content:
  * how far the first anchor still present moved, or 0 when none is.
  */

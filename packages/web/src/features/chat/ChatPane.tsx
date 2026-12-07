@@ -17,10 +17,13 @@ import {
   ANCHOR_LIMIT,
   anchorShift,
   firstReaching,
+  innerShift,
   isAtBottom,
   pickAnchors,
+  pickInnerAnchor,
   type AnchorBox,
   type ChatAnchor,
+  type InnerAnchor,
 } from './scroll-anchor';
 import { chatPositionOf, itemCursors, readChatView, saveChatView } from './view-state';
 import { useChatComposer } from './composer/use-chat-composer';
@@ -42,7 +45,9 @@ import './chat.css';
 /**
  * The session's own items. A subagent's items inside a call (C18) never
  * anchor: they nest inside an item, so their bottoms break the document
- * order `firstReaching` relies on, and no saved cursor can reach them.
+ * order `firstReaching` relies on, and no saved cursor can reach them. While
+ * a subagent holds the reading line its own items anchor at a second level
+ * (`pickInnerAnchor`), so its growth above the reader moves nothing.
  */
 const OWN_ITEMS = '[data-chat-item]:not([data-chat-subagent] [data-chat-item])';
 const ownItem = (id: string) =>
@@ -131,6 +136,8 @@ export function ChatPane({
   const opened = useRef(false);
   // The items at the reading line when the pane last settled.
   const anchors = useRef<ChatAnchor[]>([]);
+  // The reader's place inside an open subagent at the reading line (C18 review).
+  const inner = useRef<InnerAnchor | null>(null);
   const [scrolledAway, setScrolledAway] = useState(false);
   const shownItems = useRef<{ generation: number; items: string[] } | null>(null);
 
@@ -153,6 +160,37 @@ export function ChatPane({
       if (!element) return null;
       return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     };
+    const section = (content: HTMLElement, agent: string) =>
+      content.querySelector<HTMLElement>(`[data-chat-subagent="${CSS.escape(agent)}"]`);
+    const nestedTop = (scroller: HTMLElement, content: HTMLElement, agent: string, id: string) => {
+      const element = section(content, agent)?.querySelector(
+        `[data-chat-item="${CSS.escape(id)}"]`,
+      );
+      if (!element) return null;
+      return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    };
+    const sectionEnd = (scroller: HTMLElement, content: HTMLElement, agent: string) => {
+      const element = section(content, agent);
+      if (!element) return null;
+      return element.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top;
+    };
+    /** Boxes of `elements` in document order from the first that reaches below the line. */
+    const reachingBoxes = (elements: ArrayLike<HTMLElement>, origin: number) => {
+      const boxAt = (index: number): AnchorBox => {
+        const element = elements[index]!;
+        const rect = element.getBoundingClientRect();
+        return {
+          id: element.dataset.chatItem ?? element.dataset.chatSubagent ?? '',
+          top: rect.top - origin,
+          bottom: rect.bottom - origin,
+        };
+      };
+      const first = firstReaching(elements.length, (index) => boxAt(index).bottom);
+      const boxes: AnchorBox[] = [];
+      for (let index = first; index < elements.length && boxes.length < ANCHOR_LIMIT; index += 1)
+        boxes.push(boxAt(index));
+      return { boxes, first, boxAt };
+    };
     return {
       /** Measures the anchors at the reading line. */
       measure() {
@@ -161,42 +199,72 @@ export function ChatPane({
         const { scroller, content } = found;
         const origin = scroller.getBoundingClientRect().top;
         const items = content.querySelectorAll<HTMLElement>(OWN_ITEMS);
-        const boxAt = (index: number): AnchorBox => {
-          const element = items[index]!;
-          const rect = element.getBoundingClientRect();
-          return {
-            id: element.dataset.chatItem ?? '',
-            top: rect.top - origin,
-            bottom: rect.bottom - origin,
-          };
-        };
-        const first = firstReaching(items.length, (index) => boxAt(index).bottom);
-        const boxes: AnchorBox[] = [];
-        if (first >= items.length) {
-          if (items.length > 0) boxes.push(boxAt(items.length - 1));
-        } else
-          for (let index = first; index < items.length && boxes.length < ANCHOR_LIMIT; index += 1)
-            boxes.push(boxAt(index));
+        const { boxes, first, boxAt } = reachingBoxes(items, origin);
+        if (first >= items.length && items.length > 0) boxes.push(boxAt(items.length - 1));
         anchors.current = pickAnchors(boxes, scroller.clientHeight);
+        // An open subagent in the item at the reading line anchors on its own items.
+        const holder = items[Math.min(first, items.length - 1)];
+        const sections = holder
+          ? Array.from(holder.querySelectorAll<HTMLElement>('[data-chat-subagent]'), (element) => {
+              const rect = element.getBoundingClientRect();
+              return {
+                id: element.dataset.chatSubagent ?? '',
+                top: rect.top - origin,
+                bottom: rect.bottom - origin,
+              };
+            })
+          : [];
+        inner.current = pickInnerAnchor(
+          sections,
+          (agent) => {
+            const nested = section(content, agent);
+            if (!nested) return [];
+            return reachingBoxes(nested.querySelectorAll<HTMLElement>('[data-chat-item]'), origin)
+              .boxes;
+          },
+          scroller.clientHeight,
+        );
       },
       /**
        * Moves the scroll so the anchors stay where they were measured, then
        * keeps the same anchors: the items the reader was reading, not the
        * items that a change above happened to bring to the reading line.
+       * Inside an open subagent its own anchor decides first (C18 review).
        */
       keep() {
         const found = parts();
         if (!found) return;
         const { scroller, content } = found;
-        const shift = anchorShift(anchors.current, (id) => itemTop(scroller, content, id));
+        const held = inner.current;
+        const innerMoved =
+          held === null
+            ? null
+            : innerShift(
+                held,
+                (agent, id) => nestedTop(scroller, content, agent, id),
+                (agent) => sectionEnd(scroller, content, agent),
+              );
+        const shift =
+          innerMoved ?? anchorShift(anchors.current, (id) => itemTop(scroller, content, id));
         if (shift !== 0) setScroll(scroller, scroller.scrollTop + shift);
         const kept: ChatAnchor[] = [];
         for (const anchor of anchors.current) {
           const top = itemTop(scroller, content, anchor.id);
           if (top !== null) kept.push({ id: anchor.id, top });
         }
-        if (kept.length > 0) anchors.current = kept;
-        else this.measure();
+        if (kept.length === 0 || (held !== null && innerMoved === null)) {
+          this.measure();
+          return;
+        }
+        anchors.current = kept;
+        if (held === null) return;
+        const innerKept: ChatAnchor[] = [];
+        for (const anchor of held.anchors) {
+          const top = nestedTop(scroller, content, held.section, anchor.id);
+          if (top !== null) innerKept.push({ id: anchor.id, top });
+        }
+        const end = sectionEnd(scroller, content, held.section);
+        inner.current = { section: held.section, anchors: innerKept, end: end ?? held.end };
       },
       bottom() {
         const found = parts();
