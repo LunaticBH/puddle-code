@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, realpathSync, type FSWatcher } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, type FSWatcher } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -10,10 +10,27 @@ import {
   type CatalogueScanMeasurement,
 } from '../../src/sessions/conversation-catalogue.js';
 import { fakeAdapter, fixture, waitFor } from '../helpers/daemon-fixtures.js';
+import { initRepo } from '../helpers/git-fixtures.js';
+
+// A mapped or `subst` drive resolves natively to another spelling (a UNC share or
+// the target directory) while the JS realpath keeps the drive. Creating such a
+// drive would change the machine, so one case stands in for its native realpath.
+const hostPath = vi.hoisted(() => ({ mappedDrive: false }));
+vi.mock('../../src/host-path.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/host-path.js')>();
+  return {
+    ...actual,
+    canonicalHostPath: (path: string, platform?: NodeJS.Platform) => {
+      const canonical = actual.canonicalHostPath(path, platform);
+      return hostPath.mappedDrive ? canonical.replace(/^([A-Za-z]):/, '\\\\server\\$1') : canonical;
+    },
+  };
+});
 
 const catalogues: ConversationCatalogue[] = [];
 afterEach(async () => {
   await Promise.all(catalogues.splice(0).map((catalogue) => catalogue.dispose()));
+  hostPath.mappedDrive = false;
   vi.useRealTimers();
 });
 
@@ -625,6 +642,101 @@ describe('ConversationCatalogue', () => {
         .list()
         .filter((session) => session.agent_session_ref === 'native-spelled');
       expect(placements.map((session) => session.worktree_path)).toEqual([f.repoPath]);
+    },
+  );
+
+  // Windows: a repository registered with another spelling than its native realpath
+  // (here lower case) must be found again by later scans, never created twice.
+  it.runIf(process.platform === 'win32')(
+    'keeps one placement across repeated scans of a repository registered in another case on Windows',
+    async () => {
+      const measurements: Readonly<CatalogueScanMeasurement>[] = [];
+      const { f, catalogue, setNative } = setup({
+        timings: {
+          watchDebounceMs: 10,
+          deletionVerifyMs: 10,
+          healthySweepMs: 60_000,
+          observeScan: (measurement) => measurements.push(measurement),
+        },
+      });
+      const actual = initRepo();
+      onTestFinished(() => rmSync(actual, { recursive: true, force: true }));
+      const lowered = actual.toLowerCase();
+      expect(lowered).not.toBe(actual);
+      const repo = f.stores.repos.create({
+        path: lowered,
+        default_base_branch: 'main',
+        onboarding_notes: '',
+        fetch_enabled: false,
+      });
+      const project = f.stores.projects.create({
+        profile_id: f.ids.profile,
+        repo_id: repo.id,
+        name: 'lowered',
+      });
+      setNative([
+        {
+          ref: 'native-lowered',
+          cwd: actual,
+          title: 'Lowered',
+          parentRef: null,
+          createdAt: '2026-08-20T00:00:00.000Z',
+          updatedAt: '2026-08-21T00:00:00.000Z',
+        },
+      ]);
+      const placements = () =>
+        f.service
+          .list()
+          .filter(
+            (session) =>
+              session.agent_session_ref === 'native-lowered' && session.project_id === project.id,
+          );
+      catalogue.refreshProject(project.id);
+      await waitFor(() => measurements.length >= 1);
+      expect(placements()).toHaveLength(1);
+      catalogue.refreshProject(project.id);
+      await waitFor(() => measurements.length >= 2);
+      catalogue.refreshProject(project.id);
+      await waitFor(() => measurements.length >= 3);
+      expect(measurements.every((row) => row.completed)).toBe(true);
+      expect(placements()).toHaveLength(1);
+    },
+  );
+
+  // Windows: the placement lookup key must be the canonical_worktree_path SessionStore
+  // writes, even where the native realpath names another spelling (a mapped drive).
+  it.runIf(process.platform === 'win32')(
+    'keeps one placement across repeated scans when the native realpath differs on Windows',
+    async () => {
+      hostPath.mappedDrive = true;
+      const measurements: Readonly<CatalogueScanMeasurement>[] = [];
+      const { f, catalogue, setNative } = setup({
+        timings: {
+          watchDebounceMs: 10,
+          deletionVerifyMs: 10,
+          healthySweepMs: 60_000,
+          observeScan: (measurement) => measurements.push(measurement),
+        },
+      });
+      setNative([
+        {
+          ref: 'native-mapped',
+          cwd: f.repoPath,
+          title: 'Mapped',
+          parentRef: null,
+          createdAt: '2026-08-20T00:00:00.000Z',
+          updatedAt: '2026-08-21T00:00:00.000Z',
+        },
+      ]);
+      const placements = () =>
+        f.service.list().filter((session) => session.agent_session_ref === 'native-mapped');
+      catalogue.refreshProject(f.ids.project);
+      await waitFor(() => measurements.length >= 1);
+      expect(placements().map((session) => session.worktree_path)).toEqual([f.repoPath]);
+      catalogue.refreshProject(f.ids.project);
+      await waitFor(() => measurements.length >= 2);
+      expect(measurements.map((row) => row.completed)).toEqual([true, true]);
+      expect(placements()).toHaveLength(1);
     },
   );
 
