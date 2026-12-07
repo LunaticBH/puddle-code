@@ -228,4 +228,19 @@ describe.runIf(process.platform === 'win32')('Windows browse roots on disk', () 
     }
   });
 
+  it('completes directories under a typed junction, as browse roots keep it', () => {
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'puddle-dirs-link-')));
+    try {
+      const project = join(base, 'Project');
+      mkdirSync(join(project, 'src'), { recursive: true });
+      const alias = join(base, 'alias');
+      symlinkSync(project, alias, 'junction');
+      expect(dirsQuery(`${alias}\\`, 'win32')).toEqual({ parent: alias, partial: '' });
+      expect(dirsQuery(`${alias}\\sr`, 'win32')).toEqual({ parent: alias, partial: 'sr' });
+      // Reached without a link, the stored case is taken.
+      expect(dirsQuery(`${project.toLowerCase()}\\`, 'win32').parent).toBe(project);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
 });

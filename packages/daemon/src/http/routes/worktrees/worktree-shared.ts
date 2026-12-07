@@ -1,15 +1,10 @@
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep, win32 } from 'node:path';
 import type { Context } from 'hono';
-import {
-  isInsideHostPath,
-  normaliseHostPath,
-  windowsNameProblem,
-  type Session,
-} from '@puddle/shared';
+import { isInsideHostPath, windowsNameProblem, type Session } from '@puddle/shared';
 import type { RepoStore } from '../../../db/stores/repos.js';
 import type { SessionStore } from '../../../db/stores/sessions.js';
-import { canonicalHostPath, isNativeAbsolute, rootBareDrive } from '../../../host-path.js';
+import { canonicalUnlessLinked, isNativeAbsolute, rootBareDrive } from '../../../host-path.js';
 import type { WorktreeManager } from '../../../worktrees/manager.js';
 import type { CompilationService } from '../../../compilation/service.js';
 import { ApiError } from '../../errors.js';
@@ -86,11 +81,7 @@ function absoluteWindowsDir(raw: string): string {
   if (!existsSync(root) || !statSync(root).isDirectory()) {
     throw ApiError.notFound('root', raw);
   }
-  const trim = (path: string) =>
-    path.endsWith('\\') && path !== win32.parse(path).root ? path.slice(0, -1) : path;
-  const typed = trim(normaliseHostPath(win32.normalize(root)));
-  const real = trim(canonicalHostPath(root, 'win32'));
-  return real.toLowerCase() === typed.toLowerCase() ? real : typed;
+  return canonicalUnlessLinked(root, 'win32');
 }
 
 /**

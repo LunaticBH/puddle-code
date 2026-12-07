@@ -54,6 +54,25 @@ export function sameHostPath(
   return isInsideHostPath(a, b) && isInsideHostPath(b, a);
 }
 
+/**
+ * A typed Windows directory in the case Windows stores, but only when
+ * following links leaves it where it was: one reached through a symlink or
+ * junction keeps naming the link (normalised, an upper-case drive), as POSIX
+ * keeps an unresolved path, so a browse or completion through an alias stays
+ * under that alias. A trailing separator is dropped except from a drive or
+ * share root. POSIX paths are returned untouched.
+ */
+export function canonicalUnlessLinked(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform !== 'win32') return path;
+  const trim = (p: string) => (p.endsWith('\\') && p !== win32.parse(p).root ? p.slice(0, -1) : p);
+  const typed = trim(normaliseHostPath(win32.normalize(path)));
+  const real = trim(canonicalHostPath(path, platform));
+  return real.toLowerCase() === typed.toLowerCase() ? real : typed;
+}
+
 /** The `node:path` flavour that describes this host's own paths. */
 export function hostPathApi(platform: NodeJS.Platform = process.platform): typeof posix {
   return platform === 'win32' ? win32 : posix;
