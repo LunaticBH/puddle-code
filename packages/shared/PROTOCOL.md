@@ -26,7 +26,11 @@ served by each runtime owner and by the daemon) accepts a fourth union member,
 flat object with `event` set to `prompt_open`, `prompt_close` or `prompt_notice`, the
 `agent_session_ref`, and optional `tool_name`, `input_sha256`, `input_bytes`, `reason`,
 `preview_tool`, `preview_command`, `preview_paths`, `preview_paths_rest`, `preview_bytes`,
-`preview_target`, `preview_keys` and `fingerprint`. Every preview field is a bounded
+`preview_target`, `preview_keys`, `fingerprint` and `subagent`. `subagent` is only ever
+`true` and marks a subagent's own call, sent with the call's identity and no preview or
+fingerprint. It was added before 28.49 was released and needs no bump either: the helper
+that sends it is pinned with the owner that reads it, an owner never makes such an open
+answerable, and the daemon's own endpoint does not keep prompts. Every preview field is a bounded
 string, at most 2 KiB together (`AGENT_PROMPT_LIMITS`). An owner from C21 accepts it with
 204 and changes nothing (C22 below adds prompt state). An older owner answers 400, the
 daemon's own endpoint answers 404, and the helper ignores both. No member of the union

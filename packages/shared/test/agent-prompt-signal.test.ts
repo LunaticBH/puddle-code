@@ -77,6 +77,10 @@ describe('prompt hook signals', () => {
       agentPromptSignalSchema.safeParse({ ...open, input_sha256: 'A'.repeat(64) }).success,
     ).toBe(false);
     expect(agentPromptSignalSchema.safeParse({ ...open, reason: 'maybe' }).success).toBe(false);
+    // A subagent's call is marked only as true, never as false or a string.
+    expect(agentPromptSignalSchema.safeParse({ ...open, subagent: true }).success).toBe(true);
+    expect(agentPromptSignalSchema.safeParse({ ...open, subagent: false }).success).toBe(false);
+    expect(agentPromptSignalSchema.safeParse({ ...open, subagent: 'yes' }).success).toBe(false);
     expect(agentPromptSignalSchema.safeParse({ ...open, preview_paths_rest: '-1' }).success).toBe(
       false,
     );

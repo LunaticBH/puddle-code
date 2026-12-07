@@ -10,12 +10,15 @@ import { writeManagedHelper } from '../managed-helpers.js';
  * stdout and always exits 0, so it never returns a decision and Claude Code's
  * own dialog stays the authority. `PostToolUse`, `PostToolUseFailure` and
  * `PermissionDenied` report the call that ended, and the `permission_prompt`
- * notification reports that a dialog is waiting.
+ * notification reports that a dialog is waiting. A subagent's own call (its
+ * payload carries `agent_id`) is reported by tool, digest and size only, marked
+ * `subagent`, so the owner never makes it answerable. Its notice sends nothing.
  *
  * Unconfirmed, nothing here was run against a real Claude Code session:
  * - R8: the `PermissionRequest` payload keys (`session_id`, `tool_name`,
  *   `tool_input`, `agent_id` on a subagent's request) are taken from Claude
- *   Code's hooks documentation. That an empty reply lets the dialog appear,
+ *   Code's hooks documentation. R32: whether a subagent's request reaches these
+ *   hooks with `agent_id`, and which `session_id` it carries. That an empty reply lets the dialog appear,
  *   how long the hook delays it, and whether `tool_input` equals the
  *   transcript's `tool_use.input` (so `input_sha256` matches) are not checked.
  * - R9: what the dialog shows, and so whether `fingerprint` (the first 120
@@ -242,18 +245,23 @@ async function main() {
   } catch {
     return;
   }
-  // A subagent's own requests carry its agent_id and are not this conversation's.
-  if (!isObject(input) || input.agent_id !== undefined) return;
+  if (!isObject(input)) return;
+  // A subagent's own call (it carries agent_id) is reported by its identity only
+  // and marked, so the owner never makes it answerable. Its dialog may still sit
+  // in this terminal, where an answer meant for another call would reach it.
+  const subagent = input.agent_id !== undefined;
   const ref = text(input.session_id);
   if (!ref || ref.length > 200) return;
   let body;
   if (mode === 'notice') {
+    // A notice names no call, so a subagent's says nothing the owner can use.
+    if (subagent) return;
     body = { nonce, event: 'prompt_notice', agent_session_ref: ref };
   } else if (mode === 'open' || mode === 'close') {
     const tool = text(input.tool_name) ? cut(clean(input.tool_name, false), 128) : '';
     const json = sortedKeyJson(input.tool_input);
     const digest = json === null ? {} : { input_sha256: createHash('sha256').update(json, 'utf8').digest('hex') };
-    const identity = { ...(tool ? { tool_name: tool } : {}), ...digest };
+    const identity = { ...(tool ? { tool_name: tool } : {}), ...digest, ...(subagent ? { subagent: true } : {}) };
     body =
       mode === 'open'
         ? {
@@ -262,7 +270,7 @@ async function main() {
             agent_session_ref: ref,
             ...identity,
             ...(json === null ? {} : { input_bytes: bytes(json) }),
-            ...preview(tool, input.tool_input),
+            ...(subagent ? {} : preview(tool, input.tool_input)),
           }
         : {
             nonce,

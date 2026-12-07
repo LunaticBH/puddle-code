@@ -101,10 +101,12 @@ describe('runtime owner prompt state', () => {
       fingerprint: 'npm run deploy-secret-step',
       preview: { tool: 'Bash', command: 'npm run deploy-secret-step' },
     });
-    // A second open replaces it under a new id.
+    // A second open while one is held is a notice under a new id that keeps its call.
     await f.open();
     await vi.waitFor(() => expect(f.announced).toHaveLength(2));
     expect(f.announced[1]!.id).not.toBe(f.announced[0]!.id);
+    expect(f.announced[1]).toMatchObject({ kind: 'notice', tool_name: 'Bash', preview: {} });
+    expect(f.announced[1]).not.toHaveProperty('fingerprint');
     // A close for another call leaves it, the matching close clears it.
     await f.signal({
       event: 'prompt_close',

@@ -151,6 +151,37 @@ describe('runtime owner prompt signals', () => {
     ]);
   });
 
+  it('forwards a subagent open it cannot attribute, never its close', async () => {
+    const { send, prompts, ref } = await claudeAgent('2.1.303', gatedClaude);
+    const sub = {
+      tool_name: 'Bash',
+      input_sha256: 'd'.repeat(64),
+      subagent: true,
+    };
+    // Which session id a subagent's request carries is unconfirmed (R32). The
+    // nonce proves it comes from this runtime, and its dialog may be up here,
+    // so its open still reaches the owner, which can only make prompts unanswerable.
+    expect(
+      await send({ ...sub, event: 'prompt_open', agent_session_ref: 'subagent-session' }),
+    ).toBe(204);
+    // A close it cannot attribute could end a prompt that is still up, so it is dropped.
+    expect(
+      await send({
+        ...sub,
+        event: 'prompt_close',
+        agent_session_ref: 'subagent-session',
+        reason: 'done',
+      }),
+    ).toBe(204);
+    // An ordinary open from elsewhere is still dropped.
+    expect(await send({ ...bash, agent_session_ref: 'subagent-session' })).toBe(204);
+    expect(prompts).toEqual([expect.objectContaining({ event: 'prompt_open', subagent: true })]);
+    // The turn boundary ends what it opened.
+    const turn = { agent_session_ref: ref, turn_id: randomUUID() };
+    expect(await send({ ...turn, event: 'turn_start', prompt_hash: 'a'.repeat(64) })).toBe(204);
+    expect(prompts.at(-1)).toBeNull();
+  });
+
   it('ends the prompt on UserPromptSubmit and Stop, never on PreToolUse or a notification', async () => {
     const { send, prompts, ref } = await claudeAgent('2.1.303', gatedClaude);
     const events = () => prompts.map((signal) => signal?.event ?? null);

@@ -15,12 +15,21 @@ export const PROMPT_SCREEN_SETTLE_MS = 2000;
  * beside the limit condition and never a history. It lives in owner memory
  * only: the preview never reaches the journal, the state file or a log.
  *
- * An open replaces whatever was open under a fresh id, since a dialog answered
- * in the terminal may never send its close. A close ends the prompt only when
- * it names the same call: the same tool and the same input digest. A notice
- * opens a generic prompt only when none is open, and no close can match it. A
- * prompt answered from the chat becomes a notice that keeps its call, so only
- * that call's close (or a turn boundary) ends it.
+ * A prompt is answerable only while this record is unambiguous: the screen
+ * alone cannot prove which call a dialog belongs to. So an open becomes an
+ * answerable `permission` prompt only when nothing is held. An open that
+ * arrives while a prompt or a notice is held, and every open of a subagent's
+ * call, becomes a notice under a fresh id that keeps only the new call (tool,
+ * digest, bytes), so that call's close ends it. The host retires an answerable
+ * prompt the same way before anything is written to the agent terminal, since
+ * a key typed there may answer the dialog and then never send a close the
+ * prompt could wait for. The cost: after a lost close or an unknown notice,
+ * prompts are answered in the terminal until a close or a turn boundary clears
+ * the record. A close ends the prompt only when it names the same call: the
+ * same tool and the same input digest. A notice opens a generic prompt only
+ * when none is held, and no close can match it. A prompt answered from the
+ * chat becomes a notice that keeps its call, so only that call's close (or a
+ * turn boundary) ends it.
  * The agent and the owner end it at turn boundaries, native switches and exit.
  */
 export class RuntimePromptState {
@@ -34,14 +43,23 @@ export class RuntimePromptState {
   /** Apply one prompt hook signal observed while `segment` is the owner's current one. */
   signal(segment: string, signal: AgentPromptSignal): void {
     if (signal.event === 'prompt_open') {
+      if (this.current || signal.subagent === true) {
+        this.set({
+          id: randomUUID(),
+          segment_id: segment,
+          opened_at: new Date().toISOString(),
+          kind: 'notice',
+          ...call(signal),
+          preview: {},
+        });
+        return;
+      }
       this.set({
         id: randomUUID(),
         segment_id: segment,
         opened_at: new Date().toISOString(),
         kind: 'permission',
-        ...(signal.tool_name !== undefined ? { tool_name: signal.tool_name } : {}),
-        ...(signal.input_sha256 !== undefined ? { input_sha256: signal.input_sha256 } : {}),
-        ...(signal.input_bytes !== undefined ? { input_bytes: signal.input_bytes } : {}),
+        ...call(signal),
         preview: preview(signal),
         ...(signal.fingerprint !== undefined ? { fingerprint: signal.fingerprint } : {}),
       });
@@ -91,9 +109,7 @@ export class RuntimePromptState {
       segment_id: open.segment_id,
       opened_at: new Date().toISOString(),
       kind: 'notice',
-      ...(open.tool_name !== undefined ? { tool_name: open.tool_name } : {}),
-      ...(open.input_sha256 !== undefined ? { input_sha256: open.input_sha256 } : {}),
-      ...(open.input_bytes !== undefined ? { input_bytes: open.input_bytes } : {}),
+      ...call(open),
       preview: {},
     });
   }
@@ -125,6 +141,15 @@ export class RuntimePromptState {
     this.current = prompt;
     this.changed(this.get());
   }
+}
+
+/** The call's identity alone: what a close is matched against. */
+function call(source: Pick<RuntimePrompt, 'tool_name' | 'input_sha256' | 'input_bytes'>) {
+  return {
+    ...(source.tool_name !== undefined ? { tool_name: source.tool_name } : {}),
+    ...(source.input_sha256 !== undefined ? { input_sha256: source.input_sha256 } : {}),
+    ...(source.input_bytes !== undefined ? { input_bytes: source.input_bytes } : {}),
+  };
 }
 
 function preview(signal: AgentPromptSignal): AgentPromptPreview {

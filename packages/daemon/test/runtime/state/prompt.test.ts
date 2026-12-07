@@ -60,35 +60,105 @@ describe('runtime prompt state', () => {
     expect(JSON.stringify(first)).not.toContain(ref);
   });
 
-  it('replaces the open prompt with a new id on a second open, even an identical one', () => {
+  it('holds a second open as a notice that keeps only its call', () => {
     const changes: unknown[] = [];
     const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
     const segment = randomUUID();
     prompts.signal(segment, open());
     const first = prompts.get()!;
-    prompts.signal(segment, open());
+    // With one prompt open, the dialog on screen may belong to either call, so
+    // the second one can never be answered from the chat.
+    const write = open({
+      tool_name: 'Write',
+      input_sha256: 'b'.repeat(64),
+      input_bytes: 7,
+      preview_tool: 'Write',
+      preview_command: undefined,
+      preview_paths: 'src/a.ts',
+      preview_bytes: '12',
+      fingerprint: 'src/a.ts',
+    });
+    prompts.signal(segment, write);
     const second = prompts.get()!;
+    expect(second).toEqual({
+      id: expect.any(String),
+      segment_id: segment,
+      opened_at: expect.any(String),
+      kind: 'notice',
+      tool_name: 'Write',
+      input_sha256: 'b'.repeat(64),
+      input_bytes: 7,
+      preview: {},
+    });
+    expect(runtimePromptSchema.parse(second)).toEqual(second);
     expect(second.id).not.toBe(first.id);
-    prompts.signal(
-      segment,
-      open({
-        tool_name: 'Write',
-        input_sha256: 'b'.repeat(64),
-        preview_tool: 'Write',
-        preview_command: undefined,
-        preview_paths: 'src/a.ts',
-        preview_bytes: '12',
-        fingerprint: 'src/a.ts',
-      }),
-    );
+    // An identical open is no different: it is still not provably the dialog.
+    prompts.signal(segment, open());
     const third = prompts.get()!;
     expect(third).toMatchObject({
-      tool_name: 'Write',
+      kind: 'notice',
+      tool_name: 'Bash',
+      input_sha256: 'a'.repeat(64),
+    });
+    expect(third).not.toHaveProperty('fingerprint');
+    expect(third.id).not.toBe(second.id);
+    expect(changes).toEqual([first, second, third]);
+    // The newest call's close ends it, and only then is an open answerable again.
+    prompts.signal(segment, close({ tool_name: 'Write', input_sha256: 'b'.repeat(64) }));
+    expect(prompts.get()).toEqual(third);
+    prompts.signal(segment, close());
+    expect(prompts.get()).toBeNull();
+    prompts.signal(segment, write);
+    expect(prompts.get()).toMatchObject({
+      kind: 'permission',
       preview: { tool: 'Write', paths: 'src/a.ts', bytes: '12' },
       fingerprint: 'src/a.ts',
     });
-    expect(third.preview).not.toHaveProperty('command');
-    expect(changes).toEqual([first, second, third]);
+  });
+
+  it('holds an open as a notice while an answered prompt is still held', () => {
+    const prompts = new RuntimePromptState(() => {});
+    const segment = randomUUID();
+    prompts.signal(segment, open());
+    prompts.answered(prompts.get()!.id);
+    prompts.signal(segment, open({ input_sha256: 'b'.repeat(64) }));
+    expect(prompts.get()).toMatchObject({
+      kind: 'notice',
+      tool_name: 'Bash',
+      input_sha256: 'b'.repeat(64),
+      preview: {},
+    });
+    expect(prompts.get()).not.toHaveProperty('fingerprint');
+  });
+
+  it('never makes a subagent request answerable, and its own close ends it', () => {
+    const changes: unknown[] = [];
+    const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
+    const segment = randomUUID();
+    const sub = { subagent: true, input_sha256: 'd'.repeat(64) } as const;
+    // Nothing open: the subagent's dialog still becomes a notice only.
+    prompts.signal(segment, open(sub));
+    const held = prompts.get()!;
+    expect(held).toEqual({
+      id: expect.any(String),
+      segment_id: segment,
+      opened_at: expect.any(String),
+      kind: 'notice',
+      tool_name: 'Bash',
+      input_sha256: 'd'.repeat(64),
+      input_bytes: 42,
+      preview: {},
+    });
+    prompts.signal(segment, close({ subagent: true, input_sha256: 'd'.repeat(64) }));
+    expect(prompts.get()).toBeNull();
+    // An open permission prompt is retired by a subagent's open.
+    prompts.signal(segment, open());
+    const main = prompts.get()!;
+    expect(main.kind).toBe('permission');
+    prompts.signal(segment, open(sub));
+    expect(prompts.get()).toMatchObject({ kind: 'notice', input_sha256: 'd'.repeat(64) });
+    expect(prompts.get()!.id).not.toBe(main.id);
+    expect(changes).toHaveLength(4);
   });
 
   it('clears on a close for the same call and keeps it on any other close', () => {
@@ -130,10 +200,12 @@ describe('runtime prompt state', () => {
     // A close names a call the notice does not know, so it cannot match.
     prompts.signal(segment, close());
     expect(prompts.get()).toEqual(generic);
-    // A described open replaces the generic one.
+    // A described open while the notice is held names its call, but the
+    // dialog the notice stood for may still be up, so it is a notice too.
     prompts.signal(segment, open());
     const described = prompts.get()!;
-    expect(described.kind).toBe('permission');
+    expect(described).toMatchObject({ kind: 'notice', tool_name: 'Bash', preview: {} });
+    expect(described).not.toHaveProperty('fingerprint');
     prompts.signal(segment, notice);
     expect(prompts.get()).toEqual(described);
     expect(changes).toEqual([generic, described]);

@@ -126,7 +126,9 @@ export type AgentPromptPreview = z.infer<typeof agentPromptPreviewSchema>;
  * and byte lengths for edits, never content), `prompt_close` names the call that
  * ended, and `prompt_notice` says a permission dialog is waiting without naming it.
  * `input_sha256` is the sorted-key digest of the tool input, matching the
- * transcript's `tool_call.input_sha256`.
+ * transcript's `tool_call.input_sha256`. `subagent` marks an open or close of a
+ * subagent's own call. Such an open carries the call identity and no preview or
+ * fingerprint, and it can never become an answerable prompt.
  */
 export const agentPromptSignalSchema = z
   .object({
@@ -137,6 +139,7 @@ export const agentPromptSignalSchema = z
     input_sha256: agentPromptInputDigestSchema.optional(),
     input_bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     reason: z.enum(['done', 'failed', 'denied']).optional(),
+    subagent: z.literal(true).optional(),
     ...previewFields,
     fingerprint: agentPromptFingerprintSchema.optional(),
   })
