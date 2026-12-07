@@ -2226,3 +2226,79 @@ known fake agent and conhost from `agents/agent-notifications`.
 Not verified: the window watcher's log ends with `07:12:53.255 stopped`, before these runs, so no
 window observation exists for them. The new snapshots were written on Windows with injected
 platforms and have not been run on Linux or macOS.
+
+### S4-2 The CLI as an SSH client from Windows to POSIX hosts
+
+Built on top of `e70c111a`. It carries the fork's `e2b587e1` (`.cmd` unwrapping and batch mode),
+the fork's `requirePromptlessSsh` from `64b3a015` and `1c62247a` (the callback forward found
+without connecting), adapted to upstream's `hideConsole`.
+
+- New `packages/cli/src/lib/transport/spawn.ts`. `spawnClient` starts every ssh and scp child.
+  POSIX spawns exactly what it is given. Windows resolves the programme through PATHEXT from
+  absolute `Path` entries only, never the working directory. An npm-style `ssh.cmd` runs as
+  `node <script>`. Any other batch file runs through cmd.exe with strict quoting, and an argument
+  cmd.exe cannot carry is refused with `ssh_unreachable` before anything starts. `shell` is never
+  set. `consoleAttached` opens `\\.\CONOUT$` as the daemon's git runner does.
+- `SshTransport` gains `batchMode` and a `hasConsole` test seam. On a Windows client with no
+  console and no askpass helper, batch mode turns on by itself. Batch mode adds
+  `-o BatchMode=yes` to every child there, the master's `true` and scp included, and hides them
+  all. The terminal CLI keeps its console and its prompts. Linux and macOS clients keep upstream's
+  argv: batch mode there only reaches `open()`, and only when asked for.
+- `requirePromptlessSsh(host)` opens a batch-mode transport and refuses a host that would prompt
+  with a message that names `--foreground`. Its call site lands in S4-10.
+- `openCallbackForward` on a Windows client finds its forward in System32 netstat's listener
+  table, by foreign address, so ssh never opens a channel to the host's empty port 1455. A
+  forwarding ssh that has exited ends the wait at once. Linux and macOS clients still connect.
+- Test helpers: `test/helpers/fake-ssh.ts` gives a runnable fake ssh, the `.mjs` itself on POSIX
+  and an npm `ssh.cmd` shim on Windows. `fake-ssh.mjs` now logs its argv (`FAKE_SSH_ARGV`),
+  plays a host that wants a password (`FAKE_SSH_PROMPT`), echoes an exec instead of running `sh`
+  (`FAKE_SSH_ECHO`), reports its forward (`FAKE_SSH_LISTENING`, `FAKE_SSH_ACCEPTED`) and hides
+  its own `sh` child. Its `windowsHide` baseline entry is gone.
+- No wire change.
+
+Tests:
+
+- `transport/ssh-spawn.test.ts`, every OS with a mocked spawn: which children hide and which run
+  in batch mode for the terminal CLI, a console-less client, an explicit batch mode and an askpass
+  embedder, on `win32`, `darwin` and `linux`. A POSIX client's argv is the same with or without a
+  console. No transport source sets `shell: true`. `requirePromptlessSsh` accepts, refuses with
+  status 255 and reports an ssh that cannot start as it is. `spawnClient` keeps POSIX argv,
+  unwraps an npm shim, runs another batch file through cmd.exe and refuses `%`.
+- `transport/ssh-windows-client.test.ts`, Windows only: the fake behind its `.cmd` shim answers
+  `true` and an exec, a bare `ssh` on `Path` resolves to the shim (checked inside the test's
+  directory before anything runs), a tunnel carries bytes, a console-less client sends
+  `BatchMode=yes` in every child and a prompting target is refused.
+- `transport/tunnel.test.ts` now runs the fake through `fakeSshBinary` and gained the fork's five
+  callback forward cases. Its upstream server ignores a reset socket, since a killed forwarder
+  aborts its connections on Windows.
+- `transport/ssh-console.test.ts`: the terminal case now says it has a console (`hasConsole`),
+  since whether a test worker has one varies, and programme names are compared without the
+  resolved `.exe` path.
+- `transport/posix-invariance.test.ts`: on a Windows test machine a resolved `ssh.exe` or
+  `scp.exe` path is pinned by its name (`clientProgram`). The snapshot is unchanged.
+
+Gate lists: the CLI list gained `transport/ssh-spawn`, `transport/ssh-windows-client` and
+`transport/tunnel` (46 files). The connector and daemon lists are unchanged.
+
+Run on Windows: typecheck, lint and build pass. The shared tests pass (449 passed, 14 skipped).
+The CLI list passed in two parts (46 files, 388 tests). Part 2 first failed once with an
+unhandled `ECONNRESET` from `tunnel.test.ts`, which the upstream server's error handler fixed,
+and then passed. The connector list passed (9 files, 51 tests). The daemon gate passed in three
+parts (333 files, 2618 tests passed, 102 skipped). Part 2 first failed once in `pty/conpty-helper`
+(the GUI programme case, a known load flake) and passed on rerun. The guard reported only the
+known fake agent and conhost from `agents/agent-notifications`. No test process was left running.
+
+Not verified:
+
+- The window watcher's log still ends with `07:12:53.255 stopped`, so no window observation
+  exists for these runs.
+- Nothing was run on Linux or macOS. `ssh-spawn` and the changed tests are written to pass there.
+- `connection/attached-daemon.test.ts` still fails on Windows. Its fake host runs POSIX `sh`, so
+  a `.cmd` shim alone would not help.
+- `connection/connect.test.ts` constructs `win32` transports without `hasConsole`. It is not in
+  the gate. On a Windows worker without a console its argv case would now see `BatchMode=yes`.
+- A real Windows OpenSSH client was never started by these tests.
+
+Manual steps left: from a Windows client, `puddle launch` a Linux host with a key in the
+background (once S4-10 lands its call site) and with a password in the foreground, with the window
+watcher on.
