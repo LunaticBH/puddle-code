@@ -1984,3 +1984,33 @@ directories. They are covered with an injected existence probe and an injected `
 reached over SMB was not used (the UNC cases never open the path). `integration/e2e` still fails
 on Windows for its POSIX path assertions and stays out of the gate. The web does not use the new
 fields yet (stage 5).
+
+#### S3-11 review fixes
+
+Six findings from the review of `2d12b043..4ab442a2`, each behavioural one fixed with a test that
+failed before the fix:
+
+- `d19e523b` (application 28.40): creating an account on Windows removes a folder no account row
+  names any longer (such as a deleted account's, still held by its just-killed login terminal), and
+  answers `409 path_busy` with its cause while it still cannot, instead of `account_exists`. A
+  folder a row still names keeps `account_exists`. Concurrent creates of one label, and a create
+  racing that label's delete, never remove each other's folder. A cross-volume move's probe never
+  replaces an entry created meanwhile under the original name, retries renaming back for about ten
+  seconds without blocking, and otherwise answers `409 source_stranded` with `details.probe`,
+  having copied nothing. Delete, move cleanup and account/profile folder removal retry through
+  `fs.promises.rm` on Windows (a held-directory case counts timer ticks during the retries). The
+  shared `worktree-fs.ts` and `worktrees.ts` comments describe the Windows wire meaning (fork
+  `6b4d0fbb`, `1a9fd959`; the commit message named the wrong fork shas, corrected in `e5524b92`).
+  `accounts-routes` removes the temporary directories and daemon home it creates.
+- `e5524b92`: `GET /api/fs/dirs` keeps a typed junction in the parent, as `?root=` does
+  (`canonicalUnlessLinked`, shared by both).
+
+Run on Windows after the fixes: typecheck, lint and build pass, the shared tests pass (449 passed,
+14 skipped), and the gate passes in three parts (331 files, 2626 tests passed, 102 skipped). Part 2
+was first cut short by an outer timeout of the reviewer's shell, not by a failure, and passed when
+rerun. Part 3 failed once in `agents/claude-code/transcript-io` (a known load flake, `input_tokens`
+9 instead of 5) and passed on rerun. In both part 2 runs the process guard stopped a fake agent and
+its conhost from `agents/agent-notifications.test.ts`: its second case creates a session and never
+kills it, and the legacy fixture has no teardown, so the agent outlives the case. That is a test
+teardown gap, not a product leak. The window watcher was not running (its log ends with `stopped`
+at 07:12), so these runs have no window record. No test process was left running.
