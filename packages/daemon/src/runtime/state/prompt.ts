@@ -22,9 +22,11 @@ export const PROMPT_SCREEN_SETTLE_MS = 2000;
  *
  * A prompt is answerable only while this record is unambiguous: the screen
  * alone cannot prove which call a dialog belongs to. So an open becomes an
- * answerable `permission` prompt only when nothing is held, and only when its
- * fingerprint is exactly the field its card shows (`shownField`), code point
- * for code point. Equal code points are not the same drawn text outside
+ * answerable `permission` prompt only when nothing is held, its fingerprint is
+ * exactly the field its card shows (`shownField`), code point for code point,
+ * and its preview holds only the fields the hook sends for that tool
+ * (`hookShape`), so no extra line can push the bound one off the card. Equal
+ * code points are not the same drawn text outside
  * printable ASCII (a format character, a right-to-left letter, a look-alike
  * letter), so the adapter's screen check answers only a one-line fingerprint
  * of printable ASCII and tabs. Every tool process of the agent holds
@@ -197,10 +199,58 @@ function shownField(signal: AgentPromptSignal): string | undefined {
   return signal.preview_target;
 }
 
+type PreviewField =
+  | 'preview_command'
+  | 'preview_paths'
+  | 'preview_paths_rest'
+  | 'preview_bytes'
+  | 'preview_target'
+  | 'preview_keys';
+
 /**
- * Whether an open's card shows what its fingerprint binds: the preview names
- * the same tool, and a non-empty fingerprint is the first 120 code points of
- * the shown field. The real hook always sends this shape. An empty fingerprint
+ * The preview fields the real prompt hook may send beside a non-empty
+ * fingerprint, for each tool the screen check can answer: the command for a
+ * shell, the URL or query for a web tool, and one path for Read. Any other
+ * field could only lengthen the card, until its title and the bound line are
+ * clipped off the pane above Approve.
+ */
+const SHAPES: Readonly<Record<string, readonly PreviewField[]>> = {
+  Bash: ['preview_command'],
+  PowerShell: ['preview_command'],
+  WebFetch: ['preview_target'],
+  WebSearch: ['preview_target'],
+  Read: ['preview_paths'],
+};
+
+const FIELDS: readonly PreviewField[] = [
+  'preview_command',
+  'preview_paths',
+  'preview_paths_rest',
+  'preview_bytes',
+  'preview_target',
+  'preview_keys',
+];
+
+/**
+ * Whether an open carries exactly the preview fields the real hook sends with
+ * a fingerprint. For an answerable tool that is its one field (`SHAPES`), and
+ * Read's path is one line. Any other tool never has a command or key names
+ * beside a fingerprint.
+ */
+function hookShape(signal: AgentPromptSignal): boolean {
+  const tool = signal.tool_name ?? '';
+  const allowed = Object.prototype.hasOwnProperty.call(SHAPES, tool)
+    ? SHAPES[tool]!
+    : FIELDS.filter((field) => field !== 'preview_command' && field !== 'preview_keys');
+  if (FIELDS.some((field) => signal[field] !== undefined && !allowed.includes(field))) return false;
+  return tool !== 'Read' || !(signal.preview_paths ?? '').includes('\n');
+}
+
+/**
+ * Whether an open's card shows what its fingerprint binds and nothing the hook
+ * never sends: the preview names the same tool, a non-empty fingerprint is the
+ * first 120 code points of the shown field, and the preview holds exactly the
+ * fields the hook sends for that tool (`hookShape`). An empty fingerprint
  * checks nothing, so an answer refuses anyway and the card keeps its preview.
  */
 function consistent(signal: AgentPromptSignal): boolean {
@@ -209,6 +259,7 @@ function consistent(signal: AgentPromptSignal): boolean {
   const shown = shownField(signal);
   return (
     shown !== undefined &&
+    hookShape(signal) &&
     Array.from(shown).slice(0, AGENT_PROMPT_LIMITS.fingerprintChars).join('') === signal.fingerprint
   );
 }

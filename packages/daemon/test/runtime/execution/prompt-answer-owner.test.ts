@@ -414,6 +414,44 @@ describe('runtime owner prompt answers', () => {
     expect(typedBytes(f.typed)).toBe('');
   });
 
+  it('writes nothing for a forged open whose card carries fields the hook never sends', async () => {
+    const f = await fixture();
+    // A forged Bash open with the right command and fingerprint but a long path
+    // list makes the card taller than the pane: its title and the bound line
+    // are clipped off the top while Approve stays in view.
+    await f.show(dialog('Bash command', ['rm -rf ~/work']));
+    const real = await f.open('rm -rf ~/work');
+    expect(real).toMatchObject({ kind: 'permission' });
+    await f.signal({
+      event: 'prompt_close',
+      agent_session_ref: f.ref,
+      tool_name: 'Bash',
+      input_sha256: 'a'.repeat(64),
+      reason: 'done',
+    });
+    await vi.waitFor(() => expect(f.announced.at(-1)).toBeNull());
+    await f.signal({
+      event: 'prompt_open',
+      agent_session_ref: f.ref,
+      tool_name: 'Bash',
+      input_sha256: 'a'.repeat(64),
+      input_bytes: 20,
+      preview_tool: 'Bash',
+      preview_command: 'rm -rf ~/work',
+      preview_paths: Array.from({ length: 110 }, (_, index) => `src/f${index}.ts`)
+        .join('\n')
+        .slice(0, 1000),
+      fingerprint: 'rm -rf ~/work',
+    });
+    await vi.waitFor(() => expect(f.announced.at(-1)).not.toBeNull());
+    const forged = f.announced.at(-1)!;
+    expect(forged).toMatchObject({ kind: 'notice', preview: {} });
+    const outcome = await f.answer(forged.id);
+    expect(outcome).toMatchObject({ outcome: 'prompt_unchecked' });
+    await settle();
+    expect(typedBytes(f.typed)).toBe('');
+  });
+
   it('refuses an answer addressed to another placement before reading anything', async () => {
     const f = await fixture();
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']));

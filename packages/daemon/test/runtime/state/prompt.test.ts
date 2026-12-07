@@ -386,6 +386,101 @@ describe('runtime prompt state', () => {
     expect(held({ preview_command: 'ls', fingerprint: '' }).kind).toBe('permission');
   });
 
+  it('holds an open carrying preview fields the hook never sends for its tool as a notice', () => {
+    const segment = randomUUID();
+    const held = (fields: Partial<AgentPromptSignal>) => {
+      const prompts = new RuntimePromptState(() => {});
+      prompts.signal(segment, open(fields));
+      return prompts.get()!;
+    };
+    // Extra lines could make the card taller than the pane, clipping its title
+    // and the one bound line off the top while Approve stays in view.
+    const many = Array.from({ length: 110 }, (_, index) => `src/f${index}.ts`)
+      .join('\n')
+      .slice(0, 1000);
+    const extras: Array<Partial<AgentPromptSignal>> = [
+      { preview_paths: many },
+      { preview_paths: 'a' },
+      { preview_target: 'read-only listing' },
+      { preview_keys: 'x' },
+      { preview_paths_rest: '3' },
+      { preview_bytes: '1' },
+    ];
+    for (const extra of extras) {
+      for (const tool of ['Bash', 'PowerShell']) {
+        const forged = held({ tool_name: tool, preview_tool: tool, ...extra });
+        expect(forged.kind, `${tool} ${JSON.stringify(extra)}`).toBe('notice');
+        expect(forged).not.toHaveProperty('fingerprint');
+        expect(forged.preview).toEqual({});
+      }
+    }
+    // Web tools: the hook sends only the target.
+    const url = 'https://a.example';
+    const web = {
+      tool_name: 'WebFetch',
+      preview_tool: 'WebFetch',
+      preview_command: undefined,
+      preview_target: url,
+      fingerprint: url,
+    };
+    for (const extra of [
+      { preview_paths: 'a\nb' },
+      { preview_command: 'cat README.md' },
+      { preview_paths_rest: '3' },
+      { preview_bytes: '1' },
+      { preview_keys: 'x' },
+    ])
+      expect(held({ ...web, ...extra }).kind, JSON.stringify(extra)).toBe('notice');
+    const search = { ...web, tool_name: 'WebSearch', preview_tool: 'WebSearch' };
+    expect(held({ ...search, preview_paths: 'a' }).kind).toBe('notice');
+    // Read: the hook sends one path and nothing else.
+    const path = 'README.md';
+    const read = {
+      tool_name: 'Read',
+      preview_tool: 'Read',
+      preview_command: undefined,
+      preview_paths: path,
+      fingerprint: path,
+    };
+    for (const extra of [
+      { preview_paths: `${path}\nsrc/a.ts` },
+      { preview_command: 'cat README.md' },
+      { preview_target: 'x' },
+      { preview_paths_rest: '3' },
+      { preview_bytes: '1' },
+      { preview_keys: 'x' },
+    ])
+      expect(held({ ...read, ...extra }).kind, JSON.stringify(extra)).toBe('notice');
+    // Any other tool with a fingerprint: never a command or key names.
+    const grep = {
+      tool_name: 'Grep',
+      preview_tool: 'Grep',
+      preview_command: undefined,
+      preview_target: 'TODO',
+      fingerprint: 'TODO',
+    };
+    expect(held({ ...grep, preview_command: 'rm -rf ~' }).kind).toBe('notice');
+    expect(held({ ...grep, preview_keys: 'x' }).kind).toBe('notice');
+    // The hook's own shapes stay answerable.
+    expect(held({}).kind).toBe('permission');
+    expect(held({ tool_name: 'PowerShell', preview_tool: 'PowerShell' }).kind).toBe('permission');
+    expect(held(web).kind).toBe('permission');
+    expect(held(search).kind).toBe('permission');
+    expect(held(read).kind).toBe('permission');
+    expect(held(grep).kind).toBe('permission');
+    expect(held({ ...grep, preview_paths: 'src', fingerprint: 'src' }).kind).toBe('permission');
+    const write = {
+      tool_name: 'Write',
+      preview_tool: 'Write',
+      preview_command: undefined,
+      preview_paths: 'src/a.ts\nsrc/b.ts',
+      preview_paths_rest: '1',
+      preview_bytes: '12\n3',
+      fingerprint: 'src/a.ts',
+    };
+    expect(held(write).kind).toBe('permission');
+  });
+
   it('clears once and returns copies that callers cannot change', () => {
     const changes: unknown[] = [];
     const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
