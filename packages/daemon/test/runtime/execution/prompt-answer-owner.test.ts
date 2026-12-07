@@ -158,7 +158,7 @@ describe('runtime owner prompt answers', () => {
     expect(agent.prompt_answers).toBe(1);
   });
 
-  it('types the Yes digit once for the current prompt and then ends it', async () => {
+  it('types the Yes digit once and holds a notice until the call closes', async () => {
     const f = await fixture();
     const prompt = await f.open('npm run deploy-secret-step');
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']));
@@ -168,9 +168,22 @@ describe('runtime owner prompt answers', () => {
       outcome: 'sent',
     });
     await vi.waitFor(() => expect(typedBytes(f.typed)).toBe('1'));
-    // An answered prompt can never be answered again.
-    await vi.waitFor(() => expect(f.announced.at(-1)).toBeNull());
+    // Whether the digit alone closes the dialog is unconfirmed (R9), so a
+    // notice keeps Send blocked. An answered prompt can never be answered again.
+    await vi.waitFor(() => expect(f.announced.at(-1)).toMatchObject({ kind: 'notice' }));
+    const held = f.announced.at(-1)!;
+    expect(held.id).not.toBe(prompt!.id);
     expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_changed' });
+    expect(await f.answer(held.id)).toMatchObject({ outcome: 'prompt_unchecked' });
+    // Claude's close for the same call ends it.
+    await f.signal({
+      event: 'prompt_close',
+      agent_session_ref: f.ref,
+      tool_name: 'Bash',
+      input_sha256: 'a'.repeat(64),
+      reason: 'done',
+    });
+    await vi.waitFor(() => expect(f.announced.at(-1)).toBeNull());
   });
 
   it('types the No digit to deny', async () => {

@@ -156,6 +156,43 @@ describe('runtime prompt state', () => {
     expect(changes).toEqual([held, null]);
   });
 
+  it('holds an answered prompt as a notice until its own close arrives', () => {
+    const changes: unknown[] = [];
+    const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
+    const segment = randomUUID();
+    prompts.signal(segment, open());
+    const held = prompts.get()!;
+    prompts.answered(randomUUID());
+    expect(prompts.get()).toEqual(held);
+    prompts.answered(held.id);
+    // The dialog may still be up (the digit may only move the highlight), so a
+    // prompt stays open, but under a new id and as a notice nothing can answer.
+    const answered = prompts.get()!;
+    expect(answered).toEqual({
+      id: expect.any(String),
+      segment_id: segment,
+      opened_at: expect.any(String),
+      kind: 'notice',
+      tool_name: 'Bash',
+      input_sha256: 'a'.repeat(64),
+      input_bytes: 42,
+      preview: {},
+    });
+    expect(runtimePromptSchema.parse(answered)).toEqual(answered);
+    expect(answered.id).not.toBe(held.id);
+    expect(changes).toEqual([held, answered]);
+    // A second answer of either id changes nothing, nor does a waiting notice.
+    prompts.answered(held.id);
+    prompts.signal(segment, notice);
+    expect(prompts.get()).toEqual(answered);
+    // Only the close of the same call ends it.
+    prompts.signal(segment, close({ input_sha256: 'c'.repeat(64) }));
+    expect(prompts.get()).toEqual(answered);
+    prompts.signal(segment, close({ reason: 'denied' }));
+    expect(prompts.get()).toBeNull();
+    expect(changes).toEqual([held, answered, null]);
+  });
+
   it('replaces a prompt with a notice at once when another dialog is on screen', () => {
     const changes: unknown[] = [];
     const prompts = new RuntimePromptState((prompt) => changes.push(prompt));

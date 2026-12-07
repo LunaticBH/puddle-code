@@ -18,7 +18,9 @@ export const PROMPT_SCREEN_SETTLE_MS = 2000;
  * An open replaces whatever was open under a fresh id, since a dialog answered
  * in the terminal may never send its close. A close ends the prompt only when
  * it names the same call: the same tool and the same input digest. A notice
- * opens a generic prompt only when none is open, and no close can match it.
+ * opens a generic prompt only when none is open, and no close can match it. A
+ * prompt answered from the chat becomes a notice that keeps its call, so only
+ * that call's close (or a turn boundary) ends it.
  * The agent and the owner end it at turn boundaries, native switches and exit.
  */
 export class RuntimePromptState {
@@ -56,9 +58,10 @@ export class RuntimePromptState {
       });
       return;
     }
+    // A notice from an answered prompt keeps its call, so its close matches too.
     const open = this.current;
     if (
-      open?.kind === 'permission' &&
+      open &&
       open.tool_name !== undefined &&
       open.input_sha256 !== undefined &&
       signal.tool_name === open.tool_name &&
@@ -73,9 +76,26 @@ export class RuntimePromptState {
     this.changed(null);
   }
 
-  /** The answer to prompt `id` was typed: it can never be answered again. */
+  /**
+   * The answer to prompt `id` was typed: it can never be answered again. Its
+   * dialog may still be up, since whether the digit alone confirms it is
+   * unconfirmed (R9), so a notice under a fresh id replaces it and keeps Send
+   * blocked. Nothing can answer a notice. It keeps the call's tool name and
+   * digest, so Claude's close for that call ends it, as do turn boundaries.
+   */
   answered(id: string): void {
-    if (this.current?.id === id) this.clear();
+    const open = this.current;
+    if (open?.id !== id) return;
+    this.set({
+      id: randomUUID(),
+      segment_id: open.segment_id,
+      opened_at: new Date().toISOString(),
+      kind: 'notice',
+      ...(open.tool_name !== undefined ? { tool_name: open.tool_name } : {}),
+      ...(open.input_sha256 !== undefined ? { input_sha256: open.input_sha256 } : {}),
+      ...(open.input_bytes !== undefined ? { input_bytes: open.input_bytes } : {}),
+      preview: {},
+    });
   }
 
   /**

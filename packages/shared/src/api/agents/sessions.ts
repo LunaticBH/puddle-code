@@ -11,8 +11,10 @@ import {
 /**
  * The one permission prompt the agent's runtime owner reports as open (28.50,
  * roadmap chat-mode C23). The daemon holds it in memory only. `id` is the
- * owner's own, since the hook payload names no tool call. `notice` names no
- * tool: a dialog waits but its description was lost or late. A kind a later
+ * owner's own, since the hook payload names no tool call. `notice` offers no
+ * answer: a dialog waits but its description was lost or late, or it was just
+ * answered from the chat and may still be on screen (then it keeps the tool
+ * name and digest, but no preview). A kind a later
  * daemon adds reads as `notice`, which offers no answer, so it fails closed.
  * The owner's segment and screen fingerprint stay private to the host.
  */
