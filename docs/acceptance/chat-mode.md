@@ -205,6 +205,23 @@ All runs in the WSL (Linux) clone of `chat-mode`.
 - Their screenshots were read in light and dark at 1280 by 800 and 390 by 844. Activity, thinking and records are muted lines with chevrons and no boxes. An opened call shows its input and result in monospace with "Shown in part" under a cut one. Code blocks sit on a soft fill with the language at the left and Copy at the right, coloured for TypeScript and plain for the unknown language and the 2,001-line block. "Latest" is a small island at the bottom centre. The touch screenshot in light caught the TypeScript block before it was coloured, which is the timing of that screenshot.
 - Not covered by this batch: a real Claude Code transcript, a real daemon, the Electron shell, Windows, and a screen reader. The chat is still read-only. Sending arrives with C16a and C16b.
 
+### C16a to C17 (2026-12-07, same clone)
+
+- Sixteen commits from `98a72054` to `8956293d`. Each package was built test-first, reviewed by a second reader and repaired. All eleven review findings were real and are fixed. There is no wire change, so the protocol stays 28.48, and no migration.
+- This batch reaches sending. The chat has a composer, pending messages, a fail-closed guard on Claude's composer, and lines and banners for working, waiting and a reached limit.
+- Every command ran inside WSL. Nothing ran on the Windows side, and the browser checks used headless Chromium only.
+- At `8956293d`: `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 795 test files passed, 9 failed and 16 skipped. 6312 tests passed, 10 failed and 43 skipped.
+- Four failing files are in the recorded baseline: `web test/ports/forward-link.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts`, `daemon test/huddle/authoring/executable.test.ts` and `daemon test/agents/claude-code/transcript-io.test.ts`.
+- Four are recorded classes: `runtime/lifecycle/agent-launch` (a wait timeout), `huddle/operations/spawns/retention` (a spawn ended `failed`, then the 60 second hook timeout), and `huddle/controller/removal` and `huddle/operations/two-agents` (both `SqliteError: database is locked`).
+- The ninth file is new to this list: `daemon test/host/removal/coordinator-process.test.ts`. It failed with `SqliteError: database is locked` at `runtime/resources/host/ledger.ts:134`, reached from `initialiseRuntimeMemory` through `acquireRuntimeController` and the removal guard. That is the same zero-wait ledger as the launch refusals, opened this time by host removal. This branch changes none of that code.
+  - Run alone at `8956293d` it passed 6 of 6. `two-agents` and `controller/removal` run alone together passed 3 of 3. So these fail only when other test processes hold the ledger.
+- `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. The failure is the recorded upstream one in `e2e/updates/frontend-inspection.test.ts` (three helper calls where two are expected).
+- All twelve chat browser scripts pass at `8956293d` in one run: the nine from the last batch and `chat-guard`, `chat-composer` and `chat-states`.
+- Their screenshots were read in light and dark at 1440 by 900 and 390 by 844. The composer is a soft filled field at the bottom of the reading column with an arrow for Send. Pending messages are right-aligned bubbles with `Sending` or `Queued` in muted text below, and no borders. The limit banner reads "Usage limit reached. It resets at 04:14." with "Continue on Home" at the right. The waiting banner reads "Claude is waiting in the terminal." with "Show terminal". The working line is one muted line with a small dot, "Running Bash, 5 s (approximate)". Both banners wrap cleanly at phone width.
+- The states page and the phone page have no terminal, so their composer shows "Reconnecting. Your draft stays here." with Send dimmed. A ready composer beside a banner was not pictured.
+- Not covered by this batch: a real Claude Code session, a real daemon, the Electron shell, Windows, the remote app and a screen reader. No message has been sent to a real Claude from the chat. The composer and dialog screens the guard reads are synthetic guesses (facts R9, R16 to R19, R24 and R28).
+
 ## Not tested
 
 - The script has not been run on a real Claude Code session. R1 to R7 need the owner and one signed-in account.
