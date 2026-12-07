@@ -312,7 +312,7 @@ describe('Claude permission dialog check', () => {
     }
   });
 
-  it('answers only a fingerprint of printable ASCII, tabs and line feeds', () => {
+  it('answers only a fingerprint of printable ASCII and tabs', () => {
     // Every character outside that list refuses before the screen is read, so
     // no new class of character (a look-alike letter, a combining mark, a wide
     // form) can make the card and the dialog agree on text the user misreads.
@@ -326,6 +326,7 @@ describe('Claude permission dialog check', () => {
       ['Bash', 'Bash command', 'echo a\u{7f}b', 'echo ab'],
       ['Bash', 'Bash command', 'echo a\u{80}b', 'echo ab'],
       ['Bash', 'Bash command', 'echo a\u{9b}b', 'echo ab'],
+      ['Bash', 'Bash command', 'echo a\nb', 'echo ab'],
       ['PowerShell', 'PowerShell command', 'Get-Item \u{410}.txt', 'Get-Item A.txt'],
       ['Read', 'Read file', '/work/project/caf\u{e9}.txt', '/work/project/cafe.txt'],
       ['WebFetch', 'Fetch', 'https://ex\u{e0}mple.com/', 'https://example.com/'],

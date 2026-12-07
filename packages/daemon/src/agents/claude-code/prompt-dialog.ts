@@ -34,8 +34,11 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   line is exactly that title. The shown line binds only the command, URL,
  *   query or path. The prompt hook sends no fingerprint for a shell call with
  *   any input but `command`, `description` and `timeout` (a sandbox or
- *   background flag, for example), so that call refuses as `unchecked`. A
- *   shell's current directory, left by an earlier `cd`, is not bound either.
+ *   background flag, for example), so the hook's own signal for that call
+ *   refuses as `unchecked`. That is a property of the hook, not of this check:
+ *   a forged open can carry a fingerprint for such a call, and only the exact
+ *   title match (R9, unconfirmed) stops it here. A shell's current directory,
+ *   left by an earlier `cd`, is not bound either.
  *   Every other tool refuses as `unchecked` before the screen is read. Write,
  *   NotebookEdit, Edit and MultiEdit refuse because their dialog shows a path,
  *   which does not carry the content being written, and the hook's input
@@ -66,10 +69,11 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   at the first column: a command row carries the dialog's inset, so an
  *   indented edge may be one a command drew after the real top scrolled off.
  *   It may not be the first captured row either: the owner passes the last 32
- *   emulator rows with wrapped rows joined, which on a terminal of 32 rows or
- *   more is only part of the visible screen and on a shorter one also holds
- *   rows already scrolled into scrollback, and a command row soft-wrapped by the emulator can start that window at the
- *   first column. A real dialog whose top sits exactly there is answered in
+ *   emulator rows with wrapped rows joined. On a terminal of more than 32 rows
+ *   that is only part of the visible screen, on exactly 32 rows it is the whole
+ *   screen, and on a shorter one it also holds rows already scrolled into
+ *   scrollback. A command row soft-wrapped by the emulator can start that
+ *   window at the first column. A real dialog whose top sits exactly there is answered in
  *   the terminal. If any edge further up the captured rows has a non-blank
  *   line between it and that top, the top is not provably the dialog's own, so
  *   it refuses.
@@ -134,8 +138,10 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * fingerprint does not bind. Only a tool whose one shown line is its command,
  * URL, query or path is here. The prompt hook sends no fingerprint for a shell
  * call with any other input than `command`, `description` and `timeout`, so
- * such a call refuses before the screen is read. Every other tool refuses
- * there too: a bare tool name proves nothing, since a model-written dialog can
+ * the hook's own signal for such a call refuses before the screen is read. A
+ * forged open for that call is stopped only by the exact title match (R9).
+ * Every tool not listed refuses before the screen is read: a bare tool name
+ * proves nothing, since a model-written dialog can
  * show one too, and a path line does not carry the content Write,
  * NotebookEdit, Edit or MultiEdit would write. No two patterns accept the same
  * title.
