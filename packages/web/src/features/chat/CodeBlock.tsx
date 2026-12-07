@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { codeSource, colourCode, fenceLanguage, type CodeSegment } from './colorize';
@@ -13,6 +13,10 @@ export interface CodeBlockSlot {
 // The slot of each host, so taking blocks again (a second layout effect in
 // development, a re-render) finds the same hosts instead of losing them.
 const slots = new WeakMap<HTMLElement, CodeBlockSlot>();
+
+/** An action on a code block's line: no border, a soft fill on hover, larger for a thumb. */
+export const CODE_ACTION_CLASS =
+  'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-fg-muted transition-colors hover:bg-border/60 hover:text-fg pointer-coarse:min-h-8 pointer-coarse:px-2.5 [&_svg]:size-3.5';
 
 /** How long "Copied" stays before the action reads "Copy" again. */
 const COPIED_MS = 2000;
@@ -54,7 +58,16 @@ export function takeCodeBlocks(body: HTMLElement): CodeBlockSlot[] {
  * no hover and is reached with Tab. On a touch screen it is 32px tall, so a
  * thumb lands on it rather than on the code.
  */
-export function CodeBlock({ source, language }: { source: string; language: string | null }) {
+export function CodeBlock({
+  source,
+  language,
+  actions,
+}: {
+  source: string;
+  language: string | null;
+  /** Further actions on the block's line, before Copy (C19's Preview). */
+  actions?: ReactNode;
+}) {
   // The runs belong to the source they were cut from. A block whose code
   // changed shows plain until its new runs arrive, never another's colours.
   const [coloured, setColoured] = useState<{
@@ -110,16 +123,19 @@ export function CodeBlock({ source, language }: { source: string; language: stri
     <>
       <div className="chat-code-header">
         <span className="min-w-0 truncate">{language ?? ''}</span>
-        <button
-          type="button"
-          data-chat-code-copy=""
-          aria-label={copied ? 'Copied' : 'Copy code'}
-          onClick={() => void copy()}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-fg-muted transition-colors hover:bg-border/60 hover:text-fg pointer-coarse:min-h-8 pointer-coarse:px-2.5 [&_svg]:size-3.5"
-        >
-          {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        <span className="flex shrink-0 items-center gap-1">
+          {actions}
+          <button
+            type="button"
+            data-chat-code-copy=""
+            aria-label={copied ? 'Copied' : 'Copy code'}
+            onClick={() => void copy()}
+            className={CODE_ACTION_CLASS}
+          >
+            {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </span>
       </div>
       <pre ref={preRef} data-chat-code-state={segments ? 'coloured' : 'plain'}>
         <code>

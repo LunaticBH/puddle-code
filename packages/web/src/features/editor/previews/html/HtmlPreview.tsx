@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { useClientSettings } from '../../../../lib/settings/client-settings';
 import { useFindControls } from '../../../find/use-find-controls';
 import {
@@ -21,7 +21,12 @@ import {
 } from '../preview-scroll-store';
 import { useViewStateKey } from '../../tabs/view-state-context';
 import { countSourceLines } from '../source-anchor-map';
-import { inlineWorktreeAssets } from './html-preview-document';
+import {
+  chatFrameHeight,
+  chatHtmlDocument,
+  chatHtmlHeight,
+  inlineWorktreeAssets,
+} from './html-preview-document';
 import { FindOverlay, editorLine, type TextPreviewProps } from '../preview-controls';
 
 export function HtmlPreview({
@@ -158,41 +163,123 @@ export function HtmlPreview({
   if (doc === null) return null; // first inline pass; later passes keep the old doc up
   return (
     <div className="relative size-full bg-paper">
-      <iframe
-        ref={iframeRef}
-        // allow-scripts WITHOUT allow-same-origin: the document runs on a null
-        // origin — it cannot read the app's cookies, storage, or daemon token.
-        // That null origin is also why assets are baked in as data URIs: it
-        // cannot load this origin's blob URLs, and giving it a tokened URL
-        // would hand the daemon token to arbitrary document scripts.
-        sandbox="allow-scripts"
-        key={mobile ? doc : undefined}
-        src={mobile ? '/preview.html' : undefined}
-        srcDoc={mobile ? undefined : doc}
+      <SandboxedFrame
+        frameRef={iframeRef}
+        doc={doc}
+        mobile={mobile}
         title={path}
         className="size-full bg-paper"
         onLoad={() => {
-          const frame = iframeRef.current;
-          if (mobile && frame && !frame.dataset.delivered) {
-            frame.dataset.delivered = 'true';
-            frame.contentWindow?.postMessage({ kind: 'puddle-preview-document', html: doc }, '*');
-          }
-          {
-            const current =
-              (scrollReceiver ? previewScrollStore.get(scrollChannel, target) : undefined) ??
-              previewViewPositions.get(viewKey);
-            if (current) {
-              applyHtmlPreviewScroll(
-                iframeRef.current?.contentWindow ?? null,
-                bridgeChannel,
-                current,
-              );
-            }
+          const current =
+            (scrollReceiver ? previewScrollStore.get(scrollChannel, target) : undefined) ??
+            previewViewPositions.get(viewKey);
+          if (current) {
+            applyHtmlPreviewScroll(
+              iframeRef.current?.contentWindow ?? null,
+              bridgeChannel,
+              current,
+            );
           }
           find.refresh();
         }}
       />
       <FindOverlay controls={find} />
     </div>
+  );
+}
+
+/** Height of an inline frame until its document reports its own. */
+const INLINE_INITIAL_HEIGHT = 96;
+
+/**
+ * The compact inline variant (chat-mode C19): model HTML from the chat in the
+ * same sandboxed frame, built by the document's chat mode. Its height follows
+ * the content up to 60% of the viewport, past which the document scrolls in
+ * the frame. No worktree assets, maths, find, scroll sync or source reveal.
+ */
+export function InlineHtmlPreview({
+  source,
+  title,
+  mobile = false,
+}: {
+  source: string;
+  title: string;
+  mobile?: boolean;
+}) {
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [channel] = useState(createHtmlPreviewScrollChannel);
+  const doc = useMemo(() => chatHtmlDocument(source, channel), [source, channel]);
+  const [height, setHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent<unknown>) => {
+      const frame = frameRef.current?.contentWindow ?? null;
+      if (frame === null || event.source !== frame) return;
+      const reported = chatHtmlHeight(event.data, channel);
+      if (reported === null) return;
+      const bounded = chatFrameHeight(reported, window.innerHeight);
+      if (bounded !== null) setHeight(bounded);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [channel]);
+
+  return (
+    <SandboxedFrame
+      frameRef={frameRef}
+      doc={doc}
+      mobile={mobile}
+      title={title}
+      className="block max-h-[60vh] w-full rounded-[4px] bg-paper"
+      style={{ height: height ?? INLINE_INITIAL_HEIGHT }}
+    />
+  );
+}
+
+/**
+ * The sandboxed frame both variants share. allow-scripts WITHOUT
+ * allow-same-origin: the document runs on a null origin, so it cannot read
+ * the app's cookies, storage or daemon token. That null origin is also why
+ * assets are baked in as data URIs: it cannot load this origin's blob URLs,
+ * and giving it a tokened URL would hand the daemon token to arbitrary
+ * document scripts. On mobile (the remote app's CSP) the document goes
+ * through `/preview.html`, which has its own policy, once it has loaded.
+ */
+function SandboxedFrame({
+  frameRef,
+  doc,
+  mobile,
+  title,
+  className,
+  style,
+  onLoad,
+}: {
+  frameRef: RefObject<HTMLIFrameElement | null>;
+  doc: string;
+  mobile: boolean;
+  title: string;
+  className: string;
+  style?: CSSProperties;
+  onLoad?: () => void;
+}) {
+  return (
+    <iframe
+      ref={frameRef}
+      sandbox="allow-scripts"
+      key={mobile ? doc : undefined}
+      src={mobile ? '/preview.html' : undefined}
+      srcDoc={mobile ? undefined : doc}
+      title={title}
+      className={className}
+      style={style}
+      onLoad={() => {
+        const frame = frameRef.current;
+        if (mobile && frame && !frame.dataset.delivered) {
+          frame.dataset.delivered = 'true';
+          frame.contentWindow?.postMessage({ kind: 'puddle-preview-document', html: doc }, '*');
+        }
+        onLoad?.();
+      }}
+    />
   );
 }

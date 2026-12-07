@@ -80,10 +80,16 @@
   color: var(--text-muted);
   user-select: none;
 }
-.chat-prose .chat-code > pre {
+.chat-prose .chat-code pre {
   margin: 0;
   padding-top: 0.25em;
   background: none;
+}
+
+/* An inline HTML frame or SVG image (C19) in the same fill, under the line
+   that names it. The document is artwork, so it keeps its own paper ground. */
+.chat-inline-body {
+  padding: 0.35em 1em 0.85em;
 }
 
 /* Colours of the editor theme's rules (monacoThemeFrom in lib/appearance/theme.ts). */

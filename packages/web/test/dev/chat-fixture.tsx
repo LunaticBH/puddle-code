@@ -24,6 +24,8 @@ import { selectProfile } from '../../src/features/profile/profile-store';
 import { chatEntry, fixtureAt, previewTranscriptReply } from '../../src/dev/preview/chat';
 import { acquireChatStore } from '../../src/features/chat/queries';
 import { ChatPane } from '../../src/features/chat/ChatPane';
+import { ChatFrameShell } from '../../src/features/chat/frame-shell';
+import { holdFramesConversation, type FramesFixture } from './chat-frames-fixture';
 import '../../src/styles/app.css';
 
 /**
@@ -47,18 +49,22 @@ import '../../src/styles/app.css';
  * and `update` changes the session's status, limit and `native_sync` (C17).
  * With `?subagent` it reads a turn that ran a finished and a running
  * subagent, and serves the finished one's own conversation for `agent=`
- * (C18). `?old` as well stands for a host before 28.49.
+ * (C18). `?old` as well stands for a host before 28.49. With `?frames` it
+ * reads fenced HTML and SVG and artifact links (C19), and `?shell` as well
+ * loads the frames through `/preview.html`, as the remote app must.
  */
 function ChatFixture({
   initial,
   conversation,
   live,
   subagents,
+  shell,
 }: {
   initial: Session;
   conversation: LongConversation;
   live: LiveSocket | null;
   subagents: boolean;
+  shell: boolean;
 }) {
   const [session, setSession] = useState(initial);
   const [terminalShown, setTerminalShown] = useState(0);
@@ -116,6 +122,10 @@ function ChatFixture({
       terminalShown: () => terminalShown,
       /** The code of the `?code` conversation, exactly as written (C14). */
       code: () => ({ ...CODE_SAMPLES }),
+      /** The `?frames` conversation's sources, probe reports and editor document (C19). */
+      frames: () => framesFixture?.sources ?? null,
+      probes: () => framesFixture?.probes() ?? [],
+      editorDocument: () => framesFixture?.editorDocument() ?? null,
       /**
        * Changes the session as a status broadcast would (C17): its status,
        * usage limit or `native_sync`. The store takes it as a hint and pulls.
@@ -135,13 +145,15 @@ function ChatFixture({
   });
   return (
     <main className="relative h-full bg-ground">
-      <ChatPane
-        session={session}
-        readOnly={false}
-        hints={live ? wsManager : null}
-        subagents={subagents}
-        onShowTerminal={() => setTerminalShown((count) => count + 1)}
-      />
+      <ChatFrameShell.Provider value={shell}>
+        <ChatPane
+          session={session}
+          readOnly={false}
+          hints={live ? wsManager : null}
+          subagents={subagents}
+          onShowTerminal={() => setTerminalShown((count) => count + 1)}
+        />
+      </ChatFrameShell.Provider>
     </main>
   );
 }
@@ -667,6 +679,9 @@ const NESTED_SUBAGENT = 'e5f60718';
 const SUBAGENT_TURNS = 60;
 
 /** Paths of every subagent page asked for, oldest first. */
+/** The `?frames` conversation's handles (C19), once it is held. */
+let framesFixture: FramesFixture | null = null;
+
 const subagentRequests: string[] = [];
 /** Turns the subagent wrote after its first answer, which `growSubagent` adds. */
 let subagentLater = 0;
@@ -798,6 +813,14 @@ export function mountChatFixture() {
     ['code', holdCodeConversation],
     ['states', holdStatesConversation],
     ['subagent', holdSubagentConversation],
+    [
+      'frames',
+      () => {
+        const held = holdFramesConversation();
+        framesFixture = held.fixture;
+        return { requests: held.requests, append: () => undefined, replace: () => undefined };
+      },
+    ],
   ];
   const hold = conversations.find(([mode]) => search.has(mode))?.[1];
   const conversation = hold ? hold() : noConversation;
@@ -813,6 +836,7 @@ export function mountChatFixture() {
         conversation={conversation}
         live={live?.live ?? null}
         subagents={!search.has('old')}
+        shell={search.has('shell')}
       />
     </QueryClientProvider>,
   );

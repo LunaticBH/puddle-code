@@ -16,6 +16,10 @@ import { chatMarkdownToHtml } from '../editor/previews/markdown/markdown';
 import { renderMermaidDiagrams } from '../editor/previews/markdown/markdown-mermaid';
 import { sanitizeMarkdownHtml } from '../editor/previews/markdown/sanitize';
 import { CodeBlock, takeCodeBlocks, type CodeBlockSlot } from './CodeBlock';
+import { ArtifactCard } from './ArtifactCard';
+import { artifactLinksIn, type ArtifactLink } from './artifact-links';
+import { InlineHtml } from './InlineHtml';
+import { inlinePreviewKind } from './inline-preview';
 
 /**
  * One block of Claude's prose in the chat (chat-mode C9): the chat Markdown
@@ -23,6 +27,8 @@ import { CodeBlock, takeCodeBlocks, type CodeBlockSlot } from './CodeBlock';
  * then DOMPurify with the preview's link rule. Mermaid diagrams render after
  * mount and again when the theme changes. Code blocks become `CodeBlock`s
  * (C14), portalled into the sanitised markup before it is first painted.
+ * Fenced `html` and `svg` render inline instead (C19), and links to artifacts
+ * on claude.ai also show as cards below the prose.
  */
 export function AssistantText({ source }: { source: string }) {
   // Footnote anchors must be unique in the page, even when two panes show
@@ -41,6 +47,7 @@ export function AssistantText({ source }: { source: string }) {
   );
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [codeBlocks, setCodeBlocks] = useState<readonly CodeBlockSlot[]>([]);
+  const [artifacts, setArtifacts] = useState<readonly ArtifactLink[]>([]);
 
   // A layout effect, so the plain blocks are replaced in the same frame and
   // never flash without their Copy action. React leaves the markup alone until
@@ -48,6 +55,10 @@ export function AssistantText({ source }: { source: string }) {
   useLayoutEffect(() => {
     const body = bodyRef.current;
     setCodeBlocks(body ? takeCodeBlocks(body) : []);
+    const hrefs = body
+      ? Array.from(body.querySelectorAll('a[href]'), (anchor) => anchor.getAttribute('href') ?? '')
+      : [];
+    setArtifacts(artifactLinksIn(hrefs));
   }, [html]);
 
   useEffect(() => {
@@ -87,12 +98,24 @@ export function AssistantText({ source }: { source: string }) {
         // Sanitised above: the chat policy renders no raw HTML, then DOMPurify.
         dangerouslySetInnerHTML={html}
       />
-      {codeBlocks.map((slot, index) =>
-        createPortal(
-          <CodeBlock source={slot.source} language={slot.language} />,
+      {codeBlocks.map((slot, index) => {
+        const kind = inlinePreviewKind(slot.language, slot.source);
+        return createPortal(
+          kind ? (
+            <InlineHtml source={slot.source} language={slot.language} kind={kind} />
+          ) : (
+            <CodeBlock source={slot.source} language={slot.language} />
+          ),
           slot.host,
           String(index),
-        ),
+        );
+      })}
+      {artifacts.length > 0 && (
+        <div data-chat-artifacts="" className="mt-2 flex flex-col gap-1.5">
+          {artifacts.map((link) => (
+            <ArtifactCard key={link.url} link={link} />
+          ))}
+        </div>
       )}
     </>
   );
