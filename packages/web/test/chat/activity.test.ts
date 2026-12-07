@@ -12,9 +12,11 @@ import {
   nextActivityChange,
   reasonExplained,
   trackLaunch,
+  trackPrompt,
   type ChatActivityInput,
   type ChatLaunch,
   type LaunchTrack,
+  type PromptTrack,
 } from '../../src/features/chat/activity';
 import { CHAT_SEND_TEXT } from '../../src/features/chat/composer/send-gate';
 
@@ -190,6 +192,23 @@ describe('chatActivity', () => {
     });
   });
 
+  it('shows the running line once Claude runs again after waiting on the prompt', () => {
+    // C25 review: the owner keeps a prompt answered in the terminal open
+    // until the call's close, so it no longer holds Claude once the status
+    // went `waiting_input` and back to `running`.
+    const running = activity({
+      status: 'running',
+      pendingPrompt: true,
+      promptWaited: true,
+      tail: tail({ last_kind: 'tool_call', open_tools: [openTool('Bash')] }),
+    });
+    expect(running).toMatchObject({ attention: null, line: { kind: 'tool', name: 'Bash' } });
+    // While Claude waits the prompt still shows.
+    expect(activity({ pendingPrompt: true, promptWaited: true })).toMatchObject({
+      attention: 'prompt',
+    });
+  });
+
   it('waits in the terminal for a probable permission without a known prompt', () => {
     const result = activity({ tail: tail({ open_tools: [openTool('Bash')] }) });
     expect(result).toMatchObject({ attention: 'permission', line: null });
@@ -355,6 +374,38 @@ describe('trackLaunch', () => {
     // A launch beginning straight into waiting_input is settled whatever the tail.
     const exited = trackLaunch(first, 'exited', undefined, NOW);
     expect(trackLaunch(exited, 'waiting_input', undefined, NOW + 1).launch?.settled).toBe(true);
+  });
+});
+
+describe('trackPrompt', () => {
+  const none: PromptTrack = { id: null, waited: false };
+  const permission = (id: string) => ({ id, kind: 'permission' as const });
+
+  it('marks a prompt waited once the status reaches waiting_input while it is open', () => {
+    let track = trackPrompt(none, permission('p1'), 'running');
+    expect(track).toEqual({ id: 'p1', waited: false });
+    track = trackPrompt(track, permission('p1'), 'waiting_input');
+    expect(track).toEqual({ id: 'p1', waited: true });
+    // Running again keeps it waited: the dialog was answered.
+    track = trackPrompt(track, permission('p1'), 'running');
+    expect(track).toEqual({ id: 'p1', waited: true });
+    // A first sight while waiting is waited at once.
+    expect(trackPrompt(none, permission('p2'), 'waiting_input').waited).toBe(true);
+  });
+
+  it('starts again for a new permission, keeps it for the notice that replaces one', () => {
+    const waited: PromptTrack = { id: 'p1', waited: true };
+    expect(trackPrompt(waited, permission('p2'), 'running')).toEqual({ id: 'p2', waited: false });
+    // C24 review: the owner's notice for an answered call keeps its history.
+    expect(trackPrompt(waited, { id: 'n1', kind: 'notice' }, 'running')).toEqual({
+      id: 'n1',
+      waited: true,
+    });
+    // No prompt, or prompts unknown, forget it.
+    expect(trackPrompt(waited, null, 'running')).toEqual(none);
+    expect(trackPrompt(waited, undefined, 'running')).toEqual(none);
+    // Nothing changed: the same object, so a render settles at once.
+    expect(trackPrompt(waited, permission('p1'), 'running')).toBe(waited);
   });
 });
 

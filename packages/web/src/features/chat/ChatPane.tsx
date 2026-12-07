@@ -36,7 +36,7 @@ import {
   reasonExplained,
   type ChatActivityInput,
 } from './activity';
-import { useActivityClock, useChatLaunch } from './use-chat-activity';
+import { useActivityClock, useChatLaunch, usePromptWaited } from './use-chat-activity';
 import { StatusLine } from './StatusLine';
 import { AttentionBanner } from './AttentionBanner';
 import { LimitBanner } from './LimitBanner';
@@ -405,6 +405,7 @@ export function ChatPane({
     session.status,
     snapshot.tail === null ? undefined : snapshot.tail.last_at,
   );
+  const promptWaited = usePromptWaited(session.pending_prompt, session.status);
   const now = Date.now();
   const activityInput: ChatActivityInput = {
     status: session.status,
@@ -414,6 +415,7 @@ export function ChatPane({
     nativeSync: session.native_sync,
     // Absent (unknown) and null (none open) both leave the other rows to decide.
     pendingPrompt: session.pending_prompt != null,
+    promptWaited,
     launch,
     guard: null,
     now,

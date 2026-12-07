@@ -128,6 +128,22 @@ try {
   await call('update', { pending_prompt: null });
   await card.waitFor({ state: 'detached' });
 
+  // Answered in the terminal (C25 review): once Claude waited on the prompt and runs again, the
+  // owner still reports it until the call's close, but the running line shows instead of the card.
+  // A new prompt while running shows the card at once.
+  const waitedId = '77777777-0000-4000-8000-000000000007';
+  await call('update', { pending_prompt: prompt(waitedId) });
+  await page.locator(`[data-chat-prompt="${waitedId}"]`).waitFor();
+  await call('update', { status: 'running' });
+  await card.waitFor({ state: 'detached' });
+  await page.locator('[data-chat-status-line="tool"]').waitFor();
+  assert.match(await page.locator('[data-chat-status-line]').textContent(), /Running/);
+  assert.equal(await send.isDisabled(), true, 'Send stays blocked while the prompt is reported');
+  await call('update', { pending_prompt: prompt(ids[2]) });
+  await page.locator(`[data-chat-prompt="${ids[2]}"]`).waitFor();
+  assert.equal(await page.locator('[data-chat-status-line]').count(), 0);
+  await call('update', { status: 'waiting_input' });
+
   // A 409: Answer in terminal, which opens the terminal. Never sent again.
   await call('update', { pending_prompt: prompt(ids[2]) });
   await page.locator('[data-chat-prompt-view="answer"]').waitFor();

@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { SessionStatus } from '@puddle/shared';
-import { trackLaunch, type ChatLaunch, type LaunchTrack } from './activity';
+import type { SessionPrompt, SessionStatus } from '@puddle/shared';
+import {
+  trackLaunch,
+  trackPrompt,
+  type ChatLaunch,
+  type LaunchTrack,
+  type PromptTrack,
+} from './activity';
 
 /**
  * The current launch of the session's terminal (chat-mode C17, roadmap 3.9),
@@ -21,6 +27,23 @@ export function useChatLaunch(
   // same launch when nothing changed, so this settles at once.
   if (next.status !== track.status || next.launch !== track.launch) setTrack(next);
   return next.launch;
+}
+
+/**
+ * Whether the status has reached `waiting_input` since the open prompt
+ * opened (C25 review, `trackPrompt`). It lives as long as the pane.
+ */
+export function usePromptWaited(
+  prompt: SessionPrompt | null | undefined,
+  status: SessionStatus,
+): boolean {
+  const [track, setTrack] = useState<PromptTrack>(() =>
+    trackPrompt({ id: null, waited: false }, prompt, status),
+  );
+  const next = trackPrompt(track, prompt, status);
+  // Adjusting state while rendering, once per change, as `useChatLaunch` does.
+  if (next !== track) setTrack(next);
+  return next.waited;
 }
 
 /**

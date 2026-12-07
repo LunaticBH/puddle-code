@@ -15,7 +15,8 @@ import { mcpTool } from './tool-summary';
  * an owner below the hook gate, or prompts unknown) a prompt reads as running
  * for about six seconds (docs), and `waiting_input` with an open tool call is
  * the only sign of one. On win32 it stays the only sign, because prompt hooks
- * cannot run there yet. A known prompt shows the prompt card while running too.
+ * cannot run there yet. A known prompt shows the prompt card while running too,
+ * until the status has once reached `waiting_input` on it (`trackPrompt`).
  * Unconfirmed (R24, R28): how long a resumed TUI takes to accept input, and
  * whether the trust dialog shows first on the other account. The 8 s below is
  * a guess. A wrong guess shows the waiting banner, and Send stays blocked
@@ -74,6 +75,11 @@ export interface ChatActivityInput {
   nativeSync: 'pending' | 'full' | 'fallback' | undefined;
   /** The session carries an open `pending_prompt` (C23). Unknown reads as false. */
   pendingPrompt: boolean;
+  /**
+   * The status reached `waiting_input` while this prompt, or the prompt its
+   * notice replaced, was open (`trackPrompt`). Absent reads as false.
+   */
+  promptWaited?: boolean;
   launch: ChatLaunch | null;
   /** The draft guard's latest reading, null before the first or while not ready. */
   guard: TuiDraft['state'] | null;
@@ -201,8 +207,11 @@ export function chatActivity(input: ChatActivityInput): ChatActivity {
     case 'running': {
       // A known prompt (C25): the prompt hook reports the dialog before the
       // status turns `waiting_input` (about six seconds, docs), and Claude
-      // is held by it meanwhile, so the card stands in for the line.
-      if (input.pendingPrompt) return result(null, 'prompt');
+      // is held by it meanwhile, so the card stands in for the line. Once
+      // the status went `waiting_input` and back, the dialog was answered:
+      // the owner keeps the prompt until the call's close (C24 review), so
+      // the running line shows again (C25 review).
+      if (input.pendingPrompt && input.promptWaited !== true) return result(null, 'prompt');
       const open = openTools.at(-1);
       if (open) return result({ kind: 'tool', name: open.name, since: open.at });
       const last = tail?.last_kind ?? null;
@@ -263,6 +272,33 @@ export function trackLaunch(
   if (!launch.tailKnown) return { status, launch: { ...launch, tailAt, tailKnown: true } };
   const settled = tailAt !== null && tailAt !== launch.tailAt;
   return { status, launch: settled ? { ...launch, settled: true } : launch };
+}
+
+/**
+ * Follows the open prompt (C25 review): whether the status has reached
+ * `waiting_input` since it opened. A new permission prompt starts again,
+ * while the owner's notice that replaces an answered prompt keeps its
+ * history. A first sight while `running` is not waited, so a prompt seen
+ * only then shows its card until the status turns. Unchanged input returns
+ * the same object.
+ */
+export interface PromptTrack {
+  id: string | null;
+  waited: boolean;
+}
+
+export function trackPrompt(
+  previous: PromptTrack,
+  prompt: { id: string; kind: 'permission' | 'notice' } | null | undefined,
+  status: SessionStatus,
+): PromptTrack {
+  if (prompt == null)
+    return previous.id === null && !previous.waited ? previous : { id: null, waited: false };
+  const waiting = status === 'waiting_input';
+  if (prompt.id === previous.id)
+    return waiting && !previous.waited ? { id: prompt.id, waited: true } : previous;
+  const kept = prompt.kind === 'notice' && previous.id !== null && previous.waited;
+  return { id: prompt.id, waited: waiting || kept };
 }
 
 /** Elapsed time in plain words: "12 s", "3 min", "1 h 2 min". */
