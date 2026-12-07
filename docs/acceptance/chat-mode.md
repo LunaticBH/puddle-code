@@ -178,6 +178,24 @@ All runs in the WSL (Linux) clone of `chat-mode`.
 - Screenshots were read in light and dark at 1280 by 800 and 390 by 844. Continuity markers are centred muted single lines with a small glyph and no rule or box, and they wrap at phone width. The live view follows a long conversation to the bottom.
 - Not covered by this batch: a real Claude Code transcript, a real daemon, the Electron shell, Windows, and a screen reader. The chat is still read-only. Sending arrives with C16a and C16b.
 
+### C13 to C15 (2026-12-06, same clone)
+
+- Ten commits from `7ee32c24` to `4fbf479f`. Each package was built test-first, reviewed by a second reader and repaired. The protocol is 28.48 (the C13 review added `tool_result.gap`, `command.output_cut` and `detail_cut`). There is no migration.
+- The session that ran the batch ended after the last review fix and before the batch's own Linux check. Everything below was run afterwards on the finished tip.
+- Every command ran inside WSL. Nothing ran on the Windows side, and the browser checks used headless Chromium only.
+- At `4fbf479f`: `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 787 test files passed, 8 failed and 16 skipped. 6207 tests passed, 9 failed and 43 skipped.
+- Four failing files are in the recorded baseline: `web test/ports/forward-link.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts`, `daemon test/huddle/authoring/executable.test.ts` and `daemon test/agents/claude-code/transcript-io.test.ts`.
+- Three are recorded classes: `runtime/lifecycle/terminal-launch` (503 `runtime_memory_unavailable`), `runtime/lifecycle/agent-launch` (a wait timeout) and `huddle/operations/spawns/feedback` (the launch refusal explained after C10 to C12).
+- The eighth file is new to this list: `daemon test/huddle/operations/spawns/retention.test.ts`. Its second spawn ended `failed` where `completed` was expected, and the cleanup hook then timed out after 60 seconds at `test/helpers/runtime-fixture.ts:120`. That is the same pair of symptoms as `feedback.test.ts`.
+  - Measured alone, in alternating runs: it failed 5 of 8 on the previous pushed tip `63617bf0` and 2 of 8 on `4fbf479f`, with the same two error lines every time. So this batch does not cause it.
+  - The failures came in runs of two or three. A failing run leaves its huddle owner alive, which may make the next run more likely to fail. That was not measured.
+  - The refusal behind the failed spawn was not captured in these runs. It is taken to be the launcher's lock refusal because the symptoms match, not because the error was seen.
+- `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. The failure is the recorded upstream one in `e2e/updates/frontend-inspection.test.ts` (three helper calls where two are expected).
+- All nine chat browser scripts pass at `4fbf479f` in one run: `chat-render`, `chat-markers`, `chat-live`, `chat-window`, `chat-toggle`, `chat-activity`, `chat-activity-grow`, `chat-code` and `chat-scroll`.
+- Their screenshots were read in light and dark at 1280 by 800 and 390 by 844. Activity, thinking and records are muted lines with chevrons and no boxes. An opened call shows its input and result in monospace with "Shown in part" under a cut one. Code blocks sit on a soft fill with the language at the left and Copy at the right, coloured for TypeScript and plain for the unknown language and the 2,001-line block. "Latest" is a small island at the bottom centre. The touch screenshot in light caught the TypeScript block before it was coloured, which is the timing of that screenshot.
+- Not covered by this batch: a real Claude Code transcript, a real daemon, the Electron shell, Windows, and a screen reader. The chat is still read-only. Sending arrives with C16a and C16b.
+
 ## Not tested
 
 - The script has not been run on a real Claude Code session. R1 to R7 need the owner and one signed-in account.
