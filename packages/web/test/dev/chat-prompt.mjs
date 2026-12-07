@@ -96,12 +96,13 @@ try {
   });
   await page.locator('[data-chat-prompt-call="tool-read"]').waitFor();
   assert.match(await card.textContent(), /README\.md/);
-  // A digest whose call already ran: nothing to answer, Claude goes on.
+  // Claude repeats a call that already ran (C25 review): the digest of the finished one never wins
+  // over the open call of that tool, and the card still offers the answer.
   await call('update', { pending_prompt: prompt(ids[0], { input_sha256: DIGEST_RAN }) });
   await page
-    .locator('[data-chat-prompt-call="tool-ran"][data-chat-prompt-view="answered"]')
+    .locator('[data-chat-prompt-call="tool-open"][data-chat-prompt-view="answer"]')
     .waitFor();
-  assert.equal(await approve.count(), 0);
+  assert.equal(await approve.count(), 1);
   await call('update', { pending_prompt: prompt(ids[0]) });
   await page.locator('[data-chat-prompt-view="answer"]').waitFor();
 

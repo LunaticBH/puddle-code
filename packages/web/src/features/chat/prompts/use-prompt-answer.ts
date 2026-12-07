@@ -9,19 +9,21 @@ import { api } from '../../../lib/transport/api';
 import { keyedStore } from '../composer/keyed-store';
 import {
   answerFailure,
-  loadPromptOutcome,
+  keepPromptOutcome,
   promptOutcomeKey,
-  storePromptOutcome,
+  recallPromptOutcome,
   type PromptOutcome,
 } from './prompt-card';
 
 /**
  * One answer outcome per session for the whole window (`keyed-store.ts`), so
- * two chat views of a session never answer the same prompt twice.
+ * two chat views of a session never answer the same prompt twice. The store
+ * drops a key with its last subscriber, so it reads through the window's
+ * bounded memory, which keeps the answer even when storage refused it.
  */
 const outcomeStore = keyedStore<PromptOutcome | null>(
-  (key) => loadPromptOutcome(key),
-  (key, value) => storePromptOutcome(key, value),
+  (key) => recallPromptOutcome(key),
+  (key, value) => keepPromptOutcome(key, value),
 );
 
 /**

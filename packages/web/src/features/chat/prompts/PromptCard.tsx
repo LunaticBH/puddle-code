@@ -42,7 +42,7 @@ export function PromptCard({
 }) {
   const { outcome, answer } = usePromptAnswer(session);
   const attached = useMemo(() => attachPrompt(prompt, calls), [prompt, calls]);
-  const view = promptCardView({ prompt, answers, attached, outcome });
+  const view = promptCardView({ prompt, answers, outcome });
   const text = promptCardText(view, prompt);
   // Only a permission prompt carries a preview worth showing.
   const lines = prompt.kind === 'permission' ? promptPreviewLines(prompt.preview) : [];

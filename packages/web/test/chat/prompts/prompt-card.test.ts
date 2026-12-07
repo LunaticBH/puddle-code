@@ -4,15 +4,19 @@ import { chatEntry as e } from '../../../src/dev/preview/chat';
 import { ApiError } from '../../../src/lib/transport/api';
 import {
   PROMPT_CARD_TEXT,
+  PROMPT_OUTCOME_MEMORY,
   answerFailure,
   attachPrompt,
+  keepPromptOutcome,
   loadPromptOutcome,
   promptAnswers,
   promptCalls,
   promptCardText,
   promptCardView,
   promptOutcomeKey,
+  promptOutcomeMemory,
   promptPreviewLines,
+  recallPromptOutcome,
   storePromptOutcome,
   type PromptOutcome,
 } from '../../../src/features/chat/prompts/prompt-card';
@@ -75,10 +79,37 @@ describe('the prompt card (chat-mode C25)', () => {
       ['tool-4', false],
     ]);
     expect(attachPrompt(prompt(), calls)?.tool_id).toBe('tool-2');
-    // The digest decides even when the call already ran.
-    expect(attachPrompt(prompt({ input_sha256: A }), calls)).toMatchObject({
+    // The digest decides alone only when no call of that tool is still open.
+    const ran = promptCalls(entries.slice(0, 3));
+    expect(attachPrompt(prompt({ input_sha256: A }), ran)).toMatchObject({
       tool_id: 'tool-1',
       done: true,
+    });
+  });
+
+  it('prefers an open call when Claude repeats an identical call that already ran', () => {
+    // C25 review: the same `npm test` again. Its call is open, beyond the
+    // window (tail only, no digest) or not on disk yet beside an open one.
+    const repeat = prompt({ input_sha256: A });
+    const calls = promptCalls(entries);
+    expect(attachPrompt(repeat, calls)?.tool_id).toBe('tool-3');
+    const tail: TranscriptTail['open_tools'] = [
+      { tool_id: 'tool-9', name: 'Bash', at: '2026-12-07T10:00:00.000Z' },
+    ];
+    const beyond = promptCalls(entries.slice(0, 3), tail);
+    expect(attachPrompt(repeat, beyond)?.tool_id).toBe('tool-9');
+    // An open call with the same digest still wins over a newer open call.
+    const both = promptCalls(
+      [...entries, e.toolCall('c5', 6, 'tool-5', 'Bash', 'npm test', 'm3', { input_sha256: A })],
+      tail,
+    );
+    expect(attachPrompt(repeat, both)?.tool_id).toBe('tool-5');
+    // With no open call at all the finished one is named, and the card still
+    // offers an answer: the new call may not be on disk yet (R7). The owner
+    // closes an answered prompt, and its screen check refuses a stale answer.
+    expect(attachPrompt(repeat, promptCalls(entries.slice(0, 3)))?.tool_id).toBe('tool-1');
+    expect(promptCardView({ prompt: repeat, answers: true, outcome: null })).toEqual({
+      kind: 'answer',
     });
   });
 
@@ -117,18 +148,19 @@ describe('the prompt card (chat-mode C25)', () => {
   });
 
   it('offers Approve and Deny for a permission prompt on a host that answers', () => {
-    expect(
-      promptCardView({ prompt: prompt(), answers: true, attached: null, outcome: null }),
-    ).toEqual({ kind: 'answer' });
+    expect(promptCardView({ prompt: prompt(), answers: true, outcome: null })).toEqual({
+      kind: 'answer',
+    });
     // An older host has no answer route: the terminal only.
-    expect(
-      promptCardView({ prompt: prompt(), answers: false, attached: null, outcome: null }),
-    ).toEqual({ kind: 'terminal', reason: 'unsupported' });
+    expect(promptCardView({ prompt: prompt(), answers: false, outcome: null })).toEqual({
+      kind: 'terminal',
+      reason: 'unsupported',
+    });
   });
 
   it('never offers an answer for a notice, a question or a plan', () => {
     const view = (fields: Partial<SessionPrompt>) =>
-      promptCardView({ prompt: prompt(fields), answers: true, attached: null, outcome: null });
+      promptCardView({ prompt: prompt(fields), answers: true, outcome: null });
     expect(view({ kind: 'notice', tool_name: undefined, preview: {} })).toEqual({
       kind: 'terminal',
       reason: 'notice',
@@ -141,24 +173,11 @@ describe('the prompt card (chat-mode C25)', () => {
     expect(view({ tool_name: 'ExitPlanMode' })).toEqual({ kind: 'terminal', reason: 'plan' });
   });
 
-  it('waits for Claude when the attached call already ran', () => {
-    const [ran] = promptCalls(entries.slice(0, 3));
-    expect(
-      promptCardView({
-        prompt: prompt({ input_sha256: A }),
-        answers: true,
-        attached: ran!,
-        outcome: null,
-      }),
-    ).toEqual({ kind: 'answered' });
-  });
-
   it('follows its own answer: sending, sent, refused or uncertain, never offered again', () => {
     const view = (state: PromptOutcome['state']) =>
       promptCardView({
         prompt: prompt(),
         answers: true,
-        attached: null,
         outcome: outcome({ state }),
       });
     expect(view('sending')).toEqual({ kind: 'sending', choice: 'approve' });
@@ -170,7 +189,6 @@ describe('the prompt card (chat-mode C25)', () => {
       promptCardView({
         prompt: prompt(),
         answers: true,
-        attached: null,
         outcome: outcome({ prompt_id: NOTICE_ID, input_sha256: A }),
       }),
     ).toEqual({ kind: 'answer' });
@@ -183,7 +201,6 @@ describe('the prompt card (chat-mode C25)', () => {
       promptCardView({
         prompt: notice,
         answers: true,
-        attached: null,
         outcome: outcome({ state }),
       });
     expect(view('sent')).toEqual({ kind: 'answered' });
@@ -193,7 +210,6 @@ describe('the prompt card (chat-mode C25)', () => {
       promptCardView({
         prompt: { ...notice, input_sha256: A },
         answers: true,
-        attached: null,
         outcome: outcome(),
       }),
     ).toEqual({ kind: 'terminal', reason: 'notice' });
@@ -202,7 +218,6 @@ describe('the prompt card (chat-mode C25)', () => {
       promptCardView({
         prompt: { ...notice, tool_name: undefined, input_sha256: undefined },
         answers: true,
-        attached: null,
         outcome: outcome({ tool_name: null, input_sha256: null }),
       }),
     ).toEqual({ kind: 'terminal', reason: 'notice' });
@@ -286,5 +301,55 @@ describe('the prompt card (chat-mode C25)', () => {
     expect(loadPromptOutcome(key, storage)).toBeNull();
     storePromptOutcome(key, null, storage);
     expect(memory.has(key)).toBe(false);
+  });
+
+  it('keeps answered prompts in memory when session storage refuses them', () => {
+    // C25 review: a full or blocked storage must not let a remounted card
+    // offer the same prompt id again.
+    const broken = () =>
+      ({
+        getItem: () => {
+          throw new Error('blocked');
+        },
+        setItem: () => {
+          throw new Error('quota');
+        },
+        removeItem: () => undefined,
+      }) as unknown as Storage;
+    const memory = promptOutcomeMemory();
+    const key = promptOutcomeKey('session-2');
+    keepPromptOutcome(key, outcome({ state: 'sending' }), memory, broken);
+    // Still on its way in this window: not uncertain yet.
+    expect(recallPromptOutcome(key, memory, broken)).toEqual(outcome({ state: 'sending' }));
+    keepPromptOutcome(key, outcome({ state: 'uncertain' }), memory, broken);
+    expect(recallPromptOutcome(key, memory, broken)).toEqual(outcome({ state: 'uncertain' }));
+    // Memory is the newer record when storage still holds an older answer.
+    const stored = new Map<string, string>([
+      [key, JSON.stringify(outcome({ prompt_id: NOTICE_ID }))],
+    ]);
+    const stale = () =>
+      ({
+        getItem: (name: string) => stored.get(name) ?? null,
+        setItem: () => {
+          throw new Error('quota');
+        },
+        removeItem: () => undefined,
+      }) as unknown as Storage;
+    expect(recallPromptOutcome(key, memory, stale)?.prompt_id).toBe(ID);
+    keepPromptOutcome(key, null, memory, stale);
+    expect(recallPromptOutcome(key, memory, broken)).toBeNull();
+  });
+
+  it('bounds the memory to the newest sessions', () => {
+    const memory = promptOutcomeMemory(PROMPT_OUTCOME_MEMORY);
+    const keys = Array.from({ length: PROMPT_OUTCOME_MEMORY + 1 }, (_, n) => `k${n}`);
+    for (const key of keys) memory.set(key, outcome());
+    expect(memory.get('k0')).toBeUndefined();
+    expect(memory.get(keys.at(-1)!)).toEqual(outcome());
+    // Writing again makes a key the newest.
+    memory.set('k1', outcome());
+    memory.set('extra', outcome());
+    expect(memory.get('k1')).toEqual(outcome());
+    expect(memory.get('k2')).toBeUndefined();
   });
 });

@@ -67,7 +67,10 @@ export interface PromptCall {
   tool_id: string;
   name: string;
   input_sha256: string | null;
-  /** Its result is in the conversation: the call ran or was refused. */
+  /**
+   * Its result is in the conversation: the call ran or was refused. Only
+   * used to choose the call, never to read the prompt as answered.
+   */
   done: boolean;
 }
 
@@ -102,23 +105,31 @@ export function promptCalls(
 }
 
 /**
- * The call a prompt belongs to: the newest with the same input digest, or
- * else the newest call of the same tool that has not run (roadmap 3.10).
+ * The call a prompt belongs to (roadmap 3.10): the newest call without a
+ * result that has the same input digest, else the newest call of the same
+ * tool without a result (the tail's open calls have no digest), else the
+ * newest finished call with the same digest. Claude often repeats an
+ * identical call, so a finished one with that digest never wins over an open
+ * one. A finished attachment names the call only: it never means answered,
+ * because the new call may not be on disk yet (R7).
  */
 export function attachPrompt(
   prompt: SessionPrompt,
   calls: readonly PromptCall[],
 ): PromptCall | null {
   const digest = prompt.input_sha256;
-  if (digest !== undefined)
+  const newest = (match: (call: PromptCall) => boolean): PromptCall | null => {
     for (let index = calls.length - 1; index >= 0; index -= 1)
-      if (calls[index]!.input_sha256 === digest) return calls[index]!;
-  if (prompt.tool_name === undefined) return null;
-  for (let index = calls.length - 1; index >= 0; index -= 1) {
-    const call = calls[index]!;
-    if (!call.done && call.name === prompt.tool_name) return call;
-  }
-  return null;
+      if (match(calls[index]!)) return calls[index]!;
+    return null;
+  };
+  return (
+    (digest === undefined ? null : newest((call) => !call.done && call.input_sha256 === digest)) ??
+    (prompt.tool_name === undefined
+      ? null
+      : newest((call) => !call.done && call.name === prompt.tool_name)) ??
+    (digest === undefined ? null : newest((call) => call.input_sha256 === digest))
+  );
 }
 
 /**
@@ -157,13 +168,11 @@ const sameCall = (prompt: SessionPrompt, outcome: PromptOutcome) =>
 export function promptCardView({
   prompt,
   answers,
-  attached,
   outcome,
 }: {
   prompt: SessionPrompt;
   /** The host answers prompts (28.51). */
   answers: boolean;
-  attached: PromptCall | null;
   outcome: PromptOutcome | null;
 }): PromptCardView {
   if (outcome !== null && outcome.prompt_id === prompt.id) {
@@ -188,8 +197,9 @@ export function promptCardView({
   const special = prompt.tool_name === undefined ? undefined : TERMINAL_TOOLS[prompt.tool_name];
   if (special !== undefined) return { kind: 'terminal', reason: special };
   if (!answers) return { kind: 'terminal', reason: 'unsupported' };
-  // The call already has its result: the dialog was answered somewhere.
-  if (attached?.done) return { kind: 'answered' };
+  // Whether the attached call already ran says nothing about this dialog:
+  // Claude may have repeated it (C25 review). The owner closes an answered
+  // prompt on the call's close, and its screen check refuses a stale answer.
   return { kind: 'answer' };
 }
 
@@ -293,6 +303,60 @@ const sessionStore = () => sessionStorage;
 
 export function promptOutcomeKey(session: string): string {
   return browserScope(`puddle.chat.prompt:${session}`);
+}
+
+/** How many sessions' latest answers the window keeps in memory. */
+export const PROMPT_OUTCOME_MEMORY = 32;
+
+/**
+ * The window's latest answer per session in memory (C25 review), oldest
+ * first and bounded. It outlives the card and its keyed store, so a card
+ * remounted while session storage refuses writes (a full quota, blocked
+ * storage) still finds the answer and never offers the same prompt again.
+ */
+export interface PromptOutcomeMemory {
+  get(key: string): PromptOutcome | undefined;
+  set(key: string, outcome: PromptOutcome): void;
+  delete(key: string): void;
+}
+
+export function promptOutcomeMemory(limit = PROMPT_OUTCOME_MEMORY): PromptOutcomeMemory {
+  const outcomes = new Map<string, PromptOutcome>();
+  return {
+    get: (key) => outcomes.get(key),
+    set(key, outcome) {
+      outcomes.delete(key);
+      outcomes.set(key, outcome);
+      while (outcomes.size > limit) outcomes.delete(outcomes.keys().next().value!);
+    },
+    delete: (key) => void outcomes.delete(key),
+  };
+}
+
+const windowOutcomes = promptOutcomeMemory();
+
+/**
+ * The window's latest answer: memory first, since it holds every write of
+ * this window even when storage refused one, then session storage after a
+ * reload.
+ */
+export function recallPromptOutcome(
+  key: string,
+  memory: PromptOutcomeMemory = windowOutcomes,
+  storage: () => Storage = sessionStore,
+): PromptOutcome | null {
+  return memory.get(key) ?? loadPromptOutcome(key, storage);
+}
+
+export function keepPromptOutcome(
+  key: string,
+  outcome: PromptOutcome | null,
+  memory: PromptOutcomeMemory = windowOutcomes,
+  storage: () => Storage = sessionStore,
+): void {
+  if (outcome === null) memory.delete(key);
+  else memory.set(key, outcome);
+  storePromptOutcome(key, outcome, storage);
 }
 
 /** The stored outcome. A send cut short by a reload lost its reply: uncertain. */
