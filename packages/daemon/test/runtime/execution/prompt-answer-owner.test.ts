@@ -26,7 +26,10 @@ import { placement } from '../../helpers/runtime-placement.js';
 const WIDTH = 70;
 function dialog(title: string, body: string[]): string {
   const row = (text: string) => `│ ${text.padEnd(WIDTH - 4)} │`;
+  // A transcript line above the dialog: a top edge in the first captured row
+  // proves nothing, since it may be a soft-wrapped command continuation.
   return [
+    '● Bash(npm run build)',
     `╭${'─'.repeat(WIDTH - 2)}╮`,
     row(title),
     row(''),

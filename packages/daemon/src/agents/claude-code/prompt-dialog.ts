@@ -27,7 +27,10 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   plain rule) above the options and the first option. That edge must start
  *   at the first column: a command row carries the dialog's inset, so an
  *   indented edge may be one a command drew after the real top scrolled off.
- *   If any edge further up the visible screen has a non-blank line between it
+ *   It may not be the first captured row either: the screen is the last 32
+ *   rows, and a command row soft-wrapped by the emulator can start that window
+ *   at the first column. A real dialog whose top sits exactly there is
+ *   answered in the terminal. If any edge further up the visible screen has a non-blank line between it
  *   and that top, the top is not provably the dialog's own, so it refuses.
  * - Only a boxed dialog loses side borders: exactly one `│` at each end of each
  *   row, the left one in the column of its `╭`. A row without them refuses.
@@ -61,7 +64,8 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * a description is drawn, and the hook sends it, that dialog is answered in the
  * terminal. A command long enough to push the real top of its dialog off the
  * visible rows also stays open for R9: the column rule assumes a command row
- * never starts at the first column. That case needs no lost signal: a
+ * below the first captured row never starts at the first column, which holds
+ * only while Claude never draws one there itself. That case needs no lost signal: a
  * subagent's dialog sends no open (the hook drops requests with an `agent_id`),
  * and a prompt approved in the terminal stays open until its tool closes. The
  * shapes come from Claude Code's documentation and the plan's survey. Until R9
@@ -294,6 +298,11 @@ export function claudePromptAnswer(
   // carries the dialog's inset, so an indented edge may be one a command drew
   // after the dialog's real top scrolled off the visible rows.
   if (indent(raw[top]!) > 0) return { refused: 'unchecked' };
+  // The first captured row may be the column-0 continuation of a soft-wrapped
+  // command row whose start lies above the captured window (the emulator joins
+  // a wrapped row to the one before it only inside the window), so it never
+  // proves a top.
+  if (top === 0) return { refused: 'unchecked' };
   // A command, or another dialog's body, can draw a rule and text of its own.
   // If any edge further up has text between it and the chosen top, that top is
   // not provably this dialog's, whatever the text says.

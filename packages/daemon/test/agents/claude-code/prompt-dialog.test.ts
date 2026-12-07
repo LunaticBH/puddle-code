@@ -95,9 +95,41 @@ describe('Claude permission dialog check', () => {
     expect(claudePromptAnswer(corner, bash, 'approve')).not.toHaveProperty('keys');
   });
 
+  it('refuses a top edge in the first captured row, maybe a soft-wrapped command row', () => {
+    // A command row whose start lies above the 32-row capture can wrap in the
+    // emulator so that its rule lands at the first column of the first row.
+    const dialog = [
+      ...Array<string>(18).fill(''),
+      '   Bash command',
+      '',
+      '     npm run deploy-secret-step',
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      "   2. Yes, and don't ask again for true commands in /work/project",
+      '   3. No, and tell Claude what to do differently (esc)',
+      '',
+      ' Esc to cancel',
+      '',
+      '',
+      '',
+    ];
+    const target = { toolName: 'Bash', fingerprint: 'npm run deploy-secret-step', cwd };
+    const screen = ['─'.repeat(20), ...dialog].join('\n');
+    expect(claudePromptAnswer(screen, target, 'approve')).toEqual({ refused: 'unchecked' });
+    expect(claudePromptAnswer(screen, target, 'deny')).toEqual({ refused: 'unchecked' });
+    // A box corner in the first row proves no top either.
+    const corner = [`╭${'─'.repeat(20)}╮`, ...dialog].join('\n');
+    expect(claudePromptAnswer(corner, target, 'approve')).toEqual({ refused: 'unchecked' });
+    // The same rule one row lower, below a captured row, is a top the check can use.
+    const lower = ['', '─'.repeat(20), ...dialog].join('\n');
+    expect(claudePromptAnswer(lower, target, 'approve')).toEqual({ keys: '1' });
+  });
+
   it('does not let a uniformly indented command match an unindented one', () => {
     const plain = (shown: string[]) =>
       [
+        '',
         '─'.repeat(70),
         ' Bash command',
         '',
@@ -125,6 +157,7 @@ describe('Claude permission dialog check', () => {
 
   it('refuses a fingerprint whose edge whitespace is not a shell separator', () => {
     const screen = [
+      '',
       '─'.repeat(20),
       ' Bash command',
       '',
@@ -159,6 +192,7 @@ describe('Claude permission dialog check', () => {
 
   it("does not answer one tool's prompt with a dialog whose title another tool shares", () => {
     const screen = [
+      '',
       '─'.repeat(20),
       ' Edit file',
       '',
@@ -250,6 +284,7 @@ describe('Claude permission dialog check', () => {
 
   it('does not let an indented heredoc terminator match an unindented one', () => {
     const screen = [
+      '',
       '─'.repeat(70),
       ' Bash command',
       '',
@@ -283,6 +318,7 @@ describe('Claude permission dialog check', () => {
 
   it('refuses a continuation fingerprint against an escaped-space dialog', () => {
     const screen = [
+      '',
       '─'.repeat(70),
       ' Bash command',
       '',
@@ -315,6 +351,7 @@ describe('Claude permission dialog check', () => {
 
   it('keeps a pipe that belongs to the command in a plain-rule dialog', () => {
     const screen = [
+      '',
       '─'.repeat(70),
       ' Bash command',
       '',
@@ -332,6 +369,7 @@ describe('Claude permission dialog check', () => {
     };
     expect(claudePromptAnswer(screen, stale, 'approve')).toEqual({ refused: 'other_dialog' });
     const ps = [
+      '',
       '─'.repeat(70),
       ' PowerShell command',
       '',
@@ -351,7 +389,7 @@ describe('Claude permission dialog check', () => {
     expect(claudePromptAnswer(ps, psStale, 'approve')).toEqual({ refused: 'other_dialog' });
     // Single line: 'cmd |' must not match fingerprint 'cmd'.
     const one = ps.replace(' PowerShell command', ' Bash command').split('\n');
-    one.splice(3, 2, '   npm run deploy-secret-step |');
+    one.splice(4, 2, '   npm run deploy-secret-step |');
     expect(claudePromptAnswer(one.join('\n'), bash, 'approve')).toEqual({
       refused: 'other_dialog',
     });
@@ -447,6 +485,7 @@ describe('Claude permission dialog check', () => {
   it('refuses a dialog whose last body line is not a plain question', () => {
     const asked = (question: string) =>
       [
+        '',
         '─'.repeat(70),
         ' Bash command',
         '',
