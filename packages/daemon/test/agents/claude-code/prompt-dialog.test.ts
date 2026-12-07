@@ -62,6 +62,123 @@ describe('Claude permission dialog check', () => {
     );
     expect(claudePromptAnswer(described, bash, 'approve')).toEqual({ refused: 'other_dialog' });
     expect(claudePromptAnswer(described, bash, 'deny')).toEqual({ refused: 'other_dialog' });
+    // A stale command whose text is the command, a blank line and the description.
+    const stale = { ...bash, fingerprint: 'npm run deploy-secret-step\n\nDeploy the app' };
+    expect(claudePromptAnswer(described, stale, 'approve')).toEqual({ refused: 'other_dialog' });
+    expect(claudePromptAnswer(described, stale, 'deny')).toEqual({ refused: 'other_dialog' });
+    // The same with a description directly below the command.
+    const below = boxed('Bash command', ['npm test', 'Run the tests'], BASH_OPTIONS);
+    expect(
+      claudePromptAnswer(below, { ...bash, fingerprint: 'npm test\nRun the tests' }, 'approve'),
+    ).toEqual({ refused: 'other_dialog' });
+  });
+
+  it('refuses a dialog whose real top scrolled off behind a command-drawn rule', () => {
+    const screen = [
+      ...Array<string>(6).fill('   true'),
+      '   ────────────────',
+      '   Bash command',
+      '',
+      '   npm run deploy-secret-step',
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      "   2. Yes, and don't ask again for curl commands in /work/project",
+      '   3. No, and tell Claude what to do differently (esc)',
+      '',
+      ' Esc to cancel',
+    ].join('\n');
+    expect(claudePromptAnswer(screen, bash, 'approve')).not.toHaveProperty('keys');
+    expect(claudePromptAnswer(screen, bash, 'deny')).not.toHaveProperty('keys');
+    // An indented box corner is never the dialog's own top either.
+    const corner = screen.replace('   ────────────────', `   ╭${'─'.repeat(14)}╮`);
+    expect(claudePromptAnswer(corner, bash, 'approve')).not.toHaveProperty('keys');
+  });
+
+  it('does not let a uniformly indented command match an unindented one', () => {
+    const plain = (shown: string[]) =>
+      [
+        '─'.repeat(70),
+        ' Bash command',
+        '',
+        ...shown,
+        '',
+        ' Do you want to proceed?',
+        ' ❯ 1. Yes',
+        '   2. No, and tell Claude what to do differently (esc)',
+      ].join('\n');
+    const target = { toolName: 'Bash', fingerprint: "echo 'a:\nb: 1' > cfg.yml", cwd };
+    const deep = plain(["     echo 'a:", "     b: 1' > cfg.yml"]);
+    expect(claudePromptAnswer(deep, target, 'approve')).not.toHaveProperty('keys');
+    expect(claudePromptAnswer(deep, target, 'deny')).not.toHaveProperty('keys');
+    // The same in a boxed dialog.
+    const boxedScreen = boxed('Bash command', ["  echo 'a:", "  b: 1' > cfg.yml"], BASH_OPTIONS);
+    expect(claudePromptAnswer(boxedScreen, target, 'approve')).not.toHaveProperty('keys');
+    // One line must carry the dialog's own inset too.
+    const indented = plain(['     npm run deploy-secret-step']);
+    expect(claudePromptAnswer(indented, bash, 'approve')).toEqual({ refused: 'other_dialog' });
+    const indentedBox = boxed('Bash command', ['  npm run deploy-secret-step'], BASH_OPTIONS);
+    expect(claudePromptAnswer(indentedBox, bash, 'approve')).toEqual({ refused: 'other_dialog' });
+    const level = plain(['   npm run deploy-secret-step']);
+    expect(claudePromptAnswer(level, bash, 'approve')).toEqual({ keys: '1' });
+  });
+
+  it('refuses a fingerprint whose edge whitespace is not a shell separator', () => {
+    const screen = [
+      '─'.repeat(20),
+      ' Bash command',
+      '',
+      '   rm -rf ~',
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No, and tell Claude what to do differently (esc)',
+    ].join('\n');
+    for (const fingerprint of [
+      'rm -rf ~\u00a0',
+      '\u00a0rm -rf ~',
+      'rm -rf ~\u3000',
+      'rm -rf ~\ufeff',
+      'rm -rf ~\u2003',
+      'rm -rf ~\r',
+    ])
+      expect(
+        claudePromptAnswer(screen, { ...bash, fingerprint }, 'approve'),
+        JSON.stringify(fingerprint),
+      ).not.toHaveProperty('keys');
+    // An ASCII space at the edge is what a shell ignores, so it still answers.
+    expect(claudePromptAnswer(screen, { ...bash, fingerprint: ' rm -rf ~ ' }, 'approve')).toEqual({
+      keys: '1',
+    });
+    // The screen side: a shown row ending in NBSP is not a plain fingerprint.
+    const nbspScreen = screen.replace('   rm -rf ~', '   rm -rf ~\u00a0');
+    expect(
+      claudePromptAnswer(nbspScreen, { ...bash, fingerprint: 'rm -rf ~' }, 'approve'),
+    ).not.toHaveProperty('keys');
+  });
+
+  it("does not answer one tool's prompt with a dialog whose title another tool shares", () => {
+    const screen = [
+      '─'.repeat(20),
+      ' Edit file',
+      '',
+      '   src/app.ts',
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. Yes, allow all edits during this session (shift+tab)',
+      '   3. No, and tell Claude what to do differently (esc)',
+    ].join('\n');
+    for (const toolName of ['MultiEdit', 'Edit'])
+      for (const choice of ['approve', 'deny'] as const)
+        expect(
+          claudePromptAnswer(
+            screen,
+            { toolName, fingerprint: '/work/project/src/app.ts', cwd },
+            choice,
+          ),
+          `${toolName} ${choice}`,
+        ).toEqual({ refused: 'other_dialog' });
   });
 
   it('refuses a fingerprint the hook may have cut at 120 characters', () => {
@@ -119,11 +236,12 @@ describe('Claude permission dialog check', () => {
     expect(answer(["printf 'a b'"], "printf 'a  b'")).toEqual({ refused: 'other_dialog' });
     expect(answer(["printf 'a  b'"], "printf 'a b'")).toEqual({ refused: 'other_dialog' });
     expect(answer(["printf 'a  b'"], "printf 'a  b'")).toEqual({ keys: '1' });
-    // A two-line command matches the same two lines.
-    expect(answer(['echo', 'rm -rf ~'], 'echo\nrm -rf ~')).toEqual({ keys: '1' });
+    // A two-line command cannot be told from a one-line command with a
+    // description below it, so even the same two lines refuse until R9.
+    expect(answer(['echo', 'rm -rf ~'], 'echo\nrm -rf ~')).toEqual({ refused: 'other_dialog' });
     // Outer blank lines are dropped, with the start of the first line and the
     // end of the last.
-    expect(answer(['echo', 'rm -rf ~'], '\n  echo\nrm -rf ~  \n\n')).toEqual({ keys: '1' });
+    expect(answer(['rm -rf ~'], '\n  rm -rf ~  \n\n')).toEqual({ keys: '1' });
     // Whitespace at the start of a later line or the end of an earlier one can
     // change what a shell runs and may not show on screen, so it refuses.
     expect(answer(['echo', 'rm -rf ~'], 'echo  \nrm -rf ~')).toEqual({ refused: 'unchecked' });
@@ -315,10 +433,11 @@ describe('Claude permission dialog check', () => {
     const target = { toolName: 'Bash', fingerprint: 'ls', cwd };
     expect(claudePromptAnswer(screen, target, 'approve')).toEqual({ refused: 'other_dialog' });
     expect(claudePromptAnswer(screen, target, 'deny')).toEqual({ refused: 'other_dialog' });
-    // The real prompt for that command, blank line included, still matches.
+    // The real prompt for that command, blank line included, refuses too: its
+    // last line cannot be told from a description until R9.
     expect(
       claudePromptAnswer(screen, { ...target, fingerprint: 'ls\n\nrm -rf ~' }, 'approve'),
-    ).toEqual({ keys: '1' });
+    ).toEqual({ refused: 'other_dialog' });
     // The blank line must stand in the same place.
     expect(
       claudePromptAnswer(screen, { ...target, fingerprint: 'ls\nrm -rf ~' }, 'approve'),
@@ -385,9 +504,9 @@ describe('Claude permission dialog check', () => {
     // command line until R9, so it fails closed even for the right command.
     expect(answer(['npm test', 'Run the tests'], 'npm test')).toEqual({ refused: 'other_dialog' });
     // A path that an edit preview mentions after a space is not the dialog's path.
-    const edit = { toolName: 'Edit', fingerprint: '/work/project/src/app.ts', cwd };
+    const edit = { toolName: 'Write', fingerprint: '/work/project/src/app.ts', cwd };
     const preview = boxed(
-      'Edit file',
+      'Create file',
       ['src/other.ts', '', "import app from '/work/project/src/app.ts'"],
       ['1. Yes', '2. No, and tell Claude what to do differently (esc)'],
     );
@@ -567,7 +686,7 @@ describe('Claude permission dialog check', () => {
   });
 
   it('matches a path shown whole or relative to the worktree, never by its name alone', () => {
-    const edit = { toolName: 'Edit', fingerprint: '/work/project/src/app.ts', cwd };
+    const edit = { toolName: 'Write', fingerprint: '/work/project/src/app.ts', cwd };
     const options = [
       '1. Yes',
       '2. Yes, allow all edits during this session (shift+tab)',
@@ -575,20 +694,19 @@ describe('Claude permission dialog check', () => {
     ];
     for (const shown of ['/work/project/src/app.ts', 'src/app.ts'])
       expect(
-        claudePromptAnswer(boxed('Edit file', [shown], options), edit, 'approve'),
+        claudePromptAnswer(boxed('Create file', [shown], options), edit, 'approve'),
         shown,
       ).toEqual({ keys: '1' });
-    expect(claudePromptAnswer(boxed('Edit file', ['app.ts'], options), edit, 'approve')).toEqual({
-      refused: 'other_dialog',
-    });
+    const named = boxed('Create file', ['app.ts'], options);
+    expect(claudePromptAnswer(named, edit, 'approve')).toEqual({ refused: 'other_dialog' });
     // The relative form must start the path the dialog shows.
     expect(
-      claudePromptAnswer(boxed('Edit file', ['/elsewhere/src/app.ts'], options), edit, 'approve'),
+      claudePromptAnswer(boxed('Create file', ['/elsewhere/src/app.ts'], options), edit, 'approve'),
     ).toEqual({ refused: 'other_dialog' });
     // A path that only starts with the worktree's name is not inside it.
     expect(
       claudePromptAnswer(
-        boxed('Edit file', ['other/app.ts'], options),
+        boxed('Create file', ['other/app.ts'], options),
         { ...edit, fingerprint: '/work/project-other/app.ts' },
         'approve',
       ),
@@ -618,10 +736,13 @@ describe('Claude permission dialog check', () => {
       refused: 'other_dialog',
     });
     expect(answer('Fetch', 'page', 'WebFetch', '/repo/page')).toEqual({ refused: 'other_dialog' });
-    // Every path tool still accepts its relative path.
+    // Edit and MultiEdit share a title, so neither dialog proves its tool.
+    for (const toolName of ['Edit', 'MultiEdit'])
+      expect(answer('Edit file', 'src/app.ts', toolName, '/repo/src/app.ts'), toolName).toEqual({
+        refused: 'other_dialog',
+      });
+    // Every other path tool still accepts its relative path.
     for (const [title, toolName] of [
-      ['Edit file', 'Edit'],
-      ['Edit file', 'MultiEdit'],
       ['Create file', 'Write'],
       ['Edit notebook', 'NotebookEdit'],
       ['Read file', 'Read'],

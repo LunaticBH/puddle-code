@@ -8,22 +8,27 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * saw, and refuses at every doubt. The rules:
  *
  * - Only a tool whose dialog title is pinned in `TITLES` is answered. Every
- *   other tool refuses before the screen is read.
+ *   other tool refuses before the screen is read. A title that more than one
+ *   tool's pattern accepts proves no tool, so it refuses: Edit and MultiEdit
+ *   share "Edit file" and are answered in the terminal until R9.
  * - A fingerprint (the command, first path, URL or pattern the prompt hook
  *   sent) of `FINGERPRINT_CHARS` code points or more may have been cut by the
  *   hook, which adds no marker. A cut fingerprint can only ever equal some
  *   other, shorter command, so it refuses before the screen is read.
  * - A screen does not show whitespace at the end of a line, and a shell reads
  *   whitespace at the start of one (an indented heredoc terminator is data).
- *   So a fingerprint refuses before the screen is read when any line but the
- *   first starts with whitespace, any line but the last ends with it, any line
- *   ends in a backslash or a backtick, or a command of several lines holds a
- *   heredoc or here-string (`<<`, `@'`, `@"`), whose terminator may differ
- *   only by trailing whitespace.
+ *   So a fingerprint refuses before the screen is read when it holds any
+ *   whitespace but a space, a tab or a line break (a no-break space is not a
+ *   shell separator), when any line but the first starts with whitespace, any
+ *   line but the last ends with it, any line ends in a backslash or a
+ *   backtick, or a command of several lines holds a heredoc or here-string
+ *   (`<<`, `@'`, `@"`). Only spaces and tabs are trimmed at a line's ends.
  * - The dialog is the text between the nearest top edge (a `╭` border or a
- *   plain rule) above the options and the first option. If any edge further up
- *   the visible screen has a non-blank line between it and that top, the top is
- *   not provably the dialog's own, so the check refuses.
+ *   plain rule) above the options and the first option. That edge must start
+ *   at the first column: a command row carries the dialog's inset, so an
+ *   indented edge may be one a command drew after the real top scrolled off.
+ *   If any edge further up the visible screen has a non-blank line between it
+ *   and that top, the top is not provably the dialog's own, so it refuses.
  * - Only a boxed dialog loses side borders: exactly one `│` at each end of each
  *   row, the left one in the column of its `╭`. A row without them refuses.
  *   Under a plain rule nothing is removed, so a `|` or `│` that ends a command
@@ -32,10 +37,12 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   line is the question, which must begin "Do you want to", end with a
  *   question mark and hold no shell punctuation.
  * - Everything between the title and the question, without the blank lines at
- *   its start and end, must equal the fingerprint line by line: the same number
- *   of lines, each exactly equal, blank lines in their place. Spaces inside a
- *   line are never collapsed. Every shown line must carry the same indentation,
- *   the dialog's own inset, and none may start or end with `|`, `│` or `┃`.
+ *   its start and end, must be exactly one line, equal to the one-line
+ *   fingerprint. Spaces inside it are never collapsed. It must sit at the
+ *   dialog's own inset, two columns right of the title, and may not start or
+ *   end with `|`, `│` or `┃`. A command of several lines refuses even when
+ *   every line is equal: it cannot be told from a shorter command with a
+ *   description below it, and the model writes both.
  * - Only the path tools may show a one-line path relative to the worktree, and
  *   only when the rest neither is empty nor starts with a separator.
  * - Options must run 1, 2, 3 from the top. Approve types the option labelled
@@ -46,17 +53,19 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * session and no version is pinned: the option lines and their order, that a
  * lone digit picks an option without Enter, that the highlighted option uses
  * `❯`, the dialog titles in `TITLES`, the question's wording, that the dialog
- * sits under a top border or a plain rule (a boxed row's `│` under its `╭`),
- * that it indents every command line alike, and how it shows a long command or
- * a path (whole, relative to the worktree, or only by name). A dialog that
- * draws a description between the command and the question refuses: until R9
- * shows how a description is drawn, and the hook sends it, that dialog is
- * answered in the terminal. A command long enough to push the real top of its
- * dialog off the visible rows also stays open for R9: the nearest edge is then
- * one the command drew itself. It needs the owner to hold an older prompt whose
- * close and whose successor's open were both lost. The shapes come from Claude
- * Code's documentation and the plan's survey. Until R9 runs, every doubt
- * refuses: the browser then offers Answer in terminal.
+ * sits under a top border or a plain rule at the first column (a boxed row's
+ * `│` under its `╭`), that the command sits two columns right of the title on
+ * every row including wrapped ones, and how it shows a long command or a path
+ * (whole, relative to the worktree, or only by name). A dialog that draws a
+ * description between the command and the question refuses: until R9 shows how
+ * a description is drawn, and the hook sends it, that dialog is answered in the
+ * terminal. A command long enough to push the real top of its dialog off the
+ * visible rows also stays open for R9: the column rule assumes a command row
+ * never starts at the first column. That case needs no lost signal: a
+ * subagent's dialog sends no open (the hook drops requests with an `agent_id`),
+ * and a prompt approved in the terminal stays open until its tool closes. The
+ * shapes come from Claude Code's documentation and the plan's survey. Until R9
+ * runs, every doubt refuses: the browser then offers Answer in terminal.
  *
  * Refusals: `not_on_screen` only when the idle composer is at the bottom,
  * `other_dialog` when a dialog is there but it is not provably this prompt, and
@@ -119,6 +128,13 @@ function inner(line: string): string {
 
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 
+/**
+ * A line without the spaces and tabs at its ends. Only those two are trimmed
+ * for the comparison: a shell does not separate words at any other whitespace
+ * character, so a no-break space at an edge is part of the command.
+ */
+const edge = (line: string) => line.replace(/^[ \t]+|[ \t]+$/g, '');
+
 /** Lines with the blank ones at the start and the end dropped. */
 function inset(lines: string[]): string[] {
   let start = 0;
@@ -133,7 +149,7 @@ function inset(lines: string[]): string[] {
  * one-line path tool fingerprint, relative to the worktree.
  */
 function shownForms(target: PromptAnswerTarget): string[][] {
-  const whole = inset(target.fingerprint.split('\n').map((line) => line.trim()));
+  const whole = inset(target.fingerprint.split('\n').map(edge));
   const forms = [whole];
   if (!PATH_TOOLS.has(target.toolName) || whole.length !== 1) return forms;
   const path = whole[0]!;
@@ -171,6 +187,9 @@ const pinned = (toolName: string) => Object.prototype.hasOwnProperty.call(TITLES
  * heredoc or here-string in a command of more than one line.
  */
 function invisibleMeaning(fingerprint: string): boolean {
+  // Any whitespace but a space, a tab or a line break, such as a carriage
+  // return or a no-break space, may not show and is not a shell separator.
+  if (/[^\S \t\n]/.test(fingerprint)) return true;
   const lines = fingerprint.split('\n');
   const first = lines.findIndex((line) => line.trim() !== '');
   let last = lines.length - 1;
@@ -184,8 +203,16 @@ function invisibleMeaning(fingerprint: string): boolean {
   return last > first && /<<|@['"]/.test(fingerprint);
 }
 
-/** Leading whitespace of a line, in characters. */
-const indent = (line: string) => line.length - line.trimStart().length;
+/** Leading spaces and tabs of a line, in characters. */
+const indent = (line: string) => /^[ \t]*/.exec(line)![0].length;
+
+/**
+ * Whether a title line is one that more than one tool's pattern accepts. Such a
+ * dialog cannot prove which tool it is for (Edit and MultiEdit share "Edit
+ * file" until R9 shows otherwise), so it answers no tool's prompt.
+ */
+const sharedTitle = (title: string) =>
+  Object.values(TITLES).filter((pattern) => pattern.test(title)).length > 1;
 
 /**
  * The dialog's body rows without its own side borders, untrimmed. A dialog
@@ -263,6 +290,10 @@ export function claudePromptAnswer(
       break;
     }
   if (top < 0) return { refused: 'unchecked' };
+  // A dialog's own top edge starts at the first column. Every command row
+  // carries the dialog's inset, so an indented edge may be one a command drew
+  // after the dialog's real top scrolled off the visible rows.
+  if (indent(raw[top]!) > 0) return { refused: 'unchecked' };
   // A command, or another dialog's body, can draw a rule and text of its own.
   // If any edge further up has text between it and the chosen top, that top is
   // not provably this dialog's, whatever the text says.
@@ -274,23 +305,27 @@ export function claudePromptAnswer(
   if (!rows) return { refused: 'unchecked' };
   const body = rows.map((row) => row.trim());
   const titleAt = body.findIndex((line) => line !== '');
-  if (titleAt < 0 || !TITLES[target.toolName]!.test(body[titleAt]!))
+  const title = body[titleAt] ?? '';
+  if (titleAt < 0 || !TITLES[target.toolName]!.test(title) || sharedTitle(title))
     return { refused: 'other_dialog' };
   // The question is the last non-blank line above the options.
   let questionAt = body.length - 1;
   while (questionAt > titleAt && body[questionAt] === '') questionAt--;
   if (questionAt <= titleAt || !QUESTION.test(body[questionAt]!)) return { refused: 'unchecked' };
   // Everything between the title and the question is the command or path. It
-  // must equal the fingerprint line by line, so a longer command, a second
-  // command line or a description never matches. Every line keeps the
-  // dialog's one inset, and no line starts or ends with a bar that a border
-  // could hide.
-  const shownRows = rows.slice(titleAt + 1, questionAt).map((row) => row.trimEnd());
-  const shown = inset(shownRows.map((row) => row.trim()));
-  const written = shownRows.filter((row) => row.trim() !== '');
+  // must be one line and equal the fingerprint, so a longer command, a second
+  // command line or a description never matches. A command of several lines
+  // cannot be told from a shorter command with a description below it, so it
+  // refuses even when every line is equal. Every line sits at the dialog's own
+  // inset, two columns right of its title, and no line starts or ends with a
+  // bar that a border could hide.
+  const shownRows = rows.slice(titleAt + 1, questionAt);
+  const shown = inset(shownRows.map(edge));
+  const written = shownRows.filter((row) => edge(row) !== '');
+  const inside = indent(rows[titleAt]!) + 2;
   if (
-    shown.length === 0 ||
-    written.some((row) => indent(row) !== indent(written[0]!)) ||
+    shown.length !== 1 ||
+    written.some((row) => indent(row) !== inside) ||
     shown.some((line) => /^[│┃|]|[│┃|]$/.test(line)) ||
     !shownForms(target).some((form) => sameLines(form, shown))
   )
