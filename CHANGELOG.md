@@ -58,6 +58,7 @@ Past releases: see docs/changelogs/.
 #### Fixed
 
 - Keep terminal input, resizing and attachment available during scheduled release cleanup.
+- On Windows hosts, recreate an account whose label was just deleted while its login terminal still held its folder: the leftover folder is removed then, and answers `409 path_busy` while it still cannot be, instead of `409 account_exists` for an account that no longer exists (application 28.40). A move to another drive whose source could not be renamed back from its probe name answers `409 source_stranded` naming where it is, never replacing an entry created meanwhile under the original name. Deleting a held entry or account folder no longer freezes the daemon while it retries.
 - Start every agent CLI probe and spawn, compile command, puddlang runner and huddle fixture run hidden on Windows hosts, and every git call hidden whenever the daemon has no console of its own (a daemon with one lets git share it, which opens no window and saves a console host per call), so a daemon without a console (started by a service, a scheduled task or the desktop) no longer opens a console window for each one. A lint check (`scripts/check-windows-hide.mjs`) refuses a new child process that does not set `windowsHide: true` unless a marker comment gives the reason (POSIX only, a GUI programme that must stay visible, or a deliberately computed value); one marker exempts one call.
 
 ### Runtime

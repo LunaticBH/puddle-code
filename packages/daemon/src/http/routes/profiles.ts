@@ -60,11 +60,11 @@ export function profileRoutes(deps: {
         }
         return c.json(profile);
       })
-      .delete('/:id', (c) => {
+      .delete('/:id', async (c) => {
         const id = hexIdParam(c);
         // 409 while any of its sessions is non-archived; cascade otherwise.
         deps.removals.deleteProfile(id);
-        removeDirWithin(deps.paths.profilesDir, join(deps.paths.profilesDir, id));
+        await removeDirWithin(deps.paths.profilesDir, join(deps.paths.profilesDir, id));
         return c.body(null, 204);
       })
       // Workspace ui_state is profile-keyed (SPEC §11): one snapshot per

@@ -395,7 +395,10 @@
 // 28.39: `GET /api/host` gains optional `platform` and, on Windows, `osBuild`; Windows
 // daemons answer file routes with native canonical paths and add `invalid_name`, `path_busy`
 // and `source_not_removed` refusals.
-export const PROTOCOL_VERSION = { major: 28, minor: 39 } as const;
+// 28.40: Windows daemons answer 409 `source_stranded` when a cross-volume move's source cannot
+// be renamed back from its probe name, and `POST /api/accounts` answers 409 `path_busy` for a
+// leftover config directory it cannot remove.
+export const PROTOCOL_VERSION = { major: 28, minor: 40 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

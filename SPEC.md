@@ -2751,8 +2751,11 @@ Agents     GET  /api/agents                  # registered adapters: id, display 
 Accounts   GET  /api/accounts?profile=…      POST /api/accounts {profile_id, agent_type, label, skip_permissions_default?, import_dir?}   # import_dir: copy a pre-existing config dir (§2)
            PATCH /api/accounts/:id {label?, skip_permissions_default?}   # rename (label only; config dir stays put) + §11 gate opt-in
                 # Windows daemons (28.39): a label Windows cannot store as a folder → 400 invalid_name, and one differing from another label
-                # of the same agent and profile only in case, or (on create) whose folder a renamed account still holds → 409 account_exists
-           DELETE /api/accounts/:id                  # 409 while any of its sessions is non-archived; removes the config dir (logs the account out)
+                # of the same agent and profile only in case, or (on create) whose folder a renamed account still holds → 409 account_exists.
+                # 28.40: a leftover folder no account row names (a deleted account's, still held when it was removed) is removed on
+                # create, and one that still cannot be removed → 409 path_busy {details.cause}
+           DELETE /api/accounts/:id                  # 409 while any of its sessions is non-archived; removes the config dir (logs the account out);
+                # Windows retries a held dir asynchronously, then logs and leaves it (the next create of that label removes it)
            POST /api/accounts/:id/login      # spawns interactive login PTY; UI attaches like a session; response may carry an adapter `hint` (13.1) the dialogue shows
            GET  /api/accounts/:id/usage      # session counts + last activity (puddle); best-effort agent token totals; live_usage (context fill %, cost) via the status line; subscription rate-limit windows via the agent's own CLI (logged-in accounts, daemon-cached) — all nullable
 Repos      GET  /api/fs/dirs?prefix=…        # directory autocomplete for repo registration (dirs only, dotdirs included, is_git flag)
@@ -2877,8 +2880,10 @@ Files      GET  /api/worktrees/:sid/tree?path=…      # + optional absolute `ro
                 # and a directory zip leaves them out. create/PUT/rename/copy/transfer destinations and uploads refuse names Windows
                 # cannot store with 400 invalid_name before writing. rename/delete/move held open or denied → 409 path_busy
                 # {details.cause: EBUSY|EPERM|EACCES}. A cross-volume move first proves its source can go, and answers 409
-                # source_not_removed {details.cause} when the copy succeeded but the source could not be removed. A case-only
-                # rename of one entry is allowed. POSIX daemons are unchanged
+                # source_not_removed {details.cause} when the copy succeeded but the source could not be removed. 28.40: should the
+                # probe rename back fail (for about ten seconds, or because a new entry took the original name, never replaced), it
+                # answers 409 source_stranded {details.cause, details.probe} naming the absolute probe path, having copied nothing.
+                # Delete and move retries wait asynchronously. A case-only rename of one entry is allowed. POSIX daemons are unchanged
 Git        # every route below takes the same optional absolute `root=` since 12.4 (ignored before it), so the
            # Changes, History, and Search navigators can report a DIRECTORY target's git state (the nil `:sid` above)
 Git        GET  /api/worktrees/:sid/git-status                # whole-worktree porcelain map [{path, status}] for tree decorations; status ∈ untracked|modified|added|deleted|renamed|conflicted|ignored (§8)

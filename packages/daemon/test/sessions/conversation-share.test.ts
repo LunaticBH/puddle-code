@@ -336,7 +336,7 @@ describe.each(PLATFORMS)('ConversationShare manager (%s)', (platform) => {
     // Account deletion requires archived sessions, then removes its config dir.
     f.stores.sessions.setStatus(sA.id, 'archived');
     const removed = f.stores.removals.deleteAccount(a.id);
-    removeDirWithin(f.paths.profilesDir, removed.config_dir);
+    await removeDirWithin(f.paths.profilesDir, removed.config_dir);
 
     // The rm -rf of A's config dir unlinks its symlink but never follows it.
     expect(existsSync(join(canonical, 'refA.jsonl'))).toBe(true);
@@ -394,7 +394,7 @@ describe('ConversationShare on Windows', () => {
 
       f.stores.sessions.setStatus(sA.id, 'archived');
       const removed = f.stores.removals.deleteAccount(a.id);
-      removeDirWithin(f.paths.profilesDir, removed.config_dir);
+      await removeDirWithin(f.paths.profilesDir, removed.config_dir);
       expect(existsSync(removed.config_dir)).toBe(false);
       expect(existsSync(join(canonical, 'refA.jsonl'))).toBe(true);
     },

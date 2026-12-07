@@ -180,15 +180,15 @@ describe('Windows file operations', () => {
 });
 
 describe('removeDirWithin', () => {
-  it('removes only directories strictly inside the root', () => {
+  it('removes only directories strictly inside the root', async () => {
     const root = mkdtempSync(join(tmpdir(), 'puddle-cleanup-'));
     try {
       const inside = join(root, 'profiles', 'p');
       mkdirSync(inside, { recursive: true });
       writeFileSync(join(inside, 'f'), 'x');
-      removeDirWithin(root, root);
+      await removeDirWithin(root, root);
       expect(existsSync(root)).toBe(true);
-      removeDirWithin(join(root, 'profiles'), inside);
+      await removeDirWithin(join(root, 'profiles'), inside);
       expect(existsSync(inside)).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -197,12 +197,12 @@ describe('removeDirWithin', () => {
 
   it.runIf(process.platform === 'win32')(
     'accepts a root spelt with another case and separators on Windows',
-    () => {
+    async () => {
       const root = mkdtempSync(join(tmpdir(), 'puddle-cleanup-'));
       try {
         const inside = join(root, 'p');
         mkdirSync(inside);
-        removeDirWithin(root.toUpperCase().replaceAll('\\', '/'), inside);
+        await removeDirWithin(root.toUpperCase().replaceAll('\\', '/'), inside);
         expect(existsSync(inside)).toBe(false);
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -227,4 +227,5 @@ describe.runIf(process.platform === 'win32')('Windows browse roots on disk', () 
       rmSync(base, { recursive: true, force: true });
     }
   });
+
 });

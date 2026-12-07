@@ -200,7 +200,9 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
     Writes refuse names Windows cannot store (`invalid_name`), as do account labels; a rename or
     delete refused because the entry is open or access is denied answers `path_busy` with
     `details.cause`; a cross-drive move that cannot remove its source answers `source_not_removed`
-    (these three application 28.39); pruning a worktree with open handles answers `worktree_busy` with `details.cause: 'open_handle'`
+    (these three application 28.39), and `source_stranded` with `details.probe` when the source
+    could not be renamed back from its probe name (application 28.40); account creation removes a
+    folder a deleted account left behind, answering `path_busy` while it cannot; pruning a worktree with open handles answers `worktree_busy` with `details.cause: 'open_handle'`
     and leaves it intact; a repository refused by git `safe.directory` answers `unsafe_repository`
     (both application 28.38). `GET /resolve` never opens a UNC
     or device path outside the session's tree, and the UI never offers one as a terminal link.

@@ -33,8 +33,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.39 for the Windows file routes and host platform', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 39 });
+  it('declares protocol 28.40 for the stranded move source and leftover account folders', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 40 });
   });
 
   it('carries the optional host platform and Windows build, and still reads older replies', () => {
@@ -61,6 +61,7 @@ describe('shared API schemas', () => {
       ['invalid_name', undefined],
       ['path_busy', { cause: 'EBUSY' }],
       ['source_not_removed', { cause: 'EPERM' }],
+      ['source_stranded', { cause: 'EEXIST', probe: 'D:\\a.puddle-move-1-00ff00ff' }],
     ] as const) {
       const parsed = errorResponseSchema.parse({
         error: { code, message: 'x', ...(details ? { details } : {}) },

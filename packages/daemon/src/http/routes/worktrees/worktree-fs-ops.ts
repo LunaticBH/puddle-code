@@ -9,9 +9,10 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { rm as rmAsync } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Hono } from 'hono';
-import { renameWithRetrySync } from '@puddle/shared/node/platform';
 import { newFileContent } from '../../../notebooks/empty.js';
 import {
   copyEntryRequestSchema,
@@ -94,14 +95,20 @@ function isErrno(error: unknown, code: string): boolean {
 /**
  * Recursive force-remove. Windows retries briefly: a scanner or indexer that
  * has just opened a file makes the first attempt fail with EBUSY or EPERM.
+ * Its retries wait asynchronously (`fs.promises.rm`, about 1.5 s in all), so
+ * an entry held open never freezes the daemon's other requests and terminals
+ * while the delete or move that found it reports `path_busy`. POSIX removes
+ * synchronously, exactly as before.
  */
-function removeTree(path: string, platform: NodeJS.Platform = process.platform): void {
-  rmSync(
-    path,
-    platform === 'win32'
-      ? { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }
-      : { recursive: true, force: true },
-  );
+export async function removeTree(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  if (platform !== 'win32') {
+    rmSync(path, { recursive: true, force: true });
+    return;
+  }
+  await rmAsync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 /** How Windows reports a file or directory that another process holds open. */
@@ -126,18 +133,36 @@ export function unlessInUse<T>(
   try {
     return run();
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code ?? '';
-    if (platform !== 'win32' || !WINDOWS_IN_USE.has(code)) throw error;
-    const name = rel || '.';
-    console.warn(`could not change ${name}: ${(error as Error).message}`);
-    throw ApiError.conflict(
-      'path_busy',
-      code === 'EBUSY'
-        ? `${name} is in use by another program (a terminal, editor or dev server); close it and try again`
-        : `${name} could not be changed: it is open in another program (a terminal, editor or dev server), or you do not have permission to change it`,
-      { cause: code },
-    );
+    throw inUseRefusal(rel, error, platform);
   }
+}
+
+/** `unlessInUse` for an asynchronous delete or move. */
+export async function unlessInUseAsync<T>(
+  rel: string,
+  run: () => Promise<T>,
+  platform: NodeJS.Platform = process.platform,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw inUseRefusal(rel, error, platform);
+  }
+}
+
+/** The 409 `path_busy` for a Windows in-use failure; any other error unchanged. */
+function inUseRefusal(rel: string, error: unknown, platform: NodeJS.Platform): unknown {
+  const code = (error as NodeJS.ErrnoException).code ?? '';
+  if (platform !== 'win32' || !WINDOWS_IN_USE.has(code)) return error;
+  const name = rel || '.';
+  console.warn(`could not change ${name}: ${(error as Error).message}`);
+  return ApiError.conflict(
+    'path_busy',
+    code === 'EBUSY'
+      ? `${name} is in use by another program (a terminal, editor or dev server); close it and try again`
+      : `${name} could not be changed: it is open in another program (a terminal, editor or dev server), or you do not have permission to change it`,
+    { cause: code },
+  );
 }
 
 /**
@@ -151,29 +176,31 @@ export function unlessInUse<T>(
  * movable with a same-volume rename, which fails for exactly those handles
  * (the probe worktree removal uses), before anything is copied. A removal that
  * still fails afterwards answers 409 `source_not_removed`: the copy is
- * complete, so the move must not read as one to retry.
+ * complete, so the move must not read as one to retry. `sleep` is injectable
+ * for tests only.
  */
-export function moveAcrossRoots(
+export async function moveAcrossRoots(
   from: string,
   to: string,
   rel: string,
   platform: NodeJS.Platform = process.platform,
-): void {
+  sleep: (ms: number) => Promise<void> = (ms) => delay(ms),
+): Promise<void> {
   try {
     renameSync(from, to);
     return;
   } catch (error) {
     if (!isErrno(error, 'EXDEV')) throw error;
   }
-  if (platform === 'win32') assertMovable(from);
+  if (platform === 'win32') await assertMovable(from, rel, sleep);
   try {
     cpSync(from, to, { recursive: true, errorOnExist: true, force: false });
   } catch (error) {
-    removeTree(to, platform);
+    await removeTree(to, platform);
     throw error;
   }
   try {
-    removeTree(from, platform);
+    await removeTree(from, platform);
   } catch (error) {
     if (platform !== 'win32') throw error;
     console.warn(
@@ -188,14 +215,73 @@ export function moveAcrossRoots(
 }
 
 /**
+ * Waits between attempts to rename the probe back: about ten seconds in all,
+ * far longer than an indexer or scanner glancing at a new name.
+ */
+const RESTORE_DELAYS_MS = [
+  10, 20, 40, 80, 160, 320, 500, 750, 1000, 1000, 1000, 1000, 1000, 1000, 2000,
+];
+
+/** Whether anything, even a dangling link, now has this name. */
+function lexists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Renames `path` to an unused sibling and straight back. Throws the rename's
  * own error (EPERM or EBUSY while anything in it is open) with nothing moved.
+ *
+ * Renaming back never replaces anything: should a watcher or dev server have
+ * created a new entry under the original name meanwhile (renaming a file back
+ * would silently overwrite it), or should the rename back keep failing for
+ * about ten seconds, the entry is left under its probe name and the answer is
+ * 409 `source_stranded` (application 28.40), naming that path in its message
+ * and `details.probe` so the user can find it. Nothing has been copied.
  */
-function assertMovable(path: string): void {
+async function assertMovable(
+  path: string,
+  rel: string,
+  sleep: (ms: number) => Promise<void>,
+): Promise<void> {
   const probe = `${path}.puddle-move-${process.pid}-${randomBytes(4).toString('hex')}`;
   renameSync(path, probe);
-  // Nothing knows the probe name, but a scanner may glance at it: retry briefly.
-  renameWithRetrySync(probe, path, 'win32');
+  for (let attempt = 0; ; attempt++) {
+    let failure: unknown;
+    if (lexists(path)) {
+      failure = Object.assign(new Error(`${path} was created again meanwhile`), {
+        code: 'EEXIST',
+      });
+    } else {
+      try {
+        renameSync(probe, path);
+        return;
+      } catch (error) {
+        failure = error;
+      }
+    }
+    const code = (failure as NodeJS.ErrnoException).code ?? '';
+    const wait = WINDOWS_IN_USE.has(code) ? RESTORE_DELAYS_MS[attempt] : undefined;
+    if (wait === undefined) throw stranded(rel, probe, failure);
+    await sleep(wait);
+  }
+}
+
+/** 409 `source_stranded`: a move's source left under its probe name. */
+function stranded(rel: string, probe: string, failure: unknown): ApiError {
+  const name = rel || '.';
+  const message =
+    `${name} was not moved and is left at ${probe}: renaming it back failed ` +
+    `(${(failure as Error).message}); nothing was copied, so rename it back by hand`;
+  console.error(message);
+  return ApiError.conflict('source_stranded', message, {
+    cause: (failure as NodeJS.ErrnoException).code ?? '',
+    probe,
+  });
 }
 
 /**
@@ -288,7 +374,7 @@ export function worktreeFsOpsRoutes(deps: WorktreeDeps): Hono {
 
       mkdirSync(dirname(to), { recursive: true });
       if (body.operation === 'copy') cpSync(from, to, { recursive: true });
-      else unlessInUse(body.from, () => moveAcrossRoots(from, to, body.from));
+      else await unlessInUseAsync(body.from, () => moveAcrossRoots(from, to, body.from));
       return c.json<FsOpResponse>(
         { ok: true, path: wireRelative(relative(destinationRoot, to)) },
         body.operation === 'copy' ? 201 : 200,
@@ -301,7 +387,7 @@ export function worktreeFsOpsRoutes(deps: WorktreeDeps): Hono {
       const target = containedPath(root, body.path);
       if (!existsSync(target)) throw ApiError.notFound('path', body.path);
       // No host trash: a recursive force-remove, mirroring the client's confirm.
-      unlessInUse(body.path, () => removeTree(target));
+      await unlessInUseAsync(body.path, () => removeTree(target));
       return c.json<FsOpResponse>({ ok: true, path: body.path });
     });
 }

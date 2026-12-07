@@ -42,6 +42,22 @@ refused for dispatch, and its removal is never taken as proven. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
 remote framing and database versions are unchanged.
 
+Application **28.40** adds two Windows-only refusals. A move across volumes first proves
+its source can go by renaming it to a sibling probe name and back; when renaming it back
+fails (another programme kept the probe name for about ten seconds, or a new entry appeared
+under the original name, which is never replaced), `POST /api/worktrees/:sid/transfer`
+answers the new code `source_stranded` (409, `details: { cause, probe }`, where `probe` is
+the absolute native path the source is now under and `cause` the failing error code, `EEXIST`
+for a recreated name). Nothing has been copied; the message names the probe path so the user
+can rename it back. `POST /api/accounts` now also answers the existing `path_busy` (409, the
+same `details: { cause }`) when a directory left by a deleted account (one no account row
+names any longer, compared without case or separator differences) is in the new account's
+place and still cannot be removed; such a leftover is otherwise removed before the account
+is created, so the label no longer answers `account_exists` for an account that does not
+exist. A directory a row still names keeps answering `account_exists`. POSIX daemons are
+unchanged. Clients show the codes as they show any other error. No runtime, database or
+remote-framing version changes.
+
 Application **28.39** adds the host platform and the Windows file routes. `GET /api/host`
 gains an optional `platform` (the daemon's `process.platform`, such as `win32`, `linux` or
 `darwin`) and, on Windows hosts only, `osBuild` (the Windows build number, the third part of

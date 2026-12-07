@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account, Profile } from '@puddle/shared';
-import { assertAccountLabelFits } from '../../src/http/routes/accounts.js';
+import { assertAccountLabelFits, clearAccountConfigDir } from '../../src/http/routes/accounts.js';
 import { startDaemon, type RunningDaemon } from '../helpers/authorised-daemon.js';
 import { fakeAdapter } from '../helpers/daemon-fixtures.js';
 
@@ -15,9 +16,9 @@ import { fakeAdapter } from '../helpers/daemon-fixtures.js';
  */
 describe('account labels on a Windows host', () => {
   const fits =
-    (label: string, siblings: string[] = [], dir: string | null = null) =>
+    (label: string, siblings: string[] = []) =>
     () =>
-      assertAccountLabelFits(label, () => siblings, dir, 'win32');
+      assertAccountLabelFits(label, () => siblings, 'win32');
 
   it('refuses names Windows cannot store as a directory', () => {
     for (const label of ['work.', 'con', 'NUL', 'com1']) {
@@ -33,19 +34,87 @@ describe('account labels on a Windows host', () => {
     expect(fits('work', ['personal'])).not.toThrow();
   });
 
-  it('refuses a directory that already exists, such as one a renamed account kept', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'puddle-account-dir-'));
-    expect(fits('work', [], dir)).toThrow(expect.objectContaining({ code: 'account_exists' }));
-  });
-
   it('leaves POSIX labels exactly as they were', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'puddle-account-dir-'));
-    expect(() => assertAccountLabelFits('Work.', () => ['work.'], dir, 'linux')).not.toThrow();
+    expect(() => assertAccountLabelFits('Work.', () => ['work.'], 'linux')).not.toThrow();
   });
 });
 
+describe('a directory already at a new account label', () => {
+  let profiles: string;
+  let dir: string;
+  beforeEach(() => {
+    profiles = mkdtempSync(join(tmpdir(), 'puddle-account-dir-'));
+    dir = join(profiles, 'p', 'accounts', 'fake', 'work');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'settings.json'), 'login');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(profiles, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it('is a live clash while an account row, such as a renamed one, still names it', async () => {
+    await expect(
+      clearAccountConfigDir('work', dir, () => [dir], profiles, 'win32'),
+    ).rejects.toThrow(expect.objectContaining({ code: 'account_exists', status: 409 }));
+    expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe('login');
+  });
+
+  it('leaves POSIX exactly as it was: nothing checked, nothing removed', async () => {
+    await clearAccountConfigDir('work', dir, () => [], profiles, 'linux');
+    await clearAccountConfigDir('work', dir, () => [dir], profiles, 'linux');
+    expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe('login');
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'compares the row without case or separator differences on Windows',
+    async () => {
+      const spelt = dir.toUpperCase().replaceAll('\\', '/');
+      await expect(
+        clearAccountConfigDir('work', dir, () => [spelt], profiles, 'win32'),
+      ).rejects.toThrow(expect.objectContaining({ code: 'account_exists' }));
+      expect(existsSync(dir)).toBe(true);
+    },
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'removes a leftover no account names on Windows, instead of answering account_exists',
+    async () => {
+      await clearAccountConfigDir('work', dir, () => [join(profiles, 'other')], profiles, 'win32');
+      expect(existsSync(dir)).toBe(false);
+    },
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'answers path_busy with the cause while the leftover is still held on Windows',
+    async () => {
+      const holder = spawn(
+        process.execPath,
+        ['-e', "process.stdout.write('ready'); setTimeout(() => {}, 20000)"],
+        { cwd: dir, windowsHide: true },
+      );
+      try {
+        await new Promise((resolve) => holder.stdout.once('data', resolve));
+        const failure = await clearAccountConfigDir('work', dir, () => [], profiles, 'win32').then(
+          () => null,
+          (error: unknown) => error,
+        );
+        expect(failure).toMatchObject({ code: 'path_busy', status: 409 });
+        expect(['EBUSY', 'EPERM', 'EACCES']).toContain(
+          (failure as { details: { cause: string } }).details.cause,
+        );
+        expect(existsSync(dir)).toBe(true);
+      } finally {
+        holder.kill();
+        await new Promise((resolve) => holder.once('exit', resolve));
+      }
+    },
+  );
+});
+
 describe.runIf(process.platform === 'win32')('account labels over HTTP on Windows', () => {
-  const home = mkdtempSync(join(tmpdir(), 'puddle-account-labels-'));
+  let home: string;
   let daemon: RunningDaemon;
   let profile: Profile;
 
@@ -63,6 +132,7 @@ describe.runIf(process.platform === 'win32')('account labels over HTTP on Window
     req('POST', '/api/accounts', { profile_id: profile.id, agent_type: 'fake', label });
 
   beforeAll(async () => {
+    home = mkdtempSync(join(tmpdir(), 'puddle-account-labels-'));
     daemon = await startDaemon({
       home,
       port: 0,
@@ -74,7 +144,8 @@ describe.runIf(process.platform === 'win32')('account labels over HTTP on Window
     ).json()) as Profile;
   });
   afterAll(async () => {
-    await daemon.stop().catch(() => undefined);
+    await daemon?.stop().catch(() => undefined);
+    if (home) rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   });
 
   it('never gives two accounts one config directory', async () => {
@@ -102,5 +173,18 @@ describe.runIf(process.platform === 'win32')('account labels over HTTP on Window
     );
     // A case-only rename of an account's own label is not a clash.
     expect((await req('PATCH', `/api/accounts/${other.id}`, { label: 'Other' })).status).toBe(200);
+  });
+
+  it('creates a deleted label again although its folder outlived the account', async () => {
+    const gone = (await (await create('gone')).json()) as Account;
+    expect((await req('DELETE', `/api/accounts/${gone.id}`)).status).toBe(204);
+    // As when the just-killed login terminal still held the folder at delete.
+    mkdirSync(gone.config_dir, { recursive: true });
+    writeFileSync(join(gone.config_dir, 'settings.json'), 'stale login');
+
+    const again = await create('gone');
+    expect(again.status).toBe(201);
+    const fresh = (await again.json()) as Account;
+    expect(existsSync(join(fresh.config_dir, 'settings.json'))).toBe(false);
   });
 });
