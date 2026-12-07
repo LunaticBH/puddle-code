@@ -7,7 +7,7 @@ import {
   getEnv,
   system32Path,
 } from '@puddle/shared/node/platform';
-import { isPowerShellAppAlias } from '../pty/shell.js';
+import { isPowerShellAppAlias, isPythonAppAlias } from '../pty/shell.js';
 
 const cache = new Map<string, { at: number; path: string | null }>();
 const listings = new Map<string, { at: number; names: string[] }>();
@@ -37,14 +37,27 @@ export function codeSearchDirectories(
   ];
 }
 
+/** Which App Execution Aliases may stand in for an installed program (pty/shell.ts). */
+export interface AppAliasChecks {
+  /** The Microsoft Store PowerShell 7's `pwsh.exe`. */
+  powershell: (path: string) => boolean;
+  /** A Python's `python.exe` or `python3.exe`, such as the Microsoft Store's. */
+  python: (path: string) => boolean;
+}
+
+const APP_ALIASES: AppAliasChecks = {
+  powershell: isPowerShellAppAlias,
+  python: isPythonAppAlias,
+};
+
 export function findCodeExecutable(
   names: readonly string[],
   directories = codeSearchDirectories(),
   platform: NodeJS.Platform = process.platform,
-  /** Test seam: whether a path is the Store PowerShell's App Execution Alias. */
-  isPowerShellAlias: (path: string) => boolean = isPowerShellAppAlias,
+  /** Test seam: the App Execution Alias checks. */
+  aliases: AppAliasChecks = APP_ALIASES,
 ): string | null {
-  const cached = isPowerShellAlias === isPowerShellAppAlias;
+  const cached = aliases === APP_ALIASES;
   const key = JSON.stringify([platform, names, directories]);
   const previous = cached ? cache.get(key) : undefined;
   if (previous && Date.now() - previous.at < CACHE_TTL_MS) return previous.path;
@@ -53,10 +66,11 @@ export function findCodeExecutable(
     found =
       platform === 'win32'
         ? (findWindowsExecutable(name, directories) ??
-          findPowerShellAlias(name, directories, isPowerShellAlias))
+          findPowerShellAlias(name, directories, aliases.powershell))
         : findPosixExecutable(name, directories);
     if (found) break;
   }
+  if (!found && platform === 'win32') found = findPythonAlias(names, directories, aliases.python);
   if (!cached) return found;
   if (cache.size >= 128) cache.clear();
   cache.set(key, { at: Date.now(), path: found });
@@ -83,7 +97,8 @@ function findPosixExecutable(name: string, directories: readonly string[]): stri
  * `.exe`, and npm-style `.bat`/`.cmd` shims), never accepted extensionless.
  * npm and pnpm also install extensionless sh scripts beside their `.cmd`
  * shims, which Windows cannot run. App Execution Aliases cannot be stat'ed,
- * so the Microsoft Store's python.exe redirector stubs are never chosen.
+ * so they are never found here: the PowerShell and Python ones are looked
+ * for separately, and the App Installer's python.exe redirector stub never.
  */
 function findWindowsExecutable(name: string, directories: readonly string[]): string | null {
   for (const directory of directories) {
@@ -110,6 +125,28 @@ function findPowerShellAlias(
   for (const directory of directories) {
     const candidate = join(directory, 'pwsh.exe');
     if (isAlias(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * A Python App Execution Alias for `python` or `python3`, the only way the
+ * Microsoft Store's Python can be run (it installs no py.exe), as notebook
+ * discovery accepts it. Looked for only once no name in the recipe has an
+ * installed program, so a python.org install, found directly or through
+ * py.exe, comes first.
+ */
+function findPythonAlias(
+  names: readonly string[],
+  directories: readonly string[],
+  isAlias: (path: string) => boolean,
+): string | null {
+  for (const name of names) {
+    if (!/^python3?$/i.test(name)) continue;
+    for (const directory of directories) {
+      const candidate = join(directory, `${name}.exe`);
+      if (isAlias(candidate)) return candidate;
+    }
   }
   return null;
 }
@@ -146,7 +183,7 @@ function windowsSearchDirectories(env: NodeJS.ProcessEnv, home: string): string[
         ...under(variable('APPDATA'), 'npm'),
         ...under(localAppData, 'pnpm'),
         ...under(localAppData, 'Microsoft', 'WinGet', 'Links'),
-        // App Execution Aliases: only the Store PowerShell's is ever chosen there.
+        // App Execution Aliases: only PowerShell's and Python's are ever chosen there.
         ...under(localAppData, 'Microsoft', 'WindowsApps'),
         ...under(localAppData, 'Programs', 'Python').flatMap((root) =>
           versioned(root, /^Python3\d*$/i, ['', 'Scripts']),
@@ -169,11 +206,13 @@ function versioned(
   suffixes: readonly string[],
 ): string[] {
   if (!root) return [];
-  return childNames(root)
-    .filter((name) => pattern.test(name))
-    .sort()
-    .reverse() // newest version first
-    .flatMap((name) => suffixes.map((suffix) => join(root, name, suffix)));
+  return (
+    childNames(root)
+      .filter((name) => pattern.test(name))
+      // Newest version first, comparing numbers as numbers: Python312 before Python39.
+      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true, sensitivity: 'base' }))
+      .flatMap((name) => suffixes.map((suffix) => join(root, name, suffix)))
+  );
 }
 
 /** Directory names under `root`, listed at most once per cache period. */

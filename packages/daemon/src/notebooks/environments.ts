@@ -12,7 +12,8 @@ import {
   type CompilationCommandRunner,
 } from '../compilation/process.js';
 import { KeyedMutex } from '../git/mutex.js';
-import { isWindowsPython, pythonEnvironment } from './python-env.js';
+import { isWindowsPython } from '../pty/shell.js';
+import { pythonEnvironment } from './python-env.js';
 
 const probe = `import importlib.util, json
 print(json.dumps({name: importlib.util.find_spec(name) is not None for name in ('ipykernel', 'nbconvert')}))`;

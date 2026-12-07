@@ -103,6 +103,43 @@ export function storePowerShell(
   return isAlias(alias) ? alias : null;
 }
 
+/**
+ * Whether `path` is an App Execution Alias that starts a Python, such as the
+ * Microsoft Store's (`%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe`, a
+ * link to the `python3.x.exe` of a `PythonSoftwareFoundation.Python` package):
+ * any `.exe` alias except the App Installer's redirector stub, which only
+ * offers to install Python. Like PowerShell's, an alias cannot be stat'ed
+ * (EACCES), so it is recognised by its link target.
+ */
+export function isPythonAppAlias(path: string, probe: AliasProbe = nodeProbe): boolean {
+  if (win32.extname(path).toLowerCase() !== '.exe') return false;
+  try {
+    probe.stat(path);
+    return false; // A program file, which the ordinary checks accept.
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EACCES') return false;
+  }
+  try {
+    if (!probe.lstat(path).isSymbolicLink()) return false;
+    return (
+      win32.basename(probe.readlink(path)).toLowerCase() !== 'appinstallerpythonredirector.exe'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether Windows can start `path` as a Python interpreter: an existing
+ * `.exe`, or a Python App Execution Alias (isPythonAppAlias). Notebook and
+ * code-file discovery share this rule, so a host gives one answer about
+ * whether Python is installed.
+ */
+export function isWindowsPython(path: string): boolean {
+  if (win32.extname(path).toLowerCase() !== '.exe') return false;
+  return existingFile(path) || isPythonAppAlias(path);
+}
+
 /** A drive-absolute or UNC path to a `.exe` or `.com`. */
 function isWindowsExecutablePath(path: string): boolean {
   return /^(?:[A-Za-z]:[\\/]|\\\\[^\\])/.test(path) && /\.(?:exe|com)$/i.test(path);

@@ -19,11 +19,8 @@ import {
   type CompilationCommand,
 } from '../../src/compilation/process.js';
 import { NotebookKernels, programName } from '../../src/notebooks/kernels.js';
-import {
-  isWindowsPython,
-  launcherPython,
-  pythonEnvironment,
-} from '../../src/notebooks/python-env.js';
+import { launcherPython, pythonEnvironment } from '../../src/notebooks/python-env.js';
+import { isWindowsPython } from '../../src/pty/shell.js';
 import type { SessionStore } from '../../src/db/stores/sessions.js';
 import type { RepoStore } from '../../src/db/stores/repos.js';
 import { NO_SESSION } from '../../src/http/routes/worktrees/worktree-shared.js';

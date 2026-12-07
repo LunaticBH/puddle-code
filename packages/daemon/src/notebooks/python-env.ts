@@ -1,20 +1,11 @@
-import {
-  closeSync,
-  existsSync,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  readlinkSync,
-  readSync,
-  statSync,
-} from 'node:fs';
-import { dirname, extname, join, win32 } from 'node:path';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { dirname, join, win32 } from 'node:path';
 import {
   prependPathEntry,
   restoreCurrentDirectorySearch,
   setEnv,
 } from '@puddle/shared/node/platform';
+import { isWindowsPython } from '../pty/shell.js';
 
 /**
  * The environment a notebook Python (the package probe, pip and the kernel
@@ -142,26 +133,4 @@ function shebangProgram(line: string): string | null {
   const text = line.trim();
   const program = text.startsWith('"') ? /^"([^"]+)"/.exec(text)?.[1] : text.split(/\s/)[0];
   return program || null;
-}
-
-/**
- * Whether Windows can start `path` as a Python interpreter: an `.exe`, or an
- * App Execution Alias (the Microsoft Store's Python) other than the App
- * Installer's redirector stub, which only offers to install Python. Aliases
- * cannot be stat'ed (EACCES), so they are recognised by their link target.
- */
-export function isWindowsPython(path: string): boolean {
-  if (extname(path).toLowerCase() !== '.exe') return false;
-  try {
-    return statSync(path).isFile();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EACCES') return false;
-  }
-  try {
-    if (!lstatSync(path).isSymbolicLink()) return false;
-    const target = win32.basename(readlinkSync(path)).toLowerCase();
-    return target !== 'appinstallerpythonredirector.exe';
-  } catch {
-    return false;
-  }
 }

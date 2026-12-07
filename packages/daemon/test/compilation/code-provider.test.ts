@@ -26,6 +26,7 @@ import type { CodeTerminalLauncher } from '../../src/code/terminal.js';
 import type { RepoStore } from '../../src/db/stores/repos.js';
 import type { SessionStore } from '../../src/db/stores/sessions.js';
 import { NO_SESSION } from '../../src/http/routes/worktrees/worktree-shared.js';
+import { isWindowsPython } from '../../src/pty/shell.js';
 
 const roots: string[] = [];
 const deps = { sessions: {} as SessionStore, repos: {} as RepoStore };
@@ -267,7 +268,7 @@ describe('code tool discovery and process bounds', () => {
     writeFileSync(join(bin, 'powershell.exe'), '');
     const aliases = directory();
     const alias = join(aliases, 'pwsh.exe');
-    const isAlias = (path: string) => path === alias;
+    const isAlias = { powershell: (path: string) => path === alias, python: () => false };
     const powershell = recipeExecutables(recipe('powershell'), 'win32');
     expect(findCodeExecutable(powershell, [bin, aliases], 'win32', isAlias)).toBe(alias);
     // An installed pwsh.exe comes first, and no other alias is ever chosen.
@@ -276,8 +277,10 @@ describe('code tool discovery and process bounds', () => {
     expect(findCodeExecutable(powershell, [aliases, installed], 'win32', isAlias)).toBe(
       join(installed, 'pwsh.exe'),
     );
-    expect(findCodeExecutable(['python'], [aliases], 'win32', () => true)).toBeNull();
-    expect(findCodeExecutable(powershell, [bin, aliases], 'win32', () => false)).toBe(
+    const pwshAlias = { powershell: () => true, python: () => false };
+    expect(findCodeExecutable(['python'], [aliases], 'win32', pwshAlias)).toBeNull();
+    const none = { powershell: () => false, python: () => false };
+    expect(findCodeExecutable(powershell, [bin, aliases], 'win32', none)).toBe(
       join(bin, 'powershell.exe'),
     );
     // The folder Windows keeps the user's aliases in is searched.
@@ -286,6 +289,47 @@ describe('code tool discovery and process bounds', () => {
       join(localAppData, 'Microsoft', 'WindowsApps'),
     );
   });
+
+  it('runs Python files with a Python App Execution Alias when no python.exe is installed', () => {
+    const aliases = directory();
+    const python = recipeExecutables(recipe('python'), 'win32');
+    const isPython = (path: string) =>
+      path === join(aliases, 'python.exe') || path === join(aliases, 'python3.exe');
+    const checks = { powershell: () => false, python: isPython };
+    // The Microsoft Store's Python installs aliases for python and python3, no py.exe.
+    expect(findCodeExecutable(python, [aliases], 'win32', checks)).toBe(
+      join(aliases, 'python.exe'),
+    );
+    expect(findCodeExecutable(['python3'], [aliases], 'win32', checks)).toBe(
+      join(aliases, 'python3.exe'),
+    );
+    // Any installed interpreter comes first, py.exe included, wherever it is found.
+    const installed = directory();
+    writeFileSync(join(installed, 'py.exe'), '');
+    expect(findCodeExecutable(python, [aliases, installed], 'win32', checks)).toBe(
+      join(installed, 'py.exe'),
+    );
+    // Only Python names are taken from an alias, and only an alias the check accepts.
+    expect(findCodeExecutable(['pwsh'], [aliases], 'win32', checks)).toBeNull();
+    expect(
+      findCodeExecutable(['ruby'], [aliases], 'win32', { ...checks, python: () => true }),
+    ).toBeNull();
+    expect(
+      findCodeExecutable(python, [aliases], 'win32', { ...checks, python: () => false }),
+    ).toBeNull();
+  });
+
+  // The App Execution Aliases of this host, as the daemon reads them.
+  it.runIf(process.platform === 'win32')(
+    'agrees with notebook discovery about the host’s Python alias',
+    () => {
+      const aliases = join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WindowsApps');
+      const alias = join(aliases, 'python.exe');
+      expect(findCodeExecutable(['python'], [aliases], 'win32')).toBe(
+        isWindowsPython(alias) ? alias : null,
+      );
+    },
+  );
 
   it('offers PowerShell scripts on Windows and POSIX shells elsewhere', () => {
     // The POSIX provider list, in order, is fixed.
@@ -339,6 +383,7 @@ describe('code tool discovery and process bounds', () => {
     const tools = directory();
     const localAppData = directory();
     mkdirSync(join(localAppData, 'Programs', 'Python', 'Python312'), { recursive: true });
+    mkdirSync(join(localAppData, 'Programs', 'Python', 'Python39'), { recursive: true });
     mkdirSync(join(localAppData, 'Programs', 'Python', 'Launcher'), { recursive: true });
     const dirs = codeSearchDirectories(
       {
@@ -363,7 +408,26 @@ describe('code tool discovery and process bounds', () => {
     );
     expect(dirs.some((dir) => /%|relative|rooted/.test(dir))).toBe(false);
     expect(dirs.some((dir) => dir.includes('Launcher'))).toBe(false);
+    // Newest version first, by number: 3.12 before 3.9.
+    const pythons = dirs.filter((dir) => /Python3\d+$/.test(dir));
+    expect(pythons).toEqual([
+      join(localAppData, 'Programs', 'Python', 'Python312'),
+      join(localAppData, 'Programs', 'Python', 'Python39'),
+    ]);
     expect(dirs).not.toContain('/usr/bin');
+  });
+
+  it('orders versioned R installations by number', () => {
+    const programFiles = directory();
+    for (const version of ['R-4.9.3', 'R-4.10.1', 'R-4.10.0']) {
+      mkdirSync(join(programFiles, 'R', version, 'bin'), { recursive: true });
+    }
+    const dirs = codeSearchDirectories({ ProgramFiles: programFiles }, directory(), 'win32');
+    expect(dirs.filter((dir) => dir.startsWith(join(programFiles, 'R')))).toEqual([
+      join(programFiles, 'R', 'R-4.10.1', 'bin'),
+      join(programFiles, 'R', 'R-4.10.0', 'bin'),
+      join(programFiles, 'R', 'R-4.9.3', 'bin'),
+    ]);
   });
 
   it('never searches Windows folders another local account could create', () => {
