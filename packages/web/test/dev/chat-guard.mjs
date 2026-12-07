@@ -1,4 +1,4 @@
-/* global window */
+/* global window, performance */
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 
@@ -48,19 +48,50 @@ try {
   assert.deepEqual(await read(), { state: 'unknown' }, 'A dialog reads unknown');
 
   // A composer that keeps being redrawn (a spinner above it) never settles: unknown after
-  // the longest wait, never the idle composer it shows between redraws.
+  // the longest wait, never the idle composer it shows between redraws. The redraws come
+  // from a 50 ms timer, which a loaded machine can delay past the guard's 200 ms settle
+  // gap: the screen then really did settle and `idle` is the right answer. So the page
+  // records the largest gap between redraws during the read, and only a read whose
+  // redraws all came less than 200 ms apart counts. A loaded run retries, then says
+  // plainly that it could not check this step rather than failing on timing.
   const composer = [RULE, '❯ ', RULE, ...footer].join('\r\n');
-  await page.evaluate((rest) => {
-    window.chatGuardTicker = setInterval(
-      () => window.chatToggleFixture.output(`\x1b[2J\x1b[H✻ Working ${Date.now()}\r\n${rest}`),
-      50,
+  const SETTLE_MS = 200;
+  let checked = false;
+  let largestGap = 0;
+  for (let attempt = 0; attempt < 3 && !checked; attempt += 1) {
+    const result = await page.evaluate(async (rest) => {
+      let last = performance.now();
+      let gap = 0;
+      const tick = () => {
+        const now = performance.now();
+        gap = Math.max(gap, now - last);
+        last = now;
+        window.chatToggleFixture.output(`\x1b[2J\x1b[H✻ Working ${Date.now()}\r\n${rest}`);
+      };
+      const ticker = setInterval(tick, 50);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        gap = 0;
+        last = performance.now();
+        const started = performance.now();
+        const draft = await window.chatToggleFixture.readDraft();
+        const ended = performance.now();
+        return { draft, waited: ended - started, gap: Math.max(gap, ended - last) };
+      } finally {
+        clearInterval(ticker);
+      }
+    }, composer);
+    largestGap = result.gap;
+    if (result.gap >= SETTLE_MS) continue;
+    checked = true;
+    assert.deepEqual(result.draft, { state: 'unknown' }, 'A changing screen reads unknown');
+    assert.ok(result.waited >= 900, 'The guard waited for the screen to settle');
+  }
+  if (!checked) {
+    console.log(
+      `Not checked: a changing screen. Redraws came up to ${Math.round(largestGap)} ms apart.`,
     );
-  }, composer);
-  await page.waitForTimeout(200);
-  const started = Date.now();
-  assert.deepEqual(await read(), { state: 'unknown' }, 'A changing screen reads unknown');
-  assert.ok(Date.now() - started >= 900, 'The guard waited for the screen to settle');
-  await page.evaluate(() => clearInterval(window.chatGuardTicker));
+  }
 
   // An idle composer drawn after the socket drops is not trusted until the re-attach replays.
   await output(screen([...reply, RULE, '❯ ', RULE, ...footer]));
