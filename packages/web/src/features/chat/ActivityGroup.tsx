@@ -1,5 +1,5 @@
 import type { ChatItem, ChatTool } from './state/turns';
-import { ChatDisclosure, DetailText } from './ChatDisclosure';
+import { ChatDisclosure, CutLine, DetailText } from './ChatDisclosure';
 import {
   TOOL_TEXT,
   activityHeadline,
@@ -76,13 +76,5 @@ function ToolDetails({ tool, itemId }: { tool: ChatTool; itemId?: string }) {
         <p className="text-fg-muted">{TOOL_TEXT.noResult}</p>
       )}
     </ChatDisclosure>
-  );
-}
-
-function CutLine() {
-  return (
-    <p data-chat-cut="" className="text-fg-muted">
-      {TOOL_TEXT.cut}
-    </p>
   );
 }

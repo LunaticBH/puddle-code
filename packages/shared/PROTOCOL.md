@@ -39,7 +39,11 @@ true when text between `head` and `tail` was left out and false when the two mee
 joins them with nothing between. Before it, a client compared the kept bytes with `total_bytes`,
 which counts `\r\n` as written while `head` and `tail` show `\n`, so a whole result with Windows
 line endings read as cut. An older daemon omits the field, and a client then keeps that
-comparison. An older client strips it. No runtime, database or remote-framing version changes.
+comparison. An older client strips it. Also on 28.48, before it was released, `command` entries
+carry an optional `output_cut` and `compact_summary` markers an optional `detail_cut`, true when
+`output_head` or `detail` is only the head of the text. Without them a client reads a text that
+comes within three bytes of its bound as cut. No runtime, database or remote-framing version
+changes.
 
 Application **28.47** adds live transcript hints for chat mode. The WS client may send
 `{t: 'subscribe-transcript', session}` and `{t: 'unsubscribe-transcript', session}` (a session of

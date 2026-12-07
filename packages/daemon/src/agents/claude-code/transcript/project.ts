@@ -200,7 +200,7 @@ const INTERRUPTED = '[Request interrupted by user';
  * tags are outside the desktop-app survey (R1). The input projects with the
  * name `!` and the command as its args.
  */
-function command(text: string): Body | null {
+function command(text: string, textCut = false): Body | null {
   const start = text.trimStart();
   if (!COMMAND_PREFIXES.some((prefix) => start.startsWith(prefix))) return null;
   const bash = tagContent(start, 'bash-input');
@@ -214,11 +214,15 @@ function command(text: string): Body | null {
     tagContent(start, 'local-command-stderr') ||
     tagContent(start, 'bash-stdout') ||
     tagContent(start, 'bash-stderr');
+  const outputHead = output ? headBytes(output, L.commandOutputBytes) : null;
   return {
     kind: 'command',
     name: name ? headBytes(name, L.commandNameChars) : null,
     args: args ? headBytes(args, L.commandArgsBytes) : null,
-    output_head: output ? headBytes(output, L.commandOutputBytes) : null,
+    output_head: outputHead,
+    // A record the reader cut may have lost the output's end too (28.48).
+    output_cut:
+      outputHead !== null && output !== null && (textCut || outputHead.length < output.length),
   };
 }
 
@@ -278,7 +282,7 @@ function user(record: JsonObject, line: RecordLine): Collected {
   const content = message?.content;
   const text = textOf(content);
   if (text) {
-    const asCommand = command(text.text);
+    const asCommand = command(text.text, text.cut);
     if (asCommand) return { bodies: [asCommand], hidden: [] };
     if (record.isCompactSummary === true) return { bodies: [compactSummary(text)], hidden: [] };
     if (record.isMeta === true) return { bodies: [], hidden: ['meta'] };
@@ -295,8 +299,8 @@ function user(record: JsonObject, line: RecordLine): Collected {
   }
   if (record.isMeta === true) {
     const first = blocks[0];
-    const asCommand =
-      isObject(first) && first.type === 'text' ? command(textOf(first.text)?.text ?? '') : null;
+    const firstText = isObject(first) && first.type === 'text' ? textOf(first.text) : null;
+    const asCommand = firstText ? command(firstText.text, firstText.cut) : null;
     return asCommand ? { bodies: [asCommand], hidden: [] } : { bodies: [], hidden: ['meta'] };
   }
   const out: Collected = { bodies: [], hidden: [] };
@@ -315,7 +319,9 @@ function user(record: JsonObject, line: RecordLine): Collected {
     }
     if (block.type === 'text') {
       const blockText = textOf(block.text);
-      const special = blockText ? (command(blockText.text) ?? tagged(blockText.text)) : null;
+      const special = blockText
+        ? (command(blockText.text, blockText.cut) ?? tagged(blockText.text))
+        : null;
       if (special && 'hidden' in special) {
         out.hidden.push(special.hidden);
       } else if (special) {
@@ -350,7 +356,9 @@ function addPart(parts: MessagePart[], part: MessagePart, out: Collected): void 
 
 function compactSummary(text: Text | null): Body {
   const detail = text?.text ? headBytes(text.text, L.markerDetailBytes) : null;
-  return { kind: 'marker', marker: 'compact_summary', detail };
+  // The reader may have cut the summary before this bound did (28.48).
+  const cut = text !== null && detail !== null && (text.cut || detail.length < text.text.length);
+  return { kind: 'marker', marker: 'compact_summary', detail, detail_cut: cut };
 }
 
 /**

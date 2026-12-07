@@ -5,6 +5,7 @@ import {
   byteSize,
   commandDetails,
   errorDetails,
+  markerDetailCut,
   noticeDetails,
   unknownDetails,
 } from '../../src/features/chat/item-details';
@@ -80,12 +81,48 @@ describe('command details', () => {
     expect(item.kind === 'command' && commandDetails(item)).toEqual({
       args: 'first\nsecond',
       output: 'Output',
+      outputCut: false,
     });
   });
 
   it('has nothing to open for a command without output', () => {
     const item = itemOf(e.command('c', 1, '/cost', null));
     expect(item.kind === 'command' && commandDetails(item)).toBeNull();
+  });
+
+  it('says an output the daemon cut is shown in part (28.48)', () => {
+    const cut = itemOf(e.command('c', 1, '!', 'ls', 'head of it', { output_cut: true }));
+    expect(cut.kind === 'command' && commandDetails(cut)).toMatchObject({ outputCut: true });
+    // The output of a named command arrives in a later record, with its own flag.
+    const later = itemOf(
+      e.command('c', 1, '!', 'make', null),
+      e.command('o', 2, null, null, 'head of it', { output_cut: true }),
+    );
+    expect(later.kind === 'command' && commandDetails(later)).toMatchObject({
+      output: 'head of it',
+      outputCut: true,
+    });
+    const whole = itemOf(e.command('c', 1, '!', 'ls', 'x'.repeat(4096), { output_cut: false }));
+    expect(whole.kind === 'command' && commandDetails(whole)).toMatchObject({ outputCut: false });
+  });
+
+  it('reads an output that fills its bound as cut on a host before 28.48', () => {
+    const full = itemOf(e.command('c', 1, '!', 'ls', 'x'.repeat(4094)));
+    expect(full.kind === 'command' && commandDetails(full)).toMatchObject({ outputCut: true });
+    const short = itemOf(e.command('c', 1, '!', 'ls', 'x'.repeat(4092)));
+    expect(short.kind === 'command' && commandDetails(short)).toMatchObject({ outputCut: false });
+  });
+});
+
+describe('compaction summary details', () => {
+  it('says a summary the daemon cut is shown in part (28.48)', () => {
+    const summary = (detail: string, extra = {}) =>
+      e.marker('s', 1, 'compact_summary', detail, extra);
+    expect(markerDetailCut(summary('Short', { detail_cut: true }))).toBe(true);
+    expect(markerDetailCut(summary('Short', { detail_cut: false }))).toBe(false);
+    // A host before 28.48 sends no flag: a summary that fills its 16 KiB bound reads as cut.
+    expect(markerDetailCut(summary('s'.repeat(16 * 1024 - 2)))).toBe(true);
+    expect(markerDetailCut(summary('Short'))).toBe(false);
   });
 });
 

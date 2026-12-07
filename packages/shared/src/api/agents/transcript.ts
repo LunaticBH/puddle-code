@@ -184,6 +184,8 @@ const commandEntrySchema = z.object({
   name: nullableText(L.commandNameChars),
   args: nullableText(L.commandArgsBytes),
   output_head: nullableText(L.commandOutputBytes),
+  /** True when `output_head` is only the head of the output (28.48). Absent from older hosts. */
+  output_cut: z.boolean().optional(),
 });
 
 export const transcriptMarkerSchema = z.enum([
@@ -203,6 +205,11 @@ const markerEntrySchema = z.object({
   kind: z.literal('marker'),
   marker: transcriptMarkerSchema,
   detail: nullableText(L.markerDetailBytes),
+  /**
+   * True when `detail` is only the head of a compaction summary (28.48). Sent
+   * on `compact_summary` markers only, and absent from older hosts.
+   */
+  detail_cut: z.boolean().optional(),
 });
 
 const errorEntrySchema = z.object({

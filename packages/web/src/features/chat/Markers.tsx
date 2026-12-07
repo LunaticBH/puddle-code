@@ -11,7 +11,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { ChatTurn } from './state/turns';
-import { ChatDisclosure } from './ChatDisclosure';
+import { ChatDisclosure, CutLine } from './ChatDisclosure';
+import { markerDetailCut } from './item-details';
 import { LazyAssistantText } from './lazy-assistant-text';
 import { markerTitle, markerView, type MarkerGlyph } from './marker-view';
 
@@ -70,6 +71,11 @@ export function MarkerTurn({ turn }: { turn: ChatTurn }) {
               <div className="mx-auto w-full max-w-[40rem] text-left text-sm">
                 <LazyAssistantText source={summary} />
               </div>
+              {item.kind === 'marker' && markerDetailCut(item.entry) ? (
+                <div className="mx-auto w-full max-w-[40rem] text-left">
+                  <CutLine />
+                </div>
+              ) : null}
             </ChatDisclosure>
           );
         return (

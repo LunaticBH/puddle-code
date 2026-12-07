@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Disclosure } from '../../components/ui/disclosure';
 import { cn } from '../../lib/utils';
+import { TOOL_TEXT } from './tool-summary';
 
 /**
  * One of the chat's secondary items with its details behind the shared
@@ -47,6 +48,15 @@ export function ChatDisclosure({
         <div className="mt-1.5 flex min-w-0 flex-col gap-2 pl-[1.125rem]">{children}</div>
       ) : null}
     </Disclosure>
+  );
+}
+
+/** Says the details above are only the part the daemon kept. */
+export function CutLine() {
+  return (
+    <p data-chat-cut="" className="text-fg-muted">
+      {TOOL_TEXT.cut}
+    </p>
   );
 }
 

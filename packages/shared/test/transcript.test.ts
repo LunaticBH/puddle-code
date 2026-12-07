@@ -116,6 +116,15 @@ describe('transcriptEntrySchema', () => {
     );
   });
 
+  it('keeps the optional command and summary cut flags of 28.48', () => {
+    const command = { ...fixtures.command, output_head: 'out', output_cut: true };
+    expect(transcriptEntrySchema.parse(command)).toEqual(command);
+    const summary = { ...fixtures.marker, marker: 'compact_summary', detail_cut: false };
+    expect(transcriptEntrySchema.parse(summary)).toEqual(summary);
+    expect(transcriptEntrySchema.parse(fixtures.command)).not.toHaveProperty('output_cut');
+    expect(transcriptEntrySchema.parse(fixtures.marker)).not.toHaveProperty('detail_cut');
+  });
+
   it('refuses strings over their bound', () => {
     const over = (max: number) => 'x'.repeat(max + 1);
     const part = (type: string, max: number) => ({ type, text: over(max), bytes: 1, cut: true });

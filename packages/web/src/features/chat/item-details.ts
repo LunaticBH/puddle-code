@@ -1,4 +1,4 @@
-import type { TranscriptEntry } from '@puddle/shared';
+import { TRANSCRIPT_LIMITS, type TranscriptEntry } from '@puddle/shared';
 import type { ChatItem } from './state/turns';
 
 /**
@@ -56,13 +56,39 @@ export function noticeDetails(entry: EntryOf<'notice'>): string | null {
   return entry.text_head.trim().includes('\n') ? entry.text_head : null;
 }
 
-/** A command's arguments when they run over one line and its output, or null. */
+const encoder = new TextEncoder();
+
+/**
+ * Whether a text the daemon cut to `maxBytes` is only a head. A 28.48 host
+ * says so. An older one sends no flag, and its cut stops within three bytes of
+ * the bound, so a text that fills the bound reads as cut. That can call a
+ * whole text of exactly that size cut, never a cut one whole.
+ */
+function headCut(text: string, flag: boolean | undefined, maxBytes: number): boolean {
+  if (flag !== undefined) return flag;
+  return encoder.encode(text).length > maxBytes - 4;
+}
+
+/**
+ * A command's arguments when they run over one line and its output, or null.
+ * `outputCut` when the output is only its head. The output comes from the
+ * command's last record, which also carries the flag.
+ */
 export function commandDetails(
   item: Extract<ChatItem, { kind: 'command' }>,
-): { args: string | null; output: string | null } | null {
+): { args: string | null; output: string | null; outputCut: boolean } | null {
   const args = item.args?.trim().includes('\n') ? item.args : null;
   const output = item.output_head || null;
-  return args === null && output === null ? null : { args, output };
+  if (args === null && output === null) return null;
+  const flag = item.entries.at(-1)?.output_cut;
+  const outputCut = output !== null && headCut(output, flag, TRANSCRIPT_LIMITS.commandOutputBytes);
+  return { args, output, outputCut };
+}
+
+/** Whether a compaction summary's text is only its head. */
+export function markerDetailCut(entry: EntryOf<'marker'>): boolean {
+  if (entry.detail === null) return false;
+  return headCut(entry.detail, entry.detail_cut, TRANSCRIPT_LIMITS.markerDetailBytes);
 }
 
 /** The type, count and size of records the chat cannot show, or null for other items. */

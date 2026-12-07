@@ -1,6 +1,6 @@
 import type { ChatItem } from './state/turns';
 import { ActivityGroup } from './ActivityGroup';
-import { ChatDisclosure, DetailText } from './ChatDisclosure';
+import { ChatDisclosure, CutLine, DetailText } from './ChatDisclosure';
 import { UnknownEntry } from './UnknownEntry';
 import { commandDetails, errorDetails, noticeDetails } from './item-details';
 import { secondaryLine } from './presentation';
@@ -38,6 +38,7 @@ export function SecondaryItem({
         >
           {details.args ? <DetailText label="Arguments" text={details.args} /> : null}
           {details.output ? <DetailText label="Output" text={details.output} /> : null}
+          {details.outputCut ? <CutLine /> : null}
         </ChatDisclosure>
       );
     }

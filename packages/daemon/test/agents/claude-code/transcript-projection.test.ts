@@ -525,7 +525,15 @@ describe('markers', () => {
       kind: 'marker',
       marker: 'compact_summary',
       detail: 'This session is being continued from a synthetic summary.',
+      detail_cut: false,
     });
+  });
+
+  it('says when a compaction summary was cut to its head (28.48)', () => {
+    const long = `Synthetic summary. ${'s'.repeat(17 * 1024)}`;
+    const summary = only(t.user(long, { extra: { isCompactSummary: true } }));
+    expect(summary).toMatchObject({ marker: 'compact_summary', detail_cut: true });
+    expect(Buffer.byteLength((summary as { detail: string }).detail)).toBe(16 * 1024);
   });
 
   it('projects one interrupt indicator for an interrupted tool result and its note', () => {
@@ -589,6 +597,18 @@ describe('commands and notices', () => {
     expect(
       only(t.user([textBlock('<bash-stdout></bash-stdout><bash-stderr>boom</bash-stderr>')])),
     ).toMatchObject({ kind: 'command', name: null, output_head: 'boom' });
+  });
+
+  it('says when a command output was cut to its head (28.48)', () => {
+    const long = 'o'.repeat(5000);
+    const cut = only(t.user(`<bash-stdout>${long}</bash-stdout><bash-stderr></bash-stderr>`));
+    expect(cut).toMatchObject({ kind: 'command', output_head: 'o'.repeat(4096), output_cut: true });
+    const whole = only(t.user('<local-command-stdout>short</local-command-stdout>'));
+    expect(whole).toMatchObject({ output_head: 'short', output_cut: false });
+    expect(only(t.user('<bash-input>ls</bash-input>'))).toMatchObject({
+      output_head: null,
+      output_cut: false,
+    });
   });
 
   it('projects a task notification and a queued command', () => {
