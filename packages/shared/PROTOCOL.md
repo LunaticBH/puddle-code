@@ -1804,6 +1804,33 @@ answered `refused`, and `already` without a record or after retirement), and
 `shutdown` closes the pipe and leaves every owner running. Nothing connects to it yet:
 the daemon's selection and dispatch through it arrive in stage 2's last package.
 
+## Private Windows installation records
+
+The native Windows port (stage 4, S4-5) keeps install.sh's installation records on
+Windows hosts. None is a wire shape, so neither protocol changes. The primitives live in
+`shared/src/node/installation/windows/` and are exported from
+`@puddle/shared/node/platform`.
+
+- The selectors `bin\current` and `bin\runtime-current` are directory junctions to a
+  generation directly under `bin\versions` (`<release>~<suffix>`). A change creates
+  `<selector>.new-<random>`, removes the old junction with a non-recursive `rmdir`, then
+  renames the new one into place, all under the install lock. Each lock acquisition first
+  repairs an interrupted change: leftovers beside a selector are removed, one valid leftover
+  for a missing selector is completed, and anything else refuses. Readers retry a missing
+  or changing selector three times 50 ms apart and refuse a link that is not a junction
+  into `bin\versions`. A target naming a fixed-version tree without `~` reads as a
+  fork-era home.
+- The install lock is the permanent file `bin\.install-lock`, opened with libuv's
+  exclusive-share flag (`0x10000000`) and never unlinked. Busy opens are retried for about
+  two seconds before refusing. Children do not inherit it.
+- The supervision marker `supervisor` holds `task` or `detached`. It is read without an
+  owner or mode check, refusing a reparse point and a file replaced between lstat and open.
+- The stage receipt `.puddle-stage.json` keeps record format 1. The Windows tree digest
+  hashes each entry as `[name, type, reparse, size]` with no mode bits, where `reparse` is
+  whether the entry is a junction or symbolic link and a link hashes its normalised target.
+  The root hashes `['', 'directory', false, null]`. Receipts are never compared across
+  operating systems. With a POSIX platform the port gives install.sh's digest and bytes.
+
 ## Remote transport
 
 `REMOTE_PROTOCOL_VERSION = 5` versions the separate service/connector/browser

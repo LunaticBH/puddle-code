@@ -3,6 +3,7 @@ import { closeSync, constants, fstatSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:os';
 import { initialisePrivateHome, privateDirectory } from '@puddle/shared/node';
+import { acquireWindowsInstallLock } from '@puddle/shared/node/platform';
 
 /**
  * Share scripts/install.sh's permanent inode and inherited flock. Never unlink it:
@@ -73,4 +74,20 @@ export function acquireInstallationLock(home: string) {
       closeSync(descriptor);
     },
   };
+}
+
+/**
+ * The installation lock for a host platform (stage 4 plan, S4-5). POSIX
+ * returns acquireInstallationLock's flock lock unchanged. Windows returns
+ * the shared exclusive-share file lock on the same `bin\.install-lock`,
+ * which also repairs an interrupted selector change. Unlike flock, children
+ * do not inherit it.
+ */
+export function acquireInstallationLockFor(
+  home: string,
+  hostPlatform: NodeJS.Platform = process.platform,
+): { descriptor: number; release(): void } {
+  if (hostPlatform !== 'win32') return acquireInstallationLock(home);
+  const lock = acquireWindowsInstallLock(home);
+  return { descriptor: lock.descriptor, release: () => lock.release() };
 }

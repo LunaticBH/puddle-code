@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { inspectHostRemoval, updateWorkerExecutables } from '@puddle/shared/node/host-control';
+import { readSelector } from '@puddle/shared/node/platform';
 import { disposeCompilationCommands, runCompilationCommand } from '../../compilation/process.js';
 import { startSelectedDaemon } from '../startup/daemon.js';
 import { restoreRemovedHostServices } from '../removal/restoration/execute.js';
@@ -47,7 +48,9 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
     if (
       paths.entry_path !== entry ||
       paths.node_path !== realpathSync(process.execPath) ||
-      realpathSync(join(home, 'bin/current')) !== paths.release_path
+      (process.platform === 'win32'
+        ? readSelector(home, 'current').path
+        : realpathSync(join(home, 'bin/current'))) !== paths.release_path
     )
       throw new Error('Host management must use its own selected release');
     const run: typeof runCompilationCommand = (command) => {

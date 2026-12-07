@@ -631,6 +631,13 @@ An existing legacy directory lock remains ambiguous and is never removed automat
 symlinks, hardlinks, non-private files and unexpected contents also refuse acquisition.
 Removal/purge must preserve this exclusion alongside runtime references; that wider
 lifecycle audit and platform acceptance remain release gates.
+Native Windows hosts (in development, stage 4) keep these rules with Windows primitives
+that no product flow calls yet: the selectors are directory junctions changed in two
+steps under the lock and repaired on every acquisition, the lock is the same permanent
+`bin\.install-lock` held with an exclusive share mode (children do not inherit it, so
+staging uses private random directories), the supervision marker holds `task` or
+`detached`, and the stage receipt's Windows tree digest omits mode bits and flags reparse
+points (PROTOCOL.md, "Private Windows installation records").
 Authenticated readiness is shared by launchers, SSH attachment and stopped-host explicit
 upgrades. Lost startup replies cause observation without another start or bootstrap
 fallback. Different compatible release versions remain valid. Explicit startup and

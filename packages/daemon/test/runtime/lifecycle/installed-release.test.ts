@@ -15,31 +15,26 @@ function home() {
   return directory;
 }
 
-// Windows: stage 4 (installation). The release fixture swaps its selector symlink
-// by rename, which Windows refuses (EPERM).
-it.skipIf(process.platform === 'win32')(
-  'resolves each selection into a complete immutable build and retains previous paths',
-  () => {
-    const directory = home();
-    const first = runtimeRelease(directory);
-    const second = runtimeRelease(directory, '2.3.4', '1.9');
-    first.select();
-    const pinned = resolveInstalledRuntimeRelease(directory);
-    second.select();
-    expect(pinned).toEqual({
-      build: '1.2.3',
-      protocol: { major: 1, minor: 0 },
-      releasePath: first.release,
-      nodePath: join(first.release, 'bin', 'node'),
-      entryPath: join(first.release, 'daemon', 'puddler.mjs'),
-    });
-    expect(resolveInstalledRuntimeRelease(directory)).toMatchObject({
-      build: '2.3.4',
-      protocol: { major: 1, minor: 9 },
-      releasePath: second.release,
-    });
-  },
-);
+it('resolves each selection into a complete immutable build and retains previous paths', () => {
+  const directory = home();
+  const first = runtimeRelease(directory);
+  const second = runtimeRelease(directory, '2.3.4', '1.9');
+  first.select();
+  const pinned = resolveInstalledRuntimeRelease(directory);
+  second.select();
+  expect(pinned).toEqual({
+    build: '1.2.3',
+    protocol: { major: 1, minor: 0 },
+    releasePath: first.release,
+    nodePath: join(first.release, 'bin', 'node'),
+    entryPath: join(first.release, 'daemon', 'puddler.mjs'),
+  });
+  expect(resolveInstalledRuntimeRelease(directory)).toMatchObject({
+    build: '2.3.4',
+    protocol: { major: 1, minor: 9 },
+    releasePath: second.release,
+  });
+});
 
 it.each(['missing', 'major', 'malformed', 'oversized', 'external-node', 'external-selector'])(
   'rejects a %s runtime selection before any launch',

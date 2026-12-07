@@ -92,3 +92,43 @@ export {
   type SupervisorAnswer,
   type SupervisorRequestOptions,
 } from './windows-supervision.js';
+export {
+  generationPath,
+  isGenerationName,
+  isLegacyReleaseName,
+  selectorPath,
+  windowsInstallLayout,
+  type WindowsInstallLayout,
+  type WindowsSelector,
+} from './installation/windows/layout.js';
+export {
+  normaliseJunctionTarget,
+  nodeSelectorFs,
+  publishSelector,
+  readSelector,
+  repairSelectors,
+  WindowsSelectorError,
+  type HeldInstallLock,
+  type ReadSelectorOptions,
+  type SelectedGeneration,
+  type SelectorFs,
+  type SelectorRepair,
+  type WindowsSelectorFailure,
+} from './installation/windows/selector.js';
+export {
+  acquireWindowsInstallLock,
+  WINDOWS_EXCLUSIVE_OPEN,
+  WindowsInstallLockBusyError,
+  type WindowsInstallLock,
+  type WindowsInstallLockOptions,
+} from './installation/windows/lock.js';
+export {
+  createStageReceipt,
+  hashStageTree,
+  STAGE_LIMITS,
+  STAGE_RECEIPT_MARKER,
+  verifyStageReceipt,
+  type StageLimits,
+  type StageReceiptInput,
+  type StageReceiptOptions,
+} from './installation/windows/receipt.js';

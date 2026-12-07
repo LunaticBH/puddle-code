@@ -63,6 +63,7 @@ packages/daemon/test/helpers/process-guard.test.ts
 packages/daemon/test/host/execution-stops.test.ts
 packages/daemon/test/host/installation/boot.test.ts
 packages/daemon/test/host/installation/collection/rollback.test.ts
+packages/daemon/test/host/installation/windows-lock.test.ts
 packages/daemon/test/host/lifecycle/admission.test.ts
 packages/daemon/test/host/lifecycle/background.test.ts
 packages/daemon/test/host/lifecycle/shutdown.test.ts
@@ -75,6 +76,7 @@ packages/daemon/test/host/startup/posix-supervision-invariance.test.ts
 packages/daemon/test/host/supervision/inspection.test.ts
 packages/daemon/test/host/supervision/removed.test.ts
 packages/daemon/test/host/supervision/stopped.test.ts
+packages/daemon/test/host/supervision/windows-marker.test.ts
 packages/daemon/test/http/accounts-routes.test.ts
 packages/daemon/test/http/app.test.ts
 packages/daemon/test/http/compilation-routes.test.ts
@@ -288,6 +290,7 @@ packages/daemon/test/sessions/native-background.test.ts
 packages/daemon/test/sessions/native-creation.test.ts
 packages/daemon/test/sessions/onboarding-shutdown.test.ts
 packages/daemon/test/sessions/onboarding.test.ts
+packages/daemon/test/sessions/runtime/inspection.test.ts
 packages/daemon/test/sessions/session-service.test.ts
 packages/daemon/test/sessions/shared-sessions.test.ts
 packages/daemon/test/sessions/terminal-agent-monitor.test.ts

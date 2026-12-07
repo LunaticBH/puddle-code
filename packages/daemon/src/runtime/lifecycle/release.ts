@@ -5,6 +5,7 @@ import {
   parseHostReleaseVersion,
   parseReleaseProtocol,
 } from '@puddle/shared';
+import { readSelector } from '@puddle/shared/node/platform';
 import { readReleaseText } from '../../host/releases/files.js';
 
 /**
@@ -21,7 +22,13 @@ export function resolveInstalledRuntimeRelease(
   platform: NodeJS.Platform = process.platform,
 ) {
   const versions = realpathSync(join(home, 'bin', 'versions'));
-  const releasePath = realpathSync(join(home, 'bin', 'runtime-current'));
+  // A Windows selector is a junction, read through readSelector so a change
+  // in progress (two steps there) is ridden out and a foreign link refused.
+  // The real filesystem decides, not the injected platform.
+  const releasePath =
+    process.platform === 'win32'
+      ? readSelector(home, 'runtime-current').path
+      : realpathSync(join(home, 'bin', 'runtime-current'));
   if (dirname(releasePath) !== versions)
     throw new Error('Runtime selector is outside installed releases');
   const build = parseHostReleaseVersion(readReleaseText(join(releasePath, 'VERSION'), 129));
