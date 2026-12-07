@@ -297,6 +297,7 @@ export function ChatPane({
     session,
     readOnly,
     entries: snapshot.entries,
+    atEnd: snapshot.atEnd,
     tail: snapshot.tail,
     onSent: goLatest,
   });

@@ -13,8 +13,8 @@ import { browserScope } from '../../../lib/transport/browser-transport';
  *
  * Matching is by normalised text, against user entries that were not already
  * shown with the same text at the send and are not older than the newest
- * entry shown then (both are host times, so the browser's clock never
- * matters). Unconfirmed (R16, R17): that Claude writes a pasted message as a
+ * record at the send, shown or not (both are host times, so the browser's
+ * clock never matters). Unconfirmed (R16, R17): that Claude writes a pasted message as a
  * user record with the same text, rather than a "Pasted text" placeholder.
  * If it does not, the bubble turns overdue after 30 s and the owner checks
  * the terminal, which loses nothing.
@@ -37,8 +37,15 @@ const pendingSchema = z.object({
   sentAt: z.number().finite(),
   /** Claude was working at the send, so its TUI queued the message. */
   queued: z.boolean(),
-  /** The host time of the newest entry shown at the send. */
+  /** The host time of the newest record at the send. */
   baselineAt: z.string().max(64).nullable(),
+  /**
+   * The newest record at the send was not among the entries shown then, so
+   * an entry must be strictly newer than the baseline to match.
+   */
+  strict: z.boolean().optional(),
+  /** "Send after it": the terminal's own draft that this message joined. */
+  after: z.string().min(1).max(PENDING_LIMITS.textChars).optional(),
   /** User entries with the same text that were already shown at the send. */
   seen: z.array(z.string().max(256)).max(PENDING_LIMITS.seenIds),
   /** When Claude was first seen waiting (or stopped) since the send or its last turn. */
@@ -104,20 +111,62 @@ function timeOf(at: string | null): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+/**
+ * Whether a shown user text is this message. A message sent with "Send after
+ * it" joined the terminal's own draft in one submission, and the paste landed
+ * at the TUI's caret, which may sit inside that draft. It matches an entry
+ * that is the draft once the message's own text is taken out of it, wherever
+ * it sits.
+ */
+function sameMessage(
+  message: { text: string; after?: string },
+  shown: { text: string; cut: boolean },
+): boolean {
+  const wanted = normaliseMessage(message.text);
+  if (message.after === undefined)
+    return shown.text === wanted || (shown.cut && wanted.startsWith(shown.text));
+  const draft = normaliseMessage(message.after);
+  if (shown.cut && normaliseMessage(`${draft} ${wanted}`).startsWith(shown.text)) return true;
+  if (wanted.length === 0) return false;
+  for (let at = shown.text.indexOf(wanted); at !== -1; at = shown.text.indexOf(wanted, at + 1)) {
+    const rest = `${shown.text.slice(0, at)} ${shown.text.slice(at + wanted.length)}`;
+    if (normaliseMessage(rest) === draft) return true;
+  }
+  return false;
+}
+
+/**
+ * The record for a message about to be written, or null when the newest
+ * record's time is unknown. The baseline is the newest of the entries shown
+ * and the host's newest record (`newestAt`, the transcript tail's `last_at`):
+ * a window scrolled away from the end lacks the newest records, and an older
+ * identical message loaded after the send must not match. When the newest
+ * record was not shown, an entry must be strictly newer to match, because an
+ * identical one at that very time cannot be told apart.
+ */
 export function createPending({
   id,
   text,
   now,
   status,
   entries,
+  atEnd,
+  newestAt,
+  after,
 }: {
   id: string;
   text: string;
   now: number;
   status: SessionStatus;
   entries: readonly TranscriptEntry[];
-}): PendingMessage {
-  const wanted = normaliseMessage(text);
+  /** The entries shown reach the transcript's end. */
+  atEnd: boolean;
+  /** The host time of the transcript's newest record, or null. */
+  newestAt: string | null;
+  /** "Send after it": the terminal draft this message joins. */
+  after?: string;
+}): PendingMessage | null {
+  const message = after === undefined ? { text } : { text, after };
   const seen: string[] = [];
   let baselineAt: string | null = null;
   let baseline: number | null = null;
@@ -128,16 +177,24 @@ export function createPending({
       baselineAt = entry.at;
     }
     const shown = userText(entry);
-    if (shown && (shown.text === wanted || (shown.cut && wanted.startsWith(shown.text))))
-      seen.push(entry.id);
+    if (shown && sameMessage(message, shown)) seen.push(entry.id);
+  }
+  const newest = timeOf(newestAt);
+  if (!atEnd && newest === null) return null;
+  let strict = !atEnd;
+  if (newest !== null && (baseline === null || newest > baseline)) {
+    baseline = newest;
+    baselineAt = newestAt;
+    strict = true;
   }
   const queued = status === 'running';
   return {
     id,
-    text,
+    ...message,
     sentAt: now,
     queued,
     baselineAt,
+    ...(strict ? { strict } : {}),
     seen: seen.slice(-PENDING_LIMITS.seenIds),
     waitingSince: waits(status) ? now : null,
   };
@@ -160,15 +217,15 @@ export function matchPending(
   const kept: PendingMessage[] = [];
   const matched: string[] = [];
   for (const message of pending) {
-    const wanted = normaliseMessage(message.text);
     const baseline = timeOf(message.baselineAt);
     const found = entries.find((entry) => {
       if (claimed.has(entry.id) || message.seen.includes(entry.id)) return false;
       const shown = userText(entry);
-      if (!shown || shown.text.length === 0) return false;
-      if (shown.text !== wanted && !(shown.cut && wanted.startsWith(shown.text))) return false;
+      if (!shown || shown.text.length === 0 || !sameMessage(message, shown)) return false;
       const at = timeOf(entry.at);
-      return baseline === null || at === null || at >= baseline;
+      if (baseline === null) return true;
+      if (message.strict === true) return at !== null && at > baseline;
+      return at === null || at >= baseline;
     });
     if (found) {
       claimed.add(found.id);
@@ -213,7 +270,11 @@ export function nextOverdue(pending: readonly PendingMessage[], now: number): nu
   return next;
 }
 
-/** "Put back in the composer": the bubble goes and its text returns before the field's. */
+/**
+ * "Put back in the composer": the bubble goes and its text returns before the
+ * field's. Only the chat's own text comes back, never the terminal draft a
+ * "Send after it" joined, which stays the terminal's.
+ */
 export function putBack(
   pending: readonly PendingMessage[],
   id: string,

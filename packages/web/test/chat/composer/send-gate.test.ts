@@ -3,6 +3,7 @@ import {
   CHAT_SEND_TEXT,
   chatSendGate,
   messageProblem,
+  pasteAfterDraft,
   type ChatSendGateInput,
 } from '../../../src/features/chat/composer/send-gate';
 
@@ -71,6 +72,10 @@ describe('the send gate', () => {
     expect(chatSendGate({ ...open, guard: { state: 'unknown' }, sendAfterDraft: true }).send).toBe(
       false,
     );
+  });
+
+  it('separates the message from the terminal draft it follows', () => {
+    expect(pasteAfterDraft('the rest')).toBe(' the rest');
   });
 
   it('is disabled while the terminal is not ready, keeping the draft', () => {

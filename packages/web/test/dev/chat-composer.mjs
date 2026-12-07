@@ -107,7 +107,7 @@ try {
   await field.fill('the rest');
   await reason.locator('[data-chat-send-action="send-after"]').click();
   await page.waitForFunction(() => window.chatToggleFixture.writes().length === 3);
-  assert.equal((await writes())[2], PASTE('the rest'));
+  assert.equal((await writes())[2], PASTE(' the rest'));
 
   // A status flip to `starting` closes Send and keeps the draft.
   await call('output', idle);

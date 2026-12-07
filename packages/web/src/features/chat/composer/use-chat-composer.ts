@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { Session, TranscriptEntry, TranscriptTail } from '@puddle/shared';
 import { sendTerminalInput, useTerminalInputReady } from '../../terminal/input/input';
 import { useSessionAction } from '../../../lib/queries/queries';
-import { chatSendGate, messageProblem, CHAT_SEND_TEXT } from './send-gate';
+import { chatSendGate, messageProblem, pasteAfterDraft, CHAT_SEND_TEXT } from './send-gate';
 import { useComposerDraft } from './use-composer-draft';
 import { useDraftGuard } from './use-draft-guard';
 import { usePendingMessages } from './use-pending';
@@ -38,12 +38,15 @@ export function useChatComposer({
   session,
   readOnly,
   entries,
+  atEnd,
   tail,
   onSent,
 }: {
   session: Session;
   readOnly: boolean;
   entries: readonly TranscriptEntry[];
+  /** The entries shown reach the transcript's end. */
+  atEnd: boolean;
   tail: TranscriptTail | null;
   /** The message was written: the pane goes to the newest message. */
   onSent?: () => void;
@@ -83,8 +86,9 @@ export function useChatComposer({
   const canSend = gate.send && problem === null && !busy && !pending.full;
 
   // The latest values for the send, which awaits the guard.
-  const latest = useRef({ gateFor, guard, session, entries, full: pending.full });
-  latest.current = { gateFor, guard, session, entries, full: pending.full };
+  const newestAt = tail?.last_at ?? null;
+  const latest = useRef({ gateFor, guard, session, entries, atEnd, newestAt, full: pending.full });
+  latest.current = { gateFor, guard, session, entries, atEnd, newestAt, full: pending.full };
 
   const send = useCallback(
     async (after: string | null = null) => {
@@ -100,11 +104,22 @@ export function useChatComposer({
         const screen = await read();
         const now = latest.current;
         if (!now.gateFor(screen, after).send || draft.draftRef.current !== text) return;
-        const record = pending.add(text, now.session.status, now.entries);
-        if (!record) return;
+        const record = pending.add({
+          text,
+          status: now.session.status,
+          entries: now.entries,
+          atEnd: now.atEnd,
+          newestAt: now.newestAt,
+          ...(after === null ? {} : { after }),
+        });
+        if (!record) {
+          if (!now.full) setMessage(CHAT_SEND_TEXT.loading);
+          return;
+        }
         draft.save('');
         try {
-          await sendTerminalInput(now.session.id, TERM, text, true);
+          const data = after === null ? text : pasteAfterDraft(text);
+          await sendTerminalInput(now.session.id, TERM, data, true);
           onSent?.();
         } catch (error) {
           // Nothing reached Claude, or nothing certain did: the text goes back.

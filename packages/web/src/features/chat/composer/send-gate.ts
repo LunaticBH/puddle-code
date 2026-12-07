@@ -26,6 +26,7 @@ export const CHAT_SEND_TEXT = Object.freeze({
   tooLong: 'This message is too long for the chat. Use the terminal or attach it as a file.',
   slash: 'Commands that open a menu need the terminal.',
   full: 'Wait for the messages above to reach the conversation.',
+  loading: 'Wait for the newest messages to load, then send again.',
 });
 
 export type ChatSendAction = 'show-terminal' | 'send-after';
@@ -97,6 +98,17 @@ export function chatSendGate(input: ChatSendGateInput): ChatSendGate {
       ? gate(true, null)
       : gate(false, { text: CHAT_SEND_TEXT.draft, actions: ['show-terminal', 'send-after'] });
   return gate(false, { text: CHAT_SEND_TEXT.unknown, actions: ['show-terminal'] });
+}
+
+/**
+ * The text "Send after it" pastes: a space in front, so the terminal's draft
+ * and the message do not run together. The draft guard reads the draft
+ * without its trailing spaces, so the space is always added. The paste lands
+ * at the TUI's caret, wherever the owner left it, and `pending.ts` matches
+ * the joined message wherever the paste landed.
+ */
+export function pasteAfterDraft(text: string): string {
+  return ` ${text}`;
 }
 
 /**

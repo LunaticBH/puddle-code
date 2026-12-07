@@ -57,17 +57,15 @@ export function usePendingMessages(
     return () => clearTimeout(timer);
   }, [pending, now]);
 
-  /** Records a message about to be written. Null when too many are pending. */
+  /**
+   * Records a message about to be written. Null when too many are pending, or
+   * when the window ends early and the transcript's newest time is unknown.
+   */
   const add = useCallback(
-    (text: string, sentStatus: SessionStatus, shown: readonly TranscriptEntry[]) => {
+    (input: Omit<Parameters<typeof createPending>[0], 'id' | 'now'>) => {
       if (current.current.length >= PENDING_LIMITS.count) return null;
-      const message = createPending({
-        id: crypto.randomUUID(),
-        text,
-        now: Date.now(),
-        status: sentStatus,
-        entries: shown,
-      });
+      const message = createPending({ ...input, id: crypto.randomUUID(), now: Date.now() });
+      if (!message) return null;
       commit([...current.current, message]);
       return message;
     },
