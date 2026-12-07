@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Server, Socket } from 'node:net';
@@ -13,6 +13,7 @@ import {
   ipcProof,
   jsonLines,
   listenPrivate,
+  readPrivateJson,
 } from '@puddle/shared/node';
 import { inspectHostLocally } from '../../src/lib/auth/host-inspection.js';
 import { relayHostControl } from '../../src/lib/auth/host-control-relay.js';
@@ -283,6 +284,45 @@ describe('the launcher pipe', () => {
       ).rejects.toThrow();
     }
     expect(stopped).toBe(0);
+  });
+
+  it('keeps a live Windows launcher reachable when a second one on its identity fails to bind', async () => {
+    const at = home();
+    const first = await startLauncher(at, 'local:test', invite, { platform: 'win32' });
+    cleanup.push(() => first.close());
+    await expect(
+      startLauncher(at, 'local:test', () => 'http://localhost:1/', { platform: 'win32' }),
+    ).rejects.toThrow();
+    await expect(requestInvitation(at, first.path, { platform: 'win32' })).resolves.toBe(invite());
+  });
+
+  it('reaches a Windows launcher started after another on its identity closed', async () => {
+    const at = home();
+    const first = await startLauncher(at, 'local:test', invite, { platform: 'win32' });
+    await first.close();
+    const next = 'http://localhost:7433/#invite=iv_next';
+    const second = await startLauncher(at, 'local:test', () => next, { platform: 'win32' });
+    cleanup.push(() => second.close());
+    await expect(requestInvitation(at, second.path, { platform: 'win32' })).resolves.toBe(next);
+  });
+
+  it("never removes a secret file that holds another launcher's secret", async () => {
+    const at = home();
+    const launcher = await startLauncher(at, 'local:test', invite, { platform: 'win32' });
+    const file = join(at, 'launcher-authority', digest(launcher.path) + '.json');
+    const successor = { secret: 'a'.repeat(64) };
+    atomicPrivateJson(file, successor);
+    await launcher.close();
+    expect(readPrivateJson(file)).toEqual(successor);
+  });
+
+  it('removes its own secret file when it closes', async () => {
+    const at = home();
+    const launcher = await startLauncher(at, 'local:test', invite, { platform: 'win32' });
+    const file = join(at, 'launcher-authority', digest(launcher.path) + '.json');
+    expect(existsSync(file)).toBe(true);
+    await launcher.close();
+    expect(existsSync(file)).toBe(false);
   });
 
   it('binds the launcher proof to its pipe', () => {

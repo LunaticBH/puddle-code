@@ -2550,3 +2550,32 @@ not run on Windows. `puddle kill` and `refresh` do not send `shutdown` yet. That
 Manual steps left: stop a real installed Windows daemon through its supervisor and scheduled task
 with `shutdown`, and check that runtime owners survive and the next start adopts them. Hold the
 host or launcher pipe from another account and check that the CLI refuses it.
+
+#### Review of S4-4
+
+An independent review of `133745b8..16989643` reported three findings.
+
+- Fixed: the Windows launcher wrote its pipe secret before binding the pipe and deleted the file
+  unconditionally after closing it. Frontends with the same identity share the pipe and the file,
+  so a second frontend that failed to bind overwrote the live one's secret (the live frontend
+  became unreachable), and a frontend that closed after a successor had bound deleted the
+  successor's secret. `startLauncher` now writes the secret only once it holds the pipe, and
+  `close()` removes the file before releasing the pipe and only when it still holds its own
+  secret. `cli/test/auth/proven-host.test.ts` gained four cases (24 now): a failed second launcher
+  leaves the first reachable, a launcher started after another closed is reachable, a file
+  holding another launcher's secret is never removed, and a launcher removes its own file. The
+  first and third failed before the fix.
+- Moved to S4-14: `host-control --inspect` reports a not-proven Windows host pipe as `rejected`,
+  which the client shows as `port_in_use`. The branch is not reached on win32 in S4-4 (local
+  inspection calls `inspectHostLocally` directly, and no POSIX helper command goes to a Windows
+  host). S4-14 owns the Windows host helper's message set and must give it a distinct reply.
+- Moved to S4-9 and S4-10: rotating the host pipe nonce on a definite wrong proof. It happens
+  under the install lock, which the installer (S4-9) and `puddle launch`/`kill`/`refresh` (S4-10)
+  hold. Both notes are in the plan's Deviations.
+
+Run on Windows after the fix: typecheck, lint and build pass. The shared tests pass (55 files,
+461 passed, 14 skipped). The daemon gate passed in three parts: 112 files and 846 tests, 111 files
+and 979 tests, 111 files and 799 tests, with no failure. The CLI list passed in two parts (25
+files and 225 tests, 24 files and 211 tests). The connector list passed (10 files, 52 tests). The
+guard reported only the known fake agent and conhost from `agents/agent-notifications`. No test
+process was left running, and the window watcher's log still holds only its first line.

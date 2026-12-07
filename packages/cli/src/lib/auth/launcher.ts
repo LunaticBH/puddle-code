@@ -54,7 +54,6 @@ export async function startLauncher(
   const onShutdown = platform === 'win32' ? options.onShutdown : undefined;
   const path = ipcPath(home, `launcher:${identity}`);
   const pipeSecret = platform === 'win32' ? secret() : undefined;
-  if (pipeSecret) atomicPrivateJson(secretFile(home, path), { secret: pipeSecret });
   const sockets = new Set<Socket>();
   const server = await listenPrivate(path, (socket) => {
     sockets.add(socket);
@@ -92,14 +91,40 @@ export async function startLauncher(
     socket.on('error', () => socket.destroy());
     socket.on('close', () => sockets.delete(socket));
   });
+  // Frontends with the same identity share the pipe and its secret file. The
+  // secret is written only once this instance holds the pipe, so a launcher
+  // that failed to bind never overwrites the live one's secret; a client that
+  // connects before the write fails safely on the missing file.
+  if (pipeSecret) {
+    try {
+      atomicPrivateJson(secretFile(home, path), { secret: pipeSecret });
+    } catch (err) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      throw err;
+    }
+  }
   return {
     path,
     close: async () => {
       for (const socket of sockets) socket.destroy();
+      // Removed while the pipe is still held, so no successor can have written
+      // its own secret yet, and only if the file still holds this instance's.
+      if (pipeSecret) removeOwnSecret(secretFile(home, path), pipeSecret);
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      if (pipeSecret) rmSync(secretFile(home, path), { force: true });
     },
   };
+}
+
+function removeOwnSecret(file: string, pipeSecret: string): void {
+  let stored: unknown;
+  try {
+    stored = readPrivateJson(file);
+  } catch {
+    return;
+  }
+  const value = (stored as { secret?: unknown } | null)?.secret;
+  if (typeof value === 'string' && digest(value) === digest(pipeSecret))
+    rmSync(file, { force: true });
 }
 
 export interface LauncherClientOptions {
