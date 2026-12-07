@@ -1779,3 +1779,41 @@ running.
 Not verified: MiKTeX is still not installed, so `--disable-installer` has not been seen to stop
 the dialogue in a real build, and latexmk's engine option has not been run with MiKTeX's Perl.
 MiKTeX's `bibtex` and `makeindex` still run without the flag.
+
+### Re-checks of S3-7, S3-8 and S3-9 (2026-12-07)
+
+Run after the three packages and all their review fixes, on the finished tip `fcc043c3`. This is
+also the whole-gate run that the S3-7 review fixes pointed to.
+
+Windows, on this machine at `fcc043c3`:
+
+- Typecheck, lint and build pass. The guard prints "product sources clean" with 102 test calls in
+  52 files left.
+- The shared tests pass (54 files, 446 tests passed, 14 skipped).
+- The two gate lists are identical and sorted (315 files).
+- Gate parts 2 and 3 pass on their first run (105 files each, 903 and 743 tests passed).
+  `windows-pty-teardown.test.ts` alone passes 24 of 24.
+- Gate part 1 failed once, on one case of `runtime/execution/agent.test.ts` ("stops a colliding
+  incoming runtime while the existing conversation keeps running"), which timed out after 60
+  seconds. No package in this batch touches that file or `runtime/execution`. The file then passed
+  6 of 6 alone, and part 1 passed on its second run (105 files, 708 tests passed, 40 skipped).
+  - This timeout is not explained. The run did not show which wait hung. The case has two waits
+    with no bound of their own: the exit of the losing owner, and the reopened client. The hook
+    call that should make the losing owner exit has a 5 second limit and its failure is swallowed,
+    so a call that was slow under load would leave the owner running and the case waiting. That
+    is a reading of the test, not something seen.
+  - Other test runs were using the machine at the time (a Linux suite under WSL).
+- The window watcher logged nothing from 22:46 on 2026-12-06 to the end of these runs.
+
+Linux, Ubuntu 24.04 under WSL2, at `fcc043c3`: install, typecheck, lint and build pass. The whole
+suite in five shards gave 6 failing files of 821 (786 passed, 29 skipped) and 7 failing tests
+(5813 passed, 249 skipped). All six are in the recorded baseline or its timing classes:
+`web test/ports/forward-link`, `huddle/authoring/executable`,
+`updates/continuity/legacy-transition`, `runtime/lifecycle/terminal-launch` (503
+`runtime_memory_unavailable`), `runtime/lifecycle/agent-launch` (a wait timeout) and
+`huddle/controller/removal` (`database is locked` at the host memory ledger). The fifth shard
+passed whole.
+
+Not covered: everything listed as not verified under S3-7, S3-8 and S3-9 above still stands. No
+real agent CLI other than Claude Code is installed here, MiKTeX, Conda, Jupyter and PowerShell 7
+are absent, and no junction was tried on a network volume.
