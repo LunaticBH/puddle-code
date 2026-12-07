@@ -1,13 +1,13 @@
 import { fileURLToPath } from 'node:url';
-import {
-  listWindowsProcesses,
-  stopWindowsProcessTree,
-  type WindowsProcess,
-  type WindowsProcessListOptions,
-} from '@puddle/shared/node/platform';
+import type { WindowsProcess } from '@puddle/shared/node/platform';
 import { isConptyHelper as isConptyHelperIn } from '../../src/pty/conpty-jobs.js';
 import { CONPTY_HELPER_CACHE } from './conpty-helper.global.js';
-import { onTeardown } from './teardowns.js';
+import {
+  isGenericWorkerHelper,
+  stopStrays as stopStraysIn,
+  type GuardProcesses,
+} from '../../../shared/test/helpers/process-guard/guard.js';
+import { onTeardown } from '../../../shared/test/helpers/process-guard/teardowns.js';
 
 /**
  * Keeps the daemon test suite from leaving processes behind (docs/windows.md,
@@ -15,7 +15,7 @@ import { onTeardown } from './teardowns.js';
  * daemon a test forgets to stop would run on after the suite.
  *
  * - Helpers that start PTYs, daemons or fake agents may register their
- *   teardown with `onTeardown` (teardowns.ts, re-exported here).
+ *   teardown with `onTeardown` (the shared teardowns.ts, re-exported here).
  *   `process-guard.setup.ts` runs every registered teardown after each test
  *   file, on every platform.
  * - On Windows that setup file then stops whatever the test file still left
@@ -28,7 +28,18 @@ import { onTeardown } from './teardowns.js';
  * Off Windows nothing here reads the process table or stops a process.
  */
 
-export { onTeardown, report, runTeardowns, teardownsRegistered } from './teardowns.js';
+export {
+  onTeardown,
+  report,
+  runTeardowns,
+  teardownsRegistered,
+} from '../../../shared/test/helpers/process-guard/teardowns.js';
+export {
+  describeProcess,
+  names,
+  stopNaming,
+  type GuardProcesses,
+} from '../../../shared/test/helpers/process-guard/guard.js';
 
 /** What stopPtys needs of a PtyManager (structural, so this module never loads node-pty). */
 export interface PtyOwner {
@@ -103,36 +114,12 @@ export function isConptyHelper(
 }
 
 /**
- * Helpers a worker keeps that end with it, not leaks: the process table's
- * PowerShell worker (which also idles out), the ConPTY helper and esbuild's
- * service.
+ * Helpers a worker keeps that end with it, not leaks: the shared guard's
+ * (the process table's PowerShell worker and esbuild's service) and the
+ * ConPTY helper.
  */
 export function isWorkerHelper(entry: WindowsProcess, directories?: HelperDirectories): boolean {
-  const name = entry.name.toLowerCase();
-  const line = entry.commandLine ?? '';
-  return (
-    (name === 'powershell.exe' &&
-      /-NonInteractive -ExecutionPolicy Bypass -Command -\s*$/i.test(line)) ||
-    isConptyHelper(entry, directories) ||
-    (name === 'esbuild.exe' && /\s--service=\S+/.test(line))
-  );
-}
-
-/**
- * One line naming a leftover process. Long enough to keep the temporary
- * directory inside the command line, which names the test that started it.
- */
-export function describeProcess(entry: WindowsProcess): string {
-  const line = (entry.commandLine ?? entry.name).replace(/\s+/g, ' ');
-  return `${entry.pid} parent ${entry.ppid} ${line.length > 600 ? `${line.slice(0, 597)}...` : line}`;
-}
-
-/** Where the guard reads the process table and how it ends a process; tests substitute both. */
-export interface GuardProcesses {
-  processes?: (options?: WindowsProcessListOptions) => Promise<WindowsProcess[]>;
-  terminate?: (pid: number) => void;
-  /** The process the guard runs in; this one by default. */
-  self?: number;
+  return isGenericWorkerHelper(entry) || isConptyHelper(entry, directories);
 }
 
 /**
@@ -142,102 +129,9 @@ export interface GuardProcesses {
  * child of the process that spawned the PTY, and every child daemon of the
  * test that started it.
  */
-export async function stopStrays(
+export function stopStrays(
   sinceMs: number,
   source: GuardProcesses = {},
 ): Promise<WindowsProcess[]> {
-  const processes = source.processes ?? listWindowsProcesses;
-  const selfPid = source.self ?? process.pid;
-  const table = await processes({ fresh: true });
-  const self = table.find((entry) => entry.pid === selfPid);
-  if (!self?.createdAtMs) return [];
-  const since = Math.max(sinceMs, self.createdAtMs);
-  const strays = table.filter(
-    (entry) =>
-      entry.ppid === selfPid &&
-      entry.createdAtMs !== null &&
-      entry.createdAtMs >= since &&
-      !isWorkerHelper(entry),
-  );
-  const stopped: WindowsProcess[] = [];
-  for (const stray of strays) {
-    stopped.push(
-      ...(await stopWindowsProcessTree(stray.pid, {
-        processes,
-        root: { createdAtMs: stray.createdAtMs },
-        ...(source.terminate ? { terminate: source.terminate } : {}),
-      })),
-    );
-  }
-  return stopped;
-}
-
-/**
- * A command line or path as `names` compares it: without case, every file
- * URL turned back into the path it holds (`file:///C:/a%20b` is `c:/a b`),
- * and every run of separators, of either kind, made one backslash. So the
- * forward-slash, doubled-backslash (JSON or C string escapes) and file URL
- * spellings of a path read alike.
- */
-function comparable(text: string): string {
-  return text
-    .replace(/file:\/\/\/?([^\s"']*)/gi, (_url, path: string) => {
-      try {
-        return decodeURIComponent(path);
-      } catch {
-        return path;
-      }
-    })
-    .toLowerCase()
-    .replace(/[\\/]+/g, '\\');
-}
-
-/**
- * Whether `commandLine` names `directory` or a path inside it: the whole
- * path, without case and whichever way its separators are written (see
- * `comparable`), ended by a separator, a quote, white space or the end of
- * the line. `C:\Temp\puddle-run-ab` is not named by `C:\Temp\puddle-run-abc`.
- */
-export function names(commandLine: string, directory: string): boolean {
-  const line = comparable(commandLine);
-  const marker = comparable(directory).replace(/\\$/, '');
-  if (marker === '') return false;
-  for (let at = line.indexOf(marker); at !== -1; at = line.indexOf(marker, at + 1)) {
-    const next = line.charAt(at + marker.length);
-    if (next === '' || /[\\"'\s]/.test(next)) return true;
-  }
-  return false;
-}
-
-/**
- * Windows: stops every process whose command line names `directory`, with
- * its descendants; resolves with what it stopped. Only a command line that
- * names the directory's whole path counts (`names`), so a developer's other
- * processes are never matched.
- */
-export async function stopNaming(
-  directory: string,
-  source: GuardProcesses = {},
-): Promise<WindowsProcess[]> {
-  const processes = source.processes ?? listWindowsProcesses;
-  const selfPid = source.self ?? process.pid;
-  const table = await processes({ fresh: true });
-  const named = table.filter(
-    (entry) =>
-      entry.pid !== selfPid && entry.commandLine != null && names(entry.commandLine, directory),
-  );
-  const stopped: WindowsProcess[] = [];
-  for (const entry of named) {
-    if (stopped.some((done) => done.pid === entry.pid && done.createdAtMs === entry.createdAtMs)) {
-      continue;
-    }
-    stopped.push(
-      ...(await stopWindowsProcessTree(entry.pid, {
-        processes,
-        root: { createdAtMs: entry.createdAtMs },
-        ...(source.terminate ? { terminate: source.terminate } : {}),
-      })),
-    );
-  }
-  return stopped;
+  return stopStraysIn(sinceMs, source, (entry) => isWorkerHelper(entry));
 }

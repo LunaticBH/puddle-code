@@ -19,5 +19,14 @@ export default defineConfig({
       ),
     },
   },
-  test: { name: 'connector', include: ['test/**/*.test.ts'], testTimeout: 20000 },
+  test: {
+    name: 'connector',
+    include: ['test/**/*.test.ts'],
+    testTimeout: 20000,
+    // No test may leave a process running or reach the real profile
+    // (shared/test/helpers/process-guard). Off Windows the global setup does
+    // nothing and the setup file only runs the teardowns helpers register.
+    globalSetup: ['../shared/test/helpers/process-guard/profile-run.global.ts'],
+    setupFiles: ['../shared/test/helpers/process-guard/setup.ts'],
+  },
 });

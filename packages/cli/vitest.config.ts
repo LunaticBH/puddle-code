@@ -21,5 +21,15 @@ export default defineConfig({
   // Tunnel/daemon suites spawn and probe real child processes. Unbounded file
   // parallelism starves those children on CI and turns readiness deadlines
   // into cascading false failures, even though each file passes in isolation.
-  test: { include: ['test/**/*.test.ts'], name: 'cli', testTimeout: 20000, hookTimeout: 60000 },
+  test: {
+    include: ['test/**/*.test.ts'],
+    name: 'cli',
+    testTimeout: 20000,
+    hookTimeout: 60000,
+    // No test may leave a process running or reach the real profile
+    // (shared/test/helpers/process-guard). Off Windows the global setup does
+    // nothing and the setup file only runs the teardowns helpers register.
+    globalSetup: ['../shared/test/helpers/process-guard/profile-run.global.ts'],
+    setupFiles: ['../shared/test/helpers/process-guard/setup.ts'],
+  },
 });

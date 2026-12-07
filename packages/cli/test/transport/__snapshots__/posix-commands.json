@@ -1,0 +1,865 @@
+{
+  "transport call sites": {
+    "installedVersion daemon": [
+      {
+        "op": "exec",
+        "command": "if [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/VERSION ]; then head -c 130 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/VERSION; else exit 3; fi"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "installedVersion daemon, legacy selector": [
+      {
+        "op": "exec",
+        "command": "if [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/VERSION ]; then head -c 130 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/VERSION; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "readlink \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "installedVersion runtime": [
+      {
+        "op": "exec",
+        "command": "if [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current/VERSION ]; then head -c 130 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current/VERSION; else exit 3; fi"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "install daemon from a tarball, gzip": [
+      {
+        "op": "copyTo",
+        "from": "<tarball>",
+        "to": ".puddle/cache/puddled-v1.2.3-linux-x64.tar.gz"
+      },
+      {
+        "op": "copyTo",
+        "from": "<tarball>.sha256",
+        "to": ".puddle/cache/puddled-v1.2.3-linux-x64.tar.gz.sha256"
+      },
+      {
+        "op": "exec",
+        "command": "command -v gzip >/dev/null"
+      },
+      {
+        "op": "exec",
+        "command": "script=$(gzip -dc) && printf '%s\\n' \"$script\" | sh -s -- '--version' '1.2.3' '--component' 'daemon' '--tarball' '.puddle/cache/puddled-v1.2.3-linux-x64.tar.gz' '--sums' '.puddle/cache/puddled-v1.2.3-linux-x64.tar.gz.sha256'",
+        "stdin": "<install.sh, gzip>"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "install runtime from a tarball, no gzip": [
+      {
+        "op": "copyTo",
+        "from": "<tarball>",
+        "to": ".puddle/cache/puddled-v1.2.3-linux-x64.tar.gz"
+      },
+      {
+        "op": "copyTo",
+        "from": "<tarball>.sha256",
+        "to": ".puddle/cache/puddled-v1.2.3-linux-x64.tar.gz.sha256"
+      },
+      {
+        "op": "exec",
+        "command": "command -v gzip >/dev/null"
+      },
+      {
+        "op": "exec",
+        "command": "sh -s -- '--version' '1.2.3' '--component' 'runtime' '--tarball' '.puddle/cache/puddled-v1.2.3-linux-x64.tar.gz' '--sums' '.puddle/cache/puddled-v1.2.3-linux-x64.tar.gz.sha256'",
+        "stdin": "<install.sh>"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "install daemon from a tarball, local": [
+      {
+        "op": "exec",
+        "command": "sh -s -- '--version' '1.2.3' '--component' 'daemon' '--tarball' '<tarball>' '--sums' '<tarball>.sha256'",
+        "stdin": "<install.sh>"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "runHostInstaller stage-only": [
+      {
+        "op": "exec",
+        "command": "command -v gzip >/dev/null"
+      },
+      {
+        "op": "exec",
+        "command": "script=$(gzip -dc) && printf '%s\\n' \"$script\" | sh -s -- '--version' '1.2.3' '--component' 'daemon' '--stage-only'",
+        "stdin": "<install.sh, gzip>"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "presence": [
+      {
+        "op": "exec",
+        "command": "if [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/updates/operations.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/updates/operations.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtime-controller.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtime-controller.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtimes ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtimes ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/services.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/services.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/purge.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/purge.json ]; then exit 0; else exit 3; fi"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "start the selected daemon": [
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --start-daemon"
+      },
+      {
+        "outcome": "rejected: daemon_start_timeout"
+      }
+    ],
+    "start the selected daemon for inspection": [
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --start-daemon"
+      },
+      {
+        "outcome": "rejected: daemon_start_timeout"
+      }
+    ],
+    "helper capabilities": [
+      {
+        "op": "exec",
+        "command": "if [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] && [ ! -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then head -c 32769 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json; elif [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then exit 1; else exit 3; fi"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "helper removal status": [
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-removal"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "prepare removal": [
+      {
+        "op": "exec",
+        "command": "if [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] && [ ! -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then head -c 32769 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json; elif [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then exit 1; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-removal"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --prepare-removal"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "prepare removal, continuing": [
+      {
+        "op": "exec",
+        "command": "if [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] && [ ! -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then head -c 32769 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json; elif [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then exit 1; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-removal"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --prepare-removal <removal-id>"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "finish removal": [
+      {
+        "op": "exec",
+        "command": "if [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] && [ ! -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then head -c 32769 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json; elif [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then exit 1; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --finish-removal <removal-id> aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa <uuid> retain"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-removal-result"
+      },
+      {
+        "outcome": "rejected: upgrade_failed"
+      }
+    ],
+    "inspect purge": [
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-purge"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "prepare purge": [
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --prepare-purge <purge-id>"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "apply purge": [
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --apply-purge <purge-id> aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa <uuid>"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-purge"
+      },
+      {
+        "outcome": "rejected: upgrade_failed"
+      }
+    ],
+    "restore, nothing recorded": [
+      {
+        "op": "exec",
+        "command": "if [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] && [ ! -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then head -c 32769 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json; elif [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then exit 1; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-removal"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "restore a removed host": [
+      {
+        "op": "exec",
+        "command": "if [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] && [ ! -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then head -c 32769 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json; elif [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then exit 1; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-removal"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --restore-services <removal-id>"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-removal"
+      },
+      {
+        "outcome": "rejected: upgrade_failed"
+      }
+    ],
+    "restore, resuming": [
+      {
+        "op": "exec",
+        "command": "if [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] && [ ! -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then head -c 32769 \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json; elif [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ]; then exit 1; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-removal"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --restore-services <removal-id> --resume"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/host-update.mjs --home \"${PUDDLE_HOME:-$HOME/.puddle}\" --inspect-removal"
+      },
+      {
+        "outcome": "rejected: upgrade_failed"
+      }
+    ],
+    "helper stage, upload": [
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node -e 'const fs = require('\\''node:fs'\\''), path = require('\\''node:path'\\''), crypto = require('\\''node:crypto'\\'');\nconst dir = path.join(process.env.PUDDLE_HOME || path.join(require('\\''node:os'\\'').homedir(), '\\''.puddle'\\''), '\\''control'\\'');\nfs.mkdirSync(dir, {recursive:true, mode:0o700});\nconst privateOwned = st => st.uid === process.getuid() && !(st.mode & 0o077);\nconst st = fs.lstatSync(dir);\nif (!st.isDirectory() || !privateOwned(st)) throw Error('\\''Private control directory required'\\'');\nconst dest = path.join(dir, '\\''helper-<helper-sha256>.mjs'\\'');\nconst matches = bytes => crypto.createHash('\\''sha256'\\'').update(bytes).digest('\\''hex'\\'') === '\\''<helper-sha256>'\\'';\nconst cached = fs.lstatSync(dest, {throwIfNoEntry:false});\nif (!cached || !cached.isFile() || !privateOwned(cached) || cached.size !== <helper-bytes>\n    || !matches(fs.readFileSync(dest))) process.exit(3);'"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node -e 'const fs = require('\\''node:fs'\\''), path = require('\\''node:path'\\''), crypto = require('\\''node:crypto'\\'');\nconst dir = path.join(process.env.PUDDLE_HOME || path.join(require('\\''node:os'\\'').homedir(), '\\''.puddle'\\''), '\\''control'\\'');\nfs.mkdirSync(dir, {recursive:true, mode:0o700});\nconst privateOwned = st => st.uid === process.getuid() && !(st.mode & 0o077);\nconst st = fs.lstatSync(dir);\nif (!st.isDirectory() || !privateOwned(st)) throw Error('\\''Private control directory required'\\'');\nconst dest = path.join(dir, '\\''helper-<helper-sha256>.mjs'\\'');\nconst matches = bytes => crypto.createHash('\\''sha256'\\'').update(bytes).digest('\\''hex'\\'') === '\\''<helper-sha256>'\\'';\nconst bytes = require('\\''node:zlib'\\'').gunzipSync(fs.readFileSync(0), {maxOutputLength:<helper-bytes>});\nif (!matches(bytes)) throw Error('\\''Invalid host control helper'\\'');\nconst tmp = dest + '\\''.'\\'' + crypto.randomUUID();\ntry {\n  fs.writeFileSync(tmp, bytes, {mode:0o600, flag:'\\''wx'\\''});\n  fs.renameSync(tmp, dest);\n} finally { fs.rmSync(tmp, {force:true}); }'",
+        "stdin": "<host-control helper, gzip>"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "helper stage, cached": [
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node -e 'const fs = require('\\''node:fs'\\''), path = require('\\''node:path'\\''), crypto = require('\\''node:crypto'\\'');\nconst dir = path.join(process.env.PUDDLE_HOME || path.join(require('\\''node:os'\\'').homedir(), '\\''.puddle'\\''), '\\''control'\\'');\nfs.mkdirSync(dir, {recursive:true, mode:0o700});\nconst privateOwned = st => st.uid === process.getuid() && !(st.mode & 0o077);\nconst st = fs.lstatSync(dir);\nif (!st.isDirectory() || !privateOwned(st)) throw Error('\\''Private control directory required'\\'');\nconst dest = path.join(dir, '\\''helper-<helper-sha256>.mjs'\\'');\nconst matches = bytes => crypto.createHash('\\''sha256'\\'').update(bytes).digest('\\''hex'\\'') === '\\''<helper-sha256>'\\'';\nconst cached = fs.lstatSync(dest, {throwIfNoEntry:false});\nif (!cached || !cached.isFile() || !privateOwned(cached) || cached.size !== <helper-bytes>\n    || !matches(fs.readFileSync(dest))) process.exit(3);'"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "control channel": [
+      {
+        "op": "openChannel",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/control/helper-<helper-sha256>.mjs"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "inspect host": [
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/control/helper-<helper-sha256>.mjs --inspect"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "daemon port": [
+      {
+        "op": "readFile",
+        "path": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/runtime.json"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "remote access status": [
+      {
+        "op": "exec",
+        "command": "if test -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs; then \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --version; else exit 44; fi"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --inspect",
+        "stdin": "87979d95d330dca1"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "remote access reset": [
+      {
+        "op": "exec",
+        "command": "if test -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs; then \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --version; else exit 44; fi"
+      },
+      {
+        "op": "exec",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --reset",
+        "stdin": "87979d95d330dca1"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "session log": [
+      {
+        "op": "exec",
+        "command": "tail -c 262144 \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/s1/agent.log"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "session log --follow": [
+      {
+        "op": "exec",
+        "command": "tail -f -c 262144 \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/s1/shell.log"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "daemon log": [
+      {
+        "op": "exec",
+        "command": "if command -v journalctl >/dev/null 2>&1 && journalctl --user -u puddled -n 1 >/dev/null 2>&1; then journalctl --user -u puddled -n 200 --no-pager; elif [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/puddled.out.log ]; then tail -n 200 \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/puddled.out.log \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/puddled.err.log 2>/dev/null; else echo 'no daemon logs found — the daemon logs to its supervisor (journalctl --user -u puddled / ~/.puddle/logs)'; fi"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "daemon log --follow": [
+      {
+        "op": "exec",
+        "command": "if command -v journalctl >/dev/null 2>&1 && journalctl --user -u puddled -n 1 >/dev/null 2>&1; then journalctl --user -u puddled -n 200 --no-pager -f; elif [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/puddled.out.log ]; then tail -f -n 200 \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/puddled.out.log \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/puddled.err.log 2>/dev/null; else echo 'no daemon logs found — the daemon logs to its supervisor (journalctl --user -u puddled / ~/.puddle/logs)'; fi"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "sweep worktrees": [
+      {
+        "op": "exec",
+        "command": "sh -s",
+        "stdin": "7447ea08b01ccbdc"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "legacy remove": [
+      {
+        "op": "exec",
+        "command": "if [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/updates/operations.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/updates/operations.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtime-controller.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtime-controller.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtimes ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtimes ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/services.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/services.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/purge.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/purge.json ]; then exit 0; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "PUDDLE_PURGE=0 sh -s",
+        "stdin": "0d23de51089a135e"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "legacy remove --purge": [
+      {
+        "op": "exec",
+        "command": "if [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/updates/operations.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/updates/operations.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtime-controller.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtime-controller.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtimes ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtimes ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/services.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/services.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/purge.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/purge.json ]; then exit 0; else exit 3; fi"
+      },
+      {
+        "op": "exec",
+        "command": "PUDDLE_PURGE=1 sh -s",
+        "stdin": "0d23de51089a135e"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "legacy remove, refused on a persistent host": [
+      {
+        "op": "exec",
+        "command": "if [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/HOST_CAPABILITIES.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/runtime-current ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/updates/operations.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/updates/operations.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtime-controller.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtime-controller.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtimes ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/runtimes ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/services.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/services.json ] || [ -e \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/purge.json ] || [ -L \"${PUDDLE_HOME:-$HOME/.puddle}\"/installation/removal/purge.json ]; then exit 0; else exit 3; fi"
+      },
+      {
+        "outcome": "rejected: upgrade_failed"
+      }
+    ],
+    "nohup reaped check": [
+      {
+        "op": "readFile",
+        "path": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/supervisor"
+      },
+      {
+        "op": "readFile",
+        "path": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/puddled.pid"
+      },
+      {
+        "op": "exec",
+        "command": "kill -0 4242"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ],
+    "attached daemon, exits while starting": [
+      {
+        "op": "runAttached",
+        "command": "printf '%s\\n' \"$$\" > \"${PUDDLE_HOME:-$HOME/.puddle}\"/attached-<uuid>.pid; exec \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/puddled >> \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/puddled.out.log 2>&1"
+      },
+      {
+        "op": "openChannel",
+        "command": "\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/control/helper-<helper-sha256>.mjs"
+      },
+      {
+        "op": "exec",
+        "command": "rm -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/attached-<uuid>.pid"
+      },
+      {
+        "op": "exec",
+        "command": "tail -n 20 \"${PUDDLE_HOME:-$HOME/.puddle}\"/logs/puddled.out.log"
+      },
+      {
+        "outcome": "rejected: daemon_start_timeout"
+      }
+    ],
+    "attached daemon, stop": [
+      {
+        "op": "exec",
+        "command": "kill 4242"
+      },
+      {
+        "op": "exec",
+        "command": "if [ -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/puddled.pid ] && [ \"$(cat \"${PUDDLE_HOME:-$HOME/.puddle}\"/puddled.pid)\" = \"4242\" ]; then rm -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/puddled.pid; fi"
+      },
+      {
+        "op": "exec",
+        "command": "rm -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/attached-<removal-id>.pid"
+      },
+      {
+        "outcome": "resolved"
+      }
+    ]
+  },
+  "ssh client": {
+    "open": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "alice@devbox",
+          "true"
+        ]
+      }
+    ],
+    "isAlive": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "-O",
+          "check",
+          "alice@devbox"
+        ]
+      }
+    ],
+    "cancelForward": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "-O",
+          "cancel",
+          "-L",
+          "4100:127.0.0.1:4200",
+          "alice@devbox"
+        ]
+      }
+    ],
+    "exec": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "alice@devbox",
+          "--",
+          "sh -c 'test -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs'"
+        ]
+      }
+    ],
+    "exec with stdin": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "alice@devbox",
+          "--",
+          "sh -c 'sh -s'"
+        ],
+        "stdin": "28d3b9e880a77975"
+      }
+    ],
+    "readFile": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "alice@devbox",
+          "--",
+          "sh -c 'cat \"${PUDDLE_HOME:-$HOME/.puddle}\"/supervisor'"
+        ]
+      }
+    ],
+    "copyTo": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "alice@devbox",
+          "--",
+          "sh -c 'mkdir -p $(dirname .puddle/cache/puddled.tar.gz)'"
+        ]
+      },
+      {
+        "file": "scp",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "<tarball>",
+          "alice@devbox:.puddle/cache/puddled.tar.gz"
+        ]
+      }
+    ],
+    "runAttached": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "alice@devbox",
+          "--",
+          "sh -c 'exec puddled'"
+        ]
+      }
+    ],
+    "openChannel": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "-T",
+          "alice@devbox",
+          "--",
+          "sh -c 'helper --channel'"
+        ]
+      }
+    ],
+    "openTunnel": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "-N",
+          "-L",
+          "<port>:127.0.0.1:7434",
+          "alice@devbox"
+        ]
+      },
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "-O",
+          "cancel",
+          "-L",
+          "<port>:127.0.0.1:7434",
+          "alice@devbox"
+        ]
+      }
+    ],
+    "openCallbackForward": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "-N",
+          "-L",
+          "<port>:127.0.0.1:<port>",
+          "alice@devbox"
+        ]
+      },
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ControlMaster=auto",
+          "-o",
+          "ControlPath=<client-home>/cm-%C",
+          "-o",
+          "ControlPersist=10m",
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "-o",
+          "BatchMode=yes",
+          "-O",
+          "cancel",
+          "-L",
+          "<port>:127.0.0.1:<port>",
+          "alice@devbox"
+        ]
+      }
+    ],
+    "puddle remote devices": [
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "alice@devbox",
+          "true"
+        ]
+      },
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "alice@devbox",
+          "--",
+          "sh -c 'test -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs'"
+        ]
+      },
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "alice@devbox",
+          "--",
+          "sh -c '\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --version'"
+        ]
+      },
+      {
+        "file": "ssh",
+        "args": [
+          "-o",
+          "ServerAliveInterval=15",
+          "-o",
+          "ServerAliveCountMax=3",
+          "alice@devbox",
+          "--",
+          "sh -c '\"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --admin'"
+        ],
+        "stdin": "9fec6bf1eaa17dfe"
+      }
+    ]
+  }
+}

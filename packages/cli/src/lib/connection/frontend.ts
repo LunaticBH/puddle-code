@@ -167,9 +167,10 @@ async function waitAfterInstall(
 /**
  * A fallback is safe only when install.sh explicitly selected nohup and its
  * recorded child is no longer alive. A live-but-unhealthy process or a real
- * supervisor must be diagnosed, never joined by a competing daemon.
+ * supervisor must be diagnosed, never joined by a competing daemon. Exported
+ * only so the POSIX invariance test can pin the commands it sends.
  */
-async function detachedNohupWasReaped(transport: Transport): Promise<boolean> {
+export async function detachedNohupWasReaped(transport: Transport): Promise<boolean> {
   if (transport.kind !== 'ssh') return false;
   const supervisor = (await transport.readFile(hostPaths.supervisor))?.trim();
   if (supervisor !== 'nohup') return false;

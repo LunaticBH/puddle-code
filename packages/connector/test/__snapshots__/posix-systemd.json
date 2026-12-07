@@ -1,0 +1,23 @@
+{
+  "files": {
+    ".config/systemd/user/puddle-connector.service": "[Unit]\nDescription=Puddle remote connector\nAfter=network-online.target puddled.service\n[Service]\nExecStart=\"<home>/bin/current/bin/node\" \"<home>/bin/current/daemon/connector.mjs\"\nEnvironment=\"PUDDLE_HOME=<home>\"\nRestart=on-failure\nRestartSec=3\nUMask=0077\n[Install]\nWantedBy=default.target\n"
+  },
+  "commands": [
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "daemon-reload"
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "enable",
+        "--now",
+        "puddle-connector"
+      ]
+    }
+  ]
+}

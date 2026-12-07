@@ -1,8 +1,9 @@
 /**
- * The daemon suite's teardown registry (see process-guard.ts). Helpers that
- * start PTYs, daemons or fake agents may register their teardown with
- * `onTeardown`; `process-guard.setup.ts` runs every registered teardown after
- * each test file, on every platform.
+ * The test suites' teardown registry (see guard.ts), shared by the daemon,
+ * CLI and connector projects. Helpers that start PTYs, daemons, fake agents
+ * or other children may register their teardown with `onTeardown`; each
+ * project's setup file runs every registered teardown after each test file,
+ * on every platform.
  *
  * This module imports nothing on purpose: the setup file loads it before each
  * test file, and a module loaded then is evaluated before the test file's

@@ -1,0 +1,75 @@
+{
+  "linux": {
+    "opened": {
+      "file": "<home>/bin/.install-lock",
+      "flags": {
+        "O_RDWR": true,
+        "O_CREAT": true,
+        "O_NOFOLLOW": true,
+        "O_NONBLOCK": true
+      },
+      "mode": "600"
+    },
+    "commands": [
+      {
+        "file": "flock",
+        "args": [
+          "-E",
+          "75",
+          "-n",
+          "3"
+        ],
+        "options": {
+          "env": {
+            "PATH": "/usr/bin:/bin",
+            "LANG": "C"
+          },
+          "stdio": [
+            "ignore",
+            "ignore",
+            "pipe",
+            1234
+          ],
+          "timeout": 5000,
+          "maxBuffer": 4096
+        }
+      }
+    ]
+  },
+  "darwin": {
+    "opened": {
+      "file": "<home>/bin/.install-lock",
+      "flags": {
+        "O_RDWR": true,
+        "O_CREAT": true,
+        "O_NOFOLLOW": true,
+        "O_NONBLOCK": true
+      },
+      "mode": "600"
+    },
+    "commands": [
+      {
+        "file": "/usr/bin/perl",
+        "args": [
+          "-e",
+          "use Fcntl qw(LOCK_EX LOCK_NB); open(my $lock, \">&=$ARGV[0]\") or exit 74; flock($lock, LOCK_EX|LOCK_NB) or exit 75;",
+          "3"
+        ],
+        "options": {
+          "env": {
+            "PATH": "/usr/bin:/bin",
+            "LANG": "C"
+          },
+          "stdio": [
+            "ignore",
+            "ignore",
+            "pipe",
+            1234
+          ],
+          "timeout": 5000,
+          "maxBuffer": 4096
+        }
+      }
+    ]
+  }
+}

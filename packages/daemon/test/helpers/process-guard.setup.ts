@@ -1,6 +1,10 @@
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, expect, vi } from 'vitest';
-import { report, runTeardowns, teardownsRegistered } from './teardowns.js';
+import {
+  report,
+  runTeardowns,
+  teardownsRegistered,
+} from '../../../shared/test/helpers/process-guard/teardowns.js';
 
 /**
  * Vitest setup file (see process-guard.ts): after each test file, run the
