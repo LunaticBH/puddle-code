@@ -7,7 +7,7 @@ import {
 import { findFreePort, loopbackPortOccupied, sleep, tcpListening, waitForTcp } from './net.js';
 import { clientStopped, startedThroughCmd } from './spawn.js';
 import type { SshTransport } from './ssh.js';
-import { collectSshStderr, sshSaidSuffix } from './ssh-stderr.js';
+import { collectSshStderr, sshSaidSuffix, sshStderrSettled } from './ssh-stderr.js';
 import { CliError, type CliEvent, type Logger, silentLogger } from '../types.js';
 
 /**
@@ -191,7 +191,8 @@ export async function openCallbackForward(
   if (!up) {
     child.kill('SIGTERM');
     void ssh.cancelForward(port, port);
-    await clientStopped(child);
+    // A direct child's stop resolves before its pipe's last 'data'.
+    await Promise.all([clientStopped(child), sshStderrSettled(child)]);
     return skip(`forward did not come up${sshSaidSuffix(said())}`);
   }
   return async () => {
@@ -293,6 +294,8 @@ export async function openTunnel(
     const ready = (await waitForTcp(port, 5000)) && (await isReady(port));
     if (!ready) {
       discard(child, port);
+      // Read ssh's report once its pipe has drained, not in the same tick.
+      await sshStderrSettled(child);
       lastSaid = sshSaidSuffix(said());
       if (lastSaid !== '') logger.warn(`tunnel forward to ${ssh.host} failed${lastSaid}`);
     }

@@ -73,6 +73,37 @@ export function collectSshStderr(child: ChildProcess): () => string {
   return () => ring.text();
 }
 
+/** The longest a failure report waits for a piped stderr to drain. */
+export const SSH_STDERR_SETTLE_MS = 250;
+
+/**
+ * Resolves once a piped stderr has ended, so a failure report read after it
+ * includes ssh's last line even when the child wrote it just before it
+ * exited: its 'exit' (and a direct child's `clientStopped`) can come before
+ * the pipe's last 'data'. Bounded by `timeoutMs`, because a stderr shared
+ * with a surviving grandchild may never end. At once for an inherited stderr.
+ */
+export function sshStderrSettled(
+  child: ChildProcess,
+  timeoutMs = SSH_STDERR_SETTLE_MS,
+): Promise<void> {
+  const stderr = child.stderr;
+  if (stderr === null || stderr.readableEnded || stderr.destroyed) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      stderr.off('end', done);
+      stderr.off('close', done);
+      stderr.off('error', done);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    stderr.once('end', done);
+    stderr.once('close', done);
+    stderr.once('error', done);
+  });
+}
+
 /** The last non-empty lines of `text` (at most three), joined on one line. */
 export function sshSaidLines(text: string): string {
   return text

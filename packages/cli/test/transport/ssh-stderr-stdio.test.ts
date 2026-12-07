@@ -15,6 +15,10 @@ interface Spawned {
 // Every ssh/scp child is recorded. A `-N` forward runs until it is killed;
 // any other child exits 0 straight away. Nothing real is started.
 const spawned = vi.hoisted(() => [] as Spawned[]);
+// When set, a `-N` forward has already exited when it is spawned and writes
+// this to its stderr only afterwards (after `late.ms`), as an ssh whose
+// complaint reaches the pipe after its exit does.
+const late = vi.hoisted(() => ({ say: null as string | null, ms: 20 }));
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return {
@@ -40,7 +44,16 @@ vi.mock('node:child_process', async (importOriginal) => {
           return true;
         },
       });
-      if (!args.includes('-N')) {
+      if (args.includes('-N') && late.say !== null) {
+        const say = late.say;
+        child.exitCode = 255;
+        setImmediate(() => child.emit('exit', 255, null));
+        setTimeout(() => {
+          child.stdout.end();
+          child.stderr.end(say);
+          child.emit('close', 255, null);
+        }, late.ms);
+      } else if (!args.includes('-N')) {
         setImmediate(() => {
           child.stdout.end();
           child.stderr.end();
@@ -68,7 +81,7 @@ vi.mock('../../src/lib/transport/net.js', async (importOriginal) => {
 
 const { SshTransport } = await import('../../src/lib/transport/ssh.js');
 const { openCallbackForward, openTunnel } = await import('../../src/lib/transport/tunnel.js');
-const { sshStderrMode } = await import('../../src/lib/transport/ssh-stderr.js');
+const { sshStderrMode, sshStderrSettled } = await import('../../src/lib/transport/ssh-stderr.js');
 
 const home = mkdtempSync(join(tmpdir(), 'puddle-ssh-stderr-stdio-'));
 beforeAll(() => {
@@ -89,6 +102,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   spawned.length = 0;
+  late.say = null;
 });
 
 /** The stdio of the children that inherit stderr upstream: forwards and scp. */
@@ -148,5 +162,58 @@ describe('the stderr of forwards and scp', () => {
       expect(sshStderrMode(platform, true)).toBe('inherit');
       expect(sshStderrMode(platform, false)).toBe('inherit');
     }
+  });
+});
+
+/**
+ * S4-3 review: a failed forward's report is read once its piped stderr has
+ * drained, not in the tick its ssh is given up on, so ssh's last line is kept
+ * even when it reaches the pipe after the child's exit.
+ */
+describe('a failed forward’s report on a piped stderr', () => {
+  const COMPLAINT = 'Host key verification failed.\n';
+  const askpassClient = () =>
+    new SshTransport('alice@devbox', {
+      platform: 'win32',
+      hasConsole: true,
+      askpassProgram: 'askpass.exe',
+    });
+
+  it('keeps what the tunnel’s first forward said after it exited', async () => {
+    late.say = COMPLAINT;
+    const warnings: string[] = [];
+    const logger = { info() {}, warn: (m: string) => warnings.push(m) };
+    await expect(
+      openTunnel(askpassClient(), 7434, { ready: async () => false, logger }),
+    ).rejects.toThrow(/\(ssh said: Host key verification failed\.\)/);
+    expect(warnings.join('\n')).toContain('ssh said: Host key verification failed.');
+  });
+
+  it('keeps what the callback forward said after it exited', async () => {
+    late.say = COMPLAINT;
+    const warnings: string[] = [];
+    const logger = { info() {}, warn: (m: string) => warnings.push(m) };
+    const closeForward = await openCallbackForward(askpassClient(), 1455, {
+      listening: async () => false,
+      logger,
+    });
+    expect(closeForward).toBeNull();
+    expect(warnings.join('\n')).toContain(
+      'forward did not come up (ssh said: Host key verification failed.)',
+    );
+  });
+
+  it('stops waiting for a stderr that never ends at its bound', async () => {
+    const stderr = new PassThrough();
+    const child = Object.assign(new EventEmitter(), { stderr }) as never;
+    const started = Date.now();
+    await sshStderrSettled(child, 5);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(stderr.readableEnded).toBe(false);
+  });
+
+  it('does not wait for an inherited stderr', async () => {
+    const child = Object.assign(new EventEmitter(), { stderr: null }) as never;
+    await sshStderrSettled(child, 60_000);
   });
 });
