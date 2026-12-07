@@ -141,6 +141,15 @@ export interface DaemonOptions {
   statusQuietMs?: number;
   /** Override launch dependencies in tests; false isolates legacy migration fixtures only. */
   runtime?: RuntimeLaunchConfiguration | false;
+  /**
+   * Accepts the host-control `shutdown` request (28.41) on Windows: the daemon
+   * stops as `stop()` does, then calls this, with the error when stopping
+   * failed (puddled's entry point then exits 0, or 1 after a failure).
+   * Without it, and off Windows, the request is answered `invalid_control`.
+   */
+  onShutdown?: (error?: unknown) => void;
+  /** Injected for tests; selects the Windows shutdown order. */
+  platform?: NodeJS.Platform;
 }
 
 export interface RunningDaemon {
@@ -195,6 +204,24 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   } | null = null;
   const failedStartup: Array<() => void | Promise<void>> = [];
   let cleanupFailed = false;
+  const platform = opts.platform ?? process.platform;
+  // A shutdown request can arrive between the bind and startDaemon's return:
+  // it then waits for the stop handle.
+  let stopDaemon: (() => Promise<void>) | null = null;
+  let shutdownRequested = false;
+  const onShutdown = opts.onShutdown;
+  const requestShutdown = onShutdown
+    ? () => {
+        if (!stopDaemon) {
+          shutdownRequested = true;
+          return;
+        }
+        void stopDaemon().then(
+          () => onShutdown(),
+          (error: unknown) => onShutdown(error ?? new Error('Daemon stop failed')),
+        );
+      }
+    : undefined;
   try {
     const closeControl = await startHostControl(
       paths.home,
@@ -208,6 +235,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           return remoteUpdates.execute(command, authorised);
         },
       },
+      { platform, ...(requestShutdown ? { onShutdown: requestShutdown } : {}) },
     );
     failedStartup.push(closeControl);
     requireNoHostRemoval(paths.home);
@@ -918,7 +946,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
     let stopping: Promise<void> | null = null;
     let shutdownUpdate: string | undefined;
-    return {
+    const running: RunningDaemon = {
       port,
       authority,
       paths,
@@ -980,7 +1008,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           stopPush();
           controlInfo = null;
           authority.dispose();
-          await closeControl();
+          // Windows: the control pipe is the home's single-instance lock, so it
+          // closes only once SQLite has (below). A successor never opens the
+          // database beside this daemon, and meanwhile every request is
+          // answered `unavailable`. POSIX keeps its order.
+          if (platform !== 'win32') await closeControl();
           await catalogue.dispose();
           // POSIX disposes of both here. Windows begins their stops here and
           // waits for them, within one bound, alongside the PTYs' teardown.
@@ -1038,10 +1070,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
             checkpoint && ((controller) => checkpoint.commit(controller)),
           );
           db.close();
+          if (platform === 'win32') await closeControl();
         })();
         return stopping;
       },
     };
+    stopDaemon = () => running.stop();
+    if (shutdownRequested) requestShutdown!();
+    return running;
   } catch (err) {
     admission.close();
     terminalIO.close();

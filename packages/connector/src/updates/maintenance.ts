@@ -5,7 +5,7 @@ import {
   type RemoteMaintenanceClaim,
 } from '@puddle/shared';
 import { ipcPath, checkIpcEndpoint } from '@puddle/shared/node';
-import { HostControlClient } from '@puddle/shared/node/host-control';
+import { HostControlClient, homeHostProof } from '@puddle/shared/node/host-control';
 
 /** Each request owns a manual child channel; browser participation alone renews it. */
 export class RemoteMaintenance {
@@ -39,6 +39,8 @@ export class RemoteMaintenance {
       undefined,
       this.profile,
       this.claim,
+      undefined,
+      homeHostProof(this.home),
     );
     const close = () => child.close();
     this.pending.set(id, child);

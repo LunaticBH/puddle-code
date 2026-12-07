@@ -1,11 +1,27 @@
 import {
   HostControlClient,
+  homeHostProof,
   type HostUpdateConnectionScope,
+  type ServerProof,
 } from '@puddle/shared/node/host-control';
+import { clientHome } from '../paths.js';
 import type { Transport } from '../transport/transport.js';
 import { CliError } from '../types.js';
 import { openControlChannel } from './control-channel.js';
 export type { AuthorityState, ConnectionAuthority } from '@puddle/shared/node/host-control';
+
+/**
+ * What a client of `transport`'s host pipe must see before it believes the
+ * server (28.41). A local transport connects to this machine's pipe itself,
+ * which on Windows any local user could be serving. Over SSH the helper on
+ * the host connects, and checks the proof there.
+ */
+export function hostControlProof(
+  transport: Transport,
+  platform: NodeJS.Platform = process.platform,
+): ServerProof | undefined {
+  return transport.kind === 'local' ? homeHostProof(clientHome(), platform) : undefined;
+}
 
 /** The local/SSH shell is itself the participating client. */
 export class HostConnection extends HostControlClient {
@@ -14,6 +30,10 @@ export class HostConnection extends HostControlClient {
       () => openControlChannel(transport),
       true,
       (code, message) => new CliError(code, message),
+      undefined,
+      undefined,
+      undefined,
+      hostControlProof(transport),
     );
   }
 }
@@ -40,6 +60,7 @@ export async function acquireHostUpdateAuthority(
     undefined,
     undefined,
     scope,
+    hostControlProof(transport),
   );
   try {
     await authority.establish();

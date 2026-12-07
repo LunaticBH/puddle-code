@@ -398,7 +398,10 @@
 // 28.40: Windows daemons answer 409 `source_stranded` when a cross-volume move's source cannot
 // be renamed back from its probe name, and `POST /api/accounts` answers 409 `path_busy` for a
 // leftover config directory it cannot remove.
-export const PROTOCOL_VERSION = { major: 28, minor: 40 } as const;
+// 28.41: proven host control on Windows: an optional `challenge` on `open` and the new
+// `shutdown`, answered with an optional `proof`; Windows daemons stop on `shutdown`
+// (`shutting_down`), POSIX daemons answer it `invalid_control`.
+export const PROTOCOL_VERSION = { major: 28, minor: 41 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

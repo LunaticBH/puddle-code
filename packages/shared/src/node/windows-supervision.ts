@@ -18,6 +18,14 @@ import { checkIpcEndpoint, checkIpcProof, ipcChallenge, ipcPath, jsonLines } fro
  * scheduled task and daemon supervision, which are stage 4's).
  */
 
+/**
+ * A Windows daemon that finds its home's host pipe already served exits with
+ * this status before it opens anything else (application 28.41). It means
+ * "another process serves this home", never a requested stop (that exits 0),
+ * so a supervisor never restarts it. sysexits' EX_TEMPFAIL.
+ */
+export const DAEMON_ALREADY_ACTIVE_EXIT = 75;
+
 /** Above this, an output log is rotated when a process opens it. */
 export const LOG_ROTATE_BYTES = 10 * 1024 * 1024;
 

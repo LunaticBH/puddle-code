@@ -29,6 +29,8 @@ export interface StartOptions {
   /** POST /frontend/refresh (the UI's refresh button) invokes this — the CLI
    *  layer supplies the process-spawning behaviour; lib stays process-free. */
   onRefreshRequest?: (refreshId: string) => void;
+  /** A Windows launcher `shutdown` request (`puddle kill`) invokes this. */
+  onShutdownRequest?: () => void;
   refreshId?: string;
 }
 
@@ -72,6 +74,9 @@ export async function startLocal(opts: StartOptions): Promise<RunningFrontend> {
       target: { host: '127.0.0.1', port: endpoint.port },
       ...(opts.onRefreshRequest !== undefined
         ? { control: { onRefresh: opts.onRefreshRequest } }
+        : {}),
+      ...(opts.onShutdownRequest !== undefined
+        ? { onShutdownRequest: opts.onShutdownRequest }
         : {}),
       localSync: { file: join(clientHome(), 'local-sync.json') },
       fileManager: localFileManager(),

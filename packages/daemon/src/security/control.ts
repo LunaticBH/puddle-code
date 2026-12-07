@@ -12,7 +12,8 @@ import {
   type ControlResponse,
   type VersionResponse,
 } from '@puddle/shared';
-import { ipcPath, jsonLines, listenPrivate } from '@puddle/shared/node';
+import { ipcPath, ipcProof, jsonLines, listenPrivate } from '@puddle/shared/node';
+import { DAEMON_ALREADY_ACTIVE_EXIT } from '@puddle/shared/node/platform';
 import type { Socket } from 'node:net';
 import type { LeaseRegistry } from './leases.js';
 
@@ -24,16 +25,46 @@ export interface HostMaintenanceControl {
   ): Promise<HostMaintenanceReply>;
 }
 
-/** Socket directory ownership is the bootstrap authority; HTTP tokens cannot enter here. */
+export interface HostControlOptions {
+  /** Injected for tests; this machine's platform by default. */
+  platform?: NodeJS.Platform;
+  /**
+   * Accepts the `shutdown` request (28.41) on Windows, which has no service
+   * manager or signal to stop another process gracefully: called once the
+   * request is acknowledged. Whoever can open this channel may already mint
+   * leases, so it may also stop the daemon. Without it, and on every other
+   * platform, the request is answered `invalid_control`, as an older daemon does.
+   */
+  onShutdown?: () => void;
+}
+
+/** The home's host pipe is already served, by another daemon or by anything else. */
+export class HostControlServedError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('Puddle control socket is already active', options);
+    this.name = 'HostControlServedError';
+  }
+}
+
+/**
+ * Socket directory ownership is the bootstrap authority; HTTP tokens cannot enter here.
+ *
+ * A request carrying a `challenge` (Windows clients, 28.41) is answered with
+ * `proof`, `ipcProof(home, 'host', challenge)`, showing that this server can
+ * read the home. Requests without one are answered exactly as before.
+ */
 export async function startHostControl(
   home: string,
   registry: LeaseRegistry,
   info: () => { port: number; version: VersionResponse } | null,
   update?: (command: HostUpdateCommand, authorised: () => boolean) => Promise<HostUpdateReply>,
   maintenance?: HostMaintenanceControl,
+  options: HostControlOptions = {},
 ) {
+  const platform = options.platform ?? process.platform;
+  const onShutdown = platform === 'win32' ? options.onShutdown : undefined;
   const sockets = new Set<Socket>();
-  const server = await listenPrivate(ipcPath(home, 'host'), (socket) => {
+  const server = await listenServed(ipcPath(home, 'host'), (socket) => {
     sockets.add(socket);
     let generation: string | undefined;
     const updateRequests = new Set<string>();
@@ -53,8 +84,8 @@ export async function startHostControl(
       return false;
     };
     const send = (message: ControlResponse) => socket.write(JSON.stringify(message) + '\n');
-    const fail = () => {
-      send({ t: 'error', code: 'invalid_control' });
+    const fail = (proof: { proof?: string } = {}) => {
+      send({ t: 'error', code: 'invalid_control', ...proof });
       socket.destroy();
     };
     const stop = jsonLines(
@@ -63,10 +94,24 @@ export async function startHostControl(
         const parsed = controlRequestSchema.safeParse(value);
         if (!parsed.success) return fail();
         const message = parsed.data;
+        const proof =
+          (message.t === 'open' || message.t === 'shutdown') && message.challenge !== undefined
+            ? { proof: ipcProof(home, 'host', message.challenge) }
+            : {};
+        if (message.t === 'shutdown' && !onShutdown) return fail(proof);
         const ready = info();
         if (!ready) {
-          send({ t: 'error', code: 'unavailable' });
+          send({ t: 'error', code: 'unavailable', ...proof });
           socket.end();
+          return;
+        }
+        if (message.t === 'shutdown') {
+          // Acknowledge first: stopping closes this channel with the others.
+          socket.end(
+            JSON.stringify({ t: 'shutting_down', ...proof } satisfies ControlResponse) + '\n',
+          );
+          if (generation) registry.revoke(generation);
+          onShutdown!();
           return;
         }
         if (message.t === 'host-update' || message.t === 'host-maintenance') {
@@ -156,19 +201,25 @@ export async function startHostControl(
           return;
         }
         if (message.t === 'open') {
-          if (generation) return fail();
+          if (generation) return fail(proof);
           if (message.maintenance) {
             maintenanceClaim = message.maintenance;
             maintenanceProfile = message.profile;
             if (!maintenanceValid()) {
-              send({ t: 'error', code: 'rejected' });
+              send({ t: 'error', code: 'rejected', ...proof });
               socket.end();
               return;
             }
           }
           const issued = registry.create(message.profile);
           generation = issued.generation;
-          send({ t: 'authority', ...issued, ...ready, validForMs: CONNECTION_POLICY.leaseMs });
+          send({
+            t: 'authority',
+            ...issued,
+            ...ready,
+            validForMs: CONNECTION_POLICY.leaseMs,
+            ...proof,
+          });
         } else {
           const renewed =
             generation &&
@@ -199,4 +250,33 @@ export async function startHostControl(
     for (const socket of sockets) socket.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
+}
+
+/** listenPrivate, with a served name reported as HostControlServedError. */
+async function listenServed(
+  path: string,
+  onConnection: Parameters<typeof listenPrivate>[1],
+): ReturnType<typeof listenPrivate> {
+  try {
+    return await listenPrivate(path, onConnection);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Puddle control socket is already active')
+      throw new HostControlServedError({ cause: error });
+    throw error;
+  }
+}
+
+/**
+ * The exit status for a daemon whose start-up failed with `error`: on Windows,
+ * DAEMON_ALREADY_ACTIVE_EXIT when the home's host pipe was already served
+ * (another daemon, or a squatter, holds it), so a supervisor never restarts
+ * it. Undefined otherwise: the error is thrown as before, as on POSIX.
+ */
+export function alreadyActiveExit(
+  error: unknown,
+  platform: NodeJS.Platform = process.platform,
+): number | undefined {
+  return platform === 'win32' && error instanceof HostControlServedError
+    ? DAEMON_ALREADY_ACTIVE_EXIT
+    : undefined;
 }

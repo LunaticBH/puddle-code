@@ -33,8 +33,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.40 for the stranded move source and leftover account folders', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 40 });
+  it('declares protocol 28.41 for proven host control and the Windows shutdown request', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 41 });
   });
 
   it('carries the optional host platform and Windows build, and still reads older replies', () => {

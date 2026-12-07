@@ -55,7 +55,7 @@ import {
   type HostMaintenanceReply,
   type RemoteMaintenanceClaim,
 } from '../index.js';
-import { jsonLines, secret } from './security.js';
+import { checkIpcProof, ipcChallenge, jsonLines, secret } from './security.js';
 import { HostUpdateRequests } from './control/updates.js';
 import { HostControlRequests } from './control/requests.js';
 export {
@@ -64,6 +64,39 @@ export {
   inspectRecordedRecovery,
 } from './installation/recovery.js';
 export { readHostUpdateLedger, validateHostUpdateLedger } from './installation/updates.js';
+
+export {
+  requestHostShutdown,
+  type HostShutdownOptions,
+  type HostShutdownResult,
+} from './control/shutdown.js';
+
+/**
+ * How a client checks that a host control server can read the home (28.41).
+ * Each channel's `open` carries a fresh challenge, and its first answer is
+ * believed only when it is an `authority` with a valid proof.
+ */
+export interface ServerProof {
+  challenge(): string;
+  verify(challenge: string, proof: string | undefined): boolean;
+}
+
+/**
+ * The proof a client of `home`'s own host pipe requires: on Windows, where
+ * any local user can serve a pipe name it saw, the server must answer with
+ * `ipcProof(home, 'host', challenge)`. POSIX needs none: the socket's private
+ * directory is the check, and its frames stay unchanged.
+ */
+export function homeHostProof(
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): ServerProof | undefined {
+  if (platform !== 'win32') return undefined;
+  return {
+    challenge: ipcChallenge,
+    verify: (challenge, proof) => checkIpcProof(home, 'host', challenge, proof),
+  };
+}
 
 export type AuthorityState =
   'ready' | 'upstream_expired' | 'upstream_unavailable' | 'protocol_mismatch';
@@ -116,6 +149,8 @@ export class HostControlClient implements ConnectionAuthority {
     private readonly profile?: string,
     private readonly maintenance?: RemoteMaintenanceClaim,
     updateScope?: HostUpdateConnectionScope,
+    /** Windows (28.41): the server must prove it can read the home; see homeHostProof. */
+    private readonly serverProof?: ServerProof,
   ) {
     if (updateScope && (profile || maintenance))
       throw new Error('Host update migration cannot carry profile or remote authority');
@@ -266,9 +301,12 @@ export class HostControlClient implements ConnectionAuthority {
       );
       this.maintenanceRequests = maintenance;
       this.until = performance.now() + CONNECTION_POLICY.leaseMs;
+      const challenge = this.serverProof?.challenge();
       await new Promise<void>((resolve, reject) => {
         let pendingAt: number | null = null;
         let initial = true;
+        // Until a proof is checked, nothing more is written and nothing said is used.
+        let proven = challenge === undefined;
         const send = (message: ControlRequest, sentAt = performance.now()) => {
           pendingAt = sentAt;
           channel.write(JSON.stringify(message) + '\n');
@@ -289,6 +327,22 @@ export class HostControlClient implements ConnectionAuthority {
           (value) => {
             if (this.channel !== channel) return channel.destroy();
             const message = controlResponseSchema.parse(value);
+            if (!proven) {
+              // Before anything it says is used, a version mismatch included: a
+              // squatter must not trigger an upgrade or receive a renewal.
+              const proof = 'proof' in message ? message.proof : undefined;
+              if (!this.serverProof!.verify(challenge!, proof)) {
+                reject(
+                  this.error(
+                    'daemon_unreachable',
+                    "The host control pipe is not served by this home's daemon",
+                  ),
+                );
+                channel.destroy();
+                return;
+              }
+              proven = true;
+            }
             if (message.t === 'host-update-result') {
               if (!updates.receive(message)) channel.destroy();
               return;
@@ -356,6 +410,7 @@ export class HostControlClient implements ConnectionAuthority {
           t: 'open',
           ...(this.profile ? { profile: this.profile } : {}),
           ...(this.maintenance ? { maintenance: this.maintenance } : {}),
+          ...(challenge !== undefined ? { challenge } : {}),
         });
       });
     } finally {

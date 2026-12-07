@@ -42,6 +42,30 @@ refused for dispatch, and its removal is never taken as proven. Compatibility
 still compares the major version only. No new error codes. Application 28.36,
 remote framing and database versions are unchanged.
 
+Application **28.41: proven host control and shutdown.** Any local user can serve a named
+pipe whose name it has seen, so a Windows client now proves the daemon's private host
+control pipe before it trusts a reply. The host control request `open` gains an optional
+`challenge` (64 lower-case hex characters), and a new request `{t:'shutdown', challenge?}`
+asks the daemon to stop gracefully. The replies `authority`, `inspection` and `error` gain
+an optional `proof`, and a new reply `{t:'shutting_down', proof?}` accepts a shutdown. A
+daemon answers a challenged request with `proof`, the home's `ipcProof` for scope `host`.
+A Windows client (CLI, connector and the daemon's own update verification) sends the
+challenge and refuses any reply without a valid proof, sending nothing more on that
+connection. POSIX clients send no challenge, so their frames are byte for byte unchanged,
+and a POSIX daemon answers `shutdown` with `invalid_control`. A Windows daemon accepts
+`shutdown` only once it is ready (otherwise it answers `error` `unavailable` with the
+proof), ends the connection with `shutting_down`, revokes its control generation, stops as
+SIGTERM would (runtime owners keep running) and exits 0. Its control pipe closes only after
+SQLite has closed, because on Windows that pipe is the home's single-instance lock. A
+Windows daemon that finds the pipe already served exits 75. Clients send `shutdown` only
+to a Windows daemon at 28.41 or later (`HOST_SHUTDOWN_INTRODUCED`). The frontend launcher
+pipe is private to one machine and changes without a bump of its own: a Windows client
+first sends `{t:'challenge', challenge}` and the launcher answers `{t:'proven', proof}` for
+scope `launcher-pipe:<path>`. The client releases its stored secret only after that proof.
+A new launcher request `{t:'shutdown', secret?}` is answered `{t:'stopping'}` by a Windows
+frontend and closes the connection elsewhere. No error codes are added. Runtime protocol
+1.3, remote framing and database versions are unchanged.
+
 Application **28.40** adds two Windows-only refusals. A move across volumes first proves
 its source can go by renaming it to a sibling probe name and back; when renaming it back
 fails (another programme kept the probe name for about ten seconds, or a new entry appeared

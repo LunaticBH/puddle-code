@@ -11,20 +11,27 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import type { Server } from 'node:net';
+import { connect, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { dirname, join } from 'node:path';
 import WebSocket from 'ws';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import {
+  PROTOCOL_VERSION,
   runtimeLaunchSchema,
   runtimeSupervisorSchema,
   sessionSchema,
   type WsServerMessage,
 } from '@puddle/shared';
+import {
+  HostControlClient,
+  homeHostProof,
+  requestHostShutdown,
+} from '@puddle/shared/node/host-control';
 import { ipcPath, listenPrivate, secret } from '@puddle/shared/node';
 import {
+  DAEMON_ALREADY_ACTIVE_EXIT,
   createWindowsProcess,
   findExecutable,
   isPidAlive,
@@ -455,6 +462,75 @@ describe.skipIf(process.platform !== 'win32')('Windows owners through the real d
       'the supervisor to see the exit',
     );
     expect(supervisorLog(f.home)).not.toMatch(/console reap failed/);
+  }, 300_000);
+
+  it('proves its host pipe, refuses a second daemon with 75 and stops on shutdown while its owner runs on (S4-4)', async () => {
+    const f = home();
+    const supervisor = startSupervisor(f.home, 'breakaway-ok');
+    await waitForSupervisor(f.home, supervisor);
+    const daemon = await startDaemon(f.home);
+
+    // The daemon answers a challenged open with the home's proof.
+    const client = new HostControlClient(
+      async () => connect(ipcPath(f.home, 'host')),
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      homeHostProof(f.home),
+    );
+    try {
+      await client.establish();
+      expect(client.state).toBe('ready');
+      expect(client.version?.protocol).toEqual(PROTOCOL_VERSION);
+    } finally {
+      client.close();
+    }
+
+    // A second daemon of the same home stops before it opens anything.
+    const second = spawn(
+      jobHost(),
+      [
+        'breakaway-ok',
+        process.execPath,
+        join(bundleDir, 'daemon-owner.mjs'),
+        '--home',
+        f.home,
+        '--runtime',
+        'daemon',
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, env: daemonEnvironment() },
+    );
+    let secondErrors = '';
+    second.stderr!.on('data', (chunk: Buffer) => (secondErrors += String(chunk)));
+    const [secondCode] = (await once(second, 'exit')) as [number | null];
+    expect(secondCode, secondErrors).toBe(DAEMON_ALREADY_ACTIVE_EXIT);
+
+    const session = await createTerminal(daemon, f.project.id);
+    const owner = f.runtimes.ownerOf(session.id)!;
+    const pid = ownerPid(f.home, owner.runtime_id);
+    const terminal = await attach(daemon, session.id);
+    await terminal.type("Write-Output ('shut' + 'down-one')");
+    await terminal.until('shutdown-one');
+    terminal.ws.terminate();
+
+    // The requested stop exits 0 and leaves the owner and its terminal running.
+    const exited = once(daemon.child, 'exit');
+    await expect(requestHostShutdown(f.home, { peer: PROTOCOL_VERSION })).resolves.toBe('stopping');
+    const [code] = (await exited) as [number | null];
+    expect(code, daemon.errors()).toBe(0);
+    expect(isPidAlive(pid)).toBe(true);
+    await expect(requestHostShutdown(f.home, { peer: PROTOCOL_VERSION })).resolves.toBe('absent');
+
+    // The next daemon adopts the owner.
+    const next = await startDaemon(f.home);
+    const reattached = await attach(next, session.id);
+    expect(reattached.text()).toContain('shutdown-one');
+    expect(f.runtimes.ownerOf(session.id)?.runtime_id).toBe(owner.runtime_id);
+    await reattached.type("Write-Output ('shut' + 'down-two')");
+    await reattached.until('shutdown-two');
+    reattached.ws.terminate();
   }, 300_000);
 
   it('reaps only what was on a killed owner’s consoles (R3)', async () => {

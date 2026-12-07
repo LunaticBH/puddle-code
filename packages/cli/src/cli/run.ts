@@ -88,10 +88,23 @@ async function openTarget(host: string | undefined) {
   };
 }
 
-/** Keep the process alive until Ctrl-C; second Ctrl-C hard-exits. */
-function runUntilInterrupted(stop: () => Promise<void>, farewell: string): Promise<void> {
+/**
+ * Keep the process alive until Ctrl-C; second Ctrl-C hard-exits. `requested`
+ * receives a function that stops it as SIGTERM does: a Windows launcher
+ * `shutdown` request, since no signal can reach another process there.
+ */
+function runUntilInterrupted(
+  stop: () => Promise<void>,
+  farewell: string,
+  requested?: (stopNow: () => void) => void,
+): Promise<void> {
   return new Promise((resolve) => {
     let stopping = false;
+    requested?.(() => {
+      if (stopping) return;
+      stopping = true;
+      void stop().then(resolve);
+    });
     process.on('SIGINT', () => {
       if (stopping) process.exit(130);
       stopping = true;
@@ -427,6 +440,15 @@ async function runFrontend(
     );
   };
 
+  // A launcher `shutdown` before the frontend waits for it is held until then.
+  let stopRequested: (() => void) | null = null;
+  let shutdownPending = false;
+  const onShutdownRequest = () => {
+    logger.info('stop requested over the launcher pipe');
+    if (stopRequested) stopRequested();
+    else shutdownPending = true;
+  };
+
   let frontend: RunningFrontend;
   try {
     const common = {
@@ -440,6 +462,7 @@ async function runFrontend(
         )) satisfies ConfirmHostUpdateInterruption,
       logger,
       onRefreshRequest,
+      onShutdownRequest,
       refreshId: process.env.PUDDLE_REFRESH_ID,
     };
     frontend =
@@ -485,6 +508,10 @@ async function runFrontend(
     frontend.daemonLifetime === 'frontend'
       ? `frontend closed — daemon data remains on ${where}; interrupted sessions can resume on the next launch`
       : `frontend closed — sessions keep running on ${where}`,
+    (stopNow) => {
+      stopRequested = stopNow;
+      if (shutdownPending) stopNow();
+    },
   );
   return 0;
 }

@@ -8,7 +8,7 @@ import {
   type HostUpdateAdoption,
   type HostUpdateOperation,
 } from '@puddle/shared';
-import { HostControlClient } from '@puddle/shared/node/host-control';
+import { HostControlClient, homeHostProof } from '@puddle/shared/node/host-control';
 import { ipcPath, checkIpcEndpoint } from '@puddle/shared/node';
 import { readRuntimeController } from '../../runtime/ownership/storage.js';
 import { readRuntime } from '../../runtime-file.js';
@@ -40,21 +40,29 @@ export async function verifyHostUpdateAdoption(
   const operation = requireVerificationOperation(home, input);
   const stage = operation.stages.find((item) => item.record.component === 'daemon');
   if (!stage) throw new Error('Daemon adoption requires an executing verification operation');
-  const authority = new HostControlClient(async () => {
-    const path = ipcPath(home, 'host');
-    checkIpcEndpoint(path);
-    const socket = connect(path);
-    socket.setTimeout(5000, () =>
-      socket.destroy(new Error('Adoption authority inspection timed out')),
-    );
-    try {
-      await once(socket, 'connect');
-      return socket;
-    } catch (error) {
-      socket.destroy();
-      throw error;
-    }
-  }, false);
+  const authority = new HostControlClient(
+    async () => {
+      const path = ipcPath(home, 'host');
+      checkIpcEndpoint(path);
+      const socket = connect(path);
+      socket.setTimeout(5000, () =>
+        socket.destroy(new Error('Adoption authority inspection timed out')),
+      );
+      try {
+        await once(socket, 'connect');
+        return socket;
+      } catch (error) {
+        socket.destroy();
+        throw error;
+      }
+    },
+    false,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    homeHostProof(home),
+  );
   try {
     await authority.establish();
     const nonce = randomUUID();

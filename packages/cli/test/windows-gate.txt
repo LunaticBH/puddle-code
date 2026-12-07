@@ -1,4 +1,5 @@
 packages/cli/test/auth/browser-authority.test.ts
+packages/cli/test/auth/proven-host.test.ts
 packages/cli/test/cli/args.test.ts
 packages/cli/test/cli/manage-cli-npm.test.ts
 packages/cli/test/cli/manage-upgrade-windows.test.ts

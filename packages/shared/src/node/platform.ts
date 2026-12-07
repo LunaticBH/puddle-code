@@ -84,6 +84,7 @@ export {
 } from './windows-tasks.js';
 export { currentWindowsUserSid, readCurrentWindowsUserSid } from './windows-acl.js';
 export {
+  DAEMON_ALREADY_ACTIVE_EXIT,
   daemonEnvironment,
   LOG_ROTATE_BYTES,
   openRotated,

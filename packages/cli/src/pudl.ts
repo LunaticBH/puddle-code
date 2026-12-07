@@ -11,6 +11,7 @@ import {
   PROTOCOL_VERSION,
   readHuddleAuthoring,
 } from '@puddle/shared';
+import { disableCurrentDirectorySearch } from '@puddle/shared/node/platform';
 import { connectPuddlang } from './puddlang/client.js';
 import { serveMcp } from './puddlang/mcp.js';
 import { huddleHelp, parseHuddleCommand, runHuddleCommand } from './huddle/commands.js';
@@ -44,6 +45,10 @@ Claude Code, Codex, OpenCode and Gemini CLI support interactive and headless mod
 Profiles/accounts/projects are selected on the execution host. Programs are
 trusted host code. Closing the CLI detaches; use cancel to stop a run.
 `;
+
+// Windows: a programme name that reaches spawn unresolved never runs from the
+// working directory. POSIX never searches it.
+disableCurrentDirectorySearch();
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({

@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runtimeSupervisorSchema } from '@puddle/shared';
 import { atomicPrivateJson } from '@puddle/shared/node';
 import { startDaemon } from '../../src/daemon.js';
+import { alreadyActiveExit } from '../../src/security/control.js';
 import { readRuntimeJson } from '../../src/runtime/ownership/storage.js';
 import type { RuntimeLaunchConfiguration } from '../../src/runtime/lifecycle/launcher.js';
 import {
@@ -99,6 +100,13 @@ const daemon = await startDaemon({
     runtimeMigrationTestAdapter,
   ],
   runtime,
+  // Windows: the host-control `shutdown` request, as puddled's entry point accepts it.
+  onShutdown: (error) => process.exit(error === undefined ? 0 : 1),
+}).catch((error: unknown) => {
+  // Windows: another daemon serves this home, as puddled's entry point reports it.
+  const status = alreadyActiveExit(error);
+  if (status === undefined) throw error;
+  process.exit(status);
 });
 const lease = daemon.authority.create();
 const ready = (token: string) =>

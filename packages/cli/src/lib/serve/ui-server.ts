@@ -45,6 +45,11 @@ export interface UiServerOptions {
   browserPort?: number;
   refreshId?: string;
   control?: { onRefresh: (refreshId: string) => void };
+  /**
+   * A Windows launcher `shutdown` request (see startLauncher) invokes this.
+   * Without it the request is refused, as it is on every other platform.
+   */
+  onShutdownRequest?: () => void;
   localSync?: LocalSyncOptions;
   remoteAccess?: RemoteAccessControl;
   fileManager?: LocalFileManager;
@@ -229,7 +234,9 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   const bridge = new WsBridge(browsers, authority, target);
   const createInvitation = () =>
     `${origin}/${opts.identity === 'local' ? '' : `?host=${encodeURIComponent(opts.identity)}`}#invite=${browsers.invite()}`;
-  const launcher = await startLauncher(home, `${opts.identity}:${origin}`, createInvitation);
+  const launcher = await startLauncher(home, `${opts.identity}:${origin}`, createInvitation, {
+    ...(opts.onShutdownRequest !== undefined ? { onShutdown: opts.onShutdownRequest } : {}),
+  });
   return {
     port,
     origin,

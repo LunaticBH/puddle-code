@@ -9,7 +9,7 @@ import {
   type RemoteMaintenanceClaim,
 } from '@puddle/shared';
 import { ipcPath, checkIpcEndpoint } from '@puddle/shared/node';
-import { HostControlClient } from '@puddle/shared/node/host-control';
+import { HostControlClient, homeHostProof } from '@puddle/shared/node/host-control';
 import type { EncryptedChannel } from '@puddle/remote-transport';
 import { permittedRequest, permittedTerminal } from './policy.js';
 import { ImageUploads, ImageUploadError } from './image-uploads.js';
@@ -47,6 +47,8 @@ export class RemoteUpstream {
       undefined,
       profile,
       maintenanceClaim,
+      undefined,
+      homeHostProof(home),
     );
     if (maintenanceClaim)
       this.maintenance = new RemoteMaintenance(home, profile, maintenanceClaim, valid);

@@ -1,12 +1,6 @@
-import { connect } from 'node:net';
-import {
-  controlRequestSchema,
-  controlResponseSchema,
-  hostUpdateControlRequestSchema,
-  serializeHostUpdateCommand,
-} from '@puddle/shared';
-import { ipcPath, jsonLines, checkIpcEndpoint } from '@puddle/shared/node';
+import { hostUpdateControlRequestSchema } from '@puddle/shared';
 import { clientHome } from './lib/paths.js';
+import { relayHostControl } from './lib/auth/host-control-relay.js';
 import { inspectHostLocally } from './lib/auth/host-inspection.js';
 import { inspectStoredHostUpdate } from './lib/host/updates/inspection.js';
 import { continueStoredHostUpdate } from './lib/host/updates/continuation.js';
@@ -44,40 +38,5 @@ if (process.argv.length === 3 && process.argv[2] === '--participating-update') {
   }));
   process.stdout.write(JSON.stringify(inspection ?? { t: 'error', code: 'unavailable' }) + '\n');
 } else {
-  const path = ipcPath(clientHome(), 'host');
-  checkIpcEndpoint(path);
-  const socket = connect(path);
-  const stop = () => {
-    socket.destroy();
-    process.stdin.destroy();
-  };
-  jsonLines(
-    process.stdin,
-    (value) => {
-      const message = controlRequestSchema.parse(value);
-      // Parsing normalises legacy field names. Restore the published wire shape
-      // before forwarding to older daemons that still require those names.
-      const forwarded =
-        message.t === 'host-update'
-          ? { ...message, command: serializeHostUpdateCommand(message.command) }
-          : message;
-      if (!socket.write(JSON.stringify(forwarded) + '\n')) process.stdin.pause();
-    },
-    stop,
-  );
-  jsonLines(
-    socket,
-    (value) => {
-      const message = controlResponseSchema.parse(value);
-      if (!process.stdout.write(JSON.stringify(message) + '\n')) socket.pause();
-    },
-    stop,
-  );
-  socket.on('drain', () => process.stdin.resume());
-  process.stdout.on('drain', () => socket.resume());
-  process.stdin.on('end', stop);
-  process.stdin.on('error', stop);
-  process.stdout.on('error', stop);
-  socket.on('error', stop);
-  socket.on('close', stop);
+  relayHostControl(clientHome(), process.stdin, process.stdout);
 }

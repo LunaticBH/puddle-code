@@ -45,6 +45,8 @@ export interface ConnectOptions {
   /** POST /frontend/refresh (the UI's refresh button) invokes this — the CLI
    *  layer supplies the process-spawning behaviour; lib stays process-free. */
   onRefreshRequest?: (refreshId: string) => void;
+  /** A Windows launcher `shutdown` request (`puddle kill`) invokes this. */
+  onShutdownRequest?: () => void;
   refreshId?: string;
   /** Test seams. */
   sshBinary?: string;
@@ -184,6 +186,9 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
       target: { host: '127.0.0.1', port: tunnel.localPort },
       ...(opts.onRefreshRequest !== undefined
         ? { control: { onRefresh: opts.onRefreshRequest } }
+        : {}),
+      ...(opts.onShutdownRequest !== undefined
+        ? { onShutdownRequest: opts.onShutdownRequest }
         : {}),
       // The store lives on the CLIENT machine — every frontend here shares it,
       // whichever remote daemon each one drives.
