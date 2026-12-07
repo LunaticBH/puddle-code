@@ -15,14 +15,14 @@ Past releases: see docs/changelogs/.
 
 - Conserve SSH bandwidth with verified helper reuse, compressed helper and installer uploads and local tunnel health checks; allow faster JSON reads after measured high throughput.
 - Refuse a local host command on a Windows machine with a clear `unsupported_platform` error that names the operation, instead of failing to find `sh`; a bare `puddle upgrade` there skips the host components it cannot check and still upgrades the CLI.
-- Start `ssh` and `scp` from a Windows client through PATHEXT from absolute `Path` entries (never the working directory), with an npm-style `ssh.cmd` wrapper run as `node <script>` and any other batch file through cmd.exe with strict quoting (an argument cmd.exe cannot carry is refused, never escaped). A Windows client with no console of its own starts every ssh child hidden with `BatchMode=yes`, so it never opens a console window or waits on a prompt nobody can answer, while the terminal CLI keeps prompting on its console. Linux and macOS clients run ssh exactly as before.
+- Start `ssh` and `scp` from a Windows client through PATHEXT from absolute `Path` entries (never the working directory: a programme no such entry has is refused), preferring an `.exe` anywhere on `Path` to a batch file, with an npm-style `ssh.cmd` wrapper run as `node <script>` and any other batch file through cmd.exe with strict quoting (an argument cmd.exe cannot carry is refused, never escaped); stopping such a wrapped ssh stops what it started too. A Windows client with no console of its own starts every ssh child hidden with `BatchMode=yes`, so it never opens a console window or waits on a prompt nobody can answer, while the terminal CLI keeps prompting on its console. Linux and macOS clients run ssh exactly as before.
 
 #### Fixed
 
 - Group identical WebSocket errors into a single notification.
 - Fit terminal grids when a workspace divider drag ends so Codex and other terminal apps keep their screen stable while the divider moves.
 - Open the browser on Windows through `rundll32 url.dll,FileProtocolHandler` instead of `cmd /c start`, so no console window flashes and a `&` in the URL is no longer cut off by cmd.exe; start the desktop's ssh and scp with a hidden console when it supplies its askpass helper (the terminal CLI keeps its own console for prompts); and start npm on Windows through its `npm.cmd` batch file, hidden, so `puddle upgrade cli` and `puddle remove cli` no longer fail there for want of a shell.
-- Find a Windows client's agent OAuth callback forward in netstat's listener table instead of connecting through it, so ssh no longer prints `channel N: open failed: connect failed` on the terminal at every connection.
+- Find a Windows client's agent OAuth callback forward in netstat's listener table, owned by the forwarding ssh itself, instead of connecting through it, so ssh no longer prints `channel N: open failed: connect failed` on the terminal at every connection.
 
 ### Daemon
 

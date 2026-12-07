@@ -1,6 +1,6 @@
 import type { SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -16,7 +16,7 @@ interface Spawned {
 // Every ssh/scp child is recorded; each fake child exits with `exit.code`
 // straight away, or fails to start when `exit.error` is set.
 const spawned = vi.hoisted(() => [] as Spawned[]);
-const exit = vi.hoisted(() => ({ code: 0, error: null as Error | null }));
+const exit = vi.hoisted(() => ({ code: 0, error: null as Error | null, stderr: '' }));
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return {
@@ -34,6 +34,7 @@ vi.mock('node:child_process', async (importOriginal) => {
       });
       setImmediate(() => {
         if (exit.error) return child.emit('error', exit.error);
+        if (exit.stderr) child.stderr.write(exit.stderr);
         child.stdout.end();
         child.stderr.end();
         child.exitCode = exit.code;
@@ -71,6 +72,14 @@ const home = mkdtempSync(join(tmpdir(), 'puddle-ssh-spawn-'));
 beforeAll(() => {
   // A POSIX client's ControlPath lives in the client home.
   vi.stubEnv('PUDDLE_HOME', join(home, '.puddle'));
+  if (process.platform === 'win32') {
+    // A Windows client resolves a bare ssh and scp on PATH before spawning:
+    // give it this test's own (never run, since spawn is mocked), not the machine's.
+    const bin = join(home, 'bin');
+    mkdirSync(bin);
+    for (const name of ['ssh.exe', 'scp.exe']) writeFileSync(join(bin, name), '');
+    vi.stubEnv('PATH', bin);
+  }
 });
 afterAll(() => {
   vi.unstubAllEnvs();
@@ -80,6 +89,7 @@ beforeEach(() => {
   spawned.length = 0;
   exit.code = 0;
   exit.error = null;
+  exit.stderr = '';
 });
 
 /**
@@ -170,6 +180,30 @@ describe('requirePromptlessSsh', () => {
     expect(batchOption(spawned[0]!.args)).toBe(true);
   });
 
+  it('keeps what ssh itself said, since 255 is also a down host or an unknown key', async () => {
+    exit.code = 255;
+    exit.stderr =
+      'Warning: something earlier\r\n' +
+      'No ED25519 host key is known for devbox and you have requested strict checking.\r\n' +
+      'Host key verification failed.\r\n';
+    const refused = requirePromptlessSsh('alice@devbox', { platform: 'win32', hasConsole: true });
+    await expect(refused).rejects.toMatchObject({
+      code: 'ssh_unreachable',
+      message:
+        'a background frontend on Windows needs SSH to alice@devbox to work without prompts ' +
+        '(ssh said: Warning: something earlier / No ED25519 host key is known for devbox and ' +
+        'you have requested strict checking. / Host key verification failed.)',
+      hint: expect.stringContaining('known_hosts'),
+    });
+    // Only the probe pipes its stderr; the shared terminal keeps stdin and stdout.
+    expect(spawned[0]!.options.stdio).toEqual(['inherit', 'inherit', 'pipe']);
+  });
+
+  it('leaves an ordinary open() showing ssh on the terminal', async () => {
+    await new SshTransport('alice@devbox', { platform: 'win32', hasConsole: true }).open();
+    expect(spawned[0]!.options.stdio).toBe('inherit');
+  });
+
   it('reports an ssh that cannot be started as it is', async () => {
     exit.error = Object.assign(new Error('spawn ssh ENOENT'), { code: 'ENOENT' });
     await expect(
@@ -234,6 +268,49 @@ describe('spawnClient', () => {
     expect(child!.file).toBe('C:\\Windows\\cmd.exe');
     expect(child!.args).toEqual(['/d', '/s', '/c', `""${wrapper}" -T alice@devbox "a b""`]);
     expect(child!.options).toMatchObject({ windowsVerbatimArguments: true, shell: false });
+  });
+
+  it('prefers an .exe anywhere on PATH to a batch file earlier on it', () => {
+    const first = mkdtempSync(join(dir, 'first-'));
+    const second = mkdtempSync(join(dir, 'second-'));
+    writeFileSync(join(first, 'ssh.cmd'), '@echo off\r\nC:\\Tools\\proxy.exe %*\r\n');
+    writeFileSync(join(second, 'ssh.exe'), '');
+    const path = `${first};${second}`;
+    spawnClient(
+      'ssh',
+      ['host', '--', "sh -c 'echo 100%'"],
+      { env: { ...env, PATH: path } },
+      'win32',
+    );
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.file).toBe(join(second, 'ssh.exe'));
+    expect(spawned[0]!.args).toEqual(['host', '--', "sh -c 'echo 100%'"]);
+    expect(spawned[0]!.options.windowsVerbatimArguments).toBeUndefined();
+  });
+
+  it('falls back to a shim on PATH only when no .exe exists there', () => {
+    const only = mkdtempSync(join(dir, 'only-'));
+    writeFileSync(join(only, 'ssh.cmd'), NPM_SHIM);
+    writeFileSync(join(only, 'node.exe'), '');
+    spawnClient('ssh', ['host', 'true'], { env: { ...env, PATH: only } }, 'win32');
+    expect(spawned[0]!.file).toBe(join(only, 'node.exe'));
+    expect(spawned[0]!.args).toEqual([join(only, 'ssh.mjs'), 'host', 'true']);
+  });
+
+  it('refuses a bare name no absolute PATH entry has, before anything starts', () => {
+    // libuv would search the working directory for it, where a repository's ssh.exe could run.
+    let error: unknown;
+    try {
+      spawnClient('ssh', ['host', 'true'], { env: { ...env, PATH: '.;relative\\bin' } }, 'win32');
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toBeInstanceOf(CliError);
+    expect(error).toMatchObject({
+      code: 'ssh_unreachable',
+      message: 'could not run ssh: it was not found on PATH',
+    });
+    expect(spawned).toEqual([]);
   });
 
   it('refuses an argument cmd.exe cannot carry, before anything starts', () => {

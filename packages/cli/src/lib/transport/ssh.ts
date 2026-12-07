@@ -177,19 +177,35 @@ export class SshTransport implements Transport {
    * live control socket behind.
    */
   open(signal?: AbortSignal): Promise<void> {
+    return this.openMaster(signal, false);
+  }
+
+  /**
+   * open(), keeping ssh's own report of a failure instead of showing it: its
+   * stderr goes to a bounded buffer, and a failure's `SshOpenError.sshSaid`
+   * carries the last of it. For `requirePromptlessSsh`, whose caller is
+   * about to detach from any terminal that would have shown it.
+   */
+  openReporting(signal?: AbortSignal): Promise<void> {
+    return this.openMaster(signal, true);
+  }
+
+  private openMaster(signal: AbortSignal | undefined, report: boolean): Promise<void> {
     if (signal?.aborted)
       return Promise.reject(new CliError('ssh_unreachable', 'SSH authentication cancelled'));
     return new Promise((resolve, reject) => {
+      // A GUI has no useful inherited terminal; OpenSSH calls its askpass
+      // helper instead. The terminal CLI keeps byte-for-byte inheritance.
+      const shown = this.askpassProgram === undefined ? 'inherit' : 'ignore';
       const child = this.spawnChild(
         this.ssh,
         [...this.controlArgs, ...this.keepaliveArgs, ...this.batchArgs, this.host, 'true'],
-        {
-          // A GUI has no useful inherited terminal; OpenSSH calls its askpass
-          // helper instead. The terminal CLI keeps byte-for-byte inheritance.
-          stdio: this.askpassProgram === undefined ? 'inherit' : 'ignore',
-          signal,
-        },
+        { stdio: report ? [shown, shown, 'pipe'] : shown, signal },
       );
+      let said = '';
+      child.stderr?.on('data', (chunk: Buffer) => {
+        said = (said + chunk.toString()).slice(-SSH_SAID_MAX_CHARS);
+      });
       child.on('error', (err) =>
         reject(new CliError('ssh_unreachable', `could not run ${this.ssh}: ${err.message}`)),
       );
@@ -197,10 +213,10 @@ export class SshTransport implements Transport {
         if (code === 0) resolve();
         else {
           reject(
-            new CliError(
-              'ssh_unreachable',
+            new SshOpenError(
               `could not open an SSH connection to ${this.host}`,
               `check that '${this.ssh} ${this.host}' works on its own`,
+              lastLines(said),
             ),
           );
         }
@@ -333,6 +349,30 @@ export class SshTransport implements Transport {
   }
 }
 
+/** The most of a failed open's stderr that `openReporting` keeps. */
+const SSH_SAID_MAX_CHARS = 4096;
+
+/** The last non-empty lines of ssh's stderr (at most three), joined on one line. */
+function lastLines(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(-3)
+    .join(' / ');
+}
+
+/** An ssh that ran and failed to connect; `sshSaid` is what it reported, when kept. */
+export class SshOpenError extends CliError {
+  constructor(
+    message: string,
+    hint: string,
+    readonly sshSaid: string,
+  ) {
+    super('ssh_unreachable', message, hint);
+  }
+}
+
 /**
  * A transport to `host` that works without any prompt, opened once with
  * `-o BatchMode=yes`. A background frontend on Windows has no terminal and,
@@ -348,20 +388,19 @@ export async function requirePromptlessSsh(
 ): Promise<SshTransport> {
   const ssh = new SshTransport(host, { ...opts, batchMode: true });
   try {
-    await ssh.open();
+    await ssh.openReporting();
   } catch (err) {
     // An ssh that could not even start says so itself.
-    if (
-      !(err instanceof CliError) ||
-      err.code !== 'ssh_unreachable' ||
-      err.message.startsWith('could not run ')
-    ) {
-      throw err;
-    }
+    if (!(err instanceof SshOpenError)) throw err;
+    // Exit 255 is also an unreachable host or an unknown host key: keep
+    // ssh's own words, so a missing key is not the only reading.
+    const said = err.sshSaid === '' ? '' : ` (ssh said: ${err.sshSaid})`;
     throw new CliError(
       'ssh_unreachable',
-      `a background frontend on Windows needs SSH to ${host} to work without prompts`,
-      'add an SSH key (and start the ssh-agent service), or stay attached with --foreground',
+      `a background frontend on Windows needs SSH to ${host} to work without prompts${said}`,
+      `check that '${opts.sshBinary ?? 'ssh'} -o BatchMode=yes ${host} true' works: add an SSH ` +
+        'key (and start the ssh-agent service) and accept the host key into known_hosts with ' +
+        'one ordinary ssh connection first, or stay attached with --foreground',
     );
   }
   return ssh;

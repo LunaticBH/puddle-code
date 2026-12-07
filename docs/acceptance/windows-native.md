@@ -2302,3 +2302,51 @@ Not verified:
 Manual steps left: from a Windows client, `puddle launch` a Linux host with a key in the
 background (once S4-10 lands its call site) and with a password in the foreground, with the window
 watcher on.
+
+Review fixes (2026-12-07). An independent review of `e70c111a..2988bbad` reported six findings.
+All six were real and are fixed in one commit on top.
+
+- A bare `ssh` or `scp` took the first PATHEXT match per `Path` entry, so a `ssh.cmd` or
+  `ssh.bat` earlier on `Path` won over `C:\Windows\System32\OpenSSH\ssh.exe` and ran through
+  cmd.exe, refusing every exec with `%`, `!` or `"`. `spawnClient` now searches the whole `Path`
+  for `.com` or `.exe` first. Only when none exists does a batch file count: a shim is unwrapped,
+  any other batch file still runs through cmd.exe with strict quoting, as the plan's default
+  keeps. `ssh-spawn` "prefers an .exe anywhere on PATH" failed before the fix.
+- A child started through cmd.exe left its ssh running when killed: Windows ends no descendants.
+  `spawnClient` now makes such a child's `kill` stop its tree with `childProcessTree` from the
+  shared platform layer (cmd.exe through its own handle, then what it started), so every caller,
+  an exec timeout and an abort signal included, reaches it. `clientStopped` resolves when the stop
+  has finished, and the tunnel and callback forward closers wait for it. Two new Windows cases in
+  `ssh-windows-client` run the fake through a plain `wrapper.cmd` (a tunnel, and the callback
+  forward) and find no process naming its directory after close. Both failed before the fix.
+- A bare name no absolute `Path` entry has reached libuv's search of the working directory. It is
+  now refused with `ssh_unreachable` (`could not run ssh: it was not found on PATH`) before
+  anything starts. `ssh-spawn` covers it with only relative entries. On Windows `ssh-spawn` now
+  gives the transport cases their own `Path` with empty `ssh.exe` and `scp.exe` (spawn is
+  mocked), so they no longer depend on the machine's OpenSSH.
+- `requirePromptlessSsh` reported every failure as a missing key. It now opens through
+  `openReporting`, which pipes only stderr into a 4 KiB buffer (stdin and stdout keep the
+  terminal; an ordinary `open()` is unchanged), and the refusal adds the last three lines ssh
+  said. The hint names the host key in `known_hosts` as well as the key and the agent.
+- `ssh-windows-client` forced `hasConsole: true` on real children, which a console-less worker
+  would have shown as windows. The prompting case runs only when the worker has a console (`needs
+  a console` in its title); the others pass what `consoleAttached()` finds. The console-less case
+  now also checks the shim's exec output, so the shim exec stays covered either way.
+- The callback forward accepted any listener on the port. `forwardListening` reads netstat's PID
+  column and accepts only the forwarding ssh itself, or, for a child started through cmd.exe, a
+  direct child created after the spawn (from the process table). `tunnel.test` covers a stranger's
+  listener with injected netstat output.
+
+Gate lists unchanged (CLI 46, connector 9, daemon 333).
+
+Run on Windows after the fixes: typecheck, lint and build pass. The shared tests pass (449
+passed, 14 skipped). The CLI list passed in two parts (46 files, 396 tests), the connector list
+(9 files, 51 tests). The daemon gate passed in three parts (333 files). Part 2 first failed once
+in `pty/conpty-helper` (a known load flake) and `pty/windows-pty` and passed on rerun;
+`pty/windows-pty` then passed alone three times (19 of 19 each). Its first failure's error line
+was not kept. The guard reported nothing, and no test process was left running. The two
+non-gate files `transport/exec-output` and `transport/host-control-helper` fail the same nine
+cases before and after the fixes (the local shell refusal and `EFTYPE`).
+
+Not verified: the window watcher's log still ends with `07:12:53.255 stopped`, so no window
+observation exists for these runs. Nothing was run on Linux or macOS.

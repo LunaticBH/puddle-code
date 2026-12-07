@@ -1,10 +1,13 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { findFreePort, loopbackPortOccupied, tcpListening } from '../../src/lib/transport/net.js';
 import {
+  forwardListening,
+  netstatListeners,
   netstatListens,
   openCallbackForward,
   openTunnel,
@@ -230,6 +233,25 @@ describe('the agent OAuth callback forward', () => {
     // An established connection and an IPv6-only listener are not 127.0.0.1 listeners.
     expect(netstatListens(netstat, 2000)).toBe(false);
     expect(netstatListens(netstat, 3000)).toBe(false);
+    expect(netstatListeners(netstat, 1455)).toEqual([4242]);
+    expect(netstatListeners(netstat, 2000)).toEqual([]);
+  });
+
+  it('counts only the forwarding ssh’s own listener, not another process on the port', async () => {
+    // ssh keeps running under -N when its bind fails, so a stranger's listener is no forward.
+    const netstat = (pid: number) => async () =>
+      `  TCP    127.0.0.1:1455         0.0.0.0:0              LISTENING       ${pid}\r\n`;
+    const owner = { pid: 4242 } as ChildProcess;
+    const noTable = async () => {
+      throw new Error('a directly started ssh needs no process table');
+    };
+    expect(
+      await forwardListening(1455, owner, { netstat: netstat(4242), processes: noTable }),
+    ).toBe(true);
+    expect(
+      await forwardListening(1455, owner, { netstat: netstat(5151), processes: noTable }),
+    ).toBe(false);
+    expect(await forwardListening(1455, owner, { netstat: async () => null })).toBe(false);
   });
 
   it.runIf(process.platform === 'win32')(
