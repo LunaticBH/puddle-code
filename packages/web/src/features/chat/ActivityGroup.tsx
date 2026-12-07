@@ -1,6 +1,7 @@
 import type { ChatItem, ChatTool } from './state/turns';
 import { ChatDisclosure, CutLine, DetailText } from './ChatDisclosure';
 import { groupOpenKey, toolOpenKey } from './open-state';
+import { SubagentGroup } from './SubagentGroup';
 import {
   TOOL_TEXT,
   activityHeadline,
@@ -81,6 +82,8 @@ function ToolDetails({ tool, itemId }: { tool: ChatTool; itemId?: string }) {
       ) : (
         <p className="text-fg-muted">{TOOL_TEXT.noResult}</p>
       )}
+      {/* A subagent's own conversation, below what it returned (C18). */}
+      <SubagentGroup tool={tool} />
     </ChatDisclosure>
   );
 }

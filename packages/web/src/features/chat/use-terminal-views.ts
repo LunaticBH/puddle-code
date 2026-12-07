@@ -8,6 +8,7 @@ import {
   resolveTerminalView,
   type ChatAvailability,
 } from './availability';
+import { subagentTranscripts } from './subagent';
 
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
@@ -21,6 +22,8 @@ export interface TerminalViews {
   defaultView: TerminalTabView;
   /** The host sends live transcript hints (28.47), so chats follow them. */
   liveTranscripts: boolean;
+  /** The host pages a subagent's own conversation (28.49), so calls open it. */
+  subagentTranscripts: boolean;
   availability(session: string): ChatAvailability;
   viewOf(ref: TerminalRef): TerminalTabView;
 }
@@ -34,6 +37,7 @@ export function useTerminalViews(sessions: readonly Session[]): TerminalViews {
     return {
       defaultView,
       liveTranscripts: liveTranscripts(protocol),
+      subagentTranscripts: subagentTranscripts(protocol),
       availability,
       viewOf: (ref) => resolveTerminalView(ref, availability(ref.session), defaultView),
     };

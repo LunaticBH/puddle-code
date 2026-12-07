@@ -8,6 +8,7 @@ import type { TranscriptHintSource } from './state/live';
 import { chatAnnouncement, type ChatAnnounceState } from './announce';
 import { buildTurns } from './state/turns';
 import { MessageList } from './MessageList';
+import { ChatSubagentContext, type ChatSubagentScope } from './SubagentGroup';
 import { CHAT_PANE_TEXT, chatPaneNotice, enteringItems, showsNewer } from './presentation';
 import { conflictCopiesNote } from './marker-view';
 import { ConflictCopiesNote } from './Markers';
@@ -38,6 +39,15 @@ import { AttentionBanner } from './AttentionBanner';
 import { LimitBanner } from './LimitBanner';
 import './chat.css';
 
+/**
+ * The session's own items. A subagent's items inside a call (C18) never
+ * anchor: they nest inside an item, so their bottoms break the document
+ * order `firstReaching` relies on, and no saved cursor can reach them.
+ */
+const OWN_ITEMS = '[data-chat-item]:not([data-chat-subagent] [data-chat-item])';
+const ownItem = (id: string) =>
+  `[data-chat-item="${CSS.escape(id)}"]:not([data-chat-subagent] [data-chat-item])`;
+
 /** How long scrolling must pause before the reading position is saved. */
 const SAVE_DELAY_MS = 300;
 /** The fade of an arriving item (roadmap 3.7). */
@@ -64,11 +74,14 @@ export function ChatPane({
   session,
   readOnly,
   hints = null,
+  subagents = false,
   onShowTerminal,
 }: {
   session: Session;
   readOnly: boolean;
   hints?: TranscriptHintSource | null;
+  /** The host pages a subagent's own conversation (28.49, C18). */
+  subagents?: boolean;
   /** Switches the tab to its terminal, where the pane can (Show in terminal). */
   onShowTerminal?: () => void;
 }) {
@@ -92,6 +105,17 @@ export function ChatPane({
     [snapshot.entries, snapshot.events],
   );
   const cursors = useMemo(() => itemCursors(turns), [turns]);
+  // Subagent conversations inside their calls pull when this one moves on (C18).
+  const subagentScope = useMemo<ChatSubagentScope>(
+    () => ({
+      sessionId: session.id,
+      supported: subagents,
+      version: snapshot.newer,
+      nested: false,
+      onShowTerminal,
+    }),
+    [session.id, subagents, snapshot.newer, onShowTerminal],
+  );
   const notice = chatPaneNotice(snapshot);
   const copiesNote = conflictCopiesNote(snapshot.conflictCopies, snapshot.conflictCopiesTruncated);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -125,7 +149,7 @@ export function ChatPane({
       return scroller && content && scroller.clientHeight > 0 ? { scroller, content } : null;
     };
     const itemTop = (scroller: HTMLElement, content: HTMLElement, id: string) => {
-      const element = content.querySelector(`[data-chat-item="${CSS.escape(id)}"]`);
+      const element = content.querySelector(ownItem(id));
       if (!element) return null;
       return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     };
@@ -136,7 +160,7 @@ export function ChatPane({
         if (!found) return;
         const { scroller, content } = found;
         const origin = scroller.getBoundingClientRect().top;
-        const items = content.querySelectorAll<HTMLElement>('[data-chat-item]');
+        const items = content.querySelectorAll<HTMLElement>(OWN_ITEMS);
         const boxAt = (index: number): AnchorBox => {
           const element = items[index]!;
           const rect = element.getBoundingClientRect();
@@ -240,7 +264,7 @@ export function ChatPane({
     if (entering.length === 0 || reducedMotion()) return;
     for (const id of entering)
       scroller
-        .querySelector(`[data-chat-item="${CSS.escape(id)}"]`)
+        .querySelector(ownItem(id))
         ?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out' });
     // Narrowed to the turns: the generation and the saved place come from the
     // same render, and the place is read only on the first turns.
@@ -420,7 +444,9 @@ export function ChatPane({
                   hidden={snapshot.hidden}
                   hiddenTypes={snapshot.hiddenTypes}
                 />
-                <MessageList turns={turns} onShowTerminal={onShowTerminal} />
+                <ChatSubagentContext.Provider value={subagentScope}>
+                  <MessageList turns={turns} onShowTerminal={onShowTerminal} />
+                </ChatSubagentContext.Provider>
                 {showsNewer(snapshot) ? (
                   <button
                     type="button"

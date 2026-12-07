@@ -15,9 +15,17 @@ import {
   type TranscriptHintSource,
 } from './state/live';
 
-/** `GET /api/sessions/:id/transcript` (28.45) with only the keys the query sets. */
-export function transcriptPagePath(sessionId: string, query: ChatPageQuery): string {
+/**
+ * `GET /api/sessions/:id/transcript` (28.45) with only the keys the query
+ * sets. `agent` (28.49, C18) asks for that subagent's own conversation.
+ */
+export function transcriptPagePath(
+  sessionId: string,
+  query: ChatPageQuery,
+  agent?: string,
+): string {
   const search = new URLSearchParams();
+  if (agent !== undefined) search.set('agent', agent);
   if (query.before !== undefined) search.set('before', query.before);
   if (query.after !== undefined) search.set('after', query.after);
   search.set('limit', String(query.limit));
@@ -32,9 +40,10 @@ export async function fetchTranscriptPage(
   sessionId: string,
   query: ChatPageQuery,
   signal?: AbortSignal,
+  agent?: string,
 ): Promise<TranscriptPageResponse> {
   return transcriptPageSchema.parse(
-    await api('GET', transcriptPagePath(sessionId, query), undefined, signal),
+    await api('GET', transcriptPagePath(sessionId, query, agent), undefined, signal),
   );
 }
 

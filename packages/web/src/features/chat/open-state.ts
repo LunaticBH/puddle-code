@@ -55,5 +55,8 @@ export class ChatOpenState {
 /** The key of one tool call's line. */
 export const toolOpenKey = (toolId: string) => `tool:${toolId}`;
 
+/** The key of a subagent's conversation line inside its call (C18). */
+export const subagentOpenKey = (agentId: string) => `subagent:${agentId}`;
+
 /** The key of an activity group's line. */
 export const groupOpenKey = (itemId: string) => `group:${itemId}`;

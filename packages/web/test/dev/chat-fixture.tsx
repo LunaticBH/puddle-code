@@ -45,15 +45,20 @@ import '../../src/styles/app.css';
  * differing heights with a diagram in the middle (C15). With `?states` it
  * reads a short conversation on the "Work" account whose tail `tail` sets,
  * and `update` changes the session's status, limit and `native_sync` (C17).
+ * With `?subagent` it reads a turn that ran a finished and a running
+ * subagent, and serves the finished one's own conversation for `agent=`
+ * (C18). `?old` as well stands for a host before 28.49.
  */
 function ChatFixture({
   initial,
   conversation,
   live,
+  subagents,
 }: {
   initial: Session;
   conversation: LongConversation;
   live: LiveSocket | null;
+  subagents: boolean;
 }) {
   const [session, setSession] = useState(initial);
   const [terminalShown, setTerminalShown] = useState(0);
@@ -84,6 +89,8 @@ function ChatFixture({
       },
       /** Page requests so far, oldest first. */
       requests: () => conversation.requests.map((query) => ({ ...query })),
+      /** Subagent page paths so far, oldest first (C18). */
+      subagentRequests: () => [...subagentRequests],
       /** Client messages so far, oldest first. */
       sent: () => live?.sent.map((message) => ({ ...message })) ?? [],
       /** The gateway's close when a runtime terminal changes (1012), as on every resume. */
@@ -128,6 +135,7 @@ function ChatFixture({
         session={session}
         readOnly={false}
         hints={live ? wsManager : null}
+        subagents={subagents}
         onShowTerminal={() => setTerminalShown((count) => count + 1)}
       />
     </main>
@@ -648,6 +656,94 @@ const statesAccounts = [
   }),
 );
 
+/** The finished subagent of the `?subagent` conversation, and one inside it (C18). */
+const SUBAGENT = 'a1b2c3d4';
+const NESTED_SUBAGENT = 'e5f60718';
+/** Turns of the subagent's own conversation: more than one page of 100 entries. */
+const SUBAGENT_TURNS = 60;
+
+/** Paths of every subagent page asked for, oldest first. */
+const subagentRequests: string[] = [];
+
+/**
+ * The subagent's own conversation: its prompt, then question and answer
+ * turns, then a call of its own that started another subagent, which the
+ * chat must not offer to open.
+ */
+function subagentEntries(): TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [
+    chatEntry.user('sq0', 0, 'Survey the scripts folder and report back.'),
+  ];
+  for (let turn = 1; turn <= SUBAGENT_TURNS; turn += 1) {
+    entries.push(
+      chatEntry.assistant(`sa${turn}`, turn * 2 - 1, `Helper note ${turn}.`, `msg-s${turn}`),
+    );
+    entries.push(chatEntry.user(`sq${turn}`, turn * 2, `Helper follow-up ${turn}.`));
+  }
+  const line = SUBAGENT_TURNS * 2 + 1;
+  entries.push(
+    chatEntry.toolCall('sc-nested', line, 'tool-nested', 'Agent', 'Look deeper', 'msg-s-end', {
+      subagent: { agent_id: null },
+    }),
+    chatEntry.toolResult('sr-nested', line + 1, 'tool-nested', 'Deeper look done', {
+      agent_id: NESTED_SUBAGENT,
+    }),
+    chatEntry.assistant('sa-end', line + 2, 'The **scripts** folder holds two files.', 'msg-s-z'),
+  );
+  return entries;
+}
+
+/** Serves a subagent page, or null for any other request. */
+function subagentReply(path: string): Response | null {
+  const url = new URL(path, 'http://fixture');
+  const agent = url.searchParams.get('agent');
+  if (agent === null) return null;
+  subagentRequests.push(path);
+  if (agent !== SUBAGENT)
+    return Response.json(
+      { error: { code: 'transcript_unavailable', message: 'No such subagent' } },
+      { status: 404 },
+    );
+  url.searchParams.delete('agent');
+  return previewTranscriptReply(subagentEntries(), url.searchParams);
+}
+
+/**
+ * A turn that ran two subagents (C18): one finished, whose result names it,
+ * and one still running, which cannot be opened yet.
+ */
+function holdSubagentConversation(): LongConversation {
+  const entries: TranscriptEntry[] = [
+    chatEntry.user('gq0', 0, 'Ask two helpers to look around.'),
+    chatEntry.assistant('gx1', 1, 'I will ask two helpers.', 'msg-g1'),
+    chatEntry.toolCall('gc2', 2, 'tool-agent', 'Agent', 'Survey the scripts', 'msg-g1', {
+      subagent: { agent_id: null },
+    }),
+    chatEntry.toolCall('gc3', 3, 'tool-running', 'Agent', 'Survey the docs', 'msg-g1', {
+      subagent: { agent_id: null },
+    }),
+    chatEntry.toolResult('gr4', 4, 'tool-agent', 'The scripts folder holds two files.', {
+      agent_id: SUBAGENT,
+    }),
+  ];
+  const requests: ChatPageQuery[] = [];
+  acquireChatStore(chatSession.id, async (query) => {
+    requests.push(query);
+    const search = new URLSearchParams();
+    if (query.before !== undefined) search.set('before', query.before);
+    if (query.after !== undefined) search.set('after', query.after);
+    search.set('limit', String(query.limit));
+    const reply = previewTranscriptReply(entries, search);
+    const body = await reply.json();
+    if (!reply.ok) throw Object.assign(new Error('Fixture refusal'), { status: reply.status });
+    return transcriptPageSchema.parse({
+      ...body,
+      agent_session_ref: chatSession.agent_session_ref,
+    });
+  });
+  return { requests, append: () => undefined, replace: () => undefined };
+}
+
 const noConversation: LongConversation = {
   requests: [],
   append: () => undefined,
@@ -664,7 +760,7 @@ export function mountChatFixture() {
     request: async (method, path, body) => {
       if (method !== 'GET') throw new Error(`Chat fixture sends no ${method}`);
       if (states && path.startsWith('/api/accounts')) return Response.json(statesAccounts);
-      return previewRequest(method, path, body);
+      return subagentReply(path) ?? previewRequest(method, path, body);
     },
     socket:
       live?.socket ??
@@ -684,6 +780,7 @@ export function mountChatFixture() {
     ['growing', holdGrowingConversation],
     ['code', holdCodeConversation],
     ['states', holdStatesConversation],
+    ['subagent', holdSubagentConversation],
   ];
   const hold = conversations.find(([mode]) => search.has(mode))?.[1];
   const conversation = hold ? hold() : noConversation;
@@ -694,7 +791,12 @@ export function mountChatFixture() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={client}>
-      <ChatFixture initial={initial} conversation={conversation} live={live?.live ?? null} />
+      <ChatFixture
+        initial={initial}
+        conversation={conversation}
+        live={live?.live ?? null}
+        subagents={!search.has('old')}
+      />
     </QueryClientProvider>,
   );
   return { session: chatSession.id };

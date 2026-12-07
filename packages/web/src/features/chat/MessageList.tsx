@@ -30,6 +30,25 @@ export function MessageList({
   const [openState] = useState(() => new ChatOpenState());
   return (
     <ChatOpenStateContext.Provider value={openState}>
+      <TurnList turns={turns} onShowTerminal={onShowTerminal} />
+    </ChatOpenStateContext.Provider>
+  );
+}
+
+/**
+ * The turns themselves, without a store of their own: a subagent's
+ * conversation (C18) renders through this inside its call, so its lines keep
+ * their open state in the same store as the session's.
+ */
+export function TurnList({
+  turns,
+  onShowTerminal,
+}: {
+  turns: readonly ChatTurn[];
+  onShowTerminal?: () => void;
+}) {
+  return (
+    <>
       {turns.map((turn) =>
         isMarkerTurn(turn) ? (
           <MarkerTurn key={turn.id} turn={turn} />
@@ -62,7 +81,7 @@ export function MessageList({
           </article>
         ),
       )}
-    </ChatOpenStateContext.Provider>
+    </>
   );
 }
 
