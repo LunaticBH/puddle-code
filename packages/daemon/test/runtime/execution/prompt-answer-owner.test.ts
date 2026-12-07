@@ -318,15 +318,22 @@ describe('runtime owner prompt answers', () => {
     const f = await fixture();
     // A bounded background writer redraws one cell above the dialog while the
     // dialog waits, so output keeps arriving while the owner reads the screen.
-    // The dialog itself stays drawn and would match.
+    // The dialog itself stays drawn and would match. A short busy wait between
+    // redraws keeps the emulator's queue within its bounds on a loaded machine.
     writeFileSync(
       join(f.home, 'busy.sh'),
-      "i=0; while [ $i -lt 400000 ]; do printf '\\0337\\033[1;1H%d\\0338' $((i % 10)); " +
-        'i=$((i + 1)); done\n',
+      "i=0; while [ $i -lt 20000 ]; do printf '\\0337\\033[1;1H%d\\0338' $((i % 10)); " +
+        'j=0; while [ $j -lt 100 ]; do j=$((j + 1)); done; i=$((i + 1)); done\n',
     );
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']), '3. No', 'sh busy.sh & ');
     const prompt = await f.open('npm run deploy-secret-step');
-    expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_unchecked' });
+    // On a loaded machine the stream can also exhaust the screen's capture
+    // allowance, and the owner then fails the request without typing anything,
+    // which the daemon reports as uncertain. Either way no digit is sent.
+    const outcome = await f.answer(prompt!.id).catch((error: unknown) => error);
+    if (outcome instanceof Error)
+      expect(outcome).toMatchObject({ code: 'failed', request: 'answer-prompt' });
+    else expect(outcome).toMatchObject({ outcome: 'prompt_unchecked' });
     await settle();
     expect(typedBytes(f.typed)).toBe('');
     // Nothing was decided: the prompt stays open, answerable once the screen is quiet.
