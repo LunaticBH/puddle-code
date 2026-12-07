@@ -104,6 +104,7 @@ Past releases: see docs/changelogs/.
 - Detect a usage limit inside the runtime owner, from limit text in the agent's output or from a Claude `StopFailure` turn failure classified as a rate limit, and keep it as one condition that clears on the next turn, a conversation switch or a stop. A second limit in the same session is detected again. The owner reports the condition in its state with the `limit_events: 1` capability and announces each change, without a runtime protocol bump.
 - Recognise Claude Code's `You've hit your session limit`, `weekly limit`, `Opus limit` and `Sonnet limit` messages as usage limits, read from the 2.1.303 binary.
 - Record the five-hour and weekly rate-limit windows (used percentage and reset time) from Claude's status line payload in each account's status snapshot, for owners launched from this release. The window shape was read from the 2.1.303 binary. Nothing shows them yet.
+- Add a Claude permission prompt hook helper that reports a request to the runtime owner with a bounded preview (paths and lengths for edits, never content) and never decides it. No launch installs it until a Claude Code version is checked to accept the new hook events, and win32 never does while hooks need `/bin/sh`. Owners accept its reports and hold no prompt state yet (chat mode C21).
 
 #### Fixed
 

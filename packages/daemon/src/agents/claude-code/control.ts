@@ -10,6 +10,13 @@ import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
 import { writeManagedHelper } from '../managed-helpers.js';
+import {
+  CLAUDE_PROMPT_HOOKS_FROM,
+  claudePromptHooksWanted,
+  installClaudePromptHelper,
+  mergeClaudePromptHooks,
+  removeClaudePromptHooks,
+} from './prompt-hooks.js';
 
 /** Native UserPromptSubmit/Stop payloads, Claude Code 2.1.300 hook contract. */
 export const CLAUDE_TURN_SOURCE = turnHookSource(`
@@ -20,10 +27,19 @@ export const CLAUDE_TURN_SOURCE = turnHookSource(`
   return { kind: 'end', ref, reply: input.last_assistant_message };
 `);
 
-export function installClaudeTurnHooks(configDir: string): void {
+/**
+ * `prompts` adds the permission prompt hooks (`prompt-hooks.ts`) in the same
+ * atomic write, and without it any earlier prompt entries are removed.
+ */
+export function installClaudeTurnHooks(
+  configDir: string,
+  options: { prompts?: boolean } = {},
+): void {
+  const prompts = options.prompts === true;
   const file = join(configDir, 'puddle-turn.mjs');
   writeManagedHelper(file, CLAUDE_TURN_SOURCE);
   installHookDispatcher(configDir);
+  if (prompts) installClaudePromptHelper(configDir);
   // This runs in the runtime owner at each interactive launch. A corrupt file
   // aborts the launch preparation instead of dropping the user's settings, and
   // the write is atomic so the daemon never reads half of it.
@@ -51,6 +67,7 @@ export function installClaudeTurnHooks(configDir: string): void {
           },
         ];
       }
+      mergeClaudePromptHooks(configDir, hooks, prompts);
       settings['hooks'] = hooks;
       return settings;
     },
@@ -71,10 +88,19 @@ export async function prepareClaudeInteractive(context: LifecycleLaunchContext) 
       context.account.config_dir,
     );
   if (!(await supports([2, 1, 300]))) {
-    if (await supports([2, 1, 238])) return { args: context.args, dispose() {} };
+    if (await supports([2, 1, 238])) {
+      removeClaudePromptHooks(context.account.config_dir);
+      return { args: context.args, dispose() {} };
+    }
     throw new Error('Claude Code lifecycle hooks are unavailable');
   }
+  // Every check that can refuse runs before anything is written.
+  const prompts = await claudePromptHooksWanted(
+    CLAUDE_PROMPT_HOOKS_FROM,
+    process.platform,
+    supports,
+  );
   // StopFailure is version-gated; older normal TUIs keep their existing hooks.
-  installClaudeTurnHooks(context.account.config_dir);
+  installClaudeTurnHooks(context.account.config_dir, { prompts });
   return interactiveResource(context, context.account.config_dir, '\x1b');
 }

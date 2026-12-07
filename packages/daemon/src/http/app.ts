@@ -5,7 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { compressJson } from './compression.js';
 import { revalidateJson } from './revalidation.js';
 import type { UpgradeWebSocket } from 'hono/ws';
-import { agentSignalRequestSchema } from '@puddle/shared';
+import { agentSignalRequestSchema, isAgentPromptSignal } from '@puddle/shared';
 import type { AdapterRegistry } from '../agents/registry.js';
 import type { AccountStore } from '../db/stores/accounts.js';
 import type { ProfileStateStore } from '../db/stores/profile-states.js';
@@ -174,8 +174,11 @@ export function buildApp(deps: AppDeps): Hono {
       const release = deps.admission?.enter();
       try {
         const body = await parseBody(c, agentSignalRequestSchema);
-        const accepted =
-          'state' in body
+        // Prompt hooks report to runtime owners only. Legacy ownership keeps no
+        // prompt state, and the helper ignores the 404.
+        const accepted = isAgentPromptSignal(body)
+          ? false
+          : 'state' in body
             ? api.service.signalAgentStatus(body.nonce, body.state)
             : 'turn_id' in body
               ? api.service.signalAgentTurn(body)

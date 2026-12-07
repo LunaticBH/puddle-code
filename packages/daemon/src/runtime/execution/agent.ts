@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  isAgentPromptSignal,
   runtimeAgentStateSchema,
   runtimeLifecycleSchema,
   type AgentSignalRequest,
@@ -238,6 +239,9 @@ export class RuntimeAgent {
 
   private receive(signal: AgentSignalRequest): boolean {
     if (this.closed) return false;
+    // Prompt hooks report and never decide. The owner keeps no prompt state yet
+    // (roadmap chat-mode C22), so it accepts the report and changes nothing.
+    if (isAgentPromptSignal(signal)) return true;
     if ('state' in signal) {
       // With turn control, status hooks also fire mid-turn (Claude's PreToolUse),
       // so only an accepted turn start counts as new work there.

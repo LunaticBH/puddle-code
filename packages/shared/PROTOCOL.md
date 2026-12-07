@@ -20,6 +20,18 @@ daemon strips the field and ignores the event, and a newer daemon reads an owner
 omits the field as reporting no limit. No runtime protocol bump, following the
 detached forks entry above.
 
+Unversioned, on 28.49 and runtime 1.2: the hook signal endpoint (`POST /agent-signal`,
+served by each runtime owner and by the daemon) accepts a fourth union member,
+`agentPromptSignalSchema`, sent by Claude Code's prompt hooks (chat mode C21). It is one
+flat object with `event` set to `prompt_open`, `prompt_close` or `prompt_notice`, the
+`agent_session_ref`, and optional `tool_name`, `input_sha256`, `input_bytes`, `reason`,
+`preview_tool`, `preview_command`, `preview_paths`, `preview_paths_rest`, `preview_bytes`,
+`preview_target`, `preview_keys` and `fingerprint`. Every preview field is a bounded
+string, at most 2 KiB together (`AGENT_PROMPT_LIMITS`). An owner from this release accepts
+it with 204 and changes nothing yet. An older owner answers 400, the daemon's own endpoint
+answers 404, and the helper ignores both. No member of the union changes, and no runtime
+or application version changes.
+
 Unversioned, on 28.40: `POST /api/sessions`, `POST /api/sessions/:id/resume`,
 `POST /api/sessions/:id/runtime/restart` and `POST /api/sessions/:id/migrate` can
 answer 409 `retention_unconfirmed` for an agent session when the daemon cannot

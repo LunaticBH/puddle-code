@@ -58,7 +58,7 @@ export function managedHookCommand(directory: string, file: string, ...args: str
 }
 
 const HELPER_COMMAND =
-  /(?:^|[\s/'"])(?:puddle-hooks-v1\.sh|puddle-signal\.mjs|puddle-turn\.mjs|puddle-statusline\.mjs)(?=[\s'"]|$)/;
+  /(?:^|[\s/'"])(?:puddle-hooks-v1\.sh|puddle-prompt-hooks-v1\.sh|puddle-signal\.mjs|puddle-turn\.mjs|puddle-statusline\.mjs|puddle-prompt\.mjs)(?=[\s'"]|$)/;
 
 /**
  * A process running Puddle's own dispatcher or one of its helpers, as an agent

@@ -46,9 +46,94 @@ export const agentTurnSignalSchema = z.object({
   error: z.string().max(4096).optional(),
 });
 export type AgentTurnSignal = z.infer<typeof agentTurnSignalSchema>;
+
+/** Bounds of a prompt hook signal, in UTF-8 bytes unless named otherwise. */
+export const AGENT_PROMPT_LIMITS = {
+  /** All `preview_*` fields together. */
+  previewBytes: 2048,
+  toolBytes: 128,
+  commandBytes: 1024,
+  pathsBytes: 1024,
+  lengthsBytes: 256,
+  targetBytes: 512,
+  keysBytes: 512,
+  /** Characters (code points), as the dialog would show them. */
+  fingerprintChars: 120,
+} as const;
+
+const utf8Bytes = (value: string) => new TextEncoder().encode(value).length;
+const boundedText = (bytes: number) =>
+  z
+    .string()
+    .max(bytes)
+    .refine((value) => utf8Bytes(value) <= bytes);
+
+/**
+ * A permission request reported by an adapter's non-blocking prompt hook (roadmap
+ * chat-mode 3.10). It never decides anything: the agent's own dialog stays the
+ * authority. One flat object, because the owner's signal parser refuses nesting
+ * and arrays. `prompt_open` describes the request with a bounded preview (paths
+ * and byte lengths for edits, never content), `prompt_close` names the call that
+ * ended, and `prompt_notice` says a permission dialog is waiting without naming it.
+ * `input_sha256` is the sorted-key digest of the tool input, matching the
+ * transcript's `tool_call.input_sha256`.
+ */
+export const agentPromptSignalSchema = z
+  .object({
+    nonce: z.string().min(16).max(200),
+    event: z.enum(['prompt_open', 'prompt_close', 'prompt_notice']),
+    agent_session_ref: z.string().min(1).max(200),
+    tool_name: z.string().min(1).max(AGENT_PROMPT_LIMITS.toolBytes).optional(),
+    input_sha256: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    input_bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    reason: z.enum(['done', 'failed', 'denied']).optional(),
+    preview_tool: boundedText(AGENT_PROMPT_LIMITS.toolBytes).optional(),
+    preview_command: boundedText(AGENT_PROMPT_LIMITS.commandBytes).optional(),
+    /** Paths joined with newlines. */
+    preview_paths: boundedText(AGENT_PROMPT_LIMITS.pathsBytes).optional(),
+    /** How many paths did not fit, as decimal digits. */
+    preview_paths_rest: z
+      .string()
+      .regex(/^[0-9]{1,9}$/)
+      .optional(),
+    /** One byte length per shown path, joined with newlines. */
+    preview_bytes: boundedText(AGENT_PROMPT_LIMITS.lengthsBytes).optional(),
+    /** A URL, search query or pattern. */
+    preview_target: boundedText(AGENT_PROMPT_LIMITS.targetBytes).optional(),
+    /** Top-level input key names joined with commas. */
+    preview_keys: boundedText(AGENT_PROMPT_LIMITS.keysBytes).optional(),
+    /** The start of the command or first path, to check against the dialog on screen. */
+    fingerprint: z
+      .string()
+      .max(AGENT_PROMPT_LIMITS.fingerprintChars * 2)
+      .refine((value) => Array.from(value).length <= AGENT_PROMPT_LIMITS.fingerprintChars)
+      .optional(),
+  })
+  .refine(
+    (signal) =>
+      Object.entries(signal)
+        .filter(([key]) => key.startsWith('preview_'))
+        .reduce((sum, [, value]) => sum + utf8Bytes(String(value)), 0) <=
+      AGENT_PROMPT_LIMITS.previewBytes,
+  );
+export type AgentPromptSignal = z.infer<typeof agentPromptSignalSchema>;
+
 export const agentSignalRequestSchema = z.union([
   statusSignalSchema,
   agentLifecycleSignalSchema,
   agentTurnSignalSchema,
+  agentPromptSignalSchema,
 ]);
 export type AgentSignalRequest = z.infer<typeof agentSignalRequestSchema>;
+
+export function isAgentPromptSignal(signal: AgentSignalRequest): signal is AgentPromptSignal {
+  return (
+    'event' in signal &&
+    (signal.event === 'prompt_open' ||
+      signal.event === 'prompt_close' ||
+      signal.event === 'prompt_notice')
+  );
+}
