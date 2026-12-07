@@ -5,16 +5,33 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * C24). The runtime owner reads the agent's visible screen inside its serial
  * command queue and asks this function for the key to type. It answers only
  * when the dialog at the bottom of the screen is provably the prompt the user
- * saw, and refuses at every doubt. The rules:
+ * saw, and refuses at every doubt.
  *
- * - Only a tool whose dialog title is pinned in `TITLES` is answered. Every
- *   other tool refuses before the screen is read. A title that more than one
- *   tool's pattern accepts proves no tool, so it refuses: Edit and MultiEdit
- *   share "Edit file" and are answered in the terminal until R9.
+ * Precondition. The screen alone cannot prove which call a dialog belongs to:
+ * the emulator has already consumed any control characters a command held, and
+ * a path line carries no file content. So the owner keeps a prompt answerable
+ * only while its own record is unambiguous: an open becomes answerable only
+ * when nothing else was open, a subagent's request is held as a notice that
+ * nothing can answer, and any input written to the agent terminal retires the
+ * prompt before it is written. This check is the second line of defence, for a
+ * signal that was lost, not the first.
+ *
+ * The rules:
+ *
+ * - Only a tool whose dialog title is pinned in `TITLES` is answered: Bash,
+ *   PowerShell, Read, WebFetch and WebSearch, whose one shown line binds
+ *   everything that changes what the call does. Every other tool refuses as
+ *   `unchecked` before the screen is read. Write, NotebookEdit, Edit and
+ *   MultiEdit refuse because their dialog shows a path, which does not carry
+ *   the content being written, and the hook's input digest never reaches the
+ *   dialog. They are answered in the terminal.
  * - A fingerprint (the command, first path, URL or pattern the prompt hook
  *   sent) of `FINGERPRINT_CHARS` code points or more may have been cut by the
  *   hook, which adds no marker. A cut fingerprint can only ever equal some
  *   other, shorter command, so it refuses before the screen is read.
+ * - A fingerprint holding U+FFFD refuses before the screen is read. The hook
+ *   writes that character for every control character, and a command with
+ *   control characters can move the cursor and redraw its own dialog row.
  * - A screen does not show whitespace at the end of a line, and a shell reads
  *   whitespace at the start of one (an indented heredoc terminator is data).
  *   So a fingerprint refuses before the screen is read when it holds any
@@ -34,10 +51,15 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   the terminal. If any edge further up the captured rows has a non-blank
  *   line between it and that top, the top is not provably the dialog's own, so
  *   it refuses.
- * - Only a boxed dialog loses side borders: exactly one `│` at each end of each
- *   row, the left one in the column of its `╭`. A row without them refuses.
- *   Under a plain rule nothing is removed, so a `|` or `│` that ends a command
- *   line stays part of the command.
+ * - Only a boxed dialog loses side borders. Its top edge must end in a `╮`,
+ *   and each body row must start with `│` in the column of its `╭` and have
+ *   its last `│` in the column of its `╮`, with only spaces after it. Anything
+ *   else refuses as `unchecked`. The right-border rule is a partial guard
+ *   only: a command whose control characters move the cursor back leaves its
+ *   bar out of place, but a cursor-forward sequence can restore the column.
+ *   The real defence is the owner's rules above. Under a plain rule nothing is
+ *   removed, so a `|` or `│` that ends a command line stays part of the
+ *   command.
  * - Its first non-blank line is the tool's pinned title. Its last non-blank
  *   line is the question, which must begin "Do you want to", end with a
  *   question mark and hold no shell punctuation.
@@ -48,8 +70,7 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   end with `|`, `│` or `┃`. A command of several lines refuses even when
  *   every line is equal: it cannot be told from a shorter command with a
  *   description below it, and the model writes both.
- * - Only the path tools may show a one-line path relative to the worktree, and
- *   only when the rest neither is empty nor starts with a separator.
+ * - A path is matched whole only, never relative to a folder or by its name.
  * - Options must run 1, 2, 3 from the top. Approve types the option labelled
  *   exactly "Yes", deny the one option starting "No". It never picks "Yes, and
  *   don't ask again", which saves a lasting rule.
@@ -59,20 +80,23 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * lone digit picks an option without Enter, that the highlighted option uses
  * `❯`, the dialog titles in `TITLES`, the question's wording, that the dialog
  * sits under a top border or a plain rule at the first column (a boxed row's
- * `│` under its `╭`), that the command sits two columns right of the title on
- * every row including wrapped ones, and how it shows a long command or a path
- * (whole, relative to the worktree, or only by name). A dialog that draws a
- * description between the command and the question refuses: until R9 shows how
- * a description is drawn, and the hook sends it, that dialog is answered in the
+ * `│` under its `╭` and its last `│` under its `╮`), that the command sits two
+ * columns right of the title on every row including wrapped ones, how it shows
+ * a long command or a path (whole, relative to some folder, or only by name),
+ * which folder a relative path is measured from (it may not be the worktree
+ * after a `cd`, so the relative form is never accepted), and whether Claude
+ * draws a command's control characters raw, so that the emulator acts on them
+ * and leaves no trace in the captured text. A dialog that draws a description
+ * between the command and the question refuses: until R9 shows how a
+ * description is drawn, and the hook sends it, that dialog is answered in the
  * terminal. A command long enough to push the real top of its dialog off the
  * captured rows also stays open for R9: the column rule assumes a command row
  * below the first captured row never starts at the first column, which holds
- * only while Claude never draws one there itself. That case needs no lost
- * signal: a subagent's dialog sends no open (the hook drops requests with an
- * `agent_id`), and a prompt approved in the terminal stays open until its tool
- * closes. The shapes come from Claude Code's documentation and the plan's
- * survey. Until R9 runs, every doubt refuses: the browser then offers Answer in
- * terminal.
+ * only while Claude never draws one there itself. The owner's precondition
+ * narrows when that matters: a subagent's dialog or a dialog after a key typed
+ * in the terminal no longer leaves an answerable prompt behind. The shapes
+ * come from Claude Code's documentation and the plan's survey. Until R9 runs,
+ * every doubt refuses: the browser then offers Answer in terminal.
  *
  * Refusals: `not_on_screen` only when the idle composer is at the bottom,
  * `other_dialog` when a dialog is there but it is not provably this prompt, and
@@ -82,17 +106,16 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  */
 
 /**
- * The dialog title Claude shows for each tool (R9, unconfirmed). Every other
- * tool refuses until R9 pins its title: a bare tool name proves nothing, since
- * a model-written dialog can show one too.
+ * The dialog title Claude shows for each tool (R9, unconfirmed). Only a tool
+ * whose one shown line binds everything that changes what the call does is
+ * here. Every other tool refuses before the screen is read: a bare tool name
+ * proves nothing, since a model-written dialog can show one too, and a path
+ * line does not carry the content Write, NotebookEdit, Edit or MultiEdit would
+ * write. No two patterns accept the same title.
  */
 const TITLES: Readonly<Record<string, RegExp>> = {
   Bash: /^Bash command\b/,
   PowerShell: /^PowerShell command\b/,
-  Edit: /^Edit file\b/,
-  MultiEdit: /^Edit file\b/,
-  Write: /^(?:Create|Write|Overwrite) file\b/,
-  NotebookEdit: /^Edit notebook\b/,
   Read: /^Read file\b/,
   WebFetch: /^Fetch\b/,
   WebSearch: /^Web ?search\b/i,
@@ -104,8 +127,11 @@ const TITLES: Readonly<Record<string, RegExp>> = {
  */
 export const FINGERPRINT_CHARS = 120;
 
-/** Tools whose fingerprint is a path the dialog may show relative to the worktree. */
-const PATH_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Read']);
+/**
+ * The character the prompt hook writes for every control character (`clean`
+ * in the hook source in prompt-hooks.ts).
+ */
+const CONTROL_MARK = '�';
 
 /** How far above its options a dialog's top edge may be. */
 const DIALOG_LINES = 24;
@@ -152,21 +178,12 @@ function inset(lines: string[]): string[] {
 }
 
 /**
- * The fingerprint as the dialog may show it, line by line: whole, or for a
- * one-line path tool fingerprint, relative to the worktree.
+ * The fingerprint as the dialog must show it, line by line. A path is matched
+ * whole only: which folder Claude measures a relative path from is
+ * unconfirmed (R9), and after a `cd` it may not be the worktree.
  */
-function shownForms(target: PromptAnswerTarget): string[][] {
-  const whole = inset(target.fingerprint.split('\n').map(edge));
-  const forms = [whole];
-  if (!PATH_TOOLS.has(target.toolName) || whole.length !== 1) return forms;
-  const path = whole[0]!;
-  const base = target.cwd.replace(/[\\/]+$/, '');
-  if (!base || !path.startsWith(base)) return forms;
-  const separator = path[base.length];
-  const rest = path.slice(base.length + 1);
-  if ((separator === '/' || separator === '\\') && rest && !/^[\\/]/.test(rest)) forms.push([rest]);
-  return forms;
-}
+const shownForm = (target: PromptAnswerTarget): string[] =>
+  inset(target.fingerprint.split('\n').map(edge));
 
 const sameLines = (a: string[], b: string[]) =>
   a.length === b.length && a.every((line, index) => line === b[index]);
@@ -214,28 +231,28 @@ function invisibleMeaning(fingerprint: string): boolean {
 const indent = (line: string) => /^[ \t]*/.exec(line)![0].length;
 
 /**
- * Whether a title line is one that more than one tool's pattern accepts. Such a
- * dialog cannot prove which tool it is for (Edit and MultiEdit share "Edit
- * file" until R9 shows otherwise), so it answers no tool's prompt.
- */
-const sharedTitle = (title: string) =>
-  Object.values(TITLES).filter((pattern) => pattern.test(title)).length > 1;
-
-/**
  * The dialog's body rows without its own side borders, untrimmed. A dialog
- * under a plain rule has none, so nothing is removed. A boxed dialog's rows
- * must each start with `│` in the column of its `╭` and end with `│`: only
- * those two characters go. Null when a row lacks them.
+ * under a plain rule has none, so nothing is removed. A boxed dialog's top edge
+ * must end in its `╮`, and each row must start with `│` in the column of its
+ * `╭` and have its last `│` in the column of its `╮`, with only spaces after
+ * it: only those two characters go. Null when the top or a row breaks this.
  */
 function bodyRows(raw: string[], top: number, first: number): string[] | null {
   const rows = raw.slice(top + 1, first);
-  const corner = raw[top]!.indexOf('╭');
-  if (corner < 0 || raw[top]!.slice(0, corner).trim() !== '') return rows;
+  const edgeRow = raw[top]!;
+  const corner = edgeRow.indexOf('╭');
+  if (corner < 0 || edgeRow.slice(0, corner).trim() !== '') return rows;
+  const right = edgeRow.lastIndexOf('╮');
+  if (right <= corner || edgeRow.slice(right + 1).trim() !== '') return null;
   const stripped: string[] = [];
   for (const row of rows) {
     const match = /^(\s*)│(.*)│\s*$/.exec(row);
     if (!match || match[1]!.length !== corner) return null;
-    stripped.push(match[2]!.trimEnd());
+    // A control sequence in a command can move the cursor and leave its row's
+    // bar elsewhere. Cursor-forward can restore the column, so this is only a
+    // partial guard: the owner's rules are the real defence.
+    if (row.lastIndexOf('│') !== right || row.slice(right + 1).trim() !== '') return null;
+    stripped.push(row.slice(corner + 1, right).trimEnd());
   }
   return stripped;
 }
@@ -250,6 +267,7 @@ export function claudePromptAnswer(
     Array.from(target.fingerprint).length >= FINGERPRINT_CHARS ||
     !target.toolName ||
     !pinned(target.toolName) ||
+    target.fingerprint.includes(CONTROL_MARK) ||
     invisibleMeaning(target.fingerprint) ||
     !screen.trim()
   )
@@ -318,8 +336,7 @@ export function claudePromptAnswer(
   const body = rows.map((row) => row.trim());
   const titleAt = body.findIndex((line) => line !== '');
   const title = body[titleAt] ?? '';
-  if (titleAt < 0 || !TITLES[target.toolName]!.test(title) || sharedTitle(title))
-    return { refused: 'other_dialog' };
+  if (titleAt < 0 || !TITLES[target.toolName]!.test(title)) return { refused: 'other_dialog' };
   // The question is the last non-blank line above the options.
   let questionAt = body.length - 1;
   while (questionAt > titleAt && body[questionAt] === '') questionAt--;
@@ -339,7 +356,7 @@ export function claudePromptAnswer(
     shown.length !== 1 ||
     written.some((row) => indent(row) !== inside) ||
     shown.some((line) => /^[│┃|]|[│┃|]$/.test(line)) ||
-    !shownForms(target).some((form) => sameLines(form, shown))
+    !sameLines(shownForm(target), shown)
   )
     return { refused: 'other_dialog' };
 
