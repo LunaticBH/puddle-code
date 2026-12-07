@@ -4,12 +4,8 @@ import { sendTerminalInput, useTerminalInputReady } from '../terminal/input/inpu
 
 import { Button } from '../../components/ui/button';
 import { TerminalKeys } from './TerminalKeys';
-import {
-  composerDraftKey,
-  loadComposerDraft,
-  sendComposerDraft,
-  storeComposerDraft,
-} from './composer-draft';
+import { sendComposerDraft } from './composer-draft';
+import { useComposerDraft } from '../chat/composer/use-composer-draft';
 
 /** Keyed by placement + terminal; draft storage never contains submitted history. */
 export function Composer({
@@ -24,10 +20,7 @@ export function Composer({
   compact?: boolean;
 }) {
   const ready = useTerminalInputReady(session, term) && connected;
-  const storageKey = composerDraftKey(session, term);
-  const [draft, setDraft] = useState(() => loadComposerDraft(storageKey));
-  const draftRef = useRef(draft);
-  const prompt = useRef<HTMLTextAreaElement>(null);
+  const { draft, field: prompt, save, insert: insertIntoDraft } = useComposerDraft(session, term);
   // Chosen images go to whichever input was used last: this prompt or its terminal.
   const lastInput = useRef<'terminal' | 'prompt'>('terminal');
   useEffect(() => {
@@ -41,22 +34,6 @@ export function Composer({
   const [composing, setComposing] = useState(!compact || !!draft);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const save = (text: string) => {
-    draftRef.current = text;
-    setDraft(text);
-    storeComposerDraft(storageKey, text);
-  };
-  // Insert at the draft's caret (or its end once the prompt has closed), never submitting.
-  const insertIntoDraft = (text: string) => {
-    const current = draftRef.current;
-    let before = current.slice(0, prompt.current?.selectionStart ?? current.length);
-    const after = current.slice(prompt.current?.selectionEnd ?? current.length);
-    if (/\S$/.test(before)) before += ' ';
-    if (/^\s/.test(after)) text = text.trimEnd();
-    save(before + text + after);
-    const caret = before.length + text.length;
-    requestAnimationFrame(() => prompt.current?.setSelectionRange(caret, caret));
-  };
   const send = async (data: string, paste = false) => {
     if (!ready || busy) return;
     setBusy(true);
