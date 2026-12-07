@@ -18,9 +18,9 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * before it is written. An open becomes answerable only when its fingerprint
  * is the field its card shows, code point for code point. That is not the
  * text the user saw when the field holds a bidi or other format character,
- * which reorders or hides what is drawn, so such a fingerprint refuses below.
- * Every
- * tool process of the agent holds the signal nonce and could send signals of
+ * which reorders or hides what is drawn, or a strong right-to-left letter,
+ * which reorders the neutral characters around it, so such a fingerprint
+ * refuses below. Every tool process of the agent holds the signal nonce and could send signals of
  * its own, so the record cannot prove a signal came from the hook. This check
  * is the second line of defence, for a signal that was lost, not the first.
  *
@@ -52,6 +52,12 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   control makes the card show the text in another order than the shell
  *   reads it. xterm keeps it on the cell before it, so the captured row can
  *   still equal the fingerprint.
+ * - A fingerprint holding a strong right-to-left letter (Hebrew, Arabic and
+ *   the other right-to-left scripts, `RIGHT_TO_LEFT`) refuses before the
+ *   screen is read. The card applies the browser's bidi rules with no format
+ *   character needed: a neutral such as `>` between two such letters takes
+ *   their direction and is mirrored, so `cat א>ב` shows as `cat ב<א`. xterm
+ *   draws no bidi, so the dialog still equals the fingerprint.
  * - A screen does not show whitespace at the end of a line, and a shell reads
  *   whitespace at the start of one (an indented heredoc terminator is data).
  *   So a fingerprint refuses before the screen is read when it holds any
@@ -257,7 +263,7 @@ const pinned = (toolName: string) => Object.prototype.hasOwnProperty.call(TITLES
 /**
  * Whether the fingerprint holds characters, whitespace or escapes whose meaning
  * the screen or the card cannot show: a format or other default-ignorable
- * character, whitespace at the start of any line but the first or at the end
+ * character, a strong right-to-left letter, whitespace at the start of any line but the first or at the end
  * of any line but the last, a line ending in a backslash or a backtick, or a
  * heredoc or here-string in a command of more than one line.
  */
@@ -267,6 +273,10 @@ function invisibleMeaning(fingerprint: string): boolean {
   // control reorders the text the card shows. xterm keeps it on the cell
   // before it, so the captured row would still equal the fingerprint.
   if (/[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(fingerprint)) return true;
+  // A right-to-left letter reorders the card with no format character: a
+  // neutral such as `>` between two takes their direction and is mirrored.
+  // xterm draws no bidi, so the dialog still equals the fingerprint.
+  if (RIGHT_TO_LEFT.test(fingerprint)) return true;
   // Any whitespace but a space, a tab or a line break, such as a no-break
   // space, may not show and is not a shell separator. The prompt hook sends a
   // carriage return as the control mark, which refuses above.
@@ -283,6 +293,15 @@ function invisibleMeaning(fingerprint: string): boolean {
   }
   return last > first && /<<|@['"]/.test(fingerprint);
 }
+
+/**
+ * The blocks that hold Unicode's strong right-to-left letters (bidi classes R
+ * and AL): Hebrew to Arabic Extended-A, the Hebrew and Arabic presentation
+ * forms, and the right-to-left ranges beyond the BMP. JavaScript has no bidi
+ * class escape. The blocks also hold marks and Arabic digits, which refuse too.
+ */
+const RIGHT_TO_LEFT =
+  /[\u{590}-\u{8ff}\u{fb1d}-\u{fdff}\u{fe70}-\u{feff}\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 
 /** Leading spaces and tabs of a line, in characters. */
 const indent = (line: string) => /^[ \t]*/.exec(line)![0].length;

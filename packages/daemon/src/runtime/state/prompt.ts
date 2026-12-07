@@ -25,7 +25,8 @@ export const PROMPT_SCREEN_SETTLE_MS = 2000;
  * answerable `permission` prompt only when nothing is held, and only when its
  * fingerprint is exactly the field its card shows (`shownField`), code point
  * for code point. That equality is not the drawn text: a bidi or other format
- * character in the field reorders or hides what the card shows, so the
+ * character in the field reorders or hides what the card shows, and a strong
+ * right-to-left letter reorders the neutral characters around it, so the
  * adapter's screen check refuses such a fingerprint. Every tool process of
  * the agent holds the signal nonce, so a signal proves only that it came from
  * this runtime's process tree, never from the hook.

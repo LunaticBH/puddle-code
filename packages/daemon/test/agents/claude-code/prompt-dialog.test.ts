@@ -255,6 +255,55 @@ describe('Claude permission dialog check', () => {
     }
   });
 
+  it('refuses a fingerprint holding a strong right-to-left letter', () => {
+    // The card draws its text with the browser's bidi rules and no format
+    // character: a `>` between two right-to-left letters takes their direction
+    // and is mirrored, so `cat א>ב` shows as `cat ב<א`, a redirect the other
+    // way. xterm draws no bidi, so the dialog still equals the fingerprint and
+    // only a refusal before the screen is read helps.
+    for (const fingerprint of ['cat א>ב', 'echo ا>ب']) {
+      const screen = boxed('Bash command', [fingerprint], BASH_OPTIONS);
+      for (const choice of ['approve', 'deny'] as const)
+        expect(claudePromptAnswer(screen, { ...bash, fingerprint }, choice), choice).toEqual({
+          refused: 'unchecked',
+        });
+    }
+    // Other right-to-left scripts and presentation forms, in and beyond the BMP.
+    for (const ch of [
+      '\u{710}',
+      '\u{780}',
+      '\u{7ca}',
+      '\u{800}',
+      '\u{840}',
+      '\u{8a0}',
+      '\u{fb1d}',
+      '\u{fb50}',
+      '\u{fe8d}',
+      '\u{10900}',
+      '\u{10d00}',
+      '\u{1e900}',
+    ]) {
+      const fingerprint = `cat ${ch}>${ch}`;
+      const screen = ruled('Bash command', [fingerprint]);
+      // The same dialog with a left-to-right letter is answered, so the
+      // refusal comes from the letter alone.
+      const plain = fingerprint.replaceAll(ch, 'a');
+      const plainScreen = ruled('Bash command', [plain]);
+      for (const [choice, keys] of [
+        ['approve', '1'],
+        ['deny', '2'],
+      ] as const) {
+        expect(
+          claudePromptAnswer(screen, { ...bash, fingerprint }, choice),
+          `${choice} U+${ch.codePointAt(0)!.toString(16)}`,
+        ).toEqual({ refused: 'unchecked' });
+        expect(claudePromptAnswer(plainScreen, { ...bash, fingerprint: plain }, choice)).toEqual({
+          keys,
+        });
+      }
+    }
+  });
+
   it('refuses an edit tool before the screen is read', () => {
     // Edit and MultiEdit share "Edit file", and neither path line shows the
     // text being written, so both are answered in the terminal.
