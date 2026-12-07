@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { SessionStatus, TranscriptEntry } from '@puddle/shared';
+import { keyedStore } from './keyed-store';
 import {
   PENDING_LIMITS,
   createPending,
@@ -14,10 +15,20 @@ import {
 } from './pending';
 
 /**
+ * One pending list per key for the whole window, so two chat views of one
+ * session add to and remove from the same list (`keyed-store.ts`).
+ */
+const pendingStore = keyedStore<PendingMessage[]>(
+  (key) => loadPending(key),
+  (key, value) => storePending(key, value),
+);
+
+/**
  * The chat's pending messages (`pending.ts`) for one terminal: loaded from
  * session storage, matched against the transcript's entries as they arrive,
  * timed against the session's status, and stored on every change before the
- * write they record, so a reload during a send still has the text.
+ * write they record, so a reload during a send still has the text. Every
+ * change starts from the list as it is now, never from a view's own copy.
  */
 export function usePendingMessages(
   session: string,
@@ -26,30 +37,25 @@ export function usePendingMessages(
   status: SessionStatus,
 ) {
   const key = pendingKey(session, term);
-  const [pending, setPending] = useState(() => loadPending(key));
-  const current = useRef(pending);
+  const pending = useSyncExternalStore(
+    useCallback((listener: () => void) => pendingStore.subscribe(key, listener), [key]),
+    () => pendingStore.get(key),
+  );
   // Ticks when a pending message turns overdue, so its bubble says so.
   const [now, setNow] = useState(() => Date.now());
 
-  const commit = useCallback(
-    (next: PendingMessage[]) => {
-      current.current = next;
-      storePending(key, next);
-      setPending(next);
-    },
-    [key],
-  );
+  const commit = useCallback((next: PendingMessage[]) => pendingStore.set(key, next), [key]);
 
   useEffect(() => {
-    const result = matchPending(current.current, entries);
+    const result = matchPending(pendingStore.get(key), entries);
     if (result.matched.length > 0) commit(result.pending);
-  }, [entries, commit]);
+  }, [key, entries, commit]);
   useEffect(() => {
-    const before = current.current;
+    const before = pendingStore.get(key);
     const next = observeStatus(before, status, Date.now());
     if (!next.every((message, index) => message === before[index])) commit(next);
     setNow(Date.now());
-  }, [status, commit]);
+  }, [key, status, commit]);
   useEffect(() => {
     const due = nextOverdue(pending, Date.now());
     if (due === null) return;
@@ -63,26 +69,28 @@ export function usePendingMessages(
    */
   const add = useCallback(
     (input: Omit<Parameters<typeof createPending>[0], 'id' | 'now'>) => {
-      if (current.current.length >= PENDING_LIMITS.count) return null;
+      const before = pendingStore.get(key);
+      if (before.length >= PENDING_LIMITS.count) return null;
       const message = createPending({ ...input, id: crypto.randomUUID(), now: Date.now() });
       if (!message) return null;
-      commit([...current.current, message]);
+      commit([...before, message]);
       return message;
     },
-    [commit],
+    [key, commit],
   );
   const remove = useCallback(
-    (id: string) => commit(current.current.filter((message) => message.id !== id)),
-    [commit],
+    (id: string) => commit(pendingStore.get(key).filter((message) => message.id !== id)),
+    [key, commit],
   );
   /** "Put back in the composer": removes the bubble and returns the field's new text. */
   const putBackInto = useCallback(
     (id: string, draft: string): string => {
-      const result = putBack(current.current, id, draft);
-      if (result.pending.length !== current.current.length) commit(result.pending);
+      const before = pendingStore.get(key);
+      const result = putBack(before, id, draft);
+      if (result.pending.length !== before.length) commit(result.pending);
       return result.draft;
     },
-    [commit],
+    [key, commit],
   );
   return { pending, now, add, remove, putBackInto, full: pending.length >= PENDING_LIMITS.count };
 }
