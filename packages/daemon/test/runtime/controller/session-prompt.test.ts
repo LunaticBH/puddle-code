@@ -169,6 +169,27 @@ it('refuses a prompt that names a segment other than the active one', async () =
   expect(events).toEqual([]);
 });
 
+it('reads prompts as unknown again when a later pass fails', async () => {
+  // A recorded "none open" must not outlive a pass that could not be applied:
+  // the dialog the owner reported may be open.
+  let current: (segment: string) => RuntimePrompt | null = () => null;
+  const { f, events } = await attached((segment) => ({
+    agent: { ...ownerAgent, prompt_events: 1 },
+    prompt: current(segment),
+  }));
+  const id = f.session.id;
+  expect(f.reconciler.prompts.pending(id)).toBeNull();
+  current = () => promptOn(randomUUID());
+  await f.reconciler.refresh(f.binding.runtime_id);
+  expect(f.reconciler.settled(f.binding.runtime_id)).toBe(false);
+  expect(f.reconciler.prompts.pending(id)).toBeUndefined();
+  expect(events).toEqual([{ session: id, pending_prompt: null }, { session: id }]);
+  // A completed pass makes the prompt known again.
+  current = (segment) => promptOn(segment);
+  await f.reconciler.refresh(f.binding.runtime_id);
+  expect(f.reconciler.prompts.pending(id)).toMatchObject({ kind: 'permission' });
+});
+
 it('hides a prompt from an owner that no longer serves the placement', async () => {
   const { f } = await attached((segment) => ({
     agent: { ...ownerAgent, prompt_events: 1 },

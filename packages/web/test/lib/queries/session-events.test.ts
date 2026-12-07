@@ -4,6 +4,7 @@ import {
   applySessionPrompt,
   applySessionStatus,
   applySessionRename,
+  sessionPromptsOnConnection,
 } from '../../../src/lib/queries/session-events';
 
 it('applies an agent-prompt push to every cached row of its session (28.50)', () => {
@@ -36,6 +37,49 @@ it('applies an agent-prompt push to every cached row of its session (28.50)', ()
   applySessionPrompt(client, { session: 'session' });
   for (const [first] of rows()) expect(first).toEqual(session);
   expect(invalidate).not.toHaveBeenCalled();
+  client.clear();
+});
+
+it('reads cached prompts as unknown across a socket outage and rereads them on reconnect', () => {
+  // `agent-prompt` is announced once per change: one missed while the socket
+  // was down would otherwise stay in the cache, open or "none open".
+  const client = new QueryClient();
+  const pending_prompt = {
+    id: '22222222-2222-4222-8222-222222222222',
+    opened_at: '2026-12-07T10:00:00.000Z',
+    kind: 'permission' as const,
+    preview: {},
+  };
+  const open = { id: 'open', status: 'waiting_input', pending_prompt };
+  const none = { id: 'none', status: 'running', pending_prompt: null };
+  const unknown = { id: 'unknown', status: 'running' };
+  client.setQueryData(['sessions', 'profile'], [open, none, unknown]);
+  client.setQueryData(['project', 'project'], { name: 'p', sessions: [open, none, unknown] });
+  client.setQueryData(['project-catalogue'], { kept: true });
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  const onConnection = sessionPromptsOnConnection(client);
+  // The first connection reads nothing again.
+  onConnection(true);
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(client.getQueryData(['sessions', 'profile'])).toEqual([open, none, unknown]);
+  onConnection(false);
+  const stripped = [
+    { id: 'open', status: 'waiting_input' },
+    { id: 'none', status: 'running' },
+    unknown,
+  ];
+  expect(client.getQueryData(['sessions', 'profile'])).toEqual(stripped);
+  expect(client.getQueryData(['project', 'project'])).toEqual({ name: 'p', sessions: stripped });
+  expect(invalidate).not.toHaveBeenCalled();
+  onConnection(true);
+  expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+    ['sessions'],
+    ['project'],
+  ]);
+  // A later connection without an outage between reads nothing again.
+  onConnection(true);
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  expect(client.getQueryData(['project-catalogue'])).toEqual({ kept: true });
   client.clear();
 });
 

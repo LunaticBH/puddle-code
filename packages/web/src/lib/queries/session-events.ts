@@ -34,6 +34,31 @@ export function applySessionPrompt(client: QueryClient, event: PromptEvent): voi
   });
 }
 
+/**
+ * A connection listener for the cached `pending_prompt` fields. The daemon
+ * announces each prompt change once, so one missed while the socket was down
+ * would stay cached, open or "none open". Losing the socket makes every cached
+ * prompt unknown, and the first connection after that reads the sessions again.
+ */
+export function sessionPromptsOnConnection(client: QueryClient): (connected: boolean) => void {
+  let lost = false;
+  return (connected) => {
+    if (!connected) {
+      lost = true;
+      patchSessions(client, (session) => {
+        if (!('pending_prompt' in session)) return session;
+        const { pending_prompt: _unknown, ...rest } = session;
+        return rest;
+      });
+      return;
+    }
+    if (!lost) return;
+    lost = false;
+    void client.invalidateQueries({ queryKey: ['sessions'] });
+    void client.invalidateQueries({ queryKey: ['project'] });
+  };
+}
+
 export function applySessionRename(client: QueryClient, event: RenameEvent): void {
   patchSessions(client, (session) =>
     session.id === event.session

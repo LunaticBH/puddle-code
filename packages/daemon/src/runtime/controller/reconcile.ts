@@ -198,6 +198,9 @@ export class RuntimeReconciler extends EventEmitter {
             entry.preparing = error instanceof RuntimePreparing;
             entry.dirty = true;
             entry.retryMs = Math.min(entry.retryMs ? entry.retryMs * 2 : 1000, 30_000);
+            // The last recorded prompt may be stale, and a stale "none open"
+            // would fail open: read as unknown until a pass completes.
+            if (this.attached.get(id) === entry) this.announcePrompts(this.prompts.forget(id));
           },
         )
         .finally(() => {

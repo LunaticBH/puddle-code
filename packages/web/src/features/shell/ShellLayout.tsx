@@ -21,6 +21,7 @@ import {
   applySessionPrompt,
   applySessionStatus,
   applySessionRename,
+  sessionPromptsOnConnection,
 } from '../../lib/queries/session-events';
 import { markProfileParityStale } from '../../lib/queries/parity-queries';
 import { ErrorBoundary } from '../../components/error-boundary';
@@ -100,6 +101,7 @@ function useStatusCacheSync() {
     });
     const offRenamed = wsManager.onRenamed((event) => applySessionRename(qc, event));
     const offPrompt = wsManager.onPrompt((event) => applySessionPrompt(qc, event));
+    const offPromptConnection = wsManager.onConnectionChange(sessionPromptsOnConnection(qc));
     // An account's login verification lands AFTER its login PTY exits — the
     // daemon asks the agent's own auth check first, so the flag flips once the
     // dialog is already closed. The push (15.1) is what turns the settings
@@ -138,6 +140,7 @@ function useStatusCacheSync() {
       offStatus();
       offRenamed();
       offPrompt();
+      offPromptConnection();
       offAccount();
       offSessionsChanged();
       offSwitched();
