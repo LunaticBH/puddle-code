@@ -254,6 +254,23 @@ All runs in the WSL (Linux) clone of `chat-mode`.
   - Phone: the session picker takes the first row and reads "Synthetic Claude session · waiting". The chat and terminal switch and Review sit on the row below. The chat shows prose, maths and a code block in one column, pending bubbles at the right and the chat composer at the bottom with no terminal keys. The terminal view shows the key strip and the phone composer, holding the draft typed in the chat.
 - Not covered by this batch: a real Claude Code session, a real daemon, the Electron shell, Windows, the remote app, a real phone and a screen reader. The subagent file layout (fact R6) and the artifact address shapes (fact R23) are unconfirmed. The remote app has no chat yet, and that work now sits in C33.
 
+### C21 to C23 (2026-12-07, same clone)
+
+- Seven commits from `badd4a8e` to `d342a765`. Each package was built test-first, reviewed by a second reader and repaired. All six review findings were real and are fixed. C23 moves the protocol to 28.50 with `pending_prompt` on sessions and the WebSocket message `agent-prompt`. C21 and C22 add only unversioned runtime shapes. There is no migration.
+- This batch carries an open Claude permission prompt from a hook helper to the runtime owner, from the owner to the daemon and from the daemon to the browser. The chat then says "Claude is asking for permission in the terminal." with Show terminal, and keeps Send closed until the prompt ends. Nothing answers a prompt yet. That is C24 and C25.
+- The whole path is inert in real use. No launch installs the prompt hooks until a Claude Code version has been checked to accept the hook events (fact R12), and that check needs a real signed-in session. Until then `pending_prompt` is never an object on a real host, and the chat keeps its earlier guess ("probably for a permission").
+- `pending_prompt` has three states. An object is an open prompt. Null means the owner knows that none is open. A missing field means Puddle cannot tell, as after a failed reconcile pass, a lost owner connection or a dropped browser socket. Remote leases never receive the field or the message.
+- Every command ran inside WSL. Nothing ran on the Windows side, and the browser checks used headless Chromium only.
+- At `d342a765`: `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 818 test files passed, 4 failed and 16 skipped. 6449 tests passed, 5 failed and 43 skipped.
+- The four failing files are the recorded baseline: `web test/ports/forward-link.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts`, `daemon test/huddle/authoring/executable.test.ts` and `daemon test/agents/claude-code/transcript-io.test.ts`. No timing failure appeared in this run.
+- An earlier full run of the same tip, by the batch's own check, also failed in `daemon test/host/removal/coordinator-process.test.ts` (the recorded `database is locked` class) and in `daemon test/huddle/controller/updates.test.ts`, which is new to this list. It failed once with "Huddle adoption observation timed out" from `test/helpers/huddle/controller.ts:23` and passed 5 of 5 alone. That is the timing failure already recorded for `huddle/triggers/completions/execution` and `huddle/operations/dispatcher`. It did not fail in the second full run.
+- `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. The failure is the recorded upstream one in `e2e/updates/frontend-inspection.test.ts`.
+- All fifteen chat browser scripts pass at `d342a765` in one run. `chat-states` has a new step for a known prompt.
+- The prompt screenshots were read in light and dark at desktop and phone widths. The banner is the same filled row as the waiting banner, with the terminal glyph, the sentence "Claude is asking for permission in the terminal." and Show terminal at the right. On the phone the sentence wraps to two lines. Send is disabled.
+  - Below the banner the preview also shows "Reconnecting. Your draft stays here." That line is true of the preview, which has no terminal connection, and it is a different fact from the banner, so it is not hidden. With a connected terminal it does not appear.
+- Not covered by this batch: a real Claude Code session, a real daemon, the Electron shell, Windows, the remote app, a real phone and a screen reader. Facts R8 to R12 are unconfirmed: which hook events Claude sends for a permission dialog, what they carry, when the dialog closes and from which version. A real socket outage was not tried in a browser, only the cache logic in a unit test. The prompt hook helper never runs on win32 while hooks need `/bin/sh`.
+
 ## Not tested
 
 - The script has not been run on a real Claude Code session. R1 to R7 need the owner and one signed-in account.
