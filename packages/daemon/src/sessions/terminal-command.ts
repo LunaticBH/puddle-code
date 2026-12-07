@@ -18,7 +18,7 @@ function quote(value: string): string {
  * The PTY programme and arguments that run `command` and then hand over to
  * the session shell. POSIX wraps both in `/bin/sh -c`; Windows, which has
  * neither a POSIX shell nor exec, runs the daemon's own Node on an inline
- * wrapper script (docs/windows.md decision 13). `base` is the environment the
+ * wrapper script (docs/windows.md decision 14). `base` is the environment the
  * Windows commands are resolved against before the command's own variables
  * apply (the daemon's by default); POSIX does not resolve anything.
  */

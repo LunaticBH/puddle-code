@@ -1680,3 +1680,69 @@ build and the shared tests pass, and the gate passes in three parts (307 files, 
 91 skipped). `pty/conpty-helper.test.ts`, untouched, failed in part two twice ("never ends a GUI
 programme": no console host recorded for the stand-in) and once in three runs alone (the case of
 stage 2 lesson (l)); part two then passed on a third run.
+
+### S3-9 Command terminals, code files, LaTeX and notebooks on Windows hosts
+
+Built on top of `2b311561` in two commits. The first (`9b7f337e`) carries fork commits
+`33bd86c8`, `09cf0aba`, `cbb6c0bc`, `3d41a427`, `37581d45`, `6ac681dc`, `a2bf04d1`, `371f8799`
+and `17f93b16`. The second carries `a2bf04d1`, `371f8799`, `a514af02`, `187eb804`, `daea7875`
+and `02dc7182`.
+
+- Command terminals (`sessions/terminal-command.ts`): POSIX keeps its `/bin/sh -c` wrapper byte
+  for byte (a snapshot test holds it). Windows runs the daemon's own `node.exe` on an inline
+  wrapper (docs/windows.md decision 14). It prints the same banner, runs each step with inherited
+  stdio while ignoring Ctrl+C itself, reports 130 for an interrupted step, prints
+  `[Process exited with status N]` and hands over to the session shell. Commands are resolved
+  against the daemon's environment through `resolveSpawn`, so npm shims are unwrapped and other
+  batch files run through cmd.exe with strict quoting. `SessionService` no longer refuses
+  Windows command terminals. It checks the shell and the command before any session row exists,
+  so an argument cmd.exe cannot carry is refused with `500 spawn_failed` and leaves nothing
+  behind.
+- Code files (`code/discovery.ts`, `code/recipes.ts`, `code/provider.ts`): tools are found
+  through PATHEXT in `Path`, the active venv's `Scripts` and the per-user and `%ProgramFiles%`
+  install folders, never the drive root or `%ProgramData%`. Recipes declare their hosts. A
+  PowerShell recipe is Windows only, Shell and Zsh are POSIX only, and the managed binary is
+  `programme.exe`. Command templates keep backslashes literal and quote with `"`. Watch events
+  compare file names case-insensitively on Windows.
+- LaTeX (`latex/discovery.ts`, `latex/compiler.ts`, `latex/provider.ts`): MiKTeX, TeX Live and
+  TinyTeX default folders are searched, latexmk is offered only when a Perl can run it, and
+  builds use the overridden environment under every spelling of `Path`. Run directories are
+  renamed and pruned with retries.
+- Notebooks (`notebooks/environments.ts`, the new `notebooks/python-env.ts`, `kernels.ts`,
+  `kernel-bridge.ts`, `bridge.ts`): Python discovery covers `py -0p`, venvs with
+  `Scripts\python.exe`, Conda environments and App Execution Aliases (not the redirector stub).
+  A console-script launcher leads to the interpreter behind it. The bridge runs with
+  `PYTHONIOENCODING=utf-8` and a Conda prefix on `Path`, and a temporary kernelspec that Windows
+  still holds open is left for later removal instead of failing the run.
+- No wire change. SPEC (Windows command terminals, recipes, LaTeX and notebook discovery) and the
+  changelog are updated.
+
+New real tests on this machine, each Windows only: `runtime/windows-command-terminal` runs a
+command terminal in a real runtime owner, interrupts it with Ctrl+C, sees status 130 and types
+into the Windows PowerShell that follows. `sessions/windows-terminal-refusal` runs a command
+terminal through the legacy owner to its shell and refuses a batch argument with `%` before any
+session row exists. `compilation/code-terminal` runs a PowerShell script and a file reached
+through a junction. `compilation/latex-windows` builds a document with the host's TinyTeX and
+reads a TeX error back as a line 3 diagnostic. `notebook-environments` finds the `py` launcher's
+interpreters (python.org 3.13, the Store's 3.12 and a uv build) and a venv made with
+`-m venv --without-pip`.
+
+Run on Windows: typecheck, lint and build pass, the shared tests pass (54 files, 446 tests), and
+the gate passes in three parts (315 files: 708, 900 and 741 tests passed, 98 skipped). Eight
+files joined the gate: `compilation/code-provider`, `compilation/code-terminal`,
+`compilation/latex`, `compilation/latex-windows`, `notebooks/notebook-kernels`,
+`notebooks/python-fixture`, `runtime/windows-command-terminal` and `sessions/terminal-command`.
+Under load `pty/conpty-helper` (untouched) failed part two twice and passed alone, and
+`claude-code/transcript-io` (untouched, the existing flake) failed part three once and once in
+three runs alone. Each part passed on a rerun. The window watcher logged nothing and no test
+process was left running.
+
+Windows skips, each with its reason in the test: `code-provider` and `latex` cases that rely on
+Unix execute bits, and the `notebook-environments` case for POSIX venv symlinks (a Windows venv
+copies its interpreter).
+
+Not verified: the changes on Linux and macOS, whose code paths are unchanged and are to be run
+there. MiKTeX is not installed, so its on-the-fly package installer prompt was not seen and is not
+turned off. ipykernel and Jupyter are not installed, so the real kernel cases still skip and open
+question 7 stays open. `pwsh` is not installed, so PowerShell scripts were run with Windows
+PowerShell only.

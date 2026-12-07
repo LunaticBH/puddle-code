@@ -19,6 +19,7 @@ import {
 } from '@puddle/shared/node/platform';
 import { mayEndTree, stopOwnConsole, type OwnConsoleStop } from '../pty/own-console.js';
 import { NOTEBOOK_BRIDGE } from './bridge.js';
+import { pythonEnvironment } from './python-env.js';
 
 /**
  * The creation time of the kernel a bridge named on Windows, from a table
@@ -176,6 +177,11 @@ export class KernelBridge {
   ) {
     this.platform = options.platform ?? process.platform;
     this.windows = { ...windowsStops, ...options.windows };
+    // Windows: UTF-8 stdio, Conda activation and the user's working-directory
+    // programme search (python-env.ts); POSIX inherits the daemon's environment.
+    // The spawn follows the host, as the hidden-console spawn below does; only
+    // the stop takes the injected platform.
+    const env = pythonEnvironment(python);
     const startedAtMs = Date.now();
     // Windows: hidden, with no inherited stdio, so libuv gives the bridge a
     // console of its own (CREATE_NO_WINDOW), which its kernel shares and
@@ -183,10 +189,7 @@ export class KernelBridge {
     this.child = spawn(
       python,
       ['-u', '-c', NOTEBOOK_BRIDGE, ...(exactPython ? ['--puddle-python'] : [])],
-      {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        ...(process.platform === 'win32' ? { windowsHide: true } : {}),
-      },
+      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, ...(env ? { env } : {}) },
     );
     this.tree = childProcessTree(this.child, startedAtMs);
     const child = this.child;

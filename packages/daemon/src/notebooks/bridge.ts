@@ -166,7 +166,12 @@ async def shutdown():
         client.stop_channels()
     manager = None
     emit({'event': 'stopped'})
-    runtime.cleanup()
+    try:
+        runtime.cleanup()
+    except OSError:
+        # A kernel that is still exiting may hold its connection file on Windows.
+        if sys.platform != 'win32':
+            raise
 
 async def monitor():
     while not closing:
