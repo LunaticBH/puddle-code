@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs';
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
+import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
   createSessionRequestSchema,
   repoBranchesResponseSchema,
@@ -20,6 +21,33 @@ const canonical = (path: string) => {
     return path;
   }
 };
+
+/**
+ * Pending prompts (28.50) stay local/SSH until the reviewed remote package
+ * (chat-mode C33). Removes the field from a session row, a list of rows or a
+ * project detail's rows, and leaves every other reply as it is.
+ */
+function withoutPrompts(body: unknown): unknown {
+  const row = (value: unknown) => {
+    if (typeof value !== 'object' || value === null || !('pending_prompt' in value)) return value;
+    const { pending_prompt: _hidden, ...rest } = value;
+    return rest;
+  };
+  if (Array.isArray(body)) return body.map(row);
+  if (
+    typeof body === 'object' &&
+    body !== null &&
+    'sessions' in body &&
+    Array.isArray(body.sessions)
+  )
+    return { ...body, sessions: body.sessions.map(row) };
+  return row(body);
+}
+
+async function stripPrompts(c: Context): Promise<void> {
+  if (!c.res.ok || !c.res.headers.get('content-type')?.includes('application/json')) return;
+  c.res = c.json(withoutPrompts(await c.res.json()), c.res.status as ContentfulStatusCode);
+}
 
 /** Host-owned scope, fixed when the private control connection creates its lease. */
 export class ProfileAccess {
@@ -46,6 +74,9 @@ export class ProfileAccess {
     }
   }
   event(profile: string, message: WsServerMessage): WsServerMessage | null {
+    // Pending prompts (28.50) stay local/SSH until the reviewed remote package
+    // (chat-mode C33), even for the lease's own sessions.
+    if (message.t === 'agent-prompt') return null;
     if ('session' in message)
       return message.session && this.session(profile, message.session) ? message : null;
     switch (message.t) {
@@ -110,7 +141,9 @@ export function profileAccessMiddleware(
         if (status && !status.success)
           throw ApiError.badRequest('invalid_status', 'Unknown session status');
         return c.json(
-          api.service.list({ profile_id: profile, project_id: project, status: status?.data }),
+          withoutPrompts(
+            api.service.list({ profile_id: profile, project_id: project, status: status?.data }),
+          ),
         );
       }
       if (/^\/api\/(version|release-notes|host|config|agents)$/.test(path)) return next();
@@ -166,7 +199,8 @@ export function profileAccessMiddleware(
         )
           throw denied();
       }
-      return next();
+      await next();
+      return stripPrompts(c);
     }
     const projectRoute = /^\/api\/projects\/([a-f0-9]{10})(\/conversations\/refresh)?$/.exec(path);
     if (
@@ -174,7 +208,8 @@ export function profileAccessMiddleware(
       ((method === 'GET' && !projectRoute[2]) || (method === 'POST' && projectRoute[2]))
     ) {
       if (!access.project(profile, projectRoute[1]!)) throw denied();
-      return next();
+      await next();
+      return stripPrompts(c);
     }
     const sessionRoute =
       /^\/api\/sessions\/([a-f0-9-]{36})(\/(resume|kill|archive|unarchive))?$/.exec(path);
@@ -184,7 +219,8 @@ export function profileAccessMiddleware(
         (sessionRoute[2] && method === 'POST'))
     ) {
       if (!access.session(profile, sessionRoute[1]!)) throw denied();
-      return next();
+      await next();
+      return stripPrompts(c);
     }
     const file =
       /^\/api\/worktrees\/([a-f0-9-]{36})\/(tree|file|resolve|preview-asset|paste|diff|git-status|git-repositories|index-file|git-original|file-at|log|show\/[a-f0-9]{4,40})$/.exec(

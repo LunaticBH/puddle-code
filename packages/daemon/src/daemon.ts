@@ -408,6 +408,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimeControls,
       runtimeLauncher,
       runtimeTerminalAgent: (id) => runtimeTerminals.detectedAgent(id),
+      runtimePendingPrompt: (id) => runtimeReconciler.prompts.pending(id),
       runtimeShellHooks: (id) => readRuntimeShellHooks(runtimeDirectory(paths.home, id)),
       runtimePriorRefs: (id) => runtimePriorRefs(paths.home, runtimes, id),
       runtimeSwitchSettled: async (id) => {
@@ -452,6 +453,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     runtimeReconciler.off('session-switched', captureBootSwitch);
     runtimeReconciler.on('session-switched', (event) => service.emit('session-switched', event));
     runtimeReconciler.on('status', (event) => service.emit('status', event));
+    runtimeReconciler.on('prompt', (event) => service.emit('agent-prompt', event));
     runtimeConnections.on('disconnected', (id: string) => {
       const owner = runtimes.get(id);
       if (owner) service.emit('sessions-changed', { projectIds: [owner.project_id] });

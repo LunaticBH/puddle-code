@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ProjectDetail, Session } from '@puddle/shared';
-import type { RenameEvent, StatusEvent } from '../transport/ws';
+import type { PromptEvent, RenameEvent, StatusEvent } from '../transport/ws';
 
 /** Apply pushed observations without downloading every session again. */
 function patchSessions(client: QueryClient, patch: (session: Session) => Session): void {
@@ -18,6 +18,20 @@ export function applySessionStatus(client: QueryClient, event: StatusEvent): voi
       ? { ...session, status: event.status, last_activity_at: event.last_activity_at }
       : session,
   );
+}
+
+/**
+ * An `agent-prompt` push (28.50). Absent means unknown, so the field is
+ * removed rather than set to null, which would read as "none open".
+ */
+export function applySessionPrompt(client: QueryClient, event: PromptEvent): void {
+  patchSessions(client, (session) => {
+    if (session.id !== event.session) return session;
+    if (event.pending_prompt !== undefined)
+      return { ...session, pending_prompt: event.pending_prompt };
+    const { pending_prompt: _unknown, ...rest } = session;
+    return rest;
+  });
 }
 
 export function applySessionRename(client: QueryClient, event: RenameEvent): void {

@@ -42,7 +42,7 @@ export interface ChatSendGateInput {
   readOnly: boolean;
   /** The terminal's registration is ready to deliver (C16a). */
   ready: boolean;
-  /** An open permission prompt is known (C23, always false before it). */
+  /** The session carries an open `pending_prompt` (C23). Unknown reads as false. */
   pendingPrompt: boolean;
   /** Tool calls without a result in the transcript's tail. */
   openTools: number;

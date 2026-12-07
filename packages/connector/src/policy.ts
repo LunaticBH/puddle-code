@@ -13,6 +13,7 @@ import {
   onlineHostUpdateRequestSchema,
   type HostMaintenanceCommand,
   type WsClientMessage,
+  type WsServerMessage,
 } from '@puddle/shared';
 
 const hex = '[a-f0-9]{10}';
@@ -129,6 +130,15 @@ export function permittedRequest(
     ...(notification ? { notification } : {}),
     ...(maintenance ? { maintenance } : {}),
   };
+}
+
+/**
+ * Daemon events a remote device may receive. Profile access already filters
+ * them by lease; this refuses again what stays local/SSH: pending prompts
+ * (28.50) until the reviewed remote package (chat-mode C33).
+ */
+export function permittedEvent(message: WsServerMessage): WsServerMessage | null {
+  return message.t === 'agent-prompt' ? null : message;
 }
 
 /** Remote terminals address placements only: no account-login or home stream. */

@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 // conversation: the limit banner only with a usage limit, its action opening "Continue on" for the
 // account the session menu offers first, the working line static (no animation, with or without
 // reduced motion), the waiting banner after a launch that never settles, the permission banner,
-// and the approximate mark. Synthetic data only. Set SCREENSHOT_DIR to keep pictures in light and
+// the prompt banner from a known `pending_prompt` (C23), and the approximate mark. Synthetic data only. Set SCREENSHOT_DIR to keep pictures in light and
 // dark at desktop and phone widths.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -120,6 +120,29 @@ try {
     0,
     'The composer does not repeat the banner',
   );
+  // A known prompt (C23): the session's pending_prompt replaces the guess, and
+  // Send stays blocked. Unknown or none open falls back to the guess.
+  const send = page.locator('[data-chat-composer] [data-chat-send]');
+  await call('update', {
+    pending_prompt: {
+      id: '22222222-2222-4222-8222-222222222222',
+      opened_at: '2026-12-07T10:00:00.000Z',
+      kind: 'permission',
+      tool_name: 'Bash',
+      preview: { tool: 'Bash', command: 'npm test' },
+    },
+  });
+  await page.locator('[data-chat-attention="prompt"]').waitFor();
+  assert.match(await attention.textContent(), /asking for permission/);
+  assert.equal(await send.isDisabled(), true, 'Send is blocked while a prompt is open');
+  for (const theme of ['light', 'dark']) {
+    await call('theme', theme);
+    await shot(page, `chat-states-prompt-desktop-${theme}`);
+  }
+  await call('update', { pending_prompt: null });
+  await page.locator('[data-chat-attention="permission"]').waitFor();
+  await call('update', { pending_prompt: undefined });
+  await page.locator('[data-chat-attention="permission"]').waitFor();
   await call('tail', {});
 
   // A launch that never settles: Starting, then the waiting banner after 8 s.
@@ -184,6 +207,22 @@ try {
   for (const theme of ['light', 'dark']) {
     await phone.call('theme', theme);
     await shot(phone.page, `chat-states-waiting-phone-${theme}`);
+  }
+  // A known prompt at phone width (C23).
+  await phone.call('update', {
+    status: 'waiting_input',
+    pending_prompt: {
+      id: '22222222-2222-4222-8222-222222222222',
+      opened_at: '2026-12-07T10:00:00.000Z',
+      kind: 'permission',
+      tool_name: 'Bash',
+      preview: { tool: 'Bash', command: 'npm test' },
+    },
+  });
+  await phone.page.locator('[data-chat-attention="prompt"]').waitFor();
+  for (const theme of ['light', 'dark']) {
+    await phone.call('theme', theme);
+    await shot(phone.page, `chat-states-prompt-phone-${theme}`);
   }
   assert.deepEqual(phone.errors, []);
   await phone.context.close();

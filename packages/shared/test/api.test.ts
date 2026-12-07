@@ -26,6 +26,7 @@ import {
   TRANSCRIPT_SUBSCRIPTION_LIMIT,
   puddlangSpawnSchema,
   sessionEnvResponseSchema,
+  sessionPromptSchema,
   sessionSchema,
   sessionStatusSchema,
   showCommitResponseSchema,
@@ -39,8 +40,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.49 for subagent transcript pages', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 49 });
+  it('declares protocol 28.50 for pending prompts on sessions', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 50 });
   });
 
   it('subscribes to a transcript and carries its hints with the session only', () => {
@@ -305,6 +306,72 @@ describe('shared API schemas', () => {
     ).toBe('2026-01-01T00:05:00.000Z');
     for (const value of ['yesterday', 0, true])
       expect(() => sessionSchema.parse({ ...base, limit_reached_at: value })).toThrow();
+  });
+
+  it('session pending_prompt is optional: absent is unknown, null is none open (28.50)', () => {
+    const base = {
+      id: '11111111-1111-4111-8111-111111111111',
+      project_id: 'a1b2c3d4e5',
+      account_id: 1,
+      worktree_path: '/tmp/wt',
+      base_branch: 'main',
+      branch: 'main',
+      separate_branch: true,
+      kind: 'agent' as const,
+      agent_type: 'claude-code',
+      agent_session_ref: null,
+      title: null,
+      status: 'waiting_input' as const,
+      skip_permissions: false,
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-01T00:00:00.000Z',
+      last_activity_at: null,
+    };
+    const prompt = {
+      id: '22222222-2222-4222-8222-222222222222',
+      opened_at: '2026-01-01T00:05:00.000Z',
+      kind: 'permission' as const,
+      tool_name: 'Bash',
+      input_sha256: 'a'.repeat(64),
+      input_bytes: 30,
+      preview: { tool: 'Bash', command: 'npm test' },
+    };
+    expect(sessionSchema.parse(base)).not.toHaveProperty('pending_prompt');
+    expect(sessionSchema.parse({ ...base, pending_prompt: null }).pending_prompt).toBeNull();
+    expect(sessionSchema.parse({ ...base, pending_prompt: prompt }).pending_prompt).toEqual(prompt);
+    // The owner's private fields never reach a session row.
+    const owner = { ...prompt, segment_id: prompt.id, fingerprint: 'npm test' };
+    expect(sessionPromptSchema.parse(owner)).toEqual(prompt);
+    // A kind a later daemon adds reads as a notice, which offers no answer.
+    expect(sessionPromptSchema.parse({ ...prompt, kind: 'plan' }).kind).toBe('notice');
+    for (const preview of [{ command: 'x'.repeat(1025) }, { tool: 'x'.repeat(129) }])
+      expect(sessionPromptSchema.safeParse({ ...prompt, preview }).success).toBe(false);
+    expect(sessionPromptSchema.safeParse({ ...prompt, input_sha256: 'A'.repeat(64) }).success).toBe(
+      false,
+    );
+  });
+
+  it('carries agent-prompt with the session and an optional pending_prompt (28.50)', () => {
+    const session = '11111111-1111-4111-8111-111111111111';
+    expect(wsServerMessageSchema.parse({ t: 'agent-prompt', session })).toEqual({
+      t: 'agent-prompt',
+      session,
+    });
+    expect(
+      wsServerMessageSchema.parse({ t: 'agent-prompt', session, pending_prompt: null }),
+    ).toEqual({ t: 'agent-prompt', session, pending_prompt: null });
+    const pending_prompt = {
+      id: '22222222-2222-4222-8222-222222222222',
+      opened_at: '2026-01-01T00:05:00.000Z',
+      kind: 'notice' as const,
+      preview: {},
+    };
+    expect(wsServerMessageSchema.parse({ t: 'agent-prompt', session, pending_prompt })).toEqual({
+      t: 'agent-prompt',
+      session,
+      pending_prompt,
+    });
+    expect(wsServerMessageSchema.safeParse({ t: 'agent-prompt' }).success).toBe(false);
   });
 
   it('ui-state defaults active_editor_tab to null and explorer_open to true', () => {

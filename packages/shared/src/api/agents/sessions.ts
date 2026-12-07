@@ -2,6 +2,30 @@ import { z } from 'zod';
 import { isoTimestamp, projectId, rowId, sessionId } from '../common.js';
 import { huddleIdSchema } from '../huddle/values.js';
 import { migrationPreflightFingerprintSchema } from './migration.js';
+import {
+  AGENT_PROMPT_LIMITS,
+  agentPromptInputDigestSchema,
+  agentPromptPreviewSchema,
+} from './agent-signal.js';
+
+/**
+ * The one permission prompt the agent's runtime owner reports as open (28.50,
+ * roadmap chat-mode C23). The daemon holds it in memory only. `id` is the
+ * owner's own, since the hook payload names no tool call. `notice` names no
+ * tool: a dialog waits but its description was lost or late. A kind a later
+ * daemon adds reads as `notice`, which offers no answer, so it fails closed.
+ * The owner's segment and screen fingerprint stay private to the host.
+ */
+export const sessionPromptSchema = z.object({
+  id: z.uuid(),
+  opened_at: isoTimestamp,
+  kind: z.enum(['permission', 'notice']).catch('notice'),
+  tool_name: z.string().min(1).max(AGENT_PROMPT_LIMITS.toolBytes).optional(),
+  input_sha256: agentPromptInputDigestSchema.optional(),
+  input_bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  preview: agentPromptPreviewSchema,
+});
+export type SessionPrompt = z.infer<typeof sessionPromptSchema>;
 
 export const sessionStatusSchema = z.enum([
   'starting',
@@ -93,6 +117,14 @@ export const sessionSchema = z.object({
    * account. Absent (or null) means no limit is known; older daemons omit it.
    */
   limit_reached_at: isoTimestamp.nullable().optional(),
+  /**
+   * Computed on read (28.50): the permission prompt open in the agent, as the
+   * runtime owner serving this placement reports it. Null means that owner
+   * reports prompts and none is open. Absent means nothing is known: an older
+   * daemon, an owner that does not report prompts, or no owner serving the
+   * placement. Remote devices never receive it before roadmap chat-mode C33.
+   */
+  pending_prompt: sessionPromptSchema.nullable().optional(),
   /** Computed on read: the worktree dir is gone; the session can only be archived. */
   worktree_missing: z.boolean().optional(),
   /**

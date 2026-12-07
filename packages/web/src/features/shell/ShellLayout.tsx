@@ -17,7 +17,11 @@ import { Link, Outlet, useLocation, useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Settings } from 'lucide-react';
 import type { Account } from '@puddle/shared';
-import { applySessionStatus, applySessionRename } from '../../lib/queries/session-events';
+import {
+  applySessionPrompt,
+  applySessionStatus,
+  applySessionRename,
+} from '../../lib/queries/session-events';
 import { markProfileParityStale } from '../../lib/queries/parity-queries';
 import { ErrorBoundary } from '../../components/error-boundary';
 import { InlineLabelEdit, editOnDoubleClick } from '../../components/inline-label-edit';
@@ -95,6 +99,7 @@ function useStatusCacheSync() {
       refreshCatalogue();
     });
     const offRenamed = wsManager.onRenamed((event) => applySessionRename(qc, event));
+    const offPrompt = wsManager.onPrompt((event) => applySessionPrompt(qc, event));
     // An account's login verification lands AFTER its login PTY exits — the
     // daemon asks the agent's own auth check first, so the flag flips once the
     // dialog is already closed. The push (15.1) is what turns the settings
@@ -132,6 +137,7 @@ function useStatusCacheSync() {
       clearTimeout(catalogueTimer);
       offStatus();
       offRenamed();
+      offPrompt();
       offAccount();
       offSessionsChanged();
       offSwitched();

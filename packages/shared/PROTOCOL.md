@@ -59,6 +59,20 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.50** adds an optional `pending_prompt` field to session rows
+(`sessionSchema`) and the WS server message `agent-prompt` (chat mode C23). The field is
+`sessionPromptSchema`: `{id, opened_at, kind, tool_name?, input_sha256?, input_bytes?,
+preview}`, the owner's prompt without its segment and screen fingerprint. It is computed on
+read from daemon memory, never stored. Null means the runtime owner serving the placement
+reports prompts and none is open. Absent means nothing is known: the owner does not report
+prompts, no live owner serves the placement, the session is archived or not an agent, a stop
+was requested, or the daemon is older. `agent-prompt` carries `session` and the same optional
+`pending_prompt`, sent to status subscribers when the value changes. A kind this parser does
+not know reads as `notice`. An older client strips the field and ignores the message. Remote
+leases receive neither: profile access drops the message and strips the field from session
+rows until C33, and the connector drops the message as well. No runtime, database or
+remote-framing version changes.
+
 Application **28.49** adds an optional `agent` query parameter to the local/SSH transcript route
 `GET /api/sessions/:id/transcript` (`transcriptPageQuerySchema`). With it the page is a
 subagent's own conversation instead of the session's, named by the id the launching call's

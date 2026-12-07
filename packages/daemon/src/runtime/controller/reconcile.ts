@@ -32,6 +32,7 @@ import { retireMissingRuntime } from '../ownership/discovery.js';
 import { runtimeBindingIdentity } from '../transport/connections.js';
 import { RuntimeAttentionStore } from '../../db/stores/runtime-attention.js';
 import { RuntimeLimitStore } from '../../db/stores/runtime-limits.js';
+import { RuntimePrompts, type PromptEvent } from './prompts.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { HuddleReconciler } from '../huddle/controller/reconcile.js';
 import type { HuddleOwnerClient } from '../huddle/transport/client.js';
@@ -62,12 +63,18 @@ interface Attachment {
 
 class RuntimePreparing extends Error {}
 
+/** The owner's prompt when it reports prompts at all; undefined means unknown. */
+const reportedPrompt = (state: RuntimeState) =>
+  state.agent?.prompt_events === 1 ? state.prompt : undefined;
+
 /** Commit observations, never replay execution. One serial reconciler per owner. */
 export class RuntimeReconciler extends EventEmitter {
   readonly huddles: HuddleReconciler;
   readonly observations: RuntimeObservationStore;
   readonly attention: RuntimeAttentionStore;
   readonly limits: RuntimeLimitStore;
+  /** Open permission prompts, in memory only (roadmap chat-mode C23). */
+  readonly prompts: RuntimePrompts;
   private readonly attached = new Map<string, Attachment>();
   private closed = false;
   private paused = false;
@@ -83,6 +90,11 @@ export class RuntimeReconciler extends EventEmitter {
     this.observations = new RuntimeObservationStore(deps.db);
     this.attention = new RuntimeAttentionStore(deps.db);
     this.limits = new RuntimeLimitStore(deps.db);
+    this.prompts = new RuntimePrompts(deps.runtimes, deps.sessions);
+  }
+
+  private announcePrompts(events: PromptEvent[]): void {
+    for (const event of events) this.emit('prompt', event);
   }
 
   async attach(id: string, client: RuntimeClient): Promise<void> {
@@ -114,6 +126,8 @@ export class RuntimeReconciler extends EventEmitter {
       client.off('event', entry.listen);
       entry.disconnected = true;
       entry.failed = true;
+      // Nothing reports the dialog any more: it may still be open, so unknown.
+      if (this.attached.get(id) === entry) this.announcePrompts(this.prompts.forget(id));
     });
     await this.refresh(id);
   }
@@ -441,6 +455,7 @@ export class RuntimeReconciler extends EventEmitter {
     if (retired !== 'retired') return false;
     if (entry?.timer) clearTimeout(entry.timer);
     this.attached.delete(id);
+    this.announcePrompts(this.prompts.forget(id));
     return true;
   }
 
@@ -811,6 +826,14 @@ export class RuntimeReconciler extends EventEmitter {
           throw new Error('Runtime limit does not match its observed placement');
         this.limits.observe(id, binding.active_session_id, state.limit);
       }
+      // Prompts stay in memory and are recorded once the pass completes. An
+      // owner without prompt events reports nothing, which reads as unknown.
+      const prompt = reportedPrompt(state);
+      if (
+        prompt &&
+        (binding.agent_type === null || prompt.segment_id !== binding.active_segment_id)
+      )
+        throw new Error('Runtime prompt does not match its observed placement');
     })();
   }
 
@@ -867,6 +890,18 @@ export class RuntimeReconciler extends EventEmitter {
       // A live status prompts viewers to attach and send input. Publish only
       // after the owner accepts the committed placement, never mid-reconcile.
       this.publishStatus(id);
+      const entry = this.attached.get(id);
+      if (entry?.client === client && !entry.disconnected) {
+        const binding = this.current(id);
+        this.announcePrompts(
+          this.prompts.observe(
+            id,
+            binding.active_session_id,
+            state.history.current.id,
+            reportedPrompt(state),
+          ),
+        );
+      }
       this.emit('changed', this.current(id).project_id);
       return;
     }
@@ -915,5 +950,6 @@ export class RuntimeReconciler extends EventEmitter {
     }
     await Promise.all([this.admission.drain(), this.huddles.close()]);
     this.attached.clear();
+    this.prompts.clear();
   }
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { agentNotificationSchema } from '../notifications.js';
-import { sessionStatusSchema } from '../api/agents/sessions.js';
+import { sessionPromptSchema, sessionStatusSchema } from '../api/agents/sessions.js';
 
 /** Terminal ids within a stream: the agent PTY or numbered shells. */
 export const termId = z.string().regex(/^(agent|shell-[0-9]+)$/);
@@ -148,6 +148,16 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
     title: z.string().nullable(),
     agent_title: z.string().nullable().optional(),
     osc_title: z.string().nullable().optional(),
+  }),
+  /**
+   * The session's `pending_prompt` changed (28.50), to status subscribers. The
+   * field reads as on the session row: absent is unknown, null is none open.
+   * Remote leases never receive it before roadmap chat-mode C33.
+   */
+  z.object({
+    t: z.literal('agent-prompt'),
+    session: z.string(),
+    pending_prompt: sessionPromptSchema.nullable().optional(),
   }),
   z.object({ t: z.literal('exit'), session: z.string(), term: z.string(), code: z.number() }),
   // Visible errors are broadcast to status subscribers, even if their terminal is elsewhere.

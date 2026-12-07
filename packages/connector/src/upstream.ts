@@ -11,7 +11,7 @@ import {
 import { ipcPath, privatePath } from '@puddle/shared/node';
 import { HostControlClient } from '@puddle/shared/node/host-control';
 import type { EncryptedChannel } from '@puddle/remote-transport';
-import { permittedRequest, permittedTerminal } from './policy.js';
+import { permittedEvent, permittedRequest, permittedTerminal } from './policy.js';
 import { ImageUploads, ImageUploadError } from './image-uploads.js';
 import { RemoteMaintenance } from './updates/maintenance.js';
 
@@ -105,6 +105,7 @@ export class RemoteUpstream {
           this.authenticated = true;
           clearTimeout(timer);
         }
+        if (!permittedEvent(message)) return;
         void this.channel.send({ t: 'event', message }).catch(this.close);
       } catch {
         this.close();

@@ -10,6 +10,7 @@ import type {
   RestartSessionRuntimeRequest,
   Session,
   SessionEnvResponse,
+  SessionPrompt,
   SessionRuntimeInspection,
   SessionStatus,
 } from '@puddle/shared';
@@ -83,6 +84,8 @@ export interface SessionServiceDeps {
   runtimePriorRefs?: (sessionId: string) => ReadonlySet<string> | undefined;
   runtimeProgrammeTurns?: RuntimeProgrammeTurns;
   runtimeTerminalAgent?: (sessionId: string) => string | null;
+  /** The serving owner's open prompt (chat-mode C23): undefined is unknown, null is none. */
+  runtimePendingPrompt?: (sessionId: string) => SessionPrompt | null | undefined;
   conversations: ConversationStore;
   events: EventStore;
   worktrees: WorktreeManager;
@@ -1648,6 +1651,11 @@ export class SessionService extends EventEmitter {
       };
     }
     if (session.status === 'archived') return session;
+    // Held in daemon memory only, never stored: the reconciler checks that its
+    // owner still serves this placement on the same segment.
+    const pending_prompt =
+      session.kind === 'agent' ? this.deps.runtimePendingPrompt?.(session.id) : undefined;
+    if (pending_prompt !== undefined) session = { ...session, pending_prompt };
     const computed = existsSync(session.worktree_path)
       ? session
       : { ...session, worktree_missing: true };

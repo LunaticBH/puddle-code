@@ -1,4 +1,5 @@
 import type { RuntimeTerminals, RuntimeTerminalView } from '../runtime/controller/terminals.js';
+import type { PromptEvent } from '../runtime/controller/prompts.js';
 import type { ProfileAccess } from '../security/profile-access.js';
 import type { AuthorityResource, LeaseRegistry } from '../security/leases.js';
 import { homedir } from 'node:os';
@@ -154,6 +155,16 @@ export class WsGateway {
           last_activity_at: e.last_activity_at,
         });
       }
+    });
+    // An open permission prompt (28.50). Profile access drops it for remote
+    // leases until chat-mode C33.
+    deps.service.on('agent-prompt', (e: PromptEvent) => {
+      for (const ws of this.statusSubs)
+        this.send(ws, {
+          t: 'agent-prompt',
+          session: e.session,
+          ...(e.pending_prompt !== undefined ? { pending_prompt: e.pending_prompt } : {}),
+        });
     });
     // Failures go to EVERY status subscriber, not just a client attached to the
     // stream — the user is usually looking at another tab when one happens.

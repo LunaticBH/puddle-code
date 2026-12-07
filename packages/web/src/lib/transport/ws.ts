@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import {
   TRANSCRIPT_SUBSCRIPTION_LIMIT,
   type AgentNotification,
+  type SessionPrompt,
   type SessionStatus,
   type TranscriptResetReason,
   type WsClientMessage,
@@ -31,6 +32,12 @@ export interface RenameEvent {
   agent_title?: string | null;
   /** The terminal-title "sequence" name; present when the daemon also tracks it. */
   osc_title?: string | null;
+}
+
+/** A session's pending prompt changed (28.50). Absent is unknown, null is none open. */
+export interface PromptEvent {
+  session: string;
+  pending_prompt?: SessionPrompt | null;
 }
 
 /** An account's login state changed (protocol 15.1) — see the shared message. */
@@ -156,6 +163,7 @@ export class WsManager {
   private readonly notificationListeners = new Set<(e: AgentNotification) => void>();
   private readonly statusListeners = new Set<(e: StatusEvent) => void>();
   private readonly renameListeners = new Set<(e: RenameEvent) => void>();
+  private readonly promptListeners = new Set<(e: PromptEvent) => void>();
   private readonly accountListeners = new Set<(e: AccountEvent) => void>();
   private readonly switchListeners = new Set<(e: SessionSwitchEvent) => void>();
   private readonly sessionsChangedListeners = new Set<(e: SessionsChangedEvent) => void>();
@@ -404,6 +412,13 @@ export class WsManager {
     return () => this.renameListeners.delete(listener);
   }
 
+  /** Pending prompt broadcasts (28.50); also implies subscribe-status. */
+  onPrompt(listener: (e: PromptEvent) => void): () => void {
+    this.promptListeners.add(listener);
+    this.ensureConnected();
+    return () => this.promptListeners.delete(listener);
+  }
+
   /** Account login-state broadcasts (15.1) — how the accounts UI goes green live. */
   onAccount(listener: (e: AccountEvent) => void): () => void {
     this.accountListeners.add(listener);
@@ -548,6 +563,7 @@ export class WsManager {
       this.statusListeners.size === 0 &&
       this.notificationListeners.size === 0 &&
       this.renameListeners.size === 0 &&
+      this.promptListeners.size === 0 &&
       this.accountListeners.size === 0 &&
       this.switchListeners.size === 0 &&
       this.sessionsChangedListeners.size === 0
@@ -632,6 +648,14 @@ export class WsManager {
             osc_title: msg.osc_title,
           });
         }
+        break;
+      case 'agent-prompt':
+        for (const listener of this.promptListeners)
+          listener(
+            msg.pending_prompt === undefined
+              ? { session: msg.session }
+              : { session: msg.session, pending_prompt: msg.pending_prompt },
+          );
         break;
       case 'account':
         for (const listener of this.accountListeners) {

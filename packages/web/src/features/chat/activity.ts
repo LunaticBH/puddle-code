@@ -71,7 +71,7 @@ export interface ChatActivityInput {
   limitReachedAt: string | null;
   tail: TranscriptTail | null;
   nativeSync: 'pending' | 'full' | 'fallback' | undefined;
-  /** An open permission prompt is known (C23, always false before it). */
+  /** The session carries an open `pending_prompt` (C23). Unknown reads as false. */
   pendingPrompt: boolean;
   launch: ChatLaunch | null;
   /** The draft guard's latest reading, null before the first or while not ready. */

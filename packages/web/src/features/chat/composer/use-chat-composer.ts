@@ -82,7 +82,7 @@ export function useChatComposer({
       status: session.status,
       readOnly,
       ready,
-      pendingPrompt: false,
+      pendingPrompt: session.pending_prompt != null,
       openTools,
       guard: current,
       sendAfterDraft: current?.state === 'draft' && after !== null && current.text === after,

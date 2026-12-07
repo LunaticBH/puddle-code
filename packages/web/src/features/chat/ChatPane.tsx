@@ -407,8 +407,8 @@ export function ChatPane({
     limitReachedAt: session.limit_reached_at ?? null,
     tail: snapshot.tail,
     nativeSync: session.native_sync,
-    // Until C23 no prompt is known.
-    pendingPrompt: false,
+    // Absent (unknown) and null (none open) both leave the other rows to decide.
+    pendingPrompt: session.pending_prompt != null,
     launch,
     guard: null,
     now,

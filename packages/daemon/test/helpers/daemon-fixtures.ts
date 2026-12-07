@@ -241,6 +241,8 @@ export function fixture(
     /** Primary adapter override for adapter-contract/session-ref tests. */
     adapter?: AgentAdapter;
     runtimeLauncher?: SessionServiceDeps['runtimeLauncher'];
+    /** The runtime owners' open prompts, as the reconciler would report them. */
+    runtimePendingPrompt?: SessionServiceDeps['runtimePendingPrompt'];
     /**
      * Registers a second agent type ('fake2') with its own account, for
      * cross-agent hand-off. Its `exportTranscript` is provided, so the primary
@@ -323,6 +325,7 @@ export function fixture(
     }),
     accountPaths: paths,
     runtimeLauncher: opts.runtimeLauncher,
+    runtimePendingPrompt: opts.runtimePendingPrompt,
     storage: opts.storage,
     storagePaths: [paths.home, paths.logsDir, paths.worktreesDir],
     worktrees,
