@@ -2,15 +2,21 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RuntimeLaunch, RuntimeState } from '@puddle/shared';
+import type { RuntimeLaunch } from '@puddle/shared';
 import { atomicPrivateJson } from '@puddle/shared/node';
-import { getEnv, listWindowsProcesses, system32Path } from '@puddle/shared/node/platform';
+import { listWindowsProcesses, system32Path } from '@puddle/shared/node/platform';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { readLiveUsage } from '../../../src/agents/claude-code/statusline.js';
 import { RuntimeClient } from '../../../src/runtime/transport/client.js';
 import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 import { assertFakeExecutable, writeFakeExecutable } from '../../helpers/fake-executable.js';
 import { gitBashPath } from '../../helpers/hook-commands.js';
+import {
+  agentState,
+  fakeRecords,
+  until,
+  windowsAgentEnv,
+} from '../../helpers/windows-agent-owner.js';
 import {
   clients,
   launchOwner,
@@ -133,11 +139,6 @@ if (args[0] === '--idle') {
 }
 `;
 
-interface FakeRecord {
-  kind: string;
-  [key: string]: unknown;
-}
-
 describe.runIf(process.platform === 'win32')('Claude Code in a Windows owner', () => {
   const markers: string[] = [];
   afterEach(async () => {
@@ -160,43 +161,6 @@ describe.runIf(process.platform === 'win32')('Claude Code in a Windows owner', (
     }
   });
 
-  /** The Windows variables a console programme, Node and the shells need, and nothing else. */
-  function baseEnv(home: string, path: string): Record<string, string> {
-    const env: Record<string, string> = { USERPROFILE: home, HOME: home, PATH: path };
-    for (const name of ['SystemRoot', 'windir', 'PATHEXT', 'ComSpec', 'TEMP', 'TMP']) {
-      const value = getEnv(process.env, name, 'win32');
-      if (value !== undefined) env[name] = value;
-    }
-    return env;
-  }
-
-  function records(file: string): FakeRecord[] {
-    if (!existsSync(file)) return [];
-    return readFileSync(file, 'utf8')
-      .split('\n')
-      .filter((line) => line.trim())
-      .map((line) => JSON.parse(line) as FakeRecord);
-  }
-
-  async function until<T>(
-    check: () => T | undefined | false | Promise<T | undefined | false>,
-    what: string,
-    timeoutMs = 30_000,
-  ): Promise<T> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const value = await check();
-      if (value) return value;
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
-
-  async function agentState(client: RuntimeClient): Promise<RuntimeState['agent']> {
-    await client.request({ t: 'inspect' });
-    return client.state?.agent ?? null;
-  }
-
   it('launches with full native sync, reports lifecycle and turns, runs the status line through every shell and resumes', async () => {
     const { home, launch, controller, directory } = prepare();
     const bin = join(home, 'bin');
@@ -218,7 +182,7 @@ describe.runIf(process.platform === 'win32')('Claude Code in a Windows owner', (
     });
     const first: RuntimeLaunch = {
       ...launch,
-      main: { ...launch.main, file: 'claude', args: [], env: baseEnv(home, path) },
+      main: { ...launch.main, file: 'claude', args: [], env: windowsAgentEnv(home, path) },
       provider: provider(),
     };
     atomicPrivateJson(join(directory, 'launch.json'), first);
@@ -228,20 +192,23 @@ describe.runIf(process.platform === 'win32')('Claude Code in a Windows owner', (
     clients.push(client);
     const ref = first.identity.session_id;
 
-    await until(() => records(results).some((r) => r.kind === 'ready'), 'the fake to start');
+    await until(() => fakeRecords(results).some((r) => r.kind === 'ready'), 'the fake to start');
     const started = await until(async () => {
       const agent = await agentState(client);
       return agent?.agent_session_ref === ref ? agent : undefined;
     }, 'the SessionStart lifecycle');
     expect(started).toMatchObject({ provider: 'claude-code', native_sync: 'full' });
-    expect(records(results).find((r) => r.kind === 'argv')?.args).toEqual(['--session-id', ref]);
-    const startHooks = records(results).filter((r) => r.kind === 'hook');
+    expect(fakeRecords(results).find((r) => r.kind === 'argv')?.args).toEqual([
+      '--session-id',
+      ref,
+    ]);
+    const startHooks = fakeRecords(results).filter((r) => r.kind === 'hook');
     expect(startHooks.map((r) => [r.event, r.helper, r.code])).toEqual([
       ['SessionStart', 'puddle-signal.mjs', 0],
     ]);
 
     // The status line through each shell reaches the owner's pinned helper.
-    const lines = records(results).filter((r) => r.kind === 'statusline');
+    const lines = fakeRecords(results).filter((r) => r.kind === 'statusline');
     expect(lines.map((r) => r.shell)).toEqual(
       gitBash ? ['cmd', 'powershell', 'git-bash'] : ['cmd', 'powershell'],
     );
@@ -275,8 +242,8 @@ describe.runIf(process.platform === 'win32')('Claude Code in a Windows owner', (
       'waiting for input',
     );
     // The owner sees each hook's POST before the hook exits and is logged.
-    await until(() => records(results).some((r) => r.kind === 'stopped'), 'the Stop hooks');
-    const turnHooks = records(results)
+    await until(() => fakeRecords(results).some((r) => r.kind === 'stopped'), 'the Stop hooks');
+    const turnHooks = fakeRecords(results)
       .filter((r) => r.kind === 'hook' && r.event !== 'SessionStart')
       .map((r) => [r.event, r.helper, r.code]);
     expect(turnHooks).toEqual([
@@ -307,16 +274,16 @@ describe.runIf(process.platform === 'win32')('Claude Code in a Windows owner', (
     clients.push(next);
     // The owner binds the resumed ref at launch; the fake's own SessionStart follows.
     await until(
-      () => records(results).filter((r) => r.kind === 'ready').length === 2,
+      () => fakeRecords(results).filter((r) => r.kind === 'ready').length === 2,
       'the resumed fake to start',
     );
     expect(await agentState(next)).toMatchObject({ agent_session_ref: ref, native_sync: 'full' });
     expect(
-      records(results)
+      fakeRecords(results)
         .filter((r) => r.kind === 'hook' && r.event === 'SessionStart')
         .map((r) => r.code),
     ).toEqual([0, 0]);
-    const argv = records(results).filter((r) => r.kind === 'argv');
+    const argv = fakeRecords(results).filter((r) => r.kind === 'argv');
     expect(argv.map((r) => r.args)).toEqual([
       ['--session-id', ref],
       ['--resume', ref],
@@ -327,7 +294,7 @@ describe.runIf(process.platform === 'win32')('Claude Code in a Windows owner', (
       writeFileSync(
         report,
         JSON.stringify(
-          records(results)
+          fakeRecords(results)
             .filter((r) => r.kind === 'hook' || r.kind === 'statusline')
             .map((r) => [r.kind, r.event ?? r.shell, r.helper ?? '', r.ms]),
         ),

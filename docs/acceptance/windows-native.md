@@ -1482,7 +1482,7 @@ build fix:
 - Gate parts 2 and 3 pass on their first run (101 and 100 files). `windows-pty-teardown.test.ts`
   alone passes 24 of 24.
 - Gate part 1 failed once more on `runtime/execution/codex.test.ts` with `SqliteError: database is
-  locked` at its own `ledger.compareGrant` call (line 102 then). This is now explained. The host
+locked` at its own `ledger.compareGrant` call (line 102 then). This is now explained. The host
   memory ledger is opened with no lock wait, and the test returns its pressure grant at the moment
   the owner is writing its own. The test's first ledger write was already inside a retry and this
   one was not. It now retries too, which is safe because a refused attempt commits nothing. With
@@ -1511,3 +1511,60 @@ could open a window on the desktop. It needs one run by hand with the watcher on
 
 Not verified: a real browser, Explorer, npm or ssh start. Whether `rundll32 FileProtocolHandler`
 brings the browser to the front. Anything on macOS.
+
+### S3-7 Gemini CLI and OpenCode in Windows owners
+
+Built on top of `b60432c6`:
+
+- Gemini CLI (`agents/gemini-cli/index.ts`): the chats directory for a worktree comes from the
+  CLI's own `projects.json` map through the new `geminiChatsDir`, which on Windows also accepts a
+  key naming the same directory through `sameNativeCwd`, since Gemini lower-cases those keys there
+  (source reading, as on the fork). An exact key still wins, and POSIX stays exact.
+- OpenCode (`agents/opencode/index.ts`): the JSON session store took each file's name by splitting
+  its path on `/`, so on Windows no `ses_*.json` was ever recognised. It now uses `basename`.
+  Session directories are compared through `sameNativeCwd` in the new exported
+  `openCodeSessionsFor` (exact on POSIX). The headless driver (`opencode/headless.ts`) joins its
+  four XDG roots natively on Windows, as the interactive `env` already did, rather than writing
+  `C:\…/data`. POSIX keeps its text. `opencode/store.ts` and `opencode/plugin.ts` needed nothing:
+  the store's directory filter has no caller, and the plugin loaders already import by file URL.
+- No wire change.
+
+Tests:
+
+- Every OS, `agents/opencode-gemini.test.ts`: its six OpenCode cases lost their S3-7 skip and pass
+  on Windows (they failed there only through the `/` split, and the env case now expects a native
+  join on Windows). New cases with Windows-spelt directories and injected platforms: OpenCode
+  sessions recorded as `c:/…` and `\\?\C:\…` match on win32 and not on linux or darwin, Gemini
+  finds chats through a lower-cased key on win32 only with an exact key winning, and the OpenCode
+  headless roots are joined natively on win32 with the POSIX text pinned for linux and darwin.
+  `agents/headless-agents.test.ts` compares the driver roots with `/` separators on Windows.
+- `agents/opencode/launch.test.ts` writes its fake `opencode` as an npm cmd-shim around Node on
+  Windows (the POSIX script unchanged), so the `--standalone` arguments for 1.18.10, 2.0.0, 2.2.5
+  and 3.0.0 and the headless private-server modes are checked on Windows. Its headless child now
+  gets the resource's environment (the Windows headless token) and starts hidden.
+- Windows, real, a new `runtime/execution/windows-gemini-opencode-owner.test.ts` (shared pieces
+  moved from `windows-claude-owner.test.ts` into `test/helpers/windows-agent-owner.ts`). A real
+  owner runs each fake as the only one on its `PATH`. The fake `gemini` (0.53.1) runs each Puddle
+  hook string through `powershell.exe -NoProfile -Command` with JSON on stdin. The fake
+  `opencode` imports the account's V1 server entry (as 1.18.10) or V2 TUI entry (as 2.2.5, with
+  `--standalone`, and a stand-in `solid-js` in the account's config `node_modules`) by file URL
+  from `XDG_CONFIG_HOME` and drives them with stand-ins for OpenCode's plugin context. Each case
+  asserts full native sync, the lifecycle ref, a typed turn moving the owner to running and back
+  to waiting for input through the turn hooks or plugin, `{}` on every Gemini hook's stdout, the
+  account directory as `GEMINI_CLI_HOME` or as the root of every XDG variable, and a resume in a
+  fresh owner with `--resume <ref>` or `--session <ref>`. A check with the turn start removed made
+  the Gemini and OpenCode 2.2.5 cases fail at waiting for input, as they should.
+
+Run on Windows: typecheck, lint and build pass, the shared tests pass (54 files, 445 tests), and
+the gate passed in three parts on the first run (304 files, 2247 tests passed, 92 skipped, none
+failed). No leftover process was found and the window watcher logged nothing. Two files joined
+the gate: `agents/opencode/launch` and `runtime/execution/windows-gemini-opencode-owner`.
+
+Not verified: the every-OS cases on Linux and macOS are to be run there. Neither Gemini CLI nor
+OpenCode is installed here, so these remain manual checks with a signed-in account: each CLI's
+install shape on Windows, the shell Gemini CLI really runs hooks through and its `projects.json`
+key casing, `GEMINI_CLI_HOME` isolation, whether OpenCode honours the XDG roots on Windows
+(`auth.json` under the account's `XDG_DATA_HOME`, the credential boundary, so no support claim
+until then), plugin loading by file URL and where real OpenCode 2 resolves `solid-js` from,
+`--standalone`, `auth list` and `export`. `agents/opencode/native-switch` needs a real OpenCode
+and stays out of the gate.

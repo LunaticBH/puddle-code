@@ -36,6 +36,7 @@ packages/daemon/test/agents/interactive/native-turns.test.ts
 packages/daemon/test/agents/lifecycle-version.test.ts
 packages/daemon/test/agents/managed-helpers-posix-invariance.test.ts
 packages/daemon/test/agents/opencode-gemini.test.ts
+packages/daemon/test/agents/opencode/launch.test.ts
 packages/daemon/test/agents/opencode/plugin.test.ts
 packages/daemon/test/agents/opencode/store.test.ts
 packages/daemon/test/agents/opencode/v2-selection.test.ts
@@ -202,6 +203,7 @@ packages/daemon/test/runtime/execution/signals/body.test.ts
 packages/daemon/test/runtime/execution/turn-control.test.ts
 packages/daemon/test/runtime/execution/turns.test.ts
 packages/daemon/test/runtime/execution/windows-claude-owner.test.ts
+packages/daemon/test/runtime/execution/windows-gemini-opencode-owner.test.ts
 packages/daemon/test/runtime/host-paths.test.ts
 packages/daemon/test/runtime/host-startup.test.ts
 packages/daemon/test/runtime/host.test.ts
