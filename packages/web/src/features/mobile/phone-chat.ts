@@ -1,6 +1,6 @@
 import type { LayoutNode, Session, TerminalTabView } from '@puddle/shared';
 import { browserScope } from '../../lib/transport/browser-transport';
-import type { ChatAvailability } from '../chat/availability';
+import { chatAgentSession, toggledTerminalView, type ChatAvailability } from '../chat/availability';
 import { allLeaves } from '../workspace/layout/layout-tree';
 
 /**
@@ -80,6 +80,40 @@ export function phoneTerminalView({
 }
 
 /**
+ * What the chat and terminal hotkey and palette command act on in the narrow
+ * layout: the phone's own session, never a desktop tab hidden behind it. Null
+ * where the chat is not offered, so the chord passes through to the terminal.
+ */
+export function phoneViewTarget({
+  session,
+  availability,
+  view,
+}: {
+  session: string | null;
+  availability: ChatAvailability;
+  view: TerminalTabView;
+}): { session: string; view: TerminalTabView; toggled: TerminalTabView } | null {
+  if (session === null || availability === 'unavailable') return null;
+  return { session, view, toggled: toggledTerminalView(view) };
+}
+
+/**
+ * Whether the phone shows its own reconnecting line. Only a chat with a
+ * composer says this itself, so a read-only (headless) chat keeps the line.
+ */
+export function phoneShowsReconnecting({
+  connected,
+  chat,
+  availability,
+}: {
+  connected: boolean;
+  chat: boolean;
+  availability: ChatAvailability;
+}): boolean {
+  return !connected && !(chat && availability === 'interactive');
+}
+
+/**
  * The phone's session stays warm while the narrow layout shows its chat:
  * attached and unpaused in the parking area, its input encoder registered,
  * so the chat can send and the terminal is one tap away (`warm-terminals.ts`).
@@ -106,9 +140,5 @@ export function phoneWarmSessions({
 export function phoneComposerSendsMessages(
   session: Pick<Session, 'kind' | 'agent_type' | 'agent_mode'> | undefined,
 ): boolean {
-  return (
-    session?.kind === 'agent' &&
-    session.agent_type === 'claude-code' &&
-    session.agent_mode !== 'headless'
-  );
+  return chatAgentSession(session) && session?.agent_mode !== 'headless';
 }

@@ -62,7 +62,12 @@ import { useTerminalViews } from '../chat/use-terminal-views';
 import { requestViewFocus } from '../chat/view-focus';
 import { setScratchpadInsertHandler } from '../scratchpad/scratchpad-store';
 import { LocalPhonePane } from '../mobile/LocalPhonePane';
-import { phoneTabView, phoneTerminalView, phoneWarmSessions } from '../mobile/phone-chat';
+import {
+  phoneTabView,
+  phoneTerminalView,
+  phoneViewTarget,
+  phoneWarmSessions,
+} from '../mobile/phone-chat';
 import { usePhoneView } from '../mobile/use-phone-view';
 import { KeepAliveHost } from './keep-alive';
 import { useWorkspaceTabs } from './tabs/use-workspace-tabs';
@@ -571,26 +576,55 @@ function WorkspaceInner() {
     const ref = leaf.tabs[(next + leaf.tabs.length) % leaf.tabs.length];
     if (ref) onActivateTab(leaf.id, ref);
   };
-  // The focused pane's agent tab between its chat and its terminal, where the
-  // chat is offered (chat-mode C7). The hotkey and the palette both use it.
-  const focusedViewTarget = () => {
+  // The narrow layout's one session (SPEC §12) and what it shows, its chat or
+  // its terminal (chat-mode C20). Above the loading gates: `usePhoneView` is a hook.
+  const phoneSession =
+    sessions.find((session) => session.id === phoneSelection)?.id ??
+    sessions.find((session) => session.id === activeSessionId)?.id ??
+    null;
+  const phoneViewChoice = usePhoneView(phoneSession);
+  const phoneTab =
+    phoneSession === null
+      ? undefined
+      : phoneTabView(layout.tree, phoneSession, layout.focusedLeaf.id);
+  const phoneAvailability =
+    phoneSession === null ? 'unavailable' : terminalViews.availability(phoneSession);
+  const phoneView = phoneTerminalView({
+    availability: phoneAvailability,
+    stored: phoneViewChoice.stored,
+    tabView: phoneTab,
+    defaultView: terminalViews.defaultView,
+  });
+  const setPhoneView = (view: TerminalTabView) =>
+    // The view the session shows without a choice is stored as no choice.
+    phoneViewChoice.store(view === (phoneTab ?? terminalViews.defaultView) ? undefined : view);
+
+  // What the chat and terminal switch acts on (chat-mode C7): the focused pane's
+  // agent tab, or in the narrow layout the phone's own session, never the hidden
+  // desktop tab (C20). The hotkey and the palette both use it.
+  const focusedViewTarget = (): { view: TerminalTabView; toggle: () => void } | null => {
+    if (isNarrow) {
+      const target = phoneViewTarget({
+        session: phoneSession,
+        availability: phoneAvailability,
+        view: phoneView,
+      });
+      return target && { view: target.view, toggle: () => setPhoneView(target.toggled) };
+    }
     const leaf = layout.focusedLeaf;
     const ref = leaf.tabs.find((t) => tabRefKey(t) === leaf.activeKey);
     if (ref?.type !== 'terminal' || terminalViews.availability(ref.session) === 'unavailable')
       return null;
-    return { leaf, ref, view: terminalViews.viewOf(ref) };
+    const view = terminalViews.viewOf(ref);
+    return {
+      view,
+      toggle: () => {
+        requestViewFocus(leaf.id);
+        layout.setTerminalView(leaf.id, ref, toggledTerminalView(view), terminalViews.defaultView);
+      },
+    };
   };
-  const toggleFocusedView = () => {
-    const target = focusedViewTarget();
-    if (!target) return;
-    requestViewFocus(target.leaf.id);
-    layout.setTerminalView(
-      target.leaf.id,
-      target.ref,
-      toggledTerminalView(target.view),
-      terminalViews.defaultView,
-    );
-  };
+  const toggleFocusedView = () => focusedViewTarget()?.toggle();
   const paletteViewRef = useRef<() => PaletteCommand[]>(() => []);
   paletteViewRef.current = () => {
     const target = focusedViewTarget();
@@ -793,29 +827,6 @@ function WorkspaceInner() {
     ...(sessionsCollapsed ? [] : ['sessions']),
   ]);
 
-  // The narrow layout's one session (SPEC §12) and what it shows, its chat or
-  // its terminal (chat-mode C20). Above the loading gates: `usePhoneView` is a hook.
-  const phoneSession =
-    sessions.find((session) => session.id === phoneSelection)?.id ??
-    sessions.find((session) => session.id === activeSessionId)?.id ??
-    null;
-  const phoneViewChoice = usePhoneView(phoneSession);
-  const phoneTab =
-    phoneSession === null
-      ? undefined
-      : phoneTabView(layout.tree, phoneSession, layout.focusedLeaf.id);
-  const phoneView =
-    phoneSession === null
-      ? 'terminal'
-      : phoneTerminalView({
-          availability: terminalViews.availability(phoneSession),
-          stored: phoneViewChoice.stored,
-          tabView: phoneTab,
-          defaultView: terminalViews.defaultView,
-        });
-  const setPhoneView = (view: TerminalTabView) =>
-    // The view the session shows without a choice is stored as no choice.
-    phoneViewChoice.store(view === (phoneTab ?? terminalViews.defaultView) ? undefined : view);
   const phoneWarm = phoneWarmSessions({ narrow: isNarrow, session: phoneSession, view: phoneView });
 
   if (!validProject) return null;

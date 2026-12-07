@@ -28,7 +28,18 @@ export function liveTranscripts(
 }
 
 /** The only agent whose transcript the daemon can project (`chatTranscript`). */
-const CHAT_AGENT = 'claude-code';
+export const CHAT_AGENT = 'claude-code';
+
+/**
+ * Whether a session is an agent whose chat can exist, whatever its mode or
+ * the daemon's version. The chat's availability and the phone composer's
+ * whole-message rule (C20) both start from this one check.
+ */
+export function chatAgentSession(
+  session: Pick<Session, 'kind' | 'agent_type'> | null | undefined,
+): boolean {
+  return session?.kind === 'agent' && session.agent_type === CHAT_AGENT;
+}
 
 /**
  * Whether a session's tab may show the chat. `interactive` sessions get the
@@ -41,7 +52,7 @@ export function chatAvailability(
   session: Pick<Session, 'kind' | 'agent_type' | 'agent_mode'> | null | undefined,
   protocol: { major: number; minor: number } | null | undefined,
 ): ChatAvailability {
-  if (session?.kind !== 'agent' || session.agent_type !== CHAT_AGENT) return 'unavailable';
+  if (!session || !chatAgentSession(session)) return 'unavailable';
   // Unknown while the version query is in flight: the terminal until it settles.
   if (!supportsApplicationFeature(protocol, CHAT_VIEW_FEATURE)) return 'unavailable';
   return session.agent_mode === 'headless' ? 'read-only' : 'interactive';

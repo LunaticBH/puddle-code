@@ -78,6 +78,10 @@ try {
   // A finger-sized toggle.
   const box = await chatButton.boundingBox();
   assert.ok(box.width >= 43 && box.height >= 43, `Toggle target ${box.width}x${box.height}`);
+  // The toggle leaves the session picker wide enough to read the session's name (C20 review).
+  const picker = await selectors.getByLabel('Session').boundingBox();
+  console.log(`Session picker ${Math.round(picker.width)} px wide at 390 px`);
+  assert.ok(picker.width >= 190, `Session picker ${picker.width} px wide`);
 
   // The terminal is warm behind the chat: attached as an observer, never resized while hidden.
   await page.waitForFunction(
@@ -166,6 +170,45 @@ try {
   assert.equal(await terminalButton.getAttribute('aria-current'), 'page');
   assert.equal(await chat.count(), 0);
   await chatButton.click();
+  await chat.waitFor();
+
+  // The hotkey switches the phone's own view, never the desktop tab hidden behind it, and
+  // passes the chord through where the phone's session has no chat (C20 review).
+  await page.evaluate(() => {
+    window.chordPrevented = [];
+    window.addEventListener('keydown', (event) => {
+      if (event.code === 'KeyC' && event.ctrlKey && event.altKey)
+        window.chordPrevented.push(event.defaultPrevented);
+    });
+  });
+  const desktopTabs = () =>
+    page.evaluate(() =>
+      window.chatToggleFixture.state().layout_tree.tabs.map((tab) => tab.view ?? null),
+    );
+  const tabsBefore = await desktopTabs();
+  await page.keyboard.press('Control+Alt+KeyC');
+  await phoneTerminal.waitFor();
+  await chat.waitFor({ state: 'detached' });
+  assert.equal(await terminalButton.getAttribute('aria-current'), 'page');
+  await settle();
+  assert.deepEqual(await desktopTabs(), tabsBefore, 'The hidden desktop tab keeps its view');
+  await page.keyboard.press('Control+Alt+KeyC');
+  await chat.waitFor();
+  assert.deepEqual(await desktopTabs(), tabsBefore);
+  const shell = await page.evaluate(() => window.chatToggleFixture.shell);
+  await selectors.getByLabel('Session').selectOption(shell);
+  await toggle.waitFor({ state: 'detached' });
+  await phoneTerminal.waitFor();
+  await page.keyboard.press('Control+Alt+KeyC');
+  await settle();
+  assert.deepEqual(await desktopTabs(), tabsBefore, 'The desktop agent tab is untouched');
+  assert.equal(await chat.count(), 0);
+  assert.deepEqual(
+    await page.evaluate(() => window.chordPrevented),
+    [true, true, false],
+    'The chord passes through on a session without a chat',
+  );
+  await choose();
   await chat.waitFor();
 
   // Pictures: the phone chat and terminal, and the desktop chat, in both themes.

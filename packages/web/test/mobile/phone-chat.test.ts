@@ -4,11 +4,18 @@ import {
   loadPhoneView,
   phoneComposerSendsMessages,
   phoneTabView,
+  phoneShowsReconnecting,
   phoneTerminalView,
   phoneViewKey,
+  phoneViewTarget,
   phoneWarmSessions,
   storePhoneView,
 } from '../../src/features/mobile/phone-chat';
+import {
+  CHAT_AGENT,
+  CHAT_VIEW_FEATURE,
+  chatAvailability,
+} from '../../src/features/chat/availability';
 
 /**
  * The chat in the local phone layout (chat-mode C20). The web unit project has
@@ -119,6 +126,42 @@ describe('the warm terminal behind the phone chat', () => {
   });
 });
 
+describe('the chat and terminal switch in the narrow layout', () => {
+  it("acts on the phone's own session, and only where its chat is offered", () => {
+    expect(phoneViewTarget({ session: 's', availability: 'interactive', view: 'chat' })).toEqual({
+      session: 's',
+      view: 'chat',
+      toggled: 'terminal',
+    });
+    expect(
+      phoneViewTarget({ session: 's', availability: 'read-only', view: 'terminal' })?.toggled,
+    ).toBe('chat');
+    // A shell or a session without the chat: nothing to switch, so the chord is not eaten.
+    expect(phoneViewTarget({ session: 's', availability: 'unavailable', view: 'terminal' })).toBe(
+      null,
+    );
+    expect(phoneViewTarget({ session: null, availability: 'interactive', view: 'chat' })).toBe(
+      null,
+    );
+  });
+});
+
+describe('the phone reconnecting line', () => {
+  it('stays for a read-only chat, which has no composer to say it', () => {
+    const down = { connected: false };
+    expect(phoneShowsReconnecting({ ...down, chat: true, availability: 'interactive' })).toBe(
+      false,
+    );
+    expect(phoneShowsReconnecting({ ...down, chat: true, availability: 'read-only' })).toBe(true);
+    expect(phoneShowsReconnecting({ ...down, chat: false, availability: 'interactive' })).toBe(
+      true,
+    );
+    expect(
+      phoneShowsReconnecting({ connected: true, chat: false, availability: 'unavailable' }),
+    ).toBe(false);
+  });
+});
+
 describe('the phone composer', () => {
   it('sends whole messages to interactive Claude Code and plain input elsewhere', () => {
     const claude = { kind: 'agent', agent_type: 'claude-code', agent_mode: 'interactive' } as const;
@@ -129,5 +172,18 @@ describe('the phone composer', () => {
       phoneComposerSendsMessages({ kind: 'terminal', agent_type: null, agent_mode: 'interactive' }),
     ).toBe(false);
     expect(phoneComposerSendsMessages(undefined)).toBe(false);
+  });
+
+  it('agrees with the chat on which sessions take whole messages', () => {
+    const shapes = [
+      { kind: 'agent', agent_type: CHAT_AGENT, agent_mode: 'interactive' },
+      { kind: 'agent', agent_type: CHAT_AGENT, agent_mode: 'headless' },
+      { kind: 'agent', agent_type: 'codex', agent_mode: 'interactive' },
+      { kind: 'terminal', agent_type: null, agent_mode: 'interactive' },
+    ] as const;
+    for (const session of shapes)
+      expect(phoneComposerSendsMessages(session)).toBe(
+        chatAvailability(session, CHAT_VIEW_FEATURE) === 'interactive',
+      );
   });
 });

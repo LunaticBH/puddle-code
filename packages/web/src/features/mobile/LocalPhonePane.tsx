@@ -11,7 +11,7 @@ import type { TerminalViews } from '../chat/use-terminal-views';
 import { TerminalViewToggle } from '../workspace/panes/TerminalViewToggle';
 import { Composer } from './Composer';
 import { PhoneReview } from './PhoneReview';
-import { phoneComposerSendsMessages } from './phone-chat';
+import { phoneComposerSendsMessages, phoneShowsReconnecting } from './phone-chat';
 import '../remote/remote.css';
 
 /** The phone chat's reading position is its own, apart from any desktop pane's (C15). */
@@ -83,8 +83,9 @@ export function LocalPhonePane({
           {review ? 'Terminal' : 'Review'}
         </Button>
       </nav>
-      {/* The chat's composer says this itself, so it is not said twice. */}
-      {!connected && !chat && <p role="status">Reconnecting… Your draft will stay here.</p>}
+      {phoneShowsReconnecting({ connected, chat, availability }) && (
+        <p role="status">Reconnecting… Your draft will stay here.</p>
+      )}
       <div className="phone-view">
         {huddle ? (
           <LazyHuddlePane key={huddle.id} session={huddle} />

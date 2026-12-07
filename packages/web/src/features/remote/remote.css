@@ -301,12 +301,15 @@
 /* The local frontend still mounts its existing mobile selector above this pane. */
 .phone-selectors {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   padding: 0.5rem;
 }
+/* The session name stays readable beside the Chat and Terminal toggle: the
+   buttons wrap to a second row before the picker shrinks below this. */
 .phone-selectors select {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 12rem;
+  min-width: 12rem;
   min-height: 2.75rem;
   padding: 0.5rem;
 }
