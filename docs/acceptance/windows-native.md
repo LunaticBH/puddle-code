@@ -2399,3 +2399,29 @@ written to pass there. A real Windows OpenSSH child in askpass mode was never st
 Manual step left: the desktop's askpass tunnels, callback forward and copies with piped stderr,
 with the window watcher on, once the stage 6 shell can run the askpass programme on Windows
 (plan manual step 15). Check that an unknown host key now reports as an error.
+
+#### S4-3 review fixes
+
+One finding, fixed in `3acfe57a`: the tunnel forward and the OAuth callback forward read their
+piped stderr ring in the tick they gave the forward up. A directly spawned ssh's `clientStopped`
+resolves at once, and its exit can come before the pipe's last `data`, so ssh's final line could
+be missing from the first-open error and the skip warning. `sshStderrSettled` in
+`transport/ssh-stderr.ts` now waits for the stderr to end, bounded by 250 ms because a pipe shared
+with a surviving grandchild may never end, and both failure paths read the report after it. An
+inherited stderr (every POSIX client and the terminal CLI) has no stream, so it returns at once.
+
+Tests: `transport/ssh-stderr-stdio.test.ts` gained four cases. A forward that has already exited
+when spawned writes `Host key verification failed.` to its stderr 20 ms later: the tunnel's
+first-open error and warning and the callback forward's warning now carry it. Without the fix both
+cases failed with the report missing. Two more pin the 5 ms bound on a stderr that never ends and
+the immediate return for an inherited one. No wire change, no gate list change.
+
+Run on Windows at `3acfe57a`: typecheck, lint and build pass. The shared tests pass (449 passed,
+14 skipped). The CLI list passed in two parts (48 files, 412 tests). The connector list passed
+(9 files, 51 tests). The daemon gate passed in three parts, each at the first run (333 files,
+2618 tests passed, 102 skipped). The guard reported nothing. No test process was left running.
+`windows-pty-teardown` was not run: nothing here touches PTYs, owners or the supervisor.
+
+Not verified: the window watcher's log still ends with `07:12:53.255 stopped`, so no window
+observation exists for these runs. Nothing was run on Linux or macOS. A real Windows OpenSSH child
+writing late to a piped stderr was never started.
