@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -231,9 +231,21 @@ function withoutControlMaster(args: string[]): string[] {
   return out;
 }
 
+/**
+ * The local ssh or scp programme. A Windows client resolves a bare `ssh` or
+ * `scp` through PATH to its absolute `.exe` (`transport/spawn.ts`) before
+ * spawning it. That path names a programme on this machine and never
+ * reaches the host, so it is pinned by name.
+ */
+function clientProgram(file: string): string {
+  if (process.platform !== 'win32') return file;
+  const name = win32.basename(file).replace(/\.exe$/i, '');
+  return win32.isAbsolute(file) && (name === 'ssh' || name === 'scp') ? name : file;
+}
+
 function cleanSpawned(entries: Spawned[], clientNeutral: boolean, ports: boolean): unknown[] {
   return entries.map(({ file, args, stdin }) => ({
-    file,
+    file: clientProgram(file),
     args: (clientNeutral ? withoutControlMaster(args) : args).map((arg) => clean(arg, ports)),
     ...(stdin === '' ? {} : { stdin: stdinName(stdin) }),
   }));

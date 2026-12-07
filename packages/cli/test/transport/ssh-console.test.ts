@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { basename } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,6 +31,12 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 const { SshTransport } = await import('../../src/lib/transport/ssh.js');
 
+/**
+ * The programme each child ran. A Windows test machine resolves `ssh` and
+ * `scp` through PATH to their absolute `.exe` paths (`spawnClient`).
+ */
+const programs = () => calls.map((call) => basename(call.file).replace(/\.exe$/i, ''));
+
 /** Every ssh/scp entry point, driven far enough to spawn its child. */
 async function spawnAll(transport: InstanceType<typeof SshTransport>) {
   await transport.open();
@@ -53,7 +60,7 @@ describe('ssh console visibility', () => {
     });
     expect(transport.hideConsole).toBe(true);
     await spawnAll(transport);
-    expect(calls.map((call) => call.file)).toEqual(['ssh', 'ssh', 'ssh', 'ssh', 'ssh', 'scp']);
+    expect(programs()).toEqual(['ssh', 'ssh', 'ssh', 'ssh', 'ssh', 'scp']);
     for (const call of calls) expect(call.options.windowsHide).toBe(true);
     // askpass, not a console, carries the prompts.
     expect(calls[0]!.options.stdio).toBe('ignore');
@@ -61,7 +68,8 @@ describe('ssh console visibility', () => {
   });
 
   it("keeps the terminal CLI's ssh on its own console, where prompts are typed", async () => {
-    const transport = new SshTransport('host.example', { platform: 'win32' });
+    // The terminal CLI has a console; whether this test worker has one varies.
+    const transport = new SshTransport('host.example', { platform: 'win32', hasConsole: true });
     expect(transport.hideConsole).toBe(false);
     await spawnAll(transport);
     expect(calls).toHaveLength(6);

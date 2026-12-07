@@ -1,10 +1,15 @@
 import { Duplex } from 'node:stream';
-import { spawn } from 'node:child_process';
+import type {
+  ChildProcess,
+  ChildProcessWithoutNullStreams,
+  SpawnOptions,
+} from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { clientHome } from '../paths.js';
 import { CliError } from '../types.js';
 import type { ExecOptions, ExecResult, Transport } from './transport.js';
 import { collectExecOutput } from './exec-output.js';
+import { consoleAttached, spawnClient } from './spawn.js';
 
 /** A remote command whose SSH channel deliberately stays open with it. */
 export interface RunningSshCommand {
@@ -26,6 +31,19 @@ export interface SshOptions {
    * The CLI leaves this unset and keeps using its inherited terminal.
    */
   askpassProgram?: string;
+  /**
+   * Never prompt (`-o BatchMode=yes`), and on a Windows client start every
+   * child without a console window. For a client with no terminal to prompt
+   * on and, on Windows, no ControlMaster to reuse: `requirePromptlessSsh`.
+   * A Windows client with no console turns it on by itself.
+   */
+  batchMode?: boolean;
+  /**
+   * Test seam: whether this process has a console (Windows only). Detected
+   * by opening `\\.\CONOUT$` when this process runs on Windows. Assumed
+   * present elsewhere, including for an injected `win32` on a POSIX machine.
+   */
+  hasConsole?: boolean;
 }
 
 /**
@@ -44,13 +62,21 @@ export class SshTransport implements Transport {
   private readonly controlArgs: string[];
   private readonly keepaliveArgs: string[];
   private readonly askpassProgram: string | undefined;
+  /** `-o BatchMode=yes` when this client must never prompt (see `batchMode`). */
+  private readonly batchArgs: string[];
+  /** The OS this client shapes its argv for (injected in tests). */
+  readonly clientPlatform: NodeJS.Platform;
+  /** Never prompts: an explicit `batchMode`, or a Windows client without a console. */
+  readonly batchMode: boolean;
   /**
    * `windowsHide` for every ssh/scp child. A graphical embedder (the desktop,
    * which has no console) supplies askpass, so prompts never need a console
-   * and ssh gets a hidden one instead of a visible console window. The
-   * terminal CLI keeps sharing its own console, where Windows OpenSSH reads
-   * passwords: hiding that would move its prompts to an invisible console.
-   * Ignored on POSIX.
+   * and ssh gets a hidden one instead of a visible console window. A Windows
+   * client with no console at all (a detached frontend) or in batch mode
+   * hides every child too: none of them may prompt, and each would otherwise
+   * open a visible console window. The terminal CLI keeps sharing its own
+   * console, where Windows OpenSSH reads passwords: hiding that would move
+   * its prompts to an invisible console. Ignored on POSIX.
    */
   readonly hideConsole: boolean;
 
@@ -62,8 +88,18 @@ export class SshTransport implements Transport {
     this.ssh = opts.sshBinary ?? 'ssh';
     this.scp = opts.scpBinary ?? 'scp';
     this.askpassProgram = opts.askpassProgram;
-    this.hideConsole = opts.askpassProgram !== undefined;
     const platform = opts.platform ?? process.platform;
+    this.clientPlatform = platform;
+    const windows = platform === 'win32';
+    // Only a process that really runs on Windows can lack a console; an
+    // injected win32 on a POSIX machine keeps the terminal CLI's defaults.
+    const hasConsole =
+      opts.hasConsole ?? (!windows || process.platform !== 'win32' || consoleAttached());
+    this.batchMode =
+      opts.batchMode === true || (windows && !hasConsole && opts.askpassProgram === undefined);
+    this.batchArgs = this.batchMode ? ['-o', 'BatchMode=yes'] : [];
+    this.hideConsole =
+      opts.askpassProgram !== undefined || (windows && (this.batchMode || !hasConsole));
     if (platform === 'win32') {
       // Windows OpenSSH has no multiplexing: every spawn may prompt again.
       this.controlArgs = [];
@@ -92,14 +128,30 @@ export class SshTransport implements Transport {
     return this.controlArgs.length > 0;
   }
 
-  /** Only open() may prompt for a shared master; its users must not compete. */
+  /**
+   * Only open() may prompt for a shared master; its users must not compete.
+   * Without a master, a batch-mode client must not prompt in any child.
+   */
   args(...rest: string[]): string[] {
     return [
       ...this.controlArgs,
       ...this.keepaliveArgs,
-      ...(this.hasControlMaster ? ['-o', 'BatchMode=yes'] : []),
+      ...(this.hasControlMaster ? ['-o', 'BatchMode=yes'] : this.batchArgs),
       ...rest,
     ];
+  }
+
+  /**
+   * Every ssh/scp child (the tunnel's forwards included), with this client's
+   * environment and console visibility. The programme is resolved for the OS
+   * this process runs on (`spawnClient`), whichever platform the argv targets.
+   */
+  spawnChild(file: string, args: readonly string[], options: SpawnOptions): ChildProcess {
+    return spawnClient(file, args, {
+      ...options,
+      env: this.spawnEnv(),
+      windowsHide: this.hideConsole,
+    });
   }
 
   /**
@@ -128,16 +180,13 @@ export class SshTransport implements Transport {
     if (signal?.aborted)
       return Promise.reject(new CliError('ssh_unreachable', 'SSH authentication cancelled'));
     return new Promise((resolve, reject) => {
-      // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
-      const child = spawn(
+      const child = this.spawnChild(
         this.ssh,
-        [...this.controlArgs, ...this.keepaliveArgs, this.host, 'true'],
+        [...this.controlArgs, ...this.keepaliveArgs, ...this.batchArgs, this.host, 'true'],
         {
           // A GUI has no useful inherited terminal; OpenSSH calls its askpass
           // helper instead. The terminal CLI keeps byte-for-byte inheritance.
           stdio: this.askpassProgram === undefined ? 'inherit' : 'ignore',
-          env: this.spawnEnv(),
-          windowsHide: this.hideConsole,
           signal,
         },
       );
@@ -163,12 +212,14 @@ export class SshTransport implements Transport {
   isAlive(): Promise<boolean> {
     if (!this.hasControlMaster) return Promise.resolve(true);
     return new Promise((resolve) => {
-      // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
-      const child = spawn(this.ssh, this.args('-O', 'check', this.host), {
-        stdio: 'ignore',
-        env: this.spawnEnv(),
-        windowsHide: this.hideConsole,
-      });
+      let child: ChildProcess;
+      try {
+        child = this.spawnChild(this.ssh, this.args('-O', 'check', this.host), {
+          stdio: 'ignore',
+        });
+      } catch {
+        return resolve(false); // an ssh that cannot be started has no live master
+      }
       child.on('error', () => resolve(false));
       child.on('close', (code) => resolve(code === 0));
     });
@@ -186,24 +237,33 @@ export class SshTransport implements Transport {
     if (!this.hasControlMaster) return Promise.resolve();
     return new Promise((resolve) => {
       const spec = `${localPort}:127.0.0.1:${remotePort}`;
-      // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
-      const child = spawn(this.ssh, this.args('-O', 'cancel', '-L', spec, this.host), {
-        stdio: 'ignore',
-        env: this.spawnEnv(),
-        windowsHide: this.hideConsole,
-      });
+      let child: ChildProcess;
+      try {
+        child = this.spawnChild(this.ssh, this.args('-O', 'cancel', '-L', spec, this.host), {
+          stdio: 'ignore',
+        });
+      } catch {
+        return resolve(); // best effort, as for a child that fails to start
+      }
       child.on('error', () => resolve());
       child.on('close', () => resolve());
     });
   }
 
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
-    const child = spawn(this.ssh, this.args(this.host, '--', `sh -c ${shellQuote(command)}`), {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: this.spawnEnv(),
-      windowsHide: this.hideConsole,
-    });
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      // Every stream is piped, so none is null.
+      child = this.spawnChild(
+        this.ssh,
+        this.args(this.host, '--', `sh -c ${shellQuote(command)}`),
+        {
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      ) as ChildProcessWithoutNullStreams;
+    } catch (err) {
+      return Promise.reject(err);
+    }
     return collectExecOutput(child, opts);
   }
 
@@ -213,12 +273,11 @@ export class SshTransport implements Transport {
    * children when an SSH exec channel closes.
    */
   runAttached(command: string): RunningSshCommand {
-    // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
-    const child = spawn(this.ssh, this.args(this.host, '--', `sh -c ${shellQuote(command)}`), {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: this.spawnEnv(),
-      windowsHide: this.hideConsole,
-    });
+    const child = this.spawnChild(
+      this.ssh,
+      this.args(this.host, '--', `sh -c ${shellQuote(command)}`),
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    ) as ChildProcess & Pick<ChildProcessWithoutNullStreams, 'stdout' | 'stderr'>;
     let stdout = '';
     let stderr = '';
     const result = new Promise<ExecResult>((resolve) => {
@@ -243,11 +302,8 @@ export class SshTransport implements Transport {
   async copyTo(localPath: string, destPath: string): Promise<void> {
     await this.exec(`mkdir -p $(dirname ${destPath})`, { timeoutMs: 15_000 });
     await new Promise<void>((resolve, reject) => {
-      // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
-      const child = spawn(this.scp, this.args(localPath, `${this.host}:${destPath}`), {
+      const child = this.spawnChild(this.scp, this.args(localPath, `${this.host}:${destPath}`), {
         stdio: ['ignore', 'ignore', 'inherit'],
-        env: this.spawnEnv(),
-        windowsHide: this.hideConsole,
       });
       child.on('error', reject);
       child.on('close', (code) => {
@@ -258,16 +314,11 @@ export class SshTransport implements Transport {
   }
 
   openChannel(command: string): Duplex {
-    // windows-hide-exempt: hidden exactly when askpass replaces the console prompt (hideConsole)
-    const child = spawn(
+    const child = this.spawnChild(
       this.ssh,
       this.args('-T', this.host, '--', `sh -c ${shellQuote(command)}`),
-      {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: this.spawnEnv(),
-        windowsHide: this.hideConsole,
-      },
-    );
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    ) as ChildProcessWithoutNullStreams;
     const stream = Duplex.from({ readable: child.stdout, writable: child.stdin });
     child.stderr.resume(); // diagnostics must not enter the credential protocol
     child.once('error', () => stream.destroy(new Error('SSH control channel failed')));
@@ -280,6 +331,40 @@ export class SshTransport implements Transport {
     // Deliberately nothing: ControlPersist keeps the master warm for the
     // next connect; the tunnel and exec children die with their own spawns.
   }
+}
+
+/**
+ * A transport to `host` that works without any prompt, opened once with
+ * `-o BatchMode=yes`. A background frontend on Windows has no terminal and,
+ * without ControlMaster, no master to reuse: every later connection must
+ * authenticate by itself. This refuses up front, before the frontend
+ * detaches, unless key or agent authentication works, instead of letting
+ * every reconnect fail in a log nobody reads. Its call site lands with the
+ * Windows background frontend (stage 4, S4-10).
+ */
+export async function requirePromptlessSsh(
+  host: string,
+  opts: Omit<SshOptions, 'batchMode' | 'askpassProgram'> = {},
+): Promise<SshTransport> {
+  const ssh = new SshTransport(host, { ...opts, batchMode: true });
+  try {
+    await ssh.open();
+  } catch (err) {
+    // An ssh that could not even start says so itself.
+    if (
+      !(err instanceof CliError) ||
+      err.code !== 'ssh_unreachable' ||
+      err.message.startsWith('could not run ')
+    ) {
+      throw err;
+    }
+    throw new CliError(
+      'ssh_unreachable',
+      `a background frontend on Windows needs SSH to ${host} to work without prompts`,
+      'add an SSH key (and start the ssh-agent service), or stay attached with --foreground',
+    );
+  }
+  return ssh;
 }
 
 /** POSIX single-quote escaping for embedding in a remote sh -c. */

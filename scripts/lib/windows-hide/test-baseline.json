@@ -1,5 +1,4 @@
 {
-  "packages/cli/test/helpers/fake-ssh.mjs": 1,
   "packages/cli/test/helpers/host-installation.ts": 4,
   "packages/cli/test/helpers/loopback-ssh.ts": 3,
   "packages/cli/test/helpers/password-ssh.mjs": 1,
