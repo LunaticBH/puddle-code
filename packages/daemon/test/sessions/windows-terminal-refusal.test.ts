@@ -1,15 +1,25 @@
-import { describe, expect, it } from 'vitest';
-import { fixture } from '../helpers/daemon-fixtures.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import { afterEach, describe, expect, it } from 'vitest';
+import { fixture, waitFor } from '../helpers/daemon-fixtures.js';
 import { stopPtysAfterFile } from '../helpers/process-guard.js';
 
 /**
- * Windows terminals start PowerShell with Puddle's hook. Command terminals
- * stay refused until stage 3 of the Windows port, and a PowerShell host in
- * ConstrainedLanguage mode is refused, both through spawn_failed and before
- * any PTY or runtime launch. The Windows platform is injected, so this runs on
- * every OS: neither refusal spawns anything.
+ * Windows terminals start PowerShell with Puddle's hook, and a PowerShell host
+ * in ConstrainedLanguage mode is refused through spawn_failed before any PTY
+ * or runtime launch. A one-shot command terminal runs through the inline Node
+ * wrapper and is refused before its session row exists. The Windows platform
+ * is injected, so the refusals run on every OS: none of them spawns anything.
+ * The run case needs a real ConPTY and Windows PowerShell, so Windows only.
  */
 describe('Windows terminal refusals', () => {
+  const temporary: string[] = [];
+  afterEach(() => {
+    for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
+  });
+
   function windowsFixture(mode: string) {
     const probed: string[] = [];
     const f = fixture({
@@ -50,8 +60,8 @@ describe('Windows terminal refusals', () => {
       .map((event) => String((event.payload as { message?: unknown }).message));
   }
 
-  it('refuses a command terminal, naming stage 3, without creating a session', async () => {
-    const { f, probed } = windowsFixture('FullLanguage');
+  it('refuses a command terminal on a ConstrainedLanguage host without creating a session', async () => {
+    const { f, probed } = windowsFixture('ConstrainedLanguage');
     const before = f.service.list().map((session) => session.id);
     await expect(
       f.service.createCommandTerminal(
@@ -60,15 +70,50 @@ describe('Windows terminal refusals', () => {
       ),
     ).rejects.toMatchObject({
       code: 'spawn_failed',
-      message: expect.stringContaining(
-        'Command terminals are not available on Windows hosts until stage 3',
-      ),
+      message: expect.stringContaining('ConstrainedLanguage'),
     });
     // No exited "Run <file>" row is left behind, so none can resume as a shell.
     expect(f.service.list().map((session) => session.id)).toEqual(before);
-    // Refused before the shell is even considered.
-    expect(probed).toEqual([]);
+    expect(probed).toHaveLength(1);
   });
+
+  it('refuses a command cmd.exe cannot carry without creating a session', async () => {
+    const { f } = windowsFixture('FullLanguage');
+    const bin = mkdtempSync(join(tmpdir(), 'puddle-command-terminal-'));
+    temporary.push(bin);
+    writeFileSync(join(bin, 'build.bat'), '@echo off\r\n');
+    const before = f.service.list().map((session) => session.id);
+    await expect(
+      f.service.createCommandTerminal(
+        { project_id: f.ids.project, kind: 'terminal' },
+        { cwd: bin, commands: [{ file: join(bin, 'build.bat'), args: ['100%'] }] },
+      ),
+    ).rejects.toMatchObject({ code: 'spawn_failed', message: expect.stringContaining('cmd.exe') });
+    expect(f.service.list().map((session) => session.id)).toEqual(before);
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'runs a command terminal, reports its status and hands over to the session shell',
+    async () => {
+      const { f } = windowsFixture('FullLanguage');
+      const session = await f.service.createCommandTerminal(
+        { project_id: f.ids.project, kind: 'terminal' },
+        {
+          cwd: f.repoPath,
+          commands: [{ file: process.execPath, args: ['-e', "console.log('RUN_' + 'READY')"] }],
+        },
+      );
+      const output = () => stripVTControlCharacters(f.logs.readTail(session.id, 'agent'));
+      await waitFor(() => output().includes('[Process exited with status 0]'));
+      expect(output().indexOf('RUN_READY')).toBeGreaterThan(-1);
+      expect(output().indexOf('RUN_READY')).toBeLessThan(
+        output().indexOf('[Process exited with status 0]'),
+      );
+      f.ptys.write(session.id, 'agent', "Write-Output ('SHELL_' + 'READY')\r");
+      await waitFor(() => output().includes('SHELL_READY'));
+      await f.service.kill(session.id);
+    },
+  );
 
   it('refuses a PowerShell host in ConstrainedLanguage mode before spawning', async () => {
     const { f, probed } = windowsFixture('ConstrainedLanguage');

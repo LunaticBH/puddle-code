@@ -210,3 +210,22 @@ it('discards stale stat completions after replacement/disposal and cancels pendi
   expect(changed).not.toHaveBeenCalled();
   expect(watched.size).toBe(0);
 });
+
+it.each([
+  ['win32', 1],
+  ['linux', 0],
+] as const)(
+  'matches a watch event spelt in another case only on Windows (%s)',
+  async (platform, expected) => {
+    const shared = new DependencyObserver(platform);
+    observers.push(shared);
+    const changed = vi.fn();
+    // A TeX recorder file may name an input in another case than its directory entry.
+    const client = shared.subscribe(['/project/main.tex'], changed);
+    await client.ready;
+    watched.get('/project')!.listener('change', 'Main.tex');
+    await flush();
+    expect(changed).toHaveBeenCalledTimes(expected);
+    client.close();
+  },
+);

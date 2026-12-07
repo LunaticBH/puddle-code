@@ -1,11 +1,24 @@
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compilationCapabilitiesResponseSchema, type Session } from '@puddle/shared';
 import { CodeProvider, createCodeProviders } from '../../src/code/provider.js';
-import { findCodeExecutable } from '../../src/code/discovery.js';
-import { CODE_RECIPES } from '../../src/code/recipes.js';
+import { codeSearchDirectories, findCodeExecutable } from '../../src/code/discovery.js';
+import {
+  CODE_RECIPES,
+  hostRecipes,
+  managedBinaryName,
+  recipeExecutables,
+} from '../../src/code/recipes.js';
 import { CompilationService } from '../../src/compilation/service.js';
 import { runCompilationCommand } from '../../src/compilation/process.js';
 import { commandTemplate } from '../../src/compilation/command-template.js';
@@ -48,7 +61,7 @@ describe('code providers', () => {
     const service = new CompilationService(createCodeProviders({ ...deps, discover: () => null }));
     try {
       const capabilities = compilationCapabilitiesResponseSchema.parse(service.capabilities());
-      expect(capabilities.providers).toHaveLength(CODE_RECIPES.length);
+      expect(capabilities.providers).toHaveLength(hostRecipes().length);
       expect(
         capabilities.providers.every(
           (provider) => !provider.eager && !provider.available && provider.action === 'run',
@@ -150,6 +163,28 @@ describe('code providers', () => {
     },
   );
 
+  it.runIf(process.platform === 'win32')(
+    'refuses a batch-file command cmd.exe cannot carry before opening a terminal',
+    async () => {
+      const root = directory();
+      writeFileSync(join(root, 'main.js'), '');
+      writeFileSync(join(root, 'run.bat'), '@echo off\r\n');
+      const launchTerminal = vi.fn<CodeTerminalLauncher>();
+      const provider = new CodeProvider(recipe('javascript'), {
+        ...deps,
+        discover: () => process.execPath,
+        launchTerminal,
+      });
+      await expect(
+        provider.run(
+          { session: NO_SESSION, root, path: 'main.js' },
+          { ...options, command: `${commandTemplate(join(root, 'run.bat'), ['{{source}}'])} 100%` },
+        ),
+      ).rejects.toMatchObject({ code: 'invalid_compilation_command' });
+      expect(launchTerminal).not.toHaveBeenCalled();
+    },
+  );
+
   it('fails without a terminal launcher instead of capturing programme output', async () => {
     const root = directory();
     writeFileSync(join(root, 'main.js'), 'console.log(1);');
@@ -193,13 +228,175 @@ describe('code providers', () => {
 });
 
 describe('code tool discovery and process bounds', () => {
-  it('finds compiler alternatives while ignoring non-executable files', () => {
+  // Execute bits do not exist on Windows; the PATHEXT rules below replace them.
+  it.skipIf(process.platform === 'win32')(
+    'finds compiler alternatives while ignoring non-executable files',
+    () => {
+      const bin = directory();
+      writeFileSync(join(bin, 'cc'), 'not executable');
+      writeFileSync(join(bin, 'clang'), '#!/bin/sh\nexit 0\n');
+      chmodSync(join(bin, 'clang'), 0o700);
+      expect(findCodeExecutable(['cc', 'clang', 'gcc'], [bin])).toBe(join(bin, 'clang'));
+      expect(findCodeExecutable(['python3'], [bin])).toBeNull();
+    },
+  );
+
+  it('completes Windows names through PATHEXT and skips extensionless files', () => {
     const bin = directory();
-    writeFileSync(join(bin, 'cc'), 'not executable');
-    writeFileSync(join(bin, 'clang'), '#!/bin/sh\nexit 0\n');
-    chmodSync(join(bin, 'clang'), 0o700);
-    expect(findCodeExecutable(['cc', 'clang', 'gcc'], [bin])).toBe(join(bin, 'clang'));
-    expect(findCodeExecutable(['python3'], [bin])).toBeNull();
+    // npm installs an extensionless sh script beside each .cmd shim.
+    writeFileSync(join(bin, 'cc'), '#!/bin/sh\n');
+    writeFileSync(join(bin, 'tsx'), '#!/bin/sh\n');
+    writeFileSync(join(bin, 'tsx.cmd'), '@echo off\r\n');
+    writeFileSync(join(bin, 'gcc.exe'), '');
+    writeFileSync(join(bin, 'powershell.exe'), '');
+    const find = (names: readonly string[], dirs: string[]) =>
+      findCodeExecutable(names, dirs, 'win32');
+    expect(find(['cc', 'gcc'], [bin])).toBe(join(bin, 'gcc.exe'));
+    expect(find(['tsx'], [bin])).toBe(join(bin, 'tsx.cmd'));
+    expect(find(['python3'], [bin])).toBeNull();
+    const powershell = recipeExecutables(recipe('powershell'), 'win32');
+    expect(find(powershell, [bin])).toBe(join(bin, 'powershell.exe'));
+    // PowerShell 7 wins wherever it is found.
+    const pwsh = directory();
+    writeFileSync(join(pwsh, 'pwsh.exe'), '');
+    expect(find(powershell, [bin, pwsh])).toBe(join(pwsh, 'pwsh.exe'));
+  });
+
+  it('runs PowerShell scripts with the Microsoft Store’s PowerShell 7, by its alias', () => {
+    const bin = directory();
+    writeFileSync(join(bin, 'powershell.exe'), '');
+    const aliases = directory();
+    const alias = join(aliases, 'pwsh.exe');
+    const isAlias = (path: string) => path === alias;
+    const powershell = recipeExecutables(recipe('powershell'), 'win32');
+    expect(findCodeExecutable(powershell, [bin, aliases], 'win32', isAlias)).toBe(alias);
+    // An installed pwsh.exe comes first, and no other alias is ever chosen.
+    const installed = directory();
+    writeFileSync(join(installed, 'pwsh.exe'), '');
+    expect(findCodeExecutable(powershell, [aliases, installed], 'win32', isAlias)).toBe(
+      join(installed, 'pwsh.exe'),
+    );
+    expect(findCodeExecutable(['python'], [aliases], 'win32', () => true)).toBeNull();
+    expect(findCodeExecutable(powershell, [bin, aliases], 'win32', () => false)).toBe(
+      join(bin, 'powershell.exe'),
+    );
+    // The folder Windows keeps the user's aliases in is searched.
+    const localAppData = directory();
+    expect(codeSearchDirectories({ LOCALAPPDATA: localAppData }, directory(), 'win32')).toContain(
+      join(localAppData, 'Microsoft', 'WindowsApps'),
+    );
+  });
+
+  it('offers PowerShell scripts on Windows and POSIX shells elsewhere', () => {
+    // The POSIX provider list, in order, is fixed.
+    const posix = [
+      'python',
+      'javascript',
+      'typescript',
+      'c',
+      'cpp',
+      'rust',
+      'go',
+      'ruby',
+      'perl',
+      'r',
+      'shell',
+      'zsh',
+      'notebook',
+    ];
+    expect(hostRecipes('linux').map((entry) => entry.id)).toEqual(posix);
+    expect(hostRecipes('darwin').map((entry) => entry.id)).toEqual(posix);
+    expect(createCodeProviders(deps, 'linux').map((provider) => provider.recipe.id)).toEqual(posix);
+    const windows = [...posix.slice(0, 10), 'powershell', 'notebook'];
+    expect(hostRecipes('win32').map((entry) => entry.id)).toEqual(windows);
+    expect(createCodeProviders(deps, 'win32').map((provider) => provider.recipe.id)).toEqual(
+      windows,
+    );
+    expect(recipeExecutables(recipe('powershell'), 'win32')).toEqual(['pwsh', 'powershell']);
+    expect(recipe('powershell')).toMatchObject({
+      extensions: ['ps1'],
+      args: ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', '{{source}}'],
+    });
+  });
+
+  // Drive paths are absolute only on a Windows host.
+  it.runIf(process.platform === 'win32')(
+    'falls back to Windows PowerShell and never searches Git for Windows’ bin',
+    () => {
+      const home = directory();
+      const env = { SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' };
+      const dirs = codeSearchDirectories(env, home, 'win32');
+      expect(dirs.at(-1)).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0');
+      expect(dirs).not.toContain('C:\\Program Files\\Git\\bin');
+      expect(findCodeExecutable(['powershell'], dirs, 'win32')?.toLowerCase()).toBe(
+        'c:\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe',
+      );
+    },
+  );
+
+  it('searches the Windows PATH safely, then venv Scripts and installer locations', () => {
+    const home = directory();
+    const tools = directory();
+    const localAppData = directory();
+    mkdirSync(join(localAppData, 'Programs', 'Python', 'Python312'), { recursive: true });
+    mkdirSync(join(localAppData, 'Programs', 'Python', 'Launcher'), { recursive: true });
+    const dirs = codeSearchDirectories(
+      {
+        // Unexpanded, relative and drive-relative entries resolve against the cwd.
+        Path: [`"${tools}"`, '%NVM_HOME%', 'relative\\bin', '\\rooted\\bin', ''].join(';'),
+        VIRTUAL_ENV: join(home, '.venv'),
+        APPDATA: join(home, 'Roaming'),
+        LOCALAPPDATA: localAppData,
+      },
+      home,
+      'win32',
+    );
+    expect(dirs.slice(0, 2)).toEqual([tools, join(home, '.venv', 'Scripts')]);
+    expect(dirs).toEqual(
+      expect.arrayContaining([
+        join(home, '.cargo', 'bin'),
+        join(home, 'Roaming', 'npm'),
+        join(localAppData, 'Microsoft', 'WinGet', 'Links'),
+        join(localAppData, 'Programs', 'Python', 'Python312'),
+        join(localAppData, 'Programs', 'Python', 'Python312', 'Scripts'),
+      ]),
+    );
+    expect(dirs.some((dir) => /%|relative|rooted/.test(dir))).toBe(false);
+    expect(dirs.some((dir) => dir.includes('Launcher'))).toBe(false);
+    expect(dirs).not.toContain('/usr/bin');
+  });
+
+  it('never searches Windows folders another local account could create', () => {
+    const home = directory();
+    const drive = directory();
+    const programData = directory();
+    const planted = [
+      join(drive, 'Python399'),
+      join(drive, 'msys64', 'ucrt64', 'bin'),
+      join(drive, 'Strawberry', 'perl', 'bin'),
+      join(drive, 'Ruby33-x64', 'bin'),
+      join(programData, 'chocolatey', 'bin'),
+    ];
+    for (const dir of planted) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(drive, 'Python399', 'python.exe'), '');
+    writeFileSync(join(drive, 'msys64', 'ucrt64', 'bin', 'gcc.exe'), '');
+    const env = { SystemDrive: drive, ProgramData: programData };
+    const dirs = codeSearchDirectories(env, home, 'win32');
+    expect(dirs.filter((dir) => dir.startsWith(drive) || dir.startsWith(programData))).toEqual([]);
+    expect(findCodeExecutable(['python'], dirs, 'win32')).toBeNull();
+    expect(findCodeExecutable(['gcc'], dirs, 'win32')).toBeNull();
+    // An installation the user put on PATH is still found.
+    const msys = join(drive, 'msys64', 'ucrt64', 'bin');
+    expect(codeSearchDirectories({ ...env, Path: msys }, home, 'win32')[0]).toBe(msys);
+  });
+
+  it('chooses Windows executable names and an .exe managed binary on Windows', () => {
+    expect(recipeExecutables(recipe('python'), 'win32')).toEqual(['python', 'py', 'python3']);
+    expect(recipeExecutables(recipe('c'), 'win32')).not.toContain('cc');
+    expect(recipeExecutables(recipe('c'), 'linux')).toEqual(recipe('c').executables);
+    expect(recipeExecutables(recipe('go'), 'win32')).toEqual(['go']);
+    expect(managedBinaryName('win32')).toBe('programme.exe');
+    expect(managedBinaryName('linux')).toBe('programme');
   });
 
   it('bounds runtime and captured output', async () => {

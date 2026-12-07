@@ -44,6 +44,8 @@ packages/daemon/test/agents/opencode/v2-turns.test.ts
 packages/daemon/test/agents/windows-agent-paths.test.ts
 packages/daemon/test/agents/windows-hook-commands.test.ts
 packages/daemon/test/agents/windows-recognition.test.ts
+packages/daemon/test/compilation/code-provider.test.ts
+packages/daemon/test/compilation/code-terminal.test.ts
 packages/daemon/test/compilation/compilation-command.test.ts
 packages/daemon/test/compilation/compilation-service.test.ts
 packages/daemon/test/compilation/compilation-stops.test.ts
@@ -271,6 +273,7 @@ packages/daemon/test/sessions/onboarding.test.ts
 packages/daemon/test/sessions/session-service.test.ts
 packages/daemon/test/sessions/shared-sessions.test.ts
 packages/daemon/test/sessions/terminal-agent-monitor.test.ts
+packages/daemon/test/sessions/terminal-command.test.ts
 packages/daemon/test/sessions/terminal-sessions.test.ts
 packages/daemon/test/sessions/unborn-sessions.test.ts
 packages/daemon/test/sessions/windows-prompt.test.ts

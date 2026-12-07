@@ -55,7 +55,7 @@ import { providerResumeGuard } from './runtime/provider.js';
 import { SessionRuntimeService } from './runtime/service.js';
 import { attachNativeBackground, type NativeBackgroundFork } from './native-background.js';
 import { preserveNativeSource } from './native-creation.js';
-import { terminalCommandArgs, type TerminalCommand } from './terminal-command.js';
+import { terminalCommandSpawn, type TerminalCommand } from './terminal-command.js';
 import type { PowerShellLanguageProbe } from '../pty/powershell-language.js';
 
 export interface SessionServiceDeps {
@@ -135,8 +135,6 @@ export interface SessionSwitchEvent {
 }
 
 const LIVE_STATUSES: SessionStatus[] = ['starting', 'running', 'waiting_input'];
-const WINDOWS_COMMAND_TERMINAL_REFUSAL =
-  'Command terminals are not available on Windows hosts until stage 3 of the Windows port';
 
 /**
  * Orchestrates the session state machine (SPEC §4). SQLite rows are the
@@ -713,11 +711,12 @@ export class SessionService extends EventEmitter {
     input: CreateSessionRequest,
     command: TerminalCommand,
   ): Promise<Session> {
-    // Certain on Windows, so refused before a worktree or session row exists:
-    // a refused run must not leave an exited (and shell-resumable) session.
-    // refuseWindowsTerminal keeps the same check as a backstop.
+    // Windows: a session shell that cannot run Puddle's hook, or a command the
+    // wrapper cannot pass to cmd.exe, is refused before a worktree or session
+    // row exists: a refused run must not leave an exited (and shell-resumable)
+    // session. refuseWindowsTerminal keeps the shell check as a backstop.
     if ((this.deps.platform ?? process.platform) === 'win32')
-      throw new ApiError(500, 'spawn_failed', WINDOWS_COMMAND_TERMINAL_REFUSAL);
+      await this.admitWindowsCommand(command);
     const project = this.deps.projects.get(input.project_id);
     return this.createTerminal(
       { ...input, kind: 'terminal' },
@@ -823,7 +822,7 @@ export class SessionService extends EventEmitter {
     this.assertLegacyRuntime(sessionId);
     if ((this.deps.platform ?? process.platform) === 'win32') {
       const before = this.deps.sessions.get(sessionId).status;
-      await this.refuseWindowsTerminal(sessionId, command);
+      await this.refuseWindowsTerminal(sessionId);
       // The first probe starts PowerShell (up to two 20 s attempts) outside
       // any lock: a kill or archive in that window must not be overtaken by
       // a launch into a stopped session or a removed worktree.
@@ -843,9 +842,13 @@ export class SessionService extends EventEmitter {
           sessionId,
           (hooks) => {
             const { shell, args, env } = this.environment.shellSpawnParts(sessionId, false, hooks);
+            // POSIX: /bin/sh -c; Windows: the inline Node wrapper (terminal-command.ts).
+            const spawn = command
+              ? terminalCommandSpawn(command, shell, args, this.deps.platform ?? process.platform)
+              : { file: shell, args };
             return {
-              file: command ? '/bin/sh' : shell,
-              args: command ? terminalCommandArgs(command, shell, args) : args,
+              file: spawn.file,
+              args: spawn.args,
               cwd: command?.cwd ?? worktreePath,
               env: { ...env, ...command?.env },
               cols: 120,
@@ -873,14 +876,30 @@ export class SessionService extends EventEmitter {
   }
 
   /**
-   * Windows terminals run PowerShell with Puddle's hook. A one-shot command
-   * terminal needs the POSIX `/bin/sh` wrapper and stays refused until stage 3
-   * of the Windows port; a PowerShell host in ConstrainedLanguage mode is
-   * refused. Both fail through spawn_failed before any launch intent.
+   * Windows terminals run PowerShell with Puddle's hook, and a PowerShell host
+   * in ConstrainedLanguage mode is refused through spawn_failed before any
+   * launch intent. A one-shot command terminal runs through the inline Node
+   * wrapper, which hands over to that same shell (terminal-command.ts).
    */
-  private async refuseWindowsTerminal(sessionId: string, command?: TerminalCommand): Promise<void> {
+  /**
+   * A Windows command terminal's checks that need no session row: the session
+   * shell's language mode, and that the wrapper can carry every command (a
+   * batch file whose arguments cmd.exe cannot hold throws
+   * `UnsafeCmdArgumentError`). The plan built here is discarded; the launch
+   * builds its own with the session's shell. Both refusals are spawn_failed.
+   */
+  private async admitWindowsCommand(command: TerminalCommand): Promise<void> {
     try {
-      if (command) throw new Error(WINDOWS_COMMAND_TERMINAL_REFUSAL);
+      await this.environment.requireUsableShell();
+      // Any absolute programme stands in for the shell, which is not checked here.
+      terminalCommandSpawn(command, process.execPath, [], 'win32');
+    } catch (error) {
+      throw new ApiError(500, 'spawn_failed', (error as Error).message);
+    }
+  }
+
+  private async refuseWindowsTerminal(sessionId: string): Promise<void> {
+    try {
       await this.environment.requireUsableShell();
     } catch (error) {
       if (!this.shuttingDown && this.deps.sessions.get(sessionId).status !== 'archived') {

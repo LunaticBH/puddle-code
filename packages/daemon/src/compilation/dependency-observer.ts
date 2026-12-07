@@ -39,6 +39,13 @@ export class DependencyObserver {
   private timer: ReturnType<typeof setInterval> | undefined;
   private disposed = false;
 
+  /**
+   * Windows file names compare case-insensitively, so a dependency spelt
+   * differently from its directory entry (as a TeX recorder file may report
+   * it) still matches the name fs.watch reports.
+   */
+  constructor(private readonly platform: NodeJS.Platform = process.platform) {}
+
   subscribe(
     paths: readonly string[],
     changed: Listener,
@@ -148,7 +155,8 @@ export class DependencyObserver {
       const watcher = watch(directory.path, (_event, filename) => {
         if (directory.watcher !== watcher) return;
         for (const file of directory.files) {
-          if (filename !== null && filename.toString() !== basename(file.path)) continue;
+          if (filename !== null && !this.sameName(filename.toString(), basename(file.path)))
+            continue;
           // Watch events are authoritative invalidations even when coarse
           // timestamps cannot distinguish two writes. Stats update the baseline.
           this.invalidate(file.path);
@@ -166,6 +174,12 @@ export class DependencyObserver {
     } catch {
       /* Missing directory / descriptor exhaustion: bounded polling remains active. */
     }
+  }
+
+  private sameName(reported: string, name: string): boolean {
+    return this.platform === 'win32'
+      ? reported.toLowerCase() === name.toLowerCase()
+      : reported === name;
   }
 
   private tick(): void {
