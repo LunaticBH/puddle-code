@@ -412,6 +412,52 @@ assumptions (`process.getuid` in about 30 files, `systemctl`, `launchctl`, `/bin
 either given a Windows branch or explicitly refused on Windows. A missed branch fails late, over
 SSH, on a real host.
 
+#### Stage 4 work packages (planned 2026-12-07)
+
+Stage 3 ended at application 28.40. Stage 4 is built in fourteen packages, each reviewed and
+checked on Windows and on Linux before the next starts:
+
+- **S4-1** CLI and connector tests runnable on Windows, their gate lists
+  (`packages/cli/test/windows-gate.txt`, `packages/connector/test/windows-gate.txt`,
+  `packages/cli/e2e/windows-gate.txt`), the POSIX invariance snapshot, and the refusal of local
+  shell commands on Windows.
+- **S4-2** The CLI as an SSH client from Windows to POSIX hosts (`.cmd` unwrapping, BatchMode,
+  hidden children when there is no console).
+- **S4-3** The desktop's SSH stderr piped in askpass mode on Windows. This is its own package so
+  it can be reverted alone.
+- **S4-4** Proven host control and launcher pipes, the `shutdown` request and daemon exit status 75
+  (application 28.41).
+- **S4-5** Installation primitives: the install lock, junction selectors with repair, receipts and
+  the supervision marker.
+- **S4-6** The windowless launcher `puddle-hidden.exe` and an unsigned development host archive
+  for the current platform.
+- **S4-7** The resident supervisor also parents the daemon and the connector (private contract
+  version 2).
+- **S4-8** Starting the supervisor: logon task, then WMI, then detached. `--start-daemon` on
+  Windows. The update worker is refused.
+- **S4-9** The local Windows installer and the stable interpreter path
+  `bin\current\bin\node.exe`.
+- **S4-10** `puddle launch` on a Windows machine end to end: foreground, background, list, kill,
+  refresh and logs.
+- **S4-11** Coordinated removal without purge. Automatic release collection is held.
+- **S4-12** Update refusals and an upgrade that runs only when no session is live.
+- **S4-13** The connector and remote access (application 28.42, supervisor value `windows`).
+- **S4-14** SSH from any client to a Windows host.
+
+A Windows host at the end of stage 4 refuses, with a message that names the reason:
+
+- Managed host updates, runtime install and upgrade, and `puddle updates --continue`, `--recover`
+  and `--cancel`. There is no Windows update worker lifetime yet (question 6 below).
+- `puddle upgrade daemon` while a session is live, or while an update or removal record exists.
+- `puddle remove daemon --purge`, and the legacy removal script.
+- Remote access on a home with no logon task (`detached`).
+- Hosts whose PowerShell runs in ConstrainedLanguage mode.
+- Homes created by the fork's port. They are recognised and never rewritten, and the message names
+  a manual removal.
+
+Tests never register a real scheduled task, never start a real WMI process and never open a real
+SSH connection. Those steps are manual and are listed in the acceptance record.
+
 ### Stage 5: web UI
 
 Delivers native Windows path rendering, file links, ConPTY mode in the browser terminal, Windows
@@ -640,3 +686,38 @@ general fixes on `fork-reconcile`.
 10. **Is a pull request against upstream planned, and when?** Recommendation: not before stage 4
     passes on a real host, and only after the alignment decision, so the first proposal shows
     working native hosting rather than a design.
+
+Stage 4 raised these, and work continues on the stated default until one is answered:
+
+11. **Is an upgrade that runs only when no session is live acceptable for the first release?**
+    Default: yes. The other choices are refusing every Windows daemon upgrade, or replacing the
+    daemon under live sessions after consent, which needs proof of adoption that does not exist
+    yet.
+12. **Do host control `challenge`, `proof`, `shutdown` and exit status 75 land as application 28.41
+    in stage 4?** Default: yes, and the launcher's `shutdown` stays private with no bump.
+13. **Is piping the desktop's SSH stderr in askpass mode on Windows the right default (S4-3)?**
+    Default: yes, and POSIX stays unchanged.
+14. **The PowerShell probe after a failing `ssh host true` is the one change a POSIX host can
+    observe.** Default: accept it. The other choices are a flag, or detection by a Windows
+    signature only.
+15. **Is an unsigned development host archive in stage 4 acceptable, pulled forward from stage 6?**
+    Default: yes. Local installs cannot be tested without one.
+16. **Supervisor contract version 2 answers version 1 callers.** Default: accept, with no entry in
+    `HOST_CAPABILITIES.json`.
+17. **Public supervisor value `windows`, or the fork's `task_scheduler`?** Default: `windows`,
+    because the resident supervisor parents the connector, not Task Scheduler. Whether 28.41 and
+    28.42 merge is decided when the branches are integrated.
+18. **May a home with no logon task enable remote access?** Default: no, as POSIX refuses `nohup`.
+19. **Removal that retains sessions leaves their owners without a supervisor until reinstall.**
+    Default: accept. The other choice keeps the supervisor until no retained owner is left.
+20. **Release trees accumulate while collection is held.** Default: accept for the first release
+    and log the disk use.
+21. **The install lock is not inherited by child processes, and it relies on a share flag libuv
+    does not export.** Default: accept, with private random staging directories as the mitigation.
+22. **Should the supervisor break its owners away from the logon task's job?** Default: undecided
+    until the manual step that stops the task has been run on a real machine.
+23. **Is an elevated daemon a warning, as in the fork, or a refusal?** Default: a warning.
+24. **Homes created by the fork's port: refuse with instructions, or migrate in place?** Default:
+    refuse. A machine that ran the fork needs the manual removal before the first launch.
+25. **Should a home with a logon task whose supervisor is briefly absent refuse session launches?**
+    Default: keep the stage 2 behaviour, which starts a `host_session` owner.

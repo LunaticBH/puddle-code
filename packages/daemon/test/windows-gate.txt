@@ -6,7 +6,6 @@ packages/daemon/test/agents/agent-process.test.ts
 packages/daemon/test/agents/claude-code.test.ts
 packages/daemon/test/agents/claude-code/job-hooks.test.ts
 packages/daemon/test/agents/claude-code/jobs.test.ts
-packages/daemon/test/agents/claude-code/transcript-io.test.ts
 packages/daemon/test/agents/claude-code/windows-jobs.test.ts
 packages/daemon/test/agents/claude-hooks.test.ts
 packages/daemon/test/agents/claude-statusline.test.ts

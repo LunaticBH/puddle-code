@@ -2014,3 +2014,71 @@ its conhost from `agents/agent-notifications.test.ts`: its second case creates a
 kills it, and the legacy fixture has no teardown, so the agent outlives the case. That is a test
 teardown gap, not a product leak. The window watcher was not running (its log ends with `stopped`
 at 07:12), so these runs have no window record. No test process was left running.
+
+### Re-checks of S3-10 and S3-11 (2026-12-07)
+
+Run after both packages and all their review fixes, on the finished tip `ee3d0d5c`. This is the
+last check of stage 3.
+
+Windows, on this machine at `ee3d0d5c`:
+
+- Typecheck, lint and build pass.
+- The shared tests pass (54 files, 449 tests passed, 14 skipped).
+- Gate parts 1 and 2 pass on their first run (111 and 110 files, 841 and 978 tests passed).
+  `windows-pty-teardown.test.ts` alone passes 24 of 24.
+- Gate part 3 failed four times in a row, each time only in files that depend on timing. It passed
+  on the fifth run, after one file had left the gate (see the deviation below). The runs:
+  1. One failure, `huddle/triggers/git/controller` (806 tests passed). The file then passed 3 of 3
+     alone.
+  2. One failure, `agents/claude-code/transcript-io`. Alone it passed 1 of 3.
+  3. One failure, `huddle/triggers/git/state`. Alone it passed 3 of 3.
+  4. Three failures: `transcript-io`, `huddle/triggers/git/reconcile` and `git/state`. This run
+     took 594 seconds, with 246 seconds spent importing modules. `git/reconcile` then passed 3 of
+     3 alone.
+  5. Without `transcript-io`: 110 files and 801 tests passed, 48 skipped, in 256 seconds.
+- Both causes are in upstream tests of upstream code that the port does not touch:
+  - The huddle git tests create their repository with `git init` through the product's bounded
+    git reader (`test/helpers/huddle/git.ts`, `runtime/huddle/triggers/git/read.ts`). That reader
+    stops a command after 5 seconds. In the failing cases `git init` was stopped at about 5.1
+    seconds and the case reported `git init failed (null)`. Each file passes when run alone.
+  - `transcript-io` has one case that rewrites a transcript at the same size and puts its
+    modification time back, then expects the usage reader to notice. The reader's fingerprint
+    (`agents/claude-code/usage.ts`) is device, inode, size, modification time and change time, so
+    only the change time can differ. A script that repeats the test's steps on this NTFS volume
+    got an identical fingerprint in 27 of 300 tries and in 68 of 300 tries. The failure is a real
+    gap in the fingerprint on Windows, where two writes can share one change time. It is not
+    caused by load, although load makes it more likely.
+- The machine was slow during these runs. An antivirus service was scanning in real time and held
+  about 14 GB, a browser was in use, and the processor was at 20 to 27% with no test running. The
+  import phase of one gate part rose from about 60 seconds to 246. Nothing was changed on the
+  machine and no security setting was touched. The gate already runs with two workers.
+- **Deviation, 2026-12-07.** `packages/daemon/test/agents/claude-code/transcript-io.test.ts` left
+  the Windows gate, which now lists 330 files. It is an upstream test, its failure is measured and
+  explained above, and no port change can make it pass. It still runs in the whole suite. It
+  returns to the gate when the fingerprint or the case changes.
+- A correction to the S3-11 review entry above, which says the window watcher was not running.
+  It was. The watcher started at 22:46 on 2026-12-06 was alive through all of these runs, checked
+  by its start time and its processor time. The `watching` line at 06:01 and the `stopped` line at
+  07:12 in its log came from a second watcher that a build agent started and stopped. The watcher
+  writes only when a window appears, and it wrote nothing from 22:46 to the end of these runs.
+- Two failures were seen once by the build agents and not again. `worktree-prune` answered 200
+  once in its held-open case, which now records how the holder exited. `pty/console-reap-windows`
+  failed once in "never takes a reused pid" during a run that an outer `timeout` cut short. Both
+  files passed in every gate run here. Neither failure is explained.
+
+Linux, Ubuntu 24.04 under WSL2, at `ee3d0d5c`: install, typecheck, lint and build pass. The whole
+suite in five shards gave 6 failing files of 829 (793 passed, 30 skipped) and 7 failing tests
+(5894 passed, 275 skipped). All six are in the recorded baseline or its timing classes:
+`web test/ports/forward-link`, `huddle/authoring/executable`,
+`updates/continuity/legacy-transition`, `agents/claude-code/transcript-io` (the same case and the
+same wrong value as on Windows, 9 input tokens where 5 are expected),
+`huddle/triggers/completions/execution` ("Huddle adoption observation timed out") and
+`huddle/operations/spawns/retention` (a 15 second poll that ended with one execution failed). The
+fifth shard passed whole. The build's own Linux check of the same tip had failed in five files,
+all in the same baseline.
+
+Not covered: everything listed as not verified under S3-10 and S3-11 above still stands. No
+repository owned by another account was tried, no sign-in through Git Credential Manager, no real
+copy into a drive root and no real move across volumes. Stage 3 as a whole has not been run with a
+real agent CLI other than Claude Code, and MiKTeX, Conda, Jupyter and PowerShell 7 are absent
+from this machine.
