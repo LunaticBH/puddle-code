@@ -7,6 +7,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentAdapter } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
+import { sameNativeCwd } from '../native-cwd.js';
 import { installGeminiLifecycleHooks } from './hooks.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 
@@ -45,7 +46,14 @@ const GEMINI_DIR = '.gemini';
  *   CLI. Unauthenticated runs fail with "Please set an Auth method in your
  *   <home>/.gemini/settings.json …".
  * - Projects are keyed in `<home>/.gemini/projects.json` (absolute cwd → short
- *   name) with per-project `history/<name>/` and `tmp/<name>/` dirs.
+ *   name) with per-project `history/<name>/` and `tmp/<name>/` dirs. On
+ *   Windows the keys are lower-cased (gemini-cli source reading), so they are
+ *   matched through sameNativeCwd there; see geminiChatsDir.
+ * - On Windows state also lives under `GEMINI_CLI_HOME`, since its homedir()
+ *   override is platform-neutral, and hooks get Puddle's one shell string that
+ *   cmd.exe, Windows PowerShell and Git Bash run alike (managed-helpers.ts).
+ *   Which shell Gemini CLI really uses there, and its install shape, are
+ *   unverified: no Gemini CLI was installed on the port machine.
  * - Additive SessionStart/SessionEnd hooks carry native identity without
  *   replacing user hooks. Fixtures pin their configuration shape; repeat the
  *   logged-in lifecycle acceptance when upgrading beyond 0.53.1.
@@ -178,12 +186,31 @@ function settingsHasAuth(dir: string): boolean {
  * recomputing its hashing. Null when the project has not been seen yet.
  */
 function chatsDir(configDir: string, worktreePath: string): string | null {
+  return geminiChatsDir(configDir, worktreePath);
+}
+
+/**
+ * `chatsDir` with an injectable platform, exported for the every-OS cases.
+ * An exact key wins. On Windows Gemini CLI lower-cases its projects.json keys
+ * (ProjectRegistry.normalizePath, read in gemini-cli's source; not run live,
+ * as no Gemini CLI is installed on the port machine), so a key naming the
+ * same directory through `sameNativeCwd` is accepted there. POSIX stays exact.
+ */
+export function geminiChatsDir(
+  configDir: string,
+  worktreePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
   const dir = geminiDir(configDir);
   let name: string | undefined;
   try {
     const raw = readFileSync(join(dir, 'projects.json'), 'utf8');
     const map = (JSON.parse(raw) as { projects?: Record<string, string> }).projects ?? {};
-    name = map[worktreePath];
+    name =
+      map[worktreePath] ??
+      (platform === 'win32'
+        ? Object.entries(map).find(([cwd]) => sameNativeCwd(cwd, worktreePath, platform))?.[1]
+        : undefined);
   } catch {
     return null;
   }

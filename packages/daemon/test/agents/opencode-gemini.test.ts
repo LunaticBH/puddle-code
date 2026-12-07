@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Account } from '@puddle/shared';
-import { geminiCli } from '../../src/agents/gemini-cli/index.js';
-import { opencode } from '../../src/agents/opencode/index.js';
+import type { LifecycleLaunchContext } from '../../src/agents/adapter.js';
+import { geminiChatsDir, geminiCli } from '../../src/agents/gemini-cli/index.js';
+import { openCodeDriver } from '../../src/agents/opencode/headless.js';
+import { opencode, openCodeSessionsFor } from '../../src/agents/opencode/index.js';
 
 function account(configDir: string, agentType: string): Account {
   return {
@@ -21,21 +23,19 @@ function account(configDir: string, agentType: string): Account {
 
 const OPTS = { worktreePath: '/wt', sessionId: 'puddle-uuid', skipPermissions: false };
 
-// Windows: S3-7 (OpenCode in Windows owners). These cases spell the XDG roots
-// and the worktree as POSIX paths, and the session directory filter compares
-// them exactly; S3-7 moves both to native Windows path identity.
-const openCodePaths = it.skipIf(process.platform === 'win32');
-
 describe('opencode adapter', () => {
-  openCodePaths('isolates every XDG root, since auth.json lives under the DATA root', () => {
+  it('isolates every XDG root, since auth.json lives under the DATA root', () => {
     // Verified against opencode 1.18.10 `debug paths`: OPENCODE_CONFIG_DIR
     // relocates nothing, so all four XDG roots must be redirected.
     const env = opencode.env(account('/cfg', 'opencode'));
+    // A native join: `\cfg\config` on Windows, the literal POSIX roots elsewhere.
+    const root = (sub: string) =>
+      process.platform === 'win32' ? join('/cfg', sub) : `/cfg/${sub}`;
     expect(env).toEqual({
-      XDG_CONFIG_HOME: '/cfg/config',
-      XDG_DATA_HOME: '/cfg/data',
-      XDG_CACHE_HOME: '/cfg/cache',
-      XDG_STATE_HOME: '/cfg/state',
+      XDG_CONFIG_HOME: root('config'),
+      XDG_DATA_HOME: root('data'),
+      XDG_CACHE_HOME: root('cache'),
+      XDG_STATE_HOME: root('state'),
     });
     expect(env['OPENCODE_CONFIG_DIR']).toBeUndefined();
   });
@@ -75,7 +75,7 @@ describe('opencode adapter', () => {
     expect(opencode.loginArgs()).toEqual(['auth', 'login']);
   });
 
-  openCodePaths('discovers the newest session recorded against the worktree', async () => {
+  it('discovers the newest session recorded against the worktree', async () => {
     const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
     const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
     mkdirSync(store, { recursive: true });
@@ -107,37 +107,34 @@ describe('opencode adapter', () => {
     expect(catalogue?.map((row) => row.ref)).not.toContain('ses_child');
   });
 
-  openCodePaths(
-    'captures only a newly minted session when the cwd already has history',
-    async () => {
-      const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
-      const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
-      mkdirSync(store, { recursive: true });
-      writeFileSync(
-        join(store, 'ses_old.json'),
-        JSON.stringify({ id: 'ses_old', directory: '/wt', time: { created: 100, updated: 100 } }),
-      );
-      const excluded = await opencode.existingSessionRefs?.('/wt', account(cfg, 'opencode'));
-      setTimeout(
-        () =>
-          writeFileSync(
-            join(store, 'ses_new.json'),
-            JSON.stringify({
-              id: 'ses_new',
-              directory: '/wt',
-              time: { created: 200, updated: 200 },
-            }),
-          ),
-        20,
-      );
+  it('captures only a newly minted session when the cwd already has history', async () => {
+    const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
+    const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
+    mkdirSync(store, { recursive: true });
+    writeFileSync(
+      join(store, 'ses_old.json'),
+      JSON.stringify({ id: 'ses_old', directory: '/wt', time: { created: 100, updated: 100 } }),
+    );
+    const excluded = await opencode.existingSessionRefs?.('/wt', account(cfg, 'opencode'));
+    setTimeout(
+      () =>
+        writeFileSync(
+          join(store, 'ses_new.json'),
+          JSON.stringify({
+            id: 'ses_new',
+            directory: '/wt',
+            time: { created: 200, updated: 200 },
+          }),
+        ),
+      20,
+    );
 
-      await expect(
-        opencode.resolveSessionRef(OPTS, account(cfg, 'opencode'), excluded),
-      ).resolves.toBe('ses_new');
-    },
-  );
+    await expect(
+      opencode.resolveSessionRef(OPTS, account(cfg, 'opencode'), excluded),
+    ).resolves.toBe('ses_new');
+  });
 
-  openCodePaths('recovers by creation time and validates a stored ref', async () => {
+  it('recovers by creation time and validates a stored ref', async () => {
     const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
     const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
     mkdirSync(store, { recursive: true });
@@ -176,7 +173,7 @@ describe('opencode adapter', () => {
     expect(await opencode.hasConversation?.('ses_first', account(cfg, 'opencode'))).toBe(true);
   });
 
-  openCodePaths('matches a catalogue placement against the native creation time', async () => {
+  it('matches a catalogue placement against the native creation time', async () => {
     const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
     const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
     mkdirSync(store, { recursive: true });
@@ -238,36 +235,33 @@ describe('opencode adapter', () => {
     expect(await opencode.discoverSessionRef?.('/wt', account(cfg, 'opencode'))).toBeNull();
   });
 
-  openCodePaths(
-    'yields the daemon event loop while indexing a large imported history',
-    async () => {
-      const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
-      const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
-      mkdirSync(store, { recursive: true });
-      for (let i = 0; i < 200; i++) {
-        writeFileSync(
-          join(store, `ses_${i}.json`),
-          JSON.stringify({
-            id: `ses_${i}`,
-            directory: i === 199 ? '/wt' : '/other',
-            time: { created: i, updated: i },
-          }),
-        );
-      }
-      let eventLoopTurn = false;
-      const turn = new Promise<void>((resolve) =>
-        setImmediate(() => {
-          eventLoopTurn = true;
-          resolve();
+  it('yields the daemon event loop while indexing a large imported history', async () => {
+    const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
+    const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
+    mkdirSync(store, { recursive: true });
+    for (let i = 0; i < 200; i++) {
+      writeFileSync(
+        join(store, `ses_${i}.json`),
+        JSON.stringify({
+          id: `ses_${i}`,
+          directory: i === 199 ? '/wt' : '/other',
+          time: { created: i, updated: i },
         }),
       );
-      const pending = opencode.existingSessionRefs?.('/wt', account(cfg, 'opencode'));
-      expect(pending).toBeInstanceOf(Promise);
-      await turn;
-      expect(eventLoopTurn).toBe(true);
-      expect(await pending).toEqual(new Set(['ses_199']));
-    },
-  );
+    }
+    let eventLoopTurn = false;
+    const turn = new Promise<void>((resolve) =>
+      setImmediate(() => {
+        eventLoopTurn = true;
+        resolve();
+      }),
+    );
+    const pending = opencode.existingSessionRefs?.('/wt', account(cfg, 'opencode'));
+    expect(pending).toBeInstanceOf(Promise);
+    await turn;
+    expect(eventLoopTurn).toBe(true);
+    expect(await pending).toEqual(new Set(['ses_199']));
+  });
 });
 
 describe('gemini-cli adapter', () => {
@@ -349,5 +343,88 @@ describe('gemini-cli adapter', () => {
     expect(await geminiCli.conversationDiscovery?.discover(account(cfg, 'gemini-cli'))).toEqual([
       expect.objectContaining({ ref: 'sess-1', cwd: '/wt' }),
     ]);
+  });
+});
+
+// Windows spells one directory several ways (agents/native-cwd.ts): OpenCode
+// may record a different drive-letter case or separators, and Gemini CLI
+// lower-cases its projects.json keys. These run on every OS with an injected
+// platform, and pin POSIX's exact identity beside the Windows match.
+describe('Windows-spelt native directories', () => {
+  const WORKTREE = 'C:\\Users\\Me\\Projects\\wt';
+
+  it('matches OpenCode sessions recorded under another spelling of the worktree on Windows only', async () => {
+    const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
+    const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
+    mkdirSync(store, { recursive: true });
+    for (const [id, directory, updated] of [
+      ['ses_lower', 'c:/users/me/projects/wt', 100],
+      ['ses_verbatim', '\\\\?\\C:\\Users\\Me\\Projects\\wt', 200],
+      ['ses_exact', WORKTREE, 50],
+      ['ses_other', 'C:\\Users\\Me\\Projects\\wt-2', 300],
+    ] as const) {
+      writeFileSync(
+        join(store, `${id}.json`),
+        JSON.stringify({ id, directory, time: { created: updated, updated } }),
+      );
+    }
+    const ids = async (platform: NodeJS.Platform) =>
+      (await openCodeSessionsFor(cfg, WORKTREE, platform)).map((session) => session.id);
+    expect(await ids('win32')).toEqual(['ses_verbatim', 'ses_lower', 'ses_exact']);
+    expect(await ids('linux')).toEqual(['ses_exact']);
+    expect(await ids('darwin')).toEqual(['ses_exact']);
+    // The catalogue keeps each directory exactly as OpenCode recorded it.
+    const catalogue = await opencode.conversationDiscovery?.discover(account(cfg, 'opencode'));
+    expect(catalogue?.find((row) => row.ref === 'ses_lower')?.cwd).toBe('c:/users/me/projects/wt');
+  });
+
+  it('finds Gemini chats through a lower-cased projects.json key on Windows only', async () => {
+    const cfg = mkdtempSync(join(tmpdir(), 'gm-cfg-'));
+    const dir = join(cfg, '.gemini');
+    mkdirSync(join(dir, 'tmp', 'wt', 'chats'), { recursive: true });
+    writeFileSync(
+      join(dir, 'projects.json'),
+      JSON.stringify({ projects: { 'c:\\users\\me\\projects\\wt': 'wt' } }),
+    );
+    writeFileSync(join(dir, 'tmp', 'wt', 'chats', 'sess-1.json'), '{}');
+    expect(geminiChatsDir(cfg, WORKTREE, 'win32')).toBe(join(dir, 'tmp', 'wt', 'chats'));
+    expect(geminiChatsDir(cfg, 'C:/Users/Me/Projects/wt', 'win32')).toBe(
+      join(dir, 'tmp', 'wt', 'chats'),
+    );
+    expect(geminiChatsDir(cfg, 'C:\\Users\\Me\\Projects\\wt-2', 'win32')).toBeNull();
+    expect(geminiChatsDir(cfg, WORKTREE, 'linux')).toBeNull();
+    expect(geminiChatsDir(cfg, WORKTREE, 'darwin')).toBeNull();
+    // An exact key still wins over another spelling on Windows.
+    mkdirSync(join(dir, 'tmp', 'exact', 'chats'), { recursive: true });
+    writeFileSync(
+      join(dir, 'projects.json'),
+      JSON.stringify({ projects: { 'c:\\users\\me\\projects\\wt': 'wt', [WORKTREE]: 'exact' } }),
+    );
+    expect(geminiChatsDir(cfg, WORKTREE, 'win32')).toBe(join(dir, 'tmp', 'exact', 'chats'));
+    expect(await geminiCli.conversationDiscovery?.discover(account(cfg, 'gemini-cli'))).toEqual([
+      expect.objectContaining({ ref: 'sess-1', cwd: 'c:\\users\\me\\projects\\wt' }),
+    ]);
+  });
+
+  it('joins the OpenCode headless XDG roots natively on Windows and keeps the POSIX text', () => {
+    const context = (configDir: string) =>
+      ({
+        account: account(configDir, 'opencode'),
+        opts: { skipPermissions: false },
+      }) as unknown as LifecycleLaunchContext;
+    expect(openCodeDriver(context('C:\\Puddle\\acct'), false, 'win32').env).toEqual({
+      XDG_CONFIG_HOME: 'C:\\Puddle\\acct\\config',
+      XDG_DATA_HOME: 'C:\\Puddle\\acct\\data',
+      XDG_CACHE_HOME: 'C:\\Puddle\\acct\\cache',
+      XDG_STATE_HOME: 'C:\\Puddle\\acct\\state',
+    });
+    for (const platform of ['linux', 'darwin'] as const) {
+      expect(openCodeDriver(context('/home/me/acct'), false, platform).env).toEqual({
+        XDG_CONFIG_HOME: '/home/me/acct/config',
+        XDG_DATA_HOME: '/home/me/acct/data',
+        XDG_CACHE_HOME: '/home/me/acct/cache',
+        XDG_STATE_HOME: '/home/me/acct/state',
+      });
+    }
   });
 });

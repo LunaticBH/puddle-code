@@ -24,7 +24,10 @@ describe('native structured agent protocols', () => {
   for (const item of fixtures) {
     it(`${item.name} extracts its exact result and resumes the same native conversation`, () => {
       const driver = item.driver(context);
-      expect(Object.values(driver.env).every((path) => path.startsWith('/account'))).toBe(true);
+      // Windows drivers may join the account's roots natively (`\account\data`).
+      const inAccount = (path: string) =>
+        (process.platform === 'win32' ? path.replaceAll('\\', '/') : path).startsWith('/account');
+      expect(Object.values(driver.env).every(inAccount)).toBe(true);
       const decode = driver.decoder();
       const events = item.records.map((record) => decode(record));
       expect(events.some((event) => event.ref === ref)).toBe(true);

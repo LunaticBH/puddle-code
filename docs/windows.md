@@ -223,7 +223,13 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
     runs, with `-NoLogo`, `-NoProfile`, `-NonInteractive` and `-EncodedCommand`, the call
     `& '<node>' '<dispatcher>' '<args>'` followed by `exit $LASTEXITCODE`. An outer PowerShell
     `-Command` reports any failure as 1, so shell-form hooks decide through stdout only. Agent
-    stores stay where each CLI keeps them. Conversation sharing uses directory junctions and never
+    stores stay where each CLI keeps them. Working directories an agent records (Claude's
+    transcripts, Codex's thread index, Gemini CLI's `projects.json` keys, which it lower-cases
+    there, and OpenCode's session directories) are matched without the `\\?\` prefix, ignoring
+    separators and case, and an exact Gemini key still wins. OpenCode's four XDG roots, headless
+    turns included, are joined natively under the account directory, and that relocation is the
+    account's credential boundary, so OpenCode has no Windows support claim until a signed-in run
+    shows `auth.json` under the account's `XDG_DATA_HOME`. Conversation sharing uses directory junctions and never
     copies data.
 14. **Code execution.** Programme terminals run an inline `node -e` wrapper on the daemon's
     `node.exe`, printing the same banner and `[Process exited with status N]` line as POSIX, then
