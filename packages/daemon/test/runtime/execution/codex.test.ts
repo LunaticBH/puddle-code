@@ -99,7 +99,11 @@ describe('runtime-owned Codex adapter', () => {
       expect(owner.child.exitCode).toBeNull();
       expect(() => process.kill(term.pid!, 0)).not.toThrow();
       expect(() => process.kill(pid, 0)).not.toThrow();
-      expect(ledger.compareGrant(pressure, pressureRevision!, 0)).not.toBeNull();
+      // The ledger has no lock wait, and the owner may be writing its own grant at this moment.
+      // A refused attempt committed nothing, so it is safe to try again.
+      await vi.waitFor(() =>
+        expect(ledger.compareGrant(pressure, pressureRevision!, 0)).not.toBeNull(),
+      );
       pressureRevision = null;
       await vi.waitFor(
         () => expect(readFileSync(join(home, '.fake-codex-received'), 'utf8')).toBe('1'),

@@ -307,10 +307,15 @@ install/upgrade desktop` runs them silently and `puddle remove desktop` runs the
     carries their prompts, and children with pipe or ignore stdio then get CREATE_NO_WINDOW. libuv
     sets CREATE_NO_WINDOW only when no stdio entry is inherited, though, so the tunnels
     (`openTunnel`, `openCallbackForward`) and `copyTo`, which inherit stderr, get a new console
-    shown only with SW_HIDE. Public Windows Terminal reports say a default terminal does not honour
-    a hide request made when the process starts, so these three are not proven hidden. Piping
-    their stderr changes how errors reach the user and is left to the stage that brings the
-    desktop's SSH to Windows clients (stage 4). The detached frontend and the detached test owners
+    shown only with SW_HIDE. Windows Terminal's source (`_shouldAttemptHandoff` in
+    `src/server/IoDispatchers.cpp`, read on 2026-12-06) refuses the hand-off to a default terminal
+    for a process created with SW_HIDE, so that console should stay in the hidden inbox host. The
+    open report microsoft/terminal#12464 is about a programme that starts visible and hides itself
+    afterwards, which is a different case. This is read from source and was not seen on this
+    machine, so these three are not proven hidden. The same holds for `createWindowsProcess` (WMI,
+    ShowWindow 0), which starts runtime owners. Piping the tunnels' stderr changes how errors
+    reach the user and is left to the stage that brings the desktop's SSH to Windows clients
+    (stage 4). The detached frontend and the detached test owners
     keep `detached`: a child that is not detached joins libuv's kill-on-close job and would end with its launcher. Tests are held
     to a baseline that only goes down (`scripts/lib/windows-hide/test-baseline.json`).
 

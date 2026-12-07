@@ -1465,3 +1465,49 @@ cost was not measured.
   not claimed hidden in docs/windows.md decision 20. Piping their stderr needs the owner's decision
   and belongs to stage 4 (the desktop's SSH from Windows clients). They were not tried by hand,
   because that could open a visible window.
+
+### Re-checks of S3-W (2026-12-06)
+
+The Linux check of the package found that the CLI and desktop bundles no longer built: their
+esbuild alias for `@puddle/shared/node` swallowed the new `@puddle/shared/node/platform` imports.
+`068515a1` adds the exact alias to both build scripts.
+
+Windows, on this machine at `068515a1`, run again after the package, its review fixes and the
+build fix:
+
+- Typecheck, lint and build pass. The guard prints "product sources clean" with 103 test calls in
+  53 files left. Its own tests pass 12 of 12.
+- The shared tests pass (54 files, 445 tests). The new CLI tests pass (3 files, 8 tests).
+- The two gate lists are identical and sorted (302 files).
+- Gate parts 2 and 3 pass on their first run (101 and 100 files). `windows-pty-teardown.test.ts`
+  alone passes 24 of 24.
+- Gate part 1 failed once more on `runtime/execution/codex.test.ts` with `SqliteError: database is
+  locked` at its own `ledger.compareGrant` call (line 102 then). This is now explained. The host
+  memory ledger is opened with no lock wait, and the test returns its pressure grant at the moment
+  the owner is writing its own. The test's first ledger write was already inside a retry and this
+  one was not. It now retries too, which is safe because a refused attempt commits nothing. With
+  that change the file passed 6 of 6 alone and gate part 1 passed twice in a row (101 files, 675
+  tests passed, 38 skipped). The file had failed in four of the six part 1 runs before it.
+- The window watcher logged nothing from 17:20 to the end of these runs.
+
+Linux, Ubuntu 24.04 under WSL2, at `068515a1`: install, typecheck, lint and build pass. The whole
+suite in five shards gave 9 failing files of 809 (5749 tests passed, 8 failed, 224 skipped), all in
+the recorded baseline or its timing classes: `web test/ports/forward-link`,
+`runtime/lifecycle/terminal-launch` and `agent-launch`, `huddle/authoring/executable`,
+`updates/continuity/legacy-transition`, `agents/claude-code/transcript-io` and
+`huddle/controller/removal` ("database is locked"). A second run of the package's own tests there
+passed: the guard's 12 tests, the guard itself, the four CLI files (12 tests, the Windows npm case
+skipped) and the two git files (`git-console-probe` is Windows only and skipped).
+
+A correction to the review fixes above. They say public reports show that a default Windows
+Terminal does not honour a hide request made at start. The cited report, microsoft/terminal#12464,
+is about a programme that starts visible and hides itself afterwards. Windows Terminal's source
+(`_shouldAttemptHandoff` in `src/server/IoDispatchers.cpp`, read on 2026-12-06) refuses the
+hand-off for a process created with SW_HIDE, so such a console should stay in the hidden inbox
+host. That covers the desktop's tunnels and `copyTo`, and `createWindowsProcess` (WMI, ShowWindow
+0), which starts runtime owners. It is read from source and not seen on this machine: the gate
+does not start an owner through real WMI unless `PUDDLE_TEST_WINDOWS_WMI=1` is set, and trying it
+could open a window on the desktop. It needs one run by hand with the watcher on.
+
+Not verified: a real browser, Explorer, npm or ssh start. Whether `rundll32 FileProtocolHandler`
+brings the browser to the front. Anything on macOS.
