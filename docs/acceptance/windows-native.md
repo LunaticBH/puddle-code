@@ -2179,3 +2179,50 @@ Not verified:
 Manual steps left: run `posix-invariance` in the CLI, connector and daemon projects on Linux and
 on macOS, and check that the snapshots stay unchanged. Measure the e2e project once its helpers
 hide every child.
+
+Review fixes, `d1456a2d` (2026-12-07). An independent review of `19ac09ce..edc01fc7` reported six
+findings. Five were fixed; the Linux half of the sixth is left to the stage's Linux re-check.
+
+- A bare `puddle upgrade` on a Windows client aborted on the local refusal before its CLI step.
+  The daemon and runtime probes that meet `unsupported_platform` are now skipped with a message,
+  and the CLI step runs as before the refusal. `cli/manage-upgrade-windows.test.ts` drives it with
+  an injected win32 `LocalTransport` and failed before the fix.
+- The refusal named shell syntax (`if`, `printf`, `script=`). `ExecOptions` gained `purpose`,
+  used only in the refusal and never sent to a host. The version, presence, capability, restore,
+  remote access, installer, attached pid and legacy removal calls pass one. Without a purpose,
+  shell syntax or an assignment gives a generic message. `transport/local.test.ts` covers both,
+  and the POSIX snapshots are unchanged, since the recording transport does not record options.
+- CI now runs `scripts/lib/windows-gates/check.test.mjs` with the other `node --test` files.
+- The CLI and connector profile was set on the main process, so a workspace run's daemon workers
+  inherited it. `profile-run.global.ts` now hands it to its own project with Vitest's `provide`,
+  and `setup.ts` applies it in that project's workers (`profile.ts`). The main process keeps its
+  profile variables. `helpers/process-guard.test.ts` checks this and that a CLI worker's
+  `os.homedir()` is the run's profile.
+- The per-file sweep ran only after a file that registered a teardown, and no CLI or connector
+  file does. It now also runs after a file that started a child process. `children.ts` notes this
+  through `ChildProcess.prototype.spawn`, reached with `process.getBuiltinModule` so tests that
+  mock `node:child_process` keep their mock. Synchronous children have ended when their call
+  returns and are not noted. Off Windows nothing is noted or swept.
+- `daemon/test/host/startup/posix-supervision-invariance.test.ts` pins every command
+  `startSelectedDaemon` sends a POSIX manager through the real supervision helpers: a stopped
+  systemd unit, one with its start limit hit (`reset-failed`) and an idle launchd job (`print`,
+  `list`, `bootout`). It writes a new snapshot, `posix-start-supervision.json`. The existing
+  `posix-start.json` is unchanged.
+- Rejected here: running the invariance tests on Linux. This machine cannot run Linux, so it stays
+  with the stage's Linux re-check before S4-2 (plan Deviations, 2026-12-07 S4-1 review).
+
+Gate lists: the CLI list gained `cli/manage-upgrade-windows` (43 files), the daemon list (both
+copies) gained `host/startup/posix-supervision-invariance` (333 files).
+
+Run on Windows after the fixes: typecheck, lint and build pass, and the `node --test` script
+self-tests pass (16). The shared tests pass (449 passed, 14 skipped). The CLI list passed twice
+(43 files, 351 tests) and the connector list once (9 files, 51 tests), with no guard report. The
+daemon gate passed in three parts (333 files). Part 2 first failed once in `pty/conpty-helper`
+(the GUI programme case, a known load flake) and part 3 once in `runtime/windows-daemon` (the
+detached `host_session` case answered 409 `runtime_stop_unconfirmed` to its stop). That file
+passed alone (7 passed, 1 skipped), and both parts passed on rerun. The guard reported only the
+known fake agent and conhost from `agents/agent-notifications`.
+
+Not verified: the window watcher's log ends with `07:12:53.255 stopped`, before these runs, so no
+window observation exists for them. The new snapshots were written on Windows with injected
+platforms and have not been run on Linux or macOS.
