@@ -42,7 +42,7 @@ export interface WorktreeDeps {
   sessions: SessionStore;
   repos: RepoStore;
   /** Present in the full daemon; narrow route tests may use the service fallback. */
-  worktrees?: Pick<WorktreeManager, 'runGitMutation'>;
+  worktrees?: Pick<WorktreeManager, 'runGitMutation' | 'excludeUploadsDir'>;
   compilation?: Pick<CompilationService, 'fileChanged' | 'fileConflicted' | 'fileResolved'>;
 }
 

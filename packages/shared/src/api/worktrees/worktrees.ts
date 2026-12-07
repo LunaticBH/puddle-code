@@ -11,16 +11,33 @@ import { z } from 'zod';
 export const pasteImageMimeSchema = z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 export type PasteImageMime = z.infer<typeof pasteImageMimeSchema>;
 
+/**
+ * Where a pasted image lands (28.52, chat attachments). `pastes` is the
+ * git-excluded `.puddle/pastes/` and the default when absent. `uploads` is the
+ * worktree's own `uploads/` folder, where chat attachments live
+ * (`ATTACHMENT_LIMITS`). Remote leases may not name a destination until the
+ * remote review (chat mode C33).
+ */
+export const pasteImageDestinationSchema = z.enum(['pastes', 'uploads']);
+export type PasteImageDestination = z.infer<typeof pasteImageDestinationSchema>;
+
 export const pasteImageRequestSchema = z.object({
   mime: pasteImageMimeSchema,
   /** Base64-encoded image bytes (no data-URL prefix). */
   data: z.string().min(1),
+  destination: pasteImageDestinationSchema.optional(),
 });
 export type PasteImageRequest = z.infer<typeof pasteImageRequestSchema>;
 
 export const pasteImageResponseSchema = z.object({
   /** Path of the written file, relative to the worktree root. */
   path: z.string(),
+  /**
+   * Only with `destination: 'uploads'` (28.52): true when the repository
+   * tracks files under `uploads/`, so the folder was not git-excluded and new
+   * attachments show in `git status`.
+   */
+  uploads_tracked: z.boolean().optional(),
 });
 export type PasteImageResponse = z.infer<typeof pasteImageResponseSchema>;
 

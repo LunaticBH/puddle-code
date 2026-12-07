@@ -232,6 +232,12 @@ export function profileAccessMiddleware(
         file[1] === '00000000-0000-0000-0000-000000000000' &&
         /^(tree|file|resolve|preview-asset)$/.test(file[2]!);
       if (!directoryRead && !access.session(profile, file[1]!)) throw denied();
+      // Attachments into uploads/ (28.52) stay local/SSH until the remote review (C33).
+      if (file[2] === 'paste') {
+        const body: unknown = await c.req.json().catch(() => null);
+        if (body !== null && typeof body === 'object' && Object.hasOwn(body, 'destination'))
+          throw denied();
+      }
       return next();
     }
     // /api/notifications/* is connector-local and deliberately never reaches daemon authority.

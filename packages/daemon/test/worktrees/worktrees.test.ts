@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -166,6 +166,52 @@ describe('WorktreeManager.create', () => {
     expect(existsSync(join(worktreePath, '.puddle'))).toBe(true);
     writeFileSync(join(worktreePath, '.puddle', 'onboarding-notes.md'), 'notes');
     expect(await manager.isClean(worktreePath)).toBe(true); // .puddle/ is excluded
+  });
+});
+
+/**
+ * Chat attachments (roadmap chat-mode C26) land in `uploads/` at the worktree
+ * root. A code repository should not gain untracked noise from them, so the
+ * folder joins `info/exclude` once, anchored to the root. A repository that
+ * tracks its own `uploads/` keeps seeing new files there in `git status`.
+ */
+describe('WorktreeManager.excludeUploadsDir', () => {
+  const excludeLines = (repoPath: string) =>
+    readFileSync(join(repoPath, '.git', 'info', 'exclude'), 'utf8')
+      .split('\n')
+      .filter((line) => line.includes('uploads'));
+
+  it('excludes the root uploads/ once for every worktree of the repository', async () => {
+    const repoPath = initRepo();
+    const { manager, repo } = setup(repoPath);
+    const { worktreePath } = await manager.create({
+      repo,
+      sessionId: randomUUID(),
+      title: 'attach',
+      branchPrefix: '',
+    });
+    expect(await manager.excludeUploadsDir(worktreePath)).toEqual({ tracked: false });
+    expect(await manager.excludeUploadsDir(worktreePath)).toEqual({ tracked: false });
+    expect(await manager.excludeUploadsDir(repoPath)).toEqual({ tracked: false });
+    expect(excludeLines(repoPath)).toEqual(['/uploads/']);
+    mkdirSync(join(worktreePath, 'uploads'));
+    writeFileSync(join(worktreePath, 'uploads', 'report.pdf'), 'pdf');
+    expect(await manager.isClean(worktreePath)).toBe(true);
+    // Anchored: a project's own nested uploads folder still shows its new files.
+    mkdirSync(join(worktreePath, 'src', 'uploads'), { recursive: true });
+    writeFileSync(join(worktreePath, 'src', 'uploads', 'handler.ts'), 'x');
+    expect(sh(worktreePath, 'status', '--porcelain')).toBe('?? src/');
+  });
+
+  it('skips the exclusion when the repository tracks a file under uploads/', async () => {
+    const repoPath = initRepo();
+    mkdirSync(join(repoPath, 'uploads'));
+    commitFile(repoPath, 'uploads/keep.txt', 'tracked');
+    const { manager } = setup(repoPath);
+    expect(await manager.excludeUploadsDir(repoPath)).toEqual({ tracked: true });
+    expect(excludeLines(repoPath)).toEqual([]);
+    writeFileSync(join(repoPath, 'uploads', 'new.pdf'), 'pdf');
+    expect(sh(repoPath, 'status', '--porcelain')).toBe('?? uploads/new.pdf');
   });
 });
 

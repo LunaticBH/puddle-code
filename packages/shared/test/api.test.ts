@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   agentModeSchema,
   agentSignalRequestSchema,
+  ATTACHMENT_LIMITS,
+  pasteImageRequestSchema,
+  pasteImageResponseSchema,
   continuePromptRefusal,
   DEFAULT_AUTO_CONTINUE_TEMPLATE,
   createSessionRequestSchema,
@@ -43,8 +46,37 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.51 for prompt answers', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 51 });
+  it('declares protocol 28.52 for attachments', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 52 });
+  });
+
+  it('pastes into uploads/ only when asked, and reports a tracked uploads folder (28.52)', () => {
+    const image = { mime: 'image/png', data: 'aGVsbG8=' };
+    expect(pasteImageRequestSchema.parse(image)).toEqual(image);
+    for (const destination of ['pastes', 'uploads'] as const)
+      expect(pasteImageRequestSchema.parse({ ...image, destination }).destination).toBe(
+        destination,
+      );
+    for (const destination of ['', 'Uploads', '../uploads', 'artifacts', null, 1])
+      expect(pasteImageRequestSchema.safeParse({ ...image, destination }).success).toBe(false);
+    expect(pasteImageResponseSchema.parse({ path: 'uploads/image.png' })).toEqual({
+      path: 'uploads/image.png',
+    });
+    expect(
+      pasteImageResponseSchema.parse({ path: 'uploads/image.png', uploads_tracked: true })
+        .uploads_tracked,
+    ).toBe(true);
+    const upload = uploadResponseSchema.parse({
+      files: [{ path: 'uploads/a.pdf', size: 1 }],
+      uploads_tracked: false,
+    });
+    expect(upload.uploads_tracked).toBe(false);
+    expect(ATTACHMENT_LIMITS).toEqual({
+      fileBytes: 64 * 1024 * 1024,
+      requestBytes: 128 * 1024 * 1024,
+      files: 20,
+      nameBytes: 120,
+    });
   });
 
   it('subscribes to a transcript and carries its hints with the session only', () => {

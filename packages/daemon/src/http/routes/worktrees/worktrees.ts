@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { Hono } from 'hono';
 import {
+  UPLOADS_DIR,
   pasteImageRequestSchema,
   type PasteImageMime,
   type PasteImageResponse,
@@ -15,6 +17,8 @@ import { worktreePreviewRoutes } from './worktree-preview.js';
 import { worktreeFileRoutes } from './worktree-files.js';
 import { worktreeFsOpsRoutes } from './worktree-fs-ops.js';
 import { worktreeGitRoutes } from './worktree-git.js';
+import { attachmentRoot, uploadsExclusion } from './files/attachments.js';
+import { ensureUploadsDir } from './files/uploads-dir.js';
 import { resolveWorktree, type WorktreeDeps } from './worktree-shared.js';
 
 /** Decoded-size cap for pasted images; generous for screenshots, hostile to abuse. */
@@ -60,11 +64,33 @@ export function worktreeRoutes(deps: WorktreeDeps): Hono {
       );
     }
 
-    // .puddle/ is git-excluded per repo (worktree manager), so pastes never
-    // show up in diffs or commits. Timestamp + random suffix: unique without
-    // coordination, and sorts chronologically for humans.
+    // Timestamp + random suffix: unique without coordination, and sorts
+    // chronologically for humans.
     const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
-    const name = `paste-${stamp}-${randomBytes(3).toString('hex')}.${EXTENSION[body.mime]}`;
+    const suffix = `${stamp}-${randomBytes(3).toString('hex')}.${EXTENSION[body.mime]}`;
+
+    if (body.destination === 'uploads') {
+      // 28.52: a chat attachment in the session's own uploads/ (chat mode C26),
+      // checked before anything is written and never replacing a file.
+      const target = attachmentRoot(deps, c);
+      const dir = await ensureUploadsDir(target);
+      const exclusion = uploadsExclusion(deps, target);
+      await exclusion.prepare();
+      const name = `image-${suffix}`;
+      await writeFile(join(dir, name), bytes, { flag: 'wx' });
+      const tracked = exclusion.tracked();
+      return c.json<PasteImageResponse>(
+        {
+          path: `${UPLOADS_DIR}/${name}`,
+          ...(tracked !== undefined ? { uploads_tracked: tracked } : {}),
+        },
+        201,
+      );
+    }
+
+    // .puddle/ is git-excluded per repo (worktree manager), so pastes never
+    // show up in diffs or commits.
+    const name = `paste-${suffix}`;
     const dir = join(root, '.puddle', 'pastes');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, name), bytes);

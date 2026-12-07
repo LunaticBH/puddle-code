@@ -44,6 +44,8 @@ const routes: ReadonlyArray<readonly [string, RegExp, readonly string[]]> = [
   ],
   // Images only: daemon-generated names under this placement's .puddle/pastes/.
   // No caller-selected destination, root override, multipart or general file writes.
+  // The paste schema's optional `destination` (28.52, chat attachments into uploads/)
+  // is refused below in any body that carries the key, until the remote review (C33).
   ['POST', new RegExp(`^/api/worktrees/${uuid}/paste$`), []],
   // Connector-owned staging, restricted to the same placement image-paste destination.
   ['POST', new RegExp(`^/api/worktrees/${uuid}/paste-upload$`), []],
@@ -111,9 +113,12 @@ export function permittedRequest(
   } else if (message.method === 'POST' && url.pathname === '/api/sessions')
     body = createSessionRequestSchema.parse(message.body);
   else if (message.method === 'PATCH') body = patchSessionRequestSchema.parse(message.body);
-  else if (message.method === 'POST' && url.pathname.endsWith('/paste'))
-    body = pasteImageRequestSchema.strict().parse(message.body);
-  else if (message.method === 'POST' && url.pathname.endsWith('/paste-upload')) {
+  else if (message.method === 'POST' && url.pathname.endsWith('/paste')) {
+    const raw = message.body;
+    if (raw !== null && typeof raw === 'object' && Object.hasOwn(raw, 'destination'))
+      throw new Error('Attachments are not available remotely');
+    body = pasteImageRequestSchema.strict().parse(raw);
+  } else if (message.method === 'POST' && url.pathname.endsWith('/paste-upload')) {
     if (url.pathname.split('/')[3] === '00000000-0000-0000-0000-000000000000')
       throw new Error('A placement is required for image uploads');
     upload = imageUploadRequestSchema.parse(message.body);

@@ -4,10 +4,17 @@ import { basename, dirname } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { directoryEntries } from './files/tree.js';
 import { directoryZip, webFileStream } from './files/download.js';
-import { MAX_UPLOAD_BYTES, uploadFiles, uploadTooLarge } from './files/upload.js';
+import {
+  MAX_UPLOAD_BYTES,
+  uploadAttachments,
+  uploadFiles,
+  uploadTooLarge,
+} from './files/upload.js';
+import { attachmentRoot, uploadsExclusion } from './files/attachments.js';
 import { Hono } from 'hono';
 import { newFileContent } from '../../../notebooks/empty.js';
 import {
+  UPLOADS_DIR,
   putFileRequestSchema,
   type FileResponse,
   type PutFileResponse,
@@ -142,6 +149,20 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
     })
 
     .post('/:sid/upload', async (c) => {
+      const destinations = c.req.queries('destination');
+      if (destinations !== undefined) {
+        // 28.52: attachments, flat into the session's own uploads/ (chat mode C26).
+        if (destinations.length !== 1 || destinations[0] !== UPLOADS_DIR)
+          throw ApiError.badRequest('invalid_destination', `'destination' must be 'uploads'`);
+        const root = attachmentRoot(deps, c);
+        const exclusion = uploadsExclusion(deps, root);
+        const result = await uploadAttachments(c.req.raw, root, { prepare: exclusion.prepare });
+        const tracked = exclusion.tracked();
+        return c.json<UploadResponse>(
+          { ...result, ...(tracked !== undefined ? { uploads_tracked: tracked } : {}) },
+          201,
+        );
+      }
       const contentLength = Number(c.req.header('content-length') ?? '0');
       if (contentLength > MAX_UPLOAD_BYTES) throw uploadTooLarge();
       // `?root=` (12.3): a drop into the browse tree lands under that root, not

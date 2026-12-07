@@ -9,7 +9,7 @@ import {
   realpathSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { Repo, WorktreeInfo } from '@puddle/shared';
+import { UPLOADS_DIR, type Repo, type WorktreeInfo } from '@puddle/shared';
 import type { RepoStore } from '../db/stores/repos.js';
 import type { SessionStore } from '../db/stores/sessions.js';
 import { git } from '../git/exec.js';
@@ -449,19 +449,52 @@ export class WorktreeManager {
     }
   }
 
-  /** `.puddle/` is never committed: exclude it once per repo (shared by all worktrees). */
-  private async excludePuddleDir(repo: Repo): Promise<void> {
-    const commonDirRaw = await git(['rev-parse', '--git-common-dir'], { cwd: repo.path });
-    const commonDir = isAbsolute(commonDirRaw) ? commonDirRaw : resolve(repo.path, commonDirRaw);
+  /**
+   * Chat attachments land in the worktree's root `uploads/` (chat mode C26).
+   * Exclude that folder once per repository, anchored to the root so a
+   * project's own nested `uploads` folders keep showing new files. Skipped,
+   * and reported as `tracked`, when this worktree's index tracks any file
+   * under `uploads/`: excluding it would hide new files beside tracked ones.
+   * Runs under the repository's Git lock like every other exclude write.
+   */
+  async excludeUploadsDir(worktreePath: string): Promise<{ tracked: boolean }> {
+    return this.runGitMutation(worktreePath, async () => {
+      const excludeFile = await this.excludeFile(worktreePath);
+      const current = existsSync(excludeFile) ? readFileSync(excludeFile, 'utf8') : '';
+      if (current.split('\n').includes(UPLOADS_EXCLUDE)) return { tracked: false };
+      // Any output at all means tracked. More than the bound fails, which also
+      // means tracked, so the folder is never hidden on an unexpected answer.
+      const tracked = await git(['ls-files', '--', `${UPLOADS_DIR}/`], {
+        cwd: worktreePath,
+        maxOutputBytes: 64 * 1024,
+      }).then(
+        (listed) => listed !== '',
+        () => true,
+      );
+      if (!tracked) appendLine(excludeFile, current, UPLOADS_EXCLUDE);
+      return { tracked };
+    });
+  }
+
+  private async excludeFile(cwd: string): Promise<string> {
+    const commonDirRaw = await git(['rev-parse', '--git-common-dir'], { cwd });
+    const commonDir = isAbsolute(commonDirRaw) ? commonDirRaw : resolve(cwd, commonDirRaw);
     const infoDir = join(commonDir, 'info');
     mkdirSync(infoDir, { recursive: true });
-    const excludeFile = join(infoDir, 'exclude');
-    const current = existsSync(excludeFile) ? readFileSync(excludeFile, 'utf8') : '';
-    if (!current.split('\n').includes('.puddle/')) {
-      appendFileSync(
-        excludeFile,
-        (current.endsWith('\n') || current === '' ? '' : '\n') + '.puddle/\n',
-      );
-    }
+    return join(infoDir, 'exclude');
   }
+
+  /** `.puddle/` is never committed: exclude it once per repo (shared by all worktrees). */
+  private async excludePuddleDir(repo: Repo): Promise<void> {
+    const excludeFile = await this.excludeFile(repo.path);
+    const current = existsSync(excludeFile) ? readFileSync(excludeFile, 'utf8') : '';
+    if (!current.split('\n').includes('.puddle/')) appendLine(excludeFile, current, '.puddle/');
+  }
+}
+
+/** The anchored exclude line for chat attachments: the root folder only. */
+const UPLOADS_EXCLUDE = `/${UPLOADS_DIR}/`;
+
+function appendLine(file: string, current: string, line: string): void {
+  appendFileSync(file, (current.endsWith('\n') || current === '' ? '' : '\n') + `${line}\n`);
 }

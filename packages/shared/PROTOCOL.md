@@ -70,6 +70,23 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.52** adds chat attachments (chat mode C26). `pasteImageRequestSchema`
+gains an optional `destination`, `pastes` (the default, `.puddle/pastes/`) or `uploads`.
+`POST /api/worktrees/:sid/upload` accepts `?destination=uploads`, which needs a session and
+refuses `dir` and `root` with 400 `invalid_destination`. In that mode the files land flat in
+the worktree's own `uploads/` under sanitised names (`ATTACHMENT_LIMITS`, at most 120 bytes),
+are never overwritten (`report-2.pdf`, 409 `upload_name_taken` after 1,000 tries) and are
+capped at 64 MiB per file, 128 MiB and 20 files per request (413). A link or file named
+`uploads` is 409 `uploads_not_a_directory`. Both replies gain an optional `uploads_tracked`,
+present only in that mode, true when the repository tracks files under `uploads/` so the
+folder was not git-excluded. A client must check for 28.52 before naming a destination. An
+older daemon strips `destination` from a paste and writes into `.puddle/pastes/`, and
+ignores the query on an upload, which would then write into the worktree root and
+overwrite a same-named file. Remote leases cannot use it: the connector refuses any paste
+body carrying `destination`, profile access refuses it again, and the multipart upload
+route stays outside the remote table until C33. No database or remote-framing version
+changes.
+
 Application **28.51** adds the local/SSH route `POST /api/sessions/:id/prompt/answer`
 (chat mode C24). The body is `promptAnswerRequestSchema`, `{prompt_id, choice}` with
 `choice` `approve` or `deny` and no other key. The reply is `{sent: true}` once the runtime

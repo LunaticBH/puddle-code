@@ -1,19 +1,23 @@
 import busboy from 'busboy';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, rm, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { UploadResponse } from '@puddle/shared';
+import { ATTACHMENT_LIMITS, UPLOADS_DIR, type UploadResponse } from '@puddle/shared';
 import { ApiError } from '../../../errors.js';
 import { containedPath } from '../worktree-shared.js';
 import { admitFileTransfer } from './admission.js';
+import { attachmentName, numberedName } from './attachment-names.js';
+import { checkUploadsDir, ensureUploadsDir } from './uploads-dir.js';
 
 export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const MAX_FILES = 10_000;
 const MAX_PATH_BYTES = 8 * 1024 * 1024;
 const CHUNK_BYTES = 64 * 1024;
+/** A name with this many taken numbered siblings is refused rather than searched further. */
+const MAX_NAME_ATTEMPTS = 1000;
 export function uploadTooLarge(maxBytes = MAX_UPLOAD_BYTES): ApiError {
   return new ApiError(
     413,
@@ -22,13 +26,26 @@ export function uploadTooLarge(maxBytes = MAX_UPLOAD_BYTES): ApiError {
   );
 }
 
+interface Staged {
+  /** The name the browser sent, already reduced to a safe relative path or file name. */
+  name: string;
+  staged: string;
+  size: number;
+}
+
+interface UploadPlan {
+  maxBytes: number;
+  maxFiles: number;
+  maxFileBytes?: number;
+  /** A safe name for the browser's file name, or null to skip that part. */
+  name(raw: string): string | null;
+  /** Write every staged file to its destination; runs only after the whole body staged. */
+  commit(files: Staged[], signal: AbortSignal): Promise<UploadResponse['files']>;
+}
+
 /** Stage bounded streams privately; malformed/cancelled bodies never touch destinations. */
-export async function uploadFiles(
-  request: Request,
-  root: string,
-  rel: string,
-  maxBytes = MAX_UPLOAD_BYTES,
-): Promise<UploadResponse> {
+async function receiveUpload(request: Request, plan: UploadPlan): Promise<UploadResponse['files']> {
+  const { maxBytes, maxFiles } = plan;
   if (Number(request.headers.get('content-length')) > maxBytes) throw uploadTooLarge(maxBytes);
   const release = admitFileTransfer();
   let scratch: string | undefined;
@@ -57,7 +74,11 @@ export async function uploadFiles(
         defParamCharset: 'utf8',
         highWaterMark: CHUNK_BYTES,
         fileHwm: CHUNK_BYTES,
-        limits: { files: MAX_FILES, fields: 0 },
+        limits: {
+          files: maxFiles,
+          fields: 0,
+          ...(plan.maxFileBytes !== undefined ? { fileSize: plan.maxFileBytes } : {}),
+        },
       });
     } catch {
       throw ApiError.badRequest('invalid_upload', 'Expected a multipart form with a boundary');
@@ -68,19 +89,25 @@ export async function uploadFiles(
         new ApiError(
           413,
           'upload_too_many_files',
-          `An upload may contain at most ${MAX_FILES} files`,
+          `An upload may contain at most ${maxFiles} files`,
         ),
       ),
     );
     scratch = await mkdtemp(join(tmpdir(), 'puddle-upload-'));
-    const files: Array<{ path: string; dest: string; staged: string; size: number }> = [];
+    const files: Staged[] = [];
     let pathBytes = 0;
     parser.on('file', (_field, file, info) => {
       file.on('error', fail);
-      const name = info.filename
-        .split('/')
-        .filter((part) => part !== '' && part !== '.' && part !== '..')
-        .join('/');
+      file.on('limit', () =>
+        fail(
+          new ApiError(
+            413,
+            'upload_too_large',
+            `A file exceeds the ${(plan.maxFileBytes ?? 0) / (1024 * 1024)} MB per-file cap`,
+          ),
+        ),
+      );
+      const name = plan.name(info.filename);
       if (!name) {
         file.resume();
         return;
@@ -97,13 +124,7 @@ export async function uploadFiles(
         file.resume();
         return;
       }
-      const path = rel ? `${rel}/${name}` : name;
-      const entry = {
-        path,
-        dest: containedPath(root, path),
-        staged: join(scratch!, String(files.length)),
-        size: 0,
-      };
+      const entry: Staged = { name, staged: join(scratch!, String(files.length)), size: 0 };
       files.push(entry);
       priorWrites = writes;
       writes = writes.then(async () => {
@@ -141,18 +162,10 @@ export async function uploadFiles(
       parser!.end((error?: Error | null) => (error ? reject(error) : resolve()));
     });
     await writes;
+    if (failure) throw failure;
     if (!files.length)
       throw ApiError.badRequest('nothing_uploaded', 'no files were present in the upload');
-    for (const entry of files) {
-      signal.throwIfAborted();
-      await mkdir(dirname(entry.dest), { recursive: true });
-      signal.throwIfAborted();
-      // Finish each accepted file before observing cancellation between files.
-      // Opening with w preserves existing symlinks, hard links and file mode;
-      // a rename or copyFile would change those overwrite semantics.
-      await pipeline(createReadStream(entry.staged), createWriteStream(entry.dest));
-    }
-    return { files: files.map(({ path, size }) => ({ path, size })) };
+    return await plan.commit(files, signal);
   } catch (error) {
     fail(error);
     throw failure;
@@ -166,4 +179,113 @@ export async function uploadFiles(
       release();
     }
   }
+}
+
+/** Upload into `rel` under `root`, keeping the browser's relative paths and overwriting. */
+export async function uploadFiles(
+  request: Request,
+  root: string,
+  rel: string,
+  maxBytes = MAX_UPLOAD_BYTES,
+): Promise<UploadResponse> {
+  const files = await receiveUpload(request, {
+    maxBytes,
+    maxFiles: MAX_FILES,
+    name: (raw) =>
+      raw
+        .split('/')
+        .filter((part) => part !== '' && part !== '.' && part !== '..')
+        .join('/') || null,
+    commit: async (staged, signal) => {
+      const written: UploadResponse['files'] = [];
+      for (const entry of staged) {
+        const path = rel ? `${rel}/${entry.name}` : entry.name;
+        const dest = containedPath(root, path);
+        signal.throwIfAborted();
+        await mkdir(dirname(dest), { recursive: true });
+        signal.throwIfAborted();
+        // Finish each accepted file before observing cancellation between files.
+        // Opening with w preserves existing symlinks, hard links and file mode;
+        // a rename or copyFile would change those overwrite semantics.
+        await pipeline(createReadStream(entry.staged), createWriteStream(dest));
+        written.push({ path, size: entry.size });
+      }
+      return written;
+    },
+  });
+  return { files };
+}
+
+/** Copy a staged file to the first free numbered name in `dir`, created exclusively. */
+async function createUnique(dir: string, name: string, staged: string): Promise<string> {
+  for (let n = 1; n <= MAX_NAME_ATTEMPTS; n++) {
+    const candidate = numberedName(name, n);
+    const dest = join(dir, candidate);
+    let handle;
+    try {
+      // `wx` never follows or replaces an existing entry, link or not, and a
+      // case-insensitive filesystem reports a differently cased twin as taken.
+      handle = await open(dest, 'wx', 0o644);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw error;
+    }
+    try {
+      await pipeline(createReadStream(staged), handle.createWriteStream());
+    } catch (error) {
+      await unlink(dest).catch(() => undefined);
+      throw error;
+    }
+    return candidate;
+  }
+  throw ApiError.conflict('upload_name_taken', 'Every numbered name for this attachment is taken');
+}
+
+export interface AttachmentLimits {
+  fileBytes: number;
+  requestBytes: number;
+  files: number;
+}
+
+/**
+ * Attachments (protocol 28.52, chat mode C26): files land flat in the
+ * worktree's own `uploads/` under sanitised names and never overwrite
+ * anything. `uploads` is checked before the body is read and again when it is
+ * created, and `prepare` (the git exclusion) runs only once the whole request
+ * staged, before the first file is written.
+ */
+export async function uploadAttachments(
+  request: Request,
+  root: string,
+  options: { prepare(): Promise<void>; limits?: Partial<AttachmentLimits> },
+): Promise<UploadResponse> {
+  const limits = {
+    fileBytes: ATTACHMENT_LIMITS.fileBytes,
+    requestBytes: ATTACHMENT_LIMITS.requestBytes,
+    files: ATTACHMENT_LIMITS.files,
+    ...options.limits,
+  };
+  if (Number(request.headers.get('content-length')) > limits.requestBytes)
+    throw uploadTooLarge(limits.requestBytes);
+  await checkUploadsDir(root);
+  const files = await receiveUpload(request, {
+    maxBytes: limits.requestBytes,
+    maxFiles: limits.files,
+    maxFileBytes: limits.fileBytes,
+    // A part with no file name (an empty file input) carries nothing to attach.
+    name: (raw) => (raw === '' ? null : attachmentName(raw)),
+    commit: async (staged, signal) => {
+      signal.throwIfAborted();
+      const dir = await ensureUploadsDir(root);
+      await options.prepare();
+      const written: UploadResponse['files'] = [];
+      for (const entry of staged) {
+        signal.throwIfAborted();
+        const name = await createUnique(dir, entry.name, entry.staged);
+        written.push({ path: `${UPLOADS_DIR}/${name}`, size: entry.size });
+      }
+      return written;
+    },
+  });
+  return { files };
 }
