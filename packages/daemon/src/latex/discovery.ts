@@ -7,7 +7,7 @@ import {
   getEnv,
   pathListDelimiter,
 } from '@puddle/shared/node/platform';
-import { LATEX_TOOLS, type LatexToolchain } from './toolchain.js';
+import { LATEX_ENGINES, LATEX_TOOLS, type LatexToolchain } from './toolchain.js';
 
 /** Re-check occasionally so installing TeX does not require a daemon restart. */
 const CACHE_TTL_MS = 30_000;
@@ -53,7 +53,11 @@ export function discoverLatexToolchain(options: DiscoveryOptions = {}): LatexToo
   if (platform === 'win32' && paths.latexmk && !latexmkHasPerl(paths.latexmk, dirs)) {
     delete paths.latexmk;
   }
-  const toolchain = { paths, searchPath: dirs.join(pathListDelimiter(platform)) };
+  const toolchain: LatexToolchain = { paths, searchPath: dirs.join(pathListDelimiter(platform)) };
+  if (platform === 'win32') {
+    const miktex = LATEX_ENGINES.filter((engine) => isMiktexProgram(paths[engine]));
+    if (miktex.length > 0) toolchain.miktex = miktex;
+  }
   cached = { key, at: now, toolchain };
   return toolchain;
 }
@@ -154,6 +158,14 @@ function latexmkHasPerl(latexmk: string, dirs: readonly string[]): boolean {
   const root = dirname(dirname(dirname(latexmk)));
   if (isFile(join(root, 'tlpkg', 'tlperl', 'bin', 'perl.exe'))) return true;
   return findWindowsTool('perl', dirs) !== null;
+}
+
+/**
+ * A program of a MiKTeX installation, per user or for all users, wherever
+ * it was found: MiKTeX keeps its programs under `<root>miktexin[d]`.
+ */
+function isMiktexProgram(path: string | undefined): boolean {
+  return path !== undefined && /[\\/]miktex[\\/]bin[\\/]/i.test(path);
 }
 
 /** Add immediate children such as `universal-darwin` or `x86_64-linux`. */

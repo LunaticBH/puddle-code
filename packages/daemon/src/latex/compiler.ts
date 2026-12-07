@@ -42,6 +42,7 @@ export function defaultLatexCommand(
   if (toolchain.paths.latexmk) {
     return commandTemplate(toolchain.paths.latexmk, [
       latexmkMode(source.engine),
+      ...latexmkInstallerArgs(toolchain, source.engine),
       '-norc',
       '-interaction=nonstopmode',
       '-halt-on-error',
@@ -71,8 +72,9 @@ export function defaultLatexCommand(
   );
   const engine = selectDirectEngine(source, installed);
   const executable = engine ? toolchain.paths[engine] : undefined;
-  if (!executable) return null;
+  if (!engine || !executable) return null;
   return commandTemplate(executable, [
+    ...installerArgs(toolchain, engine),
     '-interaction=nonstopmode',
     '-halt-on-error',
     '-file-line-error',
@@ -166,6 +168,7 @@ export async function compileLatex(options: CompileOptions): Promise<LatexBuildR
       options.toolchain.paths.latexmk,
       [
         mode,
+        ...latexmkInstallerArgs(options.toolchain, options.source.engine),
         '-norc',
         '-interaction=nonstopmode',
         '-halt-on-error',
@@ -222,6 +225,7 @@ export async function compileLatex(options: CompileOptions): Promise<LatexBuildR
       buildDir: options.buildDir,
       jobName,
       engine: executable,
+      engineName: engine,
       toolchain: options.toolchain,
       run,
     });
@@ -251,10 +255,12 @@ async function directBuild(options: {
   buildDir: string;
   jobName: string;
   engine: string;
+  engineName: LatexEngine;
   toolchain: LatexToolchain;
   run: (file: string, args: string[], cwd: string) => Promise<LatexCommandResult>;
 }): Promise<void> {
   const engineArgs = [
+    ...installerArgs(options.toolchain, options.engineName),
     '-interaction=nonstopmode',
     '-halt-on-error',
     '-file-line-error',
@@ -318,6 +324,22 @@ function auxiliaryState(buildDir: string, jobName: string): string {
     hash.update('\0');
   }
   return hash.digest('hex');
+}
+
+/** MiKTeX's package installer switched off for one of its engines (toolchain.miktex). */
+function installerArgs(toolchain: LatexToolchain, engine: LatexEngine): string[] {
+  return toolchain.miktex?.includes(engine) ? ['--disable-installer'] : [];
+}
+
+/**
+ * The same for the engine latexmk runs in `mode`, through latexmk's command
+ * option for it: latexmk looks the engine up on the build's Path, which is
+ * the search path the engine was discovered on.
+ */
+function latexmkInstallerArgs(toolchain: LatexToolchain, requested?: LatexEngine): string[] {
+  const engine = requested ?? 'pdflatex';
+  if (installerArgs(toolchain, engine).length === 0) return [];
+  return [`-${engine}=${engine} --disable-installer %O %S`];
 }
 
 function latexmkMode(engine?: LatexEngine): '-pdf' | '-pdfxe' | '-pdflua' {
