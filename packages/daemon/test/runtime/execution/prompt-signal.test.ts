@@ -3,15 +3,18 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RuntimeLaunch } from '@puddle/shared';
+import type { AgentPromptSignal, RuntimeLaunch } from '@puddle/shared';
+import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
+import { prepareClaudeInteractive } from '../../../src/agents/claude-code/control.js';
 import { RuntimeAgent } from '../../../src/runtime/execution/agent.js';
 import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 
 /**
- * Prompt hook signals reaching an owner (roadmap chat-mode C21). The owner
- * holds no prompt state before C22, so it accepts the signal and changes
- * nothing. A fake `claude` on the launch PATH only, never the real binary.
+ * Prompt hook signals reaching an owner (roadmap chat-mode C21 and C22). The
+ * agent forwards a prompt signal for its own conversation, and reports the end
+ * of every prompt at a turn boundary or a native switch. A fake `claude` on the
+ * launch PATH only, never the real binary.
  */
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -19,7 +22,13 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function claudeAgent(version: string) {
+/** Claude with a prompt hook gate the fake version passes, as a checked R12 would set. */
+const gatedClaude: AgentAdapter = {
+  ...claudeCode,
+  prepareLifecycleLaunch: (context) => prepareClaudeInteractive(context, [2, 1, 300]),
+};
+
+async function claudeAgent(version: string, adapter: AgentAdapter = claudeCode) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-runtime-prompt-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const bin = join(home, 'bin');
@@ -50,11 +59,13 @@ async function claudeAgent(version: string) {
     },
   };
   mkdirSync(runtimeDirectory(home, launch.identity.runtime_id), { recursive: true, mode: 0o700 });
-  const agent = new RuntimeAgent(home, launch, claudeCode, {
+  const prompts: Array<AgentPromptSignal | null> = [];
+  const agent = new RuntimeAgent(home, launch, adapter, {
     writeInput() {},
     lifecycle() {},
     state() {},
     limit() {},
+    prompt: (signal) => prompts.push(signal),
     collision() {
       throw new Error('Unexpected collision');
     },
@@ -74,39 +85,137 @@ async function claudeAgent(version: string) {
     JSON.parse(readFileSync(join(config, 'settings.json'), 'utf8')) as {
       hooks?: Record<string, unknown>;
     };
-  return { agent, send, settings };
+  const ref = randomUUID();
+  expect(
+    await send({ event: 'session_start', agent_session_ref: ref, cwd: home, source: 'startup' }),
+  ).toBe(204);
+  return { agent, send, settings, prompts, ref, home };
 }
 
+const bash = {
+  event: 'prompt_open',
+  tool_name: 'Bash',
+  input_sha256: 'a'.repeat(64),
+  preview_tool: 'Bash',
+  preview_command: 'ls',
+  fingerprint: 'ls',
+};
+
 describe('runtime owner prompt signals', () => {
-  it('installs no prompt hooks while no checked version is pinned (fact R12)', async () => {
-    const { settings } = await claudeAgent('2.1.303');
+  it('installs no prompt hooks and keeps no prompt while no checked version is pinned (fact R12)', async () => {
+    const { agent, send, settings, prompts, ref } = await claudeAgent('2.1.303');
     const hooks = settings().hooks ?? {};
     expect(hooks['Stop']).toBeDefined();
     expect(hooks['PermissionRequest']).toBeUndefined();
     expect(hooks['PermissionDenied']).toBeUndefined();
     expect(hooks['PostToolUseFailure']).toBeUndefined();
-  });
-
-  it('accepts a prompt signal without changing status', async () => {
-    const { agent, send } = await claudeAgent('2.1.303');
-    const ref = randomUUID();
-    expect(
-      await send({ event: 'session_start', agent_session_ref: ref, cwd: '/x', source: 'startup' }),
-    ).toBe(204);
+    // Without its hooks the owner cannot know prompts, so it says nothing about them.
+    expect(agent.state().prompt_events).toBeUndefined();
     const before = agent.state().status;
-    expect(
-      await send({
-        event: 'prompt_open',
-        agent_session_ref: ref,
-        tool_name: 'Bash',
-        preview_tool: 'Bash',
-        preview_command: 'ls',
-        fingerprint: 'ls',
-      }),
-    ).toBe(204);
+    expect(await send({ ...bash, agent_session_ref: ref })).toBe(204);
     expect(await send({ event: 'prompt_notice', agent_session_ref: ref })).toBe(204);
     expect(agent.state().status).toBe(before);
+    expect(prompts).toEqual([]);
     // A malformed prompt signal is refused like any other.
     expect(await send({ event: 'prompt_open', agent_session_ref: ref, reason: 'x' })).toBe(400);
+  });
+
+  it('forwards prompt signals for its own conversation once the hooks are installed', async () => {
+    const { agent, send, settings, prompts, ref } = await claudeAgent('2.1.303', gatedClaude);
+    expect(settings().hooks?.['PermissionRequest']).toBeDefined();
+    expect(agent.state().prompt_events).toBe(1);
+    const before = agent.state().status;
+    expect(await send({ ...bash, agent_session_ref: ref })).toBe(204);
+    expect(prompts).toEqual([expect.objectContaining({ event: 'prompt_open', fingerprint: 'ls' })]);
+    // A prompt does not change the status: the notification hook does that.
+    expect(agent.state().status).toBe(before);
+    // A late hook from another conversation says nothing about this one.
+    expect(await send({ ...bash, agent_session_ref: 'other-conversation' })).toBe(204);
+    const elsewhere = { event: 'prompt_notice', agent_session_ref: 'other-conversation' };
+    expect(await send(elsewhere)).toBe(204);
+    expect(prompts).toHaveLength(1);
+    expect(await send({ event: 'prompt_notice', agent_session_ref: ref })).toBe(204);
+    expect(
+      await send({
+        event: 'prompt_close',
+        agent_session_ref: ref,
+        tool_name: 'Bash',
+        input_sha256: 'a'.repeat(64),
+        reason: 'done',
+      }),
+    ).toBe(204);
+    expect(prompts.map((signal) => signal?.event)).toEqual([
+      'prompt_open',
+      'prompt_notice',
+      'prompt_close',
+    ]);
+  });
+
+  it('ends the prompt on UserPromptSubmit and Stop, never on PreToolUse or a notification', async () => {
+    const { send, prompts, ref } = await claudeAgent('2.1.303', gatedClaude);
+    const events = () => prompts.map((signal) => signal?.event ?? null);
+    // Nothing was open, so a turn boundary reports nothing.
+    const first = { agent_session_ref: ref, turn_id: randomUUID() };
+    expect(await send({ ...first, event: 'turn_start', prompt_hash: 'a'.repeat(64) })).toBe(204);
+    expect(prompts).toEqual([]);
+    expect(await send({ ...bash, agent_session_ref: ref })).toBe(204);
+    // Status hooks carry no event name: PreToolUse and UserPromptSubmit both say
+    // `working`, and Stop and the permission notification both say
+    // `waiting_input`, so neither may end a prompt.
+    expect(await send({ state: 'working' })).toBe(204);
+    expect(await send({ state: 'waiting_input' })).toBe(204);
+    expect(events()).toEqual(['prompt_open']);
+    // Stop ends it.
+    expect(await send({ ...first, event: 'turn_complete', reply: 'Done' })).toBe(204);
+    expect(events()).toEqual(['prompt_open', null]);
+    // UserPromptSubmit ends it.
+    expect(await send({ event: 'prompt_notice', agent_session_ref: ref })).toBe(204);
+    const failed = { agent_session_ref: ref, turn_id: randomUUID() };
+    expect(await send({ ...failed, event: 'turn_start', prompt_hash: 'c'.repeat(64) })).toBe(204);
+    expect(events()).toEqual(['prompt_open', null, 'prompt_notice', null]);
+    // StopFailure ends it.
+    expect(await send({ ...bash, agent_session_ref: ref })).toBe(204);
+    expect(await send({ ...failed, event: 'turn_failed', error: 'Cancelled' })).toBe(204);
+    expect(events()).toEqual(['prompt_open', null, 'prompt_notice', null, 'prompt_open', null]);
+    // A turn of another conversation leaves this one's prompt alone.
+    expect(await send({ ...bash, agent_session_ref: ref })).toBe(204);
+    expect(
+      await send({
+        agent_session_ref: 'other-conversation',
+        turn_id: randomUUID(),
+        event: 'turn_complete',
+        reply: 'Late',
+      }),
+    ).toBe(204);
+    expect(events().at(-1)).toBe('prompt_open');
+  });
+
+  it('ends the prompt on a native switch and at the end of its conversation', async () => {
+    const { send, prompts, ref, home } = await claudeAgent('2.1.303', gatedClaude);
+    const events = () => prompts.map((signal) => signal?.event ?? null);
+    expect(await send({ ...bash, agent_session_ref: ref })).toBe(204);
+    // The end of another conversation changes nothing here.
+    expect(
+      await send({
+        event: 'session_end',
+        agent_session_ref: 'previous',
+        cwd: home,
+        source: 'exit',
+      }),
+    ).toBe(204);
+    expect(events()).toEqual(['prompt_open']);
+    const next = randomUUID();
+    expect(
+      await send({ event: 'session_start', agent_session_ref: next, cwd: home, source: 'clear' }),
+    ).toBe(204);
+    expect(events()).toEqual(['prompt_open', null]);
+    // A prompt from the conversation that was switched away from is no longer forwarded.
+    expect(await send({ ...bash, agent_session_ref: ref })).toBe(204);
+    expect(events()).toEqual(['prompt_open', null]);
+    expect(await send({ ...bash, agent_session_ref: next })).toBe(204);
+    expect(
+      await send({ event: 'session_end', agent_session_ref: next, cwd: home, source: 'exit' }),
+    ).toBe(204);
+    expect(events()).toEqual(['prompt_open', null, 'prompt_open', null]);
   });
 });

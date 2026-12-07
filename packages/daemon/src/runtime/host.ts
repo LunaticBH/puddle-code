@@ -47,6 +47,7 @@ import { RuntimeSegments } from './state/segments.js';
 import { TerminalTheme } from '../pty/terminal-theme.js';
 import { RuntimeAttentionState } from './state/attention.js';
 import { RuntimeLimitState, type RuntimeLimit } from './state/limit.js';
+import { RuntimePromptState } from './state/prompt.js';
 import { TerminalAgentMonitor } from '../sessions/terminal-agent-monitor.js';
 import { TerminalProcessReader } from '../pty/foreground-process.js';
 import { RuntimeTitles } from './state/titles.js';
@@ -89,6 +90,14 @@ export class RuntimeHost {
    */
   private readonly limits = new RuntimeLimitState((limit) =>
     this.event({ t: 'limit-state', cursor: ++this.eventCursor, limit }),
+  );
+  /**
+   * The one open permission prompt, from the provider's prompt hooks (roadmap
+   * chat-mode C22). Announced like the limit, held in memory only, and ended by
+   * the agent's own exit as well as a deliberate stop.
+   */
+  private readonly prompts = new RuntimePromptState((prompt) =>
+    this.event({ t: 'prompt-state', cursor: ++this.eventCursor, prompt }),
   );
   private expectedExit = false;
   private terminalAgents: TerminalAgentMonitor | null = null;
@@ -226,6 +235,10 @@ export class RuntimeHost {
               if (source) host.limits.reached(host.segments.state().current.id, source);
               else host.limits.clear();
             },
+            prompt: (signal) => {
+              if (signal) host.prompts.signal(host.segments.state().current.id, signal);
+              else host.prompts.clear();
+            },
             screen: () => host.ptys.statusOutput(id),
             nativeTurnGap: (ref, turn) => host.nativeTurns?.unmatched(ref, turn),
             nativeTurn: (event) => {
@@ -266,6 +279,7 @@ export class RuntimeHost {
               if (binding.previous_segment_id !== null) {
                 host.attention.clear();
                 host.limits.clear();
+                host.prompts.clear();
               }
               host.persistState();
             },
@@ -331,6 +345,7 @@ export class RuntimeHost {
       theme: this.theme.colours(),
       attention: this.attention.get(),
       limit: this.limits.get(),
+      prompt: this.prompts.get(),
       terminal_agent:
         this.terminalAgents?.get(
           this.launch.identity.runtime_id,
@@ -496,6 +511,8 @@ export class RuntimeHost {
     if (!terminal) return;
     terminal.pid = null;
     terminal.exit_code = event.exitCode;
+    // Unlike a limit, a prompt never outlives the dialog's own process.
+    if (event.term === 'agent') this.prompts.clear();
     if (event.term === 'agent' && this.agent && !this.expectedExit)
       this.attention.exited(this.segments.state().current.id);
     if (event.term === 'agent' && this.terminalAgents) {
@@ -522,6 +539,7 @@ export class RuntimeHost {
       event.t !== 'agent-state' &&
       event.t !== 'attention-state' &&
       event.t !== 'limit-state' &&
+      event.t !== 'prompt-state' &&
       event.t !== 'terminal-agent-state'
     ) {
       if (reservation) reservation.append(event);
@@ -988,6 +1006,7 @@ export class RuntimeHost {
           this.expectedExit = true;
           this.attention.clear();
           this.limits.clear();
+          this.prompts.clear();
         }
         this.ptys.kill(stream, request.term);
         break;
@@ -1002,6 +1021,7 @@ export class RuntimeHost {
   stop(expected = true): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.ptys.beginShutdown();
+    this.prompts.clear();
     if (expected) {
       this.expectedExit = true;
       this.attention.clear();

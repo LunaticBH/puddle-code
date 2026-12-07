@@ -105,6 +105,7 @@ Past releases: see docs/changelogs/.
 - Recognise Claude Code's `You've hit your session limit`, `weekly limit`, `Opus limit` and `Sonnet limit` messages as usage limits, read from the 2.1.303 binary.
 - Record the five-hour and weekly rate-limit windows (used percentage and reset time) from Claude's status line payload in each account's status snapshot, for owners launched from this release. The window shape was read from the 2.1.303 binary. Nothing shows them yet.
 - Add a Claude permission prompt hook helper that reports a request to the runtime owner with a bounded preview (paths and lengths for edits, never content) and never decides it. No launch installs it until a Claude Code version is checked to accept the new hook events, and win32 never does while hooks need `/bin/sh`. Owners accept its reports and hold no prompt state yet (chat mode C21).
+- Keep the one open permission prompt in the runtime owner when its launch installed prompt hooks, with an owner-minted id, the fingerprint and the bounded preview, in owner memory only. A matching close, the next turn, the end of a turn, a conversation switch, the agent's exit and a stop end it, a tool call does not. The owner reports it in its state with the `prompt_events: 1` capability and announces each change, without a runtime protocol bump (chat mode C22).
 
 #### Fixed
 

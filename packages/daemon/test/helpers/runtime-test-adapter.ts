@@ -116,6 +116,8 @@ async function prepare(context: LifecycleLaunchContext) {
     control,
     sidecarPids: [child.pid!],
     hiddenPorts: [ready.port],
+    // As if prompt hooks were installed for this launch (roadmap chat-mode C22).
+    ...(context.env?.['PUDDLE_TEST_PROMPTS'] === '1' ? { promptEvents: true } : {}),
     async dispose() {
       control.dispose();
       if (child.exitCode !== null || child.signalCode !== null) return;

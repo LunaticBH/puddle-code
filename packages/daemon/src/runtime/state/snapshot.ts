@@ -17,6 +17,9 @@ export class RuntimeStateFile {
   }
   write(state: RuntimeState): void {
     privatePath(this.directory, true);
-    this.files.write(join(this.directory, 'state.json'), JSON.stringify(state) + '\n');
+    // An open prompt's preview is held in owner memory only (roadmap chat-mode
+    // 3.10), and a prompt never survives its owner, so the record leaves it out.
+    const { prompt: _prompt, ...record } = state;
+    this.files.write(join(this.directory, 'state.json'), JSON.stringify(record) + '\n');
   }
 }

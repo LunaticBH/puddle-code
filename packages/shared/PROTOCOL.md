@@ -27,10 +27,23 @@ flat object with `event` set to `prompt_open`, `prompt_close` or `prompt_notice`
 `agent_session_ref`, and optional `tool_name`, `input_sha256`, `input_bytes`, `reason`,
 `preview_tool`, `preview_command`, `preview_paths`, `preview_paths_rest`, `preview_bytes`,
 `preview_target`, `preview_keys` and `fingerprint`. Every preview field is a bounded
-string, at most 2 KiB together (`AGENT_PROMPT_LIMITS`). An owner from this release accepts
-it with 204 and changes nothing yet. An older owner answers 400, the daemon's own endpoint
-answers 404, and the helper ignores both. No member of the union changes, and no runtime
-or application version changes.
+string, at most 2 KiB together (`AGENT_PROMPT_LIMITS`). An owner from C21 accepts it with
+204 and changes nothing (C22 below adds prompt state). An older owner answers 400, the
+daemon's own endpoint answers 404, and the helper ignores both. No member of the union
+changes, and no runtime or application version changes.
+
+Unversioned, on 28.49 and runtime 1.2 (chat mode C22): an owner whose launch installed
+prompt hooks sets `prompt_events: 1` in its agent state and reports the one permission
+prompt it believes is open as the optional `prompt` field of its state,
+`runtimePromptSchema`: `{id, segment_id, opened_at, kind, tool_name?, input_sha256?,
+input_bytes?, preview, fingerprint?}`, or null when none is open. `kind` is `permission` or
+`notice`, and a kind this parser does not know reads as `notice`. `preview` holds the
+signal's `preview_*` strings without the prefix, within the same 2 KiB bound. It announces
+each change with a `prompt-state` event that is not journaled, like `limit-state`, and
+never writes the field to its state file. Without `prompt_events` prompts are unknown, not
+absent. An older daemon strips the field and ignores the event, and a newer daemon reads an
+owner that omits them as one that cannot report prompts. No runtime protocol bump,
+following the limit entry above.
 
 Unversioned, on 28.40: `POST /api/sessions`, `POST /api/sessions/:id/resume`,
 `POST /api/sessions/:id/runtime/restart` and `POST /api/sessions/:id/migrate` can

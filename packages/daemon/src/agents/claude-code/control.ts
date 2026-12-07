@@ -5,7 +5,7 @@ import {
 } from './jobs/hooks.js';
 import { join } from 'node:path';
 import { updateJsonFile } from '../accounts/json-file.js';
-import type { LifecycleLaunchContext } from '../adapter.js';
+import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
@@ -16,6 +16,7 @@ import {
   installClaudePromptHelper,
   mergeClaudePromptHooks,
   removeClaudePromptHooks,
+  type ClaudeVersion,
 } from './prompt-hooks.js';
 
 /** Native UserPromptSubmit/Stop payloads, Claude Code 2.1.300 hook contract. */
@@ -75,7 +76,19 @@ export function installClaudeTurnHooks(
   );
 }
 
-export async function prepareClaudeInteractive(context: LifecycleLaunchContext) {
+/**
+ * `promptGate` is the first version given prompt hooks. Only tests pass one, to
+ * stand in for the version fact R12 will pin. With the hooks installed the
+ * resource sets `promptEvents`, and the owner ends a prompt at the next
+ * UserPromptSubmit, Stop or StopFailure turn hook. Which hooks Claude fires after
+ * an approve, a deny or a long wait is unconfirmed (fact R10): the matching
+ * `PostToolUse`, `PostToolUseFailure` or `PermissionDenied` close is expected,
+ * and a missing one leaves the prompt open until the turn ends.
+ */
+export async function prepareClaudeInteractive(
+  context: LifecycleLaunchContext,
+  promptGate: ClaudeVersion | null = CLAUDE_PROMPT_HOOKS_FROM,
+): Promise<LifecycleLaunchResource> {
   const job = await prepareClaudeJob(context);
   if (job) return job;
   const supports = (minimum: readonly [number, number, number]) =>
@@ -95,12 +108,10 @@ export async function prepareClaudeInteractive(context: LifecycleLaunchContext) 
     throw new Error('Claude Code lifecycle hooks are unavailable');
   }
   // Every check that can refuse runs before anything is written.
-  const prompts = await claudePromptHooksWanted(
-    CLAUDE_PROMPT_HOOKS_FROM,
-    process.platform,
-    supports,
-  );
+  const prompts = await claudePromptHooksWanted(promptGate, process.platform, supports);
   // StopFailure is version-gated; older normal TUIs keep their existing hooks.
   installClaudeTurnHooks(context.account.config_dir, { prompts });
-  return interactiveResource(context, context.account.config_dir, '\x1b');
+  const resource = interactiveResource(context, context.account.config_dir, '\x1b');
+  // The owner keeps prompt state only when the hooks that report it are installed.
+  return prompts ? { ...resource, promptEvents: true } : resource;
 }

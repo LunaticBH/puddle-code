@@ -1,0 +1,157 @@
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { runtimePromptSchema, type AgentPromptSignal } from '@puddle/shared';
+import { RuntimePromptState } from '../../../src/runtime/state/prompt.js';
+
+const ref = randomUUID();
+const open = (fields: Partial<AgentPromptSignal> = {}): AgentPromptSignal => ({
+  nonce: 'n'.repeat(32),
+  event: 'prompt_open',
+  agent_session_ref: ref,
+  tool_name: 'Bash',
+  input_sha256: 'a'.repeat(64),
+  input_bytes: 42,
+  preview_tool: 'Bash',
+  preview_command: 'rm -rf build',
+  fingerprint: 'rm -rf build',
+  ...fields,
+});
+const close = (fields: Partial<AgentPromptSignal> = {}): AgentPromptSignal => ({
+  nonce: 'n'.repeat(32),
+  event: 'prompt_close',
+  agent_session_ref: ref,
+  tool_name: 'Bash',
+  input_sha256: 'a'.repeat(64),
+  reason: 'done',
+  ...fields,
+});
+const notice: AgentPromptSignal = {
+  nonce: 'n'.repeat(32),
+  event: 'prompt_notice',
+  agent_session_ref: ref,
+};
+
+describe('runtime prompt state', () => {
+  it('opens one prompt with a fresh id and keeps its fingerprint and preview', () => {
+    const changes: unknown[] = [];
+    const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
+    expect(prompts.get()).toBeNull();
+    const segment = randomUUID();
+    prompts.signal(segment, open());
+    const first = prompts.get();
+    expect(first).toEqual({
+      id: expect.any(String),
+      segment_id: segment,
+      opened_at: expect.any(String),
+      kind: 'permission',
+      tool_name: 'Bash',
+      input_sha256: 'a'.repeat(64),
+      input_bytes: 42,
+      preview: { tool: 'Bash', command: 'rm -rf build' },
+      fingerprint: 'rm -rf build',
+    });
+    // The state carries exactly what the runtime protocol admits.
+    expect(runtimePromptSchema.parse(first)).toEqual(first);
+    expect(first!.id).not.toBe(segment);
+    expect(Date.parse(first!.opened_at)).not.toBeNaN();
+    expect(changes).toEqual([first]);
+    // Neither the nonce nor the session ref is kept.
+    expect(JSON.stringify(first)).not.toContain('nnnn');
+    expect(JSON.stringify(first)).not.toContain(ref);
+  });
+
+  it('replaces the open prompt with a new id on a second open, even an identical one', () => {
+    const changes: unknown[] = [];
+    const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
+    const segment = randomUUID();
+    prompts.signal(segment, open());
+    const first = prompts.get()!;
+    prompts.signal(segment, open());
+    const second = prompts.get()!;
+    expect(second.id).not.toBe(first.id);
+    prompts.signal(
+      segment,
+      open({
+        tool_name: 'Write',
+        input_sha256: 'b'.repeat(64),
+        preview_tool: 'Write',
+        preview_command: undefined,
+        preview_paths: 'src/a.ts',
+        preview_bytes: '12',
+        fingerprint: 'src/a.ts',
+      }),
+    );
+    const third = prompts.get()!;
+    expect(third).toMatchObject({
+      tool_name: 'Write',
+      preview: { tool: 'Write', paths: 'src/a.ts', bytes: '12' },
+      fingerprint: 'src/a.ts',
+    });
+    expect(third.preview).not.toHaveProperty('command');
+    expect(changes).toEqual([first, second, third]);
+  });
+
+  it('clears on a close for the same call and keeps it on any other close', () => {
+    const changes: unknown[] = [];
+    const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
+    prompts.signal(randomUUID(), open());
+    const held = prompts.get();
+    prompts.signal(randomUUID(), close({ input_sha256: 'c'.repeat(64) }));
+    prompts.signal(randomUUID(), close({ tool_name: 'Read' }));
+    prompts.signal(randomUUID(), close({ input_sha256: undefined }));
+    prompts.signal(randomUUID(), close({ tool_name: undefined }));
+    expect(prompts.get()).toEqual(held);
+    expect(changes).toHaveLength(1);
+    for (const reason of ['done', 'failed', 'denied'] as const) {
+      prompts.signal(randomUUID(), open());
+      prompts.signal(randomUUID(), close({ reason }));
+      expect(prompts.get()).toBeNull();
+    }
+    expect(changes.at(-1)).toBeNull();
+  });
+
+  it('opens a notice only when no prompt is open, and a close never matches a notice', () => {
+    const changes: unknown[] = [];
+    const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
+    const segment = randomUUID();
+    prompts.signal(segment, notice);
+    const generic = prompts.get();
+    expect(generic).toEqual({
+      id: expect.any(String),
+      segment_id: segment,
+      opened_at: expect.any(String),
+      kind: 'notice',
+      preview: {},
+    });
+    expect(runtimePromptSchema.parse(generic)).toEqual(generic);
+    // A second notice is the same dialog, not a new one.
+    prompts.signal(segment, notice);
+    expect(prompts.get()).toEqual(generic);
+    // A close names a call the notice does not know, so it cannot match.
+    prompts.signal(segment, close());
+    expect(prompts.get()).toEqual(generic);
+    // A described open replaces the generic one.
+    prompts.signal(segment, open());
+    const described = prompts.get()!;
+    expect(described.kind).toBe('permission');
+    prompts.signal(segment, notice);
+    expect(prompts.get()).toEqual(described);
+    expect(changes).toEqual([generic, described]);
+  });
+
+  it('clears once and returns copies that callers cannot change', () => {
+    const changes: unknown[] = [];
+    const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
+    prompts.clear();
+    expect(changes).toEqual([]);
+    prompts.signal(randomUUID(), open());
+    const copy = prompts.get()!;
+    copy.preview.command = 'changed';
+    copy.fingerprint = 'changed';
+    expect(prompts.get()!.preview.command).toBe('rm -rf build');
+    expect(prompts.get()!.fingerprint).toBe('rm -rf build');
+    prompts.clear();
+    prompts.clear();
+    expect(changes).toEqual([expect.anything(), null]);
+  });
+});

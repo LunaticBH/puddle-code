@@ -68,6 +68,56 @@ const boundedText = (bytes: number) =>
     .max(bytes)
     .refine((value) => utf8Bytes(value) <= bytes);
 
+/** The digest of the sorted-key tool input, as the transcript's `tool_call.input_sha256`. */
+export const agentPromptInputDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+/** The start of the command or first path, to check against the dialog on screen. */
+export const agentPromptFingerprintSchema = z
+  .string()
+  .max(AGENT_PROMPT_LIMITS.fingerprintChars * 2)
+  .refine((value) => Array.from(value).length <= AGENT_PROMPT_LIMITS.fingerprintChars);
+
+const previewFields = {
+  preview_tool: boundedText(AGENT_PROMPT_LIMITS.toolBytes).optional(),
+  preview_command: boundedText(AGENT_PROMPT_LIMITS.commandBytes).optional(),
+  /** Paths joined with newlines. */
+  preview_paths: boundedText(AGENT_PROMPT_LIMITS.pathsBytes).optional(),
+  /** How many paths did not fit, as decimal digits. */
+  preview_paths_rest: z
+    .string()
+    .regex(/^[0-9]{1,9}$/)
+    .optional(),
+  /** One byte length per shown path, joined with newlines. */
+  preview_bytes: boundedText(AGENT_PROMPT_LIMITS.lengthsBytes).optional(),
+  /** A URL, search query or pattern. */
+  preview_target: boundedText(AGENT_PROMPT_LIMITS.targetBytes).optional(),
+  /** Top-level input key names joined with commas. */
+  preview_keys: boundedText(AGENT_PROMPT_LIMITS.keysBytes).optional(),
+};
+
+const previewWithin = (values: Record<string, unknown>) =>
+  Object.values(values).reduce<number>(
+    (sum, value) => sum + (value === undefined ? 0 : utf8Bytes(String(value))),
+    0,
+  ) <= AGENT_PROMPT_LIMITS.previewBytes;
+
+/**
+ * The same preview as an open prompt signal carries, without the `preview_`
+ * prefix, for owner state (roadmap chat-mode C22). At most 2 KiB together.
+ */
+export const agentPromptPreviewSchema = z
+  .object({
+    tool: previewFields.preview_tool,
+    command: previewFields.preview_command,
+    paths: previewFields.preview_paths,
+    paths_rest: previewFields.preview_paths_rest,
+    bytes: previewFields.preview_bytes,
+    target: previewFields.preview_target,
+    keys: previewFields.preview_keys,
+  })
+  .refine((preview) => previewWithin(preview));
+export type AgentPromptPreview = z.infer<typeof agentPromptPreviewSchema>;
+
 /**
  * A permission request reported by an adapter's non-blocking prompt hook (roadmap
  * chat-mode 3.10). It never decides anything: the agent's own dialog stays the
@@ -84,40 +134,16 @@ export const agentPromptSignalSchema = z
     event: z.enum(['prompt_open', 'prompt_close', 'prompt_notice']),
     agent_session_ref: z.string().min(1).max(200),
     tool_name: z.string().min(1).max(AGENT_PROMPT_LIMITS.toolBytes).optional(),
-    input_sha256: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
+    input_sha256: agentPromptInputDigestSchema.optional(),
     input_bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     reason: z.enum(['done', 'failed', 'denied']).optional(),
-    preview_tool: boundedText(AGENT_PROMPT_LIMITS.toolBytes).optional(),
-    preview_command: boundedText(AGENT_PROMPT_LIMITS.commandBytes).optional(),
-    /** Paths joined with newlines. */
-    preview_paths: boundedText(AGENT_PROMPT_LIMITS.pathsBytes).optional(),
-    /** How many paths did not fit, as decimal digits. */
-    preview_paths_rest: z
-      .string()
-      .regex(/^[0-9]{1,9}$/)
-      .optional(),
-    /** One byte length per shown path, joined with newlines. */
-    preview_bytes: boundedText(AGENT_PROMPT_LIMITS.lengthsBytes).optional(),
-    /** A URL, search query or pattern. */
-    preview_target: boundedText(AGENT_PROMPT_LIMITS.targetBytes).optional(),
-    /** Top-level input key names joined with commas. */
-    preview_keys: boundedText(AGENT_PROMPT_LIMITS.keysBytes).optional(),
-    /** The start of the command or first path, to check against the dialog on screen. */
-    fingerprint: z
-      .string()
-      .max(AGENT_PROMPT_LIMITS.fingerprintChars * 2)
-      .refine((value) => Array.from(value).length <= AGENT_PROMPT_LIMITS.fingerprintChars)
-      .optional(),
+    ...previewFields,
+    fingerprint: agentPromptFingerprintSchema.optional(),
   })
-  .refine(
-    (signal) =>
-      Object.entries(signal)
-        .filter(([key]) => key.startsWith('preview_'))
-        .reduce((sum, [, value]) => sum + utf8Bytes(String(value)), 0) <=
-      AGENT_PROMPT_LIMITS.previewBytes,
+  .refine((signal) =>
+    previewWithin(
+      Object.fromEntries(Object.entries(signal).filter(([key]) => key.startsWith('preview_'))),
+    ),
   );
 export type AgentPromptSignal = z.infer<typeof agentPromptSignalSchema>;
 

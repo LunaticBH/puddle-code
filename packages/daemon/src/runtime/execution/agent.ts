@@ -3,6 +3,7 @@ import {
   isAgentPromptSignal,
   runtimeAgentStateSchema,
   runtimeLifecycleSchema,
+  type AgentPromptSignal,
   type AgentSignalRequest,
   type AgentNativeTurn,
   type RuntimeAgentState,
@@ -23,6 +24,11 @@ import type { RuntimeLimitSource } from '../state/limit.js';
 interface AgentObservers {
   /** The owner's usage-limit evidence changed, or null when it cleared. */
   limit?(source: RuntimeLimitSource | null): void;
+  /**
+   * A prompt hook signal for the current conversation, or null when any open
+   * prompt has ended: a turn boundary, a native switch or the conversation's end.
+   */
+  prompt?(signal: AgentPromptSignal | null): void;
   nativeTurn?(event: AgentNativeTurn): void;
   nativeTurnGap?(ref: string, turn: string): void;
   screen?(): Promise<string>;
@@ -46,6 +52,8 @@ export class RuntimeAgent {
   private ref: string | null = null;
   private signalled = false;
   private limit: RuntimeLimitSource | null = null;
+  /** An open or notice was reported since the last end of prompts. */
+  private promptReported = false;
   private closed = false;
   private retainedSidecars: number[] = [];
 
@@ -129,6 +137,8 @@ export class RuntimeAgent {
           bufferAllowance: this.bufferAllowance,
           reportLifecycleUnavailable: () => {
             if (this.lifecycleUnavailable) return;
+            // Prompts are no longer known once exact delivery is lost.
+            this.endPrompt();
             this.lifecycleUnavailable = true;
             this.nativeSync = 'fallback';
             this.publish();
@@ -215,6 +225,7 @@ export class RuntimeAgent {
       this.adapter.statusPatterns.limitFailure?.length
         ? { limit_events: 1 }
         : {}),
+      ...(this.promptEvents() ? { prompt_events: 1 } : {}),
       native_sync: this.nativeSync,
       status: this.status,
       agent_session_ref: this.ref,
@@ -239,16 +250,28 @@ export class RuntimeAgent {
 
   private receive(signal: AgentSignalRequest): boolean {
     if (this.closed) return false;
-    // Prompt hooks report and never decide. The owner keeps no prompt state yet
-    // (roadmap chat-mode C22), so it accepts the report and changes nothing.
-    if (isAgentPromptSignal(signal)) return true;
+    // Prompt hooks report and never decide (roadmap chat-mode 3.10). Without the
+    // launch's prompt hooks nothing can end a prompt reliably, so none is kept,
+    // and a late hook from a previous conversation says nothing about this one.
+    if (isAgentPromptSignal(signal)) {
+      if (this.promptEvents() && signal.agent_session_ref === this.ref) {
+        if (signal.event !== 'prompt_close') this.promptReported = true;
+        this.observers.prompt!(signal);
+      }
+      return true;
+    }
     if ('state' in signal) {
       // With turn control, status hooks also fire mid-turn (Claude's PreToolUse),
-      // so only an accepted turn start counts as new work there.
+      // so only an accepted turn start counts as new work there. A status names
+      // no hook event (PreToolUse and UserPromptSubmit both say `working`), so it
+      // never ends a prompt.
       this.signalStatus(signal.state, this.resource?.control?.signal === undefined);
       return true;
     }
     if ('turn_id' in signal) {
+      // A turn's start (UserPromptSubmit) or end (Stop, StopFailure) means no
+      // permission dialog of this conversation is still waiting.
+      if (signal.agent_session_ref === this.ref) this.endPrompt();
       const state = this.resource?.control?.signal?.(signal);
       // The control returns nothing for a repeated start of the running turn.
       if (state)
@@ -278,6 +301,7 @@ export class RuntimeAgent {
       lifecycle.agent_session_ref !== this.ref
     )
       return true;
+    if (lifecycle.event === 'session_end') this.endPrompt();
     if (lifecycle.event === 'session_start' && lifecycle.agent_session_ref !== this.ref) {
       const ref = lifecycle.agent_session_ref!;
       if (!this.claim.switch(ref)) {
@@ -287,6 +311,7 @@ export class RuntimeAgent {
       this.ref = ref;
       // A native switch starts a conversation that has not hit anything yet.
       this.clearLimit();
+      this.endPrompt();
     }
     this.resource?.control?.lifecycle?.(
       lifecycle.agent_session_ref,
@@ -315,6 +340,20 @@ export class RuntimeAgent {
     if (this.closed || this.limit === source || this.limit === 'hook') return;
     this.limit = source;
     this.observers.limit?.(source);
+  }
+  /** Prompt hooks were installed for this launch and the owner keeps their state. */
+  private promptEvents(): boolean {
+    return (
+      this.resource?.promptEvents === true &&
+      !this.lifecycleUnavailable &&
+      this.observers.prompt !== undefined
+    );
+  }
+  /** Report that any open prompt ended. Only an open or a notice can have opened one. */
+  private endPrompt(): void {
+    if (!this.promptReported) return;
+    this.promptReported = false;
+    this.observers.prompt?.(null);
   }
   private clearLimit(): void {
     this.detector.rearmLimit();

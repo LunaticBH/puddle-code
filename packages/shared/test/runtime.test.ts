@@ -13,6 +13,7 @@ import {
   runtimeRetainedEventSchema,
   runtimeAttentionSchema,
   runtimeLimitSchema,
+  runtimePromptSchema,
   runtimeStateSchema,
 } from '../src/index.js';
 
@@ -115,6 +116,95 @@ describe('private runtime protocol', () => {
     });
     expect(parseRuntimeMessage({ t: 'limit-state', cursor: 6, limit: null })).toMatchObject({
       limit: null,
+    });
+  });
+  it('carries an optional open prompt that older owners simply omit', () => {
+    const runtime = randomUUID();
+    const prompt = {
+      id: randomUUID(),
+      segment_id: runtime,
+      opened_at: new Date().toISOString(),
+      kind: 'permission',
+      tool_name: 'Bash',
+      input_sha256: 'a'.repeat(64),
+      input_bytes: 20,
+      preview: { tool: 'Bash', command: 'ls -la' },
+      fingerprint: 'ls -la',
+    };
+    expect(runtimePromptSchema.parse(prompt)).toEqual(prompt);
+    expect(runtimePromptSchema.safeParse({ ...prompt, id: 'any' }).success).toBe(false);
+    expect(runtimePromptSchema.safeParse({ ...prompt, opened_at: 'now' }).success).toBe(false);
+    expect(runtimePromptSchema.safeParse({ ...prompt, input_sha256: 'x' }).success).toBe(false);
+    // The preview keeps the signal's bounds: at most 2 KiB of preview text together.
+    const preview = { command: 'a'.repeat(1024), paths: 'b'.repeat(1024), target: 'c' };
+    expect(runtimePromptSchema.safeParse({ ...prompt, preview }).success).toBe(false);
+    const fingerprint = 'x'.repeat(121);
+    expect(runtimePromptSchema.safeParse({ ...prompt, fingerprint }).success).toBe(false);
+    // A kind a later owner adds reads as a notice, which offers no answer.
+    expect(runtimePromptSchema.parse({ ...prompt, kind: 'future_kind' }).kind).toBe('notice');
+    const notice = {
+      id: randomUUID(),
+      segment_id: runtime,
+      opened_at: new Date().toISOString(),
+      kind: 'notice',
+      preview: {},
+    };
+    expect(runtimePromptSchema.parse(notice)).toEqual(notice);
+    const older = {
+      identity: {
+        runtime_id: runtime,
+        incarnation: randomUUID(),
+        launch_id: randomUUID(),
+        profile_id: 'a1b2c3d4e5',
+        project_id: 'f6a7b8c9d0',
+        session_id: randomUUID(),
+        canonical_worktree_path: '/srv/project',
+      },
+      build: 'older-owner',
+      protocol: { major: 1, minor: 2 },
+      state: 'running',
+      terminals: [],
+      event_cursor: 4,
+      command_cursor: 1,
+      persistence_pending: false,
+      journal: { cursor: 4, acknowledged: 4, lost_through: 0, persistence_pending: false },
+      agent: {
+        limit_events: 1,
+        provider: 'claude-code',
+        native_sync: 'full',
+        status: 'waiting_input',
+        agent_session_ref: null,
+        control_ready: true,
+        sidecar_pids: [],
+        hidden_ports: [],
+      },
+      turn: null,
+      environment: { enabled: true, count: 0 },
+      attention: null,
+      limit: null,
+      binding: null,
+      history: {
+        current: { id: runtime, start_cursor: 0, agent_session_ref: null },
+        pending_checkpoints: 0,
+        gap: false,
+      },
+    };
+    // An owner from before prompt events parses exactly as it did.
+    expect(runtimeStateSchema.parse(older)).toEqual(older);
+    const newer = { ...older, agent: { ...older.agent, prompt_events: 1 }, prompt };
+    expect(runtimeStateSchema.parse(newer)).toEqual(newer);
+    expect(runtimeStateSchema.parse({ ...newer, prompt: null }).prompt).toBeNull();
+    expect(
+      runtimeStateSchema.safeParse({ ...newer, agent: { ...newer.agent, prompt_events: 2 } })
+        .success,
+    ).toBe(false);
+    expect(parseRuntimeMessage({ t: 'prompt-state', cursor: 5, prompt })).toEqual({
+      t: 'prompt-state',
+      cursor: 5,
+      prompt,
+    });
+    expect(parseRuntimeMessage({ t: 'prompt-state', cursor: 6, prompt: null })).toMatchObject({
+      prompt: null,
     });
   });
 

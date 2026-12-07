@@ -148,6 +148,12 @@ export interface LifecycleLaunchResource {
   sidecarPids?: number[];
   /** Internal bridge ports excluded from the user-facing port catalogue. */
   hiddenPorts?: number[];
+  /**
+   * This launch installed hooks that report permission prompts (`prompt_*`
+   * signals). Without it the owner ignores them and cannot say whether a prompt
+   * is open (roadmap chat-mode C22).
+   */
+  promptEvents?: boolean;
   /** Explicit session stop; ordinary viewer teardown must not stop a native-owned worker. */
   stop?(): Promise<void>;
   dispose(): void | Promise<void>;

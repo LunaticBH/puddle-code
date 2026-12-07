@@ -5,6 +5,12 @@ import {
   runtimeNativeTurnStatusSchema,
   runtimeTurnOriginSchema,
 } from './native-turns.js';
+import {
+  AGENT_PROMPT_LIMITS,
+  agentPromptFingerprintSchema,
+  agentPromptInputDigestSchema,
+  agentPromptPreviewSchema,
+} from '../api/agents/agent-signal.js';
 
 /** Private daemon ↔ runtime contract, independent of the application and remote protocols. */
 export const RUNTIME_PROTOCOL_VERSION = { major: 1, minor: 2 } as const;
@@ -130,6 +136,27 @@ export const runtimeLimitSchema = z.object({
 export type RuntimeLimit = z.infer<typeof runtimeLimitSchema>;
 export type RuntimeLimitSource = RuntimeLimit['source'];
 
+/**
+ * The one permission prompt an owner believes is open (roadmap chat-mode C22),
+ * held in owner memory only: never journaled or written to its state file. The
+ * owner mints `id`, since the hook payload names no tool call. `permission`
+ * describes the request from its hook signal. `notice` names no tool: a dialog
+ * is waiting but its open signal was lost or late. A kind a later owner adds
+ * reads as `notice`, which offers no answer, so it fails closed.
+ */
+export const runtimePromptSchema = z.object({
+  id,
+  segment_id: id,
+  opened_at: z.iso.datetime().max(32),
+  kind: z.enum(['permission', 'notice']).catch('notice'),
+  tool_name: z.string().min(1).max(AGENT_PROMPT_LIMITS.toolBytes).optional(),
+  input_sha256: agentPromptInputDigestSchema.optional(),
+  input_bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  preview: agentPromptPreviewSchema,
+  fingerprint: agentPromptFingerprintSchema.optional(),
+});
+export type RuntimePrompt = z.infer<typeof runtimePromptSchema>;
+
 export const runtimeSegmentSchema = z.object({
   id,
   start_cursor: sequence,
@@ -248,6 +275,11 @@ export const runtimeAgentStateSchema = z.object({
   native_turn_events: z.literal(1).optional(),
   /** The owner reports usage limits in `limit`. Older owners omit both. */
   limit_events: z.literal(1).optional(),
+  /**
+   * The owner reports permission prompts in `prompt`: its provider installed the
+   * hooks that describe them. Absent means prompts are unknown, not that none is open.
+   */
+  prompt_events: z.literal(1).optional(),
   provider: z.string().min(1).max(64),
   native_sync: z.enum(['full', 'fallback']),
   status: z.enum(['starting', 'running', 'waiting_input', 'exited']),
@@ -384,6 +416,8 @@ export const runtimeStateSchema = z.object({
   attention: runtimeAttentionSchema.nullable().optional(),
   /** Omitted by owners without `limit_events`; null means no limit known. */
   limit: runtimeLimitSchema.nullable().optional(),
+  /** Omitted by owners before prompt state; null means no prompt known to be open. */
+  prompt: runtimePromptSchema.nullable().optional(),
   /** Transient foreground hint for a terminal placement; never a native binding. */
   terminal_agent: z.string().min(1).max(64).nullable().optional(),
   binding: runtimePlacementBindingSchema.nullable(),
@@ -580,6 +614,12 @@ export const runtimeEventSchema = z.discriminatedUnion('t', [
     t: z.literal('limit-state'),
     cursor: sequence,
     limit: runtimeLimitSchema.nullable(),
+  }),
+  /** Not journaled, like limits. An older daemon ignores the unknown type. */
+  z.object({
+    t: z.literal('prompt-state'),
+    cursor: sequence,
+    prompt: runtimePromptSchema.nullable(),
   }),
   z.object({ t: z.literal('agent-state'), cursor: sequence, agent: runtimeAgentStateSchema }),
   z.object({
