@@ -2472,3 +2472,81 @@ run here. It is not explained.
 Not covered: every ssh and scp child in these tests is a Node fake. No real Windows OpenSSH client
 was started, with or without askpass. The CLI e2e project has not run on Windows. The manual steps
 listed under S4-2 and S4-3 are still open. Nothing was run on macOS.
+
+### S4-4 Proven host control and launcher pipes, shutdown, exit 75 and entry hygiene
+
+Built on top of `133745b8`. One revertible code commit, `ad89c795`, at application 28.41. It
+carries the fork's clean Windows CLI exit from `8ff93b35`.
+
+- Shared: host control `open` gains an optional `challenge`, and a new request `shutdown` asks the
+  daemon to stop. The replies `authority`, `inspection` and `error` gain an optional `proof`, and a
+  new reply `shutting_down` accepts a shutdown. `HostControlClient` takes a seventh argument, a
+  server proof. `homeHostProof(home)` gives one on Windows and nothing elsewhere. With it the
+  client sends the challenge and refuses any reply without the home's proof for scope `host`. It
+  then destroys the channel and sends nothing more. `requestHostShutdown` sends one challenged
+  `shutdown` and reports `stopping`, `unavailable`, `refused`, `foreign`, `silent`, `absent` or
+  `unsupported`. It connects only to a Windows daemon at 28.41 or later.
+- Daemon: a challenged request is answered with the proof. `shutdown` is accepted only on Windows
+  once the daemon is ready. It ends the connection with `shutting_down`, revokes the control
+  generation, runs `daemon.stop()` and exits 0. Runtime owners keep running. On Windows the control
+  pipe now closes after SQLite, because it is the home's single-instance lock. A daemon that finds
+  the pipe already served exits 75 (`DAEMON_ALREADY_ACTIVE_EXIT`). POSIX answers `shutdown` with
+  `invalid_control` and keeps its stop order.
+- CLI: `HostConnection`, `acquireHostUpdateAuthority`, local host inspection and the
+  `host-control` relay check the proof on Windows. The relay forwards nothing until the proof
+  arrives. The launcher answers a Windows `challenge` with `proven` for scope
+  `launcher-pipe:<path>`, and the client releases its stored secret only after that. A Windows
+  frontend accepts a launcher `shutdown` and answers `stopping` (`requestFrontendShutdown`).
+  `index.ts` and `pudl.ts` call `disableCurrentDirectorySearch()`. `cli/exit.ts` sets the exit
+  code on Windows and forces the exit after one second, and exits at once on POSIX.
+- Connector: `upstream.ts` and `updates/maintenance.ts` pass the proof, and the entry calls
+  `disableCurrentDirectorySearch()`.
+- The daemon's update adoption check passes the proof too.
+- PROTOCOL.md, SPEC and the CHANGELOG describe 28.41. The runtime protocol stays 1.3.
+
+Tests:
+
+- `shared/test/control/host-control-proof.test.ts`, every OS: the schemas, the POSIX `open` frame
+  byte for byte (`{"t":"open"}`), a proven Windows server, and refusals of no proof, a wrong
+  proof, another scope's proof, an error without a proof and an older protocol. Each refusal
+  writes one frame only. A silent server gets nothing more. `requestHostShutdown` never connects
+  off Windows or below 28.41, and reads proven, foreign and silent answers.
+- `daemon/test/security/host-control-proof.test.ts`, every OS (5 cases): a challenged `open` is
+  answered with the proof and an unchallenged one without it, the proof comes back before the
+  daemon is ready, a Windows daemon acknowledges `shutdown` before it stops, `shutdown` is
+  answered `invalid_control` off Windows or without a handler, and a served pipe exits 75 only on
+  Windows.
+- `daemon/test/runtime/windows-daemon.test.ts`, Windows, on the S2-9 harness: the daemon proves
+  itself to `HostControlClient`, a second daemon for the home exits 75, `shutdown` answers
+  `stopping` and the daemon exits 0 while its terminal owner keeps running, a repeat answers
+  `absent`, and the next daemon adopts the owner.
+- `cli/test/auth/proven-host.test.ts` (20 cases): inspection, the relay, the launcher (a squatter
+  never gets the secret), `hostControlProof`, `exitCli`, and on Windows `acquireAuthority` refusing
+  a squatter on the host pipe.
+- `connector/test/host-control-proof.test.ts`, Windows only because the pipe is real:
+  `RemoteMaintenance` sends only the challenged `open` to a squatter and refuses it.
+
+Gate lists: the daemon list and its mirror gained `security/host-control-proof` (334 files). The
+CLI list gained `auth/proven-host` (49 files). The connector list gained `host-control-proof` (10
+files).
+
+Run on Windows at `ad89c795`: typecheck, lint and build pass. The shared tests pass (55 files,
+461 passed, 14 skipped). The daemon gate passed in three parts: 112 files and 846 tests, 111 files
+and 976 tests, 111 files and 799 tests. The second part had 3 failures at its first run. Two are
+in `pty/conpty-helper` (the GUI programme cases: one found 1 process where it expected 2, one
+found none). One is `huddle/triggers/git/watches`, where `git init` failed. Both files passed
+when run again alone (25 of 25). `windows-daemon` and the security test pass alone (13 passed, 1
+skipped). `windows-pty-teardown.test.ts` alone passes 24 of 24. The CLI list passed in two parts
+(25 files and 221 tests, 24 files and 211 tests). The connector list passed (10 files, 52 tests).
+The guard reported only the known fake agent and conhost from `agents/agent-notifications`. No
+test process was left running. The window watcher's log still holds only its first line, so no
+window appeared during these runs.
+
+Not verified: nothing was run on Linux or macOS. The POSIX `shutdown` refusal and the unchanged
+`open` frame are covered by tests that run on every OS, but have not run there yet. The
+`conpty-helper` and `git/watches` failures under load are not explained. The CLI e2e project has
+not run on Windows. `puddle kill` and `refresh` do not send `shutdown` yet. That is S4-10.
+
+Manual steps left: stop a real installed Windows daemon through its supervisor and scheduled task
+with `shutdown`, and check that runtime owners survive and the next start adopts them. Hold the
+host or launcher pipe from another account and check that the CLI refuses it.
