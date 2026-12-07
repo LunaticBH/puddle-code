@@ -69,7 +69,11 @@ try {
   await chat.getByRole('article', { name: 'You' }).first().waitFor();
   // Text content: the first question is off screen, and its skipped turn has no innerText (C15).
   assert.match(await chat.textContent(), /How is the preview workspace laid out\?/);
-  assert.equal(await chat.getAttribute('data-notification-session'), agent);
+  // The chat's root, holding the list and the composer (C16b), counts as watching the session.
+  assert.equal(
+    await page.locator(`[data-notification-session="${agent}"]:has(> [data-chat-pane])`).count(),
+    1,
+  );
 
   // Mark the stable terminal container. It must survive every toggle unchanged.
   await page.evaluate((id) => {

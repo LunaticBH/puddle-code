@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@puddle/shared';
 import { ArrowDown } from 'lucide-react';
 import { useViewStateKey } from '../editor/tabs/view-state-context';
@@ -22,6 +22,9 @@ import {
   type ChatAnchor,
 } from './scroll-anchor';
 import { chatPositionOf, itemCursors, readChatView, saveChatView } from './view-state';
+import { useChatComposer } from './composer/use-chat-composer';
+import { ChatComposer } from './composer/ChatComposer';
+import { PendingMessages } from './composer/PendingMessages';
 import './chat.css';
 
 /** How long scrolling must pause before the reading position is saved. */
@@ -280,109 +283,156 @@ export function ChatPane({
 
   const showsLatest = notice === null && turns.length > 0 && (scrolledAway || !snapshot.atEnd);
 
+  // Back to the newest message: "Latest", and after a message was sent.
+  const goLatest = useCallback(() => {
+    following.current = true;
+    setScrolledAway(false);
+    if (storeRef.current?.getSnapshot().atEnd ?? true) place.bottom();
+    else void storeRef.current?.loadNewest();
+  }, [place]);
+
+  // Sending (C16b). The composer lies over the bottom of the list on a
+  // translucent band, so the list keeps room for it below its last line.
+  const composer = useChatComposer({
+    session,
+    readOnly,
+    entries: snapshot.entries,
+    tail: snapshot.tail,
+    onSent: goLatest,
+  });
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const hasComposer = composer.gate.composer !== 'hidden';
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const band = composerRef.current;
+    if (!root) return;
+    const set = (height: number) =>
+      root.style.setProperty('--chat-composer-height', `${Math.ceil(height)}px`);
+    if (!band) {
+      set(0);
+      return;
+    }
+    set(band.getBoundingClientRect().height);
+    const observer = new ResizeObserver(() => set(band.getBoundingClientRect().height));
+    observer.observe(band);
+    return () => observer.disconnect();
+  }, [hasComposer]);
+
   return (
     <div
-      ref={scrollerRef}
-      // Focus target when the toggle switches here; not in the tab order.
-      tabIndex={-1}
-      data-chat-pane={session.id}
-      data-chat-read-only={readOnly || undefined}
-      data-chat-status={snapshot.status}
-      // Human input here counts as watching this session (notification focus).
+      ref={rootRef}
+      // Human input here, in the list or the composer, counts as watching this
+      // session (notification focus).
       data-notification-session={session.id}
-      className="chat-scroller absolute inset-0 overflow-y-auto outline-none"
+      className="absolute inset-0"
     >
-      <div role="status" aria-live="polite" data-chat-announcement className="sr-only">
-        {announcement.text ? <span key={announcement.count}>{announcement.text}</span> : null}
-      </div>
-      <div ref={contentRef} className="mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-6">
-        <div
-          role="log"
-          aria-live="off"
-          aria-label="Conversation"
-          className={
-            notice === null
-              ? 'flex flex-1 flex-col gap-6 py-8 text-[0.9375rem]'
-              : 'flex flex-1 items-center justify-center py-10'
-          }
-        >
-          {notice !== null ? (
-            <p data-chat-notice className="max-w-sm text-center text-sm text-fg-muted">
-              {notice}
-            </p>
-          ) : (
-            <>
-              {copiesNote !== null ? <ConflictCopiesNote text={copiesNote} /> : null}
-              {snapshot.older !== null ? (
-                <button
-                  type="button"
-                  data-chat-earlier
-                  disabled={snapshot.loadingOlder}
-                  onClick={() => {
-                    // Earlier pages go above: stay where the reader is.
-                    following.current = false;
-                    void store?.loadOlder();
-                  }}
-                  className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs disabled:cursor-default"
-                >
-                  {snapshot.loadingOlder ? CHAT_PANE_TEXT.loadingEarlier : CHAT_PANE_TEXT.earlier}
-                </button>
-              ) : null}
-              <ConversationNotes
-                newerVersions={snapshot.newerVersions}
-                checkedVersion={snapshot.checkedVersion}
-                hidden={snapshot.hidden}
-                hiddenTypes={snapshot.hiddenTypes}
-              />
-              <MessageList turns={turns} onShowTerminal={onShowTerminal} />
-              {showsNewer(snapshot) ? (
-                <button
-                  type="button"
-                  data-chat-newer
-                  onClick={() => {
-                    // Newer pages go below: read on from here, not from the end.
-                    following.current = false;
-                    void store?.showNewer();
-                  }}
-                  className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs"
-                >
-                  {CHAT_PANE_TEXT.newer}
-                </button>
-              ) : null}
-              {snapshot.error !== null ? (
-                <p data-chat-error className="text-center text-xs text-fg-muted">
-                  {snapshot.error}
-                </p>
-              ) : null}
-            </>
-          )}
+      <div
+        ref={scrollerRef}
+        // Focus target when the toggle switches here; not in the tab order.
+        tabIndex={-1}
+        data-chat-pane={session.id}
+        data-chat-read-only={readOnly || undefined}
+        data-chat-status={snapshot.status}
+        className="chat-scroller absolute inset-0 overflow-y-auto scroll-pb-[var(--chat-composer-height,0px)] outline-none"
+      >
+        <div role="status" aria-live="polite" data-chat-announcement className="sr-only">
+          {announcement.text ? <span key={announcement.count}>{announcement.text}</span> : null}
         </div>
-        {/* Pinned to the bottom of the view while the reader is away from the
-          newest message. It takes no height, so it never moves the list. */}
-        {showsLatest ? (
-          <div className="pointer-events-none sticky bottom-4 flex h-0 items-start justify-center">
-            <button
-              type="button"
-              data-chat-latest
-              aria-label={CHAT_PANE_TEXT.latestLabel}
-              title={CHAT_PANE_TEXT.latestLabel}
-              onClick={() => {
-                following.current = true;
-                setScrolledAway(false);
-                scrollerRef.current?.focus({ preventScroll: true });
-                if (snapshot.atEnd) place.bottom();
-                else void store?.loadNewest();
-              }}
-              // A small island over the list: translucent backing so it stays
-              // legible, a fill change on hover and no border change.
-              className="island-outline pointer-events-auto inline-flex -translate-y-full cursor-pointer items-center gap-1.5 rounded-full bg-elevated/85 px-3 py-1.5 text-xs text-fg-muted backdrop-blur-sm transition-colors hover:bg-elevated hover:text-fg pointer-coarse:min-h-9 pointer-coarse:px-4"
-            >
-              <ArrowDown aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
-              {CHAT_PANE_TEXT.latest}
-            </button>
+        <div
+          ref={contentRef}
+          className="mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-6 pb-[var(--chat-composer-height,0px)]"
+        >
+          <div
+            role="log"
+            aria-live="off"
+            aria-label="Conversation"
+            className={
+              notice === null
+                ? 'flex flex-1 flex-col gap-6 py-8 text-[0.9375rem]'
+                : 'flex flex-1 items-center justify-center py-10'
+            }
+          >
+            {notice !== null ? (
+              <p data-chat-notice className="max-w-sm text-center text-sm text-fg-muted">
+                {notice}
+              </p>
+            ) : (
+              <>
+                {copiesNote !== null ? <ConflictCopiesNote text={copiesNote} /> : null}
+                {snapshot.older !== null ? (
+                  <button
+                    type="button"
+                    data-chat-earlier
+                    disabled={snapshot.loadingOlder}
+                    onClick={() => {
+                      // Earlier pages go above: stay where the reader is.
+                      following.current = false;
+                      void store?.loadOlder();
+                    }}
+                    className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs disabled:cursor-default"
+                  >
+                    {snapshot.loadingOlder ? CHAT_PANE_TEXT.loadingEarlier : CHAT_PANE_TEXT.earlier}
+                  </button>
+                ) : null}
+                <ConversationNotes
+                  newerVersions={snapshot.newerVersions}
+                  checkedVersion={snapshot.checkedVersion}
+                  hidden={snapshot.hidden}
+                  hiddenTypes={snapshot.hiddenTypes}
+                />
+                <MessageList turns={turns} onShowTerminal={onShowTerminal} />
+                {showsNewer(snapshot) ? (
+                  <button
+                    type="button"
+                    data-chat-newer
+                    onClick={() => {
+                      // Newer pages go below: read on from here, not from the end.
+                      following.current = false;
+                      void store?.showNewer();
+                    }}
+                    className="chat-secondary cursor-pointer self-center rounded-md px-2 py-1 text-xs"
+                  >
+                    {CHAT_PANE_TEXT.newer}
+                  </button>
+                ) : null}
+                {snapshot.error !== null ? (
+                  <p data-chat-error className="text-center text-xs text-fg-muted">
+                    {snapshot.error}
+                  </p>
+                ) : null}
+              </>
+            )}
           </div>
-        ) : null}
+          <PendingMessages composer={composer} />
+          {/* Pinned to the bottom of the view, above the composer, while the
+            reader is away from the newest message. It takes no height, so it
+            never moves the list. */}
+          {showsLatest ? (
+            <div className="pointer-events-none sticky bottom-[calc(var(--chat-composer-height,0px)+1rem)] flex h-0 items-start justify-center">
+              <button
+                type="button"
+                data-chat-latest
+                aria-label={CHAT_PANE_TEXT.latestLabel}
+                title={CHAT_PANE_TEXT.latestLabel}
+                onClick={() => {
+                  scrollerRef.current?.focus({ preventScroll: true });
+                  goLatest();
+                }}
+                // A small island over the list: translucent backing so it stays
+                // legible, a fill change on hover and no border change.
+                className="island-outline pointer-events-auto inline-flex -translate-y-full cursor-pointer items-center gap-1.5 rounded-full bg-elevated/85 px-3 py-1.5 text-xs text-fg-muted backdrop-blur-sm transition-colors hover:bg-elevated hover:text-fg pointer-coarse:min-h-9 pointer-coarse:px-4"
+              >
+                <ArrowDown aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
+                {CHAT_PANE_TEXT.latest}
+              </button>
+            </div>
+          ) : null}
+        </div>
       </div>
+      {hasComposer ? (
+        <ChatComposer ref={composerRef} composer={composer} onShowTerminal={onShowTerminal} />
+      ) : null}
     </div>
   );
 }

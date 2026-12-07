@@ -20,6 +20,8 @@ import { applyTheme, initTheme } from '../../src/lib/appearance/theme';
 import { workingSetKey } from '../../src/features/workspace/use-ui-state';
 import { makeLeaf } from '../../src/features/workspace/layout/layout-tree';
 import { readTerminalDraft } from '../../src/features/terminal/input/input';
+import { wsManager } from '../../src/lib/transport/ws';
+import { applySessionStatus } from '../../src/lib/queries/session-events';
 import '../../src/styles/app.css';
 
 /**
@@ -80,8 +82,10 @@ export function mountChatToggleFixture() {
       if (method === 'GET' && session) return Response.json(session);
       return previewRequest(method, path, body);
     },
-    input: async () => {
-      throw new Error('Synthetic terminal');
+    // Terminal input through the installed transport, recorded as the `stdin`
+    // frame it stands for (C16b), so the check sees each write exactly once.
+    input: async (session, term, data) => {
+      sent.push({ t: 'stdin', session, term, data });
     },
     socket: () => {
       const events = new EventTarget();
@@ -139,6 +143,8 @@ export function mountChatToggleFixture() {
     ),
   );
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Status broadcasts reach the session rows, as the shell layout does in the app.
+  wsManager.onStatus((event) => applySessionStatus(client, event));
   createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
@@ -177,5 +183,24 @@ export function mountChatToggleFixture() {
       ),
     /** The draft guard (C16a) on the warm agent terminal. */
     readDraft: () => readTerminalDraft(agent.id, 'agent', 'claude-code'),
+    /** Every `stdin` frame sent to the agent terminal, oldest first (C16b). */
+    writes: () =>
+      sent.flatMap((message) =>
+        message.t === 'stdin' && message.session === agent.id ? [message.data] : [],
+      ),
+    /** A status broadcast for the agent session, as the daemon sends one. */
+    status: (status: 'starting' | 'running' | 'waiting_input' | 'exited') => {
+      allSessions[0] = sessionSchema.parse({ ...allSessions[0], status });
+      sockets.at(-1)?.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            t: 'status',
+            session: agent.id,
+            status,
+            last_activity_at: profile.created_at,
+          }),
+        }),
+      );
+    },
   };
 }

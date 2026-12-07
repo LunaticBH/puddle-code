@@ -1,0 +1,164 @@
+import { useCallback, useRef, useState } from 'react';
+import type { Session, TranscriptEntry, TranscriptTail } from '@puddle/shared';
+import { sendTerminalInput, useTerminalInputReady } from '../../terminal/input/input';
+import { useSessionAction } from '../../../lib/queries/queries';
+import { chatSendGate, messageProblem, CHAT_SEND_TEXT } from './send-gate';
+import { useComposerDraft } from './use-composer-draft';
+import { useDraftGuard } from './use-draft-guard';
+import { usePendingMessages } from './use-pending';
+
+/** The agent's main terminal, the one Claude's TUI runs in. */
+const TERM = 'agent';
+/**
+ * The key that interrupts Claude's turn: ESC, as the Claude adapter's own
+ * interrupt sends it (`daemon/src/agents/claude-code/control.ts`). The chat
+ * is offered only for Claude Code sessions (`chat/availability.ts`).
+ * Unconfirmed (R16): what ESC does to messages queued during the turn.
+ * Unconfirmed (R17): that one bracketed paste plus Enter submits a long or
+ * multi-line message whole, so a send is one write.
+ */
+const INTERRUPT = '\x1b';
+
+/** Fixed wording for a refused or failed write (lesson i: never quote an error). */
+const failureText = (error: unknown) =>
+  error instanceof Error && error.message
+    ? error.message
+    : 'Delivery is uncertain. Check the terminal before sending again.';
+
+/**
+ * Everything the chat's composer needs (chat-mode C16b, roadmap 3.8): the
+ * shared draft, the pending messages, the draft guard's reading and the send
+ * gate, plus the three actions. Send reads the guard once more immediately
+ * before its one write and writes nothing unless the gate still opens. The
+ * text moves to a pending bubble before the write and comes back to the
+ * field if the write throws. Nothing is sent automatically, ever: not after
+ * a resume, not after a reconnect, not when a pending message is not seen.
+ */
+export function useChatComposer({
+  session,
+  readOnly,
+  entries,
+  tail,
+  onSent,
+}: {
+  session: Session;
+  readOnly: boolean;
+  entries: readonly TranscriptEntry[];
+  tail: TranscriptTail | null;
+  /** The message was written: the pane goes to the newest message. */
+  onSent?: () => void;
+}) {
+  const ready = useTerminalInputReady(session.id, TERM);
+  const draft = useComposerDraft(session.id, TERM);
+  const pending = usePendingMessages(session.id, TERM, entries, session.status);
+  const [focused, setFocused] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const openTools = tail?.open_tools.length ?? 0;
+  const { guard, read, refresh } = useDraftGuard({
+    session: session.id,
+    term: TERM,
+    agentType: session.agent_type ?? undefined,
+    ready,
+    poll: focused || draft.draft !== '',
+    changeKey: `${session.status}\n${entries.length}\n${tail?.last_at ?? ''}\n${openTools}`,
+  });
+  /**
+   * The gate for a guard reading. `after` is the terminal draft the owner
+   * chose "Send after it" for: it opens the gate for that same text only.
+   */
+  const gateFor = (current: typeof guard, after: string | null = null) =>
+    chatSendGate({
+      status: session.status,
+      readOnly,
+      ready,
+      pendingPrompt: false,
+      openTools,
+      guard: current,
+      sendAfterDraft: current?.state === 'draft' && after !== null && current.text === after,
+    });
+  const gate = gateFor(guard);
+  const problem = messageProblem(draft.draft);
+  const canSend = gate.send && problem === null && !busy && !pending.full;
+
+  // The latest values for the send, which awaits the guard.
+  const latest = useRef({ gateFor, guard, session, entries, full: pending.full });
+  latest.current = { gateFor, guard, session, entries, full: pending.full };
+
+  const send = useCallback(
+    async (after: string | null = null) => {
+      const before = latest.current;
+      const text = draft.draftRef.current;
+      if (inFlight.current || before.full || messageProblem(text) !== null) return;
+      if (!before.gateFor(before.guard, after).send) return;
+      inFlight.current = true;
+      setBusy(true);
+      setMessage(null);
+      try {
+        // The authoritative check, as close to the write as it can be.
+        const screen = await read();
+        const now = latest.current;
+        if (!now.gateFor(screen, after).send || draft.draftRef.current !== text) return;
+        const record = pending.add(text, now.session.status, now.entries);
+        if (!record) return;
+        draft.save('');
+        try {
+          await sendTerminalInput(now.session.id, TERM, text, true);
+          onSent?.();
+        } catch (error) {
+          // Nothing reached Claude, or nothing certain did: the text goes back.
+          draft.save(pending.putBackInto(record.id, draft.draftRef.current));
+          setMessage(failureText(error));
+        }
+      } finally {
+        inFlight.current = false;
+        setBusy(false);
+        refresh();
+      }
+    },
+    [draft, pending, read, refresh, onSent],
+  );
+
+  const stop = useCallback(async () => {
+    setMessage(null);
+    try {
+      await sendTerminalInput(session.id, TERM, INTERRUPT);
+    } catch (error) {
+      setMessage(failureText(error));
+    }
+  }, [session.id]);
+
+  const resume = useSessionAction('resume');
+  const putBack = useCallback(
+    (id: string) => draft.save(pending.putBackInto(id, draft.draftRef.current)),
+    [draft, pending],
+  );
+
+  const reason =
+    gate.reason ?? (pending.full && gate.send ? { text: CHAT_SEND_TEXT.full, actions: [] } : null);
+  return {
+    session,
+    draft,
+    pending,
+    gate,
+    reason,
+    problem: problem === 'empty' ? null : problem,
+    canSend,
+    busy,
+    message,
+    setFocused,
+    send: () => send(),
+    stop,
+    putBack,
+    /** "Send after it": sends with the terminal's own draft in front of this message. */
+    sendAfterDraft: () => {
+      if (guard?.state === 'draft') void send(guard.text);
+    },
+    resume: () => resume.mutate(session.id),
+    resuming: resume.isPending,
+    refresh,
+  };
+}
+
+export type ChatComposerState = ReturnType<typeof useChatComposer>;

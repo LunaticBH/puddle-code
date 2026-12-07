@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   transcriptPageSchema,
   type Session,
@@ -568,8 +569,12 @@ export function mountChatFixture() {
   ];
   const hold = conversations.find(([mode]) => search.has(mode))?.[1];
   const conversation = hold ? hold() : noConversation;
+  // The composer's Resume (C16b) is a session mutation, which needs a query client.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   createRoot(document.getElementById('root')!).render(
-    <ChatFixture initial={chatSession} conversation={conversation} live={live?.live ?? null} />,
+    <QueryClientProvider client={client}>
+      <ChatFixture initial={chatSession} conversation={conversation} live={live?.live ?? null} />
+    </QueryClientProvider>,
   );
   return { session: chatSession.id };
 }

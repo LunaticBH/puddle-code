@@ -60,7 +60,8 @@ packages/
 │   ├── src/features/chat/ # chat mode: which tabs offer the chat (availability.ts, use-terminal-views.ts), the pane,
 │   │                      # state/ (transcript window store, turn folding), queries.ts (page fetch, shared stores),
 │   │                      # MessageList/AssistantText (turn rendering), Markers/marker-view.ts (switch, account,
-│   │                      # resume and compaction markers) and presentation.ts (the chat's fixed wording)
+│   │                      # resume and compaction markers), presentation.ts (the chat's fixed wording) and
+│   │                      # composer/ (shared draft, fail-closed send gate, pending messages, ChatComposer)
 │   ├── src/features/guide/ # public deployed-app /guide; edit guide.md for setup/upgrade instructions
 │   └── src/features/remote/ + mobile/ # remote account/pairing/settings + host-grouped project cards,
 │                                     # Files/Terminals workspace, session rail and touch terminal keys
