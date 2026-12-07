@@ -24,6 +24,13 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * come from Claude Code's documentation and the plan's survey. Until R9 runs,
  * every doubt refuses: the browser then offers Answer in terminal.
  *
+ * A command can draw a rule, a title and another command as its own text. The
+ * nearest edge above the options is then not the dialog's top, so the check
+ * refuses whenever a dialog title also heads an edge further up the visible
+ * screen. One case stays open for R9: a command long enough to push the real
+ * top of its dialog off the visible rows. It needs the owner to hold an older
+ * prompt whose close and whose successor's open were both lost.
+ *
  * Refusals: `not_on_screen` only when the idle composer is at the bottom,
  * `other_dialog` when a dialog is there but it is not provably this prompt, and
  * `unchecked` when the screen or the prompt gives nothing to check, including a
@@ -99,6 +106,11 @@ function titleMatches(title: string, toolName: string): boolean {
   return new RegExp(`(?:^|[^A-Za-z0-9_])${escaped}(?:$|[^A-Za-z0-9_])`).test(title);
 }
 
+/** Whether a line reads as the title of any permission dialog, or of this tool's. */
+function dialogTitle(line: string, toolName: string): boolean {
+  return Object.values(TITLES).some((title) => title.test(line)) || titleMatches(line, toolName);
+}
+
 export function claudePromptAnswer(
   screen: string,
   target: PromptAnswerTarget,
@@ -149,6 +161,15 @@ export function claudePromptAnswer(
       break;
     }
   if (top < 0) return { refused: 'unchecked' };
+  // A command can carry its own rule, title and text, which then stand inside
+  // another dialog's body. If a dialog title also heads an edge further up the
+  // screen, the nearest edge is not provably this dialog's top.
+  for (let index = top - 1; index >= 0; index--) {
+    if (!TOP_EDGE.test(raw[index]!)) continue;
+    const heading = lines.slice(index + 1, top).find((line) => line !== '');
+    if (heading !== undefined && dialogTitle(heading, target.toolName))
+      return { refused: 'unchecked' };
+  }
   const body = lines.slice(top + 1, first);
   const titleAt = body.findIndex((line) => line !== '');
   if (titleAt < 0 || !titleMatches(body[titleAt]!, target.toolName))
