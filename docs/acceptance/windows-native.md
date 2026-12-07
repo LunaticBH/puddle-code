@@ -2425,3 +2425,50 @@ Run on Windows at `3acfe57a`: typecheck, lint and build pass. The shared tests p
 Not verified: the window watcher's log still ends with `07:12:53.255 stopped`, so no window
 observation exists for these runs. Nothing was run on Linux or macOS. A real Windows OpenSSH child
 writing late to a piped stderr was never started.
+
+### Re-checks of S4-1, S4-2 and S4-3 (2026-12-07)
+
+Run after the three packages and all their review fixes, on the finished tip `1ce27a69`.
+
+Windows, on this machine at `1ce27a69`:
+
+- The daemon gate list and its mirror are identical and sorted (333 files).
+- Typecheck, lint and build pass.
+- The shared tests pass (54 files, 449 tests passed, 14 skipped).
+- The daemon gate passed in three parts, each at its first run: 111 files and 841 tests, 111 files
+  and 979 tests, 111 files and 798 tests (2618 passed, 102 skipped).
+  `windows-pty-teardown.test.ts` alone passes 24 of 24.
+- The three script self-tests pass (`file-hash`, `windows-hide/check`, `windows-gates/check`).
+- The CLI list passed in two parts (48 files, 201 and 211 tests). The connector list passed
+  (9 files, 51 tests). The CLI e2e list is empty, so nothing ran for it.
+- A correction to the S4-2 and S4-3 entries above, which say no window observation exists because
+  the watcher's log ends with `07:12:53.255 stopped`. That line came from the second watcher
+  described in the stage 3 re-checks. The watcher started at 22:46 on 2026-12-06 was alive through
+  every stage 4 run, checked by its start time and its processor time. It writes only when a
+  window appears. It wrote no window line and no terminal host line from 22:46 to the end of these
+  runs.
+
+Linux, Ubuntu 24.04 under WSL2, at `1ce27a69`: install, typecheck, lint and build pass. The whole
+suite in five shards gave 6 failing files of 841 (804 passed, 31 skipped) and 7 failing tests
+(5970 passed, 288 skipped). All six are in the recorded baseline or its timing classes:
+`web test/ports/forward-link`, `updates/continuity/legacy-transition` (two cases),
+`huddle/authoring/executable`, `runtime/lifecycle/terminal-launch` (503
+`runtime_memory_unavailable`), `huddle/controller/removal` (`database is locked` in the host
+ledger) and `runtime/lifecycle/agent-launch` (a wait that timed out). The fifth shard passed whole.
+
+This run also closes the open point of the S4-1 review. Every POSIX invariance test passes on
+Linux: connector `posix-invariance` (2), CLI `transport/posix-invariance` (2), and in the daemon
+`pty/shell-hooks-posix-invariance` (4), `host/startup/posix-invariance` (1),
+`host/startup/posix-supervision-invariance` (1), `host/posix-invariance` (2) and
+`agents/managed-helpers-posix-invariance` (6). The new CLI tests ran there too: `ssh-stderr` (5),
+`ssh-stderr-stdio` (11), `ssh-spawn` (27, 1 skipped), `ssh-console` (2), `tunnel` (11, 1
+skipped), `local` (12), `manage-upgrade-windows` (2) and the process guard (11, 4 skipped).
+`ssh-windows-client` is `win32` only and skipped its 7 cases.
+
+One failure was seen once by a build agent and not again. `pty/windows-pty.test.ts` failed in one
+gate run under load and its error line was not kept. It passed alone three times and in every gate
+run here. It is not explained.
+
+Not covered: every ssh and scp child in these tests is a Node fake. No real Windows OpenSSH client
+was started, with or without askpass. The CLI e2e project has not run on Windows. The manual steps
+listed under S4-2 and S4-3 are still open. Nothing was run on macOS.
