@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Account, Session } from '@puddle/shared';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { LogStore } from '../../src/logs/log-store.js';
@@ -17,10 +17,21 @@ import { initRepo } from '../helpers/git-fixtures.js';
  * bounded; POSIX keeps the full transcript budget and unbounded git sections.
  */
 describe('hand-off prompt budget', () => {
-  function sources(transcript: string) {
-    const repo = initRepo();
+  // One repository and log directory serve every case (their git output is the
+  // same each time), and both are removed afterwards.
+  let repo: string;
+  let logDir: string;
+  beforeAll(() => {
+    repo = initRepo();
     // An untracked file per line of `git status --short`.
     for (let i = 0; i < 600; i++) writeFileSync(join(repo, `untracked-${i}.txt`), '');
+    logDir = mkdtempSync(join(tmpdir(), 'puddle-logs-'));
+  });
+  afterAll(() => {
+    for (const dir of [repo, logDir]) if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function sources(transcript: string) {
     const adapter = {
       displayName: 'Fake',
       exportTranscript: async () => transcript,
@@ -32,7 +43,7 @@ describe('hand-off prompt budget', () => {
       branch: 'main',
       worktree_path: repo,
     } as unknown as Session;
-    const logs = new LogStore(mkdtempSync(join(tmpdir(), 'puddle-logs-')), 1024);
+    const logs = new LogStore(logDir, 1024);
     return { adapter, account: {} as Account, session, logs };
   }
 
@@ -56,6 +67,22 @@ describe('hand-off prompt budget', () => {
     const prompt = await buildHandoffPrompt({ ...sources(transcript), launchPromptFor }, 'win32');
     expect(quoteWindowsArgument(launchPromptFor(prompt)).length).toBeLessThanOrEqual(24_000);
     expect(prompt).toContain('turn 799');
+  });
+
+  it('shortens a transcript shorter than its budget on every pass until the prompt fits', async () => {
+    // A short transcript and launch text that overflow the budget by one character:
+    // each composition must shorten the transcript, never only lower an unused budget.
+    const short = 'x'.repeat(500);
+    const fitted = await buildHandoffPrompt(sources(short), 'win32');
+    const pad = 'p'.repeat(24_000 - quoteWindowsArgument(fitted).length + 1);
+    let compositions = 0;
+    const launchPromptFor = (briefing: string) => {
+      compositions += 1;
+      return pad + briefing;
+    };
+    const prompt = await buildHandoffPrompt({ ...sources(short), launchPromptFor }, 'win32');
+    expect(quoteWindowsArgument(launchPromptFor(prompt)).length).toBeLessThanOrEqual(24_000);
+    expect(compositions).toBeLessThan(10);
   });
 
   it('leaves the POSIX prompt unbounded beyond the transcript budget', async () => {

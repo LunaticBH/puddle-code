@@ -61,8 +61,9 @@ export async function buildHandoffPrompt(
   const boundedCommits = truncateHead(commits, WINDOWS_GIT_SECTION_BUDGET);
   const boundedStatus = truncateHead(status, WINDOWS_GIT_SECTION_BUDGET);
   // Quoting can lengthen the transcript (each quote gains a backslash), so
-  // shrink it by the measured overflow until the quoted prompt fits.
-  let budget = TRANSCRIPT_BUDGET;
+  // shrink it by the measured overflow until the quoted prompt fits. The
+  // budget never exceeds the transcript, so every pass really shortens it.
+  let budget = Math.min(TRANSCRIPT_BUDGET, transcript.length);
   for (;;) {
     const prompt = composePrompt(
       sources,
