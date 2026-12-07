@@ -2007,7 +2007,7 @@ failed before the fix:
 
 Run on Windows after the fixes: typecheck, lint and build pass, the shared tests pass (449 passed,
 14 skipped), and the gate passes in three parts (331 files, 2626 tests passed, 102 skipped). Part 2
-was first cut short by an outer timeout of the reviewer's shell, not by a failure, and passed when
+was first cut short by an outer `timeout` wrapped around the gate script, not by a failure, and passed when
 rerun. Part 3 failed once in `agents/claude-code/transcript-io` (a known load flake, `input_tokens`
 9 instead of 5) and passed on rerun. In both part 2 runs the process guard stopped a fake agent and
 its conhost from `agents/agent-notifications.test.ts`: its second case creates a session and never
