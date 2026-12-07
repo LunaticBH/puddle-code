@@ -42,6 +42,7 @@ Past releases: see docs/changelogs/.
 - Stop a hidden terminal that was never shown from shrinking the shared PTY to xterm's default grid when it attaches, on hosts with application 28.46 or later. It now observes until it is fitted, and shows the screen at the PTY's own size meanwhile.
 - Show a whole tool result with Windows line endings as whole in the chat instead of "Shown in part", and join a result's head and tail with no "…" when nothing was left out between them, on hosts with application 28.48 or later.
 - Say "Shown in part" in the chat under a command output or compaction summary that Puddle kept only the start of.
+- Keep an opened tool call open and focused in the chat when Claude starts a second call and the line becomes a group.
 
 ### Daemon
 

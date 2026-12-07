@@ -1,4 +1,7 @@
+import { useState } from 'react';
 import type { ChatItem, ChatTurn } from './state/turns';
+import { ChatOpenStateContext } from './ChatDisclosure';
+import { ChatOpenState } from './open-state';
 import { LazyAssistantText } from './lazy-assistant-text';
 import { isMarkerTurn } from './marker-view';
 import { MarkerTurn } from './Markers';
@@ -23,8 +26,10 @@ export function MessageList({
   turns: readonly ChatTurn[];
   onShowTerminal?: () => void;
 }) {
+  // Lines the owner opened, kept for lines React mounts again (C13 review).
+  const [openState] = useState(() => new ChatOpenState());
   return (
-    <>
+    <ChatOpenStateContext.Provider value={openState}>
       {turns.map((turn) =>
         isMarkerTurn(turn) ? (
           <MarkerTurn key={turn.id} turn={turn} />
@@ -57,7 +62,7 @@ export function MessageList({
           </article>
         ),
       )}
-    </>
+    </ChatOpenStateContext.Provider>
   );
 }
 

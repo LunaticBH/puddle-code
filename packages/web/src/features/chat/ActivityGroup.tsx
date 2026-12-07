@@ -1,5 +1,6 @@
 import type { ChatItem, ChatTool } from './state/turns';
 import { ChatDisclosure, CutLine, DetailText } from './ChatDisclosure';
+import { groupOpenKey, toolOpenKey } from './open-state';
 import {
   TOOL_TEXT,
   activityHeadline,
@@ -23,7 +24,9 @@ const STATE_TEXT = {
  * one group. A preview the daemon cut says so, and the terminal holds the rest.
  */
 export function ActivityGroup({ item }: { item: Extract<ChatItem, { kind: 'activity' }> }) {
-  // A lone call is its own line: a group around it would repeat its name.
+  // A lone call is its own line: a group around it would repeat its name. When
+  // a second call joins, React mounts the call's line again inside the group,
+  // so open state and focus live in the list's store, keyed by call.
   if (item.tools.length === 1) return <ToolDetails tool={item.tools[0]!} itemId={item.id} />;
   const headline = activityHeadline(item.tools);
   return (
@@ -32,6 +35,8 @@ export function ActivityGroup({ item }: { item: Extract<ChatItem, { kind: 'activ
       data-chat-item-kind="activity"
       summary={headline}
       title={headline}
+      openKey={groupOpenKey(item.id)}
+      openMembers={item.tools.map((tool) => toolOpenKey(tool.id))}
     >
       {item.tools.map((tool) => (
         <ToolDetails key={tool.id} tool={tool} />
@@ -55,6 +60,7 @@ function ToolDetails({ tool, itemId }: { tool: ChatTool; itemId?: string }) {
       data-chat-tool-state={state}
       summary={stateText ? `${label.text}. ${stateText}` : label.text}
       title={label.title ?? label.text}
+      openKey={toolOpenKey(tool.id)}
     >
       {input ? (
         <>

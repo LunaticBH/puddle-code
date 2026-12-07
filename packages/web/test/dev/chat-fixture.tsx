@@ -34,7 +34,8 @@ import '../../src/styles/app.css';
  * hints (C11) to the real WebSocket manager. With `?markers` it reads a short
  * conversation with every kind of marker (C12), and `mark` records one more.
  * With `?activity` it reads a short conversation with everything that is not
- * prose, behind closed disclosures (C13).
+ * prose, behind closed disclosures (C13). With `?growing` it reads a turn
+ * whose lone tool call is running, and `append` adds calls to that turn.
  */
 function ChatFixture({
   initial,
@@ -345,11 +346,15 @@ function holdActivityConversation(): LongConversation {
     chatEntry.assistant('ax13', 13, 'Done with the scripts.', 'msg-a3'),
     chatEntry.unknown('au14', 14, 'mystery-record', { bytes: 700 }),
     chatEntry.oversized('ao15', 15),
-    chatEntry.command('acm16', 16, '/review', 'scripts', 'Synthetic review output'),
+    chatEntry.command('acm16', 16, '/review', 'scripts', 'Synthetic review output', {
+      output_cut: true,
+    }),
     chatEntry.error('ae17', 17),
     chatEntry.notice('an18', 18, 'task', 'Synthetic task finished\nwith a second line'),
     chatEntry.marker('ak19', 19, 'compaction', 'manual'),
-    chatEntry.marker('ak20', 20, 'compact_summary', 'Synthetic summary of **earlier** turns.'),
+    chatEntry.marker('ak20', 20, 'compact_summary', 'Synthetic summary of **earlier** turns.', {
+      detail_cut: true,
+    }),
     chatEntry.user('aq21', 21, 'Thanks.'),
     chatEntry.assistant('ax22', 22, 'You are welcome.', 'msg-a4'),
   ];
@@ -373,6 +378,56 @@ function holdActivityConversation(): LongConversation {
     });
   });
   return { requests, append: () => undefined, replace: () => undefined };
+}
+
+/**
+ * A turn whose last tool call is still running (C13 review). Each `append`
+ * records one more call of the same reply, so the lone call's line becomes a
+ * group of calls while the owner may have it open.
+ */
+function holdGrowingConversation(): LongConversation {
+  const entries: TranscriptEntry[] = [
+    chatEntry.user('gq0', 0, 'Run the tests.'),
+    chatEntry.assistant('gx1', 1, 'Running them now.', 'msg-g1'),
+    chatEntry.toolCall('gc2', 2, 'tool-run-0', 'Bash', 'pnpm test', 'msg-g1', {
+      input_preview: '{"command":"pnpm test"}',
+      input_bytes: 23,
+    }),
+  ];
+  const requests: ChatPageQuery[] = [];
+  acquireChatStore(chatSession.id, async (query) => {
+    requests.push(query);
+    const search = new URLSearchParams();
+    if (query.before !== undefined) search.set('before', query.before);
+    if (query.after !== undefined) search.set('after', query.after);
+    search.set('limit', String(query.limit));
+    const reply = previewTranscriptReply(entries, search);
+    const body = await reply.json();
+    if (!reply.ok) throw Object.assign(new Error('Fixture refusal'), { status: reply.status });
+    return transcriptPageSchema.parse({
+      ...body,
+      agent_session_ref: chatSession.agent_session_ref,
+    });
+  });
+  return {
+    requests,
+    append: (count) => {
+      for (let index = 0; index < count; index += 1) {
+        const line = entries.length;
+        entries.push(
+          chatEntry.toolCall(
+            `gc${line}`,
+            line,
+            `tool-run-${line}`,
+            line % 2 === 1 ? 'Read' : 'Grep',
+            `/srv/p/f${line}.ts`,
+            'msg-g1',
+          ),
+        );
+      }
+    },
+    replace: () => undefined,
+  };
 }
 
 const noConversation: LongConversation = {
@@ -407,7 +462,9 @@ export function mountChatFixture() {
       ? holdMarkerConversation()
       : search.has('activity')
         ? holdActivityConversation()
-        : noConversation;
+        : search.has('growing')
+          ? holdGrowingConversation()
+          : noConversation;
   createRoot(document.getElementById('root')!).render(
     <ChatFixture initial={chatSession} conversation={conversation} live={live?.live ?? null} />,
   );

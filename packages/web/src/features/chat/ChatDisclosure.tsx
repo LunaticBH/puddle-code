@@ -1,7 +1,18 @@
-import { useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Disclosure } from '../../components/ui/disclosure';
 import { cn } from '../../lib/utils';
+import type { ChatOpenState } from './open-state';
 import { TOOL_TEXT } from './tool-summary';
+
+/** The message list's open state, for lines that React may mount again (`open-state.ts`). */
+export const ChatOpenStateContext = createContext<ChatOpenState | null>(null);
 
 /**
  * One of the chat's secondary items with its details behind the shared
@@ -10,12 +21,19 @@ import { TOOL_TEXT } from './tool-summary';
  * hover, with no border or fill (HUMANS.md). The details render only while it
  * is open, so a long conversation holds no hidden tool output in its DOM and
  * Markdown inside loads only when asked for.
+ *
+ * A line with an `openKey` keeps its open state and focus in the message
+ * list's store, so it comes back as the owner left it when React mounts it
+ * again, as when a second call joins a lone one. `openMembers` opens a group
+ * never toggled when one of its lines is open.
  */
 export function ChatDisclosure({
   summary,
   title,
   className,
   summaryClassName,
+  openKey,
+  openMembers,
   children,
   ...data
 }: {
@@ -24,14 +42,36 @@ export function ChatDisclosure({
   title?: string;
   className?: string;
   summaryClassName?: string;
+  openKey?: string;
+  openMembers?: readonly string[];
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
-  const [open, setOpen] = useState(false);
+  const store = useContext(ChatOpenStateContext);
+  const [open, setOpen] = useState(() =>
+    openKey !== undefined && store ? store.isOpen(openKey, openMembers) : false,
+  );
+  const ref = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (openKey === undefined || !store) return;
+    const node = ref.current;
+    if (store.takeFocus(openKey))
+      node?.querySelector<HTMLElement>(':scope > summary')?.focus({ preventScroll: true });
+    // Runs before React removes the node, so the focus is still inside it.
+    return () => {
+      if (node?.contains(document.activeElement)) store.leaveFocused(openKey);
+    };
+  }, [openKey, store]);
   return (
     <Disclosure
       {...data}
+      ref={ref}
+      open={open}
       data-chat-disclosure=""
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => {
+        const next = event.currentTarget.open;
+        setOpen(next);
+        if (openKey !== undefined) store?.set(openKey, next);
+      }}
       className={cn('min-w-0 max-w-full text-xs', className)}
       // As wide as its line, so the focus ring hugs the text.
       summaryClassName={cn(
