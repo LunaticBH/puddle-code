@@ -1,6 +1,10 @@
 import { Textarea } from '../../components/ui/input';
 import { useEffect, useRef, useState } from 'react';
-import { sendTerminalInput, useTerminalInputReady } from '../terminal/input/input';
+import {
+  sendTerminalInput,
+  sendTerminalMessage,
+  useTerminalInputReady,
+} from '../terminal/input/input';
 
 import { Button } from '../../components/ui/button';
 import { TerminalKeys } from './TerminalKeys';
@@ -13,11 +17,18 @@ export function Composer({
   term,
   connected,
   compact = false,
+  messages = false,
 }: {
   session: string;
   term: string;
   connected: boolean;
   compact?: boolean;
+  /**
+   * Prompts go as whole messages, as the chat sends them (chat-mode C20): text
+   * with a line break is refused unless the terminal has bracketed paste on
+   * (`phoneComposerSendsMessages`).
+   */
+  messages?: boolean;
 }) {
   const ready = useTerminalInputReady(session, term) && connected;
   const { draft, field: prompt, save, insert: insertIntoDraft } = useComposerDraft(session, term);
@@ -40,7 +51,10 @@ export function Composer({
     setMessage('');
     // A terminal that is not ready refuses the write, so the draft stays.
     const failed = await sendComposerDraft(
-      () => sendTerminalInput(session, term, data, paste),
+      () =>
+        paste && messages
+          ? sendTerminalMessage(session, term, data)
+          : sendTerminalInput(session, term, data, paste),
       () => {
         if (paste) save('');
       },

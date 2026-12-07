@@ -53,6 +53,7 @@ export function KeepAliveHost({
   parked = [],
   onOpenFile,
   viewOf = storedView,
+  alsoWarm,
   children,
 }: {
   tree: LayoutNode;
@@ -70,6 +71,11 @@ export function KeepAliveHost({
    * decision its panes use. Fixtures without a chat default to the stored view.
    */
   viewOf?: (ref: Extract<TabRef, { type: 'terminal' }>) => TerminalTabView;
+  /**
+   * Sessions warm beyond the tree's chat tabs: the narrow layout's session
+   * while it shows its chat (chat-mode C20), which no pane holds.
+   */
+  alsoWarm?: ReadonlySet<string>;
   children: React.ReactNode;
 }) {
   const parkingRef = useRef<HTMLDivElement>(null);
@@ -151,7 +157,7 @@ export function KeepAliveHost({
             stream={session}
             paused={keepAlivePaused({
               adopted: adopted.has(`term:${session}`),
-              warm: warm.has(session),
+              warm: warm.has(session) || !!alsoWarm?.has(session),
             })}
             onOpenFile={(target) => onOpenFile(session, target)}
           />,

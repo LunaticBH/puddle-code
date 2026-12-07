@@ -16,6 +16,7 @@ import {
   type Session,
   type AgentTerminalKind,
   type TabRef,
+  type TerminalTabView,
 } from '@puddle/shared';
 import { useWorkspaceEditor } from '../editor/tabs/use-workspace-editor';
 import { requestActiveTabSave } from '../editor/buffers/active-tab-save';
@@ -61,6 +62,8 @@ import { useTerminalViews } from '../chat/use-terminal-views';
 import { requestViewFocus } from '../chat/view-focus';
 import { setScratchpadInsertHandler } from '../scratchpad/scratchpad-store';
 import { LocalPhonePane } from '../mobile/LocalPhonePane';
+import { phoneTabView, phoneTerminalView, phoneWarmSessions } from '../mobile/phone-chat';
+import { usePhoneView } from '../mobile/use-phone-view';
 import { KeepAliveHost } from './keep-alive';
 import { useWorkspaceTabs } from './tabs/use-workspace-tabs';
 import { allLeaves, tabRefKey } from './layout/layout-tree';
@@ -790,6 +793,31 @@ function WorkspaceInner() {
     ...(sessionsCollapsed ? [] : ['sessions']),
   ]);
 
+  // The narrow layout's one session (SPEC §12) and what it shows, its chat or
+  // its terminal (chat-mode C20). Above the loading gates: `usePhoneView` is a hook.
+  const phoneSession =
+    sessions.find((session) => session.id === phoneSelection)?.id ??
+    sessions.find((session) => session.id === activeSessionId)?.id ??
+    null;
+  const phoneViewChoice = usePhoneView(phoneSession);
+  const phoneTab =
+    phoneSession === null
+      ? undefined
+      : phoneTabView(layout.tree, phoneSession, layout.focusedLeaf.id);
+  const phoneView =
+    phoneSession === null
+      ? 'terminal'
+      : phoneTerminalView({
+          availability: terminalViews.availability(phoneSession),
+          stored: phoneViewChoice.stored,
+          tabView: phoneTab,
+          defaultView: terminalViews.defaultView,
+        });
+  const setPhoneView = (view: TerminalTabView) =>
+    // The view the session shows without a choice is stored as no choice.
+    phoneViewChoice.store(view === (phoneTab ?? terminalViews.defaultView) ? undefined : view);
+  const phoneWarm = phoneWarmSessions({ narrow: isNarrow, session: phoneSession, view: phoneView });
+
   if (!validProject) return null;
   if (windowIdentity && !project && detail.error && uiState.loaded && profileId)
     return (
@@ -884,12 +912,15 @@ function WorkspaceInner() {
   // bottom-right of ITS OWN pane (PaneSessionOverlay). The DnD context wraps
   // the WHOLE workspace (not just this area) so a strip drag can land on the
   // sidebar's archive targets.
-  const phoneSession =
-    sessions.find((session) => session.id === phoneSelection)?.id ??
-    sessions.find((session) => session.id === activeSessionId)?.id ??
-    null;
   const mainArea = isNarrow ? (
-    <LocalPhonePane sessions={sessions} selected={phoneSession} select={selectPhoneSession} />
+    <LocalPhonePane
+      sessions={sessions}
+      selected={phoneSession}
+      select={selectPhoneSession}
+      terminalViews={terminalViews}
+      view={phoneView}
+      onSetView={setPhoneView}
+    />
   ) : (
     <div className="flex h-full flex-col bg-ground">
       {compilation.watchers}
@@ -951,6 +982,7 @@ function WorkspaceInner() {
       )}
       onOpenFile={openFromTerminal}
       viewOf={terminalViews.viewOf}
+      alsoWarm={phoneWarm}
     >
       <TilingDnd
         onDrop={layout.drop}

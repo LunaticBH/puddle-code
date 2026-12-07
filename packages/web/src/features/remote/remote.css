@@ -313,6 +313,19 @@
 .phone-selectors > button {
   min-height: 2.75rem;
 }
+/* The Chat and Terminal toggle (chat-mode C20) at a finger's size. */
+.phone-selectors .control-tray.terminal-view-toggle {
+  flex: none;
+  align-self: center;
+}
+.phone-selectors .control-tray.terminal-view-toggle > button {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+.phone-selectors .control-tray.terminal-view-toggle svg {
+  width: 1rem;
+  height: 1rem;
+}
 .remote-viewport [role='dialog'] {
   overscroll-behavior: contain;
 }

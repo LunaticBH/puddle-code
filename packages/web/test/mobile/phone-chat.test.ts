@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import type { LayoutNode } from '@puddle/shared';
+import {
+  loadPhoneView,
+  phoneComposerSendsMessages,
+  phoneTabView,
+  phoneTerminalView,
+  phoneViewKey,
+  phoneWarmSessions,
+  storePhoneView,
+} from '../../src/features/mobile/phone-chat';
+
+/**
+ * The chat in the local phone layout (chat-mode C20). The web unit project has
+ * no DOM, so the decisions live in `mobile/phone-chat.ts`, which
+ * `LocalPhonePane` and `Workspace` use. `chat-phone.mjs` checks the wiring.
+ */
+
+function storageStub(): Storage {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => void map.set(k, v),
+    removeItem: (k) => void map.delete(k),
+    clear: () => map.clear(),
+    key: () => null,
+    get length() {
+      return map.size;
+    },
+  } as Storage;
+}
+
+const leaf = (
+  id: string,
+  tabs: { session: string; view?: 'chat' | 'terminal' }[],
+  active: string,
+): LayoutNode => ({
+  kind: 'leaf',
+  id,
+  tabs: tabs.map(({ session, view }) =>
+    view ? { type: 'terminal', session, view } : { type: 'terminal', session },
+  ),
+  activeKey: `term:${active}`,
+});
+
+describe('the phone view of a session', () => {
+  it('shows the terminal wherever the chat is not offered', () => {
+    for (const stored of [undefined, 'chat', 'terminal'] as const)
+      expect(
+        phoneTerminalView({
+          availability: 'unavailable',
+          stored,
+          tabView: 'chat',
+          defaultView: 'chat',
+        }),
+      ).toBe('terminal');
+  });
+
+  it('prefers the phone choice, then the desktop tab, then the default', () => {
+    const base = { availability: 'interactive' as const, defaultView: 'chat' as const };
+    expect(phoneTerminalView({ ...base, stored: 'terminal', tabView: 'chat' })).toBe('terminal');
+    expect(phoneTerminalView({ ...base, stored: undefined, tabView: 'terminal' })).toBe('terminal');
+    expect(phoneTerminalView({ ...base, stored: undefined, tabView: undefined })).toBe('chat');
+    expect(
+      phoneTerminalView({
+        availability: 'read-only',
+        stored: undefined,
+        tabView: undefined,
+        defaultView: 'terminal',
+      }),
+    ).toBe('terminal');
+  });
+
+  it("reads the desktop tab's stored view, the focused pane first", () => {
+    const tree: LayoutNode = {
+      kind: 'split',
+      id: 'root',
+      direction: 'row',
+      sizes: [50, 50],
+      children: [
+        leaf('a', [{ session: 's', view: 'terminal' }], 's'),
+        leaf('b', [{ session: 's', view: 'chat' }, { session: 't' }], 't'),
+      ],
+    };
+    expect(phoneTabView(tree, 's', 'a')).toBe('terminal');
+    expect(phoneTabView(tree, 's', 'b')).toBe('chat');
+    expect(phoneTabView(tree, 's', 'missing')).toBe('terminal');
+    // A tab without a stored view follows the default, like the desktop pane.
+    expect(phoneTabView(tree, 't', 'b')).toBeUndefined();
+    expect(phoneTabView(tree, 'u', 'a')).toBeUndefined();
+  });
+
+  it('keeps the choice per session in browser storage, removing it when cleared', () => {
+    const storage = storageStub();
+    const key = phoneViewKey('s');
+    expect(key).toContain('puddle.phone.view:s');
+    expect(loadPhoneView(key, () => storage)).toBeUndefined();
+    storePhoneView(key, 'terminal', () => storage);
+    expect(loadPhoneView(key, () => storage)).toBe('terminal');
+    storePhoneView(key, undefined, () => storage);
+    expect(storage.length).toBe(0);
+    // Anything else in the slot reads as no choice.
+    storage.setItem(key, 'chat; drop');
+    expect(loadPhoneView(key, () => storage)).toBeUndefined();
+    const broken = () => {
+      throw new Error('denied');
+    };
+    expect(loadPhoneView(key, broken)).toBeUndefined();
+    expect(() => storePhoneView(key, 'chat', broken)).not.toThrow();
+  });
+});
+
+describe('the warm terminal behind the phone chat', () => {
+  it('keeps the selected session warm only while the narrow layout shows its chat', () => {
+    expect([...phoneWarmSessions({ narrow: true, session: 's', view: 'chat' })]).toEqual(['s']);
+    expect(phoneWarmSessions({ narrow: true, session: 's', view: 'terminal' }).size).toBe(0);
+    expect(phoneWarmSessions({ narrow: false, session: 's', view: 'chat' }).size).toBe(0);
+    expect(phoneWarmSessions({ narrow: true, session: null, view: 'chat' }).size).toBe(0);
+  });
+});
+
+describe('the phone composer', () => {
+  it('sends whole messages to interactive Claude Code and plain input elsewhere', () => {
+    const claude = { kind: 'agent', agent_type: 'claude-code', agent_mode: 'interactive' } as const;
+    expect(phoneComposerSendsMessages(claude)).toBe(true);
+    expect(phoneComposerSendsMessages({ ...claude, agent_mode: 'headless' })).toBe(false);
+    expect(phoneComposerSendsMessages({ ...claude, agent_type: 'codex' })).toBe(false);
+    expect(
+      phoneComposerSendsMessages({ kind: 'terminal', agent_type: null, agent_mode: 'interactive' }),
+    ).toBe(false);
+    expect(phoneComposerSendsMessages(undefined)).toBe(false);
+  });
+});
