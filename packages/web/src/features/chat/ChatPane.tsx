@@ -8,6 +8,7 @@ import { MessageList } from './MessageList';
 import { CHAT_PANE_TEXT, chatPaneNotice, showsNewer } from './presentation';
 import { conflictCopiesNote } from './marker-view';
 import { ConflictCopiesNote } from './Markers';
+import { ConversationNotes } from './ConversationNotes';
 import './chat.css';
 
 /** How close to the bottom still counts as reading the newest messages. */
@@ -28,10 +29,13 @@ export function ChatPane({
   session,
   readOnly,
   hints = null,
+  onShowTerminal,
 }: {
   session: Session;
   readOnly: boolean;
   hints?: TranscriptHintSource | null;
+  /** Switches the tab to its terminal, where the pane can (Show in terminal). */
+  onShowTerminal?: () => void;
 }) {
   const { snapshot, store } = useChatTranscript(session, hints);
   // One polite announcement per completed reply and per usage limit (3.7).
@@ -143,7 +147,13 @@ export function ChatPane({
                   {snapshot.loadingOlder ? CHAT_PANE_TEXT.loadingEarlier : CHAT_PANE_TEXT.earlier}
                 </button>
               ) : null}
-              <MessageList turns={turns} />
+              <ConversationNotes
+                newerVersions={snapshot.newerVersions}
+                checkedVersion={snapshot.checkedVersion}
+                hidden={snapshot.hidden}
+                hiddenTypes={snapshot.hiddenTypes}
+              />
+              <MessageList turns={turns} onShowTerminal={onShowTerminal} />
               {showsNewer(snapshot) ? (
                 <button
                   type="button"

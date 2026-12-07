@@ -420,6 +420,11 @@ export function PaneLeaf({
               session={shownSession}
               readOnly={terminalViews.availability(shownSession.id) === 'read-only'}
               hints={terminalViews.liveTranscripts ? wsManager : null}
+              onShowTerminal={() => {
+                if (activeRef?.type !== 'terminal') return;
+                requestViewFocus(leaf.id);
+                onSetTerminalView(leaf.id, activeRef, 'terminal');
+              }}
             />
           )}
           {activeRef?.type === 'huddle' &&

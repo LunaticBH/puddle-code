@@ -2,22 +2,27 @@ import type { ChatItem, ChatTurn } from './state/turns';
 import { LazyAssistantText } from './lazy-assistant-text';
 import { isMarkerTurn } from './marker-view';
 import { MarkerTurn } from './Markers';
-import {
-  CHAT_PANE_TEXT,
-  messageSegments,
-  secondaryLine,
-  type MessageSegment,
-} from './presentation';
+import { CHAT_PANE_TEXT, messageSegments, type MessageSegment } from './presentation';
+import { SecondaryItem } from './SecondaryItem';
+import { Thinking } from './Thinking';
 
 /**
  * The conversation as turns (chat-mode C9, roadmap 3.7). The owner's messages
  * are soft right-aligned blocks, Claude's prose has no bubble or border, and
- * everything that is not prose is one line of secondary text until C13 gives
- * it a disclosure. Switches, account moves, resumes and compactions show as
- * markers (C12). Every item the turns hold is shown, so nothing in the
- * transcript disappears without a trace.
+ * everything that is not prose is a closed disclosure or one line of
+ * secondary text (C13). Switches, account moves, resumes and compactions show
+ * as markers (C12). Every item the turns hold is shown, so nothing in the
+ * transcript disappears without a trace. `onShowTerminal`, where the pane can
+ * switch to its terminal, backs the Show in terminal action of records the
+ * chat cannot show.
  */
-export function MessageList({ turns }: { turns: readonly ChatTurn[] }) {
+export function MessageList({
+  turns,
+  onShowTerminal,
+}: {
+  turns: readonly ChatTurn[];
+  onShowTerminal?: () => void;
+}) {
   return (
     <>
       {turns.map((turn) =>
@@ -31,7 +36,7 @@ export function MessageList({ turns }: { turns: readonly ChatTurn[] }) {
             className="flex flex-col items-center gap-1 py-2 text-center text-xs"
           >
             {turn.items.map((item) => (
-              <Secondary key={item.id} item={item} />
+              <Item key={item.id} item={item} onShowTerminal={onShowTerminal} />
             ))}
           </div>
         ) : (
@@ -47,7 +52,7 @@ export function MessageList({ turns }: { turns: readonly ChatTurn[] }) {
             }
           >
             {turn.items.map((item) => (
-              <Item key={item.id} item={item} />
+              <Item key={item.id} item={item} onShowTerminal={onShowTerminal} />
             ))}
           </article>
         ),
@@ -56,8 +61,8 @@ export function MessageList({ turns }: { turns: readonly ChatTurn[] }) {
   );
 }
 
-function Item({ item }: { item: ChatItem }) {
-  if (item.kind !== 'message') return <Secondary item={item} />;
+function Item({ item, onShowTerminal }: { item: ChatItem; onShowTerminal?: () => void }) {
+  if (item.kind !== 'message') return <SecondaryItem item={item} onShowTerminal={onShowTerminal} />;
   const segments = messageSegments(item.parts);
   if (item.role === 'user')
     return (
@@ -74,7 +79,7 @@ function Item({ item }: { item: ChatItem }) {
               {segment.cut ? <CutNote /> : null}
             </span>
           ) : (
-            <SegmentLine key={index} segment={segment} thinkingMs={null} />
+            <Segment key={index} segment={segment} thinkingMs={null} />
           ),
         )}
       </div>
@@ -88,44 +93,25 @@ function Item({ item }: { item: ChatItem }) {
             {segment.cut ? <CutNote /> : null}
           </div>
         ) : (
-          <SegmentLine key={index} segment={segment} thinkingMs={item.thinking_ms} />
+          <Segment key={index} segment={segment} thinkingMs={item.thinking_ms} />
         ),
       )}
     </div>
   );
 }
 
-function SegmentLine({
+function Segment({
   segment,
   thinkingMs,
 }: {
   segment: Exclude<MessageSegment, { kind: 'text' }>;
   thinkingMs: number | null;
 }) {
-  const text =
-    segment.kind === 'image'
-      ? segment.media_type
-        ? `Image (${segment.media_type})`
-        : 'Image'
-      : thinkingMs !== null && thinkingMs > 0
-        ? `Thought for ${(thinkingMs / 1000).toFixed(1)} s`
-        : 'Thinking';
+  if (segment.kind === 'thinking')
+    return <Thinking text={segment.text} cut={segment.cut} thinkingMs={thinkingMs} />;
   return (
-    <p data-chat-segment={segment.kind} className="chat-secondary block text-xs">
-      {text}
-    </p>
-  );
-}
-
-function Secondary({ item }: { item: ChatItem }) {
-  return (
-    <p
-      data-chat-item={item.id}
-      data-chat-item-kind={item.kind}
-      className="chat-secondary max-w-full truncate text-xs"
-      title={secondaryLine(item)}
-    >
-      {secondaryLine(item)}
+    <p data-chat-segment="image" className="chat-secondary block text-xs">
+      {segment.media_type ? `Image (${segment.media_type})` : 'Image'}
     </p>
   );
 }

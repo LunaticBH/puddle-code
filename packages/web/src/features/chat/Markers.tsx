@@ -11,6 +11,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { ChatTurn } from './state/turns';
+import { ChatDisclosure } from './ChatDisclosure';
+import { LazyAssistantText } from './lazy-assistant-text';
 import { markerTitle, markerView, type MarkerGlyph } from './marker-view';
 
 /**
@@ -45,6 +47,31 @@ export function MarkerTurn({ turn }: { turn: ChatTurn }) {
         const view = markerView(item);
         if (!view) return null;
         const Glyph = GLYPHS[view.glyph];
+        // A compaction summary opens to its text (C13), as Claude's prose.
+        const summary =
+          item.kind === 'marker' && item.entry.marker === 'compact_summary'
+            ? item.entry.detail
+            : null;
+        if (summary)
+          return (
+            <ChatDisclosure
+              key={item.id}
+              data-chat-item={item.id}
+              data-chat-item-kind={item.kind}
+              className="chat-quiet w-full"
+              summaryClassName="mx-auto"
+              summary={
+                <span data-chat-marker={view.glyph} title={markerTitle(view) ?? undefined}>
+                  <Glyph aria-hidden="true" className={GLYPH} strokeWidth={1.75} />
+                  {view.text}
+                </span>
+              }
+            >
+              <div className="mx-auto w-full max-w-[40rem] text-left text-sm">
+                <LazyAssistantText source={summary} />
+              </div>
+            </ChatDisclosure>
+          );
         return (
           <p
             key={item.id}

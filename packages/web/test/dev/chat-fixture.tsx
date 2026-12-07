@@ -33,6 +33,8 @@ import '../../src/styles/app.css';
  * With `?live` as well, a recording fixture socket carries the transcript's WS
  * hints (C11) to the real WebSocket manager. With `?markers` it reads a short
  * conversation with every kind of marker (C12), and `mark` records one more.
+ * With `?activity` it reads a short conversation with everything that is not
+ * prose, behind closed disclosures (C13).
  */
 function ChatFixture({
   initial,
@@ -44,6 +46,7 @@ function ChatFixture({
   live: LiveSocket | null;
 }) {
   const [session, setSession] = useState(initial);
+  const [terminalShown, setTerminalShown] = useState(0);
   const hint = () =>
     setSession((current) => ({ ...current, last_activity_at: new Date().toISOString() }));
   // Exposed for scripts. Without `?live` a status change is the store's hint,
@@ -88,11 +91,18 @@ function ChatFixture({
         conversation.mark?.();
         changed();
       },
+      /** How many times the pane asked to show the terminal (C13's Show in terminal). */
+      terminalShown: () => terminalShown,
     },
   });
   return (
     <main className="relative h-full bg-ground">
-      <ChatPane session={session} readOnly={false} hints={live ? wsManager : null} />
+      <ChatPane
+        session={session}
+        readOnly={false}
+        hints={live ? wsManager : null}
+        onShowTerminal={() => setTerminalShown((count) => count + 1)}
+      />
     </main>
   );
 }
@@ -272,6 +282,99 @@ function holdMarkerConversation(): LongConversation {
   };
 }
 
+/**
+ * A short conversation with everything that is not prose (C13): thinking with
+ * maths, parallel tool calls with a Windows path, a failed command whose
+ * result is cut, an MCP tool, an input preview the daemon cut, two unknown
+ * records of one type, a line too large to read, a command with output, a
+ * usage limit, a task notice and a compaction with its summary. Its pages
+ * report hidden records and a Claude Code version nothing was checked against.
+ */
+function holdActivityConversation(): LongConversation {
+  const whole = (input: Record<string, string>) => {
+    const preview = JSON.stringify(input);
+    return { input_preview: preview, input_bytes: new TextEncoder().encode(preview).length };
+  };
+  const entries: TranscriptEntry[] = [
+    chatEntry.user('aq0', 0, 'Tidy the build scripts.'),
+    chatEntry.thinking('at1', 1, 'Compare the passes: $O(n^2)$ before, $O(n)$ after.', 'msg-a1', {
+      thinking_ms: 2400,
+    }),
+    chatEntry.assistant('ax2', 2, 'I will look at the scripts first.', 'msg-a1'),
+    chatEntry.toolCall(
+      'ac3',
+      3,
+      'tool-read',
+      'Read',
+      'C:\\Users\\dev\\project\\scripts\\build.mjs',
+      'msg-a1',
+      whole({ file_path: 'C:\\Users\\dev\\project\\scripts\\build.mjs' }),
+    ),
+    chatEntry.toolCall(
+      'ac4',
+      4,
+      'tool-bash',
+      'Bash',
+      'pnpm build',
+      'msg-a1',
+      whole({ command: 'pnpm build' }),
+    ),
+    chatEntry.toolCall(
+      'ac5',
+      5,
+      'tool-mcp',
+      'mcp__docs__search',
+      null,
+      'msg-a1',
+      whole({ query: 'esbuild' }),
+    ),
+    chatEntry.toolResult('ar6', 6, 'tool-read', 'export async function build() {}'),
+    chatEntry.toolResult('ar7', 7, 'tool-bash', 'Synthetic build output head', {
+      is_error: true,
+      tail: 'Synthetic exit status 1',
+      total_bytes: 90000,
+    }),
+    chatEntry.toolResult('ar8', 8, 'tool-mcp', 'Two synthetic results'),
+    chatEntry.assistant('ax9', 9, 'The build fails. I will write a fix.', 'msg-a2'),
+    chatEntry.toolCall('ac10', 10, 'tool-write', 'Write', '/srv/project/out.txt', 'msg-a2', {
+      input_preview: '{"file_path":"/srv/project/out.txt","content":"synthetic start',
+      input_bytes: 6000,
+    }),
+    chatEntry.toolResult('ar11', 11, 'tool-write', 'Wrote the file'),
+    chatEntry.unknown('au12', 12, 'mystery-record', { bytes: 700 }),
+    chatEntry.assistant('ax13', 13, 'Done with the scripts.', 'msg-a3'),
+    chatEntry.unknown('au14', 14, 'mystery-record', { bytes: 700 }),
+    chatEntry.oversized('ao15', 15),
+    chatEntry.command('acm16', 16, '/review', 'scripts', 'Synthetic review output'),
+    chatEntry.error('ae17', 17),
+    chatEntry.notice('an18', 18, 'task', 'Synthetic task finished\nwith a second line'),
+    chatEntry.marker('ak19', 19, 'compaction', 'manual'),
+    chatEntry.marker('ak20', 20, 'compact_summary', 'Synthetic summary of **earlier** turns.'),
+    chatEntry.user('aq21', 21, 'Thanks.'),
+    chatEntry.assistant('ax22', 22, 'You are welcome.', 'msg-a4'),
+  ];
+  const requests: ChatPageQuery[] = [];
+  acquireChatStore(chatSession.id, async (query) => {
+    requests.push(query);
+    const search = new URLSearchParams();
+    if (query.before !== undefined) search.set('before', query.before);
+    if (query.after !== undefined) search.set('after', query.after);
+    search.set('limit', String(query.limit));
+    const reply = previewTranscriptReply(entries, search);
+    const body = await reply.json();
+    if (!reply.ok) throw Object.assign(new Error('Fixture refusal'), { status: reply.status });
+    const newest = query.before === undefined && query.after === undefined;
+    return transcriptPageSchema.parse({
+      ...body,
+      agent_session_ref: chatSession.agent_session_ref,
+      newer_versions: ['2.1.303'],
+      hidden: newest ? 5 : 0,
+      hidden_types: newest ? { meta: 3, 'attachment:date': 2 } : {},
+    });
+  });
+  return { requests, append: () => undefined, replace: () => undefined };
+}
+
 const noConversation: LongConversation = {
   requests: [],
   append: () => undefined,
@@ -302,7 +405,9 @@ export function mountChatFixture() {
     ? holdLongConversation()
     : search.has('markers')
       ? holdMarkerConversation()
-      : noConversation;
+      : search.has('activity')
+        ? holdActivityConversation()
+        : noConversation;
   createRoot(document.getElementById('root')!).render(
     <ChatFixture initial={chatSession} conversation={conversation} live={live?.live ?? null} />,
   );

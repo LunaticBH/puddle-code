@@ -33,3 +33,21 @@
 .chat-secondary:hover {
   color: var(--text-secondary);
 }
+
+/* Details behind a disclosure (C13): what the daemon kept of a tool's input and
+   result, a command's output or an error, as quiet monospace text with no box.
+   A long block scrolls within a bounded height instead of stretching the turn. */
+.chat-detail-text {
+  max-height: 20rem;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+/* Thinking and compaction summaries read as prose, one step quieter. */
+.chat-quiet .chat-prose {
+  color: var(--text-secondary);
+}

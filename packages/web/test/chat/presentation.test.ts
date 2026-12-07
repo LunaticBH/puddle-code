@@ -82,12 +82,14 @@ describe('message segments', () => {
       messageSegments([
         text('Before'),
         { type: 'thinking', text: 'hmm', bytes: 3, cut: false },
+        { type: 'thinking', text: 'more', bytes: 9, cut: true },
         { type: 'image', media_type: 'image/png', bytes: 10 },
         text('After', true),
       ]),
     ).toEqual([
       { kind: 'text', text: 'Before', cut: false },
-      { kind: 'thinking', text: 'hmm' },
+      { kind: 'thinking', text: 'hmm', cut: false },
+      { kind: 'thinking', text: 'more', cut: true },
       { kind: 'image', media_type: 'image/png' },
       { kind: 'text', text: 'After', cut: true },
     ]);

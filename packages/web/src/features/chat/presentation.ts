@@ -49,7 +49,7 @@ export function chatPaneNotice(snapshot: ChatStoreSnapshot): string | null {
 
 export type MessageSegment =
   | { kind: 'text'; text: string; cut: boolean }
-  | { kind: 'thinking'; text: string | null }
+  | { kind: 'thinking'; text: string | null; cut: boolean }
   | { kind: 'image'; media_type: string | null };
 
 /**
@@ -67,7 +67,8 @@ export function messageSegments(parts: readonly TranscriptMessagePart[]): Messag
         last.text = `${last.text}\n\n${part.text}`;
         last.cut ||= part.cut;
       } else segments.push({ kind: 'text', text: part.text, cut: part.cut });
-    } else if (part.type === 'thinking') segments.push({ kind: 'thinking', text: part.text });
+    } else if (part.type === 'thinking')
+      segments.push({ kind: 'thinking', text: part.text, cut: part.cut });
     else segments.push({ kind: 'image', media_type: part.media_type });
   }
   return segments;
@@ -87,8 +88,9 @@ const plural = (count: number, one: string, many: string) => (count === 1 ? one 
 /**
  * One line of secondary text for an item that is not prose: tool activity,
  * commands, markers, errors, notices, placement events and records the chat
- * cannot show. Until C13 gives them disclosures this line is all they show,
- * so nothing in the conversation disappears without a trace.
+ * cannot show. It is the closed line of their disclosure (C13), or all they
+ * show when there is nothing more, so nothing disappears without a trace.
+ * Tool activity's closed line is `activityHeadline` in `tool-summary.ts`.
  */
 export function secondaryLine(item: ChatItem): string {
   switch (item.kind) {
