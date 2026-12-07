@@ -1893,3 +1893,29 @@ owned by another account, and Git Credential Manager signing a user in on Fetch 
 checks that need another account or a signed-in remote. The other worktree route files
 (`worktree-files-routes`, `worktree-fs-ops-routes`, `worktree-routes`, `file-transfer`) still fail
 on Windows and belong to S3-11.
+
+#### S3-10 review fixes
+
+Three findings from the review of `66cd2de1..16b9ea8e`, each fixed with a test that failed before
+the fix:
+
+- `9d9c5868`: when `git worktree remove` fails after dropping the registration, the rest of the
+  tree is deleted with `fs.promises.rm` instead of `rmSync`, so a large tree no longer blocks the
+  daemon's event loop. The open-handle probe now renames to a random sibling name, so a probe left
+  by an earlier crash is never reported as a held tree, and it renames back asynchronously for
+  about ten seconds. If that still fails, a `WorktreeStrandedError` names and logs the probe path
+  (the reply stays a plain `500 internal`, no wire change). Whether a runtime owns the tree is read
+  again after the probe. `worktrees/windows-removal` covers this with injected filesystem
+  operations and injected waits on any host, and joined the gate.
+- `c60f24fa`: Windows passes pathspecs NUL-delimited on stdin, so a path holding NUL became two
+  pathspecs. `withPathspecs` now refuses it with `400 path_outside_repository` on Windows. POSIX
+  is unchanged: argv already refuses it there.
+
+Run on Windows after the fixes: typecheck and lint pass, the shared tests pass (447 passed, 14
+skipped), and the gate passes in three parts (322 files, 2453 tests passed, 99 skipped). Part 1
+failed once in `runtime/execution/agent.test.ts` (the colliding incoming runtime case, a 60 s
+timeout) and passed on rerun. Part 2 failed once in `huddle/triggers/git/watches` (a git init) and
+then once in `pty/conpty-helper` (GUI cases) and in `worktrees/worktree-prune`'s held-open case,
+which answered 200 instead of 409. That case passed alone three times and four times in parallel,
+and part 2 then passed. The case now records whether its holder was still running should the
+prune succeed. The window watcher logged nothing and no test process was left running.
