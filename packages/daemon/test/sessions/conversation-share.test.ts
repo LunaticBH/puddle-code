@@ -13,13 +13,32 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { Account } from '@puddle/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KeyedMutex } from '../../src/git/mutex.js';
 import { ConversationShare, type ShareSession } from '../../src/sessions/conversation-share.js';
 import { removeDirWithin } from '../../src/http/fs-cleanup.js';
 import { fixture, waitFor, type Fixture } from '../helpers/daemon-fixtures.js';
+
+// Junction creation refused with a chosen error code, standing in for a busy
+// parent or a volume without junction support, neither of which a test can make.
+const junctions = vi.hoisted(() => ({ refuseWith: null as string | null }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const symlinkSync: typeof actual.symlinkSync = (target, path, type) => {
+    if (type === 'junction' && junctions.refuseWith !== null) {
+      throw Object.assign(new Error(`${junctions.refuseWith}: refused`), {
+        code: junctions.refuseWith,
+      });
+    }
+    return actual.symlinkSync(target, path, type);
+  };
+  return { ...actual, symlinkSync, default: { ...actual, symlinkSync } };
+});
+afterEach(() => {
+  junctions.refuseWith = null;
+});
 
 /** Path is a symlink or, on Windows, a junction (regardless of whether its target exists). */
 function isSymlink(p: string): boolean {
@@ -108,15 +127,21 @@ function managerFor(f: Fixture, platform: 'native' | 'win32'): ConversationShare
 const PLATFORMS =
   process.platform === 'win32' ? (['native'] as const) : (['native', 'win32'] as const);
 
-/** Windows only: whether `path` is a directory junction (rather than a directory symlink). */
+/**
+ * Windows only: whether `path` is a directory junction (rather than a directory
+ * symlink), by its reparse tag IO_REPARSE_TAG_MOUNT_POINT, which reads the same
+ * in every display language.
+ */
 function isJunction(path: string): boolean {
-  const listing = execFileSync('cmd.exe', ['/d', '/c', 'dir', '/AL', dirname(path)], {
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  return listing
-    .split(/\r?\n/)
-    .some((line) => line.includes('<JUNCTION>') && line.includes(` ${basename(path)} [`));
+  try {
+    const query = execFileSync('fsutil.exe', ['reparsepoint', 'query', path], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    return /\b0xa0000003\b/i.test(query);
+  } catch {
+    return false; // not a reparse point
+  }
 }
 
 describe('ConversationShare adoption (live agent)', () => {
@@ -402,22 +427,78 @@ describe('ConversationShare on Windows', () => {
     },
   );
 
-  // POSIX only: a read-only parent stands in for a volume that cannot hold a
-  // junction. Windows ignores a directory's read-only attribute, and this
-  // machine has no volume without junction support to test against.
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'keeps sharing off, without moving anything, where no link can be made (POSIX stand-in)',
-    async () => {
+  // A volume without junction support refuses with a code such as EINVAL; this
+  // machine has none to test against, so the refusal is injected.
+  it.each(['EINVAL', 'ENOTSUP', 'EXDEV'])(
+    'keeps sharing off, without moving anything, where the volume refuses a junction (%s)',
+    async (code) => {
       const f = fixture({ share: true });
       const manager = managerFor(f, 'win32');
       const a = f.stores.accounts.get(f.ids.account);
       writeConv(a.config_dir, 'k1', 'refA');
       const projects = join(a.config_dir, 'projects');
-      chmodSync(projects, 0o555);
+      junctions.refuseWith = code;
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       try {
         expect(await manager.adoptIfNeeded(makeSession(f, a.id, 'refA'))).toBe(true);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('cannot create a junction'));
+      } finally {
+        warn.mockRestore();
+      }
+      expect(isSymlink(join(projects, 'k1'))).toBe(false);
+      expect(readdirSync(projects)).toEqual(['k1']);
+      expect(existsSync(join(projects, 'k1', 'refA.jsonl'))).toBe(true);
+      expect(existsSync(join(storeRootOf(f), 'k1'))).toBe(false);
+    },
+  );
+
+  // An antivirus scanner or indexer holding the parent refuses for a while; the
+  // dir stays as it was and a later adoption links it.
+  it.each(['EBUSY', 'EPERM', 'EACCES'])(
+    'retries a junction refused while the parent is busy (%s) and links it later',
+    async (code) => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const projects = join(a.config_dir, 'projects');
+      junctions.refuseWith = code;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        expect(await manager.adoptIfNeeded(session)).toBe(false);
+        expect(await manager.adoptIfNeeded(session)).toBe(false);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('adoption will retry'));
+      } finally {
+        warn.mockRestore();
+      }
+      expect(isSymlink(join(projects, 'k1'))).toBe(false);
+      expect(readdirSync(projects)).toEqual(['k1']);
+      expect(existsSync(join(storeRootOf(f), 'k1'))).toBe(false);
+      junctions.refuseWith = null;
+      expect(await manager.adoptIfNeeded(session)).toBe(true);
+      expect(isSymlink(join(projects, 'k1'))).toBe(true);
+      expect(existsSync(join(storeRootOf(f), 'k1', 'refA.jsonl'))).toBe(true);
+    },
+  );
+
+  // POSIX only: a read-only parent refuses the staged link with EACCES, which is
+  // retried like any access refusal. Windows ignores a directory's read-only attribute.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'retries, without moving anything, where the parent refuses the link (POSIX stand-in)',
+    async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const projects = join(a.config_dir, 'projects');
+      chmodSync(projects, 0o555);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        expect(await manager.adoptIfNeeded(session)).toBe(false);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('adoption will retry'));
       } finally {
         chmodSync(projects, 0o755);
         warn.mockRestore();
@@ -425,6 +506,8 @@ describe('ConversationShare on Windows', () => {
       expect(isSymlink(join(projects, 'k1'))).toBe(false);
       expect(existsSync(join(projects, 'k1', 'refA.jsonl'))).toBe(true);
       expect(existsSync(join(storeRootOf(f), 'k1'))).toBe(false);
+      expect(await manager.adoptIfNeeded(session)).toBe(true);
+      expect(isSymlink(join(projects, 'k1'))).toBe(true);
     },
   );
 });

@@ -1602,8 +1602,9 @@ Built on top of `1da270cf`, carrying fork commits `469de242`, `a4471f4c`, `7c37f
   Mode or elevation. A store dir is replaced only after its junction exists under a staging name
   beside it, so an entry that cannot hold one keeps its own dir with sharing off and the reason
   logged. A dir a live agent holds a file open in is put back as it was and adopted on a later
-  pass. Boot reconcile removes a staged junction a crash left behind, and link targets compare
-  case-insensitively there. Nothing is ever copied. The manager takes an injectable `platform`.
+  pass, as is a junction refused with EBUSY, EPERM or EACCES. Boot reconcile removes a staged
+  junction a crash left behind, and link targets compare case-insensitively there. Nothing is
+  ever copied. The manager takes an injectable `platform`.
 - First prompt budget: the new `sessions/windows-prompt.ts` (`assertWindowsPromptFits`, on stage
   2's `quoteWindowsArgument`) and `sessions/launch-prompt.ts` (`launchPrompt`,
   `worktreeFreshness`). `SessionService.create` refuses an interactive first prompt whose quoted
@@ -1616,7 +1617,8 @@ Built on top of `1da270cf`, carrying fork commits `469de242`, `a4471f4c`, `7c37f
   4,000 characters each, and the transcript tail shrinks by the measured overflow. POSIX text is
   unchanged.
 - Catalogue (`sessions/conversation-catalogue.ts`): on Windows the native cwd's worktree and the
-  listed worktrees are compared through `canonicalHostPath`/`sameHostPath`.
+  listed worktrees are compared through `canonicalHostPath`/`sameHostPath`, while the placement
+  lookup key stays the `canonical_worktree_path` SessionStore writes for the inserted path.
 - Wire: application 28.37 (`prompt_too_long`, Windows daemons only), with `PROTOCOL.md`, the
   shared test, SPEC (§5 hand-off and shared store, §6 `POST /api/sessions` and hand-off) and the
   changelog.
@@ -1628,16 +1630,20 @@ Tests:
   module before the change), `sessions/launch-prompt.test.ts` and `sessions/windows-prompt.test.ts`
   (refusal under injected win32, a no-op that composes nothing on linux and darwin, quoting
   measured). `sessions/conversation-share.test.ts` runs its manager cases twice off Windows, the
-  second time forced onto the win32 paths, and has a staged-junction case.
+  second time forced onto the win32 paths, and has a staged-junction case and injected junction
+  refusals: EINVAL, ENOTSUP and EXDEV leave sharing off, EBUSY, EPERM and EACCES are retried
+  (logged once) and linked once the refusal ends.
 - Windows, real: in `conversation-share.test.ts` the live Node fake agent's store is adopted
-  through a junction (checked with `dir /AL`) and grows through it, deleting an account and
+  through a junction (checked by its reparse tag through `fsutil reparsepoint query`, which no
+  display language changes) and grows through it, deleting an account and
   removing a junction recursively leave the canonical store whole, and a store dir held open is
   left in place with no staged junction behind, then adopted once released. In
   `windows-prompt.test.ts` a prompt past the budget, and one that long onboarding notes push past
   it, are refused with no row, worktree or directory left, and a joined worktree measures only the
   concurrency note. The two `handoff.test.ts` cases skipped for S3-8 run on Windows, reading the
   ConPTY output without escape sequences. A Windows catalogue case maps a cwd spelt in lower case
-  with `/` to its worktree.
+  with `/` to its worktree, and two keep one placement over repeated scans: a repository
+  registered in lower case, and a native realpath standing in for a mapped drive's share.
 
 Run on Windows: typecheck, lint and build pass, the shared tests pass (54 files, 446 tests), and
 the gate passes in three parts (307 files, 2267 tests passed, 91 skipped). Three files joined the
@@ -1655,8 +1661,22 @@ session it creates, which explains the leftover of stage 2 lesson (k).
 Not verified: the every-OS cases on Linux and macOS are to be run there (the POSIX hand-off digest
 was taken on Windows from the unchanged module, whose POSIX output involves no platform text).
 Developer Mode is on here, so this machine also allows directory symlinks: the junction path is
-shown by `dir /AL`, not by a refusal of symlinks. A volume that cannot hold a junction (a network
-share) was not available, so that case runs only as a POSIX stand-in. The catalogue case also
+shown by its reparse tag, not by a refusal of symlinks. A volume that cannot hold a junction (a
+network share) was not available, so its refusal is injected (EINVAL, ENOTSUP, EXDEV) and the
+real error code such a volume returns is still to be seen. The catalogue case also
 passed before the change, because Git prints the real case for `--show-toplevel`. Real Claude
 Code reading a conversation through a junction, and a real hand-off between two signed-in CLIs,
 remain manual checks.
+
+Review fixes on top of `235d1870`: the catalogue looks up and inserts placements under one key
+(SessionStore's `canonical_worktree_path`), so a native realpath that names another spelling
+(a mapped drive's share) no longer makes every later scan fail on
+`idx_sessions_conversation_placement`; the Windows hand-off budget never exceeds the transcript,
+so a short transcript that overflows takes a few compositions instead of about 11,500; a busy
+junction refusal is retried instead of turning sharing off until restart; the junction check in
+the tests reads the reparse tag; `handoff-budget.test.ts` builds its repository once and removes
+it and its log directory. Each behaviour fix has a test that failed before it. Typecheck, lint,
+build and the shared tests pass, and the gate passes in three parts (307 files, 2276 tests passed,
+91 skipped). `pty/conpty-helper.test.ts`, untouched, failed in part two twice ("never ends a GUI
+programme": no console host recorded for the stand-in) and once in three runs alone (the case of
+stage 2 lesson (l)); part two then passed on a third run.

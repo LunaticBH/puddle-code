@@ -344,7 +344,12 @@ function mirrorLink(
 /** A junction staged beside its final name; one left behind by a crash is removed at boot. */
 const STAGED_LINK = /^\..+\.puddle-link-[0-9a-f]{8}$/;
 
-/** Sharing violations: a file in the tree is open without FILE_SHARE_DELETE, or the tree is in use. */
+/**
+ * Sharing violations and access refusals that can pass: a file in the tree is
+ * open without FILE_SHARE_DELETE, the tree is in use, or an antivirus scanner
+ * or indexer briefly holds the parent. Any other failure to create a junction
+ * (EINVAL, ENOTSUP, EXDEV, a network volume…) means the volume cannot hold one.
+ */
 const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
 /** Store dirs already reported busy, so a retry on every status flip logs once. */
@@ -352,16 +357,26 @@ const reportedBusy = new Set<string>();
 
 type JunctionOutcome = 'linked' | 'busy' | 'unlinkable';
 
-/** A junction at `link` to `canonical`; false, with the reason logged, when none can be made. */
-function createJunction(canonical: string, link: string): boolean {
+/**
+ * A junction at `link` to `canonical`. A busy refusal is retried later and
+ * logged once per `dir` (the store dir it is for); any other failure turns
+ * sharing off for that entry, with the reason logged.
+ */
+function createJunction(canonical: string, link: string, dir = link): JunctionOutcome {
   try {
     symlinkSync(canonical, link, 'junction');
-    return true;
+    return 'linked';
   } catch (error) {
-    console.warn(
-      `conversation sharing is off for ${link}: cannot create a junction (${errorCode(error)})`,
-    );
-    return false;
+    const code = errorCode(error);
+    if (BUSY.has(code)) {
+      if (!reportedBusy.has(dir)) {
+        reportedBusy.add(dir);
+        console.warn(`cannot create a junction for ${dir} yet (${code}); adoption will retry`);
+      }
+      return 'busy';
+    }
+    console.warn(`conversation sharing is off for ${link}: cannot create a junction (${code})`);
+    return 'unlinkable';
   }
 }
 
@@ -377,7 +392,8 @@ function junctionInPlaceOf(dir: string, canonical: string): JunctionOutcome {
     dirname(dir),
     `.${basename(dir)}.puddle-link-${randomBytes(4).toString('hex')}`,
   );
-  if (!createJunction(canonical, staged)) return 'unlinkable';
+  const staging = createJunction(canonical, staged, dir);
+  if (staging !== 'linked') return staging;
   let undo: () => void;
   try {
     undo = moveStoreDir(dir, canonical);
