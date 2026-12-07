@@ -1499,6 +1499,9 @@ the recorded baseline or its timing classes: `web test/ports/forward-link`,
 passed: the guard's 12 tests, the guard itself, the four CLI files (12 tests, the Windows npm case
 skipped) and the two git files (`git-console-probe` is Windows only and skipped).
 
+Linux at `b60432c6`, after the Codex test change: typecheck, lint and build pass. The
+`runtime/execution` tests gave 13 files passed and 1 skipped, 44 tests passed and 2 skipped.
+
 A correction to the review fixes above. They say public reports show that a default Windows
 Terminal does not honour a hide request made at start. The cited report, microsoft/terminal#12464,
 is about a programme that starts visible and hides itself afterwards. Windows Terminal's source
@@ -1568,3 +1571,23 @@ key casing, `GEMINI_CLI_HOME` isolation, whether OpenCode honours the XDG roots 
 until then), plugin loading by file URL and where real OpenCode 2 resolves `solid-js` from,
 `--standalone`, `auth list` and `export`. `agents/opencode/native-switch` needs a real OpenCode
 and stays out of the gate.
+
+#### S3-7 review fixes
+
+The session that ran the review fixes ended before they were committed. The edits were left in
+the working tree, complete for both findings. They were checked and committed by hand.
+
+- The changelog entry no longer says OpenCode runs on Windows. It describes the discovery fixes
+  and says OpenCode is not supported there until a signed-in run shows `auth.json` under the
+  account's own `XDG_DATA_HOME`, as decision 13 in docs/windows.md does.
+- Gemini's Windows fallback no longer takes whichever matching key comes first in
+  `projects.json`. Keys that name the same directory and agree on the project are not ambiguous.
+  When they differ, only the lower-cased key Gemini writes on Windows is taken. With no such key
+  the lookup returns nothing, so discovery refuses and never reads a stale project. An exact key
+  still wins first, and POSIX stays exact.
+- A new every-OS case in `agents/opencode-gemini.test.ts` covers the three situations. With the
+  fix stashed it failed (1 failed, 22 passed), and with the fix it passes.
+
+Run on Windows after the fixes: `agents/opencode-gemini.test.ts` and
+`agents/opencode/launch.test.ts` pass (2 files, 31 tests). Typecheck and lint pass. The whole gate
+was run again with the batch, see the re-check below.
