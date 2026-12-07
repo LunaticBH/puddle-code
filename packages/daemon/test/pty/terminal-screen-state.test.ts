@@ -78,6 +78,30 @@ describe('TerminalScreenStateStore', () => {
       await store.closeAll();
     }
   });
+
+  it('counts accepted output before it is parsed, and a read never moves the count', async () => {
+    const store = new TerminalScreenStateStore();
+    try {
+      expect(store.inputRevision('session', 'agent')).toBeNull();
+      store.resize('session', 'agent', 40, 8);
+      store.write('session', 'agent', 'first');
+      const first = store.inputRevision('session', 'agent')!;
+      expect(first).toEqual(expect.any(Number));
+      // A capture boundary is taken now. Output accepted after it counts at
+      // once, before the emulator has parsed it, and the capture cannot show it.
+      const captured = store.textTail('session', 'agent', true);
+      store.write('session', 'agent', '\r\nsecond');
+      expect(store.inputRevision('session', 'agent')).toBe(first + 1);
+      expect(await captured).not.toContain('second');
+      await store.textTail('session', 'agent', true);
+      expect(store.inputRevision('session', 'agent')).toBe(first + 1);
+      store.resize('session', 'agent', 41, 8);
+      expect(store.inputRevision('session', 'agent')).toBe(first + 2);
+    } finally {
+      await store.closeAll();
+    }
+  });
+
   it('keeps the experimental headless/serialiser boundary on one upstream commit', () => {
     const headlessPackage = xtermPackage('@xterm/headless');
     const serialiserPackage = xtermPackage('@xterm/addon-serialize');

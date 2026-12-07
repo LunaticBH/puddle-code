@@ -212,6 +212,18 @@ export class PtyManager extends EventEmitter {
     return this.screens.textTail(stream, 'agent', true);
   }
 
+  /**
+   * The agent screen's accepted-output count (`TerminalScreenStateStore.inputRevision`).
+   * Read just before `statusOutput`, a later different value means output arrived
+   * after the capture. Null when output may be held outside the screen (a native
+   * switch is freezing it) or no screen exists.
+   */
+  statusRevision(stream: string): number | null {
+    const live = this.live.get(this.key(stream, 'agent'));
+    if (!live || live.quiesced !== null) return null;
+    return this.screens.inputRevision(stream, 'agent');
+  }
+
   notificationOutput(stream: string): Promise<string> {
     return this.screens.textTail(stream, 'agent');
   }

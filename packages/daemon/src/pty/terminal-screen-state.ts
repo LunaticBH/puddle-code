@@ -273,6 +273,18 @@ export class TerminalScreenStateStore {
     );
   }
 
+  /**
+   * How many output and resize actions this screen has accepted, parsed or not.
+   * A read does not move it. Taken just before `textTail`, it is that capture's
+   * boundary: a later value means the screen changed after the capture, even if
+   * the emulator has not parsed the change yet. Null when no usable screen exists.
+   */
+  inputRevision(stream: string, term: string): number | null {
+    const state = this.states.get(this.key(stream, term));
+    if (!state || state.unavailable || state.forgotten) return null;
+    return state.queue.inputRevision;
+  }
+
   /** Bounded plain text without resizing; visible mode includes the footer below the cursor. */
   async textTail(stream: string, term: string, visible = false): Promise<string> {
     const state = this.states.get(this.key(stream, term));

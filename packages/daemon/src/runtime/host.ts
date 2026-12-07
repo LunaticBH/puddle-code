@@ -1073,6 +1073,9 @@ export class RuntimeHost {
       return 'prompt_unchecked';
     const generation = term.generation;
     const stream = this.launch.identity.runtime_id;
+    // The capture's boundary: output accepted after it, parsed or not, is not in
+    // the screen read below and may be the next dialog.
+    const revision = this.ptys.statusRevision(stream);
     const screen = await this.ptys.statusOutput(stream);
     if (this.owner !== owner || !this.authorised(owner.id, owner.epoch)) return null;
     const current = this.terminals.get('agent');
@@ -1084,6 +1087,10 @@ export class RuntimeHost {
       current.pid === null
     )
       return 'prompt_changed';
+    // Nothing below awaits, so this also holds when the digit is typed. Output
+    // still in the kernel or node-pty cannot be seen, only what the owner accepted.
+    if (revision === null || this.ptys.statusRevision(stream) !== revision)
+      return 'prompt_unchecked';
     const answer = agent.promptAnswer(
       screen,
       {

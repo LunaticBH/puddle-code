@@ -126,10 +126,10 @@ async function fixture() {
    * tests draw the dialog before they open the prompt. Claude draws its dialog
    * as output, which retires nothing.
    */
-  const show = async (screen: string, ready = '3. No') => {
+  const show = async (screen: string, ready = '3. No', before = '') => {
     writeFileSync(join(f.home, 'screen.txt'), screen);
     await type(
-      `printf '\\033[2J\\033[H'; cat screen.txt; stty raw -echo; ` +
+      `printf '\\033[2J\\033[H'; cat screen.txt; ${before}stty raw -echo; ` +
         `dd bs=1 count=1 of=typed 2>/dev/null; stty sane\r`,
     );
     // The dialog is on screen once the owner's own reading of it shows the options.
@@ -312,6 +312,25 @@ describe('runtime owner prompt answers', () => {
     expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_changed' });
     await settle();
     expect(typedBytes(f.typed)).toBe('x');
+  });
+
+  it('refuses when the screen changes between its reading and the digit', async () => {
+    const f = await fixture();
+    // A bounded background writer redraws one cell above the dialog while the
+    // dialog waits, so output keeps arriving while the owner reads the screen.
+    // The dialog itself stays drawn and would match.
+    writeFileSync(
+      join(f.home, 'busy.sh'),
+      "i=0; while [ $i -lt 400000 ]; do printf '\\0337\\033[1;1H%d\\0338' $((i % 10)); " +
+        'i=$((i + 1)); done\n',
+    );
+    await f.show(dialog('Bash command', ['npm run deploy-secret-step']), '3. No', 'sh busy.sh & ');
+    const prompt = await f.open('npm run deploy-secret-step');
+    expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_unchecked' });
+    await settle();
+    expect(typedBytes(f.typed)).toBe('');
+    // Nothing was decided: the prompt stays open, answerable once the screen is quiet.
+    expect((await f.inspect()).prompt?.id).toBe(prompt!.id);
   });
 
   it('refuses an answer addressed to another placement before reading anything', async () => {
