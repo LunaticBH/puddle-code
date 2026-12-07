@@ -16,7 +16,10 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * two calls can share one) until a turn boundary, a subagent's request is held
  * the same way, and any input written to the agent terminal retires the prompt
  * before it is written. An open becomes answerable only when its fingerprint
- * is the field its card shows, so the digit binds what the user saw. Every
+ * is the field its card shows, code point for code point. That is not the
+ * text the user saw when the field holds a bidi or other format character,
+ * which reorders or hides what is drawn, so such a fingerprint refuses below.
+ * Every
  * tool process of the agent holds the signal nonce and could send signals of
  * its own, so the record cannot prove a signal came from the hook. This check
  * is the second line of defence, for a signal that was lost, not the first.
@@ -42,6 +45,13 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   writes that character for every control character, a carriage return
  *   included (a command keeps only its tabs and line feeds), and a command
  *   with control characters can move the cursor and redraw its own dialog row.
+ * - A fingerprint holding a format character (category Cf: a bidi override or
+ *   isolate, a zero-width space or joiner, a soft hyphen), a line or paragraph
+ *   separator, or any other default-ignorable character refuses before the
+ *   screen is read. Such a character draws nothing of its own, and a bidi
+ *   control makes the card show the text in another order than the shell
+ *   reads it. xterm keeps it on the cell before it, so the captured row can
+ *   still equal the fingerprint.
  * - A screen does not show whitespace at the end of a line, and a shell reads
  *   whitespace at the start of one (an indented heredoc terminator is data).
  *   So a fingerprint refuses before the screen is read when it holds any
@@ -245,12 +255,18 @@ function composerAt(raw: string[], lines: string[], index: number): boolean {
 const pinned = (toolName: string) => Object.prototype.hasOwnProperty.call(TITLES, toolName);
 
 /**
- * Whether the fingerprint holds whitespace or escapes whose meaning the screen
- * cannot show: whitespace at the start of any line but the first or at the end
+ * Whether the fingerprint holds characters, whitespace or escapes whose meaning
+ * the screen or the card cannot show: a format or other default-ignorable
+ * character, whitespace at the start of any line but the first or at the end
  * of any line but the last, a line ending in a backslash or a backtick, or a
  * heredoc or here-string in a command of more than one line.
  */
 function invisibleMeaning(fingerprint: string): boolean {
+  // A format character (a bidi override or isolate, a zero-width character)
+  // or any other default-ignorable one draws nothing of its own, and a bidi
+  // control reorders the text the card shows. xterm keeps it on the cell
+  // before it, so the captured row would still equal the fingerprint.
+  if (/[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(fingerprint)) return true;
   // Any whitespace but a space, a tab or a line break, such as a no-break
   // space, may not show and is not a shell separator. The prompt hook sends a
   // carriage return as the control mark, which refuses above.

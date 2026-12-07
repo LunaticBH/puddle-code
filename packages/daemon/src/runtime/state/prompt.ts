@@ -23,10 +23,12 @@ export const PROMPT_SCREEN_SETTLE_MS = 2000;
  * A prompt is answerable only while this record is unambiguous: the screen
  * alone cannot prove which call a dialog belongs to. So an open becomes an
  * answerable `permission` prompt only when nothing is held, and only when its
- * fingerprint is exactly the field its card shows (`shownField`), so the digit
- * binds the text the user saw. Every tool process of the agent holds the
- * signal nonce, so a signal proves only that it came from this runtime's
- * process tree, never from the hook.
+ * fingerprint is exactly the field its card shows (`shownField`), code point
+ * for code point. That equality is not the drawn text: a bidi or other format
+ * character in the field reorders or hides what the card shows, so the
+ * adapter's screen check refuses such a fingerprint. Every tool process of
+ * the agent holds the signal nonce, so a signal proves only that it came from
+ * this runtime's process tree, never from the hook.
  *
  * An open that arrives while a prompt or a notice is held, and every open of a
  * subagent's call, becomes a notice under a fresh id that keeps the new call

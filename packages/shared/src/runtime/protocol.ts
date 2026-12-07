@@ -142,8 +142,8 @@ export type RuntimeLimitSource = RuntimeLimit['source'];
  * owner mints `id`, since the hook payload names no tool call. `permission`
  * describes the request from its hook signal. `notice` offers no answer: a
  * dialog is waiting but its open signal was lost or late, or it was answered
- * from the chat (C24 review) and keeps only its tool name and digest until its
- * close. A kind a later owner adds
+ * from the chat (C24 review) and keeps only its tool name, digest and size
+ * until its close. A kind a later owner adds
  * reads as `notice`, which offers no answer, so it fails closed.
  */
 export const runtimePromptSchema = z.object({

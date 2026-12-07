@@ -205,6 +205,56 @@ describe('Claude permission dialog check', () => {
     ).not.toHaveProperty('keys');
   });
 
+  it('refuses a fingerprint holding bidi, format or other invisible characters', () => {
+    // A bidi override reorders the card's text, so it can show a harmless
+    // command while the dialog and the shell get another. xterm keeps such a
+    // character on the cell before it, so the captured row still equals the
+    // fingerprint and only a refusal before the screen is read helps.
+    for (const ch of [
+      '‮',
+      '‭',
+      '‬',
+      '‪',
+      '‫',
+      '⁦',
+      '⁧',
+      '⁨',
+      '⁩',
+      '​',
+      '‌',
+      '‍',
+      '‎',
+      '‏',
+      '⁠',
+      '؜',
+      '­',
+      '᠎',
+      '͏',
+      '️',
+      'ㅤ',
+      '\u{e0041}',
+    ]) {
+      const fingerprint = `echo ok ${ch} ; rm -rf ~/ #`;
+      const screen = ruled('Bash command', [fingerprint]);
+      for (const [choice, keys] of [
+        ['approve', '1'],
+        ['deny', '2'],
+      ] as const) {
+        expect(
+          claudePromptAnswer(screen, { ...bash, fingerprint }, choice),
+          `${choice} U+${ch.codePointAt(0)!.toString(16)}`,
+        ).toEqual({ refused: 'unchecked' });
+        // The same dialog without the character is answered, so the refusal
+        // comes from the character alone.
+        const plain = fingerprint.replace(ch, '');
+        const plainTarget = { ...bash, fingerprint: plain };
+        expect(claudePromptAnswer(ruled('Bash command', [plain]), plainTarget, choice)).toEqual({
+          keys,
+        });
+      }
+    }
+  });
+
   it('refuses an edit tool before the screen is read', () => {
     // Edit and MultiEdit share "Edit file", and neither path line shows the
     // text being written, so both are answered in the terminal.
