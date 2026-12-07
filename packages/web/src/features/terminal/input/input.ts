@@ -121,16 +121,25 @@ export function toggleTerminalModifier(session: string, term: string, bit: numbe
   modifiers.set(id, (modifiers.get(id) ?? 0) ^ bit);
   changed();
 }
-export function consumeTerminalModifiers(session: string, term: string, data: string): string {
-  const id = key(session, term);
+/** Spends the armed modifiers that apply to `data`, returning their bits (0 for none). */
+function takeModifiers(id: string, data: string): number {
   const value = modifiers.get(id) ?? 0;
-  if (!value) return data;
   // Device-query replies and mouse reports are not user keystrokes.
-  if (!isModifiableInput(data)) return data;
+  if (!value || !isModifiableInput(data)) return 0;
   modifiers.delete(id);
   changed();
-  return touchModifiedInput(data, value);
+  return value;
 }
+export function consumeTerminalModifiers(session: string, term: string, data: string): string {
+  const value = takeModifiers(key(session, term), data);
+  return value ? touchModifiedInput(data, value) : data;
+}
+/**
+ * Sends a strip key or composer text. A refusal leaves the armed one-shot
+ * modifiers as they were, so "Nothing was sent" also means nothing changed.
+ * They are spent before the write so a second tap during a remote round trip
+ * cannot reuse them.
+ */
 export async function sendTerminalInput(
   session: string,
   term: string,
@@ -140,9 +149,23 @@ export async function sendTerminalInput(
   const id = key(session, term);
   const encode = encoders.get(id);
   if (!encode) throw new Error('Wait for the terminal to attach; nothing was sent');
-  let data = paste ? `${encode(text)}\r` : consumeTerminalModifiers(session, term, text);
+  if (!wsManager.isReady(session, term)) throw new Error(TERMINAL_NOT_READY);
+  const value = paste ? 0 : takeModifiers(id, text);
+  let data = paste ? `${encode(text)}\r` : value ? touchModifiedInput(text, value) : text;
   if (!paste && isArrowInput(data) && cursorModes.get(id)?.()) data = `\x1bO${data.slice(-1)}`;
-  await writeTerminalInput(session, term, data);
+  try {
+    await writeTerminalInput(session, term, data);
+  } catch (error) {
+    // Only Puddle's own refusal proves nothing left the browser: a failed remote
+    // operation may still have been delivered, so its modifier stays spent.
+    // Restore for the same attachment only, never over a modifier armed meanwhile.
+    const refused = error instanceof Error && error.message === TERMINAL_NOT_READY;
+    if (refused && value && encoders.get(id) === encode && !modifiers.has(id)) {
+      modifiers.set(id, value);
+      changed();
+    }
+    throw error;
+  }
 }
 
 /** Explicit touch-menu paste: use xterm's encoder without the composer's trailing Enter. */

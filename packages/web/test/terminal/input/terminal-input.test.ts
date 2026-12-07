@@ -8,12 +8,17 @@ import {
   consumeTerminalModifiers,
   registerTerminalInput,
   sendTerminalInput,
+  TERMINAL_NOT_READY,
   toggleTerminalModifier,
 } from '../../../src/features/terminal/input/input';
 import { TOUCH_MODIFIERS } from '../../../src/features/terminal/input/touch-modifiers';
 
 vi.mock('../../../src/lib/transport/ws', () => ({
-  wsManager: { isConnected: () => true, isReady: () => true, write: vi.fn(() => true) },
+  wsManager: {
+    isConnected: () => true,
+    isReady: vi.fn(() => true),
+    write: vi.fn(() => true),
+  },
 }));
 const disposers: Array<() => void> = [];
 afterEach(() => {
@@ -88,6 +93,42 @@ describe('terminal modifier lifetime and delivery', () => {
       '\x1bOD',
       '\x1b[1;5D',
     ]);
+  });
+  it('keeps an armed modifier when a terminal that is not ready refuses the key', async () => {
+    register();
+    toggleTerminalModifier('session', 'agent', TOUCH_MODIFIERS.ctrl);
+    vi.mocked(wsManager.isReady).mockReturnValueOnce(false);
+    await expect(sendTerminalInput('session', 'agent', 'c')).rejects.toThrow(TERMINAL_NOT_READY);
+    expect(wsManager.write).not.toHaveBeenCalled();
+    await sendTerminalInput('session', 'agent', 'c');
+    expect(wsManager.write).toHaveBeenCalledWith('session', 'agent', '\x03');
+    expect(consumeTerminalModifiers('session', 'agent', 'c')).toBe('c');
+  });
+  it('keeps an armed modifier when the socket refuses the write', async () => {
+    register();
+    toggleTerminalModifier('session', 'agent', TOUCH_MODIFIERS.ctrl);
+    vi.mocked(wsManager.write).mockReturnValueOnce(false);
+    await expect(sendTerminalInput('session', 'agent', 'c')).rejects.toThrow(TERMINAL_NOT_READY);
+    expect(consumeTerminalModifiers('session', 'agent', 'c')).toBe('\x03');
+  });
+  it('spends the modifier once when a remote operation fails after it may have been sent', async () => {
+    let release!: () => void;
+    const input = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          release = () => reject(new Error('The host did not answer.'));
+        }),
+    );
+    installBrowserTransport({ scope: 'host', input } as unknown as BrowserTransport);
+    register();
+    toggleTerminalModifier('session', 'agent', TOUCH_MODIFIERS.ctrl);
+    const first = sendTerminalInput('session', 'agent', 'c');
+    // A second tap during the round trip must not reuse the spent modifier.
+    expect(consumeTerminalModifiers('session', 'agent', 'c')).toBe('c');
+    release();
+    await expect(first).rejects.toThrow('The host did not answer.');
+    expect(input).toHaveBeenCalledWith('session', 'agent', '\x03');
+    expect(consumeTerminalModifiers('session', 'agent', 'c')).toBe('c');
   });
   it('keeps modifiers per terminal and discards them on detachment', () => {
     const dispose = register();

@@ -46,7 +46,7 @@ Past releases: see docs/changelogs/.
 - Say "Shown in part" in the chat under a command output or compaction summary that Puddle kept only the start of.
 - Keep an opened tool call open and focused in the chat when Claude starts a second call and the line becomes a group.
 - Reopen the chat of a session that is working where you left it, instead of at the newest message when Claude wrote a line while it reopened, and keep trying your place while the host is busy or still loading the history.
-- Keep the phone composer's draft and say "The terminal is reconnecting. Nothing was sent." when a terminal is re-attaching after a resume, restart, account switch or reconnect, instead of clearing the draft while the text was silently dropped. Send and the terminal keys stay disabled until the terminal is ready again.
+- Keep the phone composer's draft and say "The terminal is reconnecting. Nothing was sent." when a terminal is re-attaching after a resume, restart, account switch or reconnect, instead of clearing the draft while the text was silently dropped. Send and the terminal keys stay disabled until the terminal is ready again, and a refused key keeps the Ctrl, Opt or Shift armed on the key strip.
 
 ### Daemon
 
