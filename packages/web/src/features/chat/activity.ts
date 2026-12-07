@@ -281,24 +281,39 @@ export function trackLaunch(
  * history. A first sight while `running` is not waited, so a prompt seen
  * only then shows its card until the status turns. Unchanged input returns
  * the same object.
+ *
+ * Batch 8 re-check: unknown prompts (undefined) say nothing and keep the
+ * track. Only an explicit null (none open) forgets it. A notice records the
+ * prompt it replaced (`replaced`). When that is the prompt this window
+ * answered with a sent reply (`answered`), the notice is proof of the
+ * answer and counts as waited, whichever of the two arrives first. Notices
+ * from any other source fail closed.
  */
 export interface PromptTrack {
   id: string | null;
   waited: boolean;
+  /** The prompt id this notice replaced. */
+  replaced?: string;
 }
+
+const NO_PROMPT: PromptTrack = Object.freeze({ id: null, waited: false });
 
 export function trackPrompt(
   previous: PromptTrack,
   prompt: { id: string; kind: 'permission' | 'notice' } | null | undefined,
   status: SessionStatus,
+  answered?: string,
 ): PromptTrack {
-  if (prompt == null)
-    return previous.id === null && !previous.waited ? previous : { id: null, waited: false };
+  if (prompt === undefined) return previous;
+  if (prompt === null) return previous.id === null && !previous.waited ? previous : NO_PROMPT;
   const waiting = status === 'waiting_input';
-  if (prompt.id === previous.id)
-    return waiting && !previous.waited ? { id: prompt.id, waited: true } : previous;
-  const kept = prompt.kind === 'notice' && previous.id !== null && previous.waited;
-  return { id: prompt.id, waited: waiting || kept };
+  if (prompt.id === previous.id) {
+    const ours = answered !== undefined && previous.replaced === answered;
+    return (waiting || ours) && !previous.waited ? { ...previous, waited: true } : previous;
+  }
+  if (prompt.kind !== 'notice' || previous.id === null) return { id: prompt.id, waited: waiting };
+  const kept = previous.waited || previous.id === answered;
+  return { id: prompt.id, waited: waiting || kept, replaced: previous.id };
 }
 
 /** Elapsed time in plain words: "12 s", "3 min", "1 h 2 min". */

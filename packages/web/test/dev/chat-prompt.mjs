@@ -139,6 +139,14 @@ try {
   await page.locator('[data-chat-status-line="tool"]').waitFor();
   assert.match(await page.locator('[data-chat-status-line]').textContent(), /Running/);
   assert.equal(await send.isDisabled(), true, 'Send stays blocked while the prompt is reported');
+  // Batch 8 re-check: a spell of unknown prompts (a lost connection) keeps that history, so the
+  // same prompt back afterwards still shows the running line, not the card.
+  await call('update', { pending_prompt: undefined });
+  await page.waitForTimeout(200);
+  await call('update', { pending_prompt: prompt(waitedId) });
+  await page.waitForTimeout(300);
+  assert.equal(await card.count(), 0, 'An unknown spell does not bring the card back');
+  await page.locator('[data-chat-status-line="tool"]').waitFor();
   await call('update', { pending_prompt: prompt(ids[2]) });
   await page.locator(`[data-chat-prompt="${ids[2]}"]`).waitFor();
   assert.equal(await page.locator('[data-chat-status-line]').count(), 0);
@@ -210,6 +218,33 @@ try {
     assert.equal(await oldCard.locator('[data-chat-prompt-terminal]').count(), 1);
     assert.deepEqual(old.errors, []);
     await old.context.close();
+  }
+
+  // Batch 8 re-check: an answer sent from the chat while still running, before the status reached
+  // waiting_input. Once the owner's notice replaces the prompt, the running line shows again.
+  {
+    const early = await open({ viewport: { width: 1440, height: 900 } });
+    const earlyCard = early.page.locator('[data-chat-prompt]');
+    await early.call('update', { status: 'running', pending_prompt: prompt(ids[0]) });
+    await early.page.locator('[data-chat-prompt-view="answer"]').waitFor();
+    assert.equal(await early.page.locator('[data-chat-status-line]').count(), 0);
+    await early.call('reply', 'sent');
+    await earlyCard.locator('[data-chat-prompt-answer="approve"]').click();
+    await early.page.locator('[data-chat-prompt-view="answered"]').waitFor();
+    await early.call('update', {
+      pending_prompt: prompt(ids[1], { kind: 'notice', input_bytes: undefined, preview: {} }),
+    });
+    await earlyCard.waitFor({ state: 'detached' });
+    await early.page.locator('[data-chat-status-line="tool"]').waitFor();
+    assert.match(await early.page.locator('[data-chat-status-line]').textContent(), /Running/);
+    assert.equal(
+      await early.page.locator('[data-chat-composer] [data-chat-send]').isDisabled(),
+      true,
+      'Send stays blocked while the notice is reported',
+    );
+    assert.equal((await early.call('answers')).length, 1, 'Sent once');
+    assert.deepEqual(early.errors, []);
+    await early.context.close();
   }
 
   // Phone width, with touch: the card fits and its targets grow.

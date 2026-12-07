@@ -26,6 +26,24 @@ const outcomeStore = keyedStore<PromptOutcome | null>(
   (key, value) => keepPromptOutcome(key, value),
 );
 
+/** The window's answer record for the session, as the card reads it. */
+export function usePromptOutcome(session: string): PromptOutcome | null {
+  const key = promptOutcomeKey(session);
+  return useSyncExternalStore(
+    useCallback((listener: () => void) => outcomeStore.subscribe(key, listener), [key]),
+    () => outcomeStore.get(key),
+  );
+}
+
+/**
+ * The prompt id this window answered with a sent reply (batch 8 re-check),
+ * so the owner's notice that replaces it reads as answered (`trackPrompt`).
+ */
+export function useSentPromptId(session: string): string | undefined {
+  const outcome = usePromptOutcome(session);
+  return outcome?.state === 'sent' ? outcome.prompt_id : undefined;
+}
+
 /**
  * Answers the session's prompt from the chat (chat-mode C25): one request per
  * prompt id, recorded before it is sent and never sent again, whatever the
@@ -34,10 +52,7 @@ const outcomeStore = keyedStore<PromptOutcome | null>(
  */
 export function usePromptAnswer(session: string) {
   const key = promptOutcomeKey(session);
-  const outcome = useSyncExternalStore(
-    useCallback((listener: () => void) => outcomeStore.subscribe(key, listener), [key]),
-    () => outcomeStore.get(key),
-  );
+  const outcome = usePromptOutcome(session);
   const answer = useCallback(
     async (prompt: SessionPrompt, choice: PromptAnswerChoice) => {
       // Recorded first: a second click, view or window finds it and sends nothing.

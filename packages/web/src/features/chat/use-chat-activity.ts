@@ -32,15 +32,18 @@ export function useChatLaunch(
 /**
  * Whether the status has reached `waiting_input` since the open prompt
  * opened (C25 review, `trackPrompt`). It lives as long as the pane.
+ * `answered` is the prompt id this window answered with a sent reply, from
+ * the card's answer record (`useSentPromptId`).
  */
 export function usePromptWaited(
   prompt: SessionPrompt | null | undefined,
   status: SessionStatus,
+  answered?: string,
 ): boolean {
   const [track, setTrack] = useState<PromptTrack>(() =>
-    trackPrompt({ id: null, waited: false }, prompt, status),
+    trackPrompt({ id: null, waited: false }, prompt, status, answered),
   );
-  const next = trackPrompt(track, prompt, status);
+  const next = trackPrompt(track, prompt, status, answered);
   // Adjusting state while rendering, once per change, as `useChatLaunch` does.
   if (next !== track) setTrack(next);
   return next.waited;

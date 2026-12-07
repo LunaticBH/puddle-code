@@ -171,6 +171,11 @@ describe('the prompt card (chat-mode C25)', () => {
       reason: 'question',
     });
     expect(view({ tool_name: 'ExitPlanMode' })).toEqual({ kind: 'terminal', reason: 'plan' });
+    // Batch 8 re-check: the owner refuses every answer to a prompt with no tool name.
+    expect(view({ kind: 'permission', tool_name: undefined })).toEqual({
+      kind: 'terminal',
+      reason: 'notice',
+    });
   });
 
   it('follows its own answer: sending, sent, refused or uncertain, never offered again', () => {

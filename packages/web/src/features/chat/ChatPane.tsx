@@ -42,6 +42,7 @@ import { AttentionBanner } from './AttentionBanner';
 import { LimitBanner } from './LimitBanner';
 import { PromptCard } from './prompts/PromptCard';
 import { promptCalls } from './prompts/prompt-card';
+import { useSentPromptId } from './prompts/use-prompt-answer';
 import './chat.css';
 
 /**
@@ -405,7 +406,10 @@ export function ChatPane({
     session.status,
     snapshot.tail === null ? undefined : snapshot.tail.last_at,
   );
-  const promptWaited = usePromptWaited(session.pending_prompt, session.status);
+  // The card's answer record: a notice replacing a prompt this window sent an
+  // answer for shows the running line (batch 8 re-check).
+  const sentPrompt = useSentPromptId(session.id);
+  const promptWaited = usePromptWaited(session.pending_prompt, session.status, sentPrompt);
   const now = Date.now();
   const activityInput: ChatActivityInput = {
     status: session.status,

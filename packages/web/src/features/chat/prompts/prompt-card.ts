@@ -194,7 +194,10 @@ export function promptCardView({
     }
     return { kind: 'terminal', reason: 'notice' };
   }
-  const special = prompt.tool_name === undefined ? undefined : TERMINAL_TOOLS[prompt.tool_name];
+  // Batch 8 re-check: the owner refuses every answer to a prompt with no tool
+  // name, so the card says it is in the terminal and offers no answer.
+  if (prompt.tool_name === undefined) return { kind: 'terminal', reason: 'notice' };
+  const special = TERMINAL_TOOLS[prompt.tool_name];
   if (special !== undefined) return { kind: 'terminal', reason: special };
   if (!answers) return { kind: 'terminal', reason: 'unsupported' };
   // Whether the attached call already ran says nothing about this dialog:

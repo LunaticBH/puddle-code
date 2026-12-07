@@ -400,12 +400,58 @@ describe('trackPrompt', () => {
     expect(trackPrompt(waited, { id: 'n1', kind: 'notice' }, 'running')).toEqual({
       id: 'n1',
       waited: true,
+      replaced: 'p1',
     });
-    // No prompt, or prompts unknown, forget it.
+    // No prompt open forgets it.
     expect(trackPrompt(waited, null, 'running')).toEqual(none);
-    expect(trackPrompt(waited, undefined, 'running')).toEqual(none);
     // Nothing changed: the same object, so a render settles at once.
     expect(trackPrompt(waited, permission('p1'), 'running')).toBe(waited);
+  });
+
+  it('keeps its history while the prompts are unknown (batch 8 re-check)', () => {
+    const waited: PromptTrack = { id: 'p1', waited: true };
+    // A lost connection or an unknown pass says nothing about the prompt.
+    expect(trackPrompt(waited, undefined, 'running')).toBe(waited);
+    // The same prompt back after the unknown spell is still answered.
+    let track = trackPrompt(waited, undefined, 'running');
+    track = trackPrompt(track, permission('p1'), 'running');
+    expect(track).toEqual({ id: 'p1', waited: true });
+    // An explicit null still resets.
+    expect(trackPrompt(trackPrompt(waited, undefined, 'running'), null, 'running')).toEqual(none);
+  });
+
+  it("counts the notice that replaces this pane's sent answer as waited (batch 8 re-check)", () => {
+    const notice = { id: 'n1', kind: 'notice' as const };
+    const opened = trackPrompt(none, permission('p1'), 'running');
+    expect(opened.waited).toBe(false);
+    // The sent reply came first, then the owner's notice.
+    const answered = trackPrompt(opened, notice, 'running', 'p1');
+    expect(answered).toEqual({ id: 'n1', waited: true, replaced: 'p1' });
+    expect(
+      activity({
+        status: 'running',
+        pendingPrompt: true,
+        promptWaited: answered.waited,
+        tail: tail({ open_tools: [openTool('Bash')] }),
+      }),
+    ).toMatchObject({
+      attention: null,
+      line: { kind: 'tool', name: 'Bash', since: '2026-12-07T11:59:48.000Z' },
+    });
+    // The notice came first, then the sent reply.
+    const early = trackPrompt(opened, notice, 'running');
+    expect(early).toEqual({ id: 'n1', waited: false, replaced: 'p1' });
+    expect(trackPrompt(early, notice, 'running', 'p1')).toEqual({
+      id: 'n1',
+      waited: true,
+      replaced: 'p1',
+    });
+    // A notice from any other source fails closed.
+    expect(trackPrompt(early, notice, 'running').waited).toBe(false);
+    expect(trackPrompt(early, notice, 'running', 'p9').waited).toBe(false);
+    expect(trackPrompt(opened, notice, 'running', 'p9').waited).toBe(false);
+    // A sent answer to a permission never marks another permission waited.
+    expect(trackPrompt(opened, permission('p2'), 'running', 'p1').waited).toBe(false);
   });
 });
 
