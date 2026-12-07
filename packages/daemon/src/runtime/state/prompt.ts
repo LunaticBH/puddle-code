@@ -4,6 +4,13 @@ import type { AgentPromptPreview, AgentPromptSignal, RuntimePrompt } from '@pudd
 export type { RuntimePrompt };
 
 /**
+ * How long after its open signal a prompt's dialog may still be missing from
+ * the screen before the screen check ends the prompt. A guess until fact R8
+ * measures how long the hook delays the dialog.
+ */
+export const PROMPT_SCREEN_SETTLE_MS = 2000;
+
+/**
  * The one permission prompt an owner believes is open (roadmap chat-mode 3.10),
  * beside the limit condition and never a history. It lives in owner memory
  * only: the preview never reaches the journal, the state file or a log.
@@ -64,6 +71,34 @@ export class RuntimePromptState {
     if (!this.current) return;
     this.current = null;
     this.changed(null);
+  }
+
+  /** The answer to prompt `id` was typed: it can never be answered again. */
+  answered(id: string): void {
+    if (this.current?.id === id) this.clear();
+  }
+
+  /**
+   * The screen check found prompt `id` is not what the screen shows (chat-mode
+   * C24). With another dialog on screen, a dialog still waits but is not
+   * provably this prompt, so a notice replaces it. With no dialog, the prompt
+   * ends, but only once its dialog had time to appear: the open signal comes
+   * from a hook that runs before Claude draws the dialog.
+   */
+  stale(id: string, dialogOnScreen: boolean, now = Date.now()): void {
+    const open = this.current;
+    if (open?.id !== id) return;
+    if (dialogOnScreen) {
+      this.set({
+        id: randomUUID(),
+        segment_id: open.segment_id,
+        opened_at: new Date(now).toISOString(),
+        kind: 'notice',
+        preview: {},
+      });
+      return;
+    }
+    if (now - Date.parse(open.opened_at) >= PROMPT_SCREEN_SETTLE_MS) this.clear();
   }
 
   private set(prompt: RuntimePrompt): void {

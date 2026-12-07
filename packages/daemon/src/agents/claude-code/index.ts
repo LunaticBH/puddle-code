@@ -42,6 +42,7 @@ import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { lastJsonlOutput } from '../notification-output.js';
 import { claudeChatTranscript } from './transcript/hooks.js';
+import { claudePromptAnswer } from './prompt-dialog.js';
 import {
   cachedTranscriptPath,
   locateClaudeTranscript,
@@ -322,6 +323,9 @@ export const claudeCode: AgentAdapter = {
   },
 
   chatTranscript: claudeChatTranscript,
+
+  // The dialog layout behind it is fact R9 and unconfirmed: see prompt-dialog.ts.
+  promptAnswer: claudePromptAnswer,
 
   async exportTranscript(ref, account) {
     const projectsDir = join(account.config_dir, 'projects');

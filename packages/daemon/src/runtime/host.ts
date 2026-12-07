@@ -12,6 +12,7 @@ import {
   type RuntimeCommand,
   type RuntimeEvent,
   type RuntimeLaunch,
+  type RuntimePromptAnswerOutcome,
   type RuntimeRequest,
   type RuntimeResponse,
   type RuntimeState,
@@ -54,6 +55,13 @@ import { RuntimeTitles } from './state/titles.js';
 import { prepareRuntimeLifetime } from './lifecycle/lifetime.js';
 
 /** One process owns one runtime. No application database or public HTTP server. */
+interface ControllerConnection {
+  socket: Socket;
+  id: string;
+  epoch: number;
+  offeredThrough: number;
+}
+
 export class RuntimeHost {
   private readonly terminals = new Map<string, RuntimeTerminal>();
   private readonly pendingSpawns = new Set<string>();
@@ -61,8 +69,7 @@ export class RuntimeHost {
   private readonly requests: RuntimeBufferBudget;
   private readonly transport: RuntimeTransportBuffers;
   private readonly readWork: RuntimeBufferBudget;
-  private owner: { socket: Socket; id: string; epoch: number; offeredThrough: number } | null =
-    null;
+  private owner: ControllerConnection | null = null;
   private eventCursor = 0;
   private commandCursor = 0;
   private status: RuntimeState['state'] = 'prepared';
@@ -1017,8 +1024,90 @@ export class RuntimeHost {
         this.reply(socket, { t: 'ok', id: request.id });
         void this.stop();
         return;
+      case 'answer-prompt': {
+        const outcome = await this.answerPrompt(owner, request);
+        if (outcome === null) {
+          fail('fenced', 'Runtime controller is no longer current');
+          return;
+        }
+        this.reply(socket, {
+          t: 'prompt-answer',
+          id: request.id,
+          prompt_id: request.prompt_id,
+          outcome,
+        });
+        return;
+      }
     }
     this.reply(socket, { t: 'ok', id: request.id });
+  }
+
+  /**
+   * Types the plain answer to the open prompt only when the screen shows its
+   * dialog (roadmap chat-mode C24). It runs in this connection's serial queue,
+   * reads the agent's own emulator, and rechecks everything after that read.
+   * Null when the controller was replaced meanwhile. Nothing is ever retried.
+   */
+  private async answerPrompt(
+    owner: ControllerConnection,
+    request: Extract<RuntimeRequest, { t: 'answer-prompt' }>,
+  ): Promise<RuntimePromptAnswerOutcome | null> {
+    const open = this.prompts.get();
+    if (open?.id !== request.prompt_id) return 'prompt_changed';
+    const agent = this.agent;
+    const term = this.terminals.get('agent');
+    if (
+      !agent ||
+      !term ||
+      term.pid === null ||
+      this.stopPromise ||
+      open.kind !== 'permission' ||
+      !open.tool_name ||
+      !open.fingerprint
+    )
+      return 'prompt_unchecked';
+    const generation = term.generation;
+    const stream = this.launch.identity.runtime_id;
+    const screen = await this.ptys.statusOutput(stream);
+    if (this.owner !== owner || !this.authorised(owner.id, owner.epoch)) return null;
+    const current = this.terminals.get('agent');
+    if (
+      this.stopPromise ||
+      !this.currentPlacement(request.placement) ||
+      this.prompts.get()?.id !== open.id ||
+      current?.generation !== generation ||
+      current.pid === null
+    )
+      return 'prompt_changed';
+    const answer = agent.promptAnswer(
+      screen,
+      {
+        toolName: open.tool_name,
+        fingerprint: open.fingerprint,
+        cwd: this.launch.identity.canonical_worktree_path,
+      },
+      request.choice,
+    );
+    if (!answer) return 'prompt_unchecked';
+    if ('keys' in answer) {
+      // Typed as human input, like a key pressed in the terminal: it ends an
+      // automated turn and huddle takeover still applies.
+      this.prompts.answered(open.id);
+      agent.humanInput();
+      this.turns.interrupt('Human input interrupted the automated turn');
+      this.ptys.write(stream, 'agent', answer.keys, 'human');
+      return 'sent';
+    }
+    switch (answer.refused) {
+      case 'other_dialog':
+        this.prompts.stale(open.id, true);
+        return 'prompt_changed';
+      case 'not_on_screen':
+        this.prompts.stale(open.id, false);
+        return 'prompt_not_on_screen';
+      case 'unchecked':
+        return 'prompt_unchecked';
+    }
   }
 
   stop(expected = true): Promise<void> {

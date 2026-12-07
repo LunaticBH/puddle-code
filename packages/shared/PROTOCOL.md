@@ -45,6 +45,17 @@ absent. An older daemon strips the field and ignores the event, and a newer daem
 owner that omits them as one that cannot report prompts. No runtime protocol bump,
 following the limit entry above.
 
+Unversioned, on 28.50 and runtime 1.2 (chat mode C24): an owner that can answer prompts
+also sets `prompt_answers: 1` in its agent state. Only then does the daemon send the request
+`answer-prompt` with `placement`, `prompt_id` and `choice` (`approve` or `deny`). The owner
+replies `prompt-answer` with the same `prompt_id` and an `outcome`: `sent`, `prompt_changed`,
+`prompt_not_on_screen`, `prompt_unchecked` or `uncertain`. An outcome this parser does not
+know reads as `uncertain`. The owner checks the prompt id and its own screen in its serial
+queue and types the dialog's digit only on a match. It never answers the same prompt twice.
+An older owner closes the connection on an unknown request, which is why the daemon checks
+the flag first. An older daemon strips the flag. No runtime protocol bump, following the
+prompt entry above.
+
 Unversioned, on 28.40: `POST /api/sessions`, `POST /api/sessions/:id/resume`,
 `POST /api/sessions/:id/runtime/restart` and `POST /api/sessions/:id/migrate` can
 answer 409 `retention_unconfirmed` for an agent session when the daemon cannot

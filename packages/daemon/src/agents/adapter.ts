@@ -414,6 +414,23 @@ export interface ChatTranscriptHooks extends TranscriptProjector {
   subagentName(agentId: string): string | null;
 }
 
+/** The open prompt an answer must find on screen (roadmap chat-mode C24). */
+export interface PromptAnswerTarget {
+  toolName: string;
+  /** The prompt hook's screen-checkable text: the command, first path, URL or pattern. */
+  fingerprint: string;
+  /** The session's worktree, for a path the dialog shows relative to it. */
+  cwd: string;
+}
+
+/**
+ * The key to type into the dialog, or why nothing may be typed: no dialog at
+ * the bottom of the screen, a dialog that is not provably this prompt, or
+ * nothing on screen or in the prompt that can be checked.
+ */
+export type PromptAnswer =
+  { keys: string } | { refused: 'not_on_screen' | 'other_dialog' | 'unchecked' };
+
 export interface AgentAdapter {
   /** Can leave the source bound while opening a released native fork in another placement. */
   detachedForks?: boolean;
@@ -524,6 +541,18 @@ export interface AgentAdapter {
    * the session has no chat view.
    */
   chatTranscript?: ChatTranscriptHooks;
+  /**
+   * The key that answers the permission dialog on `screen` (the agent PTY's
+   * visible text), checked against the prompt its hooks reported (roadmap
+   * chat-mode C24). The runtime owner types it only when this returns keys,
+   * and never offers a "don't ask again" option. Absent → prompts are answered
+   * in the terminal only.
+   */
+  promptAnswer?(
+    screen: string,
+    target: PromptAnswerTarget,
+    choice: 'approve' | 'deny',
+  ): PromptAnswer;
   /**
    * When the agent last recorded real work for conversation `ref` — for
    * Claude Code, the transcript's mtime (a cached stat). Distinct from PTY

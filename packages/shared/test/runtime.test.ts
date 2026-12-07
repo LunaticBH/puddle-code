@@ -14,6 +14,7 @@ import {
   runtimeAttentionSchema,
   runtimeLimitSchema,
   runtimePromptSchema,
+  runtimeAgentStateSchema,
   runtimeStateSchema,
 } from '../src/index.js';
 
@@ -206,6 +207,49 @@ describe('private runtime protocol', () => {
     expect(parseRuntimeMessage({ t: 'prompt-state', cursor: 6, prompt: null })).toMatchObject({
       prompt: null,
     });
+  });
+
+  it('answers a prompt once, to an owner that advertises the request (chat mode C24)', () => {
+    const prompt_id = randomUUID();
+    const request = {
+      t: 'answer-prompt',
+      id: randomUUID(),
+      sequence: 3,
+      placement,
+      prompt_id,
+      choice: 'approve',
+    };
+    expect(runtimeRequestSchema.parse(request)).toEqual(request);
+    expect(runtimeRequestSchema.parse({ ...request, choice: 'deny' })).toMatchObject({
+      choice: 'deny',
+    });
+    // Only the plain answers exist: never "don't ask again", never free keys.
+    for (const choice of ['always', 'yes', '1', ''])
+      expect(runtimeRequestSchema.safeParse({ ...request, choice }).success, choice).toBe(false);
+    expect(runtimeRequestSchema.safeParse({ ...request, prompt_id: 'x' }).success).toBe(false);
+    const { placement: _placement, ...unplaced } = request;
+    expect(runtimeRequestSchema.safeParse(unplaced).success).toBe(false);
+    for (const outcome of ['sent', 'prompt_changed', 'prompt_not_on_screen', 'prompt_unchecked'])
+      expect(
+        parseRuntimeMessage({ t: 'prompt-answer', id: randomUUID(), prompt_id, outcome }),
+      ).toMatchObject({ t: 'prompt-answer', prompt_id, outcome });
+    // An outcome this parser does not know never reads as sent.
+    expect(
+      parseRuntimeMessage({ t: 'prompt-answer', id: randomUUID(), prompt_id, outcome: 'later' }),
+    ).toMatchObject({ outcome: 'uncertain' });
+    const agent = {
+      provider: 'runtime-test',
+      native_sync: 'full',
+      status: 'waiting_input',
+      agent_session_ref: null,
+      control_ready: true,
+      sidecar_pids: [],
+      hidden_ports: [],
+      prompt_events: 1,
+    };
+    expect(runtimeAgentStateSchema.parse(agent)).not.toHaveProperty('prompt_answers');
+    expect(runtimeAgentStateSchema.parse({ ...agent, prompt_answers: 1 }).prompt_answers).toBe(1);
+    expect(runtimeAgentStateSchema.safeParse({ ...agent, prompt_answers: 2 }).success).toBe(false);
   });
 
   it('bounds colour reports and requires the exact placement for changes', () => {

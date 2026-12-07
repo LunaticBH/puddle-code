@@ -280,6 +280,12 @@ export const runtimeAgentStateSchema = z.object({
    * hooks that describe them. Absent means prompts are unknown, not that none is open.
    */
   prompt_events: z.literal(1).optional(),
+  /**
+   * The owner handles `answer-prompt` (chat mode C24). An owner without it
+   * would refuse the unknown request by closing its connection, so the daemon
+   * never sends it there.
+   */
+  prompt_answers: z.literal(1).optional(),
   provider: z.string().min(1).max(64),
   native_sync: z.enum(['full', 'fallback']),
   status: z.enum(['starting', 'running', 'waiting_input', 'exited']),
@@ -554,13 +560,40 @@ export const runtimeRequestSchema = z.discriminatedUnion('t', [
     generation: id,
   }),
   z.object({ t: z.literal('stop'), id, sequence, placement: runtimePlacementSchema }),
+  /**
+   * Type the plain answer to the open prompt `prompt_id`, only after the owner's
+   * own screen check (chat mode C24). Sent once and never retried.
+   */
+  z.object({
+    t: z.literal('answer-prompt'),
+    id,
+    sequence,
+    placement: runtimePlacementSchema,
+    prompt_id: id,
+    choice: z.enum(['approve', 'deny']),
+  }),
 ]);
 export type RuntimeRequest = z.infer<typeof runtimeRequestSchema>;
+
+/**
+ * What the owner did with `answer-prompt`. Only `sent` typed anything. An
+ * outcome this parser does not know reads as `uncertain`, never as a refusal.
+ */
+export const runtimePromptAnswerOutcomeSchema = z
+  .enum(['sent', 'prompt_changed', 'prompt_not_on_screen', 'prompt_unchecked', 'uncertain'])
+  .catch('uncertain');
+export type RuntimePromptAnswerOutcome = z.infer<typeof runtimePromptAnswerOutcomeSchema>;
 
 export const runtimeResponseSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('attention-preview'), id, attention_id: id, text: z.string().max(4096) }),
   z.object({ t: z.literal('state'), id, state: runtimeStateSchema }),
   z.object({ t: z.literal('ok'), id }),
+  z.object({
+    t: z.literal('prompt-answer'),
+    id,
+    prompt_id: id,
+    outcome: runtimePromptAnswerOutcomeSchema,
+  }),
   z.object({
     t: z.literal('env-cleared'),
     id,

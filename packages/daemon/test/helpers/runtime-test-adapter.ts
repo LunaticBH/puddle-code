@@ -1,6 +1,7 @@
 import { InteractiveControl } from '../../src/agents/interactive/control.js';
 import { prepareRuntimeHeadless } from './agents/runtime-headless.js';
 import { prepareCodexLifecycle } from '../../src/agents/codex/lifecycle.js';
+import { claudePromptAnswer } from '../../src/agents/claude-code/prompt-dialog.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -154,6 +155,8 @@ export const runtimeTestAdapter: AgentAdapter = {
   resolveSessionRef: async () => 'unused',
   // A fixed token, so owner tests can raise a screen limit from the shell.
   statusPatterns: { waitingInput: [], limitReached: [/RUNTIME_LIMIT_REACHED/] },
+  // Claude's screen check, so owner tests can answer a recorded dialog (chat-mode C24).
+  promptAnswer: claudePromptAnswer,
   prepareLifecycleLaunch: async (context) =>
     context.env?.['PUDDLE_TEST_CODEX_NATIVE'] === '1'
       ? {

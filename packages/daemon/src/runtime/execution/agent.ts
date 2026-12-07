@@ -11,7 +11,13 @@ import {
   type RuntimeLaunch,
   type RuntimeLifecycle,
 } from '@puddle/shared';
-import type { AgentAdapter, AgentControl, LifecycleLaunchResource } from '../../agents/adapter.js';
+import type {
+  AgentAdapter,
+  AgentControl,
+  LifecycleLaunchResource,
+  PromptAnswer,
+  PromptAnswerTarget,
+} from '../../agents/adapter.js';
 import { AgentLaunchError } from '../../agents/launch-error.js';
 import { StatusDetector } from '../../pty/status-detector.js';
 import { RuntimeConversationClaim } from '../ownership/conversation-claim.js';
@@ -225,7 +231,8 @@ export class RuntimeAgent {
       this.adapter.statusPatterns.limitFailure?.length
         ? { limit_events: 1 }
         : {}),
-      ...(this.promptEvents() ? { prompt_events: 1 } : {}),
+      // An owner that keeps prompts also handles `answer-prompt` (chat-mode C24).
+      ...(this.promptEvents() ? { prompt_events: 1, prompt_answers: 1 } : {}),
       native_sync: this.nativeSync,
       status: this.status,
       agent_session_ref: this.ref,
@@ -246,6 +253,19 @@ export class RuntimeAgent {
   }
   humanInput(): void {
     if (!this.closed) this.resource?.control?.input?.();
+  }
+  /**
+   * The provider's key for the dialog on `screen`, checked against the prompt
+   * (chat-mode C24). Null when nothing can check it: the owner keeps no
+   * prompts, or the provider has no screen check.
+   */
+  promptAnswer(
+    screen: string,
+    target: PromptAnswerTarget,
+    choice: 'approve' | 'deny',
+  ): PromptAnswer | null {
+    if (this.closed || !this.promptEvents() || !this.adapter.promptAnswer) return null;
+    return this.adapter.promptAnswer(screen, target, choice);
   }
 
   private receive(signal: AgentSignalRequest): boolean {
