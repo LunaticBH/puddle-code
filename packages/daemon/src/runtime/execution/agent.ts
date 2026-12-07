@@ -269,10 +269,14 @@ export class RuntimeAgent {
       return true;
     }
     if ('turn_id' in signal) {
-      // A turn's start (UserPromptSubmit) or end (Stop, StopFailure) means no
-      // permission dialog of this conversation is still waiting.
-      if (signal.agent_session_ref === this.ref) this.endPrompt();
+      const control = this.resource?.control?.signal !== undefined;
       const state = this.resource?.control?.signal?.(signal);
+      // A turn's start (UserPromptSubmit) or end (Stop, StopFailure) means no
+      // permission dialog of this conversation is still waiting. With turn
+      // control only a signal it accepted counts: a late end of an earlier turn
+      // or a repeated start of the running one says nothing about a dialog
+      // opened since.
+      if (signal.agent_session_ref === this.ref && (state || !control)) this.endPrompt();
       // The control returns nothing for a repeated start of the running turn.
       if (state)
         this.signalStatus(
@@ -289,7 +293,7 @@ export class RuntimeAgent {
         this.adapter.statusPatterns.limitFailure?.some((re) => re.test(signal.error!)) === true
       )
         this.reachLimit('hook');
-      return this.resource?.control?.signal !== undefined;
+      return control;
     }
     const parsed = runtimeLifecycleSchema.safeParse(signal);
     if (!parsed.success) return false;

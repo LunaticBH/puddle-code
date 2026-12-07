@@ -212,7 +212,29 @@ describe('runtime owner prompt state', () => {
     expect((await f.inspect()).agent?.prompt_events).toBeUndefined();
     await f.open();
     await f.signal({ event: 'prompt_notice', agent_session_ref: f.ref });
-    expect((await f.inspect()).prompt).toBeNull();
+    // Absent, never null: null would claim no dialog is open.
+    expect(await f.inspect()).not.toHaveProperty('prompt');
     expect(f.announced).toEqual([]);
+  });
+
+  it('keeps the prompt through a turn signal the turn control does not accept', async () => {
+    const f = await fixture();
+    const turn = { agent_session_ref: f.ref, turn_id: randomUUID() };
+    await f.signal({ ...turn, event: 'turn_start', prompt_hash: 'c'.repeat(64) });
+    await f.open();
+    await vi.waitFor(() => expect(f.announced).toHaveLength(1));
+    // A late end of an unknown or earlier turn says nothing about this dialog.
+    await f.signal({
+      agent_session_ref: f.ref,
+      turn_id: randomUUID(),
+      event: 'turn_complete',
+      reply: 'Old',
+    });
+    // A repeated start of the running turn is not a new turn either.
+    await f.signal({ ...turn, event: 'turn_start', prompt_hash: 'c'.repeat(64) });
+    expect((await f.inspect()).prompt).toEqual(f.announced[0]);
+    expect(f.announced).toHaveLength(1);
+    await f.signal({ ...turn, event: 'turn_complete', reply: 'Done' });
+    await vi.waitFor(() => expect(f.announced).toEqual([expect.anything(), null]));
   });
 });

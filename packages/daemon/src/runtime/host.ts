@@ -327,6 +327,7 @@ export class RuntimeHost {
   }
 
   state(): RuntimeState {
+    const agent = this.agent?.state() ?? null;
     return {
       identity: this.launch.identity,
       protocol: RUNTIME_PROTOCOL_VERSION,
@@ -339,13 +340,15 @@ export class RuntimeHost {
       persistence_pending: this.persistencePending || this.journal.status().persistence_pending,
       journal: this.journal.status(),
       ...(this.nativeTurns ? { native_turns: this.nativeTurns.status() } : {}),
-      agent: this.agent?.state() ?? null,
+      agent,
       turn: this.turns.state(),
       environment: this.observations.state(),
       theme: this.theme.colours(),
       attention: this.attention.get(),
       limit: this.limits.get(),
-      prompt: this.prompts.get(),
+      // Only an owner that knows its prompts reports one: null claims that no
+      // dialog is open, which nothing else can say (roadmap chat-mode 3.10).
+      ...(agent?.prompt_events ? { prompt: this.prompts.get() } : {}),
       terminal_agent:
         this.terminalAgents?.get(
           this.launch.identity.runtime_id,

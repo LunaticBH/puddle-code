@@ -416,7 +416,10 @@ export const runtimeStateSchema = z.object({
   attention: runtimeAttentionSchema.nullable().optional(),
   /** Omitted by owners without `limit_events`; null means no limit known. */
   limit: runtimeLimitSchema.nullable().optional(),
-  /** Omitted by owners before prompt state; null means no prompt known to be open. */
+  /**
+   * Present only when the agent reports `prompt_events: 1`, and omitted by older
+   * owners. Absent means prompts are unknown. Null means none is open.
+   */
   prompt: runtimePromptSchema.nullable().optional(),
   /** Transient foreground hint for a terminal placement; never a native binding. */
   terminal_agent: z.string().min(1).max(64).nullable().optional(),
