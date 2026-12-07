@@ -3,7 +3,10 @@ import { PassThrough } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const spawn = vi.hoisted(() => vi.fn());
-vi.mock('node:child_process', () => ({ spawn }));
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  spawn,
+}));
 
 import { LocalTransport } from '../../src/lib/transport/local.js';
 import { CliError } from '../../src/lib/types.js';
@@ -45,6 +48,47 @@ describe('LocalTransport.exec', () => {
     await expect(new LocalTransport({ platform: 'win32' }).exec('tail -n 20 x')).rejects.toThrow(
       'POSIX host command `tail`',
     );
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('names the purpose a caller gives instead of the first word', async () => {
+    await expect(
+      new LocalTransport({ platform: 'win32' }).exec('if [ -e x ]; then exit 0; fi', {
+        purpose: 'read the installed daemon version',
+      }),
+    ).rejects.toMatchObject({
+      code: 'unsupported_platform',
+      message:
+        'this machine runs Windows, where Puddle cannot yet read the installed daemon version: ' +
+        'that step is a POSIX shell command',
+    });
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'if [ -e x ]; then exit 0; else exit 3; fi',
+    "printf '%s\\n' 1 > pid",
+    "script=$(gzip -dc) && printf '%s\\n' \"$script\" | sh -s -- 'a'",
+    'PUDDLE_PURGE=0 sh -s',
+    '[ -e x ]',
+    'command -v gzip >/dev/null',
+  ])('never names shell syntax as the command without a purpose: %s', async (command) => {
+    const refused = new LocalTransport({ platform: 'win32' }).exec(command);
+    await expect(refused).rejects.toMatchObject({
+      code: 'unsupported_platform',
+      message: "this machine runs Windows, which cannot run Puddle's POSIX host commands",
+    });
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('refuses the installed-version read by its purpose', async () => {
+    const { installedVersion } = await import('../../src/lib/installation/bootstrap.js');
+    await expect(
+      installedVersion(new LocalTransport({ platform: 'win32' }), 'runtime'),
+    ).rejects.toMatchObject({
+      code: 'unsupported_platform',
+      message: expect.stringContaining('cannot yet read the installed runtime version'),
+    });
     expect(spawn).not.toHaveBeenCalled();
   });
 

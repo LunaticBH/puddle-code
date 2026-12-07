@@ -24,7 +24,7 @@ export async function selectedHostCapabilities(
   const result = await transport.exec(
     `if [ -f ${path} ] && [ ! -L ${path} ]; then head -c 32769 ${path}; ` +
       `elif [ -e ${path} ] || [ -L ${path} ]; then exit 1; else exit 3; fi`,
-    { timeoutMs: 15_000 },
+    { timeoutMs: 15_000, purpose: 'read the installed host capabilities' },
   );
   if (result.code === 3) return null;
   if (result.code !== 0 || Buffer.byteLength(result.stdout) > 32768) throw removalFailure();

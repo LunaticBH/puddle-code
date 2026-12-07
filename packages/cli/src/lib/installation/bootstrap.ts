@@ -39,11 +39,14 @@ export async function installedVersion(
     component === 'runtime' ? `${hostPaths.home}/bin/runtime-current` : hostPaths.current;
   const metadata = await transport.exec(
     `if [ -e ${current}/VERSION ]; then head -c 130 ${current}/VERSION; else exit 3; fi`,
-    { timeoutMs: 15_000 },
+    { timeoutMs: 15_000, purpose: `read the installed ${component} version` },
   );
   if (metadata.code === 0) return parseHostReleaseVersion(metadata.stdout) ?? null;
   if (metadata.code !== 3 || component === 'runtime') return null;
-  const result = await transport.exec(`readlink ${hostPaths.current}`, { timeoutMs: 15_000 });
+  const result = await transport.exec(`readlink ${hostPaths.current}`, {
+    timeoutMs: 15_000,
+    purpose: 'read the installed daemon version',
+  });
   if (result.code !== 0) return null;
   return parseLegacyHostVersion(result.stdout) ?? null;
 }
@@ -161,6 +164,7 @@ export async function runHostInstaller(
   const result = await transport.exec(command, {
     stdin: compressed ? gzipSync(script, { level: 9 }) : script,
     timeoutMs: 10 * 60_000,
+    purpose: 'run the host installer',
     onStdout: (chunk) => {
       for (const line of chunk.split('\n')) if (line.trim() !== '') logger.info(line.trimEnd());
     },

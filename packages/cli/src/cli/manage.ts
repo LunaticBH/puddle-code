@@ -222,8 +222,11 @@ export async function runUpgrade(
   }
 
   const transport = new LocalTransport();
-  const daemonInstalled = (await installedVersion(transport)) !== null;
-  const runtimeInstalled = (await installedVersion(transport, 'runtime')) !== null;
+  const daemonVersion = await localInstalledVersion(transport, 'daemon');
+  const hostUnchecked = daemonVersion === undefined;
+  const daemonInstalled = typeof daemonVersion === 'string';
+  const runtimeInstalled =
+    !hostUnchecked && typeof (await localInstalledVersion(transport, 'runtime')) === 'string';
   if (runtimeInstalled && cmd.tarball !== undefined && cmd.version === undefined)
     throw new CliError('bad_arguments', 'A runtime --tarball requires an explicit @version');
   const desktopInstalled =
@@ -238,11 +241,32 @@ export async function runUpgrade(
       : cmd.version;
   if (daemonInstalled)
     await installDaemonAt(transport, hostVersion, cmd.tarball, logger, cmd.version !== undefined);
+  else if (hostUnchecked)
+    logger.info("this Windows machine's host components cannot be checked yet — skipping them");
   else logger.info('no daemon installed on this machine — skipping (puddle install daemon)');
   if (runtimeInstalled) await installRuntimeAt(transport, cmd.version, cmd.tarball, logger);
   if (desktopInstalled) await setDesktop({ version: cmd.version, verb: 'upgrade' }, logger);
   else if (process.platform === 'darwin') logger.info('no desktop app installed — skipping');
   return upgradeCli(cmd.version, logger);
+}
+
+/**
+ * The local host component's version for a bare upgrade, or undefined when
+ * it cannot be checked: a Windows client cannot read a host installation
+ * through POSIX commands yet. The bare upgrade then skips the host components,
+ * as it did before the local transport refused those commands, and still
+ * reaches the CLI step.
+ */
+async function localInstalledVersion(
+  transport: Transport,
+  component: 'daemon' | 'runtime',
+): Promise<string | null | undefined> {
+  try {
+    return await installedVersion(transport, component);
+  } catch (error) {
+    if (error instanceof CliError && error.code === 'unsupported_platform') return undefined;
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------

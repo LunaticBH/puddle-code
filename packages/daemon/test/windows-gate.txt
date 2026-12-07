@@ -71,6 +71,7 @@ packages/daemon/test/host/removal/runtimes.test.ts
 packages/daemon/test/host/removal/startup.test.ts
 packages/daemon/test/host/services.test.ts
 packages/daemon/test/host/startup/posix-invariance.test.ts
+packages/daemon/test/host/startup/posix-supervision-invariance.test.ts
 packages/daemon/test/host/supervision/inspection.test.ts
 packages/daemon/test/host/supervision/removed.test.ts
 packages/daemon/test/host/supervision/stopped.test.ts

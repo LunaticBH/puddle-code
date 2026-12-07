@@ -19,7 +19,7 @@ async function supportsRestoration(transport: Transport): Promise<boolean> {
   const active = `${hostPaths.home}/installation/removal/services.json`;
   const probe = await transport.exec(
     `if [ -e ${active} ] || [ -L ${active} ]; then exit 0; else exit 3; fi`,
-    { timeoutMs: 15_000 },
+    { timeoutMs: 15_000, purpose: 'check for a recorded daemon removal' },
   );
   if (probe.code !== 3) throw failure();
   return false;

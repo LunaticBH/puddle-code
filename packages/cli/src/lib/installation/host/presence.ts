@@ -15,7 +15,7 @@ export async function hasPersistentHostInstallation(transport: Transport): Promi
   ];
   const result = await transport.exec(
     `if ${markers.map((path) => `[ -e ${path} ] || [ -L ${path} ]`).join(' || ')}; then exit 0; else exit 3; fi`,
-    { timeoutMs: 15_000 },
+    { timeoutMs: 15_000, purpose: 'check for an existing host installation' },
   );
   if (result.code === 0) return true;
   if (result.code === 3) return false;

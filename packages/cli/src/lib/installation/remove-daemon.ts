@@ -33,7 +33,11 @@ for d in "$W"/*/*; do
   if [ -n "$dirty" ] || [ -n "$unpushed" ]; then printf '%s\\n' "$d"; fi
 done
 exit 0`;
-  const result = await transport.exec('sh -s', { stdin: script, timeoutMs: 60_000 });
+  const result = await transport.exec('sh -s', {
+    stdin: script,
+    timeoutMs: 60_000,
+    purpose: 'look for uncommitted work in worktrees',
+  });
   if (result.code !== 0) return [];
   return result.stdout
     .split('\n')
@@ -114,6 +118,7 @@ fi`;
   const result = await transport.exec(`PUDDLE_PURGE=${opts.purge ? 1 : 0} sh -s`, {
     stdin: script,
     timeoutMs: 2 * 60_000,
+    purpose: 'remove the daemon installation',
     onStdout: (chunk) => {
       for (const line of chunk.split('\n')) if (line.trim() !== '') logger.info(line.trimEnd());
     },

@@ -14,7 +14,7 @@ Past releases: see docs/changelogs/.
 #### Changed
 
 - Conserve SSH bandwidth with verified helper reuse, compressed helper and installer uploads and local tunnel health checks; allow faster JSON reads after measured high throughput.
-- Refuse a local host command on a Windows machine with a clear `unsupported_platform` error that names the command, instead of failing to find `sh`.
+- Refuse a local host command on a Windows machine with a clear `unsupported_platform` error that names the operation, instead of failing to find `sh`; a bare `puddle upgrade` there skips the host components it cannot check and still upgrades the CLI.
 
 #### Fixed
 

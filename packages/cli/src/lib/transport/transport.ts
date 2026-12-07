@@ -19,6 +19,12 @@ export interface ExecOptions {
   onStdout?: (chunk: string) => void;
   /** Default: retain all output. Stream: discard stdout, retain at most 64K stderr characters. */
   capture?: 'all' | 'stream';
+  /**
+   * What the command is for, as a phrase after "cannot yet" ("read the
+   * installed daemon version"). Only used to name the operation when a
+   * transport refuses the command; never sent to the host.
+   */
+  purpose?: string;
 }
 
 export interface Transport {

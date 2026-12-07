@@ -23,7 +23,7 @@ export class RemoteAccessControl {
   }> {
     const result = await this.transport.exec(
       `if test -f ${hostPaths.current}/daemon/connector.mjs; then ${binary} --version; else exit 44; fi`,
-      { timeoutMs: 10_000 },
+      { timeoutMs: 10_000, purpose: 'inspect the remote access connector' },
     );
     if (result.code === 44)
       return {

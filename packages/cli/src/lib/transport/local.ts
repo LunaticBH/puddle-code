@@ -30,7 +30,7 @@ export class LocalTransport implements Transport {
       return Promise.reject(
         new CliError(
           'unsupported_platform',
-          `this machine runs Windows, which cannot run the POSIX host command \`${commandName(command)}\``,
+          refusalMessage(command, opts.purpose),
           'this Puddle operation is not available on a Windows host yet',
         ),
       );
@@ -61,14 +61,53 @@ export class LocalTransport implements Transport {
 }
 
 /**
- * What a refused command was for, by its first word (`sh`, `tail`, an
- * installed `bin/node`): enough to name the operation without repeating the
- * whole command, which can be long, into an error message.
+ * Why a command was refused. The caller's purpose names the operation; without
+ * one, the command's first word does (`tail`, an installed `bin/node`), unless
+ * that word is shell syntax (`if`, `[`, `printf`, an assignment), which would
+ * name nothing the user asked for.
  */
-function commandName(command: string): string {
+function refusalMessage(command: string, purpose: string | undefined): string {
+  if (purpose !== undefined && purpose.trim() !== '') {
+    return `this machine runs Windows, where Puddle cannot yet ${purpose.trim()}: that step is a POSIX shell command`;
+  }
+  const name = commandName(command);
+  return name === null
+    ? "this machine runs Windows, which cannot run Puddle's POSIX host commands"
+    : `this machine runs Windows, which cannot run the POSIX host command \`${name}\``;
+}
+
+/** Shell syntax that starts a command without saying what it is for. */
+const SHELL_SYNTAX = new Set([
+  'if',
+  'then',
+  'for',
+  'while',
+  'case',
+  '[',
+  '[[',
+  'test',
+  'printf',
+  'echo',
+  'command',
+  'exec',
+  'set',
+  'export',
+  '{',
+  '(',
+  '!',
+]);
+
+/**
+ * What a refused command was for, by its first word (`tail`, an installed
+ * `bin/node`): enough to name the operation without repeating the whole
+ * command, which can be long, into an error message. Null when that word is
+ * shell syntax or a variable assignment (`script=$(gzip`, `PUDDLE_PURGE=1`).
+ */
+function commandName(command: string): string | null {
   const word = command.trim().split(/\s+/, 1)[0] ?? '';
+  if (word === '' || SHELL_SYNTAX.has(word) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) return null;
   const name = word.replace(/^"\$\{PUDDLE_HOME:-\$HOME\/\.puddle\}"\//, '~/.puddle/');
-  return name.length > 60 ? `${name.slice(0, 57)}...` : name || 'sh';
+  return name.length > 60 ? `${name.slice(0, 57)}...` : name;
 }
 
 /**
