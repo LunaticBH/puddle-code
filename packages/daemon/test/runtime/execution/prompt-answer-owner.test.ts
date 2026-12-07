@@ -41,6 +41,15 @@ function dialog(title: string, body: string[]): string {
   ].join('\n');
 }
 
+/** Claude's idle composer, which proves that no dialog is up. */
+const IDLE = [
+  `╭${'─'.repeat(WIDTH - 2)}╮`,
+  `│ > ${' '.repeat(WIDTH - 6)} │`,
+  `╰${'─'.repeat(WIDTH - 2)}╯`,
+  '  ? for shortcuts',
+  '',
+].join('\n');
+
 async function fixture() {
   const f = prepare('interactive');
   f.launch.main.env.PUDDLE_TEST_NATIVE_TURNS = '1';
@@ -109,7 +118,7 @@ async function fixture() {
       data,
     });
   /** Clear the screen, print `screen`, then record one raw byte, as a dialog would read it. */
-  const show = async (screen: string) => {
+  const show = async (screen: string, ready = '3. No') => {
     writeFileSync(join(f.home, 'screen.txt'), screen);
     await type(
       `printf '\\033[2J\\033[H'; cat screen.txt; stty raw -echo; ` +
@@ -122,7 +131,7 @@ async function fixture() {
         term: 'agent',
         generation: terminal(client.state).generation,
       });
-      expect(shown.t === 'snapshot' && shown.data.includes('3. No')).toBe(true);
+      expect(shown.t === 'snapshot' && shown.data.includes(ready)).toBe(true);
     });
   };
   const answer = async (
@@ -210,17 +219,24 @@ describe('runtime owner prompt answers', () => {
     expect(typedBytes(f.typed)).toBe('');
   });
 
-  it('closes a prompt whose dialog has left the screen, once it had time to appear', async () => {
+  // When the prompt then ends depends on how long it has been open, which the
+  // unit tests of RuntimePromptState.stale pin with explicit times.
+  it('writes nothing when the idle composer shows instead of a dialog', async () => {
     const f = await fixture();
     const prompt = await f.open('npm run deploy-secret-step');
-    // Only the shell's own line is on screen: no dialog.
+    await f.show(IDLE, 'for shortcuts');
     expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_not_on_screen' });
-    // Too soon after the open signal: the dialog may not be drawn yet.
+    await settle();
+    expect(typedBytes(f.typed)).toBe('');
+  });
+
+  it('keeps the prompt when the screen shows neither a dialog nor the composer', async () => {
+    const f = await fixture();
+    const prompt = await f.open('npm run deploy-secret-step');
+    // Only the shell's own line is on screen: nothing proves the dialog is gone.
+    expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_unchecked' });
+    await settle();
     expect((await f.inspect()).prompt?.id).toBe(prompt!.id);
-    await new Promise((resolve) => setTimeout(resolve, 2100));
-    expect(await f.answer(prompt!.id)).toMatchObject({ outcome: 'prompt_not_on_screen' });
-    await vi.waitFor(() => expect(f.announced.at(-1)).toBeNull());
-    expect((await f.inspect()).prompt).toBeNull();
     expect(typedBytes(f.typed)).toBe('');
   });
 

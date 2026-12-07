@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { runtimePromptSchema, type AgentPromptSignal } from '@puddle/shared';
-import { RuntimePromptState } from '../../../src/runtime/state/prompt.js';
+import { PROMPT_SCREEN_SETTLE_MS, RuntimePromptState } from '../../../src/runtime/state/prompt.js';
 
 const ref = randomUUID();
 const open = (fields: Partial<AgentPromptSignal> = {}): AgentPromptSignal => ({
@@ -137,6 +137,44 @@ describe('runtime prompt state', () => {
     prompts.signal(segment, notice);
     expect(prompts.get()).toEqual(described);
     expect(changes).toEqual([generic, described]);
+  });
+
+  it('ends a prompt whose dialog is not on screen only once it had time to appear', () => {
+    const changes: unknown[] = [];
+    const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
+    prompts.signal(randomUUID(), open());
+    const held = prompts.get()!;
+    const opened = Date.parse(held.opened_at);
+    // Too soon: the hook runs before Claude draws the dialog.
+    prompts.stale(held.id, false, opened + PROMPT_SCREEN_SETTLE_MS - 1);
+    expect(prompts.get()).toEqual(held);
+    // Another id changes nothing.
+    prompts.stale(randomUUID(), false, opened + PROMPT_SCREEN_SETTLE_MS);
+    expect(prompts.get()).toEqual(held);
+    prompts.stale(held.id, false, opened + PROMPT_SCREEN_SETTLE_MS);
+    expect(prompts.get()).toBeNull();
+    expect(changes).toEqual([held, null]);
+  });
+
+  it('replaces a prompt with a notice at once when another dialog is on screen', () => {
+    const changes: unknown[] = [];
+    const prompts = new RuntimePromptState((prompt) => changes.push(prompt));
+    const segment = randomUUID();
+    prompts.signal(segment, open());
+    const held = prompts.get()!;
+    prompts.stale(held.id, true, Date.parse(held.opened_at));
+    const notice = prompts.get()!;
+    expect(notice).toEqual({
+      id: expect.any(String),
+      segment_id: segment,
+      opened_at: held.opened_at,
+      kind: 'notice',
+      preview: {},
+    });
+    expect(notice.id).not.toBe(held.id);
+    // The old id can never act again.
+    prompts.stale(held.id, false, Date.parse(held.opened_at) + PROMPT_SCREEN_SETTLE_MS);
+    expect(prompts.get()).toEqual(notice);
   });
 
   it('clears once and returns copies that callers cannot change', () => {

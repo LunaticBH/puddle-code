@@ -5,24 +5,30 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * C24). The runtime owner reads the agent's visible screen inside its serial
  * command queue and asks this function for the key to type. It answers only
  * when the dialog at the bottom of the screen is the prompt the user saw: its
- * title names the same tool, the text inside the dialog shows the prompt's
- * fingerprint (the command, first path, URL or pattern the prompt hook sent),
- * and its options hold a plain "Yes" (approve) or an option starting "No"
- * (deny). It never picks "Yes, and don't ask again", which saves a lasting rule.
+ * title names the same tool, the block of lines under the title (up to the next
+ * blank line) equals the prompt's fingerprint (the command, first path, URL or
+ * pattern the prompt hook sent) as a whole, and its options hold a plain "Yes"
+ * (approve) or an option starting "No" (deny). It never picks "Yes, and don't
+ * ask again", which saves a lasting rule.
  *
  * Unconfirmed, fact R9, nothing here was checked against a real Claude Code
  * session and no version is pinned: the option lines and their order, that a
  * lone digit picks an option without Enter, that the highlighted option uses
  * `❯`, the dialog titles in `TITLES`, that the dialog sits under a top border
- * or a plain rule, and how it shows a long command or a path (whole, relative to
- * the worktree, or only by name). The shapes come from Claude Code's
- * documentation and the plan's survey. Until R9 runs, every doubt refuses: the
- * browser then offers Answer in terminal.
+ * or a plain rule, that the command or path stands alone with a blank line
+ * below it, and how it shows a long command or a path (whole, relative to the
+ * worktree, or only by name). If Claude draws a description directly below the
+ * command, it cannot be told from a second command line, so every answer to
+ * that dialog refuses until R9 shows how to tell them apart. A fingerprint is
+ * cut at 120 characters, so a longer command never matches either. The shapes
+ * come from Claude Code's documentation and the plan's survey. Until R9 runs,
+ * every doubt refuses: the browser then offers Answer in terminal.
  *
- * Refusals: `not_on_screen` when no dialog is at the bottom (the idle composer
- * is there, or nothing option-shaped), `other_dialog` when a dialog is there but
- * it is not provably this prompt, and `unchecked` when the screen or the prompt
- * gives nothing to check.
+ * Refusals: `not_on_screen` only when the idle composer is at the bottom,
+ * `other_dialog` when a dialog is there but it is not provably this prompt, and
+ * `unchecked` when the screen or the prompt gives nothing to check, including a
+ * bottom of the screen this parser cannot read. Only `not_on_screen` lets the
+ * owner end the prompt.
  */
 
 /** The dialog title Claude shows for each tool (R9, unconfirmed). Others use the tool's name. */
@@ -72,10 +78,17 @@ function shownForms(fingerprint: string, cwd: string): string[] {
   return forms;
 }
 
-/** `form` appears in `text` starting a word, so `src/a.ts` never matches `/x/src/a.ts`. */
-function shows(text: string, form: string): boolean {
-  for (let at = text.indexOf(form); at >= 0; at = text.indexOf(form, at + 1))
-    if (at === 0 || text[at - 1] === ' ') return true;
+/**
+ * The idle composer: a prompt-marked line that is the first line of its own box,
+ * straight under a top edge. A dialog's highlighted option always has the
+ * dialog's title and question above it, so it never reads as the composer.
+ */
+function composerAt(raw: string[], lines: string[], index: number): boolean {
+  if (!COMPOSER.test(lines[index]!)) return false;
+  for (let above = index - 1; above >= 0; above--) {
+    if (TOP_EDGE.test(raw[above]!)) return true;
+    if (!EDGE_ONLY.test(raw[above]!)) return false;
+  }
   return false;
 }
 
@@ -97,7 +110,9 @@ export function claudePromptAnswer(
   const raw = screen.split('\n');
 
   // The bottom of the screen: past blank and border lines, at most a few hints,
-  // then the dialog's last option. The idle composer there means no dialog.
+  // then the dialog's last option. Only the idle composer there proves that no
+  // dialog is up. Anything else unreadable keeps the prompt: a dialog laid out
+  // differently, or half redrawn, must never read as gone.
   let last = -1;
   let footer = 0;
   for (let index = lines.length - 1; index >= 0; index--) {
@@ -107,9 +122,10 @@ export function claudePromptAnswer(
       last = index;
       break;
     }
-    if (COMPOSER.test(line) || ++footer > FOOTER_LINES) return { refused: 'not_on_screen' };
+    if (composerAt(raw, lines, index)) return { refused: 'not_on_screen' };
+    if (++footer > FOOTER_LINES) return { refused: 'unchecked' };
   }
-  if (last < 0) return { refused: 'not_on_screen' };
+  if (last < 0) return { refused: 'unchecked' };
 
   // The option block, upward, allowing a wrapped label between two options.
   const options: Array<{ index: number; digit: number; label: string }> = [];
@@ -133,12 +149,19 @@ export function claudePromptAnswer(
       break;
     }
   if (top < 0) return { refused: 'unchecked' };
-  const body = lines.slice(top + 1, first).filter((line) => line !== '');
-  const title = body[0];
-  if (title === undefined || !titleMatches(title, target.toolName))
+  const body = lines.slice(top + 1, first);
+  const titleAt = body.findIndex((line) => line !== '');
+  if (titleAt < 0 || !titleMatches(body[titleAt]!, target.toolName))
     return { refused: 'other_dialog' };
-  const text = squash(body.join(' '));
-  if (!shownForms(target.fingerprint, target.cwd).some((form) => shows(text, form)))
+  // The command or path block: the lines after the title up to the next blank
+  // line. It must equal the fingerprint as a whole, so a longer command, a
+  // second command line or a description below never matches a shorter one.
+  let start = titleAt + 1;
+  while (start < body.length && body[start] === '') start++;
+  let end = start;
+  while (end < body.length && body[end] !== '') end++;
+  const block = squash(body.slice(start, end).join(' '));
+  if (!block || !shownForms(target.fingerprint, target.cwd).includes(block))
     return { refused: 'other_dialog' };
 
   const wanted = options.filter((option) =>

