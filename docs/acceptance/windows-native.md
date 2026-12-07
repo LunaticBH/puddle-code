@@ -2579,3 +2579,69 @@ and 979 tests, 111 files and 799 tests, with no failure. The CLI list passed in 
 files and 225 tests, 24 files and 211 tests). The connector list passed (10 files, 52 tests). The
 guard reported only the known fake agent and conhost from `agents/agent-notifications`. No test
 process was left running, and the window watcher's log still holds only its first line.
+
+### S4-5 Windows installation primitives (lock, junction selectors, receipt, marker, layout)
+
+Built on top of `0a88c607` as one code commit, `7e784fd3`. No product flow calls these yet. No
+wire change. The fork's `current-link.ts` and `windows-install.ts` were read as references only.
+
+- Shared, under `src/node/installation/windows/` and exported from `@puddle/shared/node/platform`:
+  `layout.ts` gives the native paths of a home (`bin`, `versions`, both selectors, the lock,
+  `cache\install`, logs, the marker, the supervisor and fork-era pid records and the removal
+  fence). `selector.ts` has `readSelector`, `publishSelector` and `repairSelectors`. A selector
+  is a junction to a generation directly under `bin\versions`. A change makes
+  `<selector>.new-<random>`, removes the old junction with `rmdir` and renames the new one into
+  place. `readSelector` retries a missing or changing selector three times 50 ms apart and
+  refuses anything else. A fork-era fixed-version target reads as `legacy`. `lock.ts` holds
+  `bin\.install-lock` with libuv's exclusive-share flag, retries `EBUSY` for about two seconds,
+  never unlinks the file and repairs both selectors on every acquisition. `receipt.ts` ports
+  install.sh's stage receipt with its bounds. Its POSIX digest and bytes match the heredoc. Its
+  Windows digest has no mode bits and flags reparse points.
+- Daemon: `readSupervisorMarker` has a Windows branch that accepts only `task` and `detached`,
+  with no uid or mode check, and refuses a reparse point and a file replaced between lstat and
+  open. `acquireInstallationLockFor(home, platform)` returns the flock lock on POSIX and the
+  shared file lock on Windows. `runtime/lifecycle/release.ts` and `host/installation/entry.ts`
+  read selectors through `readSelector` on Windows. The release fixture makes a junction there,
+  so the skipped case of `runtime/lifecycle/installed-release` runs again.
+- PROTOCOL.md ("Private Windows installation records") and SPEC §10 describe the records.
+
+Tests:
+
+- `shared/test/installation/windows-selector.test.ts`, every OS (25 cases): an in-memory NTFS
+  with a crash at each step of a change, repair of each outcome, the refusals, the long-path
+  prefix, retries and a selector that changes while it is read.
+- `shared/test/installation/stage-receipt-port.test.ts`: install.sh's heredoc, read from the
+  script's own text, and the port give the same receipt bytes for a daemon and a runtime
+  receipt. It runs on every OS, on Windows with a preload in the heredoc's child that skips the
+  directory fsync Windows refuses. The Windows digest, the bounds, a junction in the tree and a
+  Windows receipt round trip are covered too.
+- `shared/test/installation/windows-lock.test.ts`, Windows: a pinned check that the flag still
+  gives `EBUSY` (a plain read included), a hidden Node holder refusing the lock and a second
+  hidden contender until `taskkill /F` ends it, a junction, a directory and a non-empty file at
+  the lock refused, a selector change interrupted at each step on NTFS and repaired by the next
+  lock, and `readSelector` reading only whole selections while another process changes it.
+- `daemon/test/host/supervision/windows-marker.test.ts`, every OS with an injected platform, and
+  a junction at the marker on Windows. `daemon/test/host/installation/windows-lock.test.ts`,
+  Windows.
+
+Gate lists: the daemon list and its mirror gained `host/installation/windows-lock`,
+`host/supervision/windows-marker` and `sessions/runtime/inspection` (337 files). The last failed
+at `0a88c607` and passes now that the release fixture makes a junction. `huddle/owner/release`
+and `host/releases/notes` each pass one more case but still fail on symbolic link files, so they
+stay out.
+
+Run on Windows at `7e784fd3`: typecheck, lint and build pass. The shared tests pass (58 files,
+501 passed, 16 skipped) in three runs. The first run had one failing test that was not recorded.
+The daemon gate passed in three parts: 113 files and 846 tests, 112 files and 982 tests, 112
+files and 812 tests. The second part failed at its first run in `huddle/triggers/git/cancellation`
+and `huddle/triggers/git/watches`. Both passed alone three times each and the part passed when run
+again. The CLI list passed in two parts (25 files and 225 tests, 24 files and 211 tests). The
+connector list passed (10 files, 52 tests). The guard reported only the known fake agent and
+conhost from `agents/agent-notifications`. No test process was left running. The window watcher's
+log still holds only its first line, so no window appeared during these runs.
+
+Not verified: nothing was run on Linux or macOS. The heredoc comparison and the marker cases are
+meant to run there. The unrecorded shared failure and the two git trigger failures under load are
+not explained. No real installer uses the primitives yet.
+
+Manual steps left: none of its own. S4-9 must hold the lock and publish selectors for real.
