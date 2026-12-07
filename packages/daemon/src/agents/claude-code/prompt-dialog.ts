@@ -27,11 +27,13 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  *   plain rule) above the options and the first option. That edge must start
  *   at the first column: a command row carries the dialog's inset, so an
  *   indented edge may be one a command drew after the real top scrolled off.
- *   It may not be the first captured row either: the screen is the last 32
- *   rows, and a command row soft-wrapped by the emulator can start that window
- *   at the first column. A real dialog whose top sits exactly there is
- *   answered in the terminal. If any edge further up the visible screen has a non-blank line between it
- *   and that top, the top is not provably the dialog's own, so it refuses.
+ *   It may not be the first captured row either: the owner passes the last 32
+ *   emulator rows with wrapped rows joined, not the whole visible screen, and
+ *   a command row soft-wrapped by the emulator can start that window at the
+ *   first column. A real dialog whose top sits exactly there is answered in
+ *   the terminal. If any edge further up the captured rows has a non-blank
+ *   line between it and that top, the top is not provably the dialog's own, so
+ *   it refuses.
  * - Only a boxed dialog loses side borders: exactly one `│` at each end of each
  *   row, the left one in the column of its `╭`. A row without them refuses.
  *   Under a plain rule nothing is removed, so a `|` or `│` that ends a command
@@ -63,13 +65,14 @@ import type { PromptAnswer, PromptAnswerTarget } from '../adapter.js';
  * description between the command and the question refuses: until R9 shows how
  * a description is drawn, and the hook sends it, that dialog is answered in the
  * terminal. A command long enough to push the real top of its dialog off the
- * visible rows also stays open for R9: the column rule assumes a command row
+ * captured rows also stays open for R9: the column rule assumes a command row
  * below the first captured row never starts at the first column, which holds
- * only while Claude never draws one there itself. That case needs no lost signal: a
- * subagent's dialog sends no open (the hook drops requests with an `agent_id`),
- * and a prompt approved in the terminal stays open until its tool closes. The
- * shapes come from Claude Code's documentation and the plan's survey. Until R9
- * runs, every doubt refuses: the browser then offers Answer in terminal.
+ * only while Claude never draws one there itself. That case needs no lost
+ * signal: a subagent's dialog sends no open (the hook drops requests with an
+ * `agent_id`), and a prompt approved in the terminal stays open until its tool
+ * closes. The shapes come from Claude Code's documentation and the plan's
+ * survey. Until R9 runs, every doubt refuses: the browser then offers Answer in
+ * terminal.
  *
  * Refusals: `not_on_screen` only when the idle composer is at the bottom,
  * `other_dialog` when a dialog is there but it is not provably this prompt, and
