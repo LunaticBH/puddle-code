@@ -2330,7 +2330,7 @@ All six were real and are fixed in one commit on top.
   said. The hint names the host key in `known_hosts` as well as the key and the agent.
 - `ssh-windows-client` forced `hasConsole: true` on real children, which a console-less worker
   would have shown as windows. The prompting case runs only when the worker has a console (`needs
-  a console` in its title); the others pass what `consoleAttached()` finds. The console-less case
+a console` in its title); the others pass what `consoleAttached()` finds. The console-less case
   now also checks the shim's exec output, so the shim exec stays covered either way.
 - The callback forward accepted any listener on the port. `forwardListening` reads netstat's PID
   column and accepts only the forwarding ssh itself, or, for a child started through cmd.exe, a
@@ -2350,3 +2350,52 @@ cases before and after the fixes (the local shell refusal and `EFTYPE`).
 
 Not verified: the window watcher's log still ends with `07:12:53.255 stopped`, so no window
 observation exists for these runs. Nothing was run on Linux or macOS.
+
+### S4-3 Piped SSH stderr in askpass mode on Windows clients
+
+Built on top of `5c56a5ab`. One revertible code commit. It carries no fork commit: the fork
+inherited stderr at these call sites.
+
+- New `packages/cli/src/lib/transport/ssh-stderr.ts`. `sshStderrMode` answers `pipe` only for a
+  `win32` client with an askpass helper, and `inherit` for every other case, POSIX included.
+  `StderrRing` keeps the last 64 KiB. `collectSshStderr` drains a piped stderr into it, so a chatty
+  ssh never blocks on a full pipe. Nothing is logged unless the child fails.
+- `SshTransport.childStderr` gives the mode. The three call sites that inherited stderr use it:
+  the tunnel forward and the OAuth callback forward in `transport/tunnel.ts`, and `copyTo`'s scp
+  in `transport/ssh.ts`. libuv adds CREATE_NO_WINDOW to a hidden child only when none of its stdio
+  is inherited, so these children now get no console of their own on the desktop.
+- On failure the last three lines ssh said are added: to `scp to <host> failed (exit N)`, to the
+  callback forward's skip warning, and to the tunnel's first-open error, with a warning for each
+  forward that does not come up. ssh's interactive warnings, such as an unknown host key, now
+  become this error text. `StrictHostKeyChecking` is unchanged.
+- `openReporting` now shares the line reader (`sshSaidLines`). Its behaviour is unchanged.
+- No wire change.
+
+Tests:
+
+- `transport/ssh-stderr-stdio.test.ts`, every OS with a mocked spawn and mocked sockets: the stdio
+  passed to the two forwards and scp is `['ignore', 'ignore', 'pipe']` for `win32` with askpass,
+  and upstream's literal `['ignore', 'ignore', 'inherit']` for `win32` without askpass and for
+  `linux` and `darwin` with and without askpass.
+- `transport/ssh-stderr.test.ts`, every OS: the ring's bounds and the line reader, and a real fake
+  scp (Node, behind its `.cmd` shim on Windows) that writes 1 MiB to stderr and exits 1. The copy
+  fails with its last line in the error and does not block. With the drain removed the same case
+  timed out after 30 s, so the case does detect a blocked child.
+
+Gate lists: the CLI list gained `transport/ssh-stderr` and `transport/ssh-stderr-stdio` (48
+files). The connector and daemon lists are unchanged.
+
+Run on Windows at `19590d87`: typecheck, lint and build pass. The shared tests pass (449 passed,
+14 skipped). The CLI list passed in two parts (48 files, 408 tests). The connector list passed
+(9 files, 51 tests). The daemon gate passed in three parts, each at the first run (333 files,
+2618 tests passed, 102 skipped). The guard reported only the known fake agent and conhost from
+`agents/agent-notifications`. No test process was left running. `windows-pty-teardown` was not
+run, since nothing here touches PTYs, owners or the supervisor.
+
+Not verified: the window watcher's log still ends with `07:12:53.255 stopped`, so no window
+observation exists for these runs. Nothing was run on Linux or macOS: the two new files are
+written to pass there. A real Windows OpenSSH child in askpass mode was never started.
+
+Manual step left: the desktop's askpass tunnels, callback forward and copies with piped stderr,
+with the window watcher on, once the stage 6 shell can run the askpass programme on Windows
+(plan manual step 15). Check that an unknown host key now reports as an error.
