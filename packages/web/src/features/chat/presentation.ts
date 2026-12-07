@@ -17,7 +17,35 @@ export const CHAT_PANE_TEXT = Object.freeze({
   earlier: 'Show earlier messages',
   loadingEarlier: 'Loading earlier messages…',
   newer: 'Show newer messages',
+  latest: 'Latest',
+  latestLabel: 'Go to the newest message',
 });
+
+/** At most this many items fade in at once (C15). */
+export const FADE_ITEM_LIMIT = 24;
+
+/**
+ * The items that fade in as they arrive (C15, 120 ms): those added after the
+ * last item shown before, in the same window. The first window, a replaced
+ * window (a reload, a restore, "Latest"), an older page above and trimming
+ * fade nothing, so only live replies and newer pages move.
+ */
+export function enteringItems(
+  previous: { generation: number; items: readonly string[] } | null,
+  generation: number,
+  items: readonly string[],
+): string[] {
+  if (previous === null || previous.generation !== generation) return [];
+  const last = previous.items.at(-1);
+  if (last === undefined) return [];
+  const from = items.lastIndexOf(last);
+  if (from === -1) return [];
+  const seen = new Set(previous.items);
+  return items
+    .slice(from + 1)
+    .filter((id) => !seen.has(id))
+    .slice(0, FADE_ITEM_LIMIT);
+}
 
 /**
  * Whether the pane offers "Show newer messages": shown messages stop short of

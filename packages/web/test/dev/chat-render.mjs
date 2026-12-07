@@ -66,10 +66,13 @@ try {
     assert.equal(await guide.getAttribute('target'), '_blank');
     assert.equal(await guide.getAttribute('rel'), 'noopener noreferrer');
 
-    // Everything that is not prose is one secondary line, never dropped.
-    assert.equal(await page.locator('[data-chat-item="a1-read"]').innerText(), 'Used Read, Glob');
-    assert.equal(await page.locator('[data-chat-item="k1"]').innerText(), 'Conversation compacted');
-    assert.equal(await page.locator('[data-chat-item="c1"]').innerText(), '/cost');
+    // Everything that is not prose is one secondary line, never dropped. Text content, not
+    // innerText: turns off screen skip rendering (C15), and innerText leaves skipped text out.
+    const lineOf = async (id) =>
+      (await page.locator(`[data-chat-item="${id}"]`).textContent()).trim();
+    assert.equal(await lineOf('a1-read'), 'Used Read, Glob');
+    assert.equal(await lineOf('k1'), 'Conversation compacted');
+    assert.equal(await lineOf('c1'), '/cost');
     assert.ok((await page.getByText('Thought for 1.2 s').count()) >= 1);
 
     // It opened at the newest messages and stayed there after the diagram and maths changed the
@@ -111,7 +114,11 @@ try {
       await page.evaluate((value) => window.chatFixture.theme(value), theme);
       await reply.locator('.mermaid-diagram svg:not([data-stale-drawing])').waitFor();
       assert.equal(await reply.locator('[data-stale-drawing]').count(), 0);
-      // Let the secondary lines' colour transition finish.
+      // Let the secondary lines' colour transition finish. The line read below is brought into
+      // view first: a turn off screen skips rendering (C15), and its transition waits until shown.
+      await page
+        .locator('[data-chat-item="k1"]')
+        .evaluate((element) => element.scrollIntoView({ block: 'center' }));
       await page.waitForTimeout(300);
       const colours = await page.evaluate(() => {
         const canvas = document.createElement('canvas');

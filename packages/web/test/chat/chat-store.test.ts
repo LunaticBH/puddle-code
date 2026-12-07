@@ -457,3 +457,116 @@ describe('chat store', () => {
     expect(new Set(seen).size).toBe(seen.length);
   });
 });
+
+describe('chat store restore (C15)', () => {
+  it('opens a window around a saved entry with an after and a before page', async () => {
+    const daemon = fakeDaemon(conversation(50));
+    const { chat } = store(daemon);
+    await chat.ensureRestored('l20');
+    expect(daemon.calls).toEqual([
+      { after: 'l20', limit: 10 },
+      { before: 'l20', limit: 10 },
+    ]);
+    expect(ids(chat)).toEqual(conversation(20, 10).map((entry) => entry.id));
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.status).toBe('ready');
+    expect(snapshot.older).toBe('l10');
+    expect(snapshot.newer).toBe('l30');
+    expect(snapshot.atEnd).toBe(false);
+    // The newest side is not shown, so a hint pulls nothing until show newer.
+    expect(snapshot.reading).toBe('older');
+    expect(snapshot.generation).toBe(1);
+    await chat.pullNewer();
+    expect(daemon.calls).toHaveLength(2);
+    await chat.showNewer();
+    expect(ids(chat).at(-1)).toBe('a49');
+  });
+
+  it('reads newest from a restored window that reaches the end, and follows it', async () => {
+    const daemon = fakeDaemon(conversation(25));
+    const { chat } = store(daemon);
+    await chat.ensureRestored('l20');
+    expect(ids(chat)).toEqual(conversation(15, 10).map((entry) => entry.id));
+    expect(chat.getSnapshot().atEnd).toBe(true);
+    expect(chat.getSnapshot().reading).toBe('newest');
+    expect(chat.getSnapshot().tail).not.toBeNull();
+    daemon.entries.push(...conversation(2, 25));
+    await chat.pullNewer();
+    expect(ids(chat).slice(-2)).toEqual(['a25', 'u26']);
+  });
+
+  it('loads the newest page instead when the saved cursor is stale or invalid', async () => {
+    for (const refusal of [
+      apiError(409, 'transcript_cursor_stale'),
+      apiError(400, 'transcript_cursor_invalid'),
+    ]) {
+      const daemon = fakeDaemon(conversation(30));
+      daemon.override.push(() => refusal);
+      const { chat } = store(daemon);
+      await chat.ensureRestored('l12');
+      expect(daemon.calls.at(-1)).toEqual({ limit: 10 });
+      expect(ids(chat)).toEqual(conversation(10, 20).map((entry) => entry.id));
+      expect(chat.getSnapshot().atEnd).toBe(true);
+      expect(chat.getSnapshot().error).toBeNull();
+    }
+  });
+
+  it('loads the newest page when the two pages come from different conversations', async () => {
+    const daemon = fakeDaemon(conversation(40));
+    const { chat } = store(daemon);
+    daemon.override.push(
+      () => transcriptPage(conversation(10, 20), { older: 'l20', newer: 'l30' }),
+      () => ({
+        ...transcriptPage(conversation(10, 10), { older: 'l10', newer: 'l20' }),
+        agent_session_ref: 'another-ref',
+      }),
+    );
+    await chat.ensureRestored('l20');
+    expect(daemon.calls.at(-1)).toEqual({ limit: 10 });
+    expect(ids(chat).at(-1)).toBe('a39');
+  });
+
+  it('keeps the after page when the before page fails, with the saved cursor as older', async () => {
+    const daemon = fakeDaemon(conversation(40));
+    const { chat } = store(daemon);
+    daemon.override.push(
+      () => transcriptPage(conversation(10, 20), { older: 'l20', newer: 'l30' }),
+      () => apiError(500, 'internal'),
+    );
+    await chat.ensureRestored('l20');
+    expect(ids(chat)).toEqual(conversation(10, 20).map((entry) => entry.id));
+    expect(chat.getSnapshot().older).toBe('l20');
+    expect(chat.getSnapshot().error).toBe('Earlier messages could not be loaded.');
+    await chat.loadOlder();
+    expect(daemon.calls.at(-1)).toEqual({ before: 'l20', limit: 10 });
+    expect(ids(chat)[0]).toBe('u10');
+  });
+
+  it('restores only before anything was loaded', async () => {
+    const daemon = fakeDaemon(conversation(30));
+    const { chat } = store(daemon);
+    await chat.loadNewest();
+    await chat.ensureRestored('l5');
+    expect(daemon.calls).toEqual([{ limit: 10 }]);
+  });
+
+  it('counts the hidden records of both pages once', async () => {
+    const daemon = fakeDaemon(conversation(40));
+    const { chat } = store(daemon);
+    daemon.override.push(
+      () => ({
+        ...transcriptPage(conversation(10, 20), { older: 'l20', newer: 'l30' }),
+        hidden: 2,
+        hidden_types: { meta: 2 },
+      }),
+      () => ({
+        ...transcriptPage(conversation(10, 10), { older: 'l10', newer: 'l20' }),
+        hidden: 3,
+        hidden_types: { meta: 1, 'attachment:date': 2 },
+      }),
+    );
+    await chat.ensureRestored('l20');
+    expect(chat.getSnapshot().hidden).toBe(5);
+    expect(chat.getSnapshot().hiddenTypes).toEqual({ meta: 3, 'attachment:date': 2 });
+  });
+});

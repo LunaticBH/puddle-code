@@ -11,7 +11,9 @@ import type {
  * in pages. Framework-free, so it is tested without a DOM. React reads it
  * through `useSyncExternalStore` (`queries.ts`).
  *
- * - The first load and every reload take the newest page.
+ * - The first load and every reload take the newest page, unless the first
+ *   load restores a saved line (C15): the page after its cursor, then the
+ *   page before it.
  * - A hint (until C11, a status or activity change on the existing status
  *   stream) pulls `after=<newer>`. Pages that do not reach the end are
  *   followed by a bounded number of further pulls.
@@ -191,6 +193,8 @@ export class ChatStore {
   /** Hidden counts per loaded page, and the page each shown entry came from. */
   private readonly counts = new Set<PageCount>();
   private readonly countOwners = new Map<string, PageCount>();
+  /** A saved line the next newest load opens at instead (C15), used once. */
+  private restoreAt: string | null = null;
 
   constructor(options: ChatStoreOptions) {
     this.fetchPage = options.fetchPage;
@@ -209,6 +213,19 @@ export class ChatStore {
   /** Loads the newest page unless something was loaded already. */
   ensureLoaded(): Promise<void> {
     return this.snapshot.status === 'idle' ? this.loadNewest() : this.idle();
+  }
+
+  /**
+   * Opens the window at a saved line instead of the newest page (C15), unless
+   * something was loaded already: the page after `cursor` and the page before
+   * it. A cursor that no longer matches the file loads the newest page.
+   */
+  ensureRestored(cursor: string): Promise<void> {
+    if (this.disposed || this.snapshot.status !== 'idle' || this.running !== null)
+      return this.idle();
+    this.restoreAt = cursor;
+    this.requestNewest(true);
+    return this.idle();
   }
 
   /** Replaces the window with the newest page (also the "Latest" action). */
@@ -331,6 +348,10 @@ export class ChatStore {
 
   private async runNewest(signal: AbortSignal): Promise<void> {
     if (this.snapshot.status === 'idle') this.update({ status: 'loading' });
+    const restoreAt = this.restoreAt;
+    this.restoreAt = null;
+    if (restoreAt !== null && (await this.runRestore(restoreAt, signal))) return;
+    if (signal.aborted || this.disposed) return;
     let page: TranscriptPageResponse;
     try {
       page = await this.fetchPage({ limit: this.pageLimit }, signal);
@@ -396,6 +417,69 @@ export class ChatStore {
       generation: this.snapshot.generation + 1,
     };
     this.emit();
+  }
+
+  /**
+   * The restored window (C15): the page from `cursor` on, then the page
+   * before it. Returns false when the newest page should load instead: the
+   * cursor no longer matches the file, the pages disagree on the
+   * conversation, or there is nothing to show. True when the window was set
+   * or the load was aborted.
+   */
+  private async runRestore(cursor: string, signal: AbortSignal): Promise<boolean> {
+    let after: TranscriptPageResponse;
+    try {
+      after = await this.fetchPage({ after: cursor, limit: this.pageLimit }, signal);
+    } catch (error) {
+      return signal.aborted || this.disposed || failureOf(error) === 'aborted';
+    }
+    if (signal.aborted || this.disposed) return true;
+    if (after.pending || after.rebranch) return false;
+    let before: TranscriptPageResponse | null = null;
+    try {
+      before = await this.fetchPage({ before: cursor, limit: this.pageLimit }, signal);
+    } catch (error) {
+      if (signal.aborted || this.disposed) return true;
+      const failure = failureOf(error);
+      if (failure === 'aborted') return true;
+      // Earlier lines that cannot be read for now leave the saved part shown,
+      // with "Show earlier messages" to try again.
+      if (failure !== 'other' && failure !== 'busy') return false;
+    }
+    if (signal.aborted || this.disposed) return true;
+    if (before && before.agent_session_ref !== after.agent_session_ref) return false;
+    const olderEntries = before ? uniqueEntries(before.entries, new Set()) : [];
+    const newerEntries = uniqueEntries(after.entries, new Set(olderEntries.map((e) => e.id)));
+    if (olderEntries.length + newerEntries.length === 0) return false;
+    this.retries = 0;
+    this.unsupported = false;
+    this.resetCounts([]);
+    if (before) this.countPage(before, olderEntries, undefined);
+    this.countPage(after, newerEntries, olderEntries.at(-1));
+    const atEnd = after.tail !== null;
+    const next: ChatStoreSnapshot = {
+      ...EMPTY_CHAT_SNAPSHOT,
+      status: 'ready',
+      error: before ? null : CHAT_STORE_MESSAGES.olderFailed,
+      ref: after.agent_session_ref,
+      entries: [...olderEntries, ...newerEntries],
+      events: sortEvents([...(before?.events ?? []), ...after.events]),
+      older: before ? before.older : cursor,
+      newer: after.newer,
+      atEnd,
+      tail: after.tail,
+      checkedVersion: after.checked_version ?? before?.checked_version ?? null,
+      newerVersions: [
+        ...new Set([...(before?.newer_versions ?? []), ...after.newer_versions]),
+      ].slice(0, CHAT_WINDOW_LIMITS.newerVersions),
+      // Restored in the middle, the newest side is not shown: later replies
+      // wait for "Show newer messages" instead of trimming the reader's part.
+      reading: atEnd ? 'newest' : 'older',
+      generation: this.snapshot.generation + 1,
+    };
+    this.snapshot = { ...next, events: eventsInWindow(next), ...this.hiddenTotals() };
+    this.emit();
+    return true;
   }
 
   private async runNewer(signal: AbortSignal): Promise<void> {

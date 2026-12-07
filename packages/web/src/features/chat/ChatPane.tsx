@@ -1,18 +1,33 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@puddle/shared';
+import { ArrowDown } from 'lucide-react';
+import { useViewStateKey } from '../editor/tabs/view-state-context';
+import { reducedMotion } from '../../lib/appearance/motion';
 import { useChatTranscript } from './queries';
 import type { TranscriptHintSource } from './state/live';
 import { chatAnnouncement, type ChatAnnounceState } from './announce';
 import { buildTurns } from './state/turns';
 import { MessageList } from './MessageList';
-import { CHAT_PANE_TEXT, chatPaneNotice, showsNewer } from './presentation';
+import { CHAT_PANE_TEXT, chatPaneNotice, enteringItems, showsNewer } from './presentation';
 import { conflictCopiesNote } from './marker-view';
 import { ConflictCopiesNote } from './Markers';
 import { ConversationNotes } from './ConversationNotes';
+import {
+  ANCHOR_LIMIT,
+  anchorShift,
+  firstReaching,
+  isAtBottom,
+  pickAnchors,
+  type AnchorBox,
+  type ChatAnchor,
+} from './scroll-anchor';
+import { chatPositionOf, itemCursors, readChatView, saveChatView } from './view-state';
 import './chat.css';
 
-/** How close to the bottom still counts as reading the newest messages. */
-const BOTTOM_SLACK_PX = 4;
+/** How long scrolling must pause before the reading position is saved. */
+const SAVE_DELAY_MS = 300;
+/** The fade of an arriving item (roadmap 3.7). */
+const FADE_MS = 120;
 
 /**
  * The chat view of an agent session tab (chat-mode, SPEC §8). The real
@@ -24,6 +39,12 @@ const BOTTOM_SLACK_PX = 4;
  * transcript live over the WebSocket (C11). It sits in the pane's own island
  * on the default background, a centred column with no box of its own
  * (HUMANS.md).
+ *
+ * The reader's place (C15): the pane follows the newest message while the
+ * reader is at the bottom. Away from it, it keeps the item at the reading
+ * line where it is across older pages, trimmed edges and content that grows
+ * (`scroll-anchor.ts`), and offers "Latest". It saves that place in the tab's
+ * view state and reopens there through the pages around it (`view-state.ts`).
  */
 export function ChatPane({
   session,
@@ -37,7 +58,11 @@ export function ChatPane({
   /** Switches the tab to its terminal, where the pane can (Show in terminal). */
   onShowTerminal?: () => void;
 }) {
-  const { snapshot, store } = useChatTranscript(session, hints);
+  const viewKey = useViewStateKey('chat', session.id);
+  // Where this tab last showed the chat, read once when the pane mounts.
+  const [saved] = useState(() => readChatView(viewKey));
+  const restoring = saved !== null && !saved.atBottom ? saved : null;
+  const { snapshot, store } = useChatTranscript(session, hints, restoring?.cursor ?? null);
   // One polite announcement per completed reply and per usage limit (3.7).
   const announced = useRef<ChatAnnounceState | null>(null);
   // The count gives a repeated text a new node, so it is read again.
@@ -52,52 +77,208 @@ export function ChatPane({
     () => buildTurns(snapshot.entries, snapshot.events),
     [snapshot.entries, snapshot.events],
   );
+  const cursors = useMemo(() => itemCursors(turns), [turns]);
   const notice = chatPaneNotice(snapshot);
   const copiesNote = conflictCopiesNote(snapshot.conflictCopies, snapshot.conflictCopiesTruncated);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const storeRef = useRef(store);
   storeRef.current = store;
+  const cursorsRef = useRef(cursors);
+  cursorsRef.current = cursors;
 
-  // The pane opens at the newest message and stays there while content grows
-  // (Mermaid diagrams, KaTeX fonts, newer pages) until the owner scrolls away.
-  // Back at the bottom it follows again. Keeping the reading position across
-  // pages and reloads is C15's.
+  // Following the newest message: at the bottom of a window that reaches the
+  // end. Back at the bottom it follows again.
   const following = useRef(true);
   const opened = useRef(false);
-  // Each change of the shown turns while following: a newer page can trim as
-  // much at the top as it adds at the bottom, which no resize reports.
+  // The items at the reading line when the pane last settled.
+  const anchors = useRef<ChatAnchor[]>([]);
+  const [scrolledAway, setScrolledAway] = useState(false);
+  const shownItems = useRef<{ generation: number; items: string[] } | null>(null);
+
+  // The pane's work on the DOM, kept in one place. Every method reads the
+  // current refs, so the observers set up once use the latest state.
+  const place = useMemo(() => {
+    // Where the pane last put the scroll itself, until the scroll event that follows.
+    let ownTop: number | null = null;
+    const setScroll = (scroller: HTMLElement, top: number) => {
+      scroller.scrollTop = top;
+      ownTop = scroller.scrollTop;
+    };
+    const parts = () => {
+      const scroller = scrollerRef.current;
+      const content = contentRef.current;
+      return scroller && content && scroller.clientHeight > 0 ? { scroller, content } : null;
+    };
+    const itemTop = (scroller: HTMLElement, content: HTMLElement, id: string) => {
+      const element = content.querySelector(`[data-chat-item="${CSS.escape(id)}"]`);
+      if (!element) return null;
+      return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    };
+    return {
+      /** Measures the anchors at the reading line. */
+      measure() {
+        const found = parts();
+        if (!found) return;
+        const { scroller, content } = found;
+        const origin = scroller.getBoundingClientRect().top;
+        const items = content.querySelectorAll<HTMLElement>('[data-chat-item]');
+        const boxAt = (index: number): AnchorBox => {
+          const element = items[index]!;
+          const rect = element.getBoundingClientRect();
+          return {
+            id: element.dataset.chatItem ?? '',
+            top: rect.top - origin,
+            bottom: rect.bottom - origin,
+          };
+        };
+        const first = firstReaching(items.length, (index) => boxAt(index).bottom);
+        const boxes: AnchorBox[] = [];
+        if (first >= items.length) {
+          if (items.length > 0) boxes.push(boxAt(items.length - 1));
+        } else
+          for (let index = first; index < items.length && boxes.length < ANCHOR_LIMIT; index += 1)
+            boxes.push(boxAt(index));
+        anchors.current = pickAnchors(boxes, scroller.clientHeight);
+      },
+      /**
+       * Moves the scroll so the anchors stay where they were measured, then
+       * keeps the same anchors: the items the reader was reading, not the
+       * items that a change above happened to bring to the reading line.
+       */
+      keep() {
+        const found = parts();
+        if (!found) return;
+        const { scroller, content } = found;
+        const shift = anchorShift(anchors.current, (id) => itemTop(scroller, content, id));
+        if (shift !== 0) setScroll(scroller, scroller.scrollTop + shift);
+        const kept: ChatAnchor[] = [];
+        for (const anchor of anchors.current) {
+          const top = itemTop(scroller, content, anchor.id);
+          if (top !== null) kept.push({ id: anchor.id, top });
+        }
+        if (kept.length > 0) anchors.current = kept;
+        else this.measure();
+      },
+      bottom() {
+        const found = parts();
+        if (found) setScroll(found.scroller, found.scroller.scrollHeight);
+      },
+      /** Puts a saved item at its saved offset. False when it is not shown. */
+      restore(item: string, cursor: string, offset: number): boolean {
+        const found = parts();
+        if (!found) return false;
+        const { scroller, content } = found;
+        let top = itemTop(scroller, content, item);
+        if (top === null)
+          for (const [id, itemCursor] of cursorsRef.current) {
+            if (itemCursor !== cursor) continue;
+            top = itemTop(scroller, content, id);
+            if (top !== null) break;
+          }
+        if (top === null) return false;
+        setScroll(scroller, scroller.scrollTop + top - offset);
+        return true;
+      },
+      /** Whether the scroll now is where the pane put it, for the scroll event that follows. */
+      ownScroll() {
+        const scroller = scrollerRef.current;
+        const own = ownTop !== null && !!scroller && Math.abs(scroller.scrollTop - ownTop) < 1;
+        ownTop = null;
+        return own;
+      },
+      /** Saves the reading position in the tab's view state. */
+      save() {
+        if (!opened.current) return;
+        const held = storeRef.current?.getSnapshot();
+        const position = chatPositionOf({
+          atBottom: following.current && (held?.atEnd ?? true),
+          anchors: anchors.current,
+          cursors: cursorsRef.current,
+        });
+        if (position) saveChatView(viewKey, position);
+      },
+    };
+  }, [viewKey]);
+
+  // Each change of the shown turns. Opening goes to the saved place or the
+  // newest message. Later, following stays at the bottom (a newer page can
+  // trim as much at the top as it adds at the bottom, which no resize
+  // reports), and otherwise the reading line keeps its item.
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller || turns.length === 0) return;
-    if (!opened.current) opened.current = true;
-    else if (!following.current) return;
-    scroller.scrollTop = scroller.scrollHeight;
-  }, [turns]);
+    if (!opened.current) {
+      opened.current = true;
+      const restored =
+        restoring !== null && place.restore(restoring.item, restoring.cursor, restoring.offset);
+      following.current = !restored;
+      if (!restored) place.bottom();
+      setScrolledAway(restored);
+      place.measure();
+    } else if (following.current) place.bottom();
+    else place.keep();
+
+    // Items that arrived after the last one shown fade in, unless motion is reduced.
+    const items = turns.flatMap((turn) => turn.items.map((item) => item.id));
+    const entering = enteringItems(shownItems.current, snapshot.generation, items);
+    shownItems.current = { generation: snapshot.generation, items };
+    if (entering.length === 0 || reducedMotion()) return;
+    for (const id of entering)
+      scroller
+        .querySelector(`[data-chat-item="${CSS.escape(id)}"]`)
+        ?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out' });
+    // Narrowed to the turns: the generation and the saved place come from the
+    // same render, and the place is read only on the first turns.
+  }, [turns, place]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
     const content = contentRef.current;
     if (!scroller || !content) return;
-    const atBottom = () =>
-      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - BOTTOM_SLACK_PX;
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
     const onScroll = () => {
-      following.current = atBottom();
+      if (scroller.clientHeight === 0) return;
+      // A scroll the pane made itself (following, keeping anchors, or the
+      // browser clamping it as content shrank under it) changes nothing: by
+      // the time its event arrives the content may have grown again, and it
+      // would read as the reader leaving the bottom.
+      if (!place.ownScroll()) {
+        following.current = isAtBottom(scroller);
+        setScrolledAway(!following.current);
+        // The reader moved: anchor on what is at the reading line now.
+        place.measure();
+      }
       // At the end of the conversation the reader is at the newest side, so
       // later replies trim the oldest entries, never the newest.
       const held = storeRef.current;
       if (following.current && held?.getSnapshot().atEnd) held.setReading('newest');
+      if (saveTimer !== null) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        place.save();
+      }, SAVE_DELAY_MS);
     };
+    // Content that grows or shrinks without a new turn: diagrams, fonts, the
+    // Markdown chunk, turns rendered for the first time, opened details.
     const observer = new ResizeObserver(() => {
-      if (following.current && opened.current) scroller.scrollTop = scroller.scrollHeight;
+      if (!opened.current) return;
+      if (following.current) place.bottom();
+      else place.keep();
     });
     scroller.addEventListener('scroll', onScroll, { passive: true });
     observer.observe(content);
     return () => {
       scroller.removeEventListener('scroll', onScroll);
       observer.disconnect();
+      if (saveTimer !== null) clearTimeout(saveTimer);
+      // The last measured place, so a switch to the terminal and back, or a
+      // reload, reopens here.
+      place.save();
     };
-  }, []);
+  }, [place]);
+
+  const showsLatest = notice === null && turns.length > 0 && (scrolledAway || !snapshot.atEnd);
 
   return (
     <div
@@ -109,7 +290,7 @@ export function ChatPane({
       data-chat-status={snapshot.status}
       // Human input here counts as watching this session (notification focus).
       data-notification-session={session.id}
-      className="absolute inset-0 overflow-y-auto outline-none"
+      className="chat-scroller absolute inset-0 overflow-y-auto outline-none"
     >
       <div role="status" aria-live="polite" data-chat-announcement className="sr-only">
         {announcement.text ? <span key={announcement.count}>{announcement.text}</span> : null}
@@ -176,6 +357,31 @@ export function ChatPane({
             </>
           )}
         </div>
+        {/* Pinned to the bottom of the view while the reader is away from the
+          newest message. It takes no height, so it never moves the list. */}
+        {showsLatest ? (
+          <div className="pointer-events-none sticky bottom-4 flex h-0 items-start justify-center">
+            <button
+              type="button"
+              data-chat-latest
+              aria-label={CHAT_PANE_TEXT.latestLabel}
+              title={CHAT_PANE_TEXT.latestLabel}
+              onClick={() => {
+                following.current = true;
+                setScrolledAway(false);
+                scrollerRef.current?.focus({ preventScroll: true });
+                if (snapshot.atEnd) place.bottom();
+                else void store?.loadNewest();
+              }}
+              // A small island over the list: translucent backing so it stays
+              // legible, a fill change on hover and no border change.
+              className="island-outline pointer-events-auto inline-flex -translate-y-full cursor-pointer items-center gap-1.5 rounded-full bg-elevated/85 px-3 py-1.5 text-xs text-fg-muted backdrop-blur-sm transition-colors hover:bg-elevated hover:text-fg pointer-coarse:min-h-9 pointer-coarse:px-4"
+            >
+              <ArrowDown aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
+              {CHAT_PANE_TEXT.latest}
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

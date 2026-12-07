@@ -42,7 +42,7 @@ export function MarkerTurn({ turn }: { turn: ChatTurn }) {
     <div
       data-chat-turn={turn.id}
       data-chat-turn-role="divider"
-      className="flex flex-col items-center gap-1.5 py-3 text-center text-xs"
+      className="chat-turn flex flex-col items-center gap-1.5 py-3 text-center text-xs"
     >
       {turn.items.map((item) => {
         const view = markerView(item);

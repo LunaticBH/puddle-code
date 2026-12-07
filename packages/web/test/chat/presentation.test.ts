@@ -3,6 +3,8 @@ import type { TranscriptMessagePart } from '@puddle/shared';
 import { chatEntry as e } from '../../src/dev/preview/chat';
 import {
   CHAT_PANE_TEXT,
+  FADE_ITEM_LIMIT,
+  enteringItems,
   chatPaneNotice,
   messageSegments,
   secondaryLine,
@@ -196,5 +198,27 @@ describe('secondary lines', () => {
         event: { id: 4, at, marker: 'switched_to', cause: 'clear' },
       }),
     ).toBe('Continued in a new conversation after /clear');
+  });
+});
+
+describe('items that fade in (C15)', () => {
+  it('fades only items added after the last one shown in the same window', () => {
+    const previous = { generation: 2, items: ['a', 'b', 'c'] };
+    expect(enteringItems(previous, 2, ['a', 'b', 'c', 'd', 'e'])).toEqual(['d', 'e']);
+    // An older page above, or trimming at the top, fades nothing.
+    expect(enteringItems(previous, 2, ['x', 'y', 'a', 'b', 'c'])).toEqual([]);
+    expect(enteringItems(previous, 2, ['b', 'c', 'd'])).toEqual(['d']);
+  });
+
+  it('fades nothing on the first window, a replaced window or a lost last item', () => {
+    expect(enteringItems(null, 1, ['a', 'b'])).toEqual([]);
+    expect(enteringItems({ generation: 1, items: ['a'] }, 2, ['a', 'b'])).toEqual([]);
+    expect(enteringItems({ generation: 1, items: ['a', 'b'] }, 1, ['a', 'c'])).toEqual([]);
+    expect(enteringItems({ generation: 1, items: [] }, 1, ['a'])).toEqual([]);
+  });
+
+  it('fades at most a bounded number of items at once', () => {
+    const items = Array.from({ length: 100 }, (_, index) => `i${index}`);
+    expect(enteringItems({ generation: 1, items: ['i0'] }, 1, items)).toHaveLength(FADE_ITEM_LIMIT);
   });
 });

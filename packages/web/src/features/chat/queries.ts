@@ -138,18 +138,26 @@ const emptySnapshot = () => EMPTY_CHAT_SNAPSHOT;
  * While the transcript is not followed (no hints, a subscription not yet
  * confirmed, or one the daemon refused) it also pulls on every change of last
  * activity on the existing status stream, as before 28.47.
+ *
+ * With `restoreCursor` (C15) a store that has loaded nothing yet opens at that
+ * saved line instead of the newest page. A store another pane already loaded
+ * keeps its window. Read once, when the store is acquired.
  */
 export function useChatTranscript(
   session: Pick<Session, 'id' | 'status' | 'last_activity_at' | 'agent_session_ref'> | null,
   hints: TranscriptHintSource | null = null,
+  restoreCursor: string | null = null,
 ): { snapshot: ChatStoreSnapshot; store: ChatStore | null } {
   const id = session?.id ?? null;
   const [store, setStore] = useState<ChatStore | null>(null);
+  const restore = useRef(restoreCursor);
+  restore.current = restoreCursor;
   useEffect(() => {
     if (id === null) return;
     const held = acquireChatStore(id);
     setStore(held);
-    void held.ensureLoaded();
+    const cursor = restore.current;
+    void (cursor !== null ? held.ensureRestored(cursor) : held.ensureLoaded());
     return () => {
       setStore(null);
       releaseChatStore(id);

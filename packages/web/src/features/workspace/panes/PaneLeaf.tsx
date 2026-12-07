@@ -414,18 +414,23 @@ export function PaneLeaf({
               (!terminalKey || chatShown) && 'hidden',
             )}
           />
-          {chatShown && shownSession && (
-            <ChatPane
-              key={shownSession.id}
-              session={shownSession}
-              readOnly={terminalViews.availability(shownSession.id) === 'read-only'}
-              hints={terminalViews.liveTranscripts ? wsManager : null}
-              onShowTerminal={() => {
-                if (activeRef?.type !== 'terminal') return;
-                requestViewFocus(leaf.id);
-                onSetTerminalView(leaf.id, activeRef, 'terminal');
-              }}
-            />
+          {chatShown && shownSession && activeRef && (
+            // The chat's reading position is kept per pane and tab (C15).
+            <TabViewStateContext.Provider
+              value={JSON.stringify([scrollChannel, leaf.id, tabRefKey(activeRef)])}
+            >
+              <ChatPane
+                key={shownSession.id}
+                session={shownSession}
+                readOnly={terminalViews.availability(shownSession.id) === 'read-only'}
+                hints={terminalViews.liveTranscripts ? wsManager : null}
+                onShowTerminal={() => {
+                  if (activeRef?.type !== 'terminal') return;
+                  requestViewFocus(leaf.id);
+                  onSetTerminalView(leaf.id, activeRef, 'terminal');
+                }}
+              />
+            </TabViewStateContext.Provider>
           )}
           {activeRef?.type === 'huddle' &&
             (() => {

@@ -38,7 +38,8 @@ import '../../src/styles/app.css';
  * whose lone tool call is running, and `append` adds calls to that turn.
  * With `?code` it reads code blocks (C14): a TypeScript block, one whose
  * whitespace must survive, an unknown language, one over 2,000 lines and
- * code inside thinking.
+ * code inside thinking. With `?huge` it reads 5,000 lines of turns of
+ * differing heights with a diagram in the middle (C15).
  */
 function ChatFixture({
   initial,
@@ -206,9 +207,36 @@ function replacedEntry(line: number): TranscriptEntry {
     : chatEntry.assistant(`ra${line}`, line, `Replaced answer ${line}.`, `msg-ra${line}`);
 }
 
+/**
+ * Line `line` of the huge conversation (C15): 5,000 lines alternating question
+ * and answer, every seventh answer three paragraphs long so turns differ in
+ * height, and a diagram in answer 4751, in the third page from the end.
+ */
+function hugeEntry(line: number): TranscriptEntry {
+  if (line === HUGE_DIAGRAM_LINE)
+    return chatEntry.assistant(
+      `la${line}`,
+      line,
+      'A diagram in the middle:\n\n```mermaid\ngraph TD\n  Plan --> Build\n  Build --> Check\n  Check --> Plan\n  Check --> Ship\n```',
+      `msg-la${line}`,
+    );
+  if (line % 2 === 0) return chatEntry.user(`lq${line}`, line, `Long question ${line}`);
+  const text =
+    line % 7 === 0
+      ? [1, 2, 3].map((part) => `Long answer ${line}, part ${part}. ${'Words. '.repeat(30)}`)
+      : [`Long answer ${line}.`];
+  return chatEntry.assistant(`la${line}`, line, text.join('\n\n'), `msg-la${line}`);
+}
+
+const HUGE_LINES = 5000;
+const HUGE_DIAGRAM_LINE = 4751;
+
 /** Holds the session's chat store over the long conversation before the pane mounts. */
-function holdLongConversation(): LongConversation {
-  const entries = Array.from({ length: 700 }, (_, line) => longEntry(line));
+function holdLongConversation(
+  count = 700,
+  entryAt: (line: number) => TranscriptEntry = longEntry,
+): LongConversation {
+  const entries = Array.from({ length: count }, (_, line) => entryAt(line));
   const requests: ChatPageQuery[] = [];
   acquireChatStore(chatSession.id, async (query) => {
     requests.push(query);
@@ -530,17 +558,16 @@ export function mountChatFixture() {
   tokenStore.set('synthetic-only');
   // The app applies a theme at boot. Mermaid reads its colours from the tokens.
   applyTheme('dark');
-  const conversation = search.has('long')
-    ? holdLongConversation()
-    : search.has('markers')
-      ? holdMarkerConversation()
-      : search.has('activity')
-        ? holdActivityConversation()
-        : search.has('growing')
-          ? holdGrowingConversation()
-          : search.has('code')
-            ? holdCodeConversation()
-            : noConversation;
+  const conversations: Array<[string, () => LongConversation]> = [
+    ['huge', () => holdLongConversation(HUGE_LINES, hugeEntry)],
+    ['long', () => holdLongConversation()],
+    ['markers', holdMarkerConversation],
+    ['activity', holdActivityConversation],
+    ['growing', holdGrowingConversation],
+    ['code', holdCodeConversation],
+  ];
+  const hold = conversations.find(([mode]) => search.has(mode))?.[1];
+  const conversation = hold ? hold() : noConversation;
   createRoot(document.getElementById('root')!).render(
     <ChatFixture initial={chatSession} conversation={conversation} live={live?.live ?? null} />,
   );

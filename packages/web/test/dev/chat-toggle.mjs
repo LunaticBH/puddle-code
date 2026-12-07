@@ -67,7 +67,8 @@ try {
   assert.equal((await forSession(shell, 'attach')).length, 0);
   // The chat shows the preview's synthetic conversation (C9).
   await chat.getByRole('article', { name: 'You' }).first().waitFor();
-  assert.match(await chat.innerText(), /How is the preview workspace laid out\?/);
+  // Text content: the first question is off screen, and its skipped turn has no innerText (C15).
+  assert.match(await chat.textContent(), /How is the preview workspace laid out\?/);
   assert.equal(await chat.getAttribute('data-notification-session'), agent);
 
   // Mark the stable terminal container. It must survive every toggle unchanged.

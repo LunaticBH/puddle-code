@@ -38,7 +38,7 @@ export function MessageList({
             key={turn.id}
             data-chat-turn={turn.id}
             data-chat-turn-role="divider"
-            className="flex flex-col items-center gap-1 py-2 text-center text-xs"
+            className="chat-turn flex flex-col items-center gap-1 py-2 text-center text-xs"
           >
             {turn.items.map((item) => (
               <Item key={item.id} item={item} onShowTerminal={onShowTerminal} />
@@ -52,8 +52,8 @@ export function MessageList({
             data-chat-turn-role={turn.role}
             className={
               turn.role === 'user'
-                ? 'flex flex-col items-end gap-2'
-                : 'flex flex-col items-stretch gap-3'
+                ? 'chat-turn flex flex-col items-end gap-2'
+                : 'chat-turn flex flex-col items-stretch gap-3'
             }
           >
             {turn.items.map((item) => (
