@@ -401,13 +401,16 @@ function toolResult(block: JsonObject, omitted: boolean): ToolResultBody {
   const head = headBytes(joined, L.resultHeadBytes);
   // A cut result has no known end, so it has no tail.
   const rest = cut ? '' : joined.slice(head.length);
+  const tail = tailBytes(rest, L.resultTailBytes);
   return {
     kind: 'tool_result',
     tool_id: label(block.tool_use_id, L.uuidChars) ?? '',
     is_error: block.is_error === true,
     head,
-    tail: tailBytes(rest, L.resultTailBytes),
+    tail,
     cut,
+    // The browser cannot tell from `total_bytes`, which counts \r\n (28.48).
+    gap: tail.length < rest.length,
     total_bytes: totalBytes,
     images,
     references,

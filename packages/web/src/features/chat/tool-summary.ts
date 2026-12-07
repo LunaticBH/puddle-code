@@ -148,14 +148,28 @@ export function inputPreview(call: ToolCall): { text: string; cut: boolean } {
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
+ * Whether text was left out between a result's head and tail. A 28.48 host
+ * says so. An older one sends a size that counts `\r\n` as written while the
+ * head and tail show `\n`, so the kept bytes are compared with it only when
+ * there is a tail: a result with Windows line endings can then read as cut,
+ * never a cut one as whole.
+ */
+function resultGap(result: ToolResult): boolean {
+  if (result.tail === '') return false;
+  if (result.gap !== undefined) return result.gap;
+  return utf8Bytes(result.head) + utf8Bytes(result.tail) < result.total_bytes;
+}
+
+/**
  * A result's head and tail as the daemon kept them, and short notes for what
  * the chat cannot show (images, documents, references, unknown items), which
- * are named by count and type only.
+ * are named by count and type only. The head and tail join with a marked gap
+ * only when text was left out between them.
  */
 export function resultPreview(result: ToolResult): { text: string; cut: boolean; notes: string[] } {
-  const text = result.tail ? `${result.head}\n…\n${result.tail}` : result.head;
-  const kept = utf8Bytes(result.head) + utf8Bytes(result.tail);
-  const cut = result.cut || kept < result.total_bytes;
+  const gap = resultGap(result);
+  const text = gap ? `${result.head}\n…\n${result.tail}` : result.head + result.tail;
+  const cut = result.cut || gap;
   const notes: string[] = [];
   if (result.images > 0) notes.push(plural(result.images, 'image', 'images'));
   if (result.documents.count > 0) {

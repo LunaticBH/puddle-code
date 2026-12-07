@@ -40,6 +40,7 @@ Past releases: see docs/changelogs/.
 - Fit terminal grids when a workspace divider drag ends so Codex and other terminal apps keep their screen stable while the divider moves.
 - Leave a character typed with AltGr to the focused editor, terminal or field instead of reading it as a ⌃⌥ shortcut, since Windows reports AltGr as Ctrl+Alt.
 - Stop a hidden terminal that was never shown from shrinking the shared PTY to xterm's default grid when it attaches, on hosts with application 28.46 or later. It now observes until it is fitted, and shows the screen at the PTY's own size meanwhile.
+- Show a whole tool result with Windows line endings as whole in the chat instead of "Shown in part", and join a result's head and tail with no "…" when nothing was left out between them, on hosts with application 28.48 or later.
 
 ### Daemon
 
@@ -81,6 +82,7 @@ Past releases: see docs/changelogs/.
 - Keep refreshing an account's login state at startup when preparing its config directory fails, and log the failure.
 - Create the empty shared `agents/`, `output-styles/` and `skills/` folders on the next apply for a profile that turned shared agent config on before they existed.
 - Keep terminal input, resizing and attachment available during scheduled release cleanup.
+- Say in a transcript tool result whether text was left out between its head and tail (`gap`, protocol 28.48), since its size counts Windows line endings that its head and tail show as `\n`.
 
 ### Runtime
 

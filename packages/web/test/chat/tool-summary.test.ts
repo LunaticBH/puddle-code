@@ -153,11 +153,47 @@ describe('tool results', () => {
     expect(resultPreview(result('done'))).toEqual({ text: 'done', cut: false, notes: [] });
   });
 
-  it('joins the head and the tail and says it is shown in part', () => {
-    const head = 'a'.repeat(10);
-    const preview = resultPreview(result(head, { tail: 'z'.repeat(5), total_bytes: 100 }));
-    expect(preview.text).toBe(`${head}\n…\n${'z'.repeat(5)}`);
+  it('marks the gap between the head and the tail and says it is shown in part', () => {
+    const head = 'a'.repeat(4096);
+    const tail = 'z'.repeat(1024);
+    const preview = resultPreview(result(head, { tail, gap: true, total_bytes: 9000 }));
+    expect(preview.text).toBe(`${head}\n…\n${tail}`);
     expect(preview.cut).toBe(true);
+  });
+
+  it('joins a head and tail that meet with nothing between them', () => {
+    const head = 'a'.repeat(4096);
+    const tail = 'z'.repeat(200);
+    expect(resultPreview(result(head, { tail, gap: false, total_bytes: 4296 }))).toEqual({
+      text: head + tail,
+      cut: false,
+      notes: [],
+    });
+  });
+
+  it('keeps a whole result with Windows line endings whole, though its size counts each \\r', () => {
+    // 500 lines: 4,499 bytes shown with \n, 4,998 as written with \r\n.
+    const text = Array.from({ length: 500 }, (_, i) => `line ${String(i).padStart(3, '0')}`).join(
+      '\n',
+    );
+    const head = text.slice(0, 4096);
+    const tail = text.slice(4096);
+    expect(resultPreview(result(head, { tail, gap: false, total_bytes: 4998 }))).toEqual({
+      text,
+      cut: false,
+      notes: [],
+    });
+    // Head only: nothing after the head, so no gap whatever the size says.
+    expect(resultPreview(result('a\nb', { total_bytes: 4 })).cut).toBe(false);
+  });
+
+  it('falls back to the kept size on a host before 28.48, which sends no gap', () => {
+    const head = 'a'.repeat(4096);
+    const meets = resultPreview(result(head, { tail: 'z'.repeat(200), total_bytes: 4296 }));
+    expect(meets).toEqual({ text: head + 'z'.repeat(200), cut: false, notes: [] });
+    const gap = resultPreview(result(head, { tail: 'z'.repeat(1024), total_bytes: 9000 }));
+    expect(gap.text).toBe(`${head}\n…\n${'z'.repeat(1024)}`);
+    expect(gap.cut).toBe(true);
   });
 
   it('says it is shown in part when the reader cut it', () => {

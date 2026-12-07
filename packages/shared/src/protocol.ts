@@ -399,7 +399,8 @@
 // 28.45: local/SSH session transcript route and the transcript page schema.
 // 28.46: optional terminal tab view, observe attaches without a size and replay sizes.
 // 28.47: local/SSH WS transcript subscriptions and their change and reset hints.
-export const PROTOCOL_VERSION = { major: 28, minor: 47 } as const;
+// 28.48: optional cut flags on transcript entries (tool result gap, command output, marker detail).
+export const PROTOCOL_VERSION = { major: 28, minor: 48 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

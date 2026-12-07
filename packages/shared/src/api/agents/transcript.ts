@@ -155,6 +155,12 @@ const toolResultEntrySchema = z.object({
    * empty, because the real end is unknown, and `total_bytes` is a lower bound.
    */
   cut: z.boolean(),
+  /**
+   * True when text between `head` and `tail` was left out (28.48). False when
+   * the two meet, so they join with nothing between them. Absent from older
+   * hosts, whose `total_bytes` counts `\r\n` while `head` and `tail` show `\n`.
+   */
+  gap: z.boolean().optional(),
   total_bytes: count,
   images: count,
   /** Names from `tool_reference` items. */

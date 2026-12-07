@@ -323,7 +323,7 @@ describe('tool calls and results', () => {
     const items = Array.from({ length: 300 }, (_, i) => textBlock(`item ${i} ${'x'.repeat(300)}`));
     t.toolResult(toolResultBlock('toolu_many', items), null);
     const entry = checked(await readOne()).entries[0]!;
-    expect(entry).toMatchObject({ kind: 'tool_result', cut: true, tail: '' });
+    expect(entry).toMatchObject({ kind: 'tool_result', cut: true, tail: '', gap: false });
     expect((entry as { head: string }).head.startsWith('item 0 ')).toBe(true);
   });
 
@@ -381,7 +381,32 @@ describe('tool calls and results', () => {
       head: 'h'.repeat(4096),
       tail: 't'.repeat(1024),
       cut: false,
+      gap: true,
       total_bytes: text.length,
+    });
+  });
+
+  it('says whether text was left out between the head and the tail (28.48)', () => {
+    // 200 bytes after a full head: the tail starts where the head ends.
+    const meet = `${'h'.repeat(4096)}${'t'.repeat(200)}`;
+    expect(only(t.toolResult(toolResultBlock('toolu_meet', meet), null))).toMatchObject({
+      head: 'h'.repeat(4096),
+      tail: 't'.repeat(200),
+      cut: false,
+      gap: false,
+      total_bytes: 4296,
+    });
+    // Windows line endings: the size counts each \r, the head and tail show \n and meet.
+    const lines = Array.from({ length: 500 }, (_, i) => `line ${String(i).padStart(3, '0')}`);
+    const crlf = only(t.toolResult(toolResultBlock('toolu_crlf', lines.join('\r\n')), null));
+    expect(crlf).toMatchObject({ cut: false, gap: false, total_bytes: 500 * 8 + 499 * 2 });
+    const shown = crlf as Extract<TranscriptEntry, { kind: 'tool_result' }>;
+    expect(shown.tail.length).toBeGreaterThan(0);
+    expect(shown.head + shown.tail).toBe(lines.join('\n'));
+    // A short result has no tail, and a cut one none either: neither has a gap.
+    expect(only(t.toolResult(toolResultBlock('toolu_short', 'done'), null))).toMatchObject({
+      tail: '',
+      gap: false,
     });
   });
 

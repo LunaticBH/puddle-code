@@ -105,6 +105,17 @@ describe('transcriptEntrySchema', () => {
     expect(parsed).toEqual(fixtures.notice);
   });
 
+  it('keeps the optional result gap of 28.48 and parses an entry from an older host without it', () => {
+    for (const gap of [true, false]) {
+      const entry = { ...fixtures.tool_result, tail: 'end', gap };
+      expect(transcriptEntrySchema.parse(entry)).toEqual(entry);
+    }
+    expect(transcriptEntrySchema.parse(fixtures.tool_result)).not.toHaveProperty('gap');
+    expect(transcriptEntrySchema.safeParse({ ...fixtures.tool_result, gap: 'yes' }).success).toBe(
+      false,
+    );
+  });
+
   it('refuses strings over their bound', () => {
     const over = (max: number) => 'x'.repeat(max + 1);
     const part = (type: string, max: number) => ({ type, text: over(max), bytes: 1, cut: true });

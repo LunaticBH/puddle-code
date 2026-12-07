@@ -34,6 +34,13 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.48** adds an optional `gap` boolean to `tool_result` transcript entries. It is
+true when text between `head` and `tail` was left out and false when the two meet, so a client
+joins them with nothing between. Before it, a client compared the kept bytes with `total_bytes`,
+which counts `\r\n` as written while `head` and `tail` show `\n`, so a whole result with Windows
+line endings read as cut. An older daemon omits the field, and a client then keeps that
+comparison. An older client strips it. No runtime, database or remote-framing version changes.
+
 Application **28.47** adds live transcript hints for chat mode. The WS client may send
 `{t: 'subscribe-transcript', session}` and `{t: 'unsubscribe-transcript', session}` (a session of
 1 to 128 characters). The daemon then sends `{t: 'transcript-changed', session}` when complete
