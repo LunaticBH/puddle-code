@@ -8,7 +8,7 @@ import { chromium } from '@playwright/test';
 // every open from the pointer event. It bounds two parts separately, since a development build
 // spends a long task mounting a dialog: from the event to the popup node entering the page, and
 // from that node to the end of the overlay's own appear animation (the keyframes named overlay-*
-// on the popup and its backdrop). It also counts the frames in the 250 ms after the node is in
+// on the popup and its backdrop). It also counts the frames in the 300 ms after the node is in
 // the page and the longest of them. Motion of controls inside the popup, such as a hover surface
 // sliding to the focused row, is printed as "inner" and not bounded: it is not the popup
 // arriving. Every run is printed, the medians are checked, and a popup that does not open, or
@@ -19,16 +19,16 @@ import { chromium } from '@playwright/test';
 // RUNS sets the opens per popup (at least five).
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const RUNS = Math.max(5, Number(process.env.RUNS ?? 5));
-// settle: the 90 ms animation plus up to two frames, since its end is read on a frame.
+// The bounds decided for L1 (roadmap section 4). settle: the 90 ms animation, read on a frame.
 const BUDGET = {
-  dialog: { mount: 100, settle: 125 },
-  popover: { mount: 40, settle: 125 },
-  menu: { mount: 40, settle: 125 },
+  dialog: { mount: 100, settle: 115 },
+  popover: { mount: 40, settle: 110 },
+  menu: { mount: 40, settle: 110 },
 };
-// Of the 15 frames a 60 Hz display shows in 250 ms. Frame gaps come in steps of about 17 ms,
-// so 34 allows one dropped frame in a row and no more.
-const FRAMES_WINDOW = 250;
-const FRAMES_AFTER_MOUNT = 12;
+// Of the 18 frames a 60 Hz display shows in 300 ms. Frame gaps are read from the frame
+// timestamps, so they come in steps of 16.7 ms: 34 allows one dropped frame in a row, no more.
+const FRAMES_WINDOW = 300;
+const FRAMES_AFTER_MOUNT = 15;
 const WORST_FRAME = 34;
 // A Radix popover's content is also a dialog, and a tooltip also sits in a popper wrapper.
 const SELECTOR = {
@@ -80,8 +80,10 @@ function arm(page, selector) {
       const start = () => {
         if (m.t0 !== null) return;
         m.t0 = performance.now();
-        const tick = () => {
-          const now = performance.now() - m.t0;
+        // The frame's own timestamp, not performance.now() inside the callback, so a gap is
+        // the time between two frames and carries no script jitter.
+        const tick = (timestamp) => {
+          const now = timestamp - m.t0;
           m.frames.push(now);
           // The popup's own appear and its backdrop, never a tooltip on the trigger. Anything
           // else that moves inside the popup is counted apart.
@@ -136,6 +138,13 @@ async function collect(page) {
       inner: inner === null ? 0 : Math.max(0, Math.round(inner - m.inDom)),
       frames: after.length,
       worst: Math.round(Math.max(0, ...after.map((gap) => gap.end - gap.start))),
+      // Where the longest frame starts, from mount, so a dropped frame can be traced.
+      worstAt: Math.round(
+        after.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a), {
+          start: m.inDom,
+          end: m.inDom,
+        }).start - m.inDom,
+      ),
     };
   });
 }
@@ -170,7 +179,7 @@ async function time(page, popup) {
   );
   console.log(
     `${popup.label.padEnd(18)} median ${JSON.stringify(row)} runs ${runs
-      .map((r) => `${r.mount}/${r.settle}/${r.inner}/${r.frames}/${r.worst}`)
+      .map((r) => `${r.mount}/${r.settle}/${r.inner}/${r.frames}/${r.worst}@${r.worstAt}`)
       .join(' ')}`,
   );
   return row;
@@ -206,7 +215,7 @@ try {
     'ms. mount: pointer event to the popup node entering the page. settle: from mount to the end ' +
       'of the overlay animation. inner: from mount to the end of any motion inside the popup (not ' +
       `bounded). frames: frames in the ${FRAMES_WINDOW} ms after mount. worst: the longest of them. ` +
-      'runs: mount/settle/inner/frames/worst.',
+      'runs: mount/settle/inner/frames/worst@where the worst frame starts, from mount.',
   );
   const failures = [];
   for (const popup of POPUPS) {

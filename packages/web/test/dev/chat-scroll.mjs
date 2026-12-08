@@ -127,6 +127,23 @@ try {
         await page.screenshot({
           path: join(process.env.SCREENSHOT_DIR, `chat-scroll-latest-${label}-${theme}.png`),
         });
+        if (label !== 'desktop') continue;
+        // The header and composer bands under a host accent, applied as the app applies it.
+        const keys = await page.evaluate(async (value) => {
+          const { hostPalette } = await import('/src/features/host/host-palette.ts');
+          const { cssTokenReader } = await import('/src/lib/appearance/theme.ts');
+          const palette = hostPalette('blue', value, cssTokenReader());
+          for (const [key, colour] of Object.entries(palette))
+            document.documentElement.style.setProperty(key, colour);
+          return Object.keys(palette);
+        }, theme);
+        await page.waitForTimeout(200);
+        await page.screenshot({
+          path: join(process.env.SCREENSHOT_DIR, `chat-scroll-latest-${label}-${theme}-accent.png`),
+        });
+        await page.evaluate((names) => {
+          for (const key of names) document.documentElement.style.removeProperty(key);
+        }, keys);
       }
     }
     await page.setViewportSize({ width: 1280, height: 800 });

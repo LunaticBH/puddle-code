@@ -1,4 +1,4 @@
-/* global window */
+/* global window, document, getComputedStyle */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -223,6 +223,61 @@ try {
     assert.equal(await oldHeader.locator('[data-chat-use-defaults]').count(), 0);
     assert.deepEqual(old.errors, []);
     await old.context.close();
+  }
+
+  // A long transcript scrolled under the header band (roadmap responsiveness L1): the band is an
+  // opaque ground with no backdrop filter, in both themes and under a host accent, so the text
+  // behind it never shows through.
+  {
+    const long = await open({ viewport: { width: 1440, height: 900 } }, '?long');
+    const list = long.page.locator('[data-chat-pane][data-chat-status="ready"]');
+    await long.page.locator('[data-chat-item]').nth(20).waitFor({ state: 'attached' });
+    await list.evaluate((element) => {
+      const scroller = [element, ...element.querySelectorAll('*')].find(
+        (node) => node.scrollHeight > node.clientHeight + 200,
+      );
+      scroller.scrollTop = scroller.scrollHeight / 2;
+    });
+    await long.page.waitForTimeout(300);
+    const band = long.page.locator('[data-chat-header-band]');
+    const under = await band.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return [...document.querySelectorAll('[data-chat-item]')].some((item) => {
+        const at = item.getBoundingClientRect();
+        return at.top < box.bottom && at.bottom > box.top;
+      });
+    });
+    assert.ok(under, 'An item lies under the header band');
+    const paint = () =>
+      band.evaluate((element) => ({
+        background: getComputedStyle(element).backgroundColor,
+        filter: getComputedStyle(element).backdropFilter,
+      }));
+    for (const accent of [false, true]) {
+      let keys = [];
+      for (const theme of ['light', 'dark']) {
+        await long.call('theme', theme);
+        if (accent)
+          keys = await long.page.evaluate(async (value) => {
+            const { hostPalette } = await import('/src/features/host/host-palette.ts');
+            const { cssTokenReader } = await import('/src/lib/appearance/theme.ts');
+            const palette = hostPalette('blue', value, cssTokenReader());
+            for (const [key, colour] of Object.entries(palette))
+              document.documentElement.style.setProperty(key, colour);
+            return Object.keys(palette);
+          }, theme);
+        const { background, filter } = await paint();
+        assert.equal(filter, 'none', `no backdrop filter (${theme}, accent ${accent})`);
+        // An rgb() colour has no alpha: a translucent ground would read rgba().
+        assert.match(background, /^rgb\(\d+, \d+, \d+\)$/, `${theme}, accent ${accent}`);
+        await shot(long.page, `chat-settings-band-long-${theme}${accent ? '-accent' : ''}`);
+        await long.page.evaluate((names) => {
+          for (const key of names) document.documentElement.style.removeProperty(key);
+        }, keys);
+      }
+    }
+    assert.deepEqual(long.errors, []);
+    await long.context.close();
   }
 
   // Phone width, with touch: the header fits and its targets grow.

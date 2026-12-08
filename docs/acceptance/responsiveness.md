@@ -6,7 +6,7 @@ The plan is `docs/roadmap/responsiveness.md`. This file records what was built, 
 
 | package | state | notes |
 | --- | --- | --- |
-| L1 overlay paint and motion | built, checked in the preview | not timed in a real browser or a release build |
+| L1 overlay paint and motion | built, review fixes in, checked in the preview | not timed in a real browser or a release build |
 | L2 account usage answers at once | not started | |
 | L3 one login check per account | not started | |
 | L4 focus and the shell | not started | |
@@ -58,13 +58,40 @@ The script also checks that the dialog animates with `overlay-appear` for 0.09 s
 
 Neighbours run after the change and passing: `chat-scroll.mjs`, `chat-composer.mjs` and `chat-settings.mjs`.
 
+### L1 review fixes (2026-12-08)
+
+`perf-popups.mjs` now holds the decided bounds (115 ms from the node to the end of a dialog's appear, 110 ms for a popover or menu, at least 15 frames in the 300 ms after mount with none over 34 ms) and reads frame gaps from the frames' own timestamps. It runs first in `test:preview`. Two runs on a quiet machine, medians in milliseconds:
+
+| popup | event to node | node to end of appear | frames in 300 ms | longest frame |
+| --- | --- | --- | --- | --- |
+| Settings dialog, 7 opens | 50 | 98 | 17 | 17 |
+| New agent dialog, 7 opens | 59 | 99 | 17 | 17 |
+| Layouts popover, 7 opens | 17 | 97 | 17 | 17 |
+| Host menu, 7 opens | 23 | 101 | 17 | 17 |
+| Settings dialog, 5 opens | 58 | 103 | 17 | 17 |
+| New agent dialog, 5 opens | 62 | 99 | 17 | 17 |
+| Layouts popover, 5 opens | 12 | 99 | 17 | 17 |
+| Host menu, 5 opens | 18 | 94 | 17 | 17 |
+
+Margin on the longest frame: the Settings dialog dropped one frame (33 ms) in four of its twelve opens, always 120 to 140 ms after mount, and never two in a row. The bound of 34 ms allows one dropped frame per open. The slowest single settle was 121 ms, against medians of 94 to 103.
+
+`host-peek.mjs` runs to its end again. It checks that the overlay has a translucent ground and no backdrop filter, and that the macOS reminder fades in the shared 60 ms exit: closed at 402 to 413 ms and removed 50 to 68 ms later in three runs. A 120 ms fade fails that bound.
+
+`overlay-motion.test.ts` gained a case that fails if the host peek overlay blurs or loses its ground. It failed on the first L1 build and passes now.
+
+`chat-settings.mjs` gained a long transcript (`?long` on its fixture) scrolled under the header band. It asserts an item lies under the band, that the band's background is an `rgb()` colour with no alpha and that it has no backdrop filter, in light and dark, each with and without the blue host accent.
+
+Neighbours rerun and passing: `chat-toggle.mjs`, `chat-states.mjs`, `chat-phone.mjs`, `chat-scroll.mjs` and `chat-settings.mjs`. `S typecheck` and `S lint` exit 0.
+
+Screenshots read: the host peek on macOS in light and dark, where the host name is legible over a dimmed workspace. The chat header band over a long transcript in light, dark, light with the blue accent and dark with the blue accent. The line under the band is cut at its edge and no text shows through. The composer band over a long transcript in the same four.
+
 Screenshots read: the Settings dialog in light, in light under the blue host accent and in dark. The chat with its composer band over a long transcript in light and dark, and the chat header band in dark. The dialog stays legible over the dimmed workspace with no blur. The bands are the ground colour, so no text shows through and no edge is drawn.
 
-Blur sites in `packages/web/src`: removed from the dialog backdrop (`components/ui/dialog.tsx`) and from the chat header and footer bands (`features/chat/ChatPane.tsx`). Kept on the host peek overlay, the chat's "Latest" pill and the custom cursor, for the reasons in the roadmap's Deviations.
+Blur sites in `packages/web/src`: removed from the dialog backdrop (`components/ui/dialog.tsx`) and from the chat header and footer bands (`features/chat/ChatPane.tsx`). Removed from the host peek overlay (`features/host/HostPeekOverlay.tsx`), which now has a translucent ground. Kept on the chat's "Latest" pill and the custom cursor, for the reasons in the roadmap's Deviations.
 
 ## Not tested
 
 - Nothing has been timed against a real daemon, in the owner's browser, in the desktop app or on a release build.
-- L1: the phone layout and the remote app were not looked at. The chat header band was not looked at over a long transcript in light. `host-peek.mjs` could not run to its end (see the roadmap's Deviations), so the host peek's shorter fade is unverified. `chat-toggle.mjs`, `chat-states.mjs` and `chat-phone.mjs` were not rerun.
+- L1: the remote app was not looked at. The whole `test:preview` chain was not run: it stops at `browser.mjs`, its first script after `perf-popups.mjs`, as it did before L1 (see the roadmap's Deviations). The cause of the Settings dialog's occasional dropped frame was not found. The host accent in the chat screenshots was applied with the app's own palette function in the fixtures, not through the host settings.
 - The owner's report came from a machine with about 88 percent of its memory committed. That state was not reproduced for the baseline, which ran on a quiet machine.
 - Whether the lag the owner saw came mostly from the dialog paint, from the reads that wait on `claude`, or from the machine is not known. The baseline shows the first two are real. It does not rank them on his machine.

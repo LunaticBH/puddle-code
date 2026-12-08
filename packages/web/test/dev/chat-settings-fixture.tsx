@@ -51,6 +51,21 @@ const entries: TranscriptEntry[] = [
     model: 'claude-opus-4-1',
   }),
 ];
+// ?long: a transcript long enough to scroll under the header band (roadmap responsiveness L1).
+if (new URLSearchParams(window.location.search).has('long')) {
+  for (let i = 2; i < 60; i++)
+    entries.push(
+      i % 2 === 0
+        ? chatEntry.user(`lu${i}`, i, `Question ${i} about the design notes.`)
+        : chatEntry.assistant(
+            `la${i}`,
+            i,
+            `Answer ${i}. ${'The notes describe three layers and how they meet. '.repeat(4)}`,
+            `msg-l${i}`,
+            { model: 'claude-opus-4-1' },
+          ),
+    );
+}
 
 function ChatSettingsFixture({ initial }: { initial: Session }) {
   const [session, setSession] = useState(initial);
