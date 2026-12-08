@@ -7,6 +7,7 @@ import {
   inspectShutdownServices,
   stopShutdownServices,
 } from '../../../src/host/shutdown/services.js';
+import { restoreShutdownConnector } from '../../../src/host/shutdown/restore.js';
 import { acquireHostClaim } from '../../../src/security/claims.js';
 import { acquireInstallationLock } from '../../../src/host/installation/lock.js';
 import { HostUpdateOperations } from '../../../src/updates/operations/store.js';
@@ -278,12 +279,19 @@ it('sends nothing when the definition changed after review or the helper was int
   };
   const changed = await f.stop();
   expect(changed.result).toMatchObject({ connector: 'running', daemon: 'running' });
+  // The refused stop is recorded as never sent, so a lost reply never reads as a sent stop.
   expect(changed.result.actions.map(({ state }) => state)).toEqual([
-    'started',
+    'skipped',
     'planned',
     'planned',
   ]);
   expect(f.stops()).toEqual([]);
+  expect(await f.inspect(changed.attempt)).toMatchObject({
+    refusal: 'attempt_exists',
+    connector: 'running',
+    daemon: 'running',
+  });
+  expect(f.starts()).toEqual([]);
   f.state.changed.clear();
   let allowed = true;
   f.options.authorised = () => allowed;
@@ -293,4 +301,115 @@ it('sends nothing when the definition changed after review or the helper was int
   allowed = false;
   await expect(f.stop()).rejects.toThrow();
   expect(f.stops()).toEqual([]);
+});
+
+const connectorStarts = (f: ReturnType<typeof fixture>) =>
+  f.starts().filter((component) => component === 'connector');
+
+it('restores the connector at once when its stop is proven late and the daemon still runs', async () => {
+  const f = fixture();
+  f.state.stuck.add('connector');
+  let late = 0;
+  f.options.authorised = () => {
+    // The connector stops just after its 15 s confirmation window ended.
+    if (f.options.now!() >= 15_000 && ++late === 2) {
+      f.state.stuck.delete('connector');
+      f.state.running.connector = false;
+    }
+    return true;
+  };
+  const { attempt, result } = await f.stop();
+  expect(result).toMatchObject({ connector: 'running', daemon: 'running' });
+  expect(result.actions).toEqual([
+    { name: 'stop-connector', state: 'finished' },
+    { name: 'stop-daemon', state: 'skipped' },
+    { name: 'restore-connector', state: 'finished' },
+  ]);
+  expect(f.stops()).toEqual(['connector']);
+  expect(connectorStarts(f)).toEqual(['connector']);
+  expect(f.state.running.connector).toBe(true);
+  expect(await f.inspect(attempt)).toMatchObject({ connector: 'running', daemon: 'running' });
+  expect(connectorStarts(f)).toEqual(['connector']);
+});
+
+it('restores the connector at once when the daemon stop is refused before dispatch', async () => {
+  const f = fixture();
+  f.state.onCat = (component) => {
+    // The first read is the review. The daemon's unit changes before its stop.
+    if (component === 'daemon') f.state.changed.add('daemon');
+  };
+  const { attempt, result } = await f.stop();
+  expect(result).toMatchObject({ connector: 'running', daemon: 'running' });
+  expect(result.actions.map(({ state }) => state)).toEqual(['finished', 'skipped', 'finished']);
+  expect(f.stops()).toEqual(['connector']);
+  expect(connectorStarts(f)).toEqual(['connector']);
+  expect(await f.inspect(attempt)).toMatchObject({ connector: 'running', daemon: 'running' });
+  // The next explicit start finds nothing left to restore.
+  f.state.changed.clear();
+  expect(await restoreShutdownConnector(f.home, { ...f.options, requireCurrent: () => {} })).toBe(
+    'none',
+  );
+  expect(connectorStarts(f)).toEqual(['connector']);
+});
+
+it.each(['stuck', 'interrupted'] as const)(
+  'carries an unrestored connector (%s) into the next attempt and starts it once',
+  async (failure) => {
+    const f = fixture();
+    const manager = f.options.connectorManager!;
+    let allowed = true;
+    if (failure === 'stuck') f.state.stuck.add('connector');
+    else {
+      // Interrupted between the two stops: nothing may be sent after that.
+      f.options.authorised = () => allowed;
+      f.options.connectorManager = async (home) => {
+        const response = await manager(home);
+        if (!response) allowed = false;
+        return response;
+      };
+    }
+    const first = randomUUID();
+    if (failure === 'stuck')
+      expect((await f.stop(first)).result).toMatchObject({
+        connector: 'unconfirmed',
+        daemon: 'running',
+      });
+    else await expect(f.stop(first)).rejects.toThrow();
+    expect(f.starts()).toEqual([]);
+    // The connector stopped later. A new shut down carries the earlier restore.
+    f.state.stuck.clear();
+    f.state.running.connector = false;
+    allowed = true;
+    f.options.connectorManager = manager;
+    const { attempt, result } = await f.stop();
+    expect(result).toMatchObject({ refusal: null, connector: 'stopped', daemon: 'stopped' });
+    expect(result.actions).toEqual([
+      { name: 'stop-daemon', state: 'finished' },
+      { name: 'restore-connector', state: 'planned' },
+    ]);
+    expect(f.stops()).toEqual(['connector', 'daemon']);
+    f.relaunch();
+    const restore = () =>
+      restoreShutdownConnector(f.home, { ...f.options, requireCurrent: () => {} });
+    expect(await restore()).toBe('restored');
+    expect(f.journal(attempt).actions.at(-1)?.state).toBe('finished');
+    expect(await restore()).toBe('none');
+    expect(connectorStarts(f)).toEqual(['connector']);
+  },
+);
+
+it('carries no restore across a kernel boot change', async () => {
+  const f = fixture();
+  f.state.stuck.add('connector');
+  await f.stop();
+  f.state.stuck.clear();
+  f.state.running.connector = false;
+  f.boot.current = randomUUID();
+  const { result } = await f.stop();
+  expect(result.actions).toEqual([{ name: 'stop-daemon', state: 'finished' }]);
+  f.relaunch();
+  expect(await restoreShutdownConnector(f.home, { ...f.options, requireCurrent: () => {} })).toBe(
+    'none',
+  );
+  expect(f.starts()).toEqual([]);
 });

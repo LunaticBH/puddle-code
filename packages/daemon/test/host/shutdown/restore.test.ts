@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { restoreShutdownConnector } from '../../../src/host/shutdown/restore.js';
@@ -106,6 +106,20 @@ it('does nothing without a recorded shut down or a stopped connector to restore'
   expect(await restore()).toBe('none');
   expect(f.starts()).toEqual([]);
 });
+
+it.each(['latest', 'journal', 'missing-journal'] as const)(
+  'reads an unusable record (%s) as nothing to restore, never as a failed restore',
+  async (broken) => {
+    const f = await stopped();
+    if (broken === 'latest') writeFileSync(join(f.home, 'shutdown/latest.json'), '{"format":');
+    else if (broken === 'journal')
+      writeFileSync(join(f.home, 'shutdown/attempts', `${f.attempt}.json`), '{"truncated');
+    else rmSync(join(f.home, 'shutdown/attempts', `${f.attempt}.json`));
+    expect(await f.restore()).toBe('none');
+    expect(await f.restore()).toBe('none');
+    expect(f.starts()).toEqual([]);
+  },
+);
 
 it('refuses before any start when the host changed', async () => {
   const f = await stopped();

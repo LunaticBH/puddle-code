@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   hostServiceReplacementSchema,
   hostShutdownServiceActionSchema,
+  type HostServiceReplacement,
   type HostShutdownServiceAction,
 } from '@puddle/shared';
 import { atomicPrivateJson, privateDirectory, readPrivateJson } from '@puddle/shared/node';
@@ -123,6 +124,31 @@ export function readLatestShutdown(home: string): string | null {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
+  }
+}
+
+/**
+ * The connector the latest attempt stopped and has not restored, in this boot. A new
+ * attempt that finds the connector stopped carries this duty, so a stop Puddle sent is
+ * never forgotten. An unreadable record carries nothing.
+ */
+export function readUnrestoredConnector(
+  home: string,
+  boot: string | null,
+): HostServiceReplacement | null {
+  if (boot === null) return null;
+  try {
+    const attempt = readLatestShutdown(home);
+    const journal = attempt ? readShutdownJournal(home, attempt) : null;
+    if (!journal?.connector || journal.boot_id !== boot) return null;
+    const state = (action: HostShutdownServiceAction) =>
+      journal.actions.find((item) => item.action === action)?.state;
+    if (state('restore-connector') !== 'planned') return null;
+    // A stop that attempt never sent left nothing to undo. A carried duty has no stop.
+    const stop = state('stop-connector');
+    return stop === 'planned' || stop === 'skipped' ? null : journal.connector;
+  } catch {
+    return null;
   }
 }
 

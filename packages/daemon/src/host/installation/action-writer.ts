@@ -1,6 +1,6 @@
 import { atomicPrivateJson, readPrivateJson } from '@puddle/shared/node';
 
-/** `skipped` records an action proven unnecessary. It was never dispatched. */
+/** `skipped` records an action proven unnecessary or refused before dispatch. It was never sent. */
 type State = 'planned' | 'started' | 'finished' | 'skipped';
 type Actions<Action extends string> = {
   actions: Array<{ action: Action; state: State }>;
@@ -81,6 +81,18 @@ export class HostActionWriter<Action extends string, Journal extends Actions<Act
     )
       throw new Error('Host action cannot be skipped');
     journal.actions[index]!.state = 'skipped';
+    this.save(journal);
+  }
+
+  /**
+   * Record that a started action was refused by its own checks before its one dispatch.
+   * Only the caller that ran it can know this. It records a fact, so it needs no authority.
+   */
+  withdraw(action: Action): void {
+    const journal = this.read();
+    const entry = journal.actions.find((item) => item.action === action);
+    if (entry?.state !== 'started') throw new Error('Host action has no unsent attempt');
+    entry.state = 'skipped';
     this.save(journal);
   }
 

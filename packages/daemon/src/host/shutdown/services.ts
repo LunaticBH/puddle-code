@@ -15,9 +15,11 @@ import { acquireShutdownExclusion, requireShutdownHost, shutdownHostRefusal } fr
 import {
   publishLatestShutdown,
   readShutdownJournal,
+  readUnrestoredConnector,
   ShutdownJournalWriter,
   type ShutdownJournal,
 } from './journal.js';
+import { connectorRestorable, dispatchConnectorRestore } from './restore.js';
 import {
   connectorStopped,
   daemonStopped,
@@ -73,13 +75,18 @@ async function observe(
 ): Promise<Result> {
   const state = (action: HostShutdownServiceAction) =>
     journal.actions.find((item) => item.action === action)?.state;
+  /** No stop was sent for it: absent (a carried restore), planned, or refused before dispatch. */
+  const unsent = (action: HostShutdownServiceAction) =>
+    [undefined, 'planned', 'skipped'].includes(state(action));
   const probe = async <T extends string>(read: () => Promise<T>): Promise<T | 'unknown'> =>
     read().catch(() => 'unknown' as const);
+  const restored =
+    state('restore-connector') === 'started' || state('restore-connector') === 'finished';
   const connector = journal.connector
     ? await probe(async () =>
         (await connectorStopped(home, journal.connector!, options, run))
           ? 'stopped'
-          : state('stop-connector') === 'planned'
+          : unsent('stop-connector') || restored
             ? 'running'
             : 'unconfirmed',
       )
@@ -88,7 +95,7 @@ async function observe(
   const daemon = await probe(async () =>
     exclusive && (await daemonStopped(home, journal.daemon, run))
       ? 'stopped'
-      : state('stop-daemon') === 'planned'
+      : unsent('stop-daemon')
         ? 'running'
         : 'unconfirmed',
   );
@@ -155,6 +162,36 @@ export async function inspectShutdownServices(
 }
 
 /**
+ * The daemon stop was never sent, so no explicit start will restore the connector this
+ * attempt stopped. Restore it now, once, when its stop is proven. A connector that has not
+ * stopped keeps its restore recorded, and the next attempt carries it.
+ */
+async function restoreBeforeReturn(
+  home: string,
+  writer: ShutdownJournalWriter,
+  options: ShutdownServiceOptions,
+  run: CompilationCommandRunner,
+): Promise<Result['connector'] | null> {
+  const journal = writer.read();
+  const connector = journal.connector;
+  const state = (action: HostShutdownServiceAction) =>
+    journal.actions.find((item) => item.action === action)?.state;
+  if (!connector || state('restore-connector') !== 'planned') return null;
+  const stop = state('stop-connector');
+  if (stop === 'planned' || stop === 'skipped') return null;
+  if (stop === 'started') {
+    if (!(await connectorStopped(home, connector, options, run).catch(() => false))) return null;
+    await writer.observe('stop-connector', async () => {});
+  }
+  if (state('stop-daemon') === 'planned') writer.skip('stop-daemon');
+  if (await connectorRestorable(home, connector, run))
+    await dispatchConnectorRestore(home, writer, connector, run);
+  else writer.skip('restore-connector');
+  const stopped = await connectorStopped(home, connector, options, run).catch(() => null);
+  return stopped === null ? 'unknown' : stopped ? 'stopped' : 'running';
+}
+
+/**
  * `--stop-services`: stop the connector, then the daemon, each with one journalled
  * supervisor command and positive proof. Nothing is disabled. A survivor stops the
  * sequence, so the daemon stays running and visible.
@@ -189,7 +226,9 @@ export async function stopShutdownServices(
       requireShutdownHost(home, release);
     };
     requireCurrent();
-    const restorable = connector.service !== null;
+    // A connector an earlier attempt stopped and never restored keeps its restore duty here.
+    const carried = connector.state === 'stopped' ? readUnrestoredConnector(home, boot) : null;
+    const recorded = connector.service ?? carried;
     const writer = ShutdownJournalWriter.create(
       home,
       {
@@ -197,12 +236,12 @@ export async function stopShutdownServices(
         attempt_id: attempt,
         boot_id: boot,
         connector_initial: connector.state,
-        connector: connector.service,
+        connector: recorded,
         daemon,
         actions: [
-          ...(restorable ? (['stop-connector'] as const) : []),
+          ...(connector.service ? (['stop-connector'] as const) : []),
           'stop-daemon' as const,
-          ...(restorable ? (['restore-connector'] as const) : []),
+          ...(recorded ? (['restore-connector'] as const) : []),
         ].map((action) => ({ action, state: 'planned' as const })),
       },
       requireCurrent,
@@ -216,9 +255,11 @@ export async function stopShutdownServices(
       service: HostServiceReplacement,
       proven: () => Promise<boolean>,
     ): Promise<'stopped' | 'unconfirmed' | 'running'> => {
+      let started = false;
       let dispatched = false;
       try {
         await writer.run(action, async () => {
+          started = true;
           try {
             await stopServiceForReplacement(
               home,
@@ -242,6 +283,8 @@ export async function stopShutdownServices(
         });
         return 'stopped';
       } catch (error) {
+        // Its own checks refused it before the one command: record that it was never sent.
+        if (started && !dispatched) writer.withdraw(action);
         if (!authorised()) throw error;
         return dispatched ? 'unconfirmed' : 'running';
       }
@@ -257,6 +300,16 @@ export async function stopShutdownServices(
       connectorState === 'running' || connectorState === 'unconfirmed'
         ? 'running'
         : await stopOnce('stop-daemon', daemon, () => daemonStopped(home, daemon, run));
+    if (daemonState === 'running') {
+      try {
+        const restored = await restoreBeforeReturn(home, writer, options, run);
+        if (restored) connectorState = restored;
+      } catch (error) {
+        if (!authorised()) throw error;
+        // A lost start reply stays recorded as started and is never sent again.
+        connectorState = 'unknown';
+      }
+    }
     return result(attempt, supervisor, {
       journal: 'present',
       actions: actions(writer.read()),

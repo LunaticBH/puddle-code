@@ -71,6 +71,7 @@ function fixture(kind: 'systemd' | 'launchd' = 'systemd', existingHome?: string)
     wrongExecutable: false,
     probe: () => {},
     connectorRunning: false,
+    connectorStartLost: false,
   };
   const commands: CompilationCommand[] = [];
   const run: CompilationCommandRunner = async (command) => {
@@ -114,6 +115,7 @@ function fixture(kind: 'systemd' | 'launchd' = 'systemd', existingHome?: string)
       expect(() => acquireInstallationLock(home)).toThrow('Another installer');
       if (command.args.at(-1) === 'puddle-connector.service') {
         state.connectorRunning = true;
+        if (state.connectorStartLost) throw new Error('Connector start reply lost');
         return { exitCode: 0, stdout, stderr: '' };
       }
       state.stopped = false;
@@ -201,9 +203,19 @@ it('starts the connector the latest shut down stopped, after the daemon and insi
 
 it('never fails the daemon start because of the connector restore', async () => {
   const f = fixture();
+  const { writer } = await recordShutdown(f.home, f.boot.current);
+  f.state.connectorStartLost = true;
+  expect(await f.start()).toEqual({ connector_restore: 'failed' });
+  expect(f.mutations()).toHaveLength(2);
+  expect(writer.read().actions.at(-1)).toEqual({ action: 'restore-connector', state: 'started' });
+  acquireInstallationLock(f.home).release();
+});
+
+it('reads an unusable shut down record as nothing to restore', async () => {
+  const f = fixture();
   await recordShutdown(f.home, f.boot.current);
   writeFileSync(join(f.home, 'shutdown/latest.json'), '{', { mode: 0o600 });
-  expect(await f.start()).toEqual({ connector_restore: 'failed' });
+  expect(await f.start()).toEqual({ connector_restore: 'none' });
   expect(f.mutations()).toHaveLength(1);
   acquireInstallationLock(f.home).release();
 });
