@@ -27,6 +27,7 @@ import {
   REMOTE_STATUS_KEEP_MS,
   remoteControlsDisabled,
   remoteStatusInterval,
+  remoteStatusRechecking,
 } from './status-policy';
 
 export function RemoteAccessSection() {
@@ -43,6 +44,7 @@ export function RemoteAccessSection() {
   const [reset, setReset] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [invitation, setInvitation] = useState<{ url: string; expires: number } | null>(null);
+  const [openedAt] = useState(() => Date.now());
   const dismiss = useCallback(() => setInvitation(null), []);
   // The last status shows at once when the section opens again, and reads again behind it.
   const status = useQuery({
@@ -114,6 +116,14 @@ export function RemoteAccessSection() {
   };
   const data = status.data;
   const unavailable = status.error instanceof ApiError && status.error.status === 404;
+  // A kept status read again says so beside the label, and changes no label or control.
+  const rechecking = remoteStatusRechecking({
+    fetching: status.isFetching,
+    hasStatus: data !== undefined,
+    updatedAt: status.dataUpdatedAt,
+    openedAt,
+    now: Date.now(),
+  });
   const disabled = remoteControlsDisabled({
     busy,
     hasStatus: data !== undefined,
@@ -127,22 +137,33 @@ export function RemoteAccessSection() {
         Remote access
       </SectionTitle>
       <div className="mt-5 flex items-center justify-between gap-3">
-        <span role="status" className="text-sm font-medium">
-          {/* A failed read keeps the last status here, and says so in the alert below. */}
-          {status.isError && !data
-            ? 'Status unavailable'
-            : !data
-              ? 'Checking remote access…'
-              : data.availability !== 'ready'
-                ? 'Daemon upgrade required'
-                : !data.configured
-                  ? 'Not configured'
-                  : !data.enabled
-                    ? 'Disabled'
-                    : data.connected
-                      ? 'Connected to relay'
-                      : 'Enabled · relay disconnected'}
-        </span>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span role="status" className="text-sm font-medium">
+            {/* A failed read keeps the last status here, and says so in the alert below. */}
+            {status.isError && !data
+              ? 'Status unavailable'
+              : !data
+                ? 'Checking remote access…'
+                : data.availability !== 'ready'
+                  ? 'Daemon upgrade required'
+                  : !data.configured
+                    ? 'Not configured'
+                    : !data.enabled
+                      ? 'Disabled'
+                      : data.connected
+                        ? 'Connected to relay'
+                        : 'Enabled · relay disconnected'}
+          </span>
+          {rechecking && (
+            <span className="truncate text-xs text-fg-muted" data-remote-rechecking>
+              Checking again · last read{' '}
+              {new Date(status.dataUpdatedAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
+        </div>
         <Button
           variant="ghost"
           size="sm"

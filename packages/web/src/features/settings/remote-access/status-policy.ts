@@ -27,3 +27,20 @@ export function remoteControlsDisabled(state: {
 }): boolean {
   return state.busy || (state.failed && !state.hasStatus);
 }
+
+/**
+ * Whether the status shown is a kept one being read again: read before this opening of the
+ * section, or longer than a poll ago (after a failed poll). The section then says so beside the
+ * label, without relabelling or disabling anything. An ordinary poll of a status read in this
+ * opening is not marked, and with no status at all the label already says it is checking.
+ */
+export function remoteStatusRechecking(state: {
+  fetching: boolean;
+  hasStatus: boolean;
+  updatedAt: number;
+  openedAt: number;
+  now: number;
+}): boolean {
+  if (!state.fetching || !state.hasStatus) return false;
+  return state.updatedAt < state.openedAt || state.now - state.updatedAt > REMOTE_STATUS_POLL_MS;
+}
