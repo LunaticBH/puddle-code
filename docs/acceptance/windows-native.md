@@ -2791,3 +2791,80 @@ and 211 tests) and the connector list passed (10 files, 52 tests). No gate list 
 process was left running, and the window watcher's log still holds only its first line, so no
 window appeared during these runs. Not verified: nothing was run on Linux or macOS, and no
 archive was built with the build machine's own pinned Node (this machine has no Node 22.21.1).
+
+### Re-checks of S4-4, S4-5 and S4-6 (2026-12-07)
+
+Run after the three packages and all their review fixes, on the finished tip `0c53f9f2`.
+
+Windows, on this machine at `0c53f9f2`:
+
+- The daemon gate list and its mirror are identical and sorted (338 files).
+- Typecheck, lint and build pass.
+- The shared tests pass (58 files, 511 tests passed, 16 skipped).
+- Daemon gate parts one and two passed at their first run: 113 files and 847 tests, 113 files and
+  987 tests.
+- Daemon gate part three had one failing file of 112 (814 tests passed, 47 skipped).
+  `huddle/triggers/custom/worker.test.ts` timed out at 60 seconds in "keeps an opened idle
+  subscription alive past startup deadline and freezes its settings/cursor". The run was under
+  heavy load: its import phase took 238 seconds where the other parts took 57. The case gives its
+  worker one second to start, so a slow start is the likely cause, but that was not measured. The
+  three packages changed no huddle code. The file passed alone three times (2 of 2 each).
+- `windows-pty-teardown.test.ts` failed 2 of 24 in that same loaded run. Both failures were in the
+  set-up of the test, before any assertion about the product.
+  - "a shell's exit ends its console's server" stopped with "a server's parent still runs". The
+    helper `orphanServers` looked once at whether the three launchers had exited, and one had not
+    yet. The helper now waits up to 15 seconds for the three exits.
+  - "a kill answers by its deadline when the helper answers 2.5 s late" stopped with "timed out
+    waiting for READY" after the 20 seconds the fixture allows its tree to start. Nothing was
+    changed for it.
+  - The file passed alone twice before the helper change (24 of 24) and twice after it.
+- The four script self-tests pass (29 cases).
+- The CLI list passed in two parts (49 files, 225 and 211 tests). The connector list passed
+  (10 files, 52 tests). The CLI e2e list is empty, so nothing ran for it.
+- The window watcher started at 16:05 wrote no window line and no terminal host line through all of
+  these runs.
+
+Linux, Ubuntu 24.04 under WSL2, at `0c53f9f2`: install, typecheck, lint and build pass. The whole
+suite in five shards gave 6 failing files of 851 (812 passed, 33 skipped) and 7 failing tests
+(6064 passed, 312 skipped). All six are in the recorded baseline or its timing classes:
+`web test/ports/forward-link`, `updates/continuity/legacy-transition` (two cases),
+`huddle/authoring/executable`, `agents/claude-code/transcript-io`,
+`huddle/triggers/completions/execution` ("Huddle adoption observation timed out") and
+`host/removal/coordinator-process` (`database is locked` in the host ledger). The third and fifth
+shards passed whole. The run at `0a88c607` failed only in the four baseline files. The run at
+`28b0270c` also failed in `huddle/operations/spawns/retention` and `runtime/lifecycle/agent-launch`,
+both recorded timing files, and in `huddle/controller/adoption` on the ledger lock, which then
+passed alone six times of six.
+
+This run closes what the three packages could not check on Windows.
+
+- Every test written for all platforms ran on Linux and passed: shared `control/host-control-proof`
+  (12), `installation/windows-selector` (33), `installation/stage-receipt-port` (6, 1 skipped) and
+  `installation/windows-lock` (13, of which 12 are `win32` only). Daemon
+  `security/host-control-proof` (5), `host/supervision/windows-marker` (13, 1 skipped),
+  `runtime/lifecycle/installed-release` (8, 1 skipped), `supervision/windows/puddle-hidden` (7, 4
+  skipped) and `pty/conpty-helper-exe` (20, 10 skipped). CLI `auth/proven-host` (24, 1 skipped).
+- Every POSIX invariance test passes there, as in the earlier re-check.
+- The script tests pass under `node --test` on Linux (29 of 29), including the host archive layout.
+- The POSIX host archive was built on Linux at `133745b8` and at `0c53f9f2` and the two were
+  compared. Both hold 94 entries with the same modes. The only listing change is three bundle
+  chunks whose names carry a content hash. The files whose bytes differ are the bundles and the
+  three files that state the protocol, which moved from 28.40 to 28.41. The build's new check of its
+  stage against the pinned layout passed, and so did its smoke tests. The WSL Node 22.23.5 stood in
+  for the pinned 22.21.1 in the build's cache so that nothing was downloaded, and the stand-in was
+  removed afterwards. So the archive's own `bin/node` was not the pinned runtime.
+
+Failures seen once by the build agents with their error lines lost, none seen again here: one
+unnamed case of the shared project in its first run for S4-5, and one case each of the CLI's
+`host/updates/frontend.test.ts` and `installation/host/upgrade.test.ts` in one run of CLI part two
+for the S4-5 review. The shared project passed in its next three runs and here. The two CLI files
+passed alone three times and here. They are not explained.
+`huddle/triggers/git/cancellation` joined the files that fail on the five second `git init` bound
+under load.
+
+Not covered: no real installed Windows daemon was stopped over its pipe, and no pipe held by
+another account was tried. No installer uses the new primitives yet. `puddle-hidden.exe` has not
+been started by a real scheduled task or by WMI. No Windows archive with the pinned Node 22.21.1
+was built, because that needs a download and a matching native prebuild. On a Windows host the
+huddle worker answers but does not exit, which stays with the huddle follow-up. The CLI e2e project
+has not run on Windows. Nothing was run on macOS.
