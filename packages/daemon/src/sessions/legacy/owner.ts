@@ -706,6 +706,8 @@ export class LegacySessionOwner {
           status: 'exited',
           native_sync: 'full',
           skip_permissions: source.skip_permissions,
+          agent_model: source.agent_model ?? null,
+          agent_effort: source.agent_effort ?? null,
         });
       }
       if (targetId === sourceId) {

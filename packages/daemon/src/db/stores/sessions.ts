@@ -1,6 +1,13 @@
 import type Database from 'better-sqlite3';
 import { realpathSync } from 'node:fs';
-import type { Session, SessionStatus } from '@puddle/shared';
+import {
+  agentEffortSchema,
+  agentModelSchema,
+  type AgentEffort,
+  type AgentModel,
+  type Session,
+  type SessionStatus,
+} from '@puddle/shared';
 import { ApiError } from '../../http/errors.js';
 import type { Db } from '../db.js';
 import { ProgrammeSpawnStore } from './programme-spawns.js';
@@ -34,6 +41,8 @@ interface Row {
   branch_owned: number;
   native_sync: Session['native_sync'] | null;
   history_pending: number;
+  agent_model: string | null;
+  agent_effort: string | null;
   joined_conversation_id: number | null;
   joined_agent_session_ref: string | null;
   joined_agent_title: string | null;
@@ -65,6 +74,9 @@ export interface NewSessionRow {
   conversation_id?: number | null;
   branch_owned?: boolean;
   native_sync?: NonNullable<Session['native_sync']> | null;
+  /** Validated by the caller against the shared schemas (chat mode C28). */
+  agent_model?: AgentModel | null;
+  agent_effort?: AgentEffort | null;
 }
 
 function toSession(r: Row): Session {
@@ -85,10 +97,17 @@ function toSession(r: Row): Session {
     joined_limit_reached_at,
     huddle_id,
     agent_mode,
+    agent_model,
+    agent_effort,
     ...rest
   } = r;
+  // A stored value this build cannot read is left out, so it is never passed on.
+  const model = agent_model === null ? null : agentModelSchema.safeParse(agent_model).data;
+  const effort = agent_effort === null ? null : agentEffortSchema.safeParse(agent_effort).data;
   return {
     ...rest,
+    ...(model ? { agent_model: model } : {}),
+    ...(effort ? { agent_effort: effort } : {}),
     ...(huddle_id === null ? {} : { huddle_id }),
     ...(r.kind === 'huddle' ? {} : { agent_mode }),
     agent_session_ref: joined_agent_session_ref,
@@ -153,8 +172,9 @@ export class SessionStore {
           `INSERT INTO sessions (id, project_id, account_id, conversation_id,
            worktree_path, canonical_worktree_path, base_branch, branch,
            separate_branch, branch_owned, kind, agent_type, title, status,
-           native_sync, skip_permissions, created_at, updated_at, cwd, agent_mode, huddle_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           native_sync, skip_permissions, created_at, updated_at, cwd, agent_mode, huddle_id,
+           agent_model, agent_effort)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           row.id,
@@ -178,6 +198,8 @@ export class SessionStore {
           row.cwd ?? null,
           row.agent_mode ?? 'interactive',
           row.huddle_id ?? null,
+          row.agent_model ?? null,
+          row.agent_effort ?? null,
         );
       if (programme) new ProgrammeSpawnStore(this.db).record(programme, row.id);
       creation?.record(row.id);
@@ -513,6 +535,16 @@ export class SessionStore {
 
   setSkipPermissions(id: string, on: boolean): void {
     this.db.prepare(`UPDATE sessions SET skip_permissions = ? WHERE id = ?`).run(on ? 1 : 0, id);
+  }
+
+  /** The stored model and effort (chat mode C28). Null clears either to the agent's default. */
+  setLaunchOptions(
+    id: string,
+    options: { model: AgentModel | null; effort: AgentEffort | null },
+  ): void {
+    this.db
+      .prepare(`UPDATE sessions SET agent_model = ?, agent_effort = ? WHERE id = ?`)
+      .run(options.model, options.effort, id);
   }
 
   // Cached: unlike its siblings this runs up to once a second per stream with

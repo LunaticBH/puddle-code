@@ -1,0 +1,84 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import {
+  RUNTIME_PROTOCOL_VERSION,
+  runtimeAgentCapabilities,
+  runtimeAgentCapabilitiesSchema,
+  runtimeReleaseCapabilities,
+} from '@puddle/shared';
+import { selectedReleaseLaunchOptions } from '../../../src/runtime/lifecycle/agent-capabilities.js';
+import { runtimeRelease } from '../../helpers/runtime-release.js';
+
+/**
+ * Model and effort (chat mode C28) are stored only when the selected runtime
+ * release declares `launchOptions: 1` in its own passive metadata file. An older
+ * release lacks the file, and its owner would drop the fields without an error.
+ */
+const homes: string[] = [];
+afterEach(() => {
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+
+const protocol = `${RUNTIME_PROTOCOL_VERSION.major}.${RUNTIME_PROTOCOL_VERSION.minor}`;
+function installed(write?: (release: string) => void) {
+  const home = mkdtempSync(join(tmpdir(), 'puddle-agent-capabilities-'));
+  homes.push(home);
+  const release = runtimeRelease(home, '1.2.3', protocol);
+  write?.(release.release);
+  release.select();
+  return home;
+}
+const file = (release: string, value: unknown) =>
+  writeFileSync(
+    join(release, 'RUNTIME_AGENT_CAPABILITIES.json'),
+    typeof value === 'string' ? value : JSON.stringify(value),
+  );
+
+it('reads launchOptions from the selected release', () => {
+  const home = installed((release) => file(release, runtimeAgentCapabilities('1.2.3')));
+  expect(selectedReleaseLaunchOptions(home)).toBe(true);
+});
+
+it('refuses an older release without the file, or with the huddle file only', () => {
+  expect(selectedReleaseLaunchOptions(installed())).toBe(false);
+  expect(
+    selectedReleaseLaunchOptions(
+      installed((release) =>
+        writeFileSync(
+          join(release, 'RUNTIME_CAPABILITIES.json'),
+          JSON.stringify(runtimeReleaseCapabilities('1.2.3')),
+        ),
+      ),
+    ),
+  ).toBe(false);
+});
+
+it('fails closed on metadata that does not match or cannot be read', () => {
+  const current = runtimeAgentCapabilities('1.2.3');
+  for (const value of [
+    runtimeAgentCapabilities('9.9.9'),
+    { ...current, protocol: { major: current.protocol.major, minor: current.protocol.minor + 1 } },
+    { ...current, launchOptions: 2 },
+    { ...current, format: 2 },
+    '{"format":1',
+    'x'.repeat(64 * 1024),
+  ])
+    expect(
+      selectedReleaseLaunchOptions(installed((release) => file(release, value))),
+      JSON.stringify(value).slice(0, 40),
+    ).toBe(false);
+});
+
+it('fails closed without a selected release', () => {
+  const home = mkdtempSync(join(tmpdir(), 'puddle-agent-capabilities-none-'));
+  homes.push(home);
+  expect(selectedReleaseLaunchOptions(home)).toBe(false);
+});
+
+it('keeps later fields readable by this daemon', () => {
+  const later = { ...runtimeAgentCapabilities('1.2.3'), somethingLater: 1 };
+  expect(runtimeAgentCapabilitiesSchema.safeParse(later).success).toBe(true);
+  expect(selectedReleaseLaunchOptions(installed((release) => file(release, later)))).toBe(true);
+});

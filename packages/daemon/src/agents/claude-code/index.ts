@@ -43,6 +43,7 @@ import { matchesAgentProcess } from '../process-match.js';
 import { lastJsonlOutput } from '../notification-output.js';
 import { claudeChatTranscript } from './transcript/hooks.js';
 import { claudePromptAnswer } from './prompt-dialog.js';
+import { CLAUDE_LAUNCH_OPTIONS, claudeLaunchOptionArgs } from './launch-options.js';
 import {
   cachedTranscriptPath,
   locateClaudeTranscript,
@@ -118,6 +119,11 @@ const execFileAsync = promisify(execFile);
  *   and `todos/` is no longer written. Read from the strings of the 2.1.303
  *   binary, not run (see carry.ts). A migration copies the list into the
  *   target account (carryAccountState).
+ * - `--model` and `--effort` carry the session's stored choice on launch,
+ *   resume and every headless turn (launch-options.ts). Documentation only:
+ *   that they write nothing to the account is unconfirmed (fact R26), the
+ *   catalogue is unconfirmed (fact R27), and a model the plan lacks is
+ *   unconfirmed (fact R30).
  *
  * COPY-ON-SELECT, and why puddle cannot suppress it (investigated 2026-08-05,
  * against 2.1.222). Dragging a selection in the TUI copies it, and its
@@ -422,6 +428,7 @@ export const claudeCode: AgentAdapter = {
       opts.sessionId,
       ...launchSettingsArgs(opts.configDir, opts.sessionId),
       ...(opts.skipPermissions ? ['--dangerously-skip-permissions'] : []),
+      ...claudeLaunchOptionArgs(opts),
       ...(opts.prompt !== undefined ? [opts.prompt] : []),
     ];
   },
@@ -432,9 +439,12 @@ export const claudeCode: AgentAdapter = {
       ref,
       ...launchSettingsArgs(opts.configDir, opts.sessionId),
       ...(opts.skipPermissions ? ['--dangerously-skip-permissions'] : []),
+      ...claudeLaunchOptionArgs(opts),
       ...(opts.prompt !== undefined ? [opts.prompt] : []),
     ];
   },
+
+  launchOptions: CLAUDE_LAUNCH_OPTIONS,
 
   loginArgs() {
     // The bare TUI, not `auth login` (decision 2026-08-05, verified 2.1.223):

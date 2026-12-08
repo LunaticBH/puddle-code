@@ -186,6 +186,14 @@ export function profileAccessMiddleware(
       }
     }
     if (path === '/api/sessions' && method === 'POST') {
+      // A model or effort (28.53) stays local/SSH until chat-mode C33, as the connector says.
+      const raw: unknown = await c.req.json().catch(() => null);
+      if (
+        raw !== null &&
+        typeof raw === 'object' &&
+        (Object.hasOwn(raw, 'model') || Object.hasOwn(raw, 'effort'))
+      )
+        throw denied();
       const body = await parseBody(c, createSessionRequestSchema);
       if (!access.project(profile, body.project_id)) throw denied();
       if (body.account_id && api.accounts.get(body.account_id).profile_id !== profile)

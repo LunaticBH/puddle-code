@@ -256,6 +256,72 @@ describe('claude-code adapter', () => {
     ]);
   });
 
+  it('passes a stored model and effort as separate arguments before the prompt', () => {
+    const opts = { worktreePath: '/w', sessionId: 's', skipPermissions: false, prompt: 'go' };
+    const chosen = { ...opts, model: 'sonnet', effort: 'high' as const };
+    expect(claudeCode.launchArgs(chosen)).toEqual([
+      '--session-id',
+      's',
+      '--model',
+      'sonnet',
+      '--effort',
+      'high',
+      'go',
+    ]);
+    expect(claudeCode.resumeArgs('ref-1', chosen)).toEqual([
+      '--resume',
+      'ref-1',
+      '--model',
+      'sonnet',
+      '--effort',
+      'high',
+      'go',
+    ]);
+    // Either alone, and neither when both are null or absent.
+    expect(claudeCode.launchArgs({ ...opts, model: 'opus[1m]', effort: null })).toEqual([
+      '--session-id',
+      's',
+      '--model',
+      'opus[1m]',
+      'go',
+    ]);
+    expect(claudeCode.resumeArgs('ref-1', { ...opts, model: null, effort: 'max' })).toEqual([
+      '--resume',
+      'ref-1',
+      '--effort',
+      'max',
+      'go',
+    ]);
+    expect(claudeCode.launchArgs({ ...opts, model: null, effort: null })).toEqual([
+      '--session-id',
+      's',
+      'go',
+    ]);
+    expect(claudeCode.resumeArgs('ref-1', opts)).toEqual(['--resume', 'ref-1', 'go']);
+    const driver = claudeDriver({
+      account: { config_dir: '/nowhere' },
+      opts: { ...chosen, prompt: undefined },
+      args: [],
+      signalUrl: 'http://127.0.0.1:1',
+      signalNonce: 'n',
+    });
+    const { args } = driver.command('ref-2', 'hello');
+    expect(args.slice(args.indexOf('--resume'))).toEqual([
+      '--resume',
+      'ref-2',
+      '--model',
+      'sonnet',
+      '--effort',
+      'high',
+    ]);
+  });
+
+  it('declares its model and effort catalogue', () => {
+    const catalogue = claudeCode.launchOptions!;
+    expect(catalogue.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultracode']);
+    expect(catalogue.models.map((model) => model.value)).toEqual(['opus', 'sonnet', 'haiku']);
+  });
+
   it('passes the per-launch settings file to each headless turn', () => {
     const dir = mkdtempSync(join(tmpdir(), 'puddle-cc-headless-settings-'));
     const sessionId = '1c7f6a1e-2f4c-4d1a-9c55-6a1c0e9b2d3f';

@@ -19,6 +19,7 @@
  *   ├── HOST_CAPABILITIES.json # passive protocol compatibility declaration
  *   ├── DAEMON_RUNTIME_CAPABILITIES.json # explicit daemon adoption support for additional roles
  *   ├── RUNTIME_CAPABILITIES.json # optional runtime roles and their complete contracts
+ *   ├── RUNTIME_AGENT_CAPABILITIES.json # agent launch support (model and effort), open schema
  *   ├── LICENSE
  *   ├── bin/node           # pinned runtime, nothing else from the Node dist
  *   └── daemon/
@@ -276,6 +277,14 @@ function writeMetadata() {
   if (JSON.parse(runtimeCapabilities).version !== version)
     fail('runtime capability version mismatch');
   writeFileSync(join(stage, 'RUNTIME_CAPABILITIES.json'), runtimeCapabilities);
+  const agentCapabilities = execFileSync(join(stage, 'puddler'), ['--agent-capabilities'], {
+    encoding: 'utf8',
+    timeout: 5000,
+    maxBuffer: 32 * 1024,
+  });
+  if (JSON.parse(agentCapabilities).version !== version)
+    fail('runtime agent capability version mismatch');
+  writeFileSync(join(stage, 'RUNTIME_AGENT_CAPABILITIES.json'), agentCapabilities);
 }
 
 /* 5 — smoke test: a broken bundle, missing banner, or wrong-ABI native dies here. */

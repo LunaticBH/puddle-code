@@ -32,6 +32,7 @@ import type { RuntimeReconciler } from '../controller/reconcile.js';
 import { runtimeDirectory, readRuntimeJson } from '../ownership/storage.js';
 import { startRuntimeService } from './supervisor.js';
 import { resolveInstalledRuntimeRelease } from './release.js';
+import { selectedReleaseLaunchOptions } from './agent-capabilities.js';
 import { pinRuntimeShellHooks } from '../execution/shell-hooks.js';
 import type { ShellHooks } from '../../pty/shell-hooks.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
@@ -102,6 +103,15 @@ export class RuntimeLauncher {
       build: this.configuration.build,
       protocol: RUNTIME_PROTOCOL_VERSION,
     };
+  }
+
+  /**
+   * Whether the next launch passes a stored model and effort (chat mode C28).
+   * Fixture configurations run this build's own owner, which does.
+   */
+  launchOptionsSupported(): boolean {
+    if ('installed' in this.configuration) return selectedReleaseLaunchOptions(this.deps.home);
+    return true;
   }
 
   selectedHuddleRelease() {

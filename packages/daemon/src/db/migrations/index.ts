@@ -1,6 +1,7 @@
 import { migration052 } from './052-session-history.js';
 import { migration053 } from './053-runtime-limits.js';
 import { migration054 } from './054-auto-continue.js';
+import { migration055 } from './055-session-launch-options.js';
 import { migration051 } from './051-huddle-recoveries.js';
 import { migration050 } from './050-huddle-session-operations.js';
 import { migration001 } from './001-initial.js';
@@ -115,6 +116,7 @@ export const MIGRATIONS: Migration[] = [
   migration052,
   migration053,
   migration054,
+  migration055,
 ];
 
 /** Highest application database migration understood by this daemon build. */

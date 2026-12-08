@@ -5,6 +5,7 @@ import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { prepareHeadless } from '../headless/control.js';
 import { record, type HeadlessDriver } from '../headless/codec.js';
 import { launchSettingsArgs } from './launch-settings.js';
+import { claudeLaunchOptionArgs } from './launch-options.js';
 
 /** Flags checked against Claude Code 2.1.300; result events follow its print protocol. */
 export function claudeDriver(context: LifecycleLaunchContext): HeadlessDriver {
@@ -21,6 +22,7 @@ export function claudeDriver(context: LifecycleLaunchContext): HeadlessDriver {
         // The daemon writes it per Puddle session, so every turn reads the current one.
         ...launchSettingsArgs(context.account.config_dir, context.opts.sessionId),
         ...(context.opts.skipPermissions ? ['--dangerously-skip-permissions'] : []),
+        ...claudeLaunchOptionArgs(context.opts),
         ...(schema ? ['--json-schema', JSON.stringify(schema)] : []),
       ],
       stdin: prompt,

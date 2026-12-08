@@ -137,6 +137,8 @@ it('migrates schema 42 without changing ordinary owner identities, fingerprints 
       ...(row as object),
       huddle_id: null,
       history_pending: 0,
+      agent_model: null,
+      agent_effort: null,
     })),
     runtime_bindings: before['runtime_bindings']!.map((row) => ({
       ...(row as object),

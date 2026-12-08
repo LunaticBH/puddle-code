@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentModeSchema,
+  agentModelSchema,
   agentSignalRequestSchema,
+  agentTypeSchema,
   ATTACHMENT_LIMITS,
   pasteImageRequestSchema,
   pasteImageResponseSchema,
@@ -46,8 +48,41 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.52 for attachments', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 52 });
+  it('declares protocol 28.53 for session model and effort', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 53 });
+  });
+
+  it('accepts a model name or alias and a known effort, and nothing that reads as an option (28.53)', () => {
+    const base = { project_id: 'a1b2c3d4e5', account_id: 1 };
+    for (const model of ['sonnet', 'opus[1m]', 'claude-opus-5-5', 'A.b_c-1'])
+      expect(createSessionRequestSchema.parse({ ...base, model }).model, model).toBe(model);
+    const refused = ['-p', '--model', 'son net', 'a\nb', 'a\tb', '', ' sonnet', 'a'.repeat(101)];
+    for (const model of refused)
+      expect(createSessionRequestSchema.safeParse({ ...base, model }).success, model).toBe(false);
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'])
+      expect(createSessionRequestSchema.parse({ ...base, effort }).effort).toBe(effort);
+    for (const effort of ['auto', 'HIGH', '', 'extreme', null])
+      expect(
+        createSessionRequestSchema.safeParse({ ...base, effort }).success,
+        String(effort),
+      ).toBe(false);
+    expect(agentModelSchema.safeParse('x'.repeat(100)).success).toBe(true);
+    // Older daemons omit the catalogue, and an agent without one offers no pickers.
+    const agent = {
+      id: 'a',
+      display_name: 'A',
+      capabilities: { resume: true, skip_permissions: true },
+    };
+    expect(agentTypeSchema.parse(agent)).not.toHaveProperty('launch_options');
+    const catalogue = { models: [{ value: 'sonnet', label: 'Sonnet' }], efforts: ['high'] };
+    expect(
+      agentTypeSchema.parse({ ...agent, launch_options: catalogue }).launch_options?.efforts,
+    ).toEqual(['high']);
+    // Null on a session row means the agent's own default.
+    expect(
+      sessionSchema.shape.agent_model.parse(null) === null &&
+        sessionSchema.shape.agent_effort.parse(undefined) === undefined,
+    ).toBe(true);
   });
 
   it('pastes into uploads/ only when asked, and reports a tracked uploads folder (28.52)', () => {

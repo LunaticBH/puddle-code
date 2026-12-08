@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { RUNTIME_PROTOCOL_VERSION, runtimeReleaseCapabilities } from '@puddle/shared';
+import {
+  RUNTIME_PROTOCOL_VERSION,
+  runtimeAgentCapabilities,
+  runtimeReleaseCapabilities,
+} from '@puddle/shared';
 import { RuntimeHost } from './host.js';
 import { HuddleOwner } from './huddle/owner.js';
 import { readRuntimeJson, runtimeDirectory } from './ownership/storage.js';
@@ -19,6 +23,8 @@ const version =
 
 if (process.argv.length === 3 && process.argv[2] === '--runtime-capabilities') {
   console.log(JSON.stringify(runtimeReleaseCapabilities(version)));
+} else if (process.argv.length === 3 && process.argv[2] === '--agent-capabilities') {
+  console.log(JSON.stringify(runtimeAgentCapabilities(version)));
 } else if (process.argv.includes('--version')) {
   console.log(
     `puddler ${version} (runtime protocol ${RUNTIME_PROTOCOL_VERSION.major}.${RUNTIME_PROTOCOL_VERSION.minor})`,

@@ -104,6 +104,9 @@ export class RuntimeAgent {
       // Per-launch files the daemon wrote before dispatch (Claude's `--settings`).
       configDir: provider.config_dir,
       ...(provider.prompt !== undefined ? { prompt: provider.prompt } : {}),
+      // Only an adapter that declares a catalogue honours them (chat mode C28).
+      ...(this.adapter.launchOptions && provider.model ? { model: provider.model } : {}),
+      ...(this.adapter.launchOptions && provider.effort ? { effort: provider.effort } : {}),
     };
     if (provider.initial_ref && (!this.adapter.capabilities.presetSessionId || provider.resume_ref))
       throw new Error('Provider cannot use this preset conversation identity');
@@ -233,6 +236,7 @@ export class RuntimeAgent {
         : {}),
       // An owner that keeps prompts also handles `answer-prompt` (chat-mode C24).
       ...(this.promptEvents() ? { prompt_events: 1, prompt_answers: 1 } : {}),
+      ...(this.adapter.launchOptions ? { launch_options: 1 } : {}),
       native_sync: this.nativeSync,
       status: this.status,
       agent_session_ref: this.ref,

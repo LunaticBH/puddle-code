@@ -16,6 +16,33 @@ export const runtimeReleaseCapabilitiesSchema = z.strictObject({
   roles: z.strictObject({ huddle: huddleRuntimeCapabilitiesSchema.optional() }),
 });
 export type RuntimeReleaseCapabilities = z.infer<typeof runtimeReleaseCapabilitiesSchema>;
+/**
+ * Agent-role metadata in its own passive file, `RUNTIME_AGENT_CAPABILITIES.json`
+ * (chat mode C28). `RUNTIME_CAPABILITIES.json` keeps its closed schema, because an
+ * older daemon that selects a newer runtime release must still read it. This
+ * schema is open: a later field never makes the file unreadable here. A daemon
+ * stores a session's model and effort only when the selected release declares
+ * `launchOptions: 1`, since an older owner drops them without an error.
+ */
+export const runtimeAgentCapabilitiesSchema = z.object({
+  format: z.literal(1),
+  version: z.string().min(1).max(128),
+  protocol: z.strictObject({
+    major: z.number().int().nonnegative().safe(),
+    minor: z.number().int().nonnegative().safe(),
+  }),
+  launchOptions: z.literal(1).optional(),
+});
+export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSchema>;
+export function runtimeAgentCapabilities(version: string): RuntimeAgentCapabilities {
+  return runtimeAgentCapabilitiesSchema.parse({
+    format: 1,
+    version,
+    protocol: RUNTIME_PROTOCOL_VERSION,
+    launchOptions: 1,
+  });
+}
+
 export function runtimeReleaseCapabilities(version: string): RuntimeReleaseCapabilities {
   return runtimeReleaseCapabilitiesSchema.parse({
     format: 1,

@@ -11,6 +11,7 @@ import {
   agentPromptInputDigestSchema,
   agentPromptPreviewSchema,
 } from '../api/agents/agent-signal.js';
+import { agentEffortSchema, agentModelSchema } from '../api/agents/launch-options.js';
 
 /** Private daemon ↔ runtime contract, independent of the application and remote protocols. */
 export const RUNTIME_PROTOCOL_VERSION = { major: 1, minor: 2 } as const;
@@ -228,6 +229,13 @@ export const runtimeProviderLaunchSchema = z
     detached_fresh_chats: z.literal(1).optional(),
     /** Existing native ids before a minted-id launch; recovery must exclude them. */
     prior_refs: z.array(z.string().min(1).max(200)).max(RUNTIME_LIMITS.launchRefs).optional(),
+    /**
+     * The session's stored model and effort (chat mode C28), passed to the agent
+     * as launch arguments. An older owner strips them without an error, so the
+     * daemon checks the selected release's `launchOptions: 1` before storing one.
+     */
+    model: agentModelSchema.optional(),
+    effort: agentEffortSchema.optional(),
   })
   .refine(
     (value) => !(value.resume_ref && (value.initial_ref || value.prior_refs)),
@@ -288,6 +296,11 @@ export const runtimeAgentStateSchema = z.object({
    * never sends it there.
    */
   prompt_answers: z.literal(1).optional(),
+  /**
+   * The owner passed the provider launch's `model` and `effort` to the agent
+   * (chat mode C28). An owner without it ignored them.
+   */
+  launch_options: z.literal(1).optional(),
   provider: z.string().min(1).max(64),
   native_sync: z.enum(['full', 'fallback']),
   status: z.enum(['starting', 'running', 'waiting_input', 'exited']),

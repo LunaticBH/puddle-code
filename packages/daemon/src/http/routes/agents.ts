@@ -20,6 +20,8 @@ export function agentRoutes(deps: { adapters: AdapterRegistry }): Hono {
         },
         binary: adapter.binary,
         available: isBinaryAvailable(adapter),
+        // The pickers' catalogue (28.53). Settings, not conversation content.
+        ...(adapter.launchOptions ? { launch_options: adapter.launchOptions } : {}),
       })),
     ),
   );

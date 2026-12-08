@@ -74,6 +74,34 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.53** adds a session's model and effort (chat mode C28). `sessionSchema`
+gains optional nullable `agent_model` and `agent_effort`, and `createSessionRequestSchema`
+gains optional `model` and `effort`. A model is a name or alias of at most 100 letters,
+digits, dots, underscores, brackets and hyphens that starts with a letter or digit. An
+effort is `low`, `medium`, `high`, `xhigh`, `max` or `ultracode`. Null or absent means the
+agent's own default. `agentTypeSchema` (`GET /api/agents`) gains optional
+`launch_options`, `{models: [{value, label}], efforts}`, for an agent whose launches carry
+them. Creation refuses a choice with 400 `launch_options_unsupported` for a terminal or an
+agent without a catalogue, and with 409 `launch_options_unsupported` when the selected
+runtime release does not declare `launchOptions: 1` (below), before anything is created.
+The daemon passes the stored choice on every launch and resume, a migration included, and
+a new placement from an in-agent switch inherits it. An older daemon strips both creation
+fields and launches with the default. Remote leases cannot set them: the connector refuses
+a creation body carrying either key, and profile access refuses it again until C33. Remote
+reads of the lease's own sessions and of `GET /api/agents` keep the fields, which name
+settings, not conversation content. No remote-framing version change. Migration 055 adds
+the two columns.
+
+Unversioned, on 28.53 and runtime 1.2 (chat mode C28): the provider launch gains optional
+`model` and `effort` with the same rules, and an owner that passes them to its agent sets
+`launch_options: 1` in its agent state. An older owner strips both without an error, which
+is why the daemon reads the selected runtime release's own metadata before storing a
+choice: a new passive file `RUNTIME_AGENT_CAPABILITIES.json`, `{format: 1, version,
+protocol, launchOptions?: 1}`, written by `puddler --agent-capabilities`. Its schema is open
+to later fields. `RUNTIME_CAPABILITIES.json` keeps its closed schema, since an older daemon
+that selects a newer runtime must still read it. A missing, unreadable or mismatched file
+reads as unsupported. No runtime protocol bump, following the limit entry above.
+
 Application **28.52** adds chat attachments (chat mode C26). `pasteImageRequestSchema`
 gains an optional `destination`, `pastes` (the default, `.puddle/pastes/`) or `uploads`.
 `POST /api/worktrees/:sid/upload` accepts `?destination=uploads`, which needs a session and

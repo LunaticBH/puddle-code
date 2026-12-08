@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { agentLaunchOptionsSchema } from './launch-options.js';
 
 /**
  * GET /api/agents: the daemon's registered agent adapters, with the
@@ -25,5 +26,10 @@ export const agentTypeSchema = z.object({
    * Optional: older daemons omit it, and the UI then assumes available.
    */
   available: z.boolean().optional(),
+  /**
+   * The model and effort catalogue for the pickers (28.53). Absent: this agent
+   * takes no stored model or effort, or the daemon is older.
+   */
+  launch_options: agentLaunchOptionsSchema.optional(),
 });
 export type AgentType = z.infer<typeof agentTypeSchema>;

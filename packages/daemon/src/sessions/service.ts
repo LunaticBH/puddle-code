@@ -52,6 +52,7 @@ import { buildHandoffPrompt } from './handoff.js';
 import { SessionIdentity } from './identity.js';
 import { LegacySessionOwner } from './legacy/owner.js';
 import { migrateSessionAccount } from './migration/service.js';
+import { checkLaunchOptions, launchFields } from './launch-options.js';
 import { carryAccountState, type CarryOutcome } from './migration/carry.js';
 import type { PuddlePaths } from '../paths.js';
 import { MigrationPreflights, type PreflightOptions } from './migration/preflight.js';
@@ -492,6 +493,11 @@ export class SessionService extends EventEmitter {
     if ((input.kind ?? 'agent') === 'terminal') {
       if (agentMode === 'headless')
         throw ApiError.badRequest('agent_mode', 'Terminal placements cannot use headless mode');
+      if (input.model !== undefined || input.effort !== undefined)
+        throw ApiError.badRequest(
+          'launch_options_unsupported',
+          'A terminal has no agent to launch with a model or effort',
+        );
       return this.createTerminal(input, project, profile, repo);
     }
     if (input.cwd !== undefined) {
@@ -514,6 +520,13 @@ export class SessionService extends EventEmitter {
         'agent_mode',
         `${adapter.displayName} does not support headless mode`,
       );
+    // Before anything is written, like every refusal on this path.
+    const launchChoice = checkLaunchOptions(adapter, input, () =>
+      // The legacy backend builds the arguments in this daemon.
+      this.launchBackend.kind === 'independent'
+        ? this.launchBackend.launcher.launchOptionsSupported()
+        : true,
+    );
     assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(account, adapter);
 
@@ -564,6 +577,8 @@ export class SessionService extends EventEmitter {
         agent_mode: agentMode,
         title: input.title ?? null,
         skip_permissions: skip,
+        agent_model: launchChoice.model,
+        agent_effort: launchChoice.effort,
       },
       this.deps.runtimeLauncher ? programme : undefined,
       creation,
@@ -591,6 +606,7 @@ export class SessionService extends EventEmitter {
       prompt: preamble === '' ? undefined : preamble,
       skipPermissions: skip,
       configDir: account.config_dir,
+      ...launchFields(adapter, launchChoice),
     };
     // Keep the durable placement for ownership/recovery, but do not offer an
     // unused launch in saved history. Explicit/onboarding prompts are real work.
@@ -1049,12 +1065,18 @@ export class SessionService extends EventEmitter {
     }
     // A blank prompt sends nothing, like a cleared restart template.
     const prompt = restartNote ?? (opts.prompt?.trim() ? opts.prompt : undefined);
+    // The stored choice as it is now, not as the caller's snapshot saw it.
+    const stored = this.deps.sessions.get(session.id);
     const launchOpts = {
       worktreePath: session.worktree_path,
       sessionId: session.id,
       prompt,
       skipPermissions: skip,
       configDir: account.config_dir,
+      ...launchFields(adapter, {
+        model: stored.agent_model ?? null,
+        effort: stored.agent_effort ?? null,
+      }),
     };
     const args = ref ? adapter.resumeArgs(ref, launchOpts) : adapter.launchArgs(launchOpts);
     await this.spawnAgent(
@@ -1596,6 +1618,8 @@ export class SessionService extends EventEmitter {
               ...(resumeRef === undefined ? {} : { resume_ref: resumeRef }),
               ...(initialRef === undefined ? {} : { initial_ref: initialRef }),
               ...(priorRefs === undefined ? {} : { prior_refs: priorRefs }),
+              ...(opts.model ? { model: opts.model } : {}),
+              ...(opts.effort ? { effort: opts.effort } : {}),
             },
           },
         );

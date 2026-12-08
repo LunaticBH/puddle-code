@@ -110,9 +110,18 @@ export function permittedRequest(
   } else if (url.pathname === '/api/notifications/test') {
     if (message.body !== undefined) throw new Error('This operation has no request body');
     notification = 'test';
-  } else if (message.method === 'POST' && url.pathname === '/api/sessions')
-    body = createSessionRequestSchema.parse(message.body);
-  else if (message.method === 'PATCH') body = patchSessionRequestSchema.parse(message.body);
+  } else if (message.method === 'POST' && url.pathname === '/api/sessions') {
+    // The creation schema's optional `model` and `effort` (28.53, chat-mode C28)
+    // stay local/SSH until the remote review (C33), whatever their value.
+    const raw = message.body;
+    if (
+      raw !== null &&
+      typeof raw === 'object' &&
+      (Object.hasOwn(raw, 'model') || Object.hasOwn(raw, 'effort'))
+    )
+      throw new Error('Choosing a model is not available remotely');
+    body = createSessionRequestSchema.parse(raw);
+  } else if (message.method === 'PATCH') body = patchSessionRequestSchema.parse(message.body);
   else if (message.method === 'POST' && url.pathname.endsWith('/paste')) {
     const raw = message.body;
     if (raw !== null && typeof raw === 'object' && Object.hasOwn(raw, 'destination'))

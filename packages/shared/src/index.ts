@@ -14,6 +14,7 @@ export * from './api/connection/host.js';
 export * from './api/profiles.js';
 export * from './api/agents/accounts.js';
 export * from './api/agents/agents.js';
+export * from './api/agents/launch-options.js';
 export * from './api/agents/shared-config.js';
 export * from './api/agents/parity.js';
 export * from './api/agents/transcript.js';

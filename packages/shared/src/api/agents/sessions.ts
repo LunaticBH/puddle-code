@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isoTimestamp, projectId, rowId, sessionId } from '../common.js';
 import { huddleIdSchema } from '../huddle/values.js';
 import { migrationPreflightFingerprintSchema } from './migration.js';
+import { agentEffortSchema, agentModelSchema } from './launch-options.js';
 import {
   AGENT_PROMPT_LIMITS,
   agentPromptInputDigestSchema,
@@ -141,6 +142,13 @@ export const sessionSchema = z.object({
    */
   cwd: z.string().nullable().optional(),
   skip_permissions: z.boolean(),
+  /**
+   * The session's stored model and effort (28.53, roadmap chat-mode C28), passed
+   * to the agent on every launch and resume. Null or absent means the agent's
+   * own default. Older daemons omit both.
+   */
+  agent_model: agentModelSchema.nullable().optional(),
+  agent_effort: agentEffortSchema.nullable().optional(),
   created_at: isoTimestamp,
   updated_at: isoTimestamp,
   last_activity_at: isoTimestamp.nullable(),
@@ -235,6 +243,14 @@ export const createSessionRequestSchema = z.object({
   title: z.string().min(1).max(200).optional(),
   prompt: z.string().optional(),
   skip_permissions: z.boolean().optional(),
+  /**
+   * The model and effort the agent launches with (28.53), stored on the session.
+   * Agent sessions only, for an agent whose `launch_options` lists a catalogue.
+   * Refused with 409 `launch_options_unsupported` when the selected runtime
+   * release cannot pass them. Remote devices cannot set them before chat-mode C33.
+   */
+  model: agentModelSchema.optional(),
+  effort: agentEffortSchema.optional(),
 });
 export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
 

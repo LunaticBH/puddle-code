@@ -660,6 +660,9 @@ export class RuntimeReconciler extends EventEmitter {
         status: 'exited',
         native_sync: source.native_sync ?? 'pending',
         skip_permissions: source.skip_permissions,
+        // The runtime keeps the model and effort it launched with (chat mode C28).
+        agent_model: source.agent_model ?? null,
+        agent_effort: source.agent_effort ?? null,
       });
     }
     return sessionId;

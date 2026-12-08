@@ -1,5 +1,6 @@
 import type { AgentNativeTurn, AgentTurnContext } from '@puddle/shared';
 import type { Account, AgentTurnSignal, AgentSignalRequest } from '@puddle/shared';
+import type { AgentEffort, AgentLaunchOptions, AgentModel } from '@puddle/shared';
 import type { SharedConfigCategory, SharedConfigItem, SharedConfigItemState } from '@puddle/shared';
 import type { RuntimeByteAllowance } from '../runtime/resources/budget.js';
 import type { TranscriptProjector } from '../sessions/transcript/pages.js';
@@ -83,6 +84,12 @@ export interface LaunchOpts {
    * daemon wrote there (Claude's `--settings`). Absent from older callers.
    */
   configDir?: string;
+  /**
+   * The session's model and effort (chat mode C28), passed as launch arguments
+   * on launch and resume. Null or absent leaves the agent's own default.
+   */
+  model?: AgentModel | null;
+  effort?: AgentEffort | null;
 }
 
 export interface StatusPatterns {
@@ -613,6 +620,13 @@ export interface AgentAdapter {
   connectors?: ConnectorHooks;
   launchArgs(opts: LaunchOpts): string[];
   resumeArgs(ref: string, opts: LaunchOpts): string[];
+  /**
+   * The model and effort catalogue for the pickers (`GET /api/agents`,
+   * `launch_options`). Present only for agents whose launch and resume
+   * arguments honour `LaunchOpts.model` and `effort`. Absent: no choice is
+   * stored for this agent.
+   */
+  launchOptions?: AgentLaunchOptions;
   loginArgs(): string[];
   /**
    * Guidance the login dialogue shows verbatim (protocol 13.1) — for a login
