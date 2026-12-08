@@ -47,6 +47,11 @@ export async function readShutdownSupervisor(
   options: ShutdownTargetOptions,
 ): Promise<HostShutdownServicesResult['supervisor']> {
   try {
+    if ((options.platform ?? process.platform) === 'win32') {
+      // The Windows rules accept only `task` and `detached` (28.64).
+      const marker = await readSupervisorMarker(home, undefined, { platform: 'win32' });
+      return marker === 'task' ? 'windows_task' : 'windows_detached';
+    }
     const marker = await readSupervisorMarker(home, options.uid ?? process.getuid!());
     return marker === 'systemd' || marker === 'launchd' || marker === 'nohup' || marker === 'none'
       ? marker
