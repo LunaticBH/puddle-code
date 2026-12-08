@@ -27,8 +27,30 @@ const reasons: Record<Blocker, string> = {
   state_not_saved: 'Runtime state has not finished saving. Refresh before restarting.',
 };
 
+/**
+ * The same inspect-then-restart, opened for a purpose other than updating the
+ * runtime, such as the chat's Apply of a model and effort (chat-mode C29).
+ */
+export interface RuntimeDialogPurpose {
+  title: string;
+  description: string;
+  action: string;
+  /** Why the restart is not offered now, such as a turn in progress. */
+  blocked: string | null;
+  /** The replacement was observed. */
+  onRestarted: (session: Session) => void;
+}
+
 /** Mounted only while open; inspections never cause a restart or a native-store scan. */
-export function RuntimeDialog({ session, onClose }: { session: Session; onClose: () => void }) {
+export function RuntimeDialog({
+  session,
+  onClose,
+  purpose,
+}: {
+  session: Session;
+  onClose: () => void;
+  purpose?: RuntimeDialogPurpose;
+}) {
   const client = useQueryClient();
   const key = ['session-runtime', session.id];
   const path = `/api/sessions/${session.id}/runtime`;
@@ -46,6 +68,7 @@ export function RuntimeDialog({ session, onClose }: { session: Session; onClose:
     mutationFn: async (fingerprint: string) =>
       sessionSchema.parse(await api('POST', `${path}/restart`, { fingerprint })),
     onMutate: () => client.cancelQueries({ queryKey: key }),
+    onSuccess: (restarted) => purpose?.onRestarted(restarted),
     onSettled: async () => {
       // A lost reply may follow a successful replacement. Refresh instead of replaying.
       await Promise.all([
@@ -67,11 +90,12 @@ export function RuntimeDialog({ session, onClose }: { session: Session; onClose:
     >
       <DialogContent>
         <DialogTitle>
-          Runtime · {session.title || session.agent_title || session.id.slice(0, 8)}
+          {purpose?.title ?? 'Runtime'} ·{' '}
+          {session.title || session.agent_title || session.id.slice(0, 8)}
         </DialogTitle>
         <DialogDescription>
-          Inspect this session’s running software. Updating the installed default leaves existing
-          runtimes running.
+          {purpose?.description ??
+            'Inspect this session’s running software. Updating the installed default leaves existing runtimes running.'}
         </DialogDescription>
         {data && (
           <div className="space-y-3 text-sm">
@@ -138,6 +162,11 @@ export function RuntimeDialog({ session, onClose }: { session: Session; onClose:
             was not repeated.
           </p>
         )}
+        {ready && purpose?.blocked && !restart.isSuccess && (
+          <p role="status" data-runtime-blocked className="text-sm text-fg-muted">
+            {purpose.blocked}
+          </p>
+        )}
         {restart.isSuccess && (
           <p role="status" className="text-sm text-fg-secondary">
             The replacement was observed. Its current state is shown above.
@@ -154,15 +183,20 @@ export function RuntimeDialog({ session, onClose }: { session: Session; onClose:
           >
             Refresh
           </Button>
-          {ready && (
+          {ready && !(purpose && restart.isSuccess) && (
             <Button
               variant="danger"
-              disabled={query.isFetching || query.isError || restart.isPending}
+              data-runtime-restart
+              disabled={
+                query.isFetching || query.isError || restart.isPending || !!purpose?.blocked
+              }
               onClick={() => {
                 if (!client.isMutating({ mutationKey: key })) restart.mutate(ready);
               }}
             >
-              {restart.isPending ? 'Restarting…' : `Restart on ${data?.installed?.version}`}
+              {restart.isPending
+                ? 'Restarting…'
+                : (purpose?.action ?? `Restart on ${data?.installed?.version}`)}
             </Button>
           )}
         </DialogFooter>

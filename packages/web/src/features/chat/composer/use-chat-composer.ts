@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { Session, TranscriptEntry, TranscriptTail } from '@puddle/shared';
+import { resumeRefusal } from '../header/agent-settings';
 import {
   sendTerminalInput,
   sendTerminalMessage,
@@ -44,6 +46,7 @@ export function useChatComposer({
   onSent,
   waitingInTerminal = false,
   attachments = false,
+  defaultsOffered = false,
 }: {
   session: Session;
   readOnly: boolean;
@@ -57,7 +60,10 @@ export function useChatComposer({
   waitingInTerminal?: boolean;
   /** The host writes attachments into `uploads/` (28.52) and the transport is local (C27). */
   attachments?: boolean;
+  /** The chat header offers "Use defaults" for a stored model and effort (28.54, C29). */
+  defaultsOffered?: boolean;
 }) {
+  const client = useQueryClient();
   const ready = useTerminalInputReady(session.id, TERM);
   const draft = useComposerDraft(session.id, TERM);
   // Attaching only edits the draft, so it needs no ready terminal.
@@ -193,7 +199,19 @@ export function useChatComposer({
     sendAfterDraft: () => {
       if (guard?.state === 'draft') void send(guard.text);
     },
-    resume: () => resume.mutate(session.id),
+    resume: () => {
+      setMessage(null);
+      resume.mutate(session.id, {
+        // A stored model or effort the selected runtime would drop refuses the
+        // resume (C28). Say so beside Resume, and read the header's state again.
+        onError: (error) => {
+          const refusal = resumeRefusal(error, defaultsOffered);
+          if (refusal === null) return;
+          setMessage(refusal);
+          void client.invalidateQueries({ queryKey: ['agent-settings', session.id] });
+        },
+      });
+    },
     resuming: resume.isPending,
     refresh,
   };

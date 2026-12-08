@@ -42,6 +42,7 @@ import { StatusLine } from './StatusLine';
 import { AttentionBanner } from './AttentionBanner';
 import { LimitBanner } from './LimitBanner';
 import { PromptCard } from './prompts/PromptCard';
+import { ChatHeader } from './header/ChatHeader';
 import { promptCalls } from './prompts/prompt-card';
 import { useSentPromptId } from './prompts/use-prompt-answer';
 import './chat.css';
@@ -86,6 +87,7 @@ export function ChatPane({
   subagents = false,
   promptAnswers = false,
   attachments = false,
+  agentSettings = false,
   onShowTerminal,
 }: {
   session: Session;
@@ -97,6 +99,8 @@ export function ChatPane({
   promptAnswers?: boolean;
   /** The composer attaches files into `uploads/` (28.52, local transport, C27). */
   attachments?: boolean;
+  /** The header reads and changes the model and effort (28.54, local transport, C29). */
+  agentSettings?: boolean;
   /** Switches the tab to its terminal, where the pane can (Show in terminal). */
   onShowTerminal?: () => void;
 }) {
@@ -440,6 +444,7 @@ export function ChatPane({
     onSent: goLatest,
     waitingInTerminal: launchWaits(activityInput),
     attachments,
+    defaultsOffered: agentSettings && !readOnly,
   });
   const withGuard = { ...activityInput, guard: composer.guard?.state ?? null };
   const activity = chatActivity(withGuard);
@@ -474,6 +479,26 @@ export function ChatPane({
     observer.observe(band);
     return () => observer.disconnect();
   }, [hasFooter]);
+  // The model and effort band over the top of the list (C29). It renders
+  // nothing until the host says the agent has a catalogue, so its height is
+  // measured, never assumed.
+  const showsHeader = agentSettings && !readOnly;
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const band = headerRef.current;
+    if (!root) return;
+    const set = (height: number) =>
+      root.style.setProperty('--chat-header-height', `${Math.ceil(height)}px`);
+    if (!band) {
+      set(0);
+      return;
+    }
+    set(band.getBoundingClientRect().height);
+    const observer = new ResizeObserver(() => set(band.getBoundingClientRect().height));
+    observer.observe(band);
+    return () => observer.disconnect();
+  }, [showsHeader]);
 
   return (
     <div
@@ -498,7 +523,7 @@ export function ChatPane({
         </div>
         <div
           ref={contentRef}
-          className="mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-6 pb-[var(--chat-composer-height,0px)]"
+          className="mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-6 pb-[var(--chat-composer-height,0px)] pt-[var(--chat-header-height,0px)]"
         >
           <div
             role="log"
@@ -589,6 +614,21 @@ export function ChatPane({
           ) : null}
         </div>
       </div>
+      {showsHeader ? (
+        <div
+          ref={headerRef}
+          data-chat-header-band={session.id}
+          className="absolute inset-x-0 top-0 bg-ground/75 backdrop-blur-md"
+        >
+          <div className="mx-auto w-full max-w-[46rem] px-6">
+            <ChatHeader
+              session={session}
+              entries={snapshot.entries}
+              tailLastAt={snapshot.tail?.last_at ?? null}
+            />
+          </div>
+        </div>
+      ) : null}
       {hasFooter ? (
         // The band over the bottom of the list: the limit and attention
         // banners, the working line, then the composer (C16b, C17).

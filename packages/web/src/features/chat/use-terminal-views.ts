@@ -11,6 +11,7 @@ import {
 import { subagentTranscripts } from './subagent';
 import { promptAnswers } from './prompts/prompt-card';
 import { chatAttachments } from './attachments/attachments';
+import { chatAgentSettings } from './header/agent-settings';
 import { browserTransport } from '../../lib/transport/browser-transport';
 
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
@@ -31,6 +32,8 @@ export interface TerminalViews {
   promptAnswers: boolean;
   /** The composer attaches files into `uploads/` (28.52, local transport only, C27). */
   attachments: boolean;
+  /** The chat header reads and changes the model and effort (28.54, local transport only, C29). */
+  agentSettings: boolean;
   availability(session: string): ChatAvailability;
   viewOf(ref: TerminalRef): TerminalTabView;
 }
@@ -49,6 +52,11 @@ export function useTerminalViews(sessions: readonly Session[]): TerminalViews {
       // A remote transport may not name a destination before C33. The daemon-free
       // UI preview installs a transport of its own and answers the upload itself.
       attachments: chatAttachments(
+        protocol,
+        browserTransport() !== null && import.meta.env.MODE !== 'ui-preview',
+      ),
+      // Remote leases may not read or change the choice before C33 either.
+      agentSettings: chatAgentSettings(
         protocol,
         browserTransport() !== null && import.meta.env.MODE !== 'ui-preview',
       ),

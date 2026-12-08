@@ -101,6 +101,7 @@ export function LocalPhonePane({
               subagents={terminalViews.subagentTranscripts}
               promptAnswers={terminalViews.promptAnswers}
               attachments={terminalViews.attachments}
+              agentSettings={terminalViews.agentSettings}
               onShowTerminal={onSetView ? () => onSetView('terminal') : undefined}
             />
           </TabViewStateContext.Provider>
