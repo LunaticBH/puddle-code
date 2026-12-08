@@ -3404,3 +3404,59 @@ tests with 40 skipped, 1015 with 14 skipped, 831 with 48 skipped). The CLI list 
 (258 tests with 2 skipped, and 258), the connector list passed (52 tests), and the e2e passed three
 times of three, about 53 seconds each. No process naming a scratch directory was left after any
 run, and the window watcher log still holds only its first line. Nothing ran on Linux or macOS.
+
+### S4-11 Removal on Windows hosts (coordinated, without purge), release collection held
+
+Built at `925e3ffa` and `003c13bb`. `puddle remove daemon` on a local Windows home now runs
+upstream's coordinated removal through the pinned helper. The record holds one service: the
+resident supervisor, with its supervision (`task` or `detached`). The review exports the logon task
+through PowerShell and checks that it is this user's and runs exactly the home's one action. It
+also records the supervisor's pid and creation time. Stopping sends `stop-connector` then
+`stop-daemon`. The supervisor stays resident, so `--stop-runtimes` stops reviewed owners through
+`stop-runtime`. Unregistration sends the supervisor's `shutdown` once, so retained owners run on.
+It then deletes the task only while its owner, action and exported XML are unchanged, and requires
+Task Scheduler to report it absent. A `detached` home's task step is a verified no-op. Restoration
+re-registers the recorded XML without replacing a task of the name. `puddle install daemon` then
+starts the daemon once. Removal records must be owned by the user with no other principal granted
+access. `--purge` and the legacy deletion are refused on Windows. The supervisor refuses a daemon
+start under a removal fence. Release collection is not scheduled on Windows, and the daemon logs
+how many release trees it keeps. The worktree sweep reads a Windows home natively with git.exe from
+`Path` only, carried from fork `0c3b6a80`.
+
+Run on this Windows 11 machine (x64, Node 24.14.1):
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. The shared project passed (547 tests, 16
+  skipped).
+- The daemon list, now 348 files, passed in three parts: 883 tests with 40 skipped, 1017 with 14
+  skipped, and 842 with 48 skipped. In the first full run, `runtime/execution/agent.test.ts` timed
+  out once after 60 s in "stops a colliding incoming runtime". It passed three times of three alone,
+  and the whole list passed again later. `pty/windows-pty-teardown.test.ts` passed alone (24 of
+  24).
+- New `host/removal/windows/service.test.ts` runs on every OS with a fake PowerShell runner and a
+  fake supervisor. It covers the recorded XML bytes, refusal of another principal or action,
+  positive absence, a lost deletion that is only observed, exact XML restoration, refusal over an
+  existing task, cancellation of an unattempted plan and recovery for an attempted one.
+  `guard-windows.test.ts` calibrates the record check on real ACLs in a temporary home.
+- The CLI list, now 57 files, passed in two parts: 290 tests with 2 skipped, and 231. The first run
+  of the second part failed one case of `cli/manage-install-windows.test.ts`: a home cut short
+  mid-install had no usable helper for the restoration check. The install now asks for restoration
+  only when a removal record exists. The connector list passed (52 tests).
+- The e2e list, now `windows-local.test.ts` and `windows-removal.test.ts`, passed. The new e2e
+  installs a development zip in a temporary home through the session supervision seam and starts a
+  terminal owner. `remove daemon --yes` keeps the owner running and ends the supervisor.
+  `install daemon` restores the home and the new daemon adopts the owner. `remove daemon --yes
+--stop-runtimes` stops it, and `--purge` is refused. No process of the scratch homes was left and
+  no task of the home's name existed after either run. The window watcher log still holds only its
+  first line.
+
+Not verified: nothing ran on Linux or macOS for this entry. No real scheduled task was exported,
+unregistered or registered. Every Task Scheduler call in tests went through the fake runner, and
+the e2e home is `detached`. The test that a profile's default ACL passes the record check found
+that a bare folder under this profile's temporary folder grants another local account access, so
+only a home with the protected DACL that installation gives it passes.
+
+Manual steps left: on a real installed home with a logon task and the watcher on, run `puddle remove
+daemon`, check that the task is gone in Task Scheduler and the owners keep running, then run `puddle
+install daemon` and check that the task is back with its recorded settings and the daemon adopts
+the owners. Repeat with `--stop-runtimes`. Interrupt a removal between its shutdown and its
+deletion and confirm a second `puddle remove daemon` only observes.
