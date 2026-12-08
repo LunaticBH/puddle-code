@@ -4,7 +4,11 @@ import { win32 } from 'node:path';
 import { z } from 'zod';
 import { PROTOCOL_VERSION } from '@puddle/shared';
 import { atomicPrivateJson, readPrivateJson } from '@puddle/shared/node';
-import { requestHostShutdown, type HostShutdownResult } from '@puddle/shared/node/host-control';
+import {
+  requestHostShutdown,
+  requireNoHostRemoval,
+  type HostShutdownResult,
+} from '@puddle/shared/node/host-control';
 import {
   DAEMON_ALREADY_ACTIVE_EXIT,
   WindowsSelectorError,
@@ -102,6 +106,13 @@ export function selectedDaemonRelease(
   home: string,
   select: (home: string) => SelectedGeneration = (target) => readSelector(target, 'current'),
 ): DaemonRelease {
+  // A recorded host removal (S4-11) fences every start, a restart included:
+  // the daemon comes back only through restoration and an explicit start.
+  try {
+    requireNoHostRemoval(home);
+  } catch (error) {
+    throw new ServiceRefusal((error as Error).message);
+  }
   let generation: SelectedGeneration;
   try {
     generation = select(home);

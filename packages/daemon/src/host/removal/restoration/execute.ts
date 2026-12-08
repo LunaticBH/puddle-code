@@ -1,4 +1,3 @@
-import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { hostRemovalServicesSchema, hostRemovalRestoreSchema } from '@puddle/shared';
 import { readPrivateJson } from '@puddle/shared/node';
@@ -8,6 +7,7 @@ import { HostRemovalGuard } from '../guard.js';
 import { HostRemovalServiceOperation } from '../operations/services.js';
 import { HostRemovalServiceRestore } from './services.js';
 import { preparePurgedRestoration } from './purge.js';
+import type { WindowsRemovalSeams } from '../windows/seams.js';
 
 /** One explicit configuration attempt; the caller observes hand-off before ordinary startup. */
 export async function restoreRemovedHostServices(
@@ -20,13 +20,19 @@ export async function restoreRemovedHostServices(
     run?: CompilationCommandRunner;
     userHome?: string;
     bootIdentity?: () => Promise<string | null>;
+    platform?: NodeJS.Platform;
+    /** Windows only: what restoration reaches outside this process (tests replace it). */
+    windows?: WindowsRemovalSeams;
   },
 ): Promise<void> {
   hostRemovalServicesSchema.shape.id.parse(id);
-  const guard = HostRemovalGuard.acquire(home);
+  const guard = HostRemovalGuard.acquire(home, {
+    ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.windows ? { windows: options.windows } : {}),
+  });
   let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
   try {
-    if (realpathSync(join(home, 'bin/current')) !== release)
+    if (guard.selectedRelease() !== release)
       throw new Error('Service restoration must use the selected release');
     controller = guard.acquireController();
     const status = inspectHostRemoval(home);

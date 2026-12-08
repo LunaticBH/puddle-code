@@ -1,5 +1,4 @@
 import { lstatSync } from 'node:fs';
-import type { HostRemovalServiceReview } from '@puddle/shared';
 import type { CompilationCommandRunner } from '../../../compilation/process.js';
 import { supervisorCommand } from '../../services.js';
 import { syncServiceDefinitionDirectory } from '../../supervision/definition-directory.js';
@@ -7,6 +6,7 @@ import { serviceIsStopped } from '../../supervision/stopped.js';
 import { inspectSystemdProperties, systemdServiceProperties } from '../../supervision/systemd.js';
 import { HostRemovalGuard } from '../guard.js';
 import {
+  type PosixRemovalServiceReview,
   removalProcessEnded,
   requireRemovalAuthority,
   requireRemovalTarget,
@@ -21,7 +21,7 @@ export type UnregistrationStep = 'disable' | 'reset' | 'delete' | 'reload';
 export class RemovalUnregistrationSteps {
   constructor(
     private readonly guard: HostRemovalGuard,
-    private readonly review: HostRemovalServiceReview,
+    private readonly review: PosixRemovalServiceReview,
     private readonly authorised: () => boolean,
     private readonly run?: CompilationCommandRunner,
   ) {}

@@ -26,6 +26,12 @@ import { verifyRemovalServiceStopped, verifyRemovalServiceUnregistered } from '.
 import { restoreServiceDefinition, syncRestoredServiceDefinition } from './definition.js';
 import type { PurgedRestoration } from './purge.js';
 import { readSupervisorMarker } from '../../supervision/marker.js';
+import { supervisorTaskName } from '@puddle/shared/node/platform';
+import {
+  isWindowsReview,
+  restoreWindowsTask,
+  verifyWindowsTaskRestored,
+} from '../windows/service.js';
 
 interface Options {
   authorised: () => boolean;
@@ -57,6 +63,12 @@ export class HostRemovalServiceRestore {
     this.directory = join(guard.home, 'installation/removal');
     this.requireCurrent();
     for (const { review } of this.removal.services) {
+      if (isWindowsReview(review)) {
+        // The home's own task name, in Task Scheduler's root folder (S4-11).
+        if (review.definition !== `\\${supervisorTaskName(guard.home)}`)
+          throw new Error('Restoration definition is outside its installed user path');
+        continue;
+      }
       const expected =
         review.target.kind === 'systemd'
           ? join(options.userHome ?? homedir(), '.config/systemd/user', review.target.name)
@@ -157,6 +169,11 @@ export class HostRemovalServiceRestore {
 
   private async verifySource(component: 'daemon' | 'connector'): Promise<void> {
     const { review, source } = this.entry(component);
+    if (isWindowsReview(review)) {
+      await verifyWindowsTaskRestored(this.guard, review, this.options.authorised);
+      this.requireCurrent();
+      return;
+    }
     if (
       (await readOwnedServiceDefinition(review.definition)) !== source ||
       lstatSync(review.definition).nlink !== 1
@@ -223,7 +240,10 @@ export class HostRemovalServiceRestore {
           const component = step.action.endsWith('-connector') ? 'connector' : 'daemon';
           const { source } = this.entry(component);
           const review = this.review(component);
-          if (step.action.startsWith('restore-')) {
+          if (step.action.startsWith('restore-') && isWindowsReview(review)) {
+            this.requireCurrent();
+            await restoreWindowsTask(this.guard, review, source, this.options.authorised);
+          } else if (step.action.startsWith('restore-')) {
             await verifyRemovalServiceUnregistered(
               this.guard,
               review,

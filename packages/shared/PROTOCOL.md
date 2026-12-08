@@ -1437,6 +1437,18 @@ and cannot be expanded after an attempted action. File deletion and its recovery
 observation sync the owned service directory before completing the step. Public
 removal/reinstallation is integrated; collection/purge and full platform acceptance
 remain in progress.
+A Windows home's record (stage 4 plan, S4-11) adds the service target kind
+`windows`: one `daemon` service, the home's resident supervisor, named by its
+logon task `Puddle <16 hex>` and owned by the user's SID, with a `supervision`
+field of `task` or `detached` (POSIX records carry none). Its definition is the
+task's root-folder path, and its source the task XML Export-ScheduledTask gives
+(UTF-8 in base64) or, for `detached`, the marker's bytes. The process evidence
+kind `windows` adds the supervisor's creation time. Its only unregistration plan
+is `unregister-shutdown-daemon` (the supervisor's own shutdown) then
+`unregister-delete-daemon` (the task's exact deletion, a verified no-op for
+`detached`); a coarse `unregister-daemon` or a second service is invalid. Its
+restoration plan is `restore-daemon` only. Purge records stay refused on Windows.
+This is private storage only: no application, runtime or remote version changes.
 The shared Node helper also supplies passive removal fencing for host startup and
 updates. Active records block mutation regardless of whether their contents parse;
 cancelled reviews are kept separately. This adds no wire shape or permission.

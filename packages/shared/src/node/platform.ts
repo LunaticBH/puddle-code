@@ -83,7 +83,15 @@ export {
   type WindowsTaskStart,
   type WindowsTaskState,
 } from './windows-tasks.js';
-export { currentWindowsUserSid, readCurrentWindowsUserSid } from './windows-acl.js';
+export {
+  currentWindowsUserSid,
+  inspectWindowsDirectory,
+  parseSddl,
+  readCurrentWindowsUserSid,
+  trustedOwners,
+  windowsAclProblem,
+  type WindowsDirectoryInspection,
+} from './windows-acl.js';
 export {
   connectorSupervisedMarker,
   DAEMON_ALREADY_ACTIVE_EXIT,

@@ -19,12 +19,13 @@ import { prepareHostPurge, applyHostPurge } from '../removal/purge/coordinator.j
 import { inspectHostPurge } from '../removal/purge/records.js';
 
 /**
- * The fixed refusal of a host management action a Windows host does not
- * have yet (stage 4 plan, S4-8): purge never in stage 4, coordinated removal
- * and restoration until S4-11. Printed before anything is read or written.
+ * The fixed refusal of purging a Windows host (stage 4 plan, S4-11): it has
+ * no reboot barrier, verified retirement or accepted bulk deletion under
+ * Windows file locks. Coordinated removal and restoration run there.
+ * Printed before anything is read or written.
  */
-export const WINDOWS_UNSUPPORTED_ACTION =
-  'This host management action is not available on Windows hosts';
+export const WINDOWS_PURGE_REFUSAL =
+  'Purging a removed host is not available on Windows hosts; its data is kept';
 
 /** Commands reachable only through trusted host OS/SSH execution of the selected helper. */
 export async function runHostInstallationEntry(
@@ -50,8 +51,11 @@ export async function runHostInstallationEntry(
       (args.length === 4 || (args.length === 5 && args[4] === '--resume')))
   ))
     return false;
-  if (platform === 'win32' && action !== '--start-daemon') {
-    console.error(WINDOWS_UNSUPPORTED_ACTION);
+  if (
+    platform === 'win32' &&
+    ['--inspect-purge', '--prepare-purge', '--apply-purge'].includes(action!)
+  ) {
+    console.error(WINDOWS_PURGE_REFUSAL);
     process.exitCode = 1;
     return true;
   }
@@ -117,6 +121,7 @@ export async function runHostInstallationEntry(
         JSON.stringify(
           await prepareHostRemoval(home, paths.release_path, args[3], {
             run,
+            platform,
             authorised: () => !interrupted,
           }),
         ),
@@ -131,11 +136,12 @@ export async function runHostInstallationEntry(
           attempt_id: args[5],
           disposition: args[6],
         }),
-        { run, authorised: () => !interrupted },
+        { run, platform, authorised: () => !interrupted },
       );
     else if (action === '--restore-services')
       await restoreRemovedHostServices(home, paths.release_path, args[3]!, {
         run,
+        platform,
         authorised: () => !interrupted,
         resume: args[4] === '--resume',
       });

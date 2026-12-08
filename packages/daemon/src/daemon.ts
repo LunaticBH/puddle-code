@@ -85,6 +85,7 @@ import { HostUpdateOperations } from './updates/operations/store.js';
 import { HostAdmission } from './host/lifecycle/admission.js';
 import { HostBackgroundTasks } from './host/lifecycle/background.js';
 import { ReleaseCollectionMaintenance } from './host/installation/collection/maintenance.js';
+import { logHeldReleaseCollection } from './host/installation/collection/held.js';
 import { RuntimeLogRetention } from './storage/runtime-retention/compaction.js';
 import { startUpdateWorker } from './updates/worker/supervisor.js';
 import { startUpdateRecoveryWorker } from './updates/recovery/worker/supervisor.js';
@@ -925,21 +926,26 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         ),
     });
     // This task pauses upkeep, so it must own its schedule outside that admission.
-    releaseCollection = new ReleaseCollectionMaintenance({
-      home: paths.home,
-      runtimes,
-      // Existing terminal I/O cannot create or change a release reference.
-      pause: daemonUpdatePause({ ...pauseParticipants, clients: [admission] }),
-      controller: () => runtimeConnections.controllerIdentity(),
-      reclaimResults: () => runtimeReconciler.observations.reclaimResults(),
-      retireRuntimeResults: (id) => runtimeReconciler.retireResultReservations(id),
-      runtimeLogs: new RuntimeLogRetention({
+    // Windows holds release collection (stage 4 plan, S4-11): it has no
+    // reference-aware retirement under its file locks yet, so every release
+    // tree is retained.
+    if (platform === 'win32') logHeldReleaseCollection(paths.home);
+    else
+      releaseCollection = new ReleaseCollectionMaintenance({
         home: paths.home,
         runtimes,
-        retentionDays: () => readConfig(paths).logRetentionDays,
-      }),
-    });
-    failedStartup.push(() => releaseCollection!.close());
+        // Existing terminal I/O cannot create or change a release reference.
+        pause: daemonUpdatePause({ ...pauseParticipants, clients: [admission] }),
+        controller: () => runtimeConnections.controllerIdentity(),
+        reclaimResults: () => runtimeReconciler.observations.reclaimResults(),
+        retireRuntimeResults: (id) => runtimeReconciler.retireResultReservations(id),
+        runtimeLogs: new RuntimeLogRetention({
+          home: paths.home,
+          runtimes,
+          retentionDays: () => readConfig(paths).logRetentionDays,
+        }),
+      });
+    failedStartup.push(() => releaseCollection?.close());
     huddleDispatcher.start();
     huddleSessionDispatcher.start();
     huddleCompletionDispatcher.start();
@@ -984,7 +990,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         clearInterval(fetchTimer);
         updateCoordinator?.close();
         releaseChecks.close();
-        const collectionClosed = releaseCollection!.close();
+        const collectionClosed = releaseCollection?.close();
         // A request already preparing a launch must not create another child
         // after cleanup has taken its inventory of daemon-owned terminals.
         ptys.beginShutdown();

@@ -22,9 +22,27 @@ import { stopServiceForReplacement } from '../supervision/replacement.js';
 import { validServiceTarget, type ServiceTarget } from '../supervision/target.js';
 import { HostRemovalGuard } from './guard.js';
 import { removeReviewedServiceDefinition } from './unregistration/definition.js';
+import {
+  isWindowsReview,
+  stopWindowsRemovalService,
+  verifyWindowsRemovalStopped,
+  verifyWindowsRemovalUnregistered,
+} from './windows/service.js';
 
 /** Private reviewed evidence; never accept executable paths or definitions from a browser. */
 export type RemovalServiceReview = HostRemovalServiceReview;
+
+/** A systemd or launchd review; Windows reviews take windows/service.ts. */
+export type PosixRemovalServiceReview = RemovalServiceReview & {
+  target: ServiceTarget;
+  process: Exclude<NonNullable<RemovalServiceReview['process']>, { kind: 'windows' }> | null;
+};
+
+export function posixRemovalReview(review: RemovalServiceReview): PosixRemovalServiceReview {
+  if (isWindowsReview(review) || review.process?.kind === 'windows')
+    throw new Error('Windows removal evidence needs its own checks');
+  return review as PosixRemovalServiceReview;
+}
 
 export function requireRemovalTarget(target: ServiceTarget): void {
   validServiceTarget(target);
@@ -92,7 +110,7 @@ export async function reviewRemovalService(
 
 async function requireUnchanged(
   guard: HostRemovalGuard,
-  review: RemovalServiceReview,
+  review: PosixRemovalServiceReview,
   run: CompilationCommandRunner,
 ): Promise<void> {
   guard.requireHeld();
@@ -116,6 +134,8 @@ async function requireUnchanged(
 
 export function removalProcessEnded(review: RemovalServiceReview): boolean {
   if (!review.process) return true;
+  // Windows supervisors are compared by pid and creation time (windows/service.ts).
+  posixRemovalReview(review);
   try {
     process.kill(review.process.pid, 0);
   } catch (error) {
@@ -129,10 +149,12 @@ export function removalProcessEnded(review: RemovalServiceReview): boolean {
 /** Observe a consumed stop after interruption; never issue another supervisor command. */
 export async function verifyRemovalServiceStopped(
   guard: HostRemovalGuard,
-  review: RemovalServiceReview,
+  reviewed: RemovalServiceReview,
   authorised: () => boolean,
   runCommand?: CompilationCommandRunner,
 ): Promise<void> {
+  if (isWindowsReview(reviewed)) return verifyWindowsRemovalStopped(guard, reviewed, authorised);
+  const review = posixRemovalReview(reviewed);
   const run = guard.commands(runCommand);
   requireRemovalAuthority(guard, authorised);
   await requireUnchanged(guard, review, run);
@@ -147,10 +169,13 @@ export async function verifyRemovalServiceStopped(
 /** A missing source alone never proves that the service was unregistered. */
 export async function verifyRemovalServiceUnregistered(
   guard: HostRemovalGuard,
-  review: RemovalServiceReview,
+  reviewed: RemovalServiceReview,
   authorised: () => boolean,
   runCommand?: CompilationCommandRunner,
 ): Promise<void> {
+  if (isWindowsReview(reviewed))
+    return verifyWindowsRemovalUnregistered(guard, reviewed, authorised);
+  const review = posixRemovalReview(reviewed);
   guard.requireController();
   requireRemovalAuthority(guard, authorised);
   requireRemovalTarget(review.target);
@@ -176,11 +201,14 @@ export async function verifyRemovalServiceUnregistered(
 /** One reviewed stop, then observation only; definition files remain available after cancellation. */
 export async function stopRemovalService(
   guard: HostRemovalGuard,
-  review: RemovalServiceReview,
+  reviewed: RemovalServiceReview,
   authorised: () => boolean,
   beforeStop: () => void,
   runCommand?: CompilationCommandRunner,
 ): Promise<void> {
+  if (isWindowsReview(reviewed))
+    return stopWindowsRemovalService(guard, reviewed, authorised, beforeStop);
+  const review = posixRemovalReview(reviewed);
   const run = guard.commands(runCommand);
   const current = async () => {
     requireRemovalAuthority(guard, authorised);
@@ -234,11 +262,13 @@ export async function stopRemovalService(
 /** Caller retains controller ownership as well as this guard until file handling finishes. */
 export async function unregisterRemovalService(
   guard: HostRemovalGuard,
-  review: RemovalServiceReview,
+  reviewed: RemovalServiceReview,
   authorised: () => boolean,
   beforeUnregister: () => void,
   runCommand?: CompilationCommandRunner,
 ): Promise<void> {
+  // Windows journals record only the stepwise plan (hostRemovalUnregisterPlan).
+  const review = posixRemovalReview(reviewed);
   guard.requireController();
   const run = guard.commands(runCommand);
   const current = async () => {

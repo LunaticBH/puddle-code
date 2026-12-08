@@ -199,7 +199,7 @@ describe.runIf(process.platform === 'win32')('--start-daemon on a Windows home',
     });
     await expect(run(['--home', r.home, '--prepare-purge', 'x'])).rejects.toMatchObject({
       code: 1,
-      stderr: 'This host management action is not available on Windows hosts\n',
+      stderr: 'Purging a removed host is not available on Windows hosts; its data is kept\n',
     });
     expect((await run(['--version'])).stdout).toBe('puddle host updater 0.4.0\n');
   }, 120_000);

@@ -9,7 +9,7 @@ import { HostUpdateCoordinator } from '../../src/updates/coordinator.js';
 import { HostUpdateOperations } from '../../src/updates/operations/store.js';
 import { acquireHostClaim } from '../../src/security/claims.js';
 import { requireOwnedDatabase } from '../../src/db/paths.js';
-import { WINDOWS_UNSUPPORTED_ACTION } from '../../src/host/installation/entry.js';
+import { WINDOWS_PURGE_REFUSAL } from '../../src/host/installation/entry.js';
 import { runHostInstallationEntry } from '../../src/host/installation/entry.js';
 import {
   refuseWindowsWorker,
@@ -92,7 +92,10 @@ it('answers every coordinator mutation unsupported on Windows, writing nothing',
   expect(await posix.execute(commands[0]!, () => true)).toMatchObject({ ok: true, created: true });
 });
 
-it('refuses every installation entry action but --start-daemon on Windows before reading', async () => {
+// S4-11 enabled coordinated removal and restoration on Windows: purge alone is
+// refused there with its fixed message, and removal without a selected
+// release fails before anything is written.
+it('refuses purge on Windows before reading, and removal without a selected release', async () => {
   const dir = home();
   const errors: string[] = [];
   const spy = vi.spyOn(console, 'error').mockImplementation((line: string) => {
@@ -116,7 +119,16 @@ it('refuses every installation entry action but --start-daemon on Windows before
       ).toBe(true);
       expect(process.exitCode).toBe(1);
     }
-    expect(errors).toEqual(Array(8).fill(WINDOWS_UNSUPPORTED_ACTION));
+    expect(errors).toEqual([
+      'The recorded host removal could not be inspected or restored',
+      'The recorded host removal could not be inspected or restored',
+      WINDOWS_PURGE_REFUSAL,
+      WINDOWS_PURGE_REFUSAL,
+      WINDOWS_PURGE_REFUSAL,
+      'The recorded host removal could not be inspected or restored',
+      'The recorded host removal could not be inspected or restored',
+      'The recorded host removal could not be inspected or restored',
+    ]);
     expect(readdirSync(dir)).toEqual([]);
     // Unknown arguments are still not the entry's.
     expect(await runHostInstallationEntry(['--home', dir, '--other'], 'e', 'win32')).toBe(false);
