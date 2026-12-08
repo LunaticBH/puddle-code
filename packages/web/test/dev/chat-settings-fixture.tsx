@@ -32,6 +32,7 @@ import '../../src/styles/app.css';
 const FINGERPRINT = 'f'.repeat(64);
 const catalogue = {
   models: [
+    { value: 'fable', label: 'Fable' },
     { value: 'opus', label: 'Opus' },
     { value: 'sonnet', label: 'Sonnet' },
     { value: 'haiku', label: 'Haiku' },
