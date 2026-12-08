@@ -4,6 +4,7 @@ import type {
   PatchProjectRequest,
   Project,
   ProjectColour,
+  ProjectKind,
 } from '@puddle/shared';
 import { ApiError } from '../../http/errors.js';
 import type { Db } from '../db.js';
@@ -16,25 +17,32 @@ interface Row {
   abbrev: string | null;
   colour: ProjectColour | null;
   archived: number;
+  /** Migration 056. Anything but `chat` reads as an ordinary code project. */
+  kind: string;
   created_at: string;
   updated_at: string;
 }
 
 function toProject(r: Row): Project {
-  return { ...r, archived: r.archived === 1 };
+  return { ...r, kind: r.kind === 'chat' ? 'chat' : 'code', archived: r.archived === 1 };
 }
 
 export class ProjectStore {
   constructor(private readonly db: Db) {}
 
-  create(input: CreateProjectRequest): Project {
+  /** Runs `fn` in one SQLite transaction, so a chat project's repo and project rows land together. */
+  transaction<T>(fn: () => T): T {
+    return this.db.transaction(fn)();
+  }
+
+  create(input: CreateProjectRequest, kind: ProjectKind = 'code'): Project {
     const now = new Date().toISOString();
     // 10 hex chars (5 random bytes): short, stable URL handles.
     const id = randomBytes(5).toString('hex');
     try {
       this.db
         .prepare(
-          `INSERT INTO projects (id, profile_id, repo_id, name, abbrev, colour, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO projects (id, profile_id, repo_id, name, abbrev, colour, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -43,6 +51,7 @@ export class ProjectStore {
           input.name,
           input.abbrev ?? null,
           input.colour ?? null,
+          kind,
           now,
           now,
         );

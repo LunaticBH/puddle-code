@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep } from 'node:path';
 import type { Context } from 'hono';
 import type { Session } from '@puddle/shared';
+import type { ProjectStore } from '../../../db/stores/projects.js';
 import type { RepoStore } from '../../../db/stores/repos.js';
 import type { SessionStore } from '../../../db/stores/sessions.js';
 import type { WorktreeManager } from '../../../worktrees/manager.js';
@@ -43,6 +44,8 @@ export interface WorktreeDeps {
   repos: RepoStore;
   /** Present in the full daemon; narrow route tests may use the service fallback. */
   worktrees?: Pick<WorktreeManager, 'runGitMutation' | 'excludeUploadsDir'>;
+  /** Present in the full daemon: a chat project's attachments skip the git exclusion (28.55). */
+  projects?: Pick<ProjectStore, 'get'>;
   compilation?: Pick<CompilationService, 'fileChanged' | 'fileConflicted' | 'fileResolved'>;
 }
 

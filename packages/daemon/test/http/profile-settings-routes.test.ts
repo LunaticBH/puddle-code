@@ -225,3 +225,18 @@ describe('profile auto-continue settings', () => {
     expect((await patch(fx.ids.profile, { captureSessionEnv: false })).status).toBe(200);
   });
 });
+
+describe('profile chat projects root (28.55)', () => {
+  it('stores an absolute or home-relative folder and refuses anything else', async () => {
+    expect((await patch(fx.ids.profile, { chatProjectsRoot: '~/chats' })).status).toBe(200);
+    for (const value of ['chats', './chats', '', 'two\nlines']) {
+      const response = await patch(fx.ids.profile, { chatProjectsRoot: value });
+      expect(response.status, JSON.stringify(value)).toBe(400);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+        'invalid_chat_projects_root',
+      );
+    }
+    expect(fx.stores.profiles.getSettings(fx.ids.profile).chatProjectsRoot).toBe('~/chats');
+    expect((await patch(fx.ids.profile, { chatProjectsRoot: '/srv/chats' })).status).toBe(200);
+  });
+});

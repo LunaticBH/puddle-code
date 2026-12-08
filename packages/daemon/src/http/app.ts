@@ -46,6 +46,7 @@ import { hostRoutes } from './routes/host.js';
 import { parityRoutes } from './routes/parity.js';
 import { profileRoutes } from './routes/profiles.js';
 import { projectRoutes } from './routes/projects.js';
+import { chatProjectRoutes } from './routes/chat-projects.js';
 import { repoRoutes } from './routes/repos.js';
 import { layoutRoutes } from './routes/layouts.js';
 import { latexRoutes } from './routes/execution/latex.js';
@@ -148,6 +149,7 @@ export function buildApp(deps: AppDeps): Hono {
     app.route('/api/accounts', accountRoutes(api));
     app.route('/api/agents', agentRoutes(api));
     app.route('/api/repos', repoRoutes(api));
+    app.route('/api/projects', chatProjectRoutes(api));
     app.route('/api/projects', projectRoutes(api));
     app.route('/api/scratchpad', scratchpadRoutes(api));
     app.route('/api/layouts', layoutRoutes(api));

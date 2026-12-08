@@ -1,0 +1,310 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Hono } from 'hono';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { projectSchema, uploadResponseSchema } from '@puddle/shared';
+import { ApiError } from '../../src/http/errors.js';
+import { chatProjectRoutes } from '../../src/http/routes/chat-projects.js';
+import { projectRoutes } from '../../src/http/routes/projects.js';
+import { worktreeRoutes } from '../../src/http/routes/worktrees/worktrees.js';
+import { ConversationCatalogue } from '../../src/sessions/conversation-catalogue.js';
+import { fixture, waitFor, type Fixture } from '../helpers/daemon-fixtures.js';
+import { sh } from '../helpers/git-fixtures.js';
+
+/**
+ * Chat projects (protocol 28.55, roadmap chat-mode C30). Puddle creates the
+ * folder, runs `git init` with an unborn `main`, seeds `CLAUDE.md`,
+ * `uploads/` and `artifacts/INDEX.md`, registers it with fetch off and makes
+ * an ordinary project marked `kind: 'chat'`. Every test runs against a
+ * temporary home, never the real one.
+ */
+let fx: Fixture;
+let home: string;
+let root: string;
+let catalogue: ConversationCatalogue;
+let app: Hono;
+const live: string[] = [];
+
+beforeEach(() => {
+  fx = fixture();
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'puddle-chat-home-')));
+  root = join(home, 'chats');
+  fx.stores.profiles.patchSettings(fx.ids.profile, { chatProjectsRoot: root });
+  catalogue = new ConversationCatalogue({
+    ...fx.stores,
+    adapters: fx.adapters,
+    worktrees: fx.worktrees,
+  });
+  app = new Hono();
+  app.onError((err, c) =>
+    err instanceof ApiError
+      ? c.json({ error: { code: err.code, message: err.message } }, err.status as 400)
+      : c.json({ error: { code: 'internal', message: String(err) } }, 500),
+  );
+  const deps = { ...fx.stores, ...fx, catalogue, homeDir: () => home };
+  app.route('/api/projects', chatProjectRoutes(deps));
+  app.route('/api/projects', projectRoutes(deps));
+  app.route(
+    '/api/worktrees',
+    worktreeRoutes({
+      sessions: fx.stores.sessions,
+      repos: fx.stores.repos,
+      projects: fx.stores.projects,
+      worktrees: fx.worktrees,
+    }),
+  );
+});
+
+afterEach(async () => {
+  for (const id of live.splice(0)) await fx.service.kill(id).catch(() => undefined);
+  await catalogue.dispose();
+});
+
+function create(body: Record<string, unknown>) {
+  return app.request('/api/projects/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ profile_id: fx.ids.profile, ...body }),
+  });
+}
+
+function attach(sessionId: string, body: FormData) {
+  const path = `/api/worktrees/${sessionId}/upload?destination=uploads`;
+  return app.request(path, { method: 'POST', body });
+}
+
+async function code(response: Response): Promise<string> {
+  return ((await response.json()) as { error: { code: string } }).error.code;
+}
+
+function repoPathOf(projectId: string): string {
+  return fx.stores.repos.get(fx.stores.projects.get(projectId).repo_id).path;
+}
+
+describe('POST /api/projects/chat', () => {
+  it('creates the folder, an unborn main, the seed files and a chat project with fetch off', async () => {
+    const response = await create({ name: 'Trip planning' });
+    expect(response.status).toBe(201);
+    const project = projectSchema.parse(await response.json());
+    expect(project).toMatchObject({ name: 'Trip planning', kind: 'chat', archived: false });
+
+    const folder = join(root, 'trip-planning');
+    expect(repoPathOf(project.id)).toBe(folder);
+    expect(fx.stores.repos.get(project.repo_id)).toMatchObject({
+      fetch_enabled: false,
+      default_base_branch: '',
+      onboarding_notes: null,
+    });
+    expect(sh(folder, 'symbolic-ref', 'HEAD')).toBe('refs/heads/main');
+    expect(() => sh(folder, 'rev-parse', '--verify', '--quiet', 'HEAD')).toThrow();
+    expect(readdirSync(folder).sort()).toEqual(['.git', 'CLAUDE.md', 'artifacts', 'uploads']);
+    expect(readdirSync(join(folder, 'uploads'))).toEqual([]);
+    expect(readdirSync(join(folder, 'artifacts'))).toEqual(['INDEX.md']);
+    expect(readFileSync(join(folder, 'CLAUDE.md'), 'utf8')).toMatch(/^# Trip planning\n/);
+    // Only a heading and the empty table with the four columns the standing rules name.
+    expect(readFileSync(join(folder, 'artifacts', 'INDEX.md'), 'utf8')).toBe(
+      '# Artifacts\n\n| Title | Local file | Link | Publishing account |\n| --- | --- | --- | --- |\n',
+    );
+    // Nothing is excluded from git: chat attachments stay visible and searchable.
+    const exclude = join(folder, '.git', 'info', 'exclude');
+    expect(existsSync(exclude) ? readFileSync(exclude, 'utf8') : '').not.toMatch(/uploads/);
+
+    const listed = await app.request(`/api/projects?profile=${fx.ids.profile}`);
+    const kinds = projectSchema.array().parse(await listed.json());
+    expect(kinds.map((p) => [p.name, p.kind])).toEqual([
+      ['demo', 'code'],
+      ['Trip planning', 'chat'],
+    ]);
+  });
+
+  it('uses ~/puddle-chats under the host home when the profile names no root', async () => {
+    fx.stores.profiles.patchSettings(fx.ids.profile, { chatProjectsRoot: undefined });
+    const response = await create({ name: 'Default root' });
+    expect(response.status).toBe(201);
+    const project = projectSchema.parse(await response.json());
+    expect(repoPathOf(project.id)).toBe(join(home, 'puddle-chats', 'default-root'));
+  });
+
+  it('takes an explicit parent, which must already exist', async () => {
+    const parent = join(home, 'elsewhere');
+    mkdirSync(parent);
+    const response = await create({ name: 'Here', parent });
+    expect(response.status).toBe(201);
+    expect(repoPathOf(projectSchema.parse(await response.json()).id)).toBe(join(parent, 'here'));
+
+    const missing = await create({ name: 'Nowhere', parent: join(home, 'missing') });
+    expect(missing.status).toBe(400);
+    expect(await code(missing)).toBe('parent_missing');
+    expect(existsSync(join(home, 'missing'))).toBe(false);
+
+    const relative = await create({ name: 'Relative', parent: 'chats' });
+    expect(relative.status).toBe(400);
+    expect(await code(relative)).toBe('invalid_parent');
+  });
+
+  it('refuses an existing folder with 409 and leaves it untouched', async () => {
+    const folder = join(root, 'taken');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'mine.txt'), 'keep');
+    const response = await create({ name: 'Taken' });
+    expect(response.status).toBe(409);
+    expect(await code(response)).toBe('chat_folder_exists');
+    expect(readdirSync(folder)).toEqual(['mine.txt']);
+    expect(readFileSync(join(folder, 'mine.txt'), 'utf8')).toBe('keep');
+    expect(fx.stores.projects.list(fx.ids.profile).map((p) => p.name)).toEqual(['demo']);
+  });
+
+  it('refuses a taken project name before anything is written', async () => {
+    const response = await create({ name: 'demo' });
+    expect(response.status).toBe(409);
+    expect(await code(response)).toBe('project_exists');
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it('removes only the folder it created when a later step fails', async () => {
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'sibling.txt'), 'keep');
+    // The repository row for the new path already exists, so registering fails
+    // after the folder, git and the seed files were written.
+    fx.stores.repos.create({
+      path: join(root, 'late-failure'),
+      default_base_branch: '',
+      onboarding_notes: null,
+      fetch_enabled: false,
+    });
+    const response = await create({ name: 'Late failure' });
+    expect(response.status).toBe(409);
+    expect(readdirSync(root)).toEqual(['sibling.txt']);
+    expect(fx.stores.projects.list(fx.ids.profile).map((p) => p.name)).toEqual(['demo']);
+  });
+
+  it('never creates a folder inside the Puddle home, an account folder or a Claude config', async () => {
+    const account = fx.stores.accounts.get(fx.ids.account).config_dir;
+    mkdirSync(join(home, '.claude'));
+    mkdirSync(join(home, 'repo', '.claude'), { recursive: true });
+    for (const parent of [
+      fx.paths.home,
+      fx.paths.profilesDir,
+      account,
+      join(home, '.claude'),
+      join(home, 'repo', '.claude'),
+    ]) {
+      const before = readdirSync(parent).sort();
+      const response = await create({ name: 'Forbidden', parent });
+      expect(response.status, parent).toBe(400);
+      expect(await code(response)).toBe('chat_folder_forbidden');
+      expect(readdirSync(parent).sort()).toEqual(before);
+    }
+    // A configured root inside a forbidden folder is refused before it is created.
+    fx.stores.profiles.patchSettings(fx.ids.profile, {
+      chatProjectsRoot: join(home, '.claude', 'chats'),
+    });
+    const configured = await create({ name: 'Forbidden' });
+    expect(configured.status).toBe(400);
+    expect(existsSync(join(home, '.claude', 'chats'))).toBe(false);
+  });
+
+  it('gives a name without letters or digits the folder name chat', async () => {
+    const response = await create({ name: '!!!' });
+    expect(response.status).toBe(201);
+    expect(repoPathOf(projectSchema.parse(await response.json()).id)).toBe(join(root, 'chat'));
+  });
+});
+
+describe('sessions in a chat project', () => {
+  it('share the clone on the unborn main, with no preamble and no concurrent note', async () => {
+    const project = projectSchema.parse(await (await create({ name: 'Ideas' })).json());
+    const folder = repoPathOf(project.id);
+    const session = await fx.service.create({
+      project_id: project.id,
+      account_id: fx.ids.account,
+      prompt: 'hello there',
+    });
+    live.push(session.id);
+    expect(realpathSync(session.worktree_path)).toBe(folder);
+    expect(session.branch).toBe('main');
+    expect(session.separate_branch).toBe(false);
+    await waitFor(() => fx.logs.readTail(session.id, 'agent').includes('READY'));
+    const output = fx.logs.readTail(session.id, 'agent');
+    expect(output).toContain('PROMPT<<hello there>>');
+    expect(output).not.toContain('freshly created git worktree');
+    expect(output).not.toContain('joining an existing branch');
+
+    // A second chat shares the same folder and still gets no note.
+    const second = await fx.service.create({ project_id: project.id, account_id: fx.ids.account });
+    live.push(second.id);
+    expect(realpathSync(second.worktree_path)).toBe(folder);
+    await waitFor(() => fx.logs.readTail(second.id, 'agent').includes('READY'));
+    expect(fx.logs.readTail(second.id, 'agent')).toContain('PROMPT<<>>');
+  });
+
+  it('refuses a separate branch or directory before anything is created', async () => {
+    const project = projectSchema.parse(await (await create({ name: 'Solo' })).json());
+    const before = fx.stores.sessions.list({ project_id: project.id }).length;
+    for (const extra of [{ separate_branch: true }, { separate_worktree: true }])
+      await expect(
+        fx.service.create({ project_id: project.id, account_id: fx.ids.account, ...extra }),
+        JSON.stringify(extra),
+      ).rejects.toMatchObject({ status: 400, code: 'chat_project_shared' });
+    expect(fx.stores.sessions.list({ project_id: project.id })).toHaveLength(before);
+    const worktrees = sh(repoPathOf(project.id), 'worktree', 'list', '--porcelain');
+    expect(worktrees.match(/^worktree /gm)).toHaveLength(1);
+  });
+
+  it('do not exclude uploads/ from git, and the reply says nothing about tracking', async () => {
+    const project = projectSchema.parse(await (await create({ name: 'Files' })).json());
+    const session = await fx.service.create({ project_id: project.id, account_id: fx.ids.account });
+    live.push(session.id);
+    const body = new FormData();
+    body.append('f0', new File(['notes'], 'notes.txt'));
+    const response = await attach(session.id, body);
+    expect(response.status).toBe(201);
+    const reply = uploadResponseSchema.parse(await response.json());
+    expect(reply.files.map((f) => f.path)).toEqual(['uploads/notes.txt']);
+    expect(reply.uploads_tracked).toBeUndefined();
+    const folder = repoPathOf(project.id);
+    const exclude = join(folder, '.git', 'info', 'exclude');
+    expect(existsSync(exclude) ? readFileSync(exclude, 'utf8') : '').not.toMatch(/uploads/);
+    expect(sh(folder, 'status', '--porcelain', '--untracked-files=all')).toContain(
+      'uploads/notes.txt',
+    );
+  });
+
+  it('leave code projects as they were: the onboarding preamble, the note and the exclusion', async () => {
+    const own = await fx.service.create({
+      project_id: fx.ids.project,
+      account_id: fx.ids.account,
+      title: 'own worktree',
+    });
+    live.push(own.id);
+    const shared = await fx.service.create({
+      project_id: fx.ids.project,
+      account_id: fx.ids.account,
+      separate_branch: false,
+      separate_worktree: false,
+    });
+    live.push(shared.id);
+    await waitFor(() => fx.logs.readTail(own.id, 'agent').includes('READY'));
+    await waitFor(() => fx.logs.readTail(shared.id, 'agent').includes('READY'));
+    expect(fx.logs.readTail(own.id, 'agent')).toContain('freshly created git worktree');
+    expect(fx.logs.readTail(shared.id, 'agent')).toContain('joining an existing branch');
+
+    const body = new FormData();
+    body.append('f0', new File(['x'], 'x.txt'));
+    const response = await attach(own.id, body);
+    expect(response.status).toBe(201);
+    expect(uploadResponseSchema.parse(await response.json()).uploads_tracked).toBe(false);
+    expect(readFileSync(join(fx.repoPath, '.git', 'info', 'exclude'), 'utf8')).toContain(
+      '/uploads/',
+    );
+  });
+});

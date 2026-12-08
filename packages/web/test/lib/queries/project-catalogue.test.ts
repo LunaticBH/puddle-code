@@ -6,6 +6,7 @@ const project = {
   profile_id: 'abcdef0123',
   repo_id: 1,
   name: 'Project',
+  kind: 'code',
   abbrev: null,
   archived: false,
   created_at: '2026-01-01T00:00:00.000Z',

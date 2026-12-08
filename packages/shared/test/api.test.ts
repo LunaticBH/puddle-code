@@ -50,8 +50,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.54 for the agent settings route', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 54 });
+  it('declares protocol 28.55 for chat projects', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 55 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

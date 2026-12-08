@@ -154,9 +154,11 @@ export function worktreeFileRoutes(deps: WorktreeDeps): Hono {
         // 28.52: attachments, flat into the session's own uploads/ (chat mode C26).
         if (destinations.length !== 1 || destinations[0] !== UPLOADS_DIR)
           throw ApiError.badRequest('invalid_destination', `'destination' must be 'uploads'`);
-        const root = attachmentRoot(deps, c);
-        const exclusion = uploadsExclusion(deps, root);
-        const result = await uploadAttachments(c.req.raw, root, { prepare: exclusion.prepare });
+        const target = attachmentRoot(deps, c);
+        const exclusion = uploadsExclusion(deps, target);
+        const result = await uploadAttachments(c.req.raw, target.root, {
+          prepare: exclusion.prepare,
+        });
         const tracked = exclusion.tracked();
         return c.json<UploadResponse>(
           { ...result, ...(tracked !== undefined ? { uploads_tracked: tracked } : {}) },

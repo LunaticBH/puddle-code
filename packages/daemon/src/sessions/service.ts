@@ -544,6 +544,19 @@ export class SessionService extends EventEmitter {
     const project = this.deps.projects.get(input.project_id);
     const profile = this.deps.profiles.get(project.profile_id);
     const repo = this.deps.repos.get(project.repo_id);
+    // Chats in a chat project (28.55) share its one folder on its unborn
+    // `main`, so a separate branch or directory is refused before anything exists.
+    const chat = project.kind === 'chat';
+    if (
+      chat &&
+      (input.separate_branch === true ||
+        input.separate_worktree === true ||
+        input.branch !== undefined)
+    )
+      throw ApiError.badRequest(
+        'chat_project_shared',
+        'Chats in a chat project share its folder, so a separate branch or directory is not offered.',
+      );
     await this.deps.storage?.assertAdmission([...(this.deps.storagePaths ?? []), repo.path]);
 
     // A terminal session has no account/agent — it forks off into its own path
@@ -592,8 +605,9 @@ export class SessionService extends EventEmitter {
       );
     }
 
-    const separateBranch = input.separate_branch !== false;
-    const separateWorktree = input.separate_worktree !== false; // agents: own dir by default
+    // Agents get their own branch and directory by default, except in a chat project.
+    const separateBranch = !chat && input.separate_branch !== false;
+    const separateWorktree = !chat && input.separate_worktree !== false;
     const sessionId = randomUUID();
     // Before the worktree and the placement exist, so a refused floor leaves nothing behind.
     // The notice waits for the row: a create that fails later raises none.
@@ -644,14 +658,18 @@ export class SessionService extends EventEmitter {
     // be working in that same directory, so the prompt carries a concurrency
     // heads-up rather than going in bare. The launch text is the profile's
     // template (Settings → Sessions), falling back to the built-in default.
+    // A chat project's chats (28.55) are conversations, not tasks in a
+    // worktree: the first message goes alone, with neither text.
     const settings = this.deps.profiles.getSettings(project.profile_id);
-    const preamble = worktree.created
-      ? buildOnboardingPreamble(
-          settings.onboardingTemplate,
-          repo.onboarding_notes,
-          input.prompt ?? null,
-        )
-      : buildConcurrentWorktreeNote(settings.concurrentTemplate, input.prompt ?? null);
+    const preamble = chat
+      ? (input.prompt ?? '')
+      : worktree.created
+        ? buildOnboardingPreamble(
+            settings.onboardingTemplate,
+            repo.onboarding_notes,
+            input.prompt ?? null,
+          )
+        : buildConcurrentWorktreeNote(settings.concurrentTemplate, input.prompt ?? null);
     const launchOpts = {
       worktreePath: worktree.worktreePath,
       sessionId,

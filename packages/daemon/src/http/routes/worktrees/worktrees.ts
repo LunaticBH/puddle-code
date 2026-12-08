@@ -74,10 +74,10 @@ export function worktreeRoutes(deps: WorktreeDeps): Hono {
       // folder is created and checked again after the exclusion's wait for the
       // Git lock, and around the exclusive create.
       const target = attachmentRoot(deps, c);
-      await checkUploadsDir(target);
+      await checkUploadsDir(target.root);
       const exclusion = uploadsExclusion(deps, target);
       await exclusion.prepare();
-      const dir = await ensureUploadsDir(target);
+      const dir = await ensureUploadsDir(target.root);
       const name = `image-${suffix}`;
       const handle = await dir.create(name);
       try {

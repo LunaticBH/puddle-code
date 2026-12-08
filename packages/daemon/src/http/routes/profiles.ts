@@ -5,6 +5,7 @@ import {
   patchProfileRequestSchema,
   patchProfileSettingsRequestSchema,
   continuePromptRefusal,
+  chatProjectsRootRefusal,
   profileSettingsSchema,
   putUiStateRequestSchema,
   putUntitledRequestSchema,
@@ -250,6 +251,11 @@ export function profileRoutes(deps: {
         if (typeof patch.autoContinueTemplate === 'string') {
           const refusal = continuePromptRefusal(patch.autoContinueTemplate);
           if (refusal) throw ApiError.badRequest('invalid_continue_prompt', refusal);
+        }
+        // A chat folder the creation route would refuse is refused here too (28.55).
+        if (typeof patch.chatProjectsRoot === 'string') {
+          const refusal = chatProjectsRootRefusal(patch.chatProjectsRoot);
+          if (refusal) throw ApiError.badRequest('invalid_chat_projects_root', refusal);
         }
         const wasOpen = previous.allowSkipPermissions === true;
         const settings = deps.profiles.patchSettings(id, patch);

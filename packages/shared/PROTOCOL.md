@@ -74,6 +74,25 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.55** adds chat projects (chat mode C30). `projectSchema` gains `kind`,
+`code` or `chat`, defaulting to `code`, so a reply from an older daemon reads as a code
+project. The local/SSH route `POST /api/projects/chat` takes
+`createChatProjectRequestSchema`, `{profile_id, name, parent?, abbrev?, colour?}`, strict,
+with a name of 1 to 100 characters and no control characters. It answers 201 with the
+project. Without `parent` the folder goes under the profile setting `chatProjectsRoot`
+(default `~/puddle-chats`), which is created when missing, and an explicit `parent` must
+already exist. Refusals: 400 `invalid_parent` (not absolute or `~/`), 400 `parent_missing`,
+400 `chat_folder_forbidden` (inside the Puddle home, an account folder or any `.claude`
+folder), 409 `project_exists` and 409 `chat_folder_exists`, each before anything is
+written. The profile settings object gains the optional string `chatProjectsRoot`, and
+`PATCH /api/profiles/:id/settings` refuses an unusable one with 400
+`invalid_chat_projects_root` (`chatProjectsRootRefusal`). `POST /api/sessions` answers 400
+`chat_project_shared` for a separate branch, a separate directory or a `branch` in a chat
+project. In a chat project an attachment reply carries no `uploads_tracked`, since
+`uploads/` is not excluded there. Remote leases cannot create chat projects or change the
+setting: the connector has no row for the route, and profile access refuses both. Database
+migration 056 adds `projects.kind`. No runtime or remote-framing version changes.
+
 Application **28.54** adds the local/SSH route `GET` and `PUT
 /api/sessions/:id/agent-settings` (chat mode C29). The `GET` reply and the `PUT` reply are
 `agentSettingsSchema`, `{model, effort, choose, launch_options?}`, where `choose` is

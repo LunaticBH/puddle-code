@@ -83,6 +83,7 @@ export const SYNC_GROUPS: SyncGroup[] = [
       { key: 'transcriptRetentionDays', store: 'profileSettings' },
       { key: 'sharedAgentConfig', store: 'profileSettings' },
       // `autoContinue` stays host-local: it acts on this host's accounts.
+      // `chatProjectsRoot` stays host-local too: it names a folder on this host.
       { key: 'autoContinueTemplate', store: 'profileSettings' },
     ],
   },

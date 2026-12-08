@@ -99,6 +99,30 @@ export function continuePromptRefusal(text: string): string | null {
     : null;
 }
 
+/** Where new chat projects go when the profile names no `chatProjectsRoot` (SPEC §11). */
+export const DEFAULT_CHAT_PROJECTS_ROOT = '~/puddle-chats';
+
+/**
+ * Why a chat projects root cannot be used, or null when it can. The daemon
+ * expands `~` against its own home, so the browser accepts only `~`, `~/…`,
+ * an absolute POSIX path or an absolute Windows path, and refuses control
+ * characters. Checked when the setting is saved and again on creation.
+ */
+export function chatProjectsRootRefusal(text: string): string | null {
+  if (text.length === 0 || text.length > 4096)
+    return 'The chat folder must be a path of at most 4,096 characters.';
+  if (/\p{Cc}/u.test(text)) return 'The chat folder cannot hold control characters.';
+  const absolute =
+    text === '~' ||
+    /^~[/\\]/.test(text) ||
+    text.startsWith('/') ||
+    /^[A-Za-z]:[/\\]/.test(text) ||
+    text.startsWith('\\\\');
+  return absolute
+    ? null
+    : 'The chat folder must be an absolute path or start with ~/ for the host home.';
+}
+
 export const profileSchema = z.object({
   id: profileId,
   name: fsSafeName,
@@ -239,6 +263,13 @@ export const profileSettingsSchema = z.looseObject({
    * the settings route and the migration refuse it with `continuePromptRefusal`.
    */
   autoContinueTemplate: z.string().optional(),
+  /**
+   * Where new chat projects are created (28.55, SPEC §11). ABSENT falls back to
+   * `DEFAULT_CHAT_PROJECTS_ROOT`. A host path, so it is host-local and never
+   * synced. Not refined here, like `autoContinueTemplate`: the settings route
+   * and creation refuse an unusable value with `chatProjectsRootRefusal`.
+   */
+  chatProjectsRoot: z.string().optional(),
 });
 export type ProfileSettings = z.infer<typeof profileSettingsSchema>;
 
