@@ -1,3 +1,5 @@
+import { existsSync, watch } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startDaemon } from '../../../daemon/dist/daemon.js';
 
@@ -45,3 +47,18 @@ const daemon = await startDaemon({
 started.daemon = daemon;
 process.send?.({ port: daemon.port });
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, close);
+/**
+ * A daemon the harness did not start itself, such as one the helper starts detached, has no
+ * handle the harness holds. A file the harness writes in the test home asks it to run the same
+ * close, so cleanup never signals a recorded pid. Watched, never polled.
+ */
+const stopFile = process.env.PUDDLE_E2E_STOP_FILE;
+if (stopFile) {
+  if (dirname(stopFile) !== process.env.PUDDLE_HOME)
+    throw new Error('The stop file is not private');
+  const requested = () => {
+    if (existsSync(stopFile)) close();
+  };
+  watch(dirname(stopFile), requested).unref();
+  requested();
+}
