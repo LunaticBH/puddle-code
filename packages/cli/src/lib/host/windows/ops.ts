@@ -25,6 +25,7 @@ import { CliError, type Logger } from '../../types.js';
 import { repoSlug } from '../../version.js';
 import type { LogsOptions } from '../../logs.js';
 import { showWindowsLogs } from '../../windows-logs.js';
+import { readWindowsSupervisorMarker, type WindowsSupervisorMarker } from './marker.js';
 import { releaseRepositorySchema } from '@puddle/shared';
 
 /**
@@ -50,6 +51,11 @@ export interface WindowsHostOps {
    * cut short after `current` and the next install must finish it.
    */
   installationComplete(): Promise<boolean>;
+  /**
+   * The home's supervision marker with the daemon's Windows rules (marker.ts): `task`,
+   * `detached`, or null for none or any other value. Shut down reads it (P5b).
+   */
+  supervisorMarker(): Promise<WindowsSupervisorMarker | null>;
   /** Install the daemon component (installation/windows/install.ts). */
   installDaemon(opts: WindowsDaemonInstall): Promise<void>;
   /**
@@ -114,6 +120,7 @@ export function localWindowsOps(home: string): WindowsHostOps {
       installedWindowsVersion(layout.home, component === 'runtime' ? 'runtime-current' : 'current'),
     hasPersistentInstallation: async () => hasPersistentWindowsInstallation(layout.home),
     installationComplete: async () => windowsInstallationComplete(layout.home),
+    supervisorMarker: () => readWindowsSupervisorMarker(layout.marker),
     installDaemon: async (opts) => {
       const repository =
         opts.tarball !== undefined
