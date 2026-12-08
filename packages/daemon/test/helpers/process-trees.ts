@@ -280,7 +280,13 @@ export async function orphanServers(dir: string): Promise<WindowsProcess[]> {
     30_000,
     'the three servers',
   );
-  if ((await orphansOf(servers)).length !== 3) throw new Error('a server’s parent still runs');
+  // Each launcher exits after its server appears, and on a loaded machine not
+  // at once: wait for the three exits within a bound, never check them once.
+  try {
+    await waitUntil(async () => (await orphansOf(servers)).length === 3, 15_000, 'the launchers');
+  } catch {
+    throw new Error('a server’s parent still runs');
+  }
   return servers;
 }
 
