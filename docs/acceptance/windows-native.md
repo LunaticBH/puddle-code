@@ -3122,3 +3122,91 @@ watcher logged no window during this work.
 
 Not verified: nothing was run on Linux or macOS. No real task, WMI start or busy host pipe was
 exercised: the task start marks were checked only through the scripts' runs against fake cmdlets.
+
+### S4-9 Local Windows installer and the stable interpreter
+
+Built on `e3d8f91e` as two code commits. `17cf855a` adds the stable interpreter on the daemon side
+and `73adef91` the installer in the CLI. There is no wire change. The application protocol stays
+28.41 and the runtime protocol 1.3. The download, verify, extract, smoke and PE logic comes from the
+fork's `windows-install.ts` (`1dea67c4`, `8903cfe4`, `d7ea5057`), and the rule that leaves a daemon
+another launcher started from `cf6b8db3`, `84a20af1` and `9d9c520a`. They were rebuilt on the stage
+4 lock, generations, receipt and junction selectors.
+
+- CLI: `installation/windows/install.ts` runs `puddle install daemon[@version]` in process on a
+  Windows machine. It checks the removal fence, a fork-era home and the marker before the install
+  lock and again under it. It refuses a fork-era logon task outside the test seam. It stages the
+  release zip and `SHA256SUMS`, or a `--tarball` zip with its optional `.sha256`, under
+  `cache\install`. It extracts with System32 `tar.exe` using ASCII paths relative to the home. It
+  checks `bin\node.exe`'s PE machine and moves the tree to a fresh `bin\versions\<V>~<generation>`.
+  It smoke-tests `puddled` (and `puddler` when the home has no runtime yet) hidden with that tree's
+  own `node.exe`. It writes the receipt, publishes `runtime-current` only when absent, then
+  `current`, registers the logon task and writes the marker last.
+- A generation that no selector names is removed when the install fails. A selected generation of
+  the same release whose smoke passes is reused, unless forced. A running daemon of the requested
+  release is left running. One of another release refuses the install before any write.
+- `installation/windows/pipes.ts` probes the home's host pipe with a challenge. A wrong or
+  unparsable proof rotates the nonce under the lock. A pipe that stays silent refuses the install.
+- After the lock is released the daemon is started once through the selected release's
+  `host-update.mjs --start-daemon`. Its proof is awaited and the start is never repeated.
+- `host/windows/ops.ts` adds `windowsOps(transport)`. It is null for every POSIX transport. A local
+  Windows transport gets the in-process operations, and a Windows SSH host is refused until S4-14.
+  `Transport` gains an optional `hostPlatform`. Guards come before the POSIX lines in
+  `bootstrap.ts`, `host/presence.ts`, `host/start.ts`, `host/helper.ts` and `cli/manage.ts`.
+  `releases.ts` names Windows zips. `component-versions.ts` reads Windows selectors through
+  `readSelector`.
+- Refused on a Windows machine with fixed messages: `puddle upgrade daemon` and `runtime` (S4-12), a
+  runtime-only install, a URL `--tarball`, staged updates and `runHostInstaller`. A bare
+  `puddle upgrade` still skips the host components there.
+- Daemon: `agents/stable-node.ts` returns `<home>\bin\current\bin\node.exe` on win32 when the
+  writer's canonical `node.exe` is `<home>\bin\versions\<generation>\bin\node.exe` and the home's
+  `bin\current` selects a release with a `node.exe`. Otherwise it returns `execPath`. The managed
+  and Claude hook writers, the status line, `refreshClaudeTurnHooks` and the code run wrapper use
+  it as their default.
+
+Tests:
+
+- `cli/test/installation/windows-installer-units.test.ts`, every OS (16 cases): `windowsOps` null
+  for POSIX transports, archive names, ASCII tar arguments, the PE check, the smoke line, local
+  `.sha256` checks and downloads with an injected fetch.
+- `cli/test/installation/windows-installer.test.ts`, Windows only because the lock and junctions
+  exist only there (21 cases and 1 opt-in). Fixture zips are built with System32 `tar.exe` in
+  temporary homes, with the `session` seam and a PowerShell runner that throws. It covers a fresh
+  install, `.sha256` checks, a local HTTP server with a wrong checksum, reuse and a forced
+  reinstall, a held lock, an interruption at each publication step repaired by the next install, a
+  selector change left half done, a fork-era home, the removal fence, a squatter pipe rotated away,
+  a silent holder, a running daemon of the same and of another release, one start and its timeout,
+  another machine's build and a wrong runtime in the manifest. One case runs the real `node.exe`
+  smoke. The opt-in case installs the S4-6 zip named by `PUDDLE_TEST_WINDOWS_ZIP`.
+- `daemon/test/agents/stable-node.test.ts` (6 cases): the path match on every OS, and on Windows a
+  temporary home with a junction, an absent selector and a release with no `node.exe`.
+- `daemon/test/agents/windows-hook-commands.test.ts` now runs its real block twice: once with a
+  copied Node as in stage 3 and once with the installed junction path. Both pass through cmd.exe,
+  Windows PowerShell and Git Bash.
+- `cli/test/cli/manage-upgrade-windows.test.ts` adds the `upgrade daemon` and `runtime` refusals.
+  `cli/test/transport/local.test.ts` replaced its S4-1 case that expected the installed-version read
+  to refuse on Windows. It now reads a temporary home natively and checks that nothing is spawned.
+- The two CLI files joined the CLI list (51 files). The daemon file joined the daemon gate and its
+  mirror (346 files).
+
+Gates run on Windows: typecheck, lint and build pass. The shared tests pass (61 files, 547 passed,
+16 skipped). The daemon gate passed in three parts: 116 files and 883 passed, then 115 files and
+1015 passed. The third part failed twice under load from another session's WSL work. The first run
+failed in `huddle/triggers/custom/worker` (a 60 s timeout). The second failed there and in
+`huddle/triggers/git/reconcile` and `runtime/windows-daemon` (a 409 `runtime_stop_unconfirmed`).
+The three passed alone (11 passed, 1 skipped), and the third part then passed (115 files, 831
+passed). The CLI list's first part first failed in `cli/manage-upgrade-windows`, because a bare
+upgrade read the home through the new seam. After the fix both parts passed (26 files and 262
+passed, then 25 files and 213 passed, the second after `transport/local` was updated). The
+connector list passed (10 files, 52 tests). `component-versions.test.ts` is not in the CLI list and
+fails two cases on Windows before and after this package, because its fixture makes a POSIX
+symlink. No test process was left running, and the window watcher logged no window during this
+work.
+
+Not verified: nothing was run on Linux or macOS. No logon task was registered and no daemon was
+started by the installer for real: the start went through an injected seam. Nothing was downloaded
+from a real release. The opt-in S4-6 zip case was not run, since no zip was built for it.
+
+Manual steps left: build the S4-6 zip and run the opt-in case with `PUDDLE_TEST_WINDOWS_ZIP`. On a
+real Windows account, with the window watcher on, run `puddle install daemon --tarball <zip>`,
+then check the logon task, the junctions and that the daemon starts with no window. Log off and on
+and see the task start it again. Check that a Claude session's hooks name `bin\current\bin\node.exe`.
