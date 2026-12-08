@@ -117,6 +117,8 @@ export class FrontendShutdown {
    */
   daemonStop(): Promise<FrontendDaemonStop> {
     if (!this.supported()) return Promise.resolve('unsupported');
+    // The helper verbs and markers below are POSIX. A Windows host is never offered a stop.
+    if (this.transport.hostPlatform === 'win32') return Promise.resolve('unsupported');
     if (this.options.lease) return Promise.resolve('attached');
     if (this.marker) return this.marker.value;
     const entry: MarkerRead = {

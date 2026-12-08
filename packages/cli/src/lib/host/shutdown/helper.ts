@@ -47,6 +47,8 @@ export function selectedShutdownHelper(transport: Transport): ShutdownHelper {
     input: string,
   ) => {
     const attempt = frontendShutdownAcceptedSchema.shape.attempt_id.parse(input);
+    // These verbs run a POSIX command line. A Windows host has no such helper yet.
+    if (transport.hostPlatform === 'win32') throw new UnsupportedShutdownHelper();
     // An older selected release must never receive a management flag it does not know.
     // Read each time: an update can change the selected release under a running frontend.
     const capabilities = await selectedHostCapabilities(transport).catch(() => null);

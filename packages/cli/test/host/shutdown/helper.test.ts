@@ -51,3 +51,12 @@ it('reads only a strict, bounded result for the same attempt', async () => {
   await expect(selectedShutdownHelper(f.transport).inspect('$(id)')).rejects.toThrow();
   expect(f.exec).not.toHaveBeenCalled();
 });
+
+it('refuses a Windows host before running any command', async () => {
+  const f = transport(PROTOCOL_VERSION, () => JSON.stringify(servicesResult(randomUUID())));
+  const windows = { ...f.transport, kind: 'local', hostPlatform: 'win32' } as Transport;
+  const helper = selectedShutdownHelper(windows);
+  for (const run of [helper.inspect, helper.stop, helper.withdraw])
+    await expect(run(randomUUID())).rejects.toBeInstanceOf(UnsupportedShutdownHelper);
+  expect(f.exec).not.toHaveBeenCalled();
+});

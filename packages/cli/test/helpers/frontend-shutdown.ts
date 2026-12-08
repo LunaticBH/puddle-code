@@ -198,6 +198,8 @@ export async function frontendShutdownFixture(
     marker?: string | null;
     application?: { major: number; minor: number };
     engine?: Partial<FrontendShutdownOptions>;
+    /** The platform the transport reports for the host. */
+    hostPlatform?: NodeJS.Platform;
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-shutdown-frontend-'));
@@ -286,6 +288,7 @@ export async function frontendShutdownFixture(
   const transport: Transport = {
     kind: 'local',
     label: 'fixture-host',
+    ...(options.hostPlatform ? { hostPlatform: options.hostPlatform } : {}),
     exec,
     openChannel: () => connect(ipcPath(home, 'host')),
     readFile: vi.fn(async (path: string) =>
