@@ -138,6 +138,15 @@ export const frontendShutdownRequestSchema = z.strictObject({
   consented,
 });
 
+/** "Cancel the earlier shut down": abandon an attempt before its services step began. */
+export const frontendShutdownAbandonSchema = z.strictObject({ abandon: z.uuid() });
+
+/** The body of POST /frontend/shutdown: a reviewed stop, or an abandon. */
+export const frontendShutdownPostSchema = z.union([
+  frontendShutdownRequestSchema,
+  frontendShutdownAbandonSchema,
+]);
+
 /** The 202 reply, sent only after the daemon accepted the attempt. */
 export const frontendShutdownAcceptedSchema = z.strictObject({ attempt_id: z.uuid() });
 
@@ -232,6 +241,7 @@ export type HostShutdownReply = z.infer<typeof hostShutdownReplySchema>;
 export type FrontendDaemonStop = z.infer<typeof frontendDaemonStopSchema>;
 export type FrontendShutdownReview = z.infer<typeof frontendShutdownReviewSchema>;
 export type FrontendShutdownRequest = z.infer<typeof frontendShutdownRequestSchema>;
+export type FrontendShutdownPost = z.infer<typeof frontendShutdownPostSchema>;
 export type FrontendShutdownProgress = z.infer<typeof frontendShutdownProgressSchema>;
 export type HostShutdownServicesResult = z.infer<typeof hostShutdownServicesResultSchema>;
 export type HostShutdownServiceAction = z.infer<typeof hostShutdownServiceActionSchema>;

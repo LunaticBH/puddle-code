@@ -91,7 +91,7 @@ withheld as for updates. The review never carries paths, PIDs or service definit
 `attached` or `unsupported`), and `frontendStatusQuerySchema` allows `probe=1`. The
 frontend route `/frontend/shutdown` uses `frontendShutdownReviewSchema`,
 `frontendShutdownQuerySchema`, `frontendShutdownRequestSchema`,
-`frontendShutdownAcceptedSchema` and `frontendShutdownProgressSchema`.
+`frontendShutdownAcceptedSchema` and `frontendShutdownProgressSchema`. `POST /frontend/shutdown` takes `frontendShutdownPostSchema`, either the request or the strict `frontendShutdownAbandonSchema` (`{abandon: attempt_id}`). After `services-stopping`, the daemon accepts `abandon` only on the attempt's own channel and answers `rejected` elsewhere.
 `hostShutdownServicesResultSchema` (from `--inspect-shutdown` and `--stop-services`) and
 `hostShutdownRestoreResultSchema` (from `--start-daemon`) are the host helper's private
 output and never reach a browser. Two WS server messages, `{t:'host-stopping', attempt_id}` and

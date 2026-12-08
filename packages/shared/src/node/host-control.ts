@@ -96,6 +96,7 @@ export class HostControlClient implements ConnectionAuthority {
   private until = 0;
   private channel: Duplex | null = null;
   private stopped = false;
+  private paused = false;
   private connecting = false;
   private readonly resources = new Map<string, () => void>();
   private readonly listeners = new Set<() => void>();
@@ -135,14 +136,26 @@ export class HostControlClient implements ConnectionAuthority {
     this.timer = setInterval(() => {
       if (this.channel && performance.now() >= this.until)
         this.lose(this.channel, 'upstream_expired');
-      if (this.automatic && !this.channel && !this.connecting && !this.stopped)
+      if (this.automatic && !this.channel && !this.connecting && !this.stopped && !this.paused)
         void this.establish().catch(() => {});
     }, 1000);
     this.timer.unref();
   }
   setTransportAvailable(available: boolean): void {
     if (!available && this.channel) this.lose(this.channel);
-    if (available && !this.stopped) void this.establish().catch(() => {});
+    if (available && !this.stopped && !this.paused) void this.establish().catch(() => {});
+  }
+  /**
+   * After a Shut down on request (28.57): stop re-establishing by itself. An explicit
+   * establish() still makes one attempt. Nothing resumes on a timer.
+   */
+  pause(): void {
+    this.paused = true;
+  }
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    if (!this.stopped) void this.establish().catch(() => {});
   }
   /** Run after every replacement control generation before reopening the gateway. */
   setVerifier(verifier: () => Promise<void>): void {

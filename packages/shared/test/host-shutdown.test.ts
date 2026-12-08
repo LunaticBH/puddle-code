@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   controlRequestSchema,
   controlResponseSchema,
+  frontendShutdownPostSchema,
   frontendShutdownProgressSchema,
   frontendShutdownRequestSchema,
   frontendShutdownReviewSchema,
@@ -191,6 +192,49 @@ describe('HostControlClient.hostShutdown', () => {
     profile.version = { version: '0.4.0', protocol: { major: 28, minor: 57 } };
     await expect(profile.hostShutdown({ action: 'review' })).rejects.toThrow('unavailable');
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('HostControlClient.pause', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('opens no channel while paused until an explicit establishment or resume', async () => {
+    vi.useFakeTimers();
+    const open = vi.fn(async (): Promise<PassThrough> => {
+      throw new Error('daemon stopped');
+    });
+    const client = new HostControlClient(open, true);
+    cleanups.push(() => client.close());
+    client.pause();
+    await vi.advanceTimersByTimeAsync(30_000);
+    client.setTransportAvailable(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).not.toHaveBeenCalled();
+    // The explicit probe makes exactly one attempt and leaves the client paused.
+    await expect(client.establish()).rejects.toThrow('daemon stopped');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(open).toHaveBeenCalledOnce();
+    client.resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(open).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('frontend abandon body', () => {
+  it('names only the earlier attempt', () => {
+    const abandon = { abandon: randomUUID() };
+    expect(frontendShutdownPostSchema.parse(abandon)).toEqual(abandon);
+    const request = {
+      review_id: randomUUID(),
+      fingerprint: 'f',
+      attempt_id: randomUUID(),
+      consented: [],
+    };
+    expect(frontendShutdownPostSchema.parse(request)).toEqual(request);
+    expect(() => frontendShutdownPostSchema.parse({ ...abandon, consented: [] })).toThrow();
+    expect(() => frontendShutdownPostSchema.parse({ abandon: 'not-a-uuid' })).toThrow();
   });
 });
 

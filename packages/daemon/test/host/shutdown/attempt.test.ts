@@ -319,7 +319,25 @@ it('lifts the fence when the engine channel closes before services-stopping', as
   expect(f.notices).toEqual([]);
 });
 
-it('announces host-stopping only on services-stopping, and abandon from any channel lifts it', async () => {
+it('refuses abandon from another channel once the services step began', async () => {
+  const f = fixture(['agent']);
+  const attempt = await f.settle(await f.start(await f.review()));
+  const id = attempt.attempt_id;
+  await f.run({ action: 'services-stopping', attempt_id: id });
+  // "Cancel the earlier shut down" applies only before the services step.
+  expect(await f.run({ action: 'abandon', attempt_id: id }, {})).toEqual({
+    kind: 'error',
+    code: 'rejected',
+  });
+  expect(f.fences[0]!.lifted).toBe(false);
+  expect(f.notices).toEqual([`stopping ${id}`]);
+  // The engine's own abandon, after its services step failed, still lifts it.
+  expect(await f.run({ action: 'abandon', attempt_id: id })).toMatchObject({ kind: 'attempt' });
+  expect(f.fences[0]!.lifted).toBe(true);
+  expect(f.notices).toEqual([`stopping ${id}`, `cancelled ${id}`]);
+});
+
+it('announces host-stopping only on services-stopping, and the engine abandon lifts it', async () => {
   const f = fixture(['agent']);
   const attempt = await f.settle(await f.start(await f.review()));
   const id = attempt.attempt_id;
@@ -335,10 +353,10 @@ it('announces host-stopping only on services-stopping, and abandon from any chan
   await f.run({ action: 'services-stopping', attempt_id: id });
   expect(f.notices).toEqual([`stopping ${id}`]);
   expect(f.fences[0]!.lifted).toBe(false);
-  // Abandon may come from another channel, for example after the services step failed.
-  expect(await f.run({ action: 'abandon', attempt_id: id }, {})).toMatchObject({ kind: 'attempt' });
+  // The engine abandons on its own channel when its services step failed.
+  expect(await f.run({ action: 'abandon', attempt_id: id })).toMatchObject({ kind: 'attempt' });
   expect(f.fences[0]!.lifted).toBe(true);
-  await f.run({ action: 'abandon', attempt_id: id }, {});
+  await f.run({ action: 'abandon', attempt_id: id });
   f.shutdown.release(f.channel);
   expect(f.notices).toEqual([`stopping ${id}`, `cancelled ${id}`]);
 });

@@ -158,6 +158,10 @@ export class HostShutdown {
       case 'abandon': {
         const attempt = this.attempts.get(command.attempt_id);
         if (!attempt) return { kind: 'error', code: 'rejected' };
+        // Once its services step began, only the engine's own channel may withdraw it.
+        // Its loss already lifted the fence, so a later abandon from elsewhere is harmless.
+        if (attempt.servicesStopping && attempt.channel !== channel && !attempt.channelLost)
+          return { kind: 'error', code: 'rejected' };
         attempt.abandoned = true;
         this.lift(attempt);
         this.cancel(attempt);
