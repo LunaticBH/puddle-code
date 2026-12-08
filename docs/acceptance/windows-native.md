@@ -3585,3 +3585,53 @@ passed in two parts (287 tests with 2 skipped, and 302). The connector list pass
 three e2e files passed. No process naming a scratch directory was left, and the window watcher log
 still holds only its first line. Nothing ran on Linux or macOS; a partial selection on a real
 home was exercised only through the injected steps.
+
+### Re-checks of S4-10, S4-11 and S4-12 (2026-12-08)
+
+Run after the three packages and all their review fixes, on the finished tip `b6bcb71d`.
+
+Windows, on this machine at `b6bcb71d`:
+
+- The daemon gate list and its mirror are identical and sorted (348 files).
+- Typecheck, lint and build pass.
+- The shared tests pass (61 files, 547 tests passed, 16 skipped).
+- The daemon gate passed in three parts at its first run: 116 files and 883 tests (40 skipped), 116
+  files and 1018 tests (14 skipped), 116 files and 843 tests (48 skipped).
+- `windows-pty-teardown.test.ts` passed alone (24 of 24).
+- The four script self-tests pass (29 cases).
+- The CLI list passed in two parts (62 files, 287 tests with 2 skipped and 302 tests). The connector
+  list passed (10 files, 52 tests).
+- The CLI e2e list has three files now. Each was run alone with its own config
+  (`vitest.e2e.config.ts`, from `packages/cli`) and passed: `windows-local` in 52 s,
+  `windows-removal` in 73 s and `windows-upgrade` in 42 s. Each uses a temporary home and profile
+  with an environment built from nothing, and the session supervision seam, so no logon task is
+  registered.
+- No scheduled task whose name or action names Puddle exists on this machine after the runs, and
+  no Puddle or test process was left running.
+- The window watcher started at 07:08 on 2026-12-08 wrote no line during the build or these runs.
+
+Linux, Ubuntu 24.04 under WSL2, run by the build's Linux check after each package: install,
+typecheck, lint and build pass each time. The whole suite in five shards failed only in files of
+the recorded baseline or its timing classes. After S4-10: 5 failing files of 869 and 6 failing
+tests (6195 passed). After S4-11: 4 failing files of 873 and 5 failing tests (6217 passed). After
+S4-12, at `b6bcb71d`: 9 failing files of 877 and 10 failing tests (6727 passed). The files there
+were `web test/ports/forward-link`, `huddle/authoring/executable`,
+`updates/continuity/legacy-transition`, `runtime/lifecycle/terminal-launch`,
+`runtime/lifecycle/agent-launch`, `huddle/operations/spawns/feedback`, and
+`huddle/controller/updates`, `removal` and `adoption`, the last three on `database is locked` in
+the host ledger (`runtime/resources/host/ledger.ts`), which no package of this batch touches.
+`huddle/controller/updates` passed alone 4 times of 6 on this tip and 4 of 6 on the tip before the
+package. `removal` and `adoption` were then run alone together three times at `b6bcb71d`: they
+passed twice and failed once, both on the same locked ledger.
+
+The script tests pass under `node --test` on Linux at `b6bcb71d` (29 of 29).
+
+Read by hand before the push: how a Windows frontend is stopped and proven to be the recorded one
+(`cli/src/cli/detach.ts`, `registry.ts`), the three fixed Task Scheduler scripts
+(`daemon/src/host/removal/windows/task.ts`), the upgrade orchestration
+(`cli/src/lib/installation/windows/upgrade.ts`) and what the three e2e files start and stop.
+
+Not covered: no real logon task was exported, deleted or registered, and nothing was started by
+Task Scheduler. Every e2e home is supervised through the session seam. No published release was
+downloaded: the archives were development zips built on this machine. The manual steps listed
+under S4-10, S4-11 and S4-12 remain.
