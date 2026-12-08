@@ -1,0 +1,373 @@
+import { describe, expect, it } from 'vitest';
+import {
+  PROTOCOL_VERSION,
+  hostShutdownOwnerReasonSchema,
+  sessionSchema,
+  type FrontendShutdownProgress,
+  type HostShutdownOwner,
+  type Session,
+} from '@puddle/shared';
+import {
+  cachedInventory,
+  consentedSessions,
+  reviewedInventory,
+  type InventoryNames,
+} from '../../src/features/host-shutdown/inventory';
+import {
+  COPY,
+  daemonWorkLine,
+  refusalLine,
+  serviceLine,
+  supervisionLine,
+  survivorLine,
+} from '../../src/features/host-shutdown/copy';
+import {
+  shutdownOutcome,
+  shutdownSteps,
+  stoppedLine,
+} from '../../src/features/host-shutdown/progress';
+import { cachedRefusal, shutdownOffered } from '../../src/features/host-shutdown/offer';
+
+const ME = '0000000001';
+const OTHER = '0000000009';
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+function session(n: number, fields: Partial<Session>): Session {
+  return sessionSchema.parse({
+    id: id(n),
+    project_id: '0000000002',
+    account_id: null,
+    worktree_path: '/w',
+    base_branch: 'main',
+    branch: 'main',
+    separate_branch: false,
+    kind: 'agent',
+    agent_type: 'claude-code',
+    agent_session_ref: null,
+    title: `Session ${n}`,
+    status: 'waiting_input',
+    skip_permissions: false,
+    created_at: '2026-12-08T00:00:00.000Z',
+    updated_at: '2026-12-08T00:00:00.000Z',
+    last_activity_at: '2026-12-08T00:00:00.000Z',
+    ...fields,
+  });
+}
+
+const names: InventoryNames = {
+  currentProfile: ME,
+  session: (sessionId) => (sessionId === id(99) ? null : `Name ${sessionId.slice(-2)}`),
+  project: (projectId) =>
+    projectId === '0000000002'
+      ? { name: 'puddle', profile: ME }
+      : projectId === '0000000003'
+        ? { name: 'website', profile: OTHER }
+        : null,
+  profile: (profileId) => (profileId === OTHER ? 'Work' : profileId === ME ? 'Preview' : null),
+};
+
+function owner(n: number, fields: Partial<HostShutdownOwner>): HostShutdownOwner {
+  return {
+    session_id: id(n),
+    profile_id: ME,
+    project_id: '0000000002',
+    kind: 'agent',
+    title: `Owner ${n}`,
+    status: 'waiting_input',
+    working: false,
+    agent_hint: null,
+    huddle_lifecycle: null,
+    blocker: null,
+    ...fields,
+  };
+}
+
+describe('the dialog opens from the window’s cached sessions', () => {
+  it('names working agents, terminals with an agent hint, and the rest, reading nothing', () => {
+    const inventory = cachedInventory(
+      [
+        session(1, { status: 'running' }),
+        session(2, { status: 'starting' }),
+        session(3, { status: 'waiting_input' }),
+        session(4, { kind: 'terminal', agent_type: null, detected_agent_type: 'codex' }),
+        session(5, { kind: 'terminal', agent_type: null, status: 'running' }),
+        session(6, { kind: 'huddle', agent_type: null, status: 'running' }),
+        session(7, { status: 'exited' }),
+        session(8, { status: 'interrupted' }),
+        session(10, { status: 'archived' }),
+        session(11, { project_id: '0000000003', status: 'waiting_input' }),
+        session(12, { project_id: '0000000004', kind: 'terminal', agent_type: null }),
+        // Another profile's working agent is still the one question.
+        session(13, { project_id: '0000000003', status: 'running' }),
+      ],
+      names,
+    );
+    expect(inventory.workingAgents.map((row) => row.id)).toEqual([id(1), id(2), id(13)]);
+    expect(inventory.workingTerminals.map((row) => row.id)).toEqual([id(4)]);
+    expect(inventory.running.map((row) => row.id)).toEqual([id(3), id(5), id(6)]);
+    expect(inventory.others).toEqual([
+      {
+        profile: 'Work',
+        rows: [{ id: id(11), name: 'Name 11', project: 'website', kind: 'agent', note: null }],
+      },
+      {
+        profile: 'Other profiles',
+        rows: [{ id: id(12), name: 'Name 12', project: null, kind: 'terminal', note: null }],
+      },
+    ]);
+    expect(inventory.terminals).toBe(true);
+    expect(inventory.empty).toBe(false);
+    expect(inventory.workingAgents[0]).toEqual({
+      id: id(1),
+      name: 'Name 01',
+      project: 'puddle',
+      kind: 'agent',
+      note: null,
+    });
+  });
+
+  it('says nothing is running when no session is live', () => {
+    const inventory = cachedInventory([session(1, { status: 'exited' })], names);
+    expect(inventory.empty).toBe(true);
+    expect(inventory.terminals).toBe(false);
+    expect(cachedInventory(undefined, names).empty).toBe(true);
+  });
+});
+
+describe('the review refines the dialog in place', () => {
+  it('consents to exactly the working sessions it shows, with notes for the rest', () => {
+    const inventory = reviewedInventory(
+      [
+        owner(6, { kind: 'huddle', huddle_lifecycle: 'armed' }),
+        owner(1, { status: 'running', working: true }),
+        owner(4, { kind: 'terminal', working: true, agent_hint: 'claude-code' }),
+        owner(3, { blocker: 'unsaved' }),
+        owner(11, { profile_id: OTHER, project_id: '0000000003' }),
+        owner(99, { title: 'From the daemon' }),
+      ],
+      names,
+    );
+    expect(consentedSessions(inventory)).toEqual([id(1), id(4)]);
+    expect(inventory.running).toEqual([
+      {
+        id: id(6),
+        name: 'Name 06',
+        project: 'puddle',
+        kind: 'huddle',
+        note: 'armed: its triggers stop firing',
+      },
+      {
+        id: id(3),
+        name: 'Name 03',
+        project: 'puddle',
+        kind: 'agent',
+        note: 'still saving, left running',
+      },
+      { id: id(99), name: 'From the daemon', project: 'puddle', kind: 'agent', note: null },
+    ]);
+    expect(inventory.others).toEqual([
+      {
+        profile: 'Work',
+        rows: [{ id: id(11), name: 'Name 11', project: 'website', kind: 'agent', note: null }],
+      },
+    ]);
+    expect(inventory.terminals).toBe(true);
+  });
+});
+
+describe('wording', () => {
+  it('words every owner reason the daemon can send, and falls back for an unknown one', () => {
+    for (const reason of hostShutdownOwnerReasonSchema.options) {
+      const line = survivorLine(reason, 'Fix the build');
+      expect(line.length, reason).toBeGreaterThan(20);
+      expect(line).not.toMatch(/undefined|null/);
+    }
+    expect(survivorLine('unconsented_work', 'Fix the build')).toBe(
+      'Fix the build started working after you reviewed. It was left running.',
+    );
+    expect(survivorLine('a_reason_from_later', null)).toBe(
+      'A session was not stopped. It was left running.',
+    );
+    expect(serviceLine('daemon', 'a_reason_from_later')).toBe(
+      'The daemon was not stopped. It was left running.',
+    );
+    expect(serviceLine('connector', 'service_reply_lost')).toBe(
+      'Remote access: the stop was sent but not confirmed. Puddle will not send it again.',
+    );
+    expect(refusalLine('something_new')).toBe(
+      'Shut down is not available now. Nothing was stopped.',
+    );
+  });
+
+  it('counts daemon-owned work in one line, or none', () => {
+    expect(daemonWorkLine({ kernels: 0, programmes: 0, compilations: 0, terminals: 0 })).toBe(null);
+    expect(daemonWorkLine({ kernels: 1, programmes: 0, compilations: 0, terminals: 0 })).toBe(
+      '1 notebook kernel is interrupted and not replayed.',
+    );
+    expect(daemonWorkLine({ kernels: 2, programmes: 1, compilations: 3, terminals: 0 })).toBe(
+      '2 notebook kernels, 1 running programme and 3 compilation watches are interrupted and not replayed.',
+    );
+  });
+
+  it('says how the daemon comes back by supervisor, or nothing until it is known', () => {
+    expect(supervisionLine('attached', undefined)).toMatch(/stops with this connection/);
+    expect(supervisionLine('service', 'systemd')).toMatch(/next boot or launch/);
+    expect(supervisionLine('service', 'launchd')).toMatch(/next login or launch/);
+    expect(supervisionLine('service', undefined)).toBeNull();
+  });
+});
+
+const progress = (fields: Partial<FrontendShutdownProgress>): FrontendShutdownProgress => ({
+  attempt_id: id(50),
+  phase: 'stopping_sessions',
+  stopped: [],
+  not_stopped: [],
+  ...fields,
+});
+
+describe('progress', () => {
+  it('ticks Sessions, Remote access and Daemon as each completes', () => {
+    const states = (phase: FrontendShutdownProgress['phase'], connector = true) =>
+      shutdownSteps(phase, connector).map((step) => `${step.label}:${step.state}`);
+    expect(states('checking')).toEqual([
+      'Sessions:active',
+      'Remote access:waiting',
+      'Daemon:waiting',
+    ]);
+    expect(states('stopping_connector')).toEqual([
+      'Sessions:done',
+      'Remote access:active',
+      'Daemon:waiting',
+    ]);
+    expect(states('stopping_daemon', false)).toEqual(['Sessions:done', 'Daemon:active']);
+    expect(states('stopped')).toEqual(['Sessions:done', 'Remote access:done', 'Daemon:done']);
+  });
+
+  it('names each survivor and keeps the services running and visible', () => {
+    const outcome = shutdownOutcome(
+      progress({
+        phase: 'incomplete',
+        stopped: [{ what: 'session', session_id: id(1) }],
+        not_stopped: [
+          { what: 'session', session_id: id(3), reason: 'unconsented_work' },
+          { what: 'session', session_id: id(4), reason: 'stop_unconfirmed' },
+        ],
+      }),
+      (sessionId) => (sessionId === id(3) ? 'Fix the build' : null),
+    );
+    expect(outcome).toEqual({
+      view: 'incomplete',
+      lines: [
+        'Fix the build started working after you reviewed. It was left running.',
+        'A session was asked to stop but has not confirmed. Its conversation is saved. Check it, then shut down again.',
+        COPY.neverKilled,
+        COPY.servicesKept,
+      ],
+    });
+  });
+
+  it('says remote access stays off when the daemon stop was sent but not confirmed', () => {
+    const outcome = shutdownOutcome(
+      progress({
+        phase: 'incomplete',
+        stopped: [{ what: 'session', session_id: id(1) }, { what: 'connector' }],
+        not_stopped: [{ what: 'daemon', reason: 'service_reply_lost' }],
+        connector_restore: 'pending',
+      }),
+      () => null,
+    );
+    expect(outcome).toEqual({
+      view: 'incomplete',
+      lines: [
+        'The daemon: the stop was sent but not confirmed. Puddle will not send it again.',
+        'Remote access was stopped and stays off until Puddle is next started after a shut down, or the host restarts.',
+      ],
+    });
+  });
+
+  it('keeps the daemon visible when the connector stopped and the daemon stop was never sent', () => {
+    const outcome = shutdownOutcome(
+      progress({
+        phase: 'incomplete',
+        stopped: [{ what: 'connector' }],
+        not_stopped: [{ what: 'daemon', reason: 'changed' }],
+      }),
+      () => null,
+    );
+    expect(outcome.view === 'incomplete' && outcome.lines.at(-1)).toBe(COPY.daemonKept);
+  });
+
+  it('reports a refusal, a stop and the steps still running', () => {
+    expect(
+      shutdownOutcome(
+        progress({ phase: 'refused', not_stopped: [{ what: 'daemon', reason: 'busy' }] }),
+        () => null,
+      ),
+    ).toEqual({ view: 'refused', line: 'Puddle is preparing an update. Try again shortly.' });
+    expect(
+      shutdownOutcome(
+        progress({
+          phase: 'stopped',
+          stopped: [
+            { what: 'session', session_id: id(1) },
+            { what: 'session', session_id: id(2) },
+            { what: 'connector' },
+            { what: 'daemon' },
+          ],
+        }),
+        () => null,
+      ),
+    ).toEqual({ view: 'stopped', sessions: 2, connector: true });
+    expect(shutdownOutcome(progress({ phase: 'stopping_daemon' }), () => null)).toEqual({
+      view: 'stopping',
+    });
+    expect(stoppedLine(2, true)).toBe('Stopped 2 sessions, remote access and the daemon.');
+    expect(stoppedLine(0, false)).toBe('Stopped the daemon.');
+  });
+});
+
+describe('where it is offered', () => {
+  const at = { major: 28, minor: 57 };
+  it('offers it only locally, at the feature floor, where the frontend can stop the daemon', () => {
+    expect(at).toEqual({ major: PROTOCOL_VERSION.major, minor: 57 });
+    const offered = (fields: Partial<Parameters<typeof shutdownOffered>[0]>) =>
+      shutdownOffered({
+        remote: false,
+        protocol: at,
+        status: { daemon_stop: 'service' },
+        ...fields,
+      });
+    expect(offered({})).toBe(true);
+    expect(offered({ status: { daemon_stop: 'attached' } })).toBe(true);
+    expect(offered({ remote: true })).toBe(false);
+    expect(offered({ protocol: { major: 28, minor: 56 } })).toBe(false);
+    expect(offered({ protocol: undefined })).toBe(false);
+    // nohup and none hosts, and a frontend older than the capability.
+    expect(offered({ status: { daemon_stop: 'unsupported' } })).toBe(false);
+    expect(offered({ status: {} })).toBe(false);
+    expect(offered({ status: undefined })).toBe(false);
+  });
+
+  it('refuses at once only for a dispatched update that has not ended', () => {
+    const status = (dispatched: boolean, phase: string) => ({
+      result: {
+        ok: true as const,
+        operation: {
+          id: id(70),
+          revision: 1,
+          created_at: '2026-12-08T00:00:00.000Z',
+          updated_at: '2026-12-08T00:00:00.000Z',
+          phase,
+          targets: { daemon: true, runtime: false },
+          staged: true,
+          dispatched,
+          message: null,
+        },
+      },
+    });
+    expect(cachedRefusal(status(true, 'applying') as never)).toBe('update_in_progress');
+    expect(cachedRefusal(status(false, 'approved') as never)).toBeNull();
+    expect(cachedRefusal(status(true, 'complete') as never)).toBeNull();
+    expect(cachedRefusal(undefined)).toBeNull();
+  });
+});

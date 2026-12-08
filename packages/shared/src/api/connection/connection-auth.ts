@@ -124,5 +124,6 @@ export const browserAuthorityStateSchema = z.object({
   browsers: z.array(browserRecordSchema),
   proxies: z.array(proxyRecordSchema),
 });
+export type FrontendStatus = z.infer<typeof frontendStatusSchema>;
 export type BrowserRecord = z.infer<typeof browserRecordSchema>;
 export type ProxyRecord = z.infer<typeof proxyRecordSchema>;
