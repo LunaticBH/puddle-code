@@ -81,14 +81,26 @@ describe('LocalTransport.exec', () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it('refuses the installed-version read by its purpose', async () => {
+  // S4-1 refused this read by its purpose. Since S4-9 a Windows machine reads
+  // its selectors natively instead, and still never through a shell.
+  it('reads the installed version natively, never through a shell', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
     const { installedVersion } = await import('../../src/lib/installation/bootstrap.js');
-    await expect(
-      installedVersion(new LocalTransport({ platform: 'win32' }), 'runtime'),
-    ).rejects.toMatchObject({
-      code: 'unsupported_platform',
-      message: expect.stringContaining('cannot yet read the installed runtime version'),
-    });
+    const home = mkdtempSync(join(tmpdir(), 'puddle-local-read-'));
+    const saved = process.env.PUDDLE_HOME;
+    process.env.PUDDLE_HOME = home;
+    try {
+      for (const component of ['daemon', 'runtime'] as const)
+        await expect(
+          installedVersion(new LocalTransport({ platform: 'win32' }), component),
+        ).resolves.toBeNull();
+    } finally {
+      if (saved === undefined) delete process.env.PUDDLE_HOME;
+      else process.env.PUDDLE_HOME = saved;
+      rmSync(home, { recursive: true, force: true });
+    }
     expect(spawn).not.toHaveBeenCalled();
   });
 

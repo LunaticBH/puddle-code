@@ -1,0 +1,213 @@
+import { execFile } from 'node:child_process';
+import { lstatSync, readFileSync } from 'node:fs';
+import { join, win32 } from 'node:path';
+import {
+  FORK_ERA_TASK_MESSAGE,
+  readSelector,
+  WindowsSelectorError,
+  windowsInstallLayout,
+  type SelectedGeneration,
+  type WindowsSelector,
+} from '@puddle/shared/node/platform';
+import { parseHostReleaseVersion } from '@puddle/shared';
+import type { HostComponent } from '../../installation/bootstrap.js';
+import { installWindowsDaemon, startSelectedDaemon } from '../../installation/windows/install.js';
+import { clientHome } from '../../paths.js';
+import type { ExecResult, Transport } from '../../transport/transport.js';
+import { CliError, type Logger } from '../../types.js';
+import { repoSlug } from '../../version.js';
+import { releaseRepositorySchema } from '@puddle/shared';
+
+/**
+ * The host operations of a Windows host (stage 4 plan, S4-9). Each POSIX
+ * host command in the CLI is preceded by one seam, `windowsOps(transport)`,
+ * which returns null for every POSIX host, so no POSIX line changes. A local
+ * transport on Windows gets these in-process implementations, on the CLI's
+ * own home. An SSH host learns its platform from S4-14's probe and gets the
+ * host helper's implementation then; until that lands an SSH transport has
+ * no `hostPlatform` and stays POSIX.
+ */
+export interface WindowsHostOps {
+  /** The Puddle home these operations act on (a native path). */
+  readonly home: string;
+  /** The selected component's release, from its `VERSION`; null when nothing is selected. */
+  installedVersion(component: HostComponent): Promise<string | null>;
+  /** Positive evidence of a persistent installation (presence.ts's markers). */
+  hasPersistentInstallation(): Promise<boolean>;
+  /** Install the daemon component (installation/windows/install.ts). */
+  installDaemon(opts: WindowsDaemonInstall): Promise<void>;
+  /** One `--start-daemon` run of the selected release's helper; never repeated. */
+  startSelectedDaemon(): Promise<void>;
+  /** The selected release's helper with `args`: argv to its `node.exe`, no shell, hidden. */
+  runSelectedHelper(args: readonly string[], timeoutMs: number): Promise<ExecResult>;
+  /** A file at the root of the selected daemon release, or null when absent. */
+  readSelectedFile(name: string, maxBytes: number): Promise<string | null>;
+}
+
+export interface WindowsDaemonInstall {
+  /** Derived from a local zip's name when absent. */
+  version?: string;
+  tarball?: string;
+  repository?: string;
+  noStart?: boolean;
+  logger?: Logger;
+}
+
+/** The transport's Windows operations, or null for a POSIX host. */
+export function windowsOps(transport: Transport): WindowsHostOps | null {
+  if (transport.hostPlatform !== 'win32') return null;
+  // The Windows host helper over SSH is S4-14's; nothing POSIX may reach that host.
+  if (transport.kind !== 'local')
+    throw new CliError(
+      'unsupported_platform',
+      `${transport.label} runs Windows, which this Puddle cannot yet manage over SSH`,
+    );
+  return localWindowsOps(clientHome());
+}
+
+/** This machine's Windows operations on `home`. */
+export function localWindowsOps(home: string): WindowsHostOps {
+  const layout = windowsInstallLayout(home);
+  return {
+    home: layout.home,
+    installedVersion: async (component) =>
+      installedWindowsVersion(layout.home, component === 'runtime' ? 'runtime-current' : 'current'),
+    hasPersistentInstallation: async () => hasPersistentWindowsInstallation(layout.home),
+    installDaemon: async (opts) => {
+      const repository =
+        opts.tarball !== undefined
+          ? undefined
+          : opts.repository === undefined
+            ? repoSlug()
+            : releaseRepositorySchema.parse(opts.repository);
+      await installWindowsDaemon({
+        home: layout.home,
+        ...(opts.version !== undefined ? { version: opts.version } : {}),
+        ...(opts.tarball !== undefined ? { tarball: opts.tarball } : {}),
+        ...(repository !== undefined ? { repository } : {}),
+        ...(opts.noStart ? { noStart: true } : {}),
+        ...(opts.logger ? { logger: opts.logger } : {}),
+      });
+    },
+    startSelectedDaemon: async () =>
+      startSelectedDaemon(layout.home, selected(layout.home, 'current')),
+    runSelectedHelper: async (args, timeoutMs) =>
+      runHelper(layout.home, selected(layout.home, 'current'), args, timeoutMs),
+    readSelectedFile: async (name, maxBytes) => {
+      const root = selectedOrNull(layout.home, 'current');
+      if (root === null) return null;
+      const file = win32.join(root.path, name);
+      let entry;
+      try {
+        entry = lstatSync(file);
+      } catch {
+        return null;
+      }
+      if (entry.isSymbolicLink() || !entry.isFile() || entry.size > maxBytes)
+        throw new CliError('upgrade_failed', `${name} of the selected release is not usable`);
+      return readFileSync(file, 'utf8');
+    },
+  };
+}
+
+/**
+ * The selector's release, from its generation's `VERSION`. A fork-era home
+ * is refused with its instructions, and a selector being changed or held by
+ * a scanner is transient: neither reads as "not installed".
+ */
+export function installedWindowsVersion(home: string, selector: WindowsSelector): string | null {
+  const root = selectedOrNull(home, selector);
+  if (root === null) return null;
+  try {
+    return parseHostReleaseVersion(readFileSync(win32.join(root.path, 'VERSION'), 'utf8')) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function selectedOrNull(home: string, selector: WindowsSelector): SelectedGeneration | null {
+  try {
+    return readSelector(home, selector);
+  } catch (err) {
+    if (!(err instanceof WindowsSelectorError)) throw err;
+    switch (err.code) {
+      case 'absent':
+      case 'invalid':
+        return null;
+      case 'legacy':
+        throw new CliError('not_installed', FORK_ERA_TASK_MESSAGE);
+      case 'unavailable':
+        throw new CliError('daemon_unreachable', err.message, 'try again in a moment');
+    }
+  }
+}
+
+function selected(home: string, selector: WindowsSelector): SelectedGeneration {
+  const root = selectedOrNull(home, selector);
+  if (root === null)
+    throw new CliError('not_installed', `no puddled release is selected under ${home}`);
+  return root;
+}
+
+/** presence.ts's markers, read natively. Any of them forbids a blind bootstrap. */
+export function hasPersistentWindowsInstallation(home: string): boolean {
+  const layout = windowsInstallLayout(home);
+  const markers = [
+    join(layout.current, 'HOST_CAPABILITIES.json'),
+    layout.runtimeCurrent,
+    join(layout.home, 'updates', 'operations.json'),
+    join(layout.home, 'runtime-controller.json'),
+    join(layout.home, 'runtimes'),
+    ...layout.removalFence,
+  ];
+  return markers.some((path) => {
+    try {
+      lstatSync(path);
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+      throw new CliError('daemon_unreachable', 'The host installation could not be inspected');
+    }
+  });
+}
+
+function runHelper(
+  home: string,
+  release: SelectedGeneration,
+  args: readonly string[],
+  timeoutMs: number,
+): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    execFile(
+      win32.join(release.path, 'bin', 'node.exe'),
+      [win32.join(release.path, 'daemon', 'host-update.mjs'), '--home', home, ...args],
+      { windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024, encoding: 'utf8' },
+      (error, stdout, stderr) =>
+        resolve({
+          code:
+            error === null
+              ? 0
+              : typeof (error as { code?: unknown }).code === 'number'
+                ? (error as { code: number }).code
+                : -1,
+          stdout,
+          stderr,
+        }),
+    );
+  });
+}
+
+/**
+ * Upgrading a Windows host is S4-12's. Until then every upgrade entry point
+ * refuses a Windows host before it reads the home or writes anything, rather
+ * than running a plain install of another release in its place.
+ */
+export function refuseWindowsUpgrade(transport: Transport): void {
+  if (transport.hostPlatform === 'win32')
+    throw new CliError(
+      'unsupported_platform',
+      `upgrading the host components of ${transport.label} is not available on Windows yet`,
+      'upgrading a Windows daemon is not available yet',
+    );
+}

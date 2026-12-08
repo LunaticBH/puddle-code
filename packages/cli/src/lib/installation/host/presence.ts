@@ -1,9 +1,12 @@
+import { windowsOps } from '../../host/windows/ops.js';
 import { hostPaths } from '../../paths.js';
 import { CliError } from '../../types.js';
 import type { Transport } from '../../transport/transport.js';
 
 /** Positive evidence forbids legacy bootstrap, even when a selector is damaged. */
 export async function hasPersistentHostInstallation(transport: Transport): Promise<boolean> {
+  const windows = windowsOps(transport);
+  if (windows) return windows.hasPersistentInstallation();
   const markers = [
     `${hostPaths.current}/HOST_CAPABILITIES.json`,
     `${hostPaths.home}/bin/runtime-current`,

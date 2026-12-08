@@ -31,6 +31,13 @@ export interface Transport {
   readonly kind: 'local' | 'ssh';
   /** Human-readable target for messages: 'this machine' or user@host. */
   readonly label: string;
+  /**
+   * The host's operating system, when known (stage 4 plan, S4-9): a local
+   * transport knows its own, and an SSH transport learns it from its probe
+   * (S4-14). Absent means a POSIX host, as before. Windows host operations
+   * (host/windows/ops.ts) are chosen from this, never from a command's failure.
+   */
+  readonly hostPlatform?: NodeJS.Platform;
   /** Run `sh -c <command>`; resolves with the exit code, never rejects on non-zero. */
   exec(command: string, opts?: ExecOptions): Promise<ExecResult>;
   /** File content, or null when it does not exist / cannot be read. */

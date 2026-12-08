@@ -85,19 +85,31 @@ What has not been verified or released yet is listed in
    lets anyone open it for reading, so nothing is written to a connection before that). The
    desktop's SSH askpass bridge uses a token in a private file.
 4. **No shell for local host operations.** `LocalTransport.exec` refuses on Windows. Host
-   operations go through `windowsOps(transport)` (`lib/host/windows-ops.ts`): in process for this
+   operations go through `windowsOps(transport)` (`lib/host/windows/ops.ts`): in process for this
    machine, through the host helper for an SSH host (decision 19). A background cockpit for an SSH
    host requires prompt-free authentication (`ssh -o BatchMode=yes`); otherwise use `--foreground`.
-5. **Daemon installation.** `installation/windows-install.ts` downloads `puddled-v<V>-win32-<arch>.zip`
-   for the operating system's architecture and `SHA256SUMS` (honouring `HTTPS_PROXY`), verifies the
-   checksum, extracts with `%SystemRoot%\System32\tar.exe` (stripping the top-level `puddled-v<V>\`
-   folder; tar.exe runs in the home with ASCII paths relative to it, because it reads its arguments
-   in the ANSI code page), smoke-tests `--version` asynchronously with the versioned `node.exe`,
-   requires that `node.exe`'s PE machine to match the architecture, and points `bin\current` at
-   `bin\versions\<V>` with a directory junction, flipped under the install lock. A tree of another
-   architecture never counts as installed (remove, upgrade and sweep still act on it).
-   `bin\puddled.cmd` exists for humans only. `--tarball` takes a local zip verified against
-   `<zip>.sha256`. Release names come from `installation/releases.ts`.
+5. **Daemon installation.** `puddle install daemon[@V]` on a Windows machine runs
+   `installation/windows/install.ts` in process. It refuses a fork-era home, a recorded removal and
+   an unsafe marker before taking the install lock, and checks them again under it. It downloads
+   `puddled-v<V>-win32-<arch>.zip` for the machine's architecture and `SHA256SUMS` (honouring
+   `HTTPS_PROXY`) into a private staging directory under `cache\install`, or copies a `--tarball`
+   zip there, checked against `<zip>.sha256` when present and recorded as unchecked otherwise. It
+   extracts with `%SystemRoot%\System32\tar.exe` (stripping the top-level folder, and run in the
+   home with ASCII paths relative to it, because tar.exe reads its arguments in the ANSI code
+   page), requires `bin\node.exe`'s PE machine to match, and moves the tree to a fresh
+   `bin\versions\<V>~<generation>`. It smoke-tests `puddled --version` (and `puddler` when the home
+   has no runtime yet) with that tree's own `node.exe`, writes the stage receipt, selects
+   `bin\runtime-current` (only when absent) and then `bin\current` through junctions, registers
+   the logon task and writes the marker last. A generation no selector names is removed when the
+   install fails. A selected generation of the same release whose smoke passes is reused. A
+   running daemon of the requested release is left running, and one of another release refuses the
+   install, since upgrading a Windows daemon is not built yet (`puddle upgrade daemon` and
+   `runtime` refuse on a Windows machine before reading the home). A server on the home's host pipe
+   that fails the proof gets the nonce rotated away from it, and a pipe that stays silent refuses
+   the install. After the lock is released the daemon is started once through the selected
+   release's `--start-daemon`, and its proof is awaited without a retry. Installing a runtime alone,
+   a URL archive and staged updates are refused on Windows hosts. Release names come from
+   `installation/releases.ts`.
 6. **Supervision.** One root-folder scheduled task per home, `Puddle <first 16 hex of an
 HMAC-SHA256, under the home's private ipc-key, of the lower-cased canonical home>` (keyed as the
    pipe names are, so another account cannot predict the name and register it first), registered

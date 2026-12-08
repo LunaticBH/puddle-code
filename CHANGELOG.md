@@ -11,6 +11,10 @@ Past releases: see docs/changelogs/.
 
 ### Frontend
 
+#### Added
+
+- Install the daemon on the local Windows machine with `puddle install daemon[@version]`, from a release's zip checked against its `SHA256SUMS` or from `--tarball <zip>` (checked against a `.sha256` beside it when present). The install runs in process under the home's install lock: it extracts with the system `tar.exe` into a fresh generation, refuses a zip whose `node.exe` is another machine's build, smoke-tests `puddled` (and `puddler`, when the home has no runtime yet) and selects the release through the home's junctions, then registers the per-home logon task and starts the daemon once. A release whose smoke fails is removed, and a home left mid-install is repaired by the next one. It refuses a fork-era home, a recorded removal, and a running daemon of another release (upgrading a Windows daemon is not available yet, and `puddle upgrade daemon` or `runtime` is refused there before anything is read, while a bare `puddle upgrade` still skips the host components), and leaves a running daemon of the same release alone. A foreign process on the home's host pipe gets the pipe name rotated away from it. Installing a runtime alone, a URL archive and staged updates are refused on Windows hosts.
+
 #### Changed
 
 - Conserve SSH bandwidth with verified helper reuse, compressed helper and installer uploads and local tunnel health checks; allow faster JSON reads after measured high throughput.

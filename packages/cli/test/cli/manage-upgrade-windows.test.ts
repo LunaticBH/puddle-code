@@ -51,6 +51,19 @@ describe('bare puddle upgrade on a Windows client', () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
+  it.each(['daemon', 'runtime'] as const)(
+    'refuses `upgrade %s` before reading the home (S4-12 brings it)',
+    async (what) => {
+      const error = await runUpgrade(
+        { cmd: 'upgrade', what, version: '9.9.9' },
+        recordingLogger(),
+      ).catch((err: unknown) => err);
+      expect((error as { code?: string }).code).toBe('unsupported_platform');
+      expect((error as Error).message).toContain('not available on Windows yet');
+      expect(spawn).not.toHaveBeenCalled();
+    },
+  );
+
   it('passes an explicit version to the CLI step', async () => {
     const logger = recordingLogger();
     await expect(runUpgrade({ cmd: 'upgrade', version: '9.9.9' }, logger)).resolves.toBe(0);

@@ -43,6 +43,7 @@ import { terminateFrontend } from './detach.js';
 import { ask, confirm } from './prompt.js';
 import { hasPersistentHostInstallation } from '../lib/installation/host/presence.js';
 import { removePersistentDaemonCmd } from './manage-host-removal.js';
+import { refuseWindowsUpgrade, windowsOps, type WindowsHostOps } from '../lib/host/windows/ops.js';
 
 /**
  * `puddle install / upgrade / remove` — component management (SPEC §10).
@@ -99,6 +100,8 @@ export async function runInstall(
 
   const transport = await openHostTransport(cmd.host);
   try {
+    const windows = windowsOps(transport);
+    if (windows) return await runWindowsInstall(cmd, windows, transport, logger);
     const restored = cmd.what === 'daemon' && (await restoreInstalledDaemon(transport));
     const installed = await installedVersion(transport, cmd.what);
     // install = ensure present: an installed daemon with no version named is
@@ -124,6 +127,47 @@ export async function runInstall(
   }
 }
 
+/**
+ * `puddle install` on a Windows host (stage 4 plan, S4-9): the daemon
+ * component only, through the in-process installer. Removal restoration
+ * arrives with Windows removal, so a recorded removal is refused by the
+ * installer's fence; the runtime alone and replacing an installed release
+ * are refused here, before anything is written.
+ */
+async function runWindowsInstall(
+  cmd: Extract<Command, { cmd: 'install' }>,
+  windows: WindowsHostOps,
+  transport: Transport,
+  logger: Logger,
+): Promise<number> {
+  if (cmd.what === 'runtime')
+    throw new CliError(
+      'unsupported_platform',
+      'installing the runtime alone is not available on Windows hosts',
+      'puddle install daemon installs the runtime with it',
+    );
+  const installed = await windows.installedVersion('daemon');
+  if (installed !== null && (cmd.version === undefined || installed === cmd.version)) {
+    logger.info(`puddled v${installed} is already installed on ${transport.label}`);
+    return 0;
+  }
+  if (installed !== null)
+    throw new CliError(
+      'unsupported_platform',
+      `puddled v${installed} is installed on ${transport.label}; moving it to v${cmd.version} is an upgrade`,
+      'upgrading a Windows daemon is not available yet',
+    );
+  const version =
+    cmd.version ?? (cmd.tarball !== undefined ? undefined : await resolveHostVersion());
+  if (cmd.version !== undefined) pinWarning(logger, cmd.version);
+  await windows.installDaemon({
+    ...(version !== undefined ? { version } : {}),
+    ...(cmd.tarball !== undefined ? { tarball: cmd.tarball } : {}),
+    logger,
+  });
+  return 0;
+}
+
 /** Resolve the version (explicit → tarball-derived → newest), warn, install. */
 async function installDaemonAt(
   transport: Transport,
@@ -132,6 +176,7 @@ async function installDaemonAt(
   logger: Logger,
   explicitPin = true,
 ): Promise<number> {
+  refuseWindowsUpgrade(transport);
   // A tarball names its own version (install.sh derives it from the file name).
   const version = explicit ?? (tarball !== undefined ? undefined : await resolveHostVersion());
   if (explicit !== undefined && explicitPin) pinWarning(logger, explicit);
@@ -159,6 +204,7 @@ async function installRuntimeAt(
   tarball: string | undefined,
   logger: Logger,
 ): Promise<number> {
+  refuseWindowsUpgrade(transport);
   if (tarball !== undefined && explicit === undefined)
     throw new CliError('bad_arguments', 'A runtime --tarball requires an explicit @version');
   const version = explicit ?? (await resolveHostVersion('runtime'));
@@ -261,6 +307,9 @@ async function localInstalledVersion(
   transport: Transport,
   component: 'daemon' | 'runtime',
 ): Promise<string | null | undefined> {
+  // A Windows machine's host components can be installed but not yet
+  // upgraded (S4-12), so a bare upgrade skips them without reading the home.
+  if (transport.hostPlatform === 'win32') return undefined;
   try {
     return await installedVersion(transport, component);
   } catch (error) {

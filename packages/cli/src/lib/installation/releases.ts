@@ -31,3 +31,25 @@ export async function latestReleaseVersion(
     );
   }
 }
+
+/**
+ * The host archive a release publishes for one platform: a `.tar.gz` for
+ * linux and darwin, a `.zip` for win32 (stage 4 plan, S4-9; the layout is
+ * scripts/lib/host-archive/layout.mjs). install.sh builds the POSIX name
+ * itself; the CLI only names Windows archives, which it installs in process.
+ */
+export function hostArchiveName(version: string, platform: NodeJS.Platform, arch: string): string {
+  return `puddled-v${version}-${platform}-${arch}.${platform === 'win32' ? 'zip' : 'tar.gz'}`;
+}
+
+/** The download URL of one release asset, as install.sh builds it. */
+export function releaseAssetUrl(slug: string, version: string, file: string): string {
+  return `https://github.com/${slug}/releases/download/v${version}/${file}`;
+}
+
+/** The version a Windows host archive's file name carries, or undefined. */
+export function versionFromWindowsArchive(file: string): string | undefined {
+  return /^puddled-v(\d[^-]*(?:-[A-Za-z0-9.]+)?)-win32-[a-z0-9]+\.zip$/.exec(
+    file.split(/[\\/]/).pop() ?? '',
+  )?.[1];
+}

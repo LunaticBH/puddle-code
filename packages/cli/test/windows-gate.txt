@@ -33,6 +33,8 @@ packages/cli/test/installation/host/remove.test.ts
 packages/cli/test/installation/host/restore.test.ts
 packages/cli/test/installation/host/updates.test.ts
 packages/cli/test/installation/host/upgrade.test.ts
+packages/cli/test/installation/windows-installer-units.test.ts
+packages/cli/test/installation/windows-installer.test.ts
 packages/cli/test/serve/browser.test.ts
 packages/cli/test/serve/host-updates.test.ts
 packages/cli/test/serve/remote-access.test.ts

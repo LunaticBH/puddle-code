@@ -21,6 +21,11 @@ export class LocalTransport implements Transport {
     this.platform = opts.platform ?? process.platform;
   }
 
+  /** This machine's operating system (the injected platform in tests). */
+  get hostPlatform(): NodeJS.Platform {
+    return this.platform;
+  }
+
   exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
     if (this.platform === 'win32') {
       // Host commands are POSIX shell scripts. Windows has no sh of its own, and

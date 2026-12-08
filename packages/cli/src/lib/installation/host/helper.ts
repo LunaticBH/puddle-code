@@ -4,6 +4,7 @@ import {
   type HostReleaseCapabilities,
   type HostRemovalStatus,
 } from '@puddle/shared';
+import { windowsOps } from '../../host/windows/ops.js';
 import { hostPaths } from '../../paths.js';
 import type { Transport } from '../../transport/transport.js';
 import { CliError } from '../../types.js';
@@ -20,6 +21,20 @@ export const removalFailure = () =>
 export async function selectedHostCapabilities(
   transport: Transport,
 ): Promise<HostReleaseCapabilities | null> {
+  const windows = windowsOps(transport);
+  if (windows) {
+    const text = await windows
+      .readSelectedFile('HOST_CAPABILITIES.json', 32768)
+      .catch((): never => {
+        throw removalFailure();
+      });
+    if (text === null) return null;
+    try {
+      return hostReleaseCapabilitiesSchema.parse(JSON.parse(text));
+    } catch {
+      throw removalFailure();
+    }
+  }
   const path = `${hostPaths.current}/HOST_CAPABILITIES.json`;
   const result = await transport.exec(
     `if [ -f ${path} ] && [ ! -L ${path} ]; then head -c 32769 ${path}; ` +
@@ -36,9 +51,12 @@ export async function selectedHostCapabilities(
 }
 
 export async function inspectHostRemoval(transport: Transport): Promise<HostRemovalStatus> {
-  const result = await transport.exec(`${selectedHostHelper} --inspect-removal`, {
-    timeoutMs: 15_000,
-  });
+  const windows = windowsOps(transport);
+  const result = windows
+    ? await windows.runSelectedHelper(['--inspect-removal'], 15_000)
+    : await transport.exec(`${selectedHostHelper} --inspect-removal`, {
+        timeoutMs: 15_000,
+      });
   if (result.code !== 0 || Buffer.byteLength(result.stdout) > 4096) throw removalFailure();
   try {
     return hostRemovalStatusSchema.parse(JSON.parse(result.stdout));
