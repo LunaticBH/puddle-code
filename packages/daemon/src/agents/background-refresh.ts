@@ -8,7 +8,8 @@
  * A failed run is kept for its own time to live, so a failing item is not
  * asked again on every read, and the last good value stays beside it with
  * its capture time. Clearing a key drops its value and any run in flight:
- * a result that arrives afterwards is discarded. The map is bounded and
+ * a result that arrives afterwards is discarded, and the key's next run
+ * starts only once the dropped one has ended. The map is bounded and
  * evicts the least recently used key.
  */
 
@@ -48,6 +49,8 @@ interface Run<V> {
 export class BackgroundRefresh<V> {
   private readonly entries = new Map<string, Entry<V>>();
   private readonly running = new Map<string, Run<V>>();
+  /** Cleared runs still in flight, per key: a key's next run waits for them. */
+  private readonly draining = new Map<string, Promise<void>>();
   private readonly now: () => number;
 
   constructor(private readonly options: BackgroundRefreshOptions) {
@@ -85,7 +88,11 @@ export class BackgroundRefresh<V> {
     // Registered before the run starts, so even a run that throws at once is the key's own.
     const token = {} as Run<V>;
     this.running.set(key, token);
-    token.promise = this.settle(key, token, run);
+    // A cleared run may still be alive (an agent process): the new one waits for it.
+    const drain = this.draining.get(key);
+    token.promise = drain
+      ? drain.then(() => this.settle(key, token, run))
+      : this.settle(key, token, run);
     return token.promise;
   }
 
@@ -94,6 +101,8 @@ export class BackgroundRefresh<V> {
     token: Run<V>,
     run: () => Promise<V>,
   ): Promise<CachedReading<V>> {
+    // Cleared while it waited for an older run to end: it never starts.
+    if (this.running.get(key) !== token) return this.read(key);
     let outcome: { ok: true; value: V } | { ok: false };
     try {
       outcome = { ok: true, value: await run() };
@@ -124,10 +133,22 @@ export class BackgroundRefresh<V> {
     return (await this.refresh(key, run)) ?? this.read(key);
   }
 
-  /** Forgets `key`: its value and any run in flight, whose result is then dropped. */
+  /**
+   * Forgets `key`: its value and any run in flight, whose result is then
+   * dropped. That run is not stopped, so the key's next run starts only once
+   * it has ended: one run per key at a time holds across a clear.
+   */
   clear(key: string): void {
     this.entries.delete(key);
+    const run = this.running.get(key);
+    if (!run) return;
     this.running.delete(key);
+    const before = this.draining.get(key);
+    const drain = Promise.all([before, run.promise]).then(() => undefined);
+    this.draining.set(key, drain);
+    void drain.then(() => {
+      if (this.draining.get(key) === drain) this.draining.delete(key);
+    });
   }
 
   private store(key: string, entry: Entry<V>): void {

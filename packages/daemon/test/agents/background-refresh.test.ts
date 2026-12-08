@@ -141,6 +141,55 @@ describe('background refresh', () => {
     expect(refresh.read('a').value).toBe('new');
   });
 
+  it('starts no second run for a cleared key until the first has ended', async () => {
+    const { refresh } = harness();
+    const first = gate<string>();
+    const pending = refresh.refresh('a', () => first.promise);
+    refresh.clear('a');
+    let starts = 0;
+    const next = refresh.refresh('a', async () => {
+      starts++;
+      return 'new';
+    });
+    expect(next).not.toBeNull();
+    expect(refresh.read('a').running).toBe(true);
+    // Later reads share the waiting run.
+    expect(refresh.refresh('a', async () => 'other')).toBe(next);
+    await new Promise((resolve) => setImmediate(resolve));
+    // The first run (an agent process, say) is still alive: no second one beside it.
+    expect(starts).toBe(0);
+    first.resolve('for the old login');
+    await pending;
+    expect((await next)?.value).toBe('new');
+    expect(starts).toBe(1);
+  });
+
+  it('never starts a waiting run that was cleared before its turn', async () => {
+    const { refresh } = harness();
+    const first = gate<string>();
+    const pending = refresh.refresh('a', () => first.promise);
+    refresh.clear('a');
+    let skipped = 0;
+    const waiting = refresh.refresh('a', async () => {
+      skipped++;
+      return 'never';
+    });
+    refresh.clear('a');
+    let starts = 0;
+    const last = refresh.refresh('a', async () => {
+      starts++;
+      return 'last';
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(starts).toBe(0);
+    first.resolve('old');
+    await pending;
+    await waiting;
+    expect((await last)?.value).toBe('last');
+    expect(skipped).toBe(0);
+    expect(starts).toBe(1);
+  });
+
   it('holds at most maxKeys entries and evicts the least recently used', async () => {
     const { refresh } = harness({ maxKeys: 2 });
     await refresh.refresh('a', async () => 'a');
