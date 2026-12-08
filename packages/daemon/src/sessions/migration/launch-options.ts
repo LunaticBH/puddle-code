@@ -17,12 +17,11 @@ interface Watch {
   accountId: number | null;
   model: AgentModel | null;
   effort: AgentEffort | null;
-  prompt: string | undefined;
+  /** The migrated launch carried a continue message. It is never sent again. */
+  prompted: boolean;
   /** Set once the launch returned, with the owner it selected (null without one). */
   runtimeId?: string | null;
   boundAt?: number;
-  /** A turn started, so the continue message may already be in the conversation. */
-  started: boolean;
 }
 
 export interface LaunchOptionsFallbackDeps {
@@ -30,8 +29,8 @@ export interface LaunchOptionsFallbackDeps {
   accounts: Pick<AccountStore, 'get'>;
   runtimes?: Pick<RuntimeStore, 'selectedOwner' | 'get' | 'stopRequested'>;
   events: Pick<EventStore, 'record'>;
-  /** The ordinary resume on the session's current account, with a launch prompt. */
-  resume(id: string, prompt: string | undefined): Promise<unknown>;
+  /** The ordinary resume on the session's current account, with no launch prompt. */
+  resume(id: string): Promise<unknown>;
   notice(event: NoticeEvent): void;
   now?: () => number;
 }
@@ -46,10 +45,22 @@ export interface LaunchOptionsFallbackDeps {
  * them. That second launch belongs to the same migration and is not another
  * switch: it never goes through the auto-continue claims that count switches.
  *
+ * It never sends the continue message again. Status events are coalesced and a
+ * `running` status means only that the agent wrote output, so nothing here can
+ * tell whether the first launch delivered it. The notice asks for a message.
+ *
+ * Nothing proves that the other account refused the choice: an exit the user
+ * caused in the terminal in that window looks the same until R30 is known, so
+ * the notice says only that the session ended right after it started.
+ *
  * Held in memory only: a daemon restart in between forgets the watch, and the
- * session then stays as it is. Nothing here polls. An explicit stop, another
- * account, a changed choice, `waiting_input`, `interrupted` and `archived` all
- * end the watch without acting, and each watch acts at most once.
+ * session then stays as it is. Nothing here polls. It looks again on a status
+ * event and on `changed`, which the service calls when the reconciler reports
+ * a change, because an independent owner's binding finishes after the exit
+ * status was published and that finish publishes no second status. An
+ * explicit stop, another account, a changed choice, `waiting_input`,
+ * `interrupted` and `archived` all end the watch without acting, and each
+ * watch acts at most once.
  */
 export class LaunchOptionsFallback {
   private readonly watches = new Map<string, Watch>();
@@ -68,7 +79,12 @@ export class LaunchOptionsFallback {
     const model = row.agent_model ?? null;
     const effort = row.agent_effort ?? null;
     if (model === null && effort === null) return;
-    this.watches.set(id, { accountId: row.account_id, model, effort, prompt, started: false });
+    this.watches.set(id, {
+      accountId: row.account_id,
+      model,
+      effort,
+      prompted: !!prompt?.trim(),
+    });
   }
 
   /** The resume returned: remember its owner and look at what already happened. */
@@ -89,12 +105,19 @@ export class LaunchOptionsFallback {
     const watch = this.watches.get(event.session);
     if (!watch || this.closed) return;
     const status: SessionStatus = event.status;
-    if (status === 'running') watch.started = true;
     if (status === 'waiting_input' || status === 'interrupted' || status === 'archived') {
       this.watches.delete(event.session);
       return;
     }
     if (status === 'exited' && watch.boundAt !== undefined) this.evaluate(event.session, watch);
+  }
+
+  /** A runtime binding may have finished: look again at every bound watch. */
+  changed(): void {
+    if (this.closed) return;
+    for (const [id, watch] of [...this.watches]) {
+      if (watch.boundAt !== undefined && this.watches.get(id) === watch) this.evaluate(id, watch);
+    }
   }
 
   close(): void {
@@ -137,13 +160,17 @@ export class LaunchOptionsFallback {
       model: watch.model,
       effort: watch.effort,
     });
-    const refused = `Account ${this.label(watch.accountId)} could not use ${describe(watch)}`;
-    void this.deps.resume(id, watch.started ? undefined : watch.prompt).then(
+    const account = this.label(watch.accountId);
+    const ended = `The session ended right after it started on ${account} with ${describe(watch)}`;
+    const resend = watch.prompted
+      ? ' The continue message was not sent again, so send a message if Claude did not answer it.'
+      : '';
+    void this.deps.resume(id).then(
       () =>
         this.deps.notice({
           level: 'warning',
           title: 'Continued on the account default',
-          detail: `${refused}. This chat continues on the account default.`,
+          detail: `${ended}. It continues on the account default without them.${resend}`,
           session: id,
         }),
       (error: unknown) => {
@@ -152,7 +179,7 @@ export class LaunchOptionsFallback {
         this.deps.notice({
           level: 'error',
           title: 'The session stopped',
-          detail: `${refused}, and the session could not start again on the account default.`,
+          detail: `${ended}, and it could not start again on the account default.`,
           session: id,
         });
       },
@@ -165,7 +192,9 @@ export class LaunchOptionsFallback {
 
   private label(accountId: number | null): string {
     try {
-      return accountId === null ? 'this account' : this.deps.accounts.get(accountId).label;
+      return accountId === null
+        ? 'this account'
+        : `account ${this.deps.accounts.get(accountId).label}`;
     } catch {
       return 'this account';
     }

@@ -149,6 +149,9 @@ describe('model and effort through launch', () => {
     expect(provider(2)).toMatchObject({ config_dir: dir, resume_ref: 'exact-ref' });
     expect(provider(2)).not.toHaveProperty('model');
     expect(provider(2)).not.toHaveProperty('effort');
+    // Whether the first launch delivered the continue message is unknown: never twice.
+    expect(provider(1)).toMatchObject({ prompt: 'Continue.' });
+    expect(provider(2)).not.toHaveProperty('prompt');
     const row = f.service.get(session.id);
     expect(row.account_id).toBe(target.id);
     expect(row.status).toBe('running');
@@ -178,6 +181,39 @@ describe('model and effort through launch', () => {
     await expect(create({ effort: 'high' })).rejects.toMatchObject({ status: 409 });
     expect(f.stores.sessions.list()).toHaveLength(before);
     expect(launch).not.toHaveBeenCalled();
+  });
+
+  it('refuses to resume or migrate a stored choice once the selected release lacks launchOptions', async () => {
+    const { f, launch, create, launchOptionsSupported } = setup();
+    const dir = f.paths.accountConfigDir(f.ids.profile, 'fake', 'other');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'creds.json'), '{}');
+    const target = f.stores.accounts.create({
+      profile_id: f.ids.profile,
+      agent_type: 'fake',
+      label: 'other',
+      config_dir: dir,
+      skip_permissions_default: false,
+    });
+    const session = await create({ model: 'sonnet' });
+    f.stores.sessions.setAgentSessionRef(session.id, 'exact-ref');
+    writeFileSync(join(f.stores.accounts.get(f.ids.account).config_dir, 'conv-exact-ref'), '');
+    f.stores.sessions.setStatus(session.id, 'exited');
+    // The runtime selector was rolled back to a release that would drop the choice.
+    launchOptionsSupported.mockReturnValue(false);
+    const refused = { status: 409, code: 'launch_options_unsupported' };
+    await expect(f.service.resume(session.id)).rejects.toMatchObject(refused);
+    await expect(f.service.migrate(session.id, target.id)).rejects.toMatchObject(refused);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(f.service.get(session.id)).toMatchObject({
+      account_id: f.ids.account,
+      status: 'exited',
+      agent_model: 'sonnet',
+    });
+    // Without a stored choice the release does not matter.
+    f.stores.sessions.setLaunchOptions(session.id, { model: null, effort: null });
+    await f.service.resume(session.id);
+    expect(launch).toHaveBeenCalledTimes(2);
   });
 
   it('refuses a choice for an agent without a catalogue, and for a terminal', async () => {

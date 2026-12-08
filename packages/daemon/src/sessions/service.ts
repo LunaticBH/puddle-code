@@ -286,15 +286,16 @@ export class SessionService extends EventEmitter {
       ...(deps.runtimes ? { runtimes: deps.runtimes } : {}),
       events: deps.events,
       // Same admission and exclusion as any resume. Not a switch: the account stays.
-      resume: (sessionId, prompt) =>
+      resume: (sessionId) =>
         this.lifecycleAdmission.run(() =>
-          this.lifecycleMutex.run('native-conversation-switch', () =>
-            this.resumeCore(sessionId, undefined, undefined, undefined, undefined, false, prompt),
-          ),
+          this.lifecycleMutex.run('native-conversation-switch', () => this.resumeCore(sessionId)),
         ),
       notice: (event) => this.emit('notice', event),
     });
     this.on('status', (event: StatusEvent) => this.launchOptionsFallback.observe(event));
+    // The reconciler's change after an owner's binding finishes, which publishes
+    // no second status when the agent's exit already published `exited`.
+    this.on('sessions-changed', () => this.launchOptionsFallback.changed());
     this.on('status', (event: StatusEvent) => {
       if (LIVE_STATUSES.includes(event.status)) return;
       if (this.deps.sessions.pendingHistoryIds(event.session).has(event.session)) {
@@ -948,8 +949,6 @@ export class SessionService extends EventEmitter {
     caller?: SessionLaunchCaller,
     exactRef?: string,
     launchPrepared = false,
-    /** Sent when there is no interruption note: the model fallback's continue message. */
-    prompt?: string,
   ): Promise<Session> {
     this.assertLegacyRuntime(id);
     const session = this.deps.sessions.get(id);
@@ -1033,7 +1032,6 @@ export class SessionService extends EventEmitter {
     const wasInterrupted = session.status === 'interrupted';
     const { skip } = await this.resumeSpawn(session, account, adapter, project.profile_id, ref, {
       interruptedNote: wasInterrupted,
-      ...(prompt === undefined ? {} : { prompt }),
       beforeLaunch,
       beforeLegacySpawn,
       caller,
@@ -1071,6 +1069,8 @@ export class SessionService extends EventEmitter {
       caller?: SessionLaunchCaller;
     },
   ): Promise<{ skip: boolean; downgraded: boolean }> {
+    // Again here, before the first write: the selector may change after prepareLaunch.
+    this.assertStoredLaunchOptions(session.id, adapter);
     const skip = this.evaluateSkip(profileId, account, adapter, session.skip_permissions);
     const downgraded = session.skip_permissions && !skip;
     if (downgraded) this.deps.sessions.setSkipPermissions(session.id, false);
@@ -1483,6 +1483,8 @@ export class SessionService extends EventEmitter {
     account: Account,
     adapter: AgentAdapter,
   ): Promise<void> {
+    // Resume, restart and migrate call this before anything is stopped or written.
+    this.assertStoredLaunchOptions(sessionId, adapter);
     const launchDir = this.deps.sessions.get(sessionId).worktree_path;
     const sharedConfigError = await this.prepareLaunchQuietly(
       sessionId,
@@ -1491,6 +1493,26 @@ export class SessionService extends EventEmitter {
       launchDir,
     );
     this.raisePreLaunchNotice(sessionId, account, sharedConfigError);
+  }
+
+  /**
+   * A stored model or effort goes with every launch, so the selected runtime
+   * release must still declare `launchOptions: 1`: one rolled back to an older
+   * release would drop the choice without an error. Refused with 409, never
+   * dropped (SPEC §5, "Model and effort").
+   */
+  private assertStoredLaunchOptions(sessionId: string, adapter: AgentAdapter): void {
+    const row = this.deps.sessions.get(sessionId);
+    // `launchFields` passes nothing to an agent without a catalogue, so there is nothing to check.
+    if (!adapter.launchOptions || (!row.agent_model && !row.agent_effort)) return;
+    if (
+      this.launchBackend.kind === 'independent' &&
+      !this.launchBackend.launcher.launchOptionsSupported()
+    )
+      throw ApiError.conflict(
+        'launch_options_unsupported',
+        'Update the runtime to launch this session with its model or effort',
+      );
   }
 
   /**

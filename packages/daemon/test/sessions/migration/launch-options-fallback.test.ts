@@ -15,8 +15,11 @@ import {
  */
 const id = '00000000-0000-4000-8000-000000000001';
 
-function setup(options: { runtimes?: boolean } = {}) {
-  const { runtimes = true } = options;
+function setup(options: { runtimes?: boolean; ownerFollows?: boolean } = {}) {
+  // `ownerFollows: false` is the reconciler's real order: the agent's exit
+  // publishes `exited` while the binding still runs, and the binding finishes
+  // later with no second status event.
+  const { runtimes = true, ownerFollows = true } = options;
   let row = {
     id,
     status: 'exited' as SessionStatus,
@@ -51,18 +54,24 @@ function setup(options: { runtimes?: boolean } = {}) {
         }
       : {}),
     events: { record: (_id, type, payload) => events.push({ type, payload }) },
-    resume: (sessionId, prompt) => resume(sessionId, prompt),
+    resume: (sessionId) => resume(sessionId, undefined),
     notice: (event) => notices.push(event),
     now: () => now,
   });
   const status = (value: SessionStatus) => {
     row = { ...row, status: value };
-    if (value === 'exited') binding = { ...binding, state: 'exited' };
+    if (value === 'exited' && ownerFollows) binding = { ...binding, state: 'exited' };
     fallback.observe({ session: id, status: value, last_activity_at: null });
+  };
+  /** The owner's binding finishes, then the reconciler reports a change. */
+  const finish = () => {
+    binding = { ...binding, state: 'exited' };
+    fallback.changed();
   };
   return {
     fallback,
     status,
+    finish,
     resumed,
     notices,
     events,
@@ -94,14 +103,16 @@ describe('the launch options fallback', () => {
         payload: { account_id: 2, model: 'sonnet', effort: 'high' },
       },
     ]);
-    // No turn started, so the continue message goes with the second launch.
-    expect(f.resumed).toEqual(['Continue from where you stopped.']);
+    // The continue message is never sent twice: whether it arrived is unknown.
+    expect(f.resumed).toEqual([undefined]);
     expect(f.notices).toEqual([
       expect.objectContaining({
         level: 'warning',
         session: id,
         detail:
-          'Account B could not use sonnet with high effort. This chat continues on the account default.',
+          'The session ended right after it started on account B with sonnet with high effort. ' +
+          'It continues on the account default without them. ' +
+          'The continue message was not sent again, so send a message if Claude did not answer it.',
       }),
     ]);
     // Only once.
@@ -121,14 +132,53 @@ describe('the launch options fallback', () => {
     expect(f.resumed).toEqual([undefined]);
   });
 
-  it('does not resend the message once a turn started', async () => {
-    const f = setup();
-    f.fallback.arm(id, 'Continue.');
+  it('never resends the message, even when no running status was seen', async () => {
+    // Status events are coalesced, so a missing `running` proves nothing.
+    for (const statuses of [['exited'], ['running', 'exited']] as SessionStatus[][]) {
+      const f = setup();
+      f.fallback.arm(id, 'Continue.');
+      f.fallback.bind(id);
+      for (const value of statuses) f.status(value);
+      await f.settle();
+      expect(f.resumed).toEqual([undefined]);
+    }
+  });
+
+  it('acts when the owner finishes after the exit status, with no second status event', async () => {
+    const f = setup({ ownerFollows: false });
+    f.fallback.arm(id, undefined);
     f.fallback.bind(id);
-    f.status('running');
     f.status('exited');
     await f.settle();
+    // The binding still runs: a resume now would meet the live owner.
+    expect(f.resumed).toEqual([]);
+    f.finish();
+    await f.settle();
     expect(f.resumed).toEqual([undefined]);
+    expect(f.events).toHaveLength(1);
+    // A later change acts no more.
+    f.finish();
+    await f.settle();
+    expect(f.resumed).toHaveLength(1);
+  });
+
+  it('ignores a change while the session has not exited, and past the window', async () => {
+    const f = setup({ ownerFollows: false });
+    f.fallback.arm(id, undefined);
+    f.setRow({ status: 'running' });
+    f.fallback.bind(id);
+    f.finish();
+    await f.settle();
+    expect(f.resumed).toEqual([]);
+    const g = setup({ ownerFollows: false });
+    g.fallback.arm(id, undefined);
+    g.fallback.bind(id);
+    g.status('exited');
+    g.advance(FALLBACK_WINDOW_MS + 1);
+    g.finish();
+    await g.settle();
+    expect(g.resumed).toEqual([]);
+    expect(g.row().agent_model).toBe('sonnet');
   });
 
   it('does nothing once the agent waited for input, or after a stop, a new choice or another account', async () => {
@@ -180,7 +230,8 @@ describe('the launch options fallback', () => {
     expect(f.notices).toHaveLength(1);
     expect(f.notices[0]!.level).toBe('error');
     expect(f.notices[0]!.detail).toBe(
-      'Account B could not use sonnet with high effort, and the session could not start again on the account default.',
+      'The session ended right after it started on account B with sonnet with high effort, ' +
+        'and it could not start again on the account default.',
     );
     expect(JSON.stringify(f.notices)).not.toContain('secret');
   });
