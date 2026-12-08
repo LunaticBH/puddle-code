@@ -1,6 +1,8 @@
 import {
+  closeSync,
   existsSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -13,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   JsonFileError,
   readJsonFile,
+  replaceIfUnchanged,
   updateJsonFile,
 } from '../../../src/agents/accounts/json-file.js';
 
@@ -216,4 +219,96 @@ describe('updateJsonFile', () => {
     ).toThrow('refused');
     expect(existsSync(path)).toBe(false);
   });
+});
+
+const busy = (code: string) => Object.assign(new Error(code), { code });
+
+describe('replaceIfUnchanged', () => {
+  it('tries a busy Windows rename again and checks the content each time', () => {
+    const rename = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw busy('EPERM');
+      })
+      .mockImplementationOnce(() => {
+        throw busy('EBUSY');
+      })
+      .mockImplementationOnce(() => {});
+    const unchanged = vi.fn(() => true);
+    const pause = vi.fn();
+    expect(replaceIfUnchanged('t', 'f', unchanged, 'win32', rename, pause)).toBe(true);
+    expect(rename).toHaveBeenCalledTimes(3);
+    expect(unchanged).toHaveBeenCalledTimes(3);
+    expect(pause).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after three busy refusals and throws the last one', () => {
+    const rename = vi.fn(() => {
+      throw busy('EACCES');
+    });
+    expect(() =>
+      replaceIfUnchanged(
+        't',
+        'f',
+        () => true,
+        'win32',
+        rename,
+        () => {},
+      ),
+    ).toThrow('EACCES');
+    expect(rename).toHaveBeenCalledTimes(3);
+  });
+
+  it('renames nothing when the file changed during the pause', () => {
+    const rename = vi.fn(() => {
+      throw busy('EPERM');
+    });
+    let checks = 0;
+    const unchanged = () => (checks += 1) === 1;
+    expect(replaceIfUnchanged('t', 'f', unchanged, 'win32', rename, () => {})).toBe(false);
+    expect(rename).toHaveBeenCalledOnce();
+  });
+
+  it('renames once on POSIX and on any other Windows error', () => {
+    for (const [platform, code] of [
+      ['linux', 'EPERM'],
+      ['win32', 'ENOENT'],
+    ] as const) {
+      const rename = vi.fn(() => {
+        throw busy(code);
+      });
+      expect(() =>
+        replaceIfUnchanged(
+          't',
+          'f',
+          () => true,
+          platform,
+          rename,
+          () => {},
+        ),
+      ).toThrow(code);
+      expect(rename).toHaveBeenCalledOnce();
+    }
+  });
+
+  // A file held open on Windows refuses the rename even with delete sharing. The
+  // update then fails cleanly: the file keeps its content and no temporary is left.
+  it.runIf(process.platform === 'win32')(
+    'leaves a file held open on Windows intact after the last refusal',
+    () => {
+      const path = file('{"held":true}\n');
+      const fd = openSync(path, 'r');
+      try {
+        expect(() => updateJsonFile(path, () => ({ ours: 1 }), { onCorrupt: 'abort' })).toThrow(
+          /EPERM|EACCES|EBUSY/,
+        );
+      } finally {
+        closeSync(fd);
+      }
+      expect(readFileSync(path, 'utf8')).toBe('{"held":true}\n');
+      expect(readdirSync(join(path, '..'))).toEqual(['settings.json']);
+      updateJsonFile(path, () => ({ ours: 1 }), { onCorrupt: 'abort' });
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ ours: 1 });
+    },
+  );
 });

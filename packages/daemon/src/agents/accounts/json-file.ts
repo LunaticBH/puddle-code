@@ -74,6 +74,8 @@ const ATTEMPTS = 3;
  * the file changed between read and rename, another writer got there first:
  * the attempt is discarded and the mutation reruns on the new content, up to
  * three times. An existing symlink at `file` is refused and never followed.
+ * On Windows a rename refused because the file is briefly open is tried again
+ * (`replaceIfUnchanged`).
  *
  * Returns whether the file was written.
  */
@@ -92,12 +94,14 @@ export function updateJsonFile(
     const temp = join(dirname(file), `.${basename(file)}.${randomBytes(6).toString('hex')}.tmp`);
     writeTemp(temp, `${JSON.stringify(next, null, 2)}\n`, options.mode ?? 0o600);
     try {
-      assertNotSymlink(file);
-      if (!sameContent(raw, readRaw(file, options.maxBytes))) {
+      const unchanged = () => {
+        assertNotSymlink(file);
+        return sameContent(raw, readRaw(file, options.maxBytes));
+      };
+      if (!replaceIfUnchanged(temp, file, unchanged)) {
         rmSync(temp, { force: true });
         continue;
       }
-      renameSync(temp, file);
       return true;
     } catch (error) {
       rmSync(temp, { force: true });
@@ -105,6 +109,43 @@ export function updateJsonFile(
     }
   }
   throw new JsonFileError('contended', file);
+}
+
+/** Refusals a Windows rename over a briefly open file gives: a scanner, an editor, the agent. */
+const RENAME_BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const RENAME_TRIES = 3;
+const RENAME_PAUSE_MS = 50;
+
+/**
+ * Renames `temp` over `file` when `unchanged` still holds, and returns false
+ * without renaming when it does not. On Windows a rename over a file another
+ * process holds open is refused, so a busy refusal is tried again up to three
+ * times, 50 ms apart, checking the content again each time. Any other error,
+ * or the last busy one, is thrown. POSIX renames once.
+ */
+export function replaceIfUnchanged(
+  temp: string,
+  file: string,
+  unchanged: () => boolean,
+  platform: NodeJS.Platform = process.platform,
+  rename: (from: string, to: string) => void = renameSync,
+  pause: (ms: number) => void = pauseSync,
+): boolean {
+  for (let tries = 1; ; tries += 1) {
+    if (!unchanged()) return false;
+    try {
+      rename(temp, file);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (platform !== 'win32' || !RENAME_BUSY.has(code) || tries >= RENAME_TRIES) throw error;
+    }
+    pause(RENAME_PAUSE_MS);
+  }
+}
+
+function pauseSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /**
