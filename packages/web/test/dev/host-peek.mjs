@@ -159,7 +159,7 @@ try {
       assert.equal(timing.opened.opacity, '1');
       assert.equal(timing.finalOpacity, '0');
       assert.ok(timing.closed >= 390 && timing.closed < 650, JSON.stringify(timing));
-      assert.ok(timing.removed >= 510 && timing.removed < 850, JSON.stringify(timing));
+      assert.ok(timing.removed >= 450 && timing.removed < 790, JSON.stringify(timing));
     } else {
       assert.equal(timing.opened.animation, 'overlay-backdrop-appear');
       assert.equal(timing.closed, undefined);

@@ -27,6 +27,14 @@
   padding: 3px 4px;
 }
 
+/* The bands over the top and bottom of the list: the header and the composer.
+   The ground is opaque, so the list never shows through as readable text in
+   any theme or host accent. No backdrop blur: it repainted the band on every
+   scroll frame (roadmap responsiveness L1). */
+.chat-ground-band {
+  background: var(--bg-base);
+}
+
 /* Claude's prose as plain text for the moment its renderer loads. */
 .chat-prose-loading {
   overflow-wrap: anywhere;

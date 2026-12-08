@@ -26,24 +26,27 @@
     opacity: 1;
   }
 }
+/* 90 ms in and 60 ms out, as overlay-timing.ts states (roadmap responsiveness
+   D1). A dialog's backdrop never filters what lies behind it: a blur over the
+   whole window drops most of these frames on a slow graphics path. */
 .overlay-content-motion:is(
   [data-state='open'],
   [data-state='delayed-open'],
   [data-state='instant-open']
 ) {
-  animation: overlay-appear 180ms ease-out;
+  animation: overlay-appear 90ms ease-out;
 }
 .overlay-content-motion[data-state='closed'] {
-  animation: overlay-disappear 120ms ease-in;
+  animation: overlay-disappear 60ms ease-in;
 }
 .overlay-popover-motion {
   transform-origin: var(--radix-popover-content-transform-origin);
 }
 .overlay-backdrop-motion[data-state='open'] {
-  animation: overlay-backdrop-appear 180ms ease-out;
+  animation: overlay-backdrop-appear 90ms ease-out;
 }
 .overlay-backdrop-motion[data-state='closed'] {
-  animation: overlay-backdrop-appear 120ms ease-in reverse;
+  animation: overlay-backdrop-appear 60ms ease-in reverse;
 }
 
 .overlay-select-motion {

@@ -7,6 +7,7 @@ import { desktopBridge } from '../../lib/desktop';
 import { reducedMotion } from '../../lib/appearance/motion';
 import { useCurrentProfileId } from '../profile/profile-store';
 import { HostGlyph, useHostAppearance } from './host-appearance';
+import { OVERLAY_EXIT_MS } from '../../components/ui/overlay-timing';
 import '../../components/ui/overlay-motion.css';
 
 /** A momentary identity glance. Never moves focus or remounts the workspace. */
@@ -57,7 +58,7 @@ export function HostPeekOverlay() {
         () => {
           if (!isMac || reducedMotion()) return hide();
           setVisible('focus-closing');
-          timer = setTimeout(hide, 120);
+          timer = setTimeout(hide, OVERLAY_EXIT_MS);
         },
         isMac ? 400 : 1200,
       );

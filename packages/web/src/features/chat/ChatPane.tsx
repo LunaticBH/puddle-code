@@ -618,7 +618,7 @@ export function ChatPane({
         <div
           ref={headerRef}
           data-chat-header-band={session.id}
-          className="absolute inset-x-0 top-0 bg-ground/75 backdrop-blur-md"
+          className="chat-ground-band absolute inset-x-0 top-0"
         >
           <div className="mx-auto w-full max-w-[46rem] px-6">
             <ChatHeader
@@ -640,7 +640,7 @@ export function ChatPane({
         <div
           ref={composerRef}
           data-chat-footer={session.id}
-          className="absolute inset-x-0 bottom-0 bg-ground/75 backdrop-blur-md"
+          className="chat-ground-band absolute inset-x-0 bottom-0"
         >
           <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-1.5 px-6 pb-4 pt-2">
             {activity.limit !== null ? (
