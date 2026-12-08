@@ -68,8 +68,15 @@ export function shutdownStopRank(kind: HostShutdownOwner['kind']): number {
   return kind === 'huddle' ? 0 : kind === 'agent' ? 1 : 2;
 }
 
+/** Bounds by UTF-16 length, as the schema counts, and never splits a surrogate pair. */
 function bounded(value: string | null | undefined, limit: number): string | null {
-  return value ? [...value].slice(0, limit).join('') : null;
+  if (!value) return null;
+  let kept = '';
+  for (const character of value) {
+    if (kept.length + character.length > limit) break;
+    kept += character;
+  }
+  return kept;
 }
 
 /**

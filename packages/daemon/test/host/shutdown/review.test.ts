@@ -64,6 +64,20 @@ it('names each owner with its kind, working state, hint and huddle lifecycle', a
   });
 });
 
+it('bounds a title of astral characters by UTF-16 length without splitting a pair', async () => {
+  const f = shutdownFixture(['agent', 'terminal']);
+  const [agent, terminal] = f.rows;
+  // 150 emoji are 300 UTF-16 code units: more than the schema's 256.
+  f.sessions.get(agent!.active_session_id)!.title = '\u{1F600}'.repeat(150);
+  f.sessions.get(terminal!.active_session_id)!.title = `a${'\u{1F600}'.repeat(200)}`;
+  f.sessions.get(terminal!.active_session_id)!.detected_agent_type = '\u{1F600}'.repeat(40);
+  const { review } = await f.reviewer.inspect(() => true);
+  const by = (id: string) => review.owners.find((owner) => owner.session_id === id)!;
+  expect(by(agent!.active_session_id).title).toBe('\u{1F600}'.repeat(128));
+  expect(by(terminal!.active_session_id).title).toBe(`a${'\u{1F600}'.repeat(127)}`);
+  expect(by(terminal!.active_session_id).agent_hint).toBe('\u{1F600}'.repeat(32));
+});
+
 it('reports unsaved, unavailable and pending owners as blockers', async () => {
   const f = shutdownFixture(['agent', 'agent', 'terminal']);
   const [unsaved, gone, pending] = f.rows;
