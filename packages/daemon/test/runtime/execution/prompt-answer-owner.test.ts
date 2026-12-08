@@ -133,14 +133,19 @@ async function fixture() {
         `dd bs=1 count=1 of=typed 2>/dev/null; stty sane\r`,
     );
     // The dialog is on screen once the owner's own reading of it shows the options.
-    await vi.waitFor(async () => {
-      const shown = await client.request({
-        t: 'snapshot',
-        term: 'agent',
-        generation: terminal(client.state).generation,
-      });
-      expect(shown.t === 'snapshot' && shown.data.includes(ready)).toBe(true);
-    });
+    // A snapshot can fail while `before` floods the terminal, and on a loaded
+    // machine for longer than vitest's default second, so this waits longer.
+    await vi.waitFor(
+      async () => {
+        const shown = await client.request({
+          t: 'snapshot',
+          term: 'agent',
+          generation: terminal(client.state).generation,
+        });
+        expect(shown.t === 'snapshot' && shown.data.includes(ready)).toBe(true);
+      },
+      { timeout: 15_000, interval: 50 },
+    );
   };
   const answer = async (
     prompt_id: string,
@@ -316,13 +321,16 @@ describe('runtime owner prompt answers', () => {
 
   it('refuses when the screen changes between its reading and the digit', async () => {
     const f = await fixture();
-    // A bounded background writer redraws one cell above the dialog while the
-    // dialog waits, so output keeps arriving while the owner reads the screen.
-    // The dialog itself stays drawn and would match. A short busy wait between
+    // A background writer redraws one cell above the dialog while the dialog
+    // waits, so output keeps arriving while the owner reads the screen. The
+    // dialog itself stays drawn and would match. A short busy wait between
     // redraws keeps the emulator's queue within its bounds on a loaded machine.
+    // It writes until this case is over (a `stop` file), within a bound: a
+    // fixed count could run out before a slow machine reached the answer, and
+    // the owner would then rightly type into a quiet, matching dialog.
     writeFileSync(
       join(f.home, 'busy.sh'),
-      "i=0; while [ $i -lt 20000 ]; do printf '\\0337\\033[1;1H%d\\0338' $((i % 10)); " +
+      "i=0; while [ $i -lt 400000 ] && [ ! -e stop ]; do printf '\\0337\\033[1;1H%d\\0338' $((i % 10)); " +
         'j=0; while [ $j -lt 100 ]; do j=$((j + 1)); done; i=$((i + 1)); done\n',
     );
     await f.show(dialog('Bash command', ['npm run deploy-secret-step']), '3. No', 'sh busy.sh & ');
@@ -331,6 +339,7 @@ describe('runtime owner prompt answers', () => {
     // allowance, and the owner then fails the request without typing anything,
     // which the daemon reports as uncertain. Either way no digit is sent.
     const outcome = await f.answer(prompt!.id).catch((error: unknown) => error);
+    writeFileSync(join(f.home, 'stop'), '');
     if (outcome instanceof Error)
       expect(outcome).toMatchObject({ code: 'failed', request: 'answer-prompt' });
     else expect(outcome).toMatchObject({ outcome: 'prompt_unchecked' });
