@@ -414,4 +414,13 @@ DELIBERATELY NOT - HostRuntimeRemoval.apply. It throws on any blocker or invento
 
 ## Deviations
 
-None yet.
+- 2026-12-08, P1a: the protocol is application 28.57, not 28.56. 28.56 was taken by account usage (responsiveness L2) before P1a was built. Every "28.56" in this plan means 28.57. `HOST_SHUTDOWN_FEATURE` in `host-shutdown.ts` holds it.
+- 2026-12-08, P1a: P1a added a few small shapes the plan implies but does not name, so later parts add none: `frontendShutdownQuerySchema` (`?attempt=`), `frontendShutdownAcceptedSchema` (the 202 body), `frontendStatusQuerySchema` (`?probe=1`) and `HostControlClient.hostShutdown`, which the P1c engine calls. `hostShutdownServicesResultSchema` is a first draft of the helper's private output: P1b may change it, since it never crosses a released boundary.
+- 2026-12-08, P1a: the daemon keeps the ids of its last 16 reviews in memory. `stop-sessions` with any other review id, for example one from before a daemon restart, is answered `changed`.
+- 2026-12-08, P1a: a refused review (`shutdown_in_progress`) carries a fresh review id that is never accepted, an empty fingerprint, no owners and zero counts.
+- 2026-12-08, P1a: the review cannot report the connector as `stopped`: from the daemon, a stopped connector and an absent one both leave no answering socket, and the review never asks a service manager. It reports `absent`, `running` or `unknown`.
+- 2026-12-08, P1a: the review never produces the blocker `huddle_cleanup`. It appears as an owner's reason when a huddle's stop is recorded but its exit, including its agents' cleanup, is not confirmed.
+- 2026-12-08, P1a: `services-stopping` is accepted only on the channel that sent `stop-sessions`, so a later channel cannot announce or hold a fence its engine no longer owns. `abandon` is accepted from any host-wide channel, which "Cancel the earlier shut down" needs. Abandon sends `host-stopping-cancelled` even when `host-stopping` was never sent.
+- 2026-12-08, P1a: an abandon that arrives after every session stopped leaves the phase `sessions_stopped`, with the fence lifted. An abandon mid-loop leaves the owners not yet reached `planned`, and the phase `incomplete`.
+- 2026-12-08, P1a: an accepted `stop-sessions`, `services-stopping` or `abandon` keeps its reply when the channel's lease lapses after acceptance, because the attempt already exists. Without this the host-update rule would answer `rejected` for an attempt that is running.
+- 2026-12-08, P1a: the test that older browsers drop the new WS types uses an unknown type rather than the two new ones, because P1d will handle those two in this browser.
