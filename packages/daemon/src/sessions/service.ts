@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import type { LoginAnswers } from '../agents/accounts/login-answers.js';
 import type { AgentAdapter, LaunchOpts } from '../agents/adapter.js';
 import { assertBinaryAvailable } from '../agents/binary.js';
 import type { AdapterRegistry } from '../agents/registry.js';
@@ -108,6 +109,8 @@ export interface SessionServiceDeps {
   preLaunch?: Pick<AccountPreLaunch, 'prepare'>;
   /** The profiles tree task carry-over checks account folders against (SPEC §5); absent → none. */
   accountPaths?: Pick<PuddlePaths, 'profilesDir'>;
+  /** Kept login answers for the guard before a launch (D4); absent → checked live each time. */
+  loginAnswers?: Pick<LoginAnswers, 'fresh' | 'check' | 'clear'>;
   /** Session shell hooks (SPEC §4); absent → no cwd hook, history still isolated via env. */
   shellHooks?: ShellHooks;
   /** waiting_input quiet window; overridable for tests. */
@@ -1517,10 +1520,20 @@ export class SessionService extends EventEmitter {
    * by asking their own CLI, so an uninstalled agent reports "logged out" — and
    * the write below would then clear a perfectly good `logged_in` flag and send
    * the user to a login flow that cannot work. This assumes the binary exists.
+   *
+   * A positive answer from the last 60 seconds is reused (D4): either this
+   * check's own, or the subscription check's, which says the same and more.
+   * Without one the check runs, and its refusal still comes before anything
+   * is stopped, created or written.
    */
   private async assertLoggedIn(account: Account, adapter: AgentAdapter): Promise<void> {
-    if (!adapter.checkLoggedIn) return;
-    const loggedIn = await adapter.checkLoggedIn(account);
+    const check = adapter.checkLoggedIn?.bind(adapter);
+    if (!check) return;
+    const answers = this.deps.loginAnswers;
+    const loggedIn = answers
+      ? answers.fresh(account, ['launch', 'subscription']) ||
+        (await answers.check(account, 'launch', () => check(account)))
+      : await check(account);
     if (loggedIn !== account.logged_in) this.deps.accounts.setLoggedIn(account.id, loggedIn);
     if (!loggedIn) {
       throw ApiError.conflict(
@@ -1665,7 +1678,21 @@ export class SessionService extends EventEmitter {
     return { sent: true };
   }
 
-  private async spawnAgent(
+  /**
+   * Every agent launch (create, resume, move). One that fails clears the
+   * account's kept login answer (D4), so the next launch asks the agent again:
+   * a failure may mean the login the answer described is gone.
+   */
+  private async spawnAgent(...params: Parameters<SessionService['launchAgent']>): Promise<void> {
+    try {
+      await this.launchAgent(...params);
+    } catch (error) {
+      this.deps.loginAnswers?.clear(params[2].id);
+      throw error;
+    }
+  }
+
+  private async launchAgent(
     sessionId: string,
     worktreePath: string,
     account: Account,

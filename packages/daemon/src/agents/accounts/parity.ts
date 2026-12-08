@@ -14,7 +14,7 @@ import {
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { PuddlePaths } from '../../paths.js';
-import type { AgentAdapter } from '../adapter.js';
+import type { AgentAdapter, SubscriptionUsageWindow } from '../adapter.js';
 import { isBinaryAvailable } from '../binary.js';
 import type { AdapterRegistry } from '../registry.js';
 import {
@@ -26,6 +26,7 @@ import {
   mapBounded,
 } from './account-checks.js';
 import { JsonFileError } from './json-file.js';
+import type { LoginAnswers } from './login-answers.js';
 import { ForeignPathError, assertPuddleOwnedConfigDir } from './owned-dir.js';
 import { applyRetentionFloorLogged } from './retention.js';
 import type { ProfileSharedConfig } from './shared-config.js';
@@ -40,6 +41,10 @@ import type { ProfileSharedConfig } from './shared-config.js';
  * must be Puddle's own and its transcript retention floor must be on disk.
  * Replies carry names, states, percentages and digests, never file content,
  * server configuration or command output.
+ *
+ * The login check goes through the daemon's kept login answers (D4), so a
+ * second read within a minute starts no `auth status`. Per account, the login
+ * check, the usage read and the config comparison run at the same time.
  */
 
 export interface ParityDeps {
@@ -48,6 +53,8 @@ export interface ParityDeps {
   profiles: Pick<ProfileStore, 'getSettings'>;
   paths: Pick<PuddlePaths, 'profilesDir'>;
   sharedConfig: Pick<ProfileSharedConfig, 'isEnabled' | 'inspectAccount'>;
+  /** Kept login answers (D4). Absent → every read checks every login live. */
+  loginAnswers?: Pick<LoginAnswers, 'check'>;
   now?: () => number;
 }
 
@@ -69,6 +76,57 @@ interface LoginOutcome {
   owned: boolean;
 }
 
+/**
+ * What may stop the login check before it starts the agent: null when the
+ * check may run. `owned` says whether the directory is Puddle's either way.
+ */
+function loginRefusal(
+  deps: ParityDeps,
+  adapter: AgentAdapter,
+  account: Account,
+  installed: boolean,
+  retentionDays: number,
+): { refusal: LoginOutcome | null; owned: boolean } {
+  let owned = true;
+  try {
+    assertPuddleOwnedConfigDir(deps.paths, account.config_dir);
+  } catch {
+    owned = false;
+  }
+  const refuse = (check: ParityLoginCheck) => ({
+    refusal: { check, loggedIn: null, owned },
+    owned,
+  });
+  if (!installed) return refuse('not_installed');
+  // Any start of the agent in the directory, the login check included, may
+  // start its transcript sweep, so the floor must hold first. The floor also
+  // refuses a directory Puddle does not own.
+  if (!owned || !applyRetentionFloorLogged(deps.paths, adapter, account, retentionDays)) {
+    return refuse('retention_unconfirmed');
+  }
+  if (!adapter.checkSubscriptionLogin && !adapter.checkLoggedIn) return refuse('unsupported');
+  return { refusal: null, owned };
+}
+
+/** The live login check, through the kept answers when the daemon keeps them (D4). */
+async function checkLogin(
+  deps: ParityDeps,
+  adapter: AgentAdapter,
+  account: Account,
+): Promise<LoginOutcome> {
+  const live = async () => (await liveLoginCheck(adapter, account)) === true;
+  const kind = adapter.checkSubscriptionLogin ? 'subscription' : 'launch';
+  try {
+    const loggedIn = deps.loginAnswers
+      ? await deps.loginAnswers.check(account, kind, live)
+      : await live();
+    return { check: 'checked', loggedIn, owned: true };
+  } catch (error) {
+    console.warn(`account ${account.id}: parity login check failed (${errorKind(error)})`);
+    return { check: 'failed', loggedIn: null, owned: true };
+  }
+}
+
 async function login(
   deps: ParityDeps,
   adapter: AgentAdapter,
@@ -76,37 +134,37 @@ async function login(
   installed: boolean,
   retentionDays: number,
 ): Promise<LoginOutcome> {
-  let owned = true;
+  const { refusal } = loginRefusal(deps, adapter, account, installed, retentionDays);
+  return refusal ?? checkLogin(deps, adapter, account);
+}
+
+/** Windows the adapter already keeps, fresh and from a read that worked. Starts nothing. */
+function keptWindows(adapter: AgentAdapter, account: Account): SubscriptionUsageWindow[] | null {
+  if (!adapter.readSubscriptionUsage) return null;
   try {
-    assertPuddleOwnedConfigDir(deps.paths, account.config_dir);
-  } catch {
-    owned = false;
-  }
-  if (!installed) return { check: 'not_installed', loggedIn: null, owned };
-  // Any start of the agent in the directory, the login check included, may
-  // start its transcript sweep, so the floor must hold first. The floor also
-  // refuses a directory Puddle does not own.
-  if (!owned || !applyRetentionFloorLogged(deps.paths, adapter, account, retentionDays)) {
-    return { check: 'retention_unconfirmed', loggedIn: null, owned };
-  }
-  if (!adapter.checkSubscriptionLogin && !adapter.checkLoggedIn) {
-    return { check: 'unsupported', loggedIn: null, owned };
-  }
-  try {
-    return { check: 'checked', loggedIn: (await liveLoginCheck(adapter, account)) === true, owned };
+    const { reading } = adapter.readSubscriptionUsage(account, { refresh: false });
+    return reading.fresh && !reading.failed ? (reading.value ?? null) : null;
   } catch (error) {
-    console.warn(`account ${account.id}: parity login check failed (${errorKind(error)})`);
-    return { check: 'failed', loggedIn: null, owned };
+    console.warn(`account ${account.id}: parity kept usage failed (${errorKind(error)})`);
+    return null;
   }
 }
 
+/**
+ * The account's usage. With fresh live windows from the agent's own report,
+ * only windows already kept are added: no usage read starts. Otherwise the
+ * read starts with the login check when the stored flag says logged in
+ * (`early`), or after a positive answer, and counts only for a positive one.
+ */
 async function usage(
   adapter: AgentAdapter,
   account: Account,
-  outcome: LoginOutcome,
+  owned: boolean,
+  outcome: Promise<LoginOutcome>,
+  early: boolean,
   now: number,
 ): Promise<ParityUsage> {
-  if (!outcome.owned) return NO_USAGE;
+  if (!owned) return NO_USAGE;
   let report = null;
   try {
     report = adapter.liveRateLimits?.(account) ?? null;
@@ -114,16 +172,24 @@ async function usage(
     console.warn(`account ${account.id}: parity live report failed (${errorKind(error)})`);
   }
   const live = freshLiveWindows(report, now);
-  let probed = null;
-  if (outcome.loggedIn === true && adapter.subscriptionUsage) {
-    try {
-      probed = await adapter.subscriptionUsage(account);
-    } catch (error) {
-      console.warn(`account ${account.id}: parity usage probe failed (${errorKind(error)})`);
+  const read = adapter.subscriptionUsage?.bind(adapter);
+  const started = !live && early && read ? read(account) : null;
+  // An early read for an account then found logged out is dropped without a report.
+  started?.catch(() => undefined);
+  const settled = await outcome;
+  let probed: SubscriptionUsageWindow[] | null = null;
+  if (settled.loggedIn === true) {
+    if (live) probed = keptWindows(adapter, account);
+    else if (read) {
+      try {
+        probed = await (started ?? read(account));
+      } catch (error) {
+        console.warn(`account ${account.id}: parity usage probe failed (${errorKind(error)})`);
+      }
     }
   }
   // Capacity only for a verifiably logged-in account, as target selection reads it.
-  const capacity = outcome.loggedIn === true ? capacityOf(live, probed) : null;
+  const capacity = settled.loggedIn === true ? capacityOf(live, probed) : null;
   return {
     windows:
       probed?.map(({ key, label, used_percentage, resets }) => ({
@@ -224,7 +290,18 @@ export async function profileParity(
   const now = deps.now?.() ?? Date.now();
 
   const entries = await mapBounded(accounts, CHECK_CONCURRENCY, async (account) => {
-    const outcome = await login(deps, adapter, account, installed, transcriptRetentionDays);
+    const { refusal, owned } = loginRefusal(
+      deps,
+      adapter,
+      account,
+      installed,
+      transcriptRetentionDays,
+    );
+    const checking = refusal ? Promise.resolve(refusal) : checkLogin(deps, adapter, account);
+    // The login check and the usage read run at the same time (L3).
+    const reading = usage(adapter, account, owned, checking, !refusal && account.logged_in, now);
+    const comparing = config(deps, adapter, account, enabled);
+    const outcome = await checking;
     // A positive live answer corrects a stale stored flag. A negative one does
     // not: this check ignores API keys, and an owner who launches on a key is
     // logged in for every other purpose.
@@ -241,8 +318,8 @@ export async function profileParity(
       logged_in: outcome.loggedIn,
       login_check: outcome.check,
       retention_days: retention(adapter, account, outcome.owned),
-      usage: await usage(adapter, account, outcome, now),
-      config: await config(deps, adapter, account, enabled),
+      usage: await reading,
+      config: await comparing,
       connectors: NOT_CHECKED,
     } satisfies ParityAccount;
   });

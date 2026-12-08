@@ -249,6 +249,8 @@ export function fixture(
      * 'fake' agent (which has none) exercises the PTY-log fallback.
      */
     secondAgent?: boolean;
+    /** Kept login answers for the guard before a launch (D4); absent → checked live each time. */
+    loginAnswers?: SessionServiceDeps['loginAnswers'];
   } = {},
 ): Fixture {
   const paths = resolvePaths(mkdtempSync(join(tmpdir(), 'puddle-home-')));
@@ -337,6 +339,7 @@ export function fixture(
     shellHooks: opts.shellHooks,
     statusQuietMs: opts.quietMs ?? 150,
     titleRefreshMs: opts.titleRefreshMs,
+    ...(opts.loginAnswers ? { loginAnswers: opts.loginAnswers } : {}),
   });
 
   const repoPath = initRepo();

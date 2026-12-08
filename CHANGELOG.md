@@ -98,6 +98,8 @@ Past releases: see docs/changelogs/.
 
 - Answer an account's usage at once on hosts with application 28.56 or later, from the windows and token totals the daemon last read, each with the time it was read. A stale value starts one background read per account, never on a timer, and the account change event tells the browser when it ends. A failed `claude -p /usage` is kept for five minutes instead of one. A login, even one that leaves the account logged in, drops the windows the old login read. Before, the reply waited for `claude -p /usage` (up to 30 seconds) and then the history scan.
 - Check a continue target's login with `claude auth status` in the usage probe's scrubbed environment, so an API key in the daemon's environment no longer makes an account without a subscription login look like a target.
+- Keep one login answer per account for 60 seconds, shared by "Compare accounts", the connectors check and the check before a new agent, resume, runtime restart and move. Only a positive answer is kept. A negative or failed check is asked again every time. A login terminal that exits, an account renamed, changed or deleted, a stored login flag that turns false and a launch that fails all drop it. One `claude auth status` runs per account at a time. A login revoked outside Puddle can go unnoticed for up to a minute, and Claude then shows its own login screen in the session.
+- Read an account's login and usage at the same time in "Compare accounts", and start no `claude -p /usage` when the account's own status line reported fresh windows, using windows already read in the last five minutes instead. With a two-second `auth status`, a second read within the minute now answers in about 1 ms instead of about 2 s.
 
 #### Fixed
 

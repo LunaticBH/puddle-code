@@ -8,6 +8,7 @@ import {
   type AccountUsage,
   type LoginResponse,
 } from '@puddle/shared';
+import type { LoginAnswers } from '../../agents/accounts/login-answers.js';
 import { applyRetentionFloor } from '../../agents/accounts/retention.js';
 import type { ProfileSharedConfig } from '../../agents/accounts/shared-config.js';
 import { accountUsageReads } from '../../agents/accounts/usage-reads.js';
@@ -50,6 +51,8 @@ export interface AccountRouteDeps {
   now?: () => number;
   /** How long an account's first usage read waits for its history scan. Tests set 0. */
   historyFirstWaitMs?: number;
+  /** Kept login answers (D4): a change to or removal of an account clears its own. */
+  loginAnswers?: Pick<LoginAnswers, 'clear'>;
 }
 
 /**
@@ -184,6 +187,7 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
           }
         }
       }
+      deps.loginAnswers?.clear(id);
       return c.json(deps.accounts.get(id));
     })
     .delete('/:id', (c) => {
@@ -198,6 +202,7 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
         // An agent type no longer registered keeps nothing to forget.
       }
       usage.forget(account, adapter);
+      deps.loginAnswers?.clear(id);
       deps.ptys.killAll(`login-${id}`); // an in-flight login PTY dies with the account
       deps.ptys.forget(`login-${id}`); // …and the stream is retired: no size to keep
       removeDirWithin(deps.paths.profilesDir, removed.config_dir);

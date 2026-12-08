@@ -12,6 +12,7 @@ import { createAdaptorServer, upgradeWebSocket, type ServerType } from '@hono/no
 import { WebSocketServer } from 'ws';
 import { terminalCompression } from './ws/compression.js';
 import type { AgentAdapter } from './agents/adapter.js';
+import { LoginAnswers } from './agents/accounts/login-answers.js';
 import { AccountObservations } from './agents/accounts/observations.js';
 import { ProfileSharedConfig } from './agents/accounts/shared-config.js';
 import { loginChanged } from './agents/accounts/usage-reads.js';
@@ -380,6 +381,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       mutex: new KeyedMutex(),
       isAccountIdle: (accountId) => !accountHasLiveSession({ sessions, runtimes }, accountId),
     });
+    // One login answer per account (D4), shared by parity, the connectors
+    // check and the guard before a launch, and cleared where its doc says.
+    const loginAnswers = new LoginAnswers();
     const accountObservations = new AccountObservations({
       accounts,
       adapters,
@@ -389,6 +393,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       sessions,
       ptys,
       background: upkeep,
+      loginAnswers,
       // A login that keeps the flag true is handled as a changed login (28.56):
       // the kept usage belonged to the old one. Bound late, set below.
       loginRenewed: (account) => accounts.onLoggedInChanged?.(account),
@@ -448,6 +453,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       share,
       preLaunch: new AccountPreLaunch({ paths, profiles, sessions, runtimes, sharedConfig }),
       accountPaths: paths,
+      loginAnswers,
       shellHooks,
       statusQuietMs: opts.statusQuietMs,
     });
@@ -729,9 +735,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // Login verification lands after the login PTY exits, when no request is in
     // flight to carry it — the push is what turns the accounts UI green (15.1).
     // A changed login also makes the agent's kept usage wrong (28.56): it is dropped first.
-    accounts.onLoggedInChanged = loginChanged(adapters, (account) =>
-      gateway.accountChanged(account),
-    );
+    // A flag that changed to logged out also drops the kept login answer (D4).
+    accounts.onLoggedInChanged = loginChanged(adapters, (account) => {
+      loginAnswers.flagChanged(account);
+      gateway.accountChanged(account);
+    });
     const app = buildApp({
       version: opts.version ?? '0.0.0',
       authority,
@@ -755,6 +763,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         service,
         share,
         sharedConfig,
+        loginAnswers,
         scanner,
         tracker,
         compilation,

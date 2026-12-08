@@ -9,6 +9,7 @@ import type { PuddlePaths } from '../../paths.js';
 import type { PtyExitEvent, PtyManager } from '../../pty/pty-manager.js';
 import { isBinaryAvailable } from '../binary.js';
 import type { AdapterRegistry } from '../registry.js';
+import type { LoginAnswers } from './login-answers.js';
 import { applyRetentionFloor } from './retention.js';
 import type { ProfileSharedConfig } from './shared-config.js';
 
@@ -36,6 +37,8 @@ export class AccountObservations {
        * subscription), so what was kept for the old one is wrong.
        */
       loginRenewed?: (account: Account) => void;
+      /** Kept login answers (D4): any exit of an account's login terminal clears its own. */
+      loginAnswers?: Pick<LoginAnswers, 'clear'>;
     },
   ) {
     deps.ptys.on('exit', this.exited);
@@ -50,10 +53,13 @@ export class AccountObservations {
   }
 
   private exited = (event: PtyExitEvent): void => {
-    if (this.closed || event.exitCode !== 0) return;
+    if (this.closed) return;
     const match = /^login-([0-9]+)$/.exec(event.stream);
     if (!match) return;
     const id = Number(match[1]);
+    // Whatever the exit, the login may have changed: the next launch asks again.
+    this.deps.loginAnswers?.clear(id);
+    if (event.exitCode !== 0) return;
     const active = this.logins.get(id);
     if (active) {
       active.dirty = true;

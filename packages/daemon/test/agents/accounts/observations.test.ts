@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { profileSettingsSchema, type Account, type Session } from '@puddle/shared';
+import { LoginAnswers } from '../../../src/agents/accounts/login-answers.js';
 import { AccountObservations } from '../../../src/agents/accounts/observations.js';
 import type { SharedConfigReport } from '../../../src/agents/adapter.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
@@ -61,6 +62,7 @@ function fixture(
     return changed;
   });
   const renewed = vi.fn((_account: Account) => {});
+  const answers = new LoginAnswers({ now: () => 1_000_000 });
   const accounts = { get: () => account, list: () => [account], setLoggedIn: save };
   const ptys = new EventEmitter();
   const background = new HostBackgroundTasks();
@@ -85,15 +87,18 @@ function fixture(
     ptys: ptys as PtyManager,
     background,
     loginRenewed: renewed,
+    loginAnswers: answers,
   });
   return {
     account,
     check,
     save,
     renewed,
+    answers,
     background,
     observer,
-    exit: (exitCode = 0) => ptys.emit('exit', { stream: 'login-1', term: 'agent', exitCode }),
+    exit: (exitCode = 0, stream = 'login-1') =>
+      ptys.emit('exit', { stream, term: 'agent', exitCode }),
     close: async () => {
       observer.close();
       await background.close();
@@ -102,6 +107,26 @@ function fixture(
 }
 
 describe('account authentication observations', () => {
+  it('clears the kept login answer on every login terminal exit for that account', async () => {
+    const f = fixture();
+    const other = { ...f.account, id: 2 };
+    try {
+      for (const exitCode of [0, 1]) {
+        await f.answers.check(f.account, 'launch', async () => true);
+        await f.answers.check(other, 'launch', async () => true);
+        f.exit(exitCode);
+        expect(f.answers.fresh(f.account, ['launch']), `exit ${exitCode}`).toBe(false);
+        expect(f.answers.fresh(other, ['launch'])).toBe(true);
+      }
+      // Other terminals leave it alone.
+      await f.answers.check(f.account, 'launch', async () => true);
+      f.exit(0, 'agent');
+      expect(f.answers.fresh(f.account, ['launch'])).toBe(true);
+    } finally {
+      await f.close();
+    }
+  });
+
   it('reports a login that keeps the account logged in, which no flag change announces', async () => {
     const f = fixture();
     f.account.logged_in = true;

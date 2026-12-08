@@ -19,6 +19,7 @@ import {
   type Account,
 } from '@puddle/shared';
 import { clearBinaryCache } from '../../src/agents/binary.js';
+import { LoginAnswers } from '../../src/agents/accounts/login-answers.js';
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
 import { AdapterRegistry } from '../../src/agents/registry.js';
@@ -61,6 +62,9 @@ let db: Db;
 let accounts: AccountStore;
 let profiles: ProfileStore;
 let app: Hono;
+/** The login answer cache's clock, moved by hand: no test waits for time to pass. */
+let loginClock = 1_000_000;
+const loginAnswers = new LoginAnswers({ now: () => loginClock });
 
 beforeAll(() => {
   home = mkdtempSync(join(tmpdir(), 'puddle-parity-'));
@@ -86,6 +90,7 @@ beforeAll(() => {
       adapters,
       profiles,
       paths,
+      loginAnswers,
       sharedConfig: new ProfileSharedConfig({
         accounts,
         adapters,
@@ -126,6 +131,8 @@ interface FakeAccount {
   retention?: number;
   /** A status line snapshot with one five-hour window this percentage used. */
   snapshotUsed?: number;
+  /** `claude -p /usage` leaves a `usage-started` file before it answers. */
+  usageMarker?: boolean;
 }
 
 const shellText = (lines: string[]) =>
@@ -143,7 +150,7 @@ function account(profileId: string, label: string, fake: FakeAccount = {}): Acco
     [
       'case "$1" in',
       `  auth) ${fake.auth ?? `printf '{"loggedIn": ${fake.loggedIn ?? true}}\\n'`} ;;`,
-      `  -p) printf '${shellText(fake.usage ?? [])}\\n' ;;`,
+      `  -p) ${fake.usageMarker ? ': > "$CLAUDE_CONFIG_DIR/usage-started"; ' : ''}printf '${shellText(fake.usage ?? [])}\\n' ;;`,
       `  mcp) printf '${shellText(fake.mcp ?? [])}\\n' ;;`,
       'esac',
       '',
@@ -243,8 +250,13 @@ describe('GET /api/profiles/:id/parity', () => {
       usage: ['Current session: 30% used · resets 4am', 'Current week (all models): 10% used'],
       snapshotUsed: 45,
     });
+    // Windows already kept, as the profile popover's read leaves them.
+    await claudeCode.subscriptionUsage!(busy);
 
     const [entry] = (await parity(p)).accounts;
+
+    // Fresh live windows: no second usage read, the kept windows still count.
+    expect(calls(busy).filter((call) => call.args.startsWith('-p'))).toHaveLength(1);
 
     expect(entry!.account_id).toBe(busy.id);
     expect(entry!.usage.windows).toEqual([
@@ -423,6 +435,124 @@ describe('GET /api/profiles/:id/parity', () => {
     expect(reply.accounts[2]!.usage.remaining_percentage).toBe(80);
     expect(calls(crashed).some((call) => call.args.startsWith('-p'))).toBe(false);
     expect(warn.mock.calls.flat().join(' ')).not.toContain('MARKER');
+  });
+
+  it('starts one auth status per account for two reads within a minute', async () => {
+    const p = profile();
+    const first = account(p, 'first');
+    const second = account(p, 'second');
+    const auth = (target: Account) =>
+      calls(target).filter((call) => call.args === 'auth status').length;
+
+    await parity(p);
+    loginClock += 59_000;
+    const again = await parity(p);
+
+    expect(again.accounts.map((a) => [a.login_check, a.logged_in])).toEqual([
+      ['checked', true],
+      ['checked', true],
+    ]);
+    expect([auth(first), auth(second)]).toEqual([1, 1]);
+    // Past the minute, each account is asked again.
+    loginClock += 1_000;
+    await parity(p);
+    expect([auth(first), auth(second)]).toEqual([2, 2]);
+  });
+
+  // The kept L3 budget check: a second read within the minute starts no process and
+  // answers within 200 ms, though each `auth status` here takes two seconds.
+  it('answers a second read within the minute at once, with a slow login check', async () => {
+    const p = profile();
+    const slow = [
+      account(p, 'slow-a', {
+        auth: `/bin/sleep 2; printf '{"loggedIn": true}\\n'`,
+        usage: ['Current session: 20% used'],
+      }),
+      account(p, 'slow-b', {
+        auth: `/bin/sleep 2; printf '{"loggedIn": true}\\n'`,
+        usage: ['Current session: 30% used'],
+      }),
+    ];
+    const timed = async () => {
+      const started = performance.now();
+      const reply = await parity(p);
+      return { reply, ms: Math.round(performance.now() - started) };
+    };
+
+    const first = await timed();
+    loginClock += 30_000;
+    const second = await timed();
+
+    console.log(`L3 parity reads, two accounts: first ${first.ms} ms, second ${second.ms} ms`);
+    expect(second.reply.accounts.map((a) => a.usage.remaining_percentage)).toEqual([80, 70]);
+    expect(second.ms).toBeLessThan(200);
+    for (const target of slow) {
+      expect(calls(target).filter((call) => call.args === 'auth status')).toHaveLength(1);
+      expect(calls(target).filter((call) => call.args.startsWith('-p'))).toHaveLength(1);
+    }
+  }, 20_000);
+
+  it('asks again after a negative answer', async () => {
+    const p = profile();
+    const out = account(p, 'out', { loggedIn: false });
+
+    await parity(p);
+    const again = await parity(p);
+
+    expect(again.accounts[0]!.logged_in).toBe(false);
+    expect(calls(out).filter((call) => call.args === 'auth status')).toHaveLength(2);
+  });
+
+  it('asks again once the account is cleared, as a login terminal exit does', async () => {
+    const p = profile();
+    const target = account(p, 'target');
+    await parity(p);
+    loginAnswers.clear(target.id);
+    await parity(p);
+    expect(calls(target).filter((call) => call.args === 'auth status')).toHaveLength(2);
+  });
+
+  it('shares the cached answer with the connectors check', async () => {
+    const p = profile();
+    const target = account(p, 'target', { mcp: MCP_LIST });
+    await parity(p);
+    await connectors(p);
+    expect(calls(target).filter((call) => call.args === 'auth status')).toHaveLength(1);
+    expect(calls(target).filter((call) => call.args === 'mcp list')).toHaveLength(1);
+  });
+
+  it('reads usage while the login check runs for an account stored as logged in', async () => {
+    const p = profile();
+    // The login answer waits (up to 2 s) for the usage read to have started.
+    // In series it would never start first, so no overlap is recorded.
+    const target = account(p, 'overlap', {
+      auth: [
+        'i=0',
+        'while [ ! -e "$CLAUDE_CONFIG_DIR/usage-started" ] && [ $i -lt 20 ]; do /bin/sleep 0.1; i=$((i+1)); done',
+        `if [ -e "$CLAUDE_CONFIG_DIR/usage-started" ]; then echo overlapped > "$CLAUDE_CONFIG_DIR/overlap"; fi`,
+        `printf '{"loggedIn": true}\\n'`,
+      ].join('; '),
+      usage: ['Current session: 20% used'],
+      usageMarker: true,
+    });
+    accounts.setLoggedIn(target.id, true);
+
+    const [entry] = (await parity(p)).accounts;
+
+    expect(existsSync(join(target.config_dir, 'overlap'))).toBe(true);
+    expect(entry!.usage.remaining_percentage).toBe(80);
+  });
+
+  it('starts no usage read when fresh live windows exist and none is kept', async () => {
+    const p = profile();
+    const live = account(p, 'live', { usage: ['Current session: 30% used'], snapshotUsed: 45 });
+
+    const [entry] = (await parity(p)).accounts;
+
+    expect(calls(live).some((call) => call.args.startsWith('-p'))).toBe(false);
+    expect(entry!.usage.windows).toBeNull();
+    expect(entry!.usage.remaining_percentage).toBe(55);
+    expect(entry!.usage.source).toBe('live_report');
   });
 
   it('refuses a missing or unknown agent and an unknown profile', async () => {

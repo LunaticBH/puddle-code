@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { accountSchema, type Account } from '@puddle/shared';
+import { LoginAnswers } from '../../src/agents/accounts/login-answers.js';
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import type { AgentAdapter } from '../../src/agents/adapter.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
@@ -385,5 +386,55 @@ describe('shared profile config at account creation', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe('kept login answers on an account change', () => {
+  it('clears the answer when the account is changed or removed', async () => {
+    const answers = new LoginAnswers({ now: () => 1_000_000 });
+    const changing = new Hono();
+    changing.route(
+      '/api/accounts',
+      accountRoutes({
+        ...fx.stores,
+        ...fx,
+        // Earlier cases leave Claude accounts this fixture's adapters do not know.
+        catalogue: {
+          reconcileWatchers: () => {},
+          refreshProject: () => {},
+        } as unknown as ConversationCatalogue,
+        loginAnswers: answers,
+      }),
+    );
+    const send = (method: string, path: string, body?: unknown) =>
+      changing.request(`/api/accounts${path}`, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const made = await send('POST', '', {
+      profile_id: fx.ids.profile,
+      agent_type: 'fake',
+      label: 'answered',
+    });
+    expect(made.status, await made.clone().text()).toBe(201);
+    const account = accountSchema.parse(await made.json());
+    const keep = async () => {
+      await answers.check(fx.stores.accounts.get(account.id), 'launch', async () => true);
+      expect(answers.fresh(account, ['launch'])).toBe(true);
+    };
+
+    await keep();
+    expect((await send('PATCH', `/${account.id}`, { label: 'renamed' })).status).toBe(200);
+    expect(answers.fresh(account, ['launch'])).toBe(false);
+
+    await keep();
+    const skip = await send('PATCH', `/${account.id}`, { skip_permissions_default: true });
+    expect(skip.status).toBe(200);
+    expect(answers.fresh(account, ['launch'])).toBe(false);
+
+    await keep();
+    expect((await send('DELETE', `/${account.id}`)).status).toBe(204);
+    expect(answers.fresh(account, ['launch'])).toBe(false);
   });
 });
