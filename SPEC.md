@@ -4035,8 +4035,8 @@ immediately removes the held overlay. The Mac shell bundles a small Node-API
 AppKit shim that forwards app-local Command key-up events to the key window before
 NSApplication can swallow them; it uses no global keyboard monitor or permissions.
 The native regression check posts real AppKit key-down/up events, since CDP input
-bypasses this path. The same compact icon and label styling, borderless transparent overlay
-and blurred backdrop appears while holding **⌘⌥/** on macOS or **Ctrl+Alt+/**
+bypasses this path. The same compact icon and label styling and borderless overlay, on a
+translucent ground with no backdrop filter, appears while holding **⌘⌥/** on macOS or **Ctrl+Alt+/**
 elsewhere (`host.peek`, rebindable in Hotkeys). Holding the shortcut takes over
 from the timed reminder until key release, Escape or focus loss. Both respect
 reduced motion and leave workspace state intact.

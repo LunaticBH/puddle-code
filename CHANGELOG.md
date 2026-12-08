@@ -43,7 +43,7 @@ Past releases: see docs/changelogs/.
 
 #### Changed
 
-- Open dialogs, popovers, menus, selects and tooltips in 90 ms and close them in 60 ms, half the earlier time, and remove the blur behind dialogs and behind the chat's header and composer, which cost most of the frames of an opening dialog on slow graphics. Reduced motion is unchanged.
+- Open dialogs, popovers, menus, selects and tooltips in 90 ms and close them in 60 ms, half the earlier time, and remove the blur behind dialogs and behind the chat's header and composer, which cost most of the frames of an opening dialog on slow graphics. The host peek overlay also loses its blur and sits on a translucent ground, and its reminder on returning to the window fades out in 60 ms on macOS. Reduced motion is unchanged.
 - Rename the session menu's "Move to account…" item to "Continue on…" for every agent session, and title its dialog "Continue on <account>?", so the menu always reads as the limit notification names it.
 - Conserve SSH bandwidth with verified helper reuse, compressed helper and installer uploads and local tunnel health checks; allow faster JSON reads after measured high throughput.
 

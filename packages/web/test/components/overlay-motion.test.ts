@@ -53,4 +53,13 @@ describe('overlay motion', () => {
       expect(className, band).toMatch(/chat-ground-band/);
     }
   });
+
+  it('gives the host peek a translucent ground in place of a blur (D2)', () => {
+    const peek = read('../../src/features/host/HostPeekOverlay.tsx');
+    const at = peek.indexOf('data-host-peek');
+    expect(at).toBeGreaterThanOrEqual(0);
+    const className = /className="([^"]*)"/.exec(peek.slice(at))![1];
+    expect(className).not.toMatch(/backdrop-blur|backdrop-filter/);
+    expect(className).toMatch(/\bbg-ground\/\d+\b/);
+  });
 });

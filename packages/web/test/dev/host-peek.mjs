@@ -19,8 +19,13 @@ try {
     }, platform);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
+    // The preview opens on a project with nothing showing. Settle its first reads.
+    const workspace = async () => {
+      await page.getByRole('button', { name: 'New agent', exact: true }).first().waitFor();
+      await page.locator('[data-path="package.json"]').waitFor();
+    };
     await page.goto(process.env.PREVIEW_URL ?? 'http://localhost:5174/');
-    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await workspace();
     await page.locator('[data-path="package.json"]').dblclick();
     await page.locator('.monaco-editor textarea').first().focus();
     const modifier = platform === 'MacIntel' ? 'Meta' : 'Control';
@@ -87,8 +92,10 @@ try {
       background: getComputedStyle(el).backgroundColor,
       blur: getComputedStyle(el).backdropFilter,
     }));
-    assert.equal(appearance.background, 'rgba(0, 0, 0, 0)');
-    assert.equal(appearance.blur, 'blur(8px)');
+    // A translucent ground keeps the name legible over the workspace without a backdrop
+    // filter, which drops frames on a slow graphics path (roadmap responsiveness D2).
+    assert.notEqual(appearance.background, 'rgba(0, 0, 0, 0)');
+    assert.equal(appearance.blur, 'none');
     const panel = await overlay.locator(':scope > div').evaluate((el) => {
       const style = getComputedStyle(el);
       return {
@@ -98,7 +105,12 @@ try {
       };
     });
     assert.deepEqual(panel, { background: 'rgba(0, 0, 0, 0)', border: '0px', shadow: 'none' });
-    await page.screenshot({ path: `/tmp/puddle-host-peek-${platform}.png` });
+    const shots = process.env.SCREENSHOT_DIR ?? '/tmp';
+    await page.screenshot({ path: `${shots}/puddle-host-peek-${platform}-light.png` });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${shots}/puddle-host-peek-${platform}-dark.png` });
+    await page.emulateMedia({ colorScheme: 'light' });
     await page.keyboard.up('Slash');
     await hidden();
     await page.keyboard.up('Alt');
@@ -117,7 +129,13 @@ try {
     await page.getByRole('switch', { name: /^Show host when returning to the window/ }).click();
     assert.deepEqual(
       await page.getByRole('switch').evaluateAll((switches) => switches.map((el) => el.id)),
-      ['project-based-layout', 'show-all-project-sessions', 'reduce-motion', 'show-host-on-focus'],
+      [
+        'project-based-layout',
+        'show-all-project-sessions',
+        'ripple-enabled',
+        'reduce-motion',
+        'show-host-on-focus',
+      ],
     );
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await page.locator('.monaco-editor textarea').first().focus();
@@ -153,6 +171,7 @@ try {
       }
       throw new Error('Focus reminder did not finish');
     });
+    console.log(`${platform} focus reminder ms: ${JSON.stringify(timing)}`);
     assert.equal(timing.opened.pointer, 'none');
     if (platform === 'MacIntel') {
       assert.equal(timing.opened.animation, 'none');
@@ -160,6 +179,9 @@ try {
       assert.equal(timing.finalOpacity, '0');
       assert.ok(timing.closed >= 390 && timing.closed < 650, JSON.stringify(timing));
       assert.ok(timing.removed >= 450 && timing.removed < 790, JSON.stringify(timing));
+      // The fade lasts the shared 60 ms exit, read on frames: a 120 ms fade fails here.
+      const fade = timing.removed - timing.closed;
+      assert.ok(fade >= 30 && fade < 100, `fade ${fade} ms`);
     } else {
       assert.equal(timing.opened.animation, 'overlay-backdrop-appear');
       assert.equal(timing.closed, undefined);
@@ -219,6 +241,7 @@ try {
     await hidden(); // click passes through and opens Settings
     await page.getByRole('button', { name: 'Appearance', exact: true }).click();
     await page.reload();
+    // The reload reopens Settings at the section its address names.
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await refocus();
     await overlay.waitFor(); // preference survives reload

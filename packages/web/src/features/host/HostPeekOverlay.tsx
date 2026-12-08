@@ -157,7 +157,7 @@ export function HostPeekOverlay() {
             ? 'instant-open'
             : 'open'
       }
-      className="overlay-backdrop-motion fixed inset-0 z-[200] flex items-center justify-center p-8 text-fg backdrop-blur-[8px]"
+      className="overlay-backdrop-motion fixed inset-0 z-[200] flex items-center justify-center p-8 bg-ground/80 text-fg"
       style={
         visible !== 'shortcut'
           ? {
