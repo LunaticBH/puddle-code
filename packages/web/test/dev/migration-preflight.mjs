@@ -129,8 +129,16 @@ try {
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await requests(), [], 'Wait sends nothing');
 
+  // A login or an account change marks the report stale. It is still held, but it may say
+  // the target is not logged in when it now is, so the dialog shows no capacity from it.
+  await page.evaluate(() => window.migrationPreflightFixture.staleParity());
   dialog = await openDialog(rows.nth(0));
   await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+  assert.equal(
+    await dialog.locator('[data-migration-capacity]').count(),
+    0,
+    'The dialog showed capacity from a report marked stale',
+  );
   await dialog.getByRole('button', { name: 'Switch anyway' }).click();
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await requests(), [

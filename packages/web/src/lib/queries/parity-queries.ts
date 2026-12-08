@@ -1,10 +1,14 @@
-import { skipToken, useQuery, type QueryClient } from '@tanstack/react-query';
+import { useState, useSyncExternalStore } from 'react';
+import { useQuery, useQueryClient, type QueryClient, type QueryState } from '@tanstack/react-query';
 import { profileParitySchema, type ProfileParity } from '@puddle/shared';
 import { api } from '../transport/api';
 
 /** One cache entry per (profile, agent), shared by the Settings panel and the move dialog. */
 export const parityQueryKey = (profileId: string, agent: string) =>
   ['profile-parity', profileId, agent] as const;
+
+/** How long a parity report counts as current, and how long the panel's read is shared. */
+export const PARITY_CURRENT_MS = 60_000;
 
 /**
  * Marks a profile's parity reports stale after a login, an account added or deleted, or a
@@ -20,24 +24,45 @@ export function markProfileParityStale(client: QueryClient, profileId?: string):
 }
 
 /**
- * The parity report of one (profile, agent) as the cache holds it, never read: the move dialog
- * shows the target's capacity only when the report is already there (roadmap responsiveness
- * L5), since a read starts the agent for every account.
+ * The cached report only while it is current: not marked stale by a login or an account
+ * change, and read less than a minute before `now`. Anything older could say an account that
+ * has since logged in is not logged in, so the move dialog shows nothing rather than that.
  */
-export function useCachedProfileParity(profileId: string | undefined, agent: string | undefined) {
-  return useQuery<ProfileParity>({
-    queryKey: parityQueryKey(profileId ?? '', agent ?? ''),
-    queryFn: skipToken,
-  });
+export function currentParityReport(
+  state: QueryState<ProfileParity> | undefined,
+  now: number,
+): ProfileParity | undefined {
+  if (!state || state.data === undefined || state.isInvalidated) return undefined;
+  return now - state.dataUpdatedAt < PARITY_CURRENT_MS ? state.data : undefined;
+}
+
+/**
+ * The parity report of one (profile, agent) as the cache holds it, never read: the move dialog
+ * shows the target's capacity only when a current report is already there (roadmap
+ * responsiveness L5), since a read starts the agent for every account. It follows the cache
+ * entry, so a login while the dialog is open removes the capacity at once.
+ */
+export function useCachedProfileParity(
+  profileId: string | undefined,
+  agent: string | undefined,
+): ProfileParity | undefined {
+  const client = useQueryClient();
+  const [openedAt] = useState(() => Date.now());
+  const key = parityQueryKey(profileId ?? '', agent ?? '');
+  const state = useSyncExternalStore(
+    (notify) => client.getQueryCache().subscribe(notify),
+    () => client.getQueryState<ProfileParity>(key),
+  );
+  return currentParityReport(state, openedAt);
 }
 
 /**
  * The parity report of one (profile, agent) (28.44). Each read starts the agent's login
  * check at most once a minute, and its usage probe at most every five minutes, for every
  * account. Owner actions fold their reply into this report rather than reading it. So it is read
- * only while `enabled` (the panel is open, or the move dialog is showing) and on an explicit
- * refetch: no polling, no read on focus or reconnect, no retry. A minute of staleness lets
- * the panel and repeated move dialogs share one read.
+ * only while `enabled` (the panel is open) and on an explicit refetch: no polling, no read on
+ * focus or reconnect, no retry. For a minute the panel's reopenings and the move dialog share
+ * its read, and the move dialog never reads one itself.
  */
 export function useProfileParity(
   profileId: string | undefined,
@@ -56,7 +81,7 @@ export function useProfileParity(
         ),
       ),
     enabled: enabled && profileId !== undefined && agent !== undefined,
-    staleTime: 60_000,
+    staleTime: PARITY_CURRENT_MS,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

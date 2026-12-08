@@ -34,7 +34,8 @@ import { MIGRATION_REVIEW_KEEP_MS, migrationReviewState } from './review-state';
  * review the daemon finds changed is shown again rather than retried. An opening shows the
  * last review at once, marked as being checked again, and enables the move only on the review
  * it reads itself. From 28.44 it also shows the target's remaining capacity when the profile
- * parity report is already cached. It never reads one, and capacity never gates the move.
+ * parity report is already cached, read under a minute ago and not marked stale since. It never
+ * reads one, and capacity never gates the move.
  */
 export function MigrateDialog({
   session,
@@ -67,13 +68,13 @@ export function MigrateDialog({
     gcTime: MIGRATION_REVIEW_KEEP_MS,
     refetchOnMount: 'always',
   });
-  // Capacity only from a report the cache already holds: a read starts the agent for every
-  // account, so this dialog never starts one.
+  // Capacity only from a current report the cache already holds: a read starts the agent for
+  // every account, so this dialog never starts one, and a stale report could be wrong.
   const parity = useCachedProfileParity(target.profile_id, target.agent_type);
   const capacity = supportsProfileParity(version.data?.protocol)
     ? parityTargetCapacity(
         target.label,
-        parity.data?.accounts.find((account) => account.account_id === target.id),
+        parity?.accounts.find((account) => account.account_id === target.id),
       )
     : null;
   const [changed, setChanged] = useState(false);

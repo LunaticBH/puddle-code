@@ -13,6 +13,7 @@ import { Toaster } from '../../src/components/ui/sonner';
 import { SessionRow } from '../../src/features/workspace/sessions/sidebar/SessionRow';
 import { selectProfile } from '../../src/features/profile/profile-store';
 import { installBrowserTransport } from '../../src/lib/transport/browser-transport';
+import { markProfileParityStale } from '../../src/lib/queries/parity-queries';
 import { tokenStore } from '../../src/lib/transport/auth';
 import { previewRequest } from '../../src/dev/preview/requests';
 import { profile, project, repo, version } from '../../src/dev/preview/data';
@@ -180,6 +181,8 @@ export function mountMigrationPreflightFixture() {
   // What another view, such as Settings, leaves in the cache: the dialog only reads it.
   const warmParity = () =>
     client.setQueryData(['profile-parity', profile.id, 'claude-code'], parity);
+  // What a login or an account change does to that report: marked stale, still held.
+  const staleParity = () => markProfileParityStale(client, profile.id);
   // The session's next preflight answer, as if a background command started since.
   const advance = (id: string) =>
     current.set(id, Math.min(current.get(id)! + 1, preflights.get(id)!.length - 1));
@@ -276,6 +279,7 @@ export function mountMigrationPreflightFixture() {
     state,
     hold,
     warmParity,
+    staleParity,
     advance,
   };
 }
