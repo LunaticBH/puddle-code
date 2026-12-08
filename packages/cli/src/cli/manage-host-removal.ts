@@ -18,6 +18,13 @@ export async function removePersistentDaemonCmd(
   transport: Transport,
   logger: Logger,
 ): Promise<number> {
+  // Windows hosts have no purge (stage 4 plan, S4-11): refused before anything is asked or run.
+  if (cmd.purge && transport.hostPlatform === 'win32')
+    throw new CliError(
+      'unsupported_platform',
+      `purging the data of ${transport.label} is not available on Windows hosts`,
+      'remove without --purge: the data and pinned releases are kept',
+    );
   await requireHostRemovalSupport(transport);
   if (cmd.purge) {
     await requireHostPurgeSupport(transport);

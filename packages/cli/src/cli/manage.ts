@@ -129,10 +129,10 @@ export async function runInstall(
 
 /**
  * `puddle install` on a Windows host (stage 4 plan, S4-9): the daemon
- * component only, through the in-process installer. Removal restoration
- * arrives with Windows removal, so a recorded removal is refused by the
- * installer's fence; the runtime alone and replacing an installed release
- * are refused here, before anything is written.
+ * component only, through the in-process installer. A recorded removal is
+ * restored first (S4-11), as on POSIX: its task re-registered and the
+ * selected daemon started once. The runtime alone and replacing an installed
+ * release are refused here, before anything is written.
  */
 async function runWindowsInstall(
   cmd: Extract<Command, { cmd: 'install' }>,
@@ -146,10 +146,17 @@ async function runWindowsInstall(
       'installing the runtime alone is not available on Windows hosts',
       'puddle install daemon installs the runtime with it',
     );
+  // Only a home holding a removal record asks its helper: one cut short
+  // mid-install may have no usable helper yet, and is finished below.
+  const restored =
+    existsSync(join(windows.home, 'installation', 'removal', 'services.json')) &&
+    (await restoreInstalledDaemon(transport));
   const installed = await windows.installedVersion('daemon');
   if (installed !== null && (cmd.version === undefined || installed === cmd.version)) {
-    if (await windows.installationComplete()) {
-      logger.info(`puddled v${installed} is already installed on ${transport.label}`);
+    if (restored || (await windows.installationComplete())) {
+      logger.info(
+        `puddled v${installed} is ${restored ? 'ready' : 'already installed'} on ${transport.label}`,
+      );
       return 0;
     }
     // Cut short after `current`: the installer reuses the selected

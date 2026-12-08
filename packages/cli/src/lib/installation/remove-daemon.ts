@@ -1,3 +1,9 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { findExecutable } from '@puddle/shared/node/platform';
+import { windowsOps } from '../host/windows/ops.js';
 import type { Transport } from '../transport/transport.js';
 import { CliError, type Logger, silentLogger } from '../types.js';
 import { hasPersistentHostInstallation } from './host/presence.js';
@@ -20,6 +26,9 @@ import { hasPersistentHostInstallation } from './host/presence.js';
 
 /** Worktrees carrying work a purge would destroy: dirty, or unpushed commits. */
 export async function sweepDirtyWorktrees(transport: Transport): Promise<string[]> {
+  // A Windows host has no sh: the same sweep, read natively (fork windows-remove.ts).
+  const windows = windowsOps(transport);
+  if (windows) return sweepWindowsWorktrees(windows.home);
   // Two levels (~/.puddle/worktrees/<repo>/<dir>); a linked worktree's .git is
   // a FILE, so test both. Failures read as "not dirty" — this is a warning
   // sweep, not an inventory.
@@ -46,6 +55,57 @@ exit 0`;
 }
 
 /**
+ * The sweep on a Windows home (fork `windows-remove.ts` and `0c3b6a80`):
+ * `<home>\worktrees\<repo>\<dir>`, checked with git.exe from PATH only.
+ * Spawned bare, libuv would look for git first in the directory `puddle`
+ * was started from, which may be a repository tracking its own git.exe.
+ * Only `.com` and `.exe` count, as for libuv. Failures read as "not
+ * dirty", as in the POSIX sweep: this is a warning, not an inventory.
+ */
+export async function sweepWindowsWorktrees(
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string[]> {
+  const git = findExecutable('git', { platform: 'win32', pathext: '.COM;.EXE', env });
+  if (git === null) return [];
+  const run = async (dir: string, args: string[]) => {
+    try {
+      const { stdout } = await promisify(execFile)(git, ['-C', dir, ...args], {
+        windowsHide: true,
+        timeout: 30_000,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+      return stdout.trim();
+    } catch {
+      return '';
+    }
+  };
+  const root = join(home, 'worktrees');
+  const dirty: string[] = [];
+  for (const repo of entries(root)) {
+    for (const name of entries(join(root, repo))) {
+      const dir = join(root, repo, name);
+      // A linked worktree's .git is a file; either form marks a checkout.
+      if (!existsSync(join(dir, '.git'))) continue;
+      const [status, unpushed] = await Promise.all([
+        run(dir, ['status', '--porcelain']),
+        run(dir, ['log', '--branches', '--not', '--remotes', '--oneline']),
+      ]);
+      if (status !== '' || unpushed !== '') dirty.push(dir);
+    }
+  }
+  return dirty;
+}
+
+function entries(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Stop, unregister, and delete. Tries every supervisor flavour (whichever the
  * install landed on exists; the others no-op), then removes either the
  * bootstrap pieces or the whole home. Idempotent, like the installer.
@@ -54,6 +114,13 @@ export async function removeDaemon(
   transport: Transport,
   opts: { purge: boolean; logger?: Logger } = { purge: false },
 ): Promise<void> {
+  // Windows installs are always persistent installs (stage 4 plan, S4-11).
+  if (transport.hostPlatform === 'win32')
+    throw new CliError(
+      'unsupported_platform',
+      `${transport.label} runs Windows, whose installations are removed only by coordinated removal`,
+      'a Windows home without its installed release cannot be removed by this command',
+    );
   if (await hasPersistentHostInstallation(transport))
     throw new CliError(
       'upgrade_failed',

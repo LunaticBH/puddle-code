@@ -1,5 +1,8 @@
 import { supportsApplicationFeature } from '@puddle/shared';
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
 import { acquireAuthority } from '../../auth/connection-authority.js';
+import { windowsOps } from '../../host/windows/ops.js';
 import { hostPaths } from '../../paths.js';
 import type { Transport } from '../../transport/transport.js';
 import { CliError } from '../../types.js';
@@ -16,6 +19,16 @@ async function supportsRestoration(transport: Transport): Promise<boolean> {
   const capabilities = await selectedHostCapabilities(transport);
   if (supportsApplicationFeature(capabilities?.application, { major: 25, minor: 18 })) return true;
   // An older/missing helper cannot turn recorded removal into an ordinary installed host.
+  const windows = windowsOps(transport);
+  if (windows) {
+    // Read natively: no POSIX command reaches a Windows host.
+    try {
+      lstatSync(join(windows.home, 'installation', 'removal', 'services.json'));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    }
+    throw failure();
+  }
   const active = `${hostPaths.home}/installation/removal/services.json`;
   const probe = await transport.exec(
     `if [ -e ${active} ] || [ -L ${active} ]; then exit 0; else exit 3; fi`,
@@ -35,10 +48,17 @@ export async function restoreInstalledDaemon(transport: Transport): Promise<bool
     try {
       // The schema restricts id to a UUID before interpolation. A consumed attempt
       // is continued explicitly and can only observe its already-started steps.
-      await transport.exec(
-        `${helper} --restore-services ${status.id}${status.state === 'restoring' ? ' --resume' : ''}`,
-        { timeoutMs: 120_000 },
-      );
+      const windows = windowsOps(transport);
+      if (windows)
+        await windows.runSelectedHelper(
+          ['--restore-services', status.id, ...(status.state === 'restoring' ? ['--resume'] : [])],
+          120_000,
+        );
+      else
+        await transport.exec(
+          `${helper} --restore-services ${status.id}${status.state === 'restoring' ? ' --resume' : ''}`,
+          { timeoutMs: 120_000 },
+        );
     } catch {
       // Lost reply: inspect the exact hand-off, never repeat configuration dispatch.
     }
