@@ -23,19 +23,25 @@ const fake = {
   hasConversation: () => true,
   statusPatterns: { waitingInput: [/READY/], busy: [/BUSY/] },
 };
+let stopping = false;
+const started = {};
+/** The SIGTERM close, also run when a Shut down asks a nohup daemon to exit (P4). */
+const close = () => {
+  if (stopping || !started.daemon) return;
+  stopping = true;
+  void started.daemon.stop().then(() => process.exit(0));
+};
 const daemon = await startDaemon({
-  runtime: false, // This fixture exercises legacy interruption and authority recovery.
+  // This fixture exercises legacy interruption and authority recovery. A Shut down needs the
+  // runtime launcher's fence, so its e2e asks for independent runtimes, with none installed.
+  ...(process.env.PUDDLE_E2E_INDEPENDENT === '1' ? {} : { runtime: false }),
   home: process.env.PUDDLE_HOME,
   port: 0,
   adapters: [fake],
   version: '0.1.13',
   statusQuietMs: 20,
+  exit: close,
 });
+started.daemon = daemon;
 process.send?.({ port: daemon.port });
-let stopping = false;
-for (const signal of ['SIGTERM', 'SIGINT'])
-  process.on(signal, () => {
-    if (stopping) return;
-    stopping = true;
-    void daemon.stop().then(() => process.exit(0));
-  });
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, close);

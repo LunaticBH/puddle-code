@@ -37,9 +37,9 @@ export async function stop(child: ChildProcess, signal: NodeJS.Signals = 'SIGTER
   child.kill(signal);
   await new Promise<void>((resolve) => child.once('exit', () => resolve()));
 }
-export async function startFixtureDaemon(home: string) {
+export async function startFixtureDaemon(home: string, extra: NodeJS.ProcessEnv = {}) {
   const daemon = fork(resolve(root, 'packages/cli/e2e/fixtures/daemon.mjs'), {
-    env: env(home),
+    env: { ...env(home), ...extra },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   let daemonLog = '';
@@ -51,9 +51,17 @@ export async function startFixtureDaemon(home: string) {
   });
   return { daemon, port };
 }
-export async function fixture(options: { caCert?: string } = {}) {
+export async function fixture(
+  options: {
+    caCert?: string;
+    prepare?: (home: string) => void | Promise<void>;
+    daemonEnv?: NodeJS.ProcessEnv;
+  } = {},
+) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-auth-e2e-'));
-  const { daemon, port } = await startFixtureDaemon(home);
+  // Installed files the frontend reads at launch, written before anything starts.
+  await options.prepare?.(home);
+  const { daemon, port } = await startFixtureDaemon(home, options.daemonEnv);
   const uiPort = await findFreePort();
   const origin = `http://localhost:${uiPort}`;
   const launch = () => {
