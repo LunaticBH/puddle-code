@@ -79,7 +79,9 @@ responsiveness L2). The reply comes from what the daemon last read, and gains th
 fields that say how old it is. `agent_usage_at` is when the token totals were summed, null
 before the first scan has ended. `subscription.captured_at` is when the agent was asked for its
 windows. `subscription_state` is `current`, `refreshing` or `unavailable`, present only for a
-logged-in account of an agent that reports windows. A stale value starts one background read
+logged-in account of an agent that reports windows. It is `current` only while the windows are
+within their time to live. Older windows that no read could replace are `unavailable`, and
+still sent with their `captured_at`. A stale value starts one background read
 per account. When it ends with something new, the daemon sends the existing `account` WS
 message for that account, with its unchanged `logged_in`, and the next read carries the
 result. A client reads the account's usage again on that message. A failed read is kept five

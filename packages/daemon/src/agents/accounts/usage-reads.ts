@@ -159,11 +159,13 @@ export function accountUsageReads(deps: UsageReadDeps) {
               captured_at: iso(reading.capturedAt),
             }
           : null,
+        // Current only while fresh: stale windows that no read can replace
+        // (the floor is unconfirmed) are unavailable, not current.
         subscription_state: reading.running
           ? 'refreshing'
-          : reading.failed || !windows
-            ? 'unavailable'
-            : 'current',
+          : reading.fresh && !reading.failed && windows
+            ? 'current'
+            : 'unavailable',
       };
     },
 

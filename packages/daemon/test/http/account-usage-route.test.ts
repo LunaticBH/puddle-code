@@ -397,6 +397,43 @@ describe('account usage reads behind the history scan', () => {
     expect(refreshed).toEqual([]);
   });
 
+  it('reports kept windows unavailable once stale when no read can start', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const time = clock();
+      const hand = handAdapter(time);
+      let floorBroken = false;
+      const adapter: AgentAdapter = {
+        ...hand.adapter,
+        // Stands in for a settings.json the floor cannot be confirmed in.
+        applyTranscriptRetention: () => {
+          if (floorBroken) throw new Error('settings.json could not be parsed');
+        },
+      };
+      const refreshed: number[] = [];
+      const routes = app(adapter, { now: time.now, refreshed: (a) => refreshed.push(a.id) });
+      const account = handAccount();
+      await timedRead(routes, account);
+      hand.scans[0]!.resolve(null);
+      hand.finishProbe([{ key: 'session', label: 'session', used_percentage: 7, resets: null }]);
+      await vi.waitFor(() => expect(refreshed).toEqual([account.id]));
+      expect((await timedRead(routes, account)).usage.subscription_state).toBe('current');
+
+      floorBroken = true;
+      expect((await timedRead(routes, account)).usage.subscription_state).toBe('current');
+      time.advance(60_000);
+      const { usage } = await timedRead(routes, account);
+      // The old windows stay, with their age, but are no longer current.
+      expect(usage.subscription_state).toBe('unavailable');
+      expect(usage.subscription).toEqual({
+        windows: [{ key: 'session', label: 'session', used_percentage: 7, resets: null }],
+        captured_at: '2026-12-08T10:00:00.000Z',
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('announces once when the windows arrive, however many reads were waiting', async () => {
     const time = clock();
     const hand = handAdapter(time);

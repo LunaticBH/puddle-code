@@ -105,7 +105,8 @@ describe('usage row layout', () => {
       }),
       NOW,
     );
-    expect(failed.windows.title).toBe('Read 1h ago, the last read failed');
+    // Unavailable covers a failed read and one the host could not start.
+    expect(failed.windows.title).toBe('Read 1h ago, not read again since');
   });
 
   it('keeps every window the agent reports, beyond the reserved lines', () => {

@@ -79,7 +79,7 @@ export function usageRowLayout(
           state === 'refreshing'
             ? ', reading again'
             : state === 'unavailable'
-              ? ', the last read failed'
+              ? ', not read again since'
               : ''
         }`
       : null;

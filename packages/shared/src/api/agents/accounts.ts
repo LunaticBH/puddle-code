@@ -110,9 +110,11 @@ export const accountUsageSchema = z.looseObject({
     .nullable(),
   /**
    * Where the windows stand (28.56): `refreshing` while the agent is being
-   * asked, `unavailable` when the last ask failed (kept five minutes) or could
-   * not be made, `current` otherwise. Present only for a logged-in account of
-   * an agent that reports windows. Absent from older daemons.
+   * asked, `current` while the windows are within their time to live,
+   * `unavailable` otherwise: the last ask failed (kept five minutes), or the
+   * windows are older and no ask could start. Kept windows stay in
+   * `subscription` with their `captured_at`. Present only for a logged-in
+   * account of an agent that reports windows. Absent from older daemons.
    */
   subscription_state: z.enum(['current', 'refreshing', 'unavailable']).optional(),
 });
