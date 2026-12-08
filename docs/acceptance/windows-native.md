@@ -3331,3 +3331,46 @@ was downloaded from the network and no Windows archive was built, so the opt-in 
 run. The manual steps of S4-9 remain: a real `puddle install daemon --tarball <zip>` on a Windows
 account with the watcher on, the logon task, the junctions, a log off and log on, and a Claude
 session whose hooks name `bin\current\bin\node.exe`. Nothing was run on macOS.
+
+### S4-10 `puddle launch` on this machine end to end
+
+Built at `9570780e` and `4dcfc47b`. `puddle kill` and `refresh` on a Windows client ask the
+frontend to stop over its proven launcher pipe. After 10 seconds they force only a process that the
+process table proves is the recorded one, by pid and a creation time no later than the record's
+start. When the table cannot be read, an origin that echoes the recorded nonce is the proof. A live
+pid that cannot be proven is refused and its record kept. POSIX keeps SIGTERM, then SIGKILL. A
+Windows client makes its home private before the first record or log, and a detached launch to an
+SSH target first checks that ssh needs no prompt. `puddle logs` reads `logs\supervisor.log` and
+`logs\puddled.out.log` in process, continuing from their `.1` copies, and follows by polling. A
+launch that finds an older Windows daemon refuses it before the upgrade prompt, and the library's
+`upgradeDaemon` refuses Windows hosts. A host pipe that answers with a wrong proof has the home's
+pipes renamed away under the install lock. A silent holder never does. Remote access reports not
+configured on Windows hosts and refuses changes. Frontend host update requests answer `unsupported`
+there. `kill` and `refresh` never stop the daemon, on any OS.
+
+Run on this Windows 11 machine (x64, Node 24.14.1):
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. The shared project passed (547 tests, 16
+  skipped).
+- The daemon list passed in three parts: 883 tests with 40 skipped, 1015 with 14 skipped, and 831
+  with 48 skipped.
+- The CLI list, now 56 files, passed in two parts: 256 tests with 2 skipped, and 256. The first run
+  of the second part failed 10 cases of `installation/daemon-upgrade.test.ts`. Those cases model a
+  POSIX host's upgrade through this machine's transport, which the new refusal now stops on
+  Windows. The test now gives that transport a POSIX platform on Windows only. The connector list
+  passed (52 tests).
+- The new e2e, `e2e/windows-local.test.ts`, passed three times. It installs a development zip built
+  with `--development-node` into a temporary home through the session supervision seam. It then
+  runs a foreground launch, list, a graceful kill, a second launch that reuses the daemon, a
+  background launch, refresh, logs and status, and a terminal owner that survives a daemon stop and
+  start. No process of the scratch home was left after any run. The window watcher log still holds
+  only its first line.
+
+Not verified: nothing ran on Linux or macOS for this entry. No real logon task, WMI start, browser
+or SSH target was used. The e2e uses the session supervision seam and a development archive, not a
+published zip.
+
+Manual steps left: run `puddle launch` from a plain console on a real installed home with the
+watcher on, then `puddle list`, `kill`, `refresh` and `logs --follow`. Close the console of a
+foreground launch and confirm the frontend stops cleanly. Start an older Windows daemon and confirm
+the launch refuses it without a prompt.
