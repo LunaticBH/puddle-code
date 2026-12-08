@@ -1804,6 +1804,42 @@ answered `refused`, and `already` without a record or after retirement), and
 `shutdown` closes the pipe and leaves every owner running. Nothing connects to it yet:
 the daemon's selection and dispatch through it arrive in stage 2's last package.
 
+Contract version 2 (stage 4, S4-7) makes the supervisor the Windows equivalent of the
+systemd and launchd units for `puddled` and the connector. It changes neither the
+application nor the runtime protocol. A version 2 request is `{v: 2, t, challenge,
+runtime_id?}`, where `t` is any version 1 verb or one of `daemon`, `start-daemon`,
+`stop-daemon`, `start-connector` and `stop-connector`, and `runtime_id` is present exactly
+for the two runtime verbs (`supervisorRequestV2Schema`). Every version 2 answer has the
+version 1 fields with `v: 2`, plus `daemon` and `connector`, each `{state, pid,
+created_at_ms, restarts, given_up}` (`supervisorServiceSchema`, strict). `state` is
+`stopped`, `starting`, `running`, `stopping` or `restarting` (an abnormal exit waiting out
+its backoff), `restarts` counts automatic restarts since the last explicit start, and
+`given_up` is set after ten failures in ten minutes and cleared by the next explicit
+start. `daemon` answers like `status`. The start and stop verbs answer `outcome`
+(`accepted`, `already` or `refused`, with a `message` for a refusal); a stop is answered
+once the process has exited, gracefully or by its handle after 20 s. A version 1 request
+is still answered in the version 1 shape, without either field, and a version 1 request
+for a version 2 verb is answered `unsupported`, as before. A supervisor without daemon
+and connector supervision answers every version 2 request `unsupported`, so a client can
+tell it apart. Clients use `supervisorServiceRequest` for version 2 and keep
+`supervisorRequest` for version 1, and each refuses an answer of the other version.
+
+The supervisor starts the release `bin\current` selects (read with `readSelector`, its
+`bin\node.exe` and `daemon\puddled.mjs` checked to lie inside `bin\versions`) when it
+starts, as a hidden child that is not detached, with `daemonEnvironment` and an absolute
+`PUDDLE_HOME`. The daemon's output goes to the rotated `logs\puddled.out.log`, and its
+pid, creation time, generation and executables to the private `daemon-process.json`
+(format 1) while it runs. A crash is restarted after 1 s, doubling to 60 s. Exit 0 (a
+requested stop) and exit 75 (the home's host pipe was already served) are never
+restarted. `stop-daemon` sends host control `shutdown` (application 28.41), asking again
+while the daemon cannot take it yet, then ends the process by its handle after 20 s. The
+connector (`daemon\connector.mjs` of the same release, with an IPC channel, its output in
+`logs\connector.out.log`) runs only while `remote\supervised` exists, is never started
+while something serves the home's `remote` pipe (it looks again after 30 s), is not
+restarted after exit 0, and is stopped by closing its IPC channel, then with what it
+started by its handle. The supervisor stays resident when its daemon exits. Its own
+`shutdown` stops the connector and the daemon before its pipe closes, and owners run on.
+
 ## Private Windows installation records
 
 The native Windows port (stage 4, S4-5) keeps install.sh's installation records on

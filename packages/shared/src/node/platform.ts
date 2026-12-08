@@ -84,13 +84,17 @@ export {
 } from './windows-tasks.js';
 export { currentWindowsUserSid, readCurrentWindowsUserSid } from './windows-acl.js';
 export {
+  connectorSupervisedMarker,
   DAEMON_ALREADY_ACTIVE_EXIT,
   daemonEnvironment,
   LOG_ROTATE_BYTES,
   openRotated,
   supervisorRequest,
+  supervisorServiceRequest,
+  windowsHomeProblem,
   type SupervisorAnswer,
   type SupervisorRequestOptions,
+  type SupervisorServiceAnswer,
 } from './windows-supervision.js';
 export {
   generationPath,

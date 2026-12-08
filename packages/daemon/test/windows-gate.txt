@@ -307,8 +307,12 @@ packages/daemon/test/storage/paths-config.test.ts
 packages/daemon/test/storage/snapshot-storage-full.test.ts
 packages/daemon/test/storage/storage-probe.test.ts
 packages/daemon/test/storage/storage.test.ts
+packages/daemon/test/supervision/windows/daemon.test.ts
 packages/daemon/test/supervision/windows/owners.test.ts
 packages/daemon/test/supervision/windows/puddle-hidden.test.ts
+packages/daemon/test/supervision/windows/service.test.ts
+packages/daemon/test/supervision/windows/supervised-daemon-windows.test.ts
+packages/daemon/test/supervision/windows/supervisor-v2.test.ts
 packages/daemon/test/supervision/windows/supervisor-windows.test.ts
 packages/daemon/test/supervision/windows/supervisor.test.ts
 packages/daemon/test/updates/catalogue/inventory.test.ts

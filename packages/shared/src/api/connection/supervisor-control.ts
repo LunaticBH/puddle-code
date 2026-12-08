@@ -15,8 +15,16 @@ import { z } from 'zod';
  * and runtime protocols. A request for another version, or a verb this
  * supervisor does not know, is answered `{t: 'error', code: 'unsupported'}`
  * (with its proof), so a newer client can tell an older supervisor apart.
+ *
+ * Version 2 (stage 4 plan, S4-7) makes the supervisor the Windows
+ * equivalent of the systemd or launchd units for `puddled` and the
+ * connector. It adds the verbs in SUPERVISOR_V2_VERBS, and every version 2
+ * answer carries `daemon` and `connector` (supervisorServiceSchema). A
+ * version 1 request is still answered in the version 1 shape, so a stage 2
+ * or stage 3 daemon keeps working against a newer supervisor.
  */
 export const SUPERVISOR_CONTRACT_VERSION = 1;
+export const SUPERVISOR_CONTRACT_V2 = 2;
 
 const hex64 = z.string().regex(/^[a-f0-9]{64}$/);
 const pid = z.number().int().positive().max(0xffffffff);
@@ -118,6 +126,88 @@ export const supervisorReplySchema = z.discriminatedUnion('t', [
   supervisorErrorSchema,
 ]);
 export type SupervisorReply = z.infer<typeof supervisorReplySchema>;
+
+/**
+ * Version 2 (S4-7): the version 1 verbs, plus `daemon` (the version 2
+ * status), `start-daemon`, `stop-daemon`, `start-connector` and
+ * `stop-connector`.
+ */
+export const SUPERVISOR_V2_VERBS = [
+  ...SUPERVISOR_VERBS,
+  'daemon',
+  'start-daemon',
+  'stop-daemon',
+  'start-connector',
+  'stop-connector',
+] as const;
+export type SupervisorV2Verb = (typeof SUPERVISOR_V2_VERBS)[number];
+/** The verbs only a version 2 supervisor knows. */
+export type SupervisorServiceVerb = Exclude<SupervisorV2Verb, SupervisorVerb>;
+
+export const supervisorRequestV2Schema = z.discriminatedUnion('t', [
+  z
+    .object({
+      v: z.literal(SUPERVISOR_CONTRACT_V2),
+      t: z.enum([
+        'status',
+        'runtimes',
+        'shutdown',
+        'daemon',
+        'start-daemon',
+        'stop-daemon',
+        'start-connector',
+        'stop-connector',
+      ]),
+      challenge: hex64,
+    })
+    .strict(),
+  z
+    .object({
+      v: z.literal(SUPERVISOR_CONTRACT_V2),
+      t: z.enum(['start-runtime', 'stop-runtime']),
+      challenge: hex64,
+      runtime_id: z.uuid(),
+    })
+    .strict(),
+]);
+export type SupervisorRequestV2 = z.infer<typeof supervisorRequestV2Schema>;
+
+/**
+ * The daemon or the connector as the supervisor parents it. `stopped`: not
+ * running and nothing scheduled (never started, asked to stop, exited 0 or
+ * 75, or given up). `restarting`: an abnormal exit is waiting out its
+ * backoff. `restarts` counts automatic restarts since the last explicit
+ * start; `given_up` is set after ten failures in ten minutes and cleared by
+ * the next explicit start.
+ */
+export const supervisorServiceSchema = z
+  .object({
+    state: z.enum(['stopped', 'starting', 'running', 'stopping', 'restarting']),
+    pid: pid.nullable(),
+    created_at_ms: unixMs.nullable(),
+    restarts: z.number().int().nonnegative().max(0xffffffff),
+    given_up: z.boolean(),
+  })
+  .strict();
+export type SupervisorService = z.infer<typeof supervisorServiceSchema>;
+
+/** A version 2 answer: the version 1 fields with `v: 2`, plus `daemon` and `connector`. */
+export const supervisorResponseV2Schema = supervisorResponseSchema
+  .extend({
+    v: z.literal(SUPERVISOR_CONTRACT_V2),
+    daemon: supervisorServiceSchema,
+    connector: supervisorServiceSchema,
+  })
+  .strict();
+export type SupervisorResponseV2 = z.infer<typeof supervisorResponseV2Schema>;
+
+/** Any proven answer of either version; a client also checks `v` against what it asked. */
+export const supervisorAnyReplySchema = z.union([
+  supervisorResponseSchema,
+  supervisorResponseV2Schema,
+  supervisorErrorSchema,
+]);
+export type SupervisorAnyReply = z.infer<typeof supervisorAnyReplySchema>;
 
 /** Bound on one line either way (a full `runtimes` answer fits well within it). */
 export const SUPERVISOR_LINE_BYTES = 128 * 1024;

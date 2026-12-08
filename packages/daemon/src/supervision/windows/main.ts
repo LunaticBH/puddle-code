@@ -1,9 +1,23 @@
 import { appendFileSync, closeSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ipcPath, ipcProof, listenPrivate } from '@puddle/shared/node';
-import { LOG_ROTATE_BYTES, openRotated, supervisorRequest } from '@puddle/shared/node/platform';
+import {
+  LOG_ROTATE_BYTES,
+  openRotated,
+  supervisorRequest,
+  windowsHomeProblem,
+} from '@puddle/shared/node/platform';
 import { inheritedJob, sharedConptyJobs } from '../../pty/conpty-jobs.js';
+import {
+  CONNECTOR_RECHECK_MS,
+  connectorExitIsClean,
+  connectorManagerPresent,
+  connectorWanted,
+  windowsConnectorSpawner,
+} from './connector.js';
+import { daemonExitIsClean, windowsDaemonSpawner } from './daemon.js';
 import { WindowsOwners } from './owners.js';
+import { SupervisedService } from './service.js';
 import { WindowsSupervisor } from './supervisor.js';
 
 export interface RunWindowsSupervisorOptions {
@@ -17,12 +31,18 @@ export interface RunWindowsSupervisorOptions {
 }
 
 /**
- * Composes the resident Windows supervisor (supervisor.ts, owners.ts) for
- * the home and runs it, resolving with its exit status. It logs to
+ * Composes the resident Windows supervisor (supervisor.ts, owners.ts, and
+ * the daemon and connector services of S4-7) for the home and runs it,
+ * resolving with its exit status. It logs to
  * `<home>\logs\supervisor.log`, rotated past LOG_ROTATE_BYTES. Windows only.
  */
 export async function runWindowsSupervisor(options: RunWindowsSupervisorOptions): Promise<number> {
   const { home } = options;
+  const problem = windowsHomeProblem(home);
+  if (problem !== undefined) {
+    console.error(problem);
+    return 2;
+  }
   const logs = join(home, 'logs');
   mkdirSync(logs, { recursive: true });
   const logFile = join(logs, 'supervisor.log');
@@ -41,6 +61,23 @@ export async function runWindowsSupervisor(options: RunWindowsSupervisorOptions)
     helper,
     ...(options.allowedRoots ? { allowedRoots: options.allowedRoots } : {}),
   });
+  const daemon = new SupervisedService({
+    name: 'puddled',
+    log,
+    spawn: windowsDaemonSpawner({ home, log }),
+    clean: daemonExitIsClean,
+  });
+  const connector = new SupervisedService({
+    name: 'the connector',
+    log,
+    spawn: windowsConnectorSpawner({ home, log }),
+    clean: connectorExitIsClean,
+    wanted: () => connectorWanted(home),
+    blocked: async () =>
+      (await connectorManagerPresent(home))
+        ? { reason: 'another connector serves this home', retryMs: CONNECTOR_RECHECK_MS }
+        : null,
+  });
   const supervisor = new WindowsSupervisor({
     pid: process.pid,
     log,
@@ -53,6 +90,7 @@ export async function runWindowsSupervisor(options: RunWindowsSupervisorOptions)
     created: () => helper.created(),
     proof: (challenge) => ipcProof(home, 'supervisor', challenge),
     owners,
+    services: { daemon, connector, connectorWanted: () => connectorWanted(home) },
   });
   process.on('uncaughtException', (error) => {
     log(`supervisor failed: ${error.stack ?? error.message}`);

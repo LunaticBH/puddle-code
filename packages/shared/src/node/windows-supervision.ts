@@ -1,11 +1,18 @@
 import { openSync, renameSync, statSync } from 'node:fs';
 import { connect } from 'node:net';
-import { win32 } from 'node:path';
+import { join, win32 } from 'node:path';
+import type { z } from 'zod';
 import {
+  SUPERVISOR_CONTRACT_V2,
   SUPERVISOR_CONTRACT_VERSION,
   SUPERVISOR_LINE_BYTES,
+  supervisorErrorSchema,
   supervisorReplySchema,
+  supervisorResponseV2Schema,
+  type SupervisorError,
   type SupervisorReply,
+  type SupervisorResponseV2,
+  type SupervisorV2Verb,
   type SupervisorVerb,
 } from '../api/connection/supervisor-control.js';
 import { deleteEnv, getEnv, setEnv } from './environment.js';
@@ -102,6 +109,73 @@ export function supervisorRequest(
   t: SupervisorVerb,
   options: SupervisorRequestOptions = {},
 ): Promise<SupervisorAnswer> {
+  return pipeRequest(
+    home,
+    { v: options.version ?? SUPERVISOR_CONTRACT_VERSION, t, runtimeId: options.runtimeId },
+    supervisorReplySchema,
+    options,
+  );
+}
+
+/** A version 2 answer (S4-7), or why there is none, as SupervisorAnswer. */
+export type SupervisorServiceAnswer =
+  | { kind: 'proven'; reply: SupervisorResponseV2 | SupervisorError }
+  | { kind: 'absent' | 'foreign' | 'unavailable' };
+
+const v2ReplySchema: z.ZodType<SupervisorResponseV2 | SupervisorError> =
+  supervisorResponseV2Schema.or(supervisorErrorSchema);
+
+/**
+ * One version 2 request (stage 4 plan, S4-7): the daemon and connector
+ * verbs, or any version 1 verb asked in version 2 so that the answer carries
+ * `daemon` and `connector`. A supervisor of contract version 1 answers it
+ * with a proven `unsupported` error. `options.version` is ignored.
+ */
+export function supervisorServiceRequest(
+  home: string,
+  t: SupervisorV2Verb,
+  options: Omit<SupervisorRequestOptions, 'version'> = {},
+): Promise<SupervisorServiceAnswer> {
+  return pipeRequest(
+    home,
+    { v: SUPERVISOR_CONTRACT_V2, t, runtimeId: options.runtimeId },
+    v2ReplySchema,
+    options,
+  );
+}
+
+/**
+ * The home's connector-supervised marker (S4-7): while it exists, the
+ * resident Windows supervisor runs the connector as its child. Enabling
+ * remote access writes it and disabling removes it (S4-13).
+ */
+export function connectorSupervisedMarker(home: string): string {
+  return join(home, 'remote', 'supervised');
+}
+
+/**
+ * Why `home` cannot be a Windows Puddle home, or undefined when it can
+ * (S4-7): it must be an absolute drive path (`C:\…`). A relative path
+ * (`puddle`, `\puddle`, `C:puddle`) would name another home in a process
+ * that runs in another directory, and a device or UNC path (`\\.\…`,
+ * `\\?\…`, `\\server\share`) is not a local directory the home's
+ * rules were checked on.
+ */
+export function windowsHomeProblem(home: string): string | undefined {
+  if (!/^[A-Za-z]:[\\/]/.test(home))
+    return `PUDDLE_HOME must be an absolute drive path such as C:\\Users\\you\\.puddle: ${home}`;
+  // eslint-disable-next-line no-control-regex -- control characters are refused at the trust boundary.
+  if (/[\u0000-\u001f]/.test(home)) return 'PUDDLE_HOME must not contain control characters';
+  return undefined;
+}
+
+function pipeRequest<T extends { t: string; proof: string }>(
+  home: string,
+  body: { v: number; t: string; runtimeId: string | undefined },
+  schema: z.ZodType<T>,
+  options: { timeoutMs?: number; platform?: NodeJS.Platform },
+): Promise<{ kind: 'proven'; reply: T } | { kind: 'absent' | 'foreign' | 'unavailable' }> {
+  type Answer = { kind: 'proven'; reply: T } | { kind: 'absent' | 'foreign' | 'unavailable' };
   const challenge = ipcChallenge();
   const timeoutMs = options.timeoutMs ?? 5000;
   return new Promise((resolve) => {
@@ -117,7 +191,7 @@ export function supervisorRequest(
     const socket = connect(path);
     let settled = false;
     let stop = () => {};
-    const settle = (answer: SupervisorAnswer) => {
+    const settle = (answer: Answer) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -133,7 +207,7 @@ export function supervisorRequest(
     stop = jsonLines(
       socket,
       (value) => {
-        const reply = supervisorReplySchema.safeParse(value);
+        const reply = schema.safeParse(value);
         if (!reply.success || !checkIpcProof(home, 'supervisor', challenge, reply.data.proof)) {
           return settle({ kind: 'foreign' });
         }
@@ -145,10 +219,10 @@ export function supervisorRequest(
     socket.once('connect', () =>
       socket.write(
         JSON.stringify({
-          v: options.version ?? SUPERVISOR_CONTRACT_VERSION,
-          t,
+          v: body.v,
+          t: body.t,
           challenge,
-          ...(options.runtimeId === undefined ? {} : { runtime_id: options.runtimeId }),
+          ...(body.runtimeId === undefined ? {} : { runtime_id: body.runtimeId }),
         }) + '\n',
       ),
     );

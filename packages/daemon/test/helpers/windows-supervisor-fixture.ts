@@ -78,6 +78,7 @@ export function supervisorEnvironment(): NodeJS.ProcessEnv {
 export function startSupervisor(
   home: string,
   job: SupervisorJob = 'breakaway-ok',
+  env: NodeJS.ProcessEnv = supervisorEnvironment(),
 ): StartedSupervisor {
   const script = join(bundleDir, 'supervisor.mjs');
   const args = [script, '--home', home];
@@ -87,12 +88,12 @@ export function startSupervisor(
           detached: true,
           windowsHide: true,
           stdio: ['ignore', 'ignore', 'pipe'],
-          env: supervisorEnvironment(),
+          env,
         })
       : spawn(jobHost(), [job, process.execPath, ...args], {
           windowsHide: true,
           stdio: ['ignore', 'ignore', 'pipe'],
-          env: supervisorEnvironment(),
+          env,
         });
   let errors = '';
   child.stderr!.on('data', (chunk: Buffer) => (errors = (errors + chunk.toString()).slice(-4096)));
