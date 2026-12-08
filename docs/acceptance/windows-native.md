@@ -3273,3 +3273,61 @@ from another session's WSL runs, before this work began.
 
 Not verified: nothing was run on Linux or macOS. No real release was downloaded: the two-release
 install used a loopback server. No logon task was registered and no daemon was started for real.
+
+### Re-checks of S4-7, S4-8 and S4-9 (2026-12-08)
+
+Run after the three packages and all their review fixes, on the finished tip `b4eda040`.
+
+Windows, on this machine at `b4eda040`:
+
+- The daemon gate list and its mirror are identical and sorted (346 files).
+- Typecheck, lint and build pass.
+- The shared tests pass (61 files, 547 tests passed, 16 skipped).
+- Daemon gate part one had one failing file of 116 (882 tests passed, 40 skipped).
+  `runtime/execution/agent.test.ts` timed out at 60 seconds in "stops a colliding incoming runtime
+  while the existing conversation keeps running". This is the same case that timed out once in an
+  earlier batch and is still not explained. The three packages changed nothing under
+  `runtime/execution`. The file then passed alone three times (6 of 6 each).
+- Daemon gate parts two and three passed at their first run: 115 files and 1015 tests, 115 files
+  and 831 tests.
+- `windows-pty-teardown.test.ts` passed alone (24 of 24).
+- The four script self-tests pass (29 cases).
+- The CLI list passed in two parts (52 files, 270 tests with 1 skipped and 215 tests). The connector
+  list passed (10 files, 52 tests). The CLI e2e list is empty, so nothing ran for it.
+- No scheduled task whose name or action names Puddle exists on this machine after the runs, and
+  no Puddle process was left running.
+- The window watcher started at 16:05 on 2026-12-07 wrote no line during these runs. Its log holds
+  two earlier entries, at 00:59:43 and 01:11:22 on 2026-12-08, each a Windows Terminal window titled
+  "Windows PowerShell" started with `-Embedding` and with no process chain of its own. The entries
+  of the packages above call them another session's WSL runs. That is not established. The list of
+  recent processes beside the second entry names a WSL test command, but the same kind of command
+  ran many times before and since with no window logged, and the title is the one a PowerShell
+  window opened from the Start menu carries. They are most likely the owner's own windows. No test
+  is named in either entry.
+
+Linux, Ubuntu 24.04 under WSL2, at `b4eda040`, run by the build's Linux check: install, typecheck,
+lint and build pass. The whole suite in five shards gave 7 failing files of 865 (821 passed, 38
+skipped) and 7 failing tests (6168 passed, 372 skipped). All are in the recorded baseline or its
+timing classes: `web test/ports/forward-link`, `huddle/authoring/executable`,
+`updates/continuity/legacy-transition`, `runtime/lifecycle/agent-launch`, and
+`huddle/controller/removal` and `huddle/controller/adoption` on `database is locked` in the host
+ledger. The fifth shard passed whole. The run at `a22bef63` failed only in baseline files and
+timing classes. The run at `e3d8f91e` also failed once in `huddle/operations/two-agents.test.ts`
+under load (outcome `failed` where `completed` was expected), which then passed alone six times of
+six on that tip and six of six on the tip before it.
+
+The script tests pass under `node --test` on Linux at `b4eda040` (29 of 29).
+
+Seen once by the build agents under load and not seen here: `pty/conpty-helper.test.ts` ("The
+process table query timed out after 8000 ms", two cases), `huddle/triggers/custom/worker.test.ts`
+(60 second timeout), `huddle/triggers/git/reconcile.test.ts` (one event expected, none seen) and
+`runtime/windows-daemon.test.ts` (409 `runtime_stop_unconfirmed`). Each passed alone. Another
+session was running tests in WSL on the same machine at the time.
+
+Not covered: no real logon task was registered and nothing was started by Task Scheduler or through
+real WMI. No daemon was installed or started for real on this account: the installer's start went
+through an injected seam and the fixture release wraps the test supervisor and daemon. No release
+was downloaded from the network and no Windows archive was built, so the opt-in zip case did not
+run. The manual steps of S4-9 remain: a real `puddle install daemon --tarball <zip>` on a Windows
+account with the watcher on, the logon task, the junctions, a log off and log on, and a Claude
+session whose hooks name `bin\current\bin\node.exe`. Nothing was run on macOS.
