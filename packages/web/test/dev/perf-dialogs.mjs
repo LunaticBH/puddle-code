@@ -182,8 +182,11 @@ async function newAgent(scheme) {
 
 /**
  * The Continue on dialog in its fixture, with its preflight held. A first opening reserves the
- * review's lines, a second shows the kept review marked as being checked again, and neither
- * enables the move before the held read answers. Nothing reads the parity report.
+ * lines of the shortest review, a second shows the kept review marked as being checked again,
+ * and neither enables the move before the held read answers. Nothing reads the parity report.
+ * The quiet session keeps one height throughout. The busy session's first opening grows when
+ * its longer review answers: that is measured and printed, an accepted deviation of the roadmap
+ * (2026-12-08), and its second opening, with the kept review, must keep its height.
  */
 async function continueOn(scheme) {
   const context = await browser.newContext({
@@ -196,9 +199,9 @@ async function continueOn(scheme) {
   page.setDefaultTimeout(10000);
   await page.goto(new URL('/test/dev/migration-preflight-fixture.html', base).href);
   await page.evaluate((value) => (document.documentElement.dataset.theme = value), scheme);
-  const row = page.locator('[data-session-hover]').nth(1);
-  await row.waitFor();
-  const open = async () => {
+  const rows = page.locator('[data-session-hover]');
+  await rows.nth(1).waitFor();
+  const open = async (row) => {
     await page.mouse.move(890, 690);
     await row.hover();
     await row.getByRole('button', { name: 'Session actions' }).click();
@@ -209,52 +212,71 @@ async function continueOn(scheme) {
     await dialog.waitFor();
     return dialog;
   };
-  const confirm = (dialog) => dialog.getByRole('button', { name: 'Move session' });
-  const heights = [];
-  for (const [index, opening] of ['first', 'again'].entries()) {
-    await page.evaluate(
-      () => (window.__releasePreflight = window.migrationPreflightFixture.hold()),
+  const confirm = (dialog) =>
+    dialog.getByRole('button', { name: /^(Move session|Switch anyway)$/ });
+  const cancel = (dialog) => dialog.getByRole('button', { name: /^(Cancel|Wait)$/ });
+  for (const [name, nth] of [
+    ['quiet', 1],
+    ['busy', 0],
+  ]) {
+    const heights = [];
+    for (const [index, opening] of ['first', 'again'].entries()) {
+      await page.evaluate(
+        () => (window.__releasePreflight = window.migrationPreflightFixture.hold()),
+      );
+      const dialog = await open(rows.nth(nth));
+      const mount = await page.evaluate(() => window.__dialog.mount);
+      await page.waitForTimeout(300);
+      const check = dialog.locator('[data-migration-check]');
+      const review = dialog.locator('[data-migration-preflight]');
+      const pending = {
+        height: await height(dialog),
+        check: (await check.count()) ? await check.getAttribute('data-migration-check') : null,
+        review: (await review.count())
+          ? await review.getAttribute('data-migration-preflight')
+          : null,
+        enabled: (await confirm(dialog).count()) ? await confirm(dialog).isEnabled() : null,
+      };
+      if (shots)
+        await page.screenshot({
+          path: join(shots, `dialog-continue-${name}-${opening}-pending-${scheme}.png`),
+        });
+      await page.evaluate(() => window.__releasePreflight());
+      await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+      await page.waitForTimeout(300);
+      const loaded = { height: await height(dialog), enabled: await confirm(dialog).isEnabled() };
+      if (shots)
+        await page.screenshot({
+          path: join(shots, `dialog-continue-${name}-${opening}-loaded-${scheme}.png`),
+        });
+      console.log(
+        `${scheme} Continue on, ${name} session, ${opening} opening: mount ${Math.round(mount)} ` +
+          `ms with its preflight held, ${pending.check}, review ${pending.review ?? 'reserved'}, ` +
+          `height ${pending.height} then ${loaded.height} px, move enabled ${pending.enabled} ` +
+          `then ${loaded.enabled}`,
+      );
+      assert.ok(mount !== null && mount <= MOUNT_BUDGET, `Continue on mounted in ${mount} ms`);
+      assert.equal(pending.check, index === 0 ? 'checking' : 'rechecking');
+      // The kept review is shown on the second opening, never before a first answer.
+      assert.equal(pending.review, index === 0 ? null : 'kept');
+      assert.equal(pending.enabled, false, 'the move was enabled before its own check answered');
+      assert.equal(loaded.enabled, true, 'the move stayed disabled after its check answered');
+      if (name === 'busy' && index === 0)
+        // The accepted deviation: the reserved lines are the shortest review's.
+        assert.ok(loaded.height > pending.height, 'the busy review did not answer');
+      else {
+        assert.equal(loaded.height, pending.height, 'the Continue on dialog changed height');
+        heights.push(pending.height, loaded.height);
+      }
+      await cancel(dialog).click();
+      await dialog.waitFor({ state: 'detached' });
+    }
+    assert.equal(
+      new Set(heights).size,
+      1,
+      `the ${name} openings differ in height: ${heights.join(' ')}`,
     );
-    const dialog = await open();
-    const mount = await page.evaluate(() => window.__dialog.mount);
-    await page.waitForTimeout(300);
-    const check = dialog.locator('[data-migration-check]');
-    const review = dialog.locator('[data-migration-preflight]');
-    const pending = {
-      height: await height(dialog),
-      check: (await check.count()) ? await check.getAttribute('data-migration-check') : null,
-      review: (await review.count()) ? await review.getAttribute('data-migration-preflight') : null,
-      enabled: (await confirm(dialog).count()) ? await confirm(dialog).isEnabled() : null,
-    };
-    if (shots)
-      await page.screenshot({
-        path: join(shots, `dialog-continue-${opening}-pending-${scheme}.png`),
-      });
-    await page.evaluate(() => window.__releasePreflight());
-    await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
-    await page.waitForTimeout(300);
-    const loaded = { height: await height(dialog), enabled: await confirm(dialog).isEnabled() };
-    if (shots)
-      await page.screenshot({
-        path: join(shots, `dialog-continue-${opening}-loaded-${scheme}.png`),
-      });
-    console.log(
-      `${scheme} Continue on, ${opening} opening: mount ${Math.round(mount)} ms with its ` +
-        `preflight held, ${pending.check}, review ${pending.review ?? 'reserved'}, height ` +
-        `${pending.height} then ${loaded.height} px, move enabled ${pending.enabled} then ${loaded.enabled}`,
-    );
-    assert.ok(mount !== null && mount <= MOUNT_BUDGET, `Continue on mounted in ${mount} ms`);
-    assert.equal(pending.check, index === 0 ? 'checking' : 'rechecking');
-    // The kept review is shown on the second opening, never before a first answer.
-    assert.equal(pending.review, index === 0 ? null : 'kept');
-    assert.equal(pending.enabled, false, 'the move was enabled before its own check answered');
-    assert.equal(loaded.enabled, true, 'the move stayed disabled after its check answered');
-    assert.equal(loaded.height, pending.height, 'the Continue on dialog changed height');
-    heights.push(pending.height, loaded.height);
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await dialog.waitFor({ state: 'detached' });
   }
-  assert.equal(new Set(heights).size, 1, `the openings differ in height: ${heights.join(' ')}`);
   const fixture = await page.evaluate(() => ({
     parity: window.migrationPreflightFixture.parityReads.length,
     requests: window.migrationPreflightFixture.requests.length,
@@ -403,11 +425,23 @@ async function remoteSync(scheme) {
   await connected.waitFor();
   const shown = await page.evaluate(() => window.__remote.shown);
   await page.waitForTimeout(300);
-  const pending = { actions: await actions(), height: await height(section), reads: await reads() };
+  // The kept status is marked as being read again, beside the label and not in it.
+  const marker = section.locator('[data-remote-rechecking]');
+  const markerText = async () => ((await marker.count()) ? await marker.textContent() : null);
+  const pending = {
+    actions: await actions(),
+    height: await height(section),
+    reads: await reads(),
+    marker: await markerText(),
+  };
   if (shots) await page.screenshot({ path: join(shots, `remote-reopen-pending-${scheme}.png`) });
   await page.evaluate(() => window.__releaseRemote());
   await page.waitForTimeout(400);
-  const loaded = { actions: await actions(), height: await height(section) };
+  const loaded = {
+    actions: await actions(),
+    height: await height(section),
+    marker: await markerText(),
+  };
   if (shots) await page.screenshot({ path: join(shots, `remote-reopen-loaded-${scheme}.png`) });
 
   // A background poll that fails keeps the status and every action as they were.
@@ -426,11 +460,13 @@ async function remoteSync(scheme) {
   console.log(
     `${scheme} Remote & Sync: last status shown ${Math.round(shown)} ms after reopening with ` +
       `its read held (${pending.reads - before} read in flight), height ${pending.height} then ` +
-      `${loaded.height} px, actions ${pending.actions.filter((a) => a.endsWith(':on')).length}` +
+      `${loaded.height} px, marked "${pending.marker}" then ${loaded.marker ?? 'unmarked'}, actions ${pending.actions.filter((a) => a.endsWith(':on')).length}` +
       `/${pending.actions.length} enabled, after a failed poll "${failed.label}", reads in 6 s ${idle}`,
   );
   assert.ok(shown !== null && shown <= MOUNT_BUDGET, `the last status showed in ${shown} ms`);
   assert.equal(pending.reads - before, 1, 'reopening did not read the status again');
+  assert.match(pending.marker ?? '', /^Checking again · last read \d{1,2}:\d\d/, 'no recheck mark');
+  assert.equal(loaded.marker, null, 'the recheck mark stayed after the status arrived');
   assert.deepEqual(pending.actions, first, 'the actions changed while the status was read');
   assert.deepEqual(loaded.actions, first, 'the actions changed when the status arrived');
   assert.equal(loaded.height, pending.height, 'the section changed height when the status arrived');
