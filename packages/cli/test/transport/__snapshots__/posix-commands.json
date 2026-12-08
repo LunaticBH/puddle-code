@@ -338,7 +338,7 @@
     "remote access status": [
       {
         "op": "exec",
-        "command": "if test -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs; then \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --version; else exit 44; fi"
+        "command": "if test -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs; then s=$(readlink \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current 2>/dev/null); printf 'selected %s\\n' \"$s\"; \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --version; else exit 44; fi"
       },
       {
         "op": "exec",
@@ -352,7 +352,7 @@
     "remote access reset": [
       {
         "op": "exec",
-        "command": "if test -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs; then \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --version; else exit 44; fi"
+        "command": "if test -f \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs; then s=$(readlink \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current 2>/dev/null); printf 'selected %s\\n' \"$s\"; \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/bin/node \"${PUDDLE_HOME:-$HOME/.puddle}\"/bin/current/daemon/connector.mjs --version; else exit 44; fi"
       },
       {
         "op": "exec",
