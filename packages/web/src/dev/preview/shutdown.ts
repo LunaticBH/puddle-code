@@ -32,8 +32,11 @@ import { profile, project, repo } from './data';
  * check can compare what was sent with what the dialog showed.
  */
 const KEY = 'puddle-preview-shutdown';
-const scenario = () => sessionStorage.getItem(KEY) ?? '';
-const reviewDelay = () => Number(sessionStorage.getItem(`${KEY}-delay`) ?? 400);
+/** Unit tests read these fixtures without a browser: no storage means the plain preview. */
+const stored = (key: string) =>
+  typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(key);
+const scenario = () => stored(KEY) ?? '';
+const reviewDelay = () => Number(stored(`${KEY}-delay`) ?? 400);
 const sampled = () => scenario() !== '';
 
 const OTHER_PROFILE = '0000000008';
@@ -102,7 +105,7 @@ interface ShutdownRecord {
   posts: unknown[];
 }
 function record(): ShutdownRecord {
-  const holder = window as unknown as { __previewShutdown?: ShutdownRecord };
+  const holder = globalThis as unknown as { __previewShutdown?: ShutdownRecord };
   holder.__previewShutdown ??= { reviews: [], posts: [] };
   return holder.__previewShutdown;
 }
