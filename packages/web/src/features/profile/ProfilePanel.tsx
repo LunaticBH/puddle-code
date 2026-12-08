@@ -22,25 +22,7 @@ import { useNewSession } from '../shell/new-session-context';
 import { ProfileGlyph, profileColourClass, profileColourStyle } from './ProfileGlyph';
 import { profileStore, useCurrentProfileId } from './profile-store';
 import { UsageBar } from './UsageBar';
-
-/** Compact token count: 12345 → 12.3k, 4200000 → 4.2M. */
-function compact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
-
-function relativeTime(iso: string | null): string {
-  if (iso === null) return 'never';
-  const then = new Date(iso).getTime();
-  const secs = Math.max(0, Math.round((Date.now() - then) / 1000));
-  if (secs < 60) return 'just now';
-  const mins = Math.round(secs / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.round(hours / 24)}d ago`;
-}
+import { relativeAge, usageRowLayout } from './usage-row';
 
 /**
  * One account row: a status dot, the label, usage summary, and the primary
@@ -61,10 +43,11 @@ function AccountRow({
 }) {
   const usage = useAccountUsage(account.id);
   const action = account.logged_in ? onStartSession : installed ? onLogin : null;
-  const subscription = usage.data?.subscription;
+  // Every line is reserved before its value arrives, so the row never changes height (L2).
+  const layout = usageRowLayout(account, usage.data, Date.now());
 
   return (
-    <div className="rounded-md px-2 py-2 transition-colors hover:bg-elevated">
+    <div data-account-row className="rounded-md px-2 py-2 transition-colors hover:bg-elevated">
       <button
         type="button"
         disabled={action === null}
@@ -85,24 +68,20 @@ function AccountRow({
                 {usage.data.session_count} session{usage.data.session_count === 1 ? '' : 's'}
                 {usage.data.active_session_count > 0 &&
                   ` (${usage.data.active_session_count} active)`}
-                {' · '}last {relativeTime(usage.data.last_activity_at)}
+                {' · '}last {relativeAge(usage.data.last_activity_at, Date.now())}
               </>
             )}
           </span>
-          {usage.data?.agent_usage && (
-            <span className="block text-2xs text-fg-muted">
-              {compact(usage.data.agent_usage.input_tokens)} in ·{' '}
-              {compact(usage.data.agent_usage.output_tokens)} out ·{' '}
-              {compact(usage.data.agent_usage.cache_read_input_tokens)} cached ·{' '}
-              {usage.data.agent_usage.message_count} msgs
+          {layout.tokens.slot && (
+            <span data-usage-line="tokens" className="block h-4 truncate text-2xs text-fg-muted">
+              {layout.tokens.text}
             </span>
           )}
-          {usage.data?.live_usage?.context_used_percentage != null && (
-            <span className="mt-1 block">
-              <UsageBar
-                label="context"
-                percentage={usage.data.live_usage.context_used_percentage}
-              />
+          {layout.context.slot && (
+            <span data-usage-line="context" className="mt-1 block h-4 overflow-hidden">
+              {layout.context.percentage !== null && (
+                <UsageBar label="context" percentage={layout.context.percentage} />
+              )}
             </span>
           )}
         </span>
@@ -125,17 +104,28 @@ function AccountRow({
       </button>
 
       {/* Subscription rate-limit windows, from the agent's own CLI —
-          credential-free, so they simply appear when available. */}
-      {subscription != null && subscription.windows.length > 0 && (
-        <div className="mt-2 flex flex-col gap-1 pl-5">
-          {subscription.windows.map((w) => (
-            <UsageBar
-              key={w.key}
-              label={w.label}
-              percentage={w.used_percentage}
-              hint={w.resets != null ? `resets ${w.resets}` : undefined}
-            />
-          ))}
+          credential-free. Their lines are kept while the host reads them. */}
+      {layout.windows.slots.length > 0 && (
+        <div
+          data-usage-windows
+          className="mt-2 flex flex-col gap-1 pl-5"
+          title={layout.windows.title ?? undefined}
+        >
+          {layout.windows.slots.map((slot, index) =>
+            slot.kind === 'bar' ? (
+              <span key={slot.key} data-usage-line="window" className="block h-4 overflow-hidden">
+                <UsageBar label={slot.label} percentage={slot.percentage} hint={slot.hint} />
+              </span>
+            ) : (
+              <span
+                key={`slot-${index}`}
+                data-usage-line={slot.kind}
+                className="block h-4 text-2xs text-fg-muted"
+              >
+                {slot.kind === 'note' ? slot.text : null}
+              </span>
+            ),
+          )}
         </div>
       )}
     </div>

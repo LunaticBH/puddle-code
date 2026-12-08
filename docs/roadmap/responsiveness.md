@@ -184,3 +184,12 @@ Since everything keeps running after a close, L8 carries more weight than when t
 - About fifteen scripts in `test:preview`, `browser.mjs` first among them, wait for a Close button the preview no longer shows at start. The chain therefore stopped at its first script before L1 and still does. Repairing them is not L1's work. `perf-popups.mjs` now runs first in the chain, so the L1 budget is checked whatever fails after it. `host-peek.mjs` is in the chain and was repaired for L1: it waits for the workspace in place of that Close button, expects the Ripple switch in Appearance and bounds the macOS reminder's fade to the shared 60 ms exit.
 - The first L1 build also rewrote the section 4 row on closing before section 7 changed. Section 7 was rewritten with the owner's words in its own commit (`9e9a79d8`), so the row now agrees with it and stays.
 - Tooltips keep their 300 ms delay. That delay is a choice about when a hint appears and no package names it.
+
+**2026-12-08, L2.**
+
+- "The live rate limits" were not added to the usage reply. The reply already carries `live_usage`, the context fill and cost from the agent's own status line. The rate limits the status line reports reach the browser through the parity report (28.44). Copying them into the usage reply would have been a second field for the same value.
+- Continue target selection (`auto-continue`) still awaits the probe through `subscriptionUsage`. It shares the same cache, so it starts no second probe for an account, but it can start one with no client attached, and it waits up to the 30 s timeout when it does. Changing it changes which account a session continues on, which D7 rules out here.
+- The first read of an account waits up to 100 ms for its history scan before answering without it. A scan that ends in that time is shown at once. One that does not answers with `agent_usage_at: null` and arrives through the account change event.
+- A row reserves its lines before the reply as if the agent reports everything. An agent with no history, live signal or windows, or a host before 28.56, gives those lines back when its first reply lands, so that row shrinks once. Claude rows, the case the owner saw, keep one height.
+- The plan said the Settings accounts rows keep a fixed height too. Those rows show the parity report, not the usage query, and only the profile popover reads account usage. Their height belongs to L3.
+- `h-4` is 18 px in the preview's token scale, not 16. The browser check asserts the usage lines share one height rather than a fixed pixel count.

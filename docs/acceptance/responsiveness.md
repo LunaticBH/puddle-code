@@ -7,7 +7,7 @@ The plan is `docs/roadmap/responsiveness.md`. This file records what was built, 
 | package | state | notes |
 | --- | --- | --- |
 | L1 overlay paint and motion | built, review fixes in, checked in the preview | not timed in a real browser or a release build |
-| L2 account usage answers at once | not started | |
+| L2 account usage answers at once | built, checked in tests and the preview | protocol 28.56. Continue target selection still waits on the probe (see the roadmap's Deviations) |
 | L3 one login check per account | not started | |
 | L4 focus and the shell | not started | |
 | L5 dialogs that open at once | not started | |
@@ -89,9 +89,36 @@ Screenshots read: the Settings dialog in light, in light under the blue host acc
 
 Blur sites in `packages/web/src`: removed from the dialog backdrop (`components/ui/dialog.tsx`) and from the chat header and footer bands (`features/chat/ChatPane.tsx`). Removed from the host peek overlay (`features/host/HostPeekOverlay.tsx`), which now has a translucent ground. Kept on the chat's "Latest" pill and the custom cursor, for the reasons in the roadmap's Deviations.
 
+### L2 (2026-12-08)
+
+The kept check is the budget case in `packages/daemon/test/http/account-usage-route.test.ts`. It serves `GET /api/accounts/:id/usage` ten times in a row for one logged-in Claude account, with a fake `claude` on a PATH without the real one. The fake blocks on a file the test controls, so it stands for a `claude -p /usage` that takes 5 s or more without any real wait. Times in milliseconds, one per read:
+
+| build | the ten reads | probes started |
+| --- | --- | --- |
+| before (70eff740) | 30033 30012 30011 30011 30011 30011 30010 30010 30010 30010 | one per read, each waited for the 30 s timeout |
+| after, first run | 33 14 13 13 13 13 13 12 12 12 | 1 |
+| after, last run | 33 15 15 15 15 14 14 14 14 14 | 1 |
+
+The case asserts every read under 200 ms and one probe for all ten. Once the test releases the fake, the next read carries the new windows with `subscription_state: 'current'` and the route's `usageRefreshed` callback has fired once for that account.
+
+Other cases in the same file: a failed probe is answered as `unavailable` for five minutes of injected clock and starts no probe in that time, then one more. A logged-out account starts no probe. A changed login drops the old windows, so the next read reads again, and the change is still announced when the agent is no longer registered. A result that ends after its account was deleted is dropped and announces nothing. The first read answers within the budget before the history scan ends, with `agent_usage_at: null`. The totals stay fresh for 30 s, then answer at once while one scan runs, and an unchanged result announces nothing. Five reads waiting on one read of the windows lead to one announcement.
+
+No test proves that an idle daemon starts no probe. It follows from the code: the only callers of the background reads are the route and the continue target, and neither the cache nor the route sets a timer.
+
+`test/agents/background-refresh.test.ts` covers the provider-neutral cache: one run per key, separate success and failure lifetimes, the last good value kept beside a failure, `clear` dropping a late result, and the LRU bound. `test/agents/claude-code/usage-refresh.test.ts` covers the Claude probe with the blocking fake. `test/security/usage-access.test.ts` and the connector's `test/authority.test.ts` deny the route to a remote lease. The shared `test/account-usage.test.ts` parses the new fields and an older reply without them.
+
+`packages/web/test/profile/usage-row.test.ts` covers the row layout: the same number of lines before the reply, at the reply and after the windows. `test/lib/queries/account-events.test.ts` covers the account event marking only that account's usage stale.
+
+`packages/web/test/dev/profile-usage.mjs`, now in `test:preview`, opens the profile popover in the UI preview with usage replies held, releases a `refreshing` reply, then sends the account change event with windows. The popover measured 378, 378 and 378 px at those three points in light and in dark, each account row kept its height and all seven usage lines were one height. It read usage three times: once per account, then once for the account the event named, and nothing in the next second. Against the previous row the script fails at its first step, as no line is reserved and "Reading usage" never shows.
+
+Screenshots read, light and dark: before the values arrive, the logged-in row shows its name, "logged in", reserved blank lines and "Reading usage". After, the same lines hold the token totals, the context bar and three window bars. "Add account" sits at the same height in all four pictures.
+
+Neighbours rerun and passing: daemon `accounts-routes`, `parity-routes`, `claude-parity`, `claude-usage-cli`, `terminal-agent-monitor`, `claude-code.test`, `app.test`, `agent-not-installed`, `db.test`, `auto-continue` and `integration/e2e.test.ts`. Connector `authority`. Shared `api`. Web `parity-queries`. `S typecheck` and `S lint` exit 0.
+
 ## Not tested
 
 - Nothing has been timed against a real daemon, in the owner's browser, in the desktop app or on a release build.
 - L1: the remote app was not looked at. The whole `test:preview` chain was not run: it stops at `browser.mjs`, its first script after `perf-popups.mjs`, as it did before L1 (see the roadmap's Deviations). The cause of the Settings dialog's occasional dropped frame was not found. The host accent in the chat screenshots was applied with the app's own palette function in the fixtures, not through the host settings.
+- L2: no real `claude` was run, so the probe's output and timing against a real account were not seen. The account change event was sent by the fixture, not by a daemon over a socket. The Settings accounts rows were not changed: they show the parity report (L3), not the usage query, which only the profile popover reads. The remote app does not read account usage, as the route stays denied to remote leases.
 - The owner's report came from a machine with about 88 percent of its memory committed. That state was not reproduced for the baseline, which ran on a quiet machine.
 - Whether the lag the owner saw came mostly from the dialog paint, from the reads that wait on `claude`, or from the machine is not known. The baseline shows the first two are real. It does not rank them on his machine.
