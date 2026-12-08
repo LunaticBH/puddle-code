@@ -39,10 +39,14 @@ export type ShutdownOutcome =
   | { view: 'incomplete'; lines: string[] }
   | { view: 'refused'; line: string };
 
-/** What the dialog shows for an attempt's progress. Every survivor is named, never blank. */
+/**
+ * What the dialog shows for an attempt's progress. Every survivor is named, never blank.
+ * `connector`: whether remote access was running when the attempt began.
+ */
 export function shutdownOutcome(
   progress: FrontendShutdownProgress,
   name: (sessionId: string) => string | null,
+  connector: boolean,
 ): ShutdownOutcome {
   const stopped = (what: 'session' | 'connector' | 'daemon') =>
     progress.stopped.filter((item) => item.what === what).length;
@@ -59,8 +63,9 @@ export function shutdownOutcome(
   if (progress.not_stopped.some((item) => item.what === 'session')) lines.push(COPY.neverKilled);
   const daemon = progress.not_stopped.find((item) => item.what === 'daemon');
   const sent = daemon?.reason === 'service_reply_lost' || daemon?.reason === 'service_unconfirmed';
+  // Remote access is named as left running only on a host where it was running and still is.
   if (!stopped('daemon') && !sent)
-    lines.push(stopped('connector') ? COPY.daemonKept : COPY.servicesKept);
+    lines.push(connector && !stopped('connector') ? COPY.servicesKept : COPY.daemonKept);
   if (progress.connector_restore === 'pending') lines.push(CONNECTOR_PENDING);
   return { view: 'incomplete', lines };
 }

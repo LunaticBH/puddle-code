@@ -254,6 +254,7 @@ describe('progress', () => {
         ],
       }),
       (sessionId) => (sessionId === id(3) ? 'Fix the build' : null),
+      true,
     );
     expect(outcome).toEqual({
       view: 'incomplete',
@@ -275,6 +276,7 @@ describe('progress', () => {
         connector_restore: 'pending',
       }),
       () => null,
+      true,
     );
     expect(outcome).toEqual({
       view: 'incomplete',
@@ -293,8 +295,29 @@ describe('progress', () => {
         not_stopped: [{ what: 'daemon', reason: 'changed' }],
       }),
       () => null,
+      true,
     );
     expect(outcome.view === 'incomplete' && outcome.lines.at(-1)).toBe(COPY.daemonKept);
+  });
+
+  it('names no remote access on a host that has none', () => {
+    const outcome = shutdownOutcome(
+      progress({
+        phase: 'incomplete',
+        stopped: [{ what: 'session', session_id: id(1) }],
+        not_stopped: [{ what: 'session', session_id: id(3), reason: 'unconsented_work' }],
+      }),
+      () => null,
+      false,
+    );
+    expect(outcome).toEqual({
+      view: 'incomplete',
+      lines: [
+        'A session started working after you reviewed. It was left running.',
+        COPY.neverKilled,
+        COPY.daemonKept,
+      ],
+    });
   });
 
   it('reports a refusal, a stop and the steps still running', () => {
@@ -302,6 +325,7 @@ describe('progress', () => {
       shutdownOutcome(
         progress({ phase: 'refused', not_stopped: [{ what: 'daemon', reason: 'busy' }] }),
         () => null,
+        true,
       ),
     ).toEqual({ view: 'refused', line: 'Puddle is preparing an update. Try again shortly.' });
     expect(
@@ -316,9 +340,10 @@ describe('progress', () => {
           ],
         }),
         () => null,
+        true,
       ),
     ).toEqual({ view: 'stopped', sessions: 2, connector: true });
-    expect(shutdownOutcome(progress({ phase: 'stopping_daemon' }), () => null)).toEqual({
+    expect(shutdownOutcome(progress({ phase: 'stopping_daemon' }), () => null, true)).toEqual({
       view: 'stopping',
     });
     expect(stoppedLine(2, true)).toBe('Stopped 2 sessions, remote access and the daemon.');
@@ -335,9 +360,12 @@ describe('where it is offered', () => {
         remote: false,
         protocol: at,
         status: { daemon_stop: 'service' },
+        stopped: false,
         ...fields,
       });
     expect(offered({})).toBe(true);
+    // A window already showing Puddle stopped offers Start Puddle, not another review.
+    expect(offered({ stopped: true })).toBe(false);
     expect(offered({ status: { daemon_stop: 'attached' } })).toBe(true);
     expect(offered({ remote: true })).toBe(false);
     expect(offered({ protocol: { major: 28, minor: 56 } })).toBe(false);

@@ -24,6 +24,7 @@ import { useInventoryNames } from './names';
 import { cachedRefusal } from './offer';
 import { useFrontendStatus, useShutdownAction, useShutdownReview } from './queries';
 import { ShutdownProgressView } from './ShutdownProgressView';
+import { hostStopped, useHostStopped } from './stopped';
 import { AlsoStops, Afterwards, InventoryView } from './ShutdownViews';
 
 const CHANGED = 'What is running changed. Check the list again before shutting down.';
@@ -67,7 +68,10 @@ function ShutdownContent({ attempt }: { attempt: FollowedAttempt | null }) {
     ),
   );
   const daemonStop = useFrontendStatus().data?.daemon_stop;
-  const review = useShutdownReview(attempt === null && instant === null);
+  // Stopped by another window while this one was open: there is no daemon to review.
+  const stopped = useHostStopped();
+  const hostIsStopped = stopped.phase === 'stopped';
+  const review = useShutdownReview(attempt === null && instant === null && !hostIsStopped);
   const action = useShutdownAction();
   const [notice, setNotice] = useState<string | null>(null);
   const data = review.data;
@@ -92,6 +96,30 @@ function ShutdownContent({ attempt }: { attempt: FollowedAttempt | null }) {
         {title}
         {description}
         <ShutdownProgressView attempt={attempt} host={host} names={names} />
+      </DialogContent>
+    );
+
+  if (hostIsStopped)
+    return (
+      <DialogContent data-shutdown-dialog data-shutdown-state="stopped">
+        {title}
+        {description}
+        <p className="text-sm text-fg">Puddle is stopped on {host}.</p>
+        <DialogFooter>
+          <Button variant="ghost" onClick={closeShutdown}>
+            Close
+          </Button>
+          <Button
+            disabled={stopped.starting}
+            onClick={() =>
+              void hostStopped.start().then((result) => {
+                if (result === 'resumed') closeShutdown();
+              })
+            }
+          >
+            {stopped.starting ? 'Starting…' : 'Start Puddle'}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     );
 

@@ -54,7 +54,7 @@ export function ShutdownProgressView({
   }
 
   const outcome = progress.data
-    ? shutdownOutcome(progress.data, names.session)
+    ? shutdownOutcome(progress.data, names.session, attempt.connector)
     : ({ view: 'stopping' } as const);
 
   if (outcome.view === 'stopped')

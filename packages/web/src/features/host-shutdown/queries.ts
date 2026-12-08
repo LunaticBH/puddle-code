@@ -11,6 +11,7 @@ import { browserTransport } from '../../lib/transport/browser-transport';
 import { useDaemonVersion } from '../../lib/queries/queries';
 import { finalPhase } from './progress';
 import { shutdownOffered } from './offer';
+import { useHostStopped } from './stopped';
 
 /** The UI preview serves its own fixtures for these local frontend routes. */
 export const localFrontend = () => !browserTransport() || import.meta.env.MODE === 'ui-preview';
@@ -38,7 +39,8 @@ export function useShutdownOffered(): boolean {
   const local = localFrontend();
   const protocol = useDaemonVersion().data?.protocol;
   const status = useFrontendStatus(local);
-  return shutdownOffered({ remote: !local, protocol, status: status.data });
+  const stopped = useHostStopped().phase === 'stopped';
+  return shutdownOffered({ remote: !local, protocol, status: status.data, stopped });
 }
 
 const reviewKey = ['host-shutdown', 'review'] as const;

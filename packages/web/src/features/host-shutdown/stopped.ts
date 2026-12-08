@@ -1,12 +1,21 @@
 import { useSyncExternalStore } from 'react';
 import { onlineManager } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { frontendStatusSchema } from '@puddle/shared';
+import { queryClient } from '../../lib/queries/client';
 import { api } from '../../lib/transport/api';
 import { refreshController } from '../../lib/transport/frontend-refresh';
 import { wsManager } from '../../lib/transport/ws';
+import { writesNotSent } from './copy';
+import { browserOnlineListener, createQueryHold } from './query-hold';
 import { HostStoppedStore, type HostStoppedState } from './stopped-store';
 
 let resumed: (() => void) | null = null;
+const queryHold = createQueryHold({
+  client: queryClient,
+  online: onlineManager,
+  listen: browserOnlineListener,
+});
 /** Set by Start Puddle before its refresh reloads the page. */
 export const STARTED_KEY = 'puddle.shutdown.started';
 
@@ -25,11 +34,13 @@ export const hostStopped = new HostStoppedStore({
   connected: () => wsManager.isConnected(),
   hold: () => {
     wsManager.suspend();
-    // Queries pause instead of failing against a stopped host. Nothing polls meanwhile.
-    onlineManager.setOnline(false);
+    // Reads pause instead of failing against a stopped host, and nothing polls meanwhile.
+    // Writes fail at once: none is queued for the next daemon.
+    queryHold.hold();
   },
   release: () => {
-    onlineManager.setOnline(true);
+    const dropped = queryHold.release();
+    if (dropped > 0) toast.error(writesNotSent(dropped), { id: 'shutdown:not-sent' });
     wsManager.resume();
     resumed?.();
   },

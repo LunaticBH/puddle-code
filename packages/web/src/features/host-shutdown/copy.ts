@@ -27,6 +27,13 @@ export const COPY = {
   lost: 'The connection to Puddle was lost during shut down. What stopped is unknown. Reconnect to see it.',
 } as const;
 
+/** Writes made while Puddle was stopped that were dropped, never sent to the new daemon. */
+export function writesNotSent(count: number): string {
+  return count === 1
+    ? 'One change made while Puddle was stopped was not sent. Make it again if you still want it.'
+    : `${count} changes made while Puddle was stopped were not sent. Make them again if you still want them.`;
+}
+
 type Refusal = NonNullable<HostShutdownReview['refusal']>;
 
 /** A refusal shown with only a Close button. Nothing was stopped. */
