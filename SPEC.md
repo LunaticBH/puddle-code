@@ -3150,7 +3150,9 @@ and expiry are unchanged.
 A return to the window reads only what asks for it by name. The query client's
 default is `refetchOnWindowFocus: false`. WebSocket events and the client's own
 invalidations keep most queries current, and the first connection after an outage
-reads sessions, project details, the project catalogue and accounts again. Lists
+reads sessions, project details, the project catalogue and accounts again, with the
+agents list, compilation capabilities and config a replaced daemon may answer
+differently, and every query whose read failed. Only an open view reads. Lists
 that only Puddle's own actions change (profiles, settings, accounts, repositories,
 projects, scratchpad, layouts, config and compilation settings) are invalidated
 through `lib/queries/window-invalidation.ts`, which also tells every other window
