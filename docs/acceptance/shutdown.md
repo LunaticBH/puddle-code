@@ -67,6 +67,14 @@ P1b review fixes (2026-12-08), after an independent review of P1b:
 
 Runs (WSL, 2026-12-08): `services.test.ts` 29, `restore.test.ts` 13 and `host/startup/daemon.test.ts` 37 passed (3 files, 79 tests). Neighbours: `host/shutdown/`, `host/startup/`, `host/supervision/replacement.test.ts`, `stopped.test.ts`, `inspection.test.ts`, `host/installation/lock.test.ts` and `boot.test.ts`, 14 files and 160 tests passed. The other users of the journal writer, `updates/worker/actions.test.ts`, `host/removal/services.test.ts`, `host/removal/restoration/` and `host/removal/operations/`, 7 files and 65 tests passed. `S typecheck` and `S lint` exit 0.
 
+Whole run at `cf963328` (2026-12-08), after P1a, P1b and their review fixes, in the Linux clone inside WSL:
+
+- Typecheck, lint and build exit 0.
+- The whole suite in four shards: 6,915 tests passed and 6 failed, in 5 files of 892. End to end after the build: 25 passed and 1 failed.
+- Every failing file is one that fails on unmodified upstream or is a recorded timing failure, and each error text was read: `web test/ports/forward-link.test.ts` (an `accept` header the test does not expect), `daemon test/huddle/authoring/executable.test.ts` (bundle chunk names), `daemon test/updates/continuity/legacy-transition.test.ts` (both cases, a thirteenth column in the migrated row), `daemon test/host/removal/coordinator-process.test.ts` (`SqliteError: database is locked` from `runtime/resources/host/ledger.ts`), `daemon test/huddle/operations/spawns/retention.test.ts` (one execution `failed` where `completed` was expected) and `cli e2e/updates/frontend-inspection.test.ts`.
+- `host/removal/coordinator-process.test.ts` uses the journal writer that P1b changed. Its failure is the host memory ledger refusing a second opener under load, raised while the removal guard takes the runtime controller claim. The file then passed alone, and the other removal, restoration and update journal files passed in the same run.
+- No node process was left in WSL afterwards.
+
 ## Manual acceptance
 
 To be run once P1d offers the action. Each run uses a test home and test sessions, never the owner's working sessions.
