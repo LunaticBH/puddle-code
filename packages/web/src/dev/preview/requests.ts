@@ -41,6 +41,7 @@ export async function previewRequest(
   const counter = globalThis as unknown as {
     __previewRequests?: number;
     __previewRequestLog?: string[];
+    __previewHold?: Record<string, Promise<unknown> | undefined>;
   };
   counter.__previewRequests = (counter.__previewRequests ?? 0) + 1;
   const url = new URL(path, 'http://preview');
@@ -49,6 +50,9 @@ export async function previewRequest(
   const log = (counter.__previewRequestLog ??= []);
   log.push(`${method} ${route}`);
   if (log.length > 500) log.splice(0, log.length - 500);
+  // A browser check can hold a path's answer, to prove a dialogue shows before its read ends.
+  const hold = counter.__previewHold?.[route];
+  if (hold) await hold;
   const patch = typeof body === 'object' && body !== null ? body : {};
   const shutdown = await previewShutdown(method, url, body);
   if (shutdown) return shutdown;

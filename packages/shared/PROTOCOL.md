@@ -74,6 +74,17 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.58** adds `view=list` to `GET /api/repos/:id/worktrees` (roadmap
+responsiveness L5). `repoWorktreesQuerySchema` allows only `view: 'list'`, and any other value
+or a repeated key is 400 `invalid_request`. Other query keys are still ignored. The reply is
+`repoWorktreeListResponseSchema`, `{worktrees}` with each entry's `path`, `branch` and
+`is_primary` and no `dirty` or `local_only`, read from one `git worktree list`. Without the
+parameter the reply is unchanged. A client checks `REPO_WORKTREE_LIST_FEATURE` (28.58) with
+`supportsApplicationFeature` before sending it. An older host ignores the parameter and sends
+the full reply, which the list schema also reads. The view is local/SSH only: the connector has
+no `view` key for the route and profile access refuses it, so a remote client sends no parameter.
+No runtime, database or remote-framing version changes.
+
 Application **28.57** adds the reviewed host Shut down (roadmap shutdown P1). All of its
 wire shapes are in `api/connection/host-shutdown.ts`. Private host control gains
 `{t:'host-shutdown', request_id, command}` and `{t:'host-shutdown-result', request_id,

@@ -81,6 +81,27 @@ export const repoWorktreesResponseSchema = z.object({
 });
 export type RepoWorktreesResponse = z.infer<typeof repoWorktreesResponseSchema>;
 
+/** 28.58: `GET /api/repos/:id/worktrees?view=list` asks for the lean list only. */
+export const REPO_WORKTREE_LIST_FEATURE = { major: 28, minor: 58 } as const;
+
+/**
+ * The query of `GET /api/repos/:id/worktrees`. `view=list` (28.58, local/SSH only) skips
+ * the per-worktree status and the orphan branches, which start a git process each, for a
+ * caller that shows only the checked-out list (the new-session dialogue).
+ */
+export const repoWorktreesQuerySchema = z.strictObject({ view: z.literal('list').optional() });
+export type RepoWorktreesQuery = z.infer<typeof repoWorktreesQuerySchema>;
+
+/**
+ * The reply to `view=list`: each worktree's path, branch and whether it is the clone, with
+ * no `dirty` or `local_only`. An older host ignores the view and sends the full reply, which
+ * this schema also reads.
+ */
+export const repoWorktreeListResponseSchema = z.object({
+  worktrees: z.array(worktreeInfoSchema),
+});
+export type RepoWorktreeListResponse = z.infer<typeof repoWorktreeListResponseSchema>;
+
 export const patchRepoRequestSchema = z.object({
   /** Empty follows the clone's current branch; omitted leaves the setting unchanged. */
   default_base_branch: z.string().optional(),

@@ -4,7 +4,9 @@ import { Hono } from 'hono';
 import {
   createRepoRequestSchema,
   patchRepoRequestSchema,
+  repoWorktreesQuerySchema,
   type RepoBranchesResponse,
+  type RepoWorktreeListResponse,
   type RepoWithOrphans,
   type RepoWorktreesResponse,
 } from '@puddle/shared';
@@ -95,6 +97,20 @@ export function repoRoutes(deps: RepoRouteDeps): Hono {
     })
     .get('/:id/worktrees', async (c) => {
       const repo = deps.repos.get(idParam(c));
+      // Only the key this route reads is checked, so a stray parameter is still ignored.
+      const views = c.req.queries('view');
+      const query = repoWorktreesQuerySchema.safeParse(
+        views === undefined ? {} : { view: views.length === 1 ? views[0] : views },
+      );
+      if (!query.success) {
+        throw ApiError.badRequest('invalid_request', `'view' must be 'list' when given`);
+      }
+      if (query.data.view === 'list') {
+        // One `git worktree list`: no status or local-only read per worktree, no orphans.
+        return c.json<RepoWorktreeListResponse>({
+          worktrees: await deps.worktrees.listWorktrees(repo),
+        });
+      }
       return c.json<RepoWorktreesResponse>({
         worktrees: await deps.worktrees.listWorktreeStatuses(repo),
         orphan_branches: await deps.worktrees.listOrphanBranches(repo),

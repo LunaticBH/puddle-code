@@ -409,7 +409,8 @@
 // 28.55: project kind, local/SSH chat project creation and the chatProjectsRoot setting.
 // 28.56: account usage answers from the last reading, with its age and the windows' state.
 // 28.57: private host-control Shut down, its frontend route shapes and two WS notices.
-export const PROTOCOL_VERSION = { major: 28, minor: 57 } as const;
+// 28.58: local/SSH view=list on the repo worktrees route, the lean list without git status.
+export const PROTOCOL_VERSION = { major: 28, minor: 58 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

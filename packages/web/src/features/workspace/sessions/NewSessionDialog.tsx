@@ -36,7 +36,6 @@ import {
   useProfileSettings,
   useProjects,
   useRepoBranches,
-  useRepoWorktrees,
   useRepos,
 } from '../../../lib/queries/queries';
 import { tildify } from '../../../lib/tildify';
@@ -44,6 +43,7 @@ import { useCurrentProfileId } from '../../profile/profile-store';
 import { chatSessionRequest, isChatProject } from '../../chat/projects/chat-projects';
 import { orderAccountPickerItems } from './account-picker-order';
 import { resolveSessionSeed } from './session-seed';
+import { useWorktreeList } from './worktree-list';
 
 /**
  * Project → account → branch → directory (SPEC §4/§11). Two independent axes
@@ -122,7 +122,9 @@ export function NewSessionDialog({
 
   const repo = repos.data?.find((r) => r.id === effectiveRepoId);
   const branches = useRepoBranches(open ? effectiveRepoId : undefined);
-  const worktrees = useRepoWorktrees(open ? effectiveRepoId : undefined, 0);
+  // The lean list, kept ten seconds: the dialogue opens at once and reads it in the
+  // background (roadmap responsiveness L5).
+  const worktrees = useWorktreeList(open ? effectiveRepoId : undefined);
   const branchPreview = `leave blank for auto`;
   const account = accounts.data?.find((a) => String(a.id) === accountId);
   const gateOpen = settings.data?.allowSkipPermissions === true;
@@ -418,7 +420,15 @@ export function NewSessionDialog({
               {sharingDirectory && (
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="join-dir">Directory to join</Label>
-                  {joinable.length === 0 ? (
+                  {!worktrees.data && !worktrees.isError ? (
+                    // The list is still being read: hold the picker's place, so the
+                    // dialogue keeps its height and never says there is no directory yet.
+                    <Select disabled>
+                      <SelectTrigger id="join-dir" aria-busy="true">
+                        <SelectValue placeholder="Reading the directories…" />
+                      </SelectTrigger>
+                    </Select>
+                  ) : joinable.length === 0 ? (
                     <p className="text-xs text-fg-muted">
                       No existing directory on{' '}
                       <span className="text-fg-secondary">{baseName || '…'}</span> — a shared one

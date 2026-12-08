@@ -586,7 +586,11 @@ export function useCreateSession() {
   return useMutation({
     mutationFn: (body: CreateSessionRequest) => api<Session>('POST', '/api/sessions', body),
     retry: false,
-    onSuccess: (session) => invalidateSessions(qc, session),
+    onSuccess: (session) => {
+      invalidateSessions(qc, session);
+      // A new session may have made a worktree, which the kept list must show at once.
+      void qc.invalidateQueries({ queryKey: ['repo-worktrees'] });
+    },
   });
 }
 
