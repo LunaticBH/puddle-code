@@ -1,12 +1,9 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { Account } from '@puddle/shared';
+import { restoreCurrentDirectorySearch, setEnv } from '@puddle/shared/node/platform';
 import type { SubscriptionUsageRead, SubscriptionUsageWindow } from '../adapter.js';
 import { withAccountProbe } from '../accounts/probes.js';
+import { execAgent } from '../agent-process.js';
 import { BackgroundRefresh } from '../background-refresh.js';
-import { scrubbedClaudeEnv } from './env.js';
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Subscription rate-limit usage — the "session / weekly" windows Claude
@@ -17,7 +14,7 @@ const execFileAsync = promisify(execFile);
  *
  * Gotcha (verified 2.1.209): an ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN in
  * the environment takes auth precedence over the subscription login and the
- * windows are silently omitted — so the probe runs with `scrubbedClaudeEnv`.
+ * windows are silently omitted — so the probe runs with `scrubbedEnv`.
  *
  * Every fetch spawns a claude process, so results are kept per account in a
  * `BackgroundRefresh`: one probe per account at a time, a success reused for
@@ -58,6 +55,42 @@ export function parseUsageOutput(stdout: string): SubscriptionUsageWindow[] | nu
   return windows.length > 0 ? windows : null;
 }
 
+/**
+ * The environment for every short `claude` check (`env.ts` says why).
+ * Exported for tests. Windows environment names are case-insensitive, so there
+ * the credentials and nested-session markers are scrubbed under any spelling
+ * and the configuration directory replaces every other spelling of its key.
+ */
+export function scrubbedEnv(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+  base: Record<string, string | undefined> = process.env,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...base };
+  if (platform === 'win32') {
+    for (const key of Object.keys(env)) {
+      const name = key.toUpperCase();
+      if (
+        name === 'ANTHROPIC_API_KEY' ||
+        name === 'ANTHROPIC_AUTH_TOKEN' ||
+        name === 'CLAUDECODE' ||
+        name.startsWith('CLAUDE_CODE_')
+      )
+        delete env[key];
+    }
+    restoreCurrentDirectorySearch(env, platform);
+    setEnv(env, 'CLAUDE_CONFIG_DIR', configDir, platform);
+    return env;
+  }
+  delete env['ANTHROPIC_API_KEY'];
+  delete env['ANTHROPIC_AUTH_TOKEN'];
+  for (const key of Object.keys(env)) {
+    if (key === 'CLAUDECODE' || key.startsWith('CLAUDE_CODE_')) delete env[key];
+  }
+  env['CLAUDE_CONFIG_DIR'] = configDir;
+  return env;
+}
+
 /** No window lines: the probe ran but has nothing to show. A fixed message, never the output. */
 class NoUsageWindows extends Error {
   constructor() {
@@ -96,8 +129,8 @@ export function createSubscriptionUsageProbe(
   const probe = (account: Account) => async () => {
     // Counted as account activity (`accounts/probes.ts`).
     const { stdout } = await withAccountProbe(account.config_dir, () =>
-      execFileAsync('claude', ['-p', '/usage'], {
-        env: scrubbedClaudeEnv(account.config_dir),
+      execAgent('claude', ['-p', '/usage'], {
+        env: scrubbedEnv(account.config_dir),
         timeout: PROBE_TIMEOUT_MS,
       }),
     );

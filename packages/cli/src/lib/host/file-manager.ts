@@ -46,6 +46,7 @@ export function localFileManager(
         if (!authorised()) throw new Error('Browser authorisation expired.');
         if (detached) {
           await new Promise<void>((resolve, reject) => {
+            // windows-hide-exempt: Explorer is a GUI programme; SW_HIDE would hide its window
             const child = spawn(command, args, { stdio: 'ignore', detached: true });
             child.once('error', reject);
             child.once('spawn', () => {

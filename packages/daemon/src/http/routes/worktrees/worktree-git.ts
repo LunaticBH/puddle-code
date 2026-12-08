@@ -1,4 +1,4 @@
-import { isAbsolute, join, normalize, sep } from 'node:path';
+import { posix } from 'node:path';
 import { Hono } from 'hono';
 import type {
   DiffResponse,
@@ -43,6 +43,7 @@ import {
   stagePaths,
   restorePath,
   unstagePaths,
+  unsafeRepository,
   type RepositoryLock,
 } from '../../../worktrees/repositories.js';
 import { searchWorktree } from '../../../worktrees/search.js';
@@ -91,6 +92,8 @@ async function gitMutation<T>(run: () => Promise<T>): Promise<T> {
     return await run();
   } catch (error) {
     if (error instanceof GitError) {
+      const unsafe = unsafeRepository(error);
+      if (unsafe) throw unsafe;
       throw ApiError.conflict('git_failed', error.stderr.trim() || error.message);
     }
     throw error;
@@ -102,15 +105,21 @@ async function gitMutation<T>(run: () => Promise<T>): Promise<T> {
  * filesystem entry, so `containedPath`'s realpath hardening (worktree-shared.ts)
  * doesn't apply here — the path may not exist on disk at all (e.g. a file
  * deleted since `ref`). A normalise-then-prefix check against a virtual root
- * is enough to reject an absolute path or a `..`-escape.
+ * is enough to reject an absolute path or a `..`-escape. It works in
+ * `path.posix`, which is the host's own path API on POSIX, because the result
+ * names a git path (`<ref>:<path>`), never a host path. Windows reads either
+ * separator and also refuses a drive (`C:\x`, `c:x`); `path.win32` would turn
+ * the virtual root into `\virtual-root` and refuse every path.
  */
-function assertContainedRelPath(rel: string): string {
-  if (isAbsolute(rel)) {
+export function gitRelativePath(rel: string, platform: NodeJS.Platform = process.platform): string {
+  const windows = platform === 'win32';
+  const candidate = windows ? rel.replaceAll('\\', '/') : rel;
+  if ((windows && /^[A-Za-z]:/.test(rel)) || posix.isAbsolute(candidate)) {
     throw ApiError.badRequest('path_outside_worktree', `path must be relative to the worktree`);
   }
   const virtualRoot = '/virtual-root';
-  const joined = normalize(join(virtualRoot, rel));
-  if (joined !== virtualRoot && !joined.startsWith(virtualRoot + sep)) {
+  const joined = posix.normalize(posix.join(virtualRoot, candidate));
+  if (joined !== virtualRoot && !joined.startsWith(`${virtualRoot}/`)) {
     throw ApiError.badRequest('path_outside_worktree', `path escapes the worktree`);
   }
   return joined === virtualRoot ? '' : joined.slice(virtualRoot.length + 1);
@@ -192,13 +201,13 @@ export function worktreeGitRoutes(deps: WorktreeDeps): Hono {
 
     .get('/:sid/index-file', async (c) => {
       const root = browseRoot(c, resolveWorktree(deps, c).root);
-      const rel = assertContainedRelPath(c.req.query('path') ?? '');
+      const rel = gitRelativePath(c.req.query('path') ?? '');
       return c.json<IndexFileResponse>(await indexFile(root, rel));
     })
 
     .get('/:sid/git-original', async (c) => {
       const root = browseRoot(c, resolveWorktree(deps, c).root);
-      const rel = assertContainedRelPath(c.req.query('path') ?? '');
+      const rel = gitRelativePath(c.req.query('path') ?? '');
       return c.json<GitOriginalResponse>(await gitOriginal(root, rel));
     })
 
@@ -261,7 +270,7 @@ export function worktreeGitRoutes(deps: WorktreeDeps): Hono {
       const root = browseRoot(c, resolveWorktree(deps, c).root);
       const ref = c.req.query('ref') ?? '';
       assertSafeRef(ref);
-      const rel = assertContainedRelPath(c.req.query('path') ?? '');
+      const rel = gitRelativePath(c.req.query('path') ?? '');
 
       const result = await blobAt(root, ref, rel);
       if (result === null) {

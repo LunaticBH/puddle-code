@@ -9,7 +9,7 @@ import {
   type HostUpdateOperation,
   type HostServiceReplacement,
 } from '@puddle/shared';
-import { ipcPath, jsonLines, privatePath } from '@puddle/shared/node';
+import { ipcPath, jsonLines, checkIpcEndpoint } from '@puddle/shared/node';
 import type { CompilationCommandRunner } from '../../compilation/process.js';
 import {
   inspectHostServiceManager,
@@ -32,7 +32,7 @@ export async function inspectConnectorManager(
 ): Promise<ConnectorInspectionResponse | null> {
   const path = ipcPath(home, 'remote');
   try {
-    privatePath(path);
+    checkIpcEndpoint(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;

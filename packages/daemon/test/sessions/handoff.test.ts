@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { stripAnsi } from '../../src/pty/ansi.js';
 import { fixture, waitFor } from '../helpers/daemon-fixtures.js';
+
+/**
+ * The new agent has echoed its whole briefing: READY is its last line. A
+ * Windows console host re-renders the output, so there the check reads the
+ * text without its escape sequences and line ends.
+ */
+function briefed(log: string): boolean {
+  if (process.platform !== 'win32') return />>\r?\nREADY\r?\n$/.test(log);
+  // The briefing quotes the source's own log, READY lines included, so its last
+  // section must have arrived too.
+  return /## Working tree[\s\S]*>>\s*READY\s*$/.test(stripAnsi(log));
+}
 
 /**
  * Tier-2 cross-agent hand-off (SPEC §5): nothing moves. A new session is
@@ -63,7 +76,7 @@ describe('cross-agent hand-off', () => {
 
     // The fake agent echoes its prompt as PROMPT<<...>>, so the briefing is
     // observable in the new session's own PTY log.
-    await waitFor(() => />>\r?\nREADY\r?\n$/.test(f.logs.readTail(handed.id, 'agent')), 10_000);
+    await waitFor(() => briefed(f.logs.readTail(handed.id, 'agent')), 10_000);
     const log = f.logs.readTail(handed.id, 'agent');
     expect(log).toContain('taking over a coding session');
     expect(log).toContain('Commits on this branch');
@@ -80,7 +93,7 @@ describe('cross-agent hand-off', () => {
     expect(f.adapters.get('fake').exportTranscript).toBeUndefined();
     const handed = await f.service.handoff(session.id, f.ids.account2!);
 
-    await waitFor(() => />>\r?\nREADY\r?\n$/.test(f.logs.readTail(handed.id, 'agent')), 10_000);
+    await waitFor(() => briefed(f.logs.readTail(handed.id, 'agent')), 10_000);
     // 'LAUNCH skip=' is a line the source agent printed to its terminal.
     expect(f.logs.readTail(handed.id, 'agent')).toContain('LAUNCH skip=');
 

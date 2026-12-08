@@ -1,6 +1,10 @@
 import { realpathSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-import { inspectHostRemoval, updateWorkerExecutables } from '@puddle/shared/node/host-control';
+import { join, win32 } from 'node:path';
+import {
+  inspectHostRemoval,
+  updateWorkerExecutables,
+  windowsHostExecutables,
+} from '@puddle/shared/node/host-control';
 import type { CompilationCommandRunner } from '../../compilation/process.js';
 import { supervisorCommand } from '../services.js';
 import { HostRemovalGuard } from './guard.js';
@@ -14,9 +18,18 @@ export async function removalRemoteAccess(
 ): Promise<void> {
   guard.requireHeld();
   if (!authorised()) throw new Error('Host removal authority expired');
-  const paths = updateWorkerExecutables(guard.home, realpathSync(join(guard.home, 'bin/current')));
-  const entry = join(paths.release_path, 'daemon/connector.mjs');
-  if (realpathSync(entry) !== entry || !statSync(entry).isFile())
+  const windows = guard.platform === 'win32';
+  // Windows: canonical spellings, as readSelector gives them (S4-5 review).
+  const paths = windows
+    ? windowsHostExecutables(guard.home, guard.selectedRelease())
+    : updateWorkerExecutables(guard.home, realpathSync(join(guard.home, 'bin/current')));
+  const entry = windows
+    ? win32.join(paths.release_path, 'daemon', 'connector.mjs')
+    : join(paths.release_path, 'daemon/connector.mjs');
+  if (
+    (windows ? realpathSync.native(entry) : realpathSync(entry)) !== entry ||
+    !statSync(entry).isFile()
+  )
     throw new Error('Connector helper is not pinned to the selected release');
   const guarded = guard.commands(run);
   let args: string[];

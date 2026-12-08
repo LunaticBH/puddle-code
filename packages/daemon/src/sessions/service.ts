@@ -21,7 +21,7 @@ import type {
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import type { LoginAnswers } from '../agents/accounts/login-answers.js';
 import type { AgentAdapter, LaunchOpts } from '../agents/adapter.js';
 import { assertBinaryAvailable } from '../agents/binary.js';
@@ -63,19 +63,22 @@ import { carryAccountState, type CarryOutcome } from './migration/carry.js';
 import type { PuddlePaths } from '../paths.js';
 import { MigrationPreflights, type PreflightOptions } from './migration/preflight.js';
 import type { MarkerFileSync } from './onboarding.js';
-import {
-  buildConcurrentWorktreeNote,
-  buildInterruptedResumeNote,
-  buildOnboardingPreamble,
-} from './onboarding.js';
+import { buildConcurrentWorktreeNote, buildInterruptedResumeNote } from './onboarding.js';
 import type { AccountPreLaunch } from './pre-launch.js';
+import { launchPrompt, worktreeFreshness } from './launch-prompt.js';
+import { assertWindowsPromptFits } from './windows-prompt.js';
 import { providerResumeGuard } from './runtime/provider.js';
 import { SessionRuntimeService } from './runtime/service.js';
 import { attachNativeBackground, type NativeBackgroundFork } from './native-background.js';
 import { preserveNativeSource } from './native-creation.js';
-import { terminalCommandArgs, type TerminalCommand } from './terminal-command.js';
+import { terminalCommandSpawn, type TerminalCommand } from './terminal-command.js';
+import type { PowerShellLanguageProbe } from '../pty/powershell-language.js';
 
 export interface SessionServiceDeps {
+  /** The host platform; `process.platform` unless a test injects one. */
+  platform?: NodeJS.Platform;
+  /** Windows only: reads a PowerShell's language mode (tests inject a stand-in). */
+  powershellLanguage?: PowerShellLanguageProbe;
   storage?: StorageMonitor;
   storagePaths?: string[];
   profiles: ProfileStore;
@@ -601,6 +604,20 @@ export class SessionService extends EventEmitter {
     // Agents get their own branch and directory by default, except in a chat project.
     const separateBranch = !chat && input.separate_branch !== false;
     const separateWorktree = !chat && input.separate_worktree !== false;
+    // Windows: an interactive agent's first prompt goes on its command line
+    // (headless turns send it on stdin), so one too long is refused here,
+    // before any worktree, session row or launch intent exists. It is measured
+    // with each launch text the worktree it lands in may give it, onboarding
+    // notes too. A chat's first message goes alone. POSIX hosts compose
+    // nothing here.
+    if (agentMode === 'interactive')
+      assertWindowsPromptFits(() => {
+        if (chat) return [input.prompt ?? ''];
+        const settings = this.deps.profiles.getSettings(project.profile_id);
+        return worktreeFreshness(input, separateBranch, separateWorktree).map((fresh) =>
+          launchPrompt(settings, repo.onboarding_notes, input.prompt, fresh),
+        );
+      }, this.deps.platform ?? process.platform);
     const sessionId = randomUUID();
     // Before the worktree and the placement exist, so a refused floor leaves nothing behind.
     // The notice waits for the row: a create that fails later raises none.
@@ -657,13 +674,7 @@ export class SessionService extends EventEmitter {
     const settings = this.deps.profiles.getSettings(project.profile_id);
     const preamble = chat
       ? (input.prompt ?? '')
-      : worktree.created
-        ? buildOnboardingPreamble(
-            settings.onboardingTemplate,
-            repo.onboarding_notes,
-            input.prompt ?? null,
-          )
-        : buildConcurrentWorktreeNote(settings.concurrentTemplate, input.prompt ?? null);
+      : launchPrompt(settings, repo.onboarding_notes, input.prompt, worktree.created);
     const launchOpts = {
       worktreePath: worktree.worktreePath,
       sessionId,
@@ -828,6 +839,12 @@ export class SessionService extends EventEmitter {
     input: CreateSessionRequest,
     command: TerminalCommand,
   ): Promise<Session> {
+    // Windows: a session shell that cannot run Puddle's hook, or a command the
+    // wrapper cannot pass to cmd.exe, is refused before a worktree or session
+    // row exists: a refused run must not leave an exited (and shell-resumable)
+    // session. refuseWindowsTerminal keeps the shell check as a backstop.
+    if ((this.deps.platform ?? process.platform) === 'win32')
+      await this.admitWindowsCommand(command);
     const project = this.deps.projects.get(input.project_id);
     const repo = this.deps.repos.get(project.repo_id);
     assertChatShared(project.kind, repo.path, input);
@@ -908,7 +925,8 @@ export class SessionService extends EventEmitter {
     if (!existsSync(absolute) || !statSync(absolute).isDirectory()) {
       throw ApiError.badRequest('cwd_not_a_directory', `cwd '${cwd}' is not a directory`);
     }
-    const rel = relative(worktreeRoot, absolute);
+    // Stored and sent root-relative, `/`-separated on every host (a no-op on POSIX).
+    const rel = relative(worktreeRoot, absolute).split(sep).join('/');
     return rel === '' ? null : rel;
   }
 
@@ -933,15 +951,35 @@ export class SessionService extends EventEmitter {
     beforeLaunch?: RuntimeLaunchGuard,
   ): Promise<void> {
     this.assertLegacyRuntime(sessionId);
+    if ((this.deps.platform ?? process.platform) === 'win32') {
+      const before = this.deps.sessions.get(sessionId).status;
+      await this.refuseWindowsTerminal(sessionId);
+      // The first probe starts PowerShell (up to two 20 s attempts) outside
+      // any lock: a kill or archive in that window must not be overtaken by
+      // a launch into a stopped session or a removed worktree.
+      this.assertLegacyRuntime(sessionId);
+      const after = this.deps.sessions.get(sessionId);
+      if (after.status !== before)
+        throw ApiError.conflict(
+          'session_changed',
+          'The session changed while its shell was being checked.',
+        );
+      if (!existsSync(after.worktree_path))
+        throw ApiError.conflict('worktree_missing', 'worktree is gone');
+    }
     if (this.launchBackend.kind === 'independent') {
       try {
         await this.launchBackend.launcher.launch(
           sessionId,
           (hooks) => {
             const { shell, args, env } = this.environment.shellSpawnParts(sessionId, false, hooks);
+            // POSIX: /bin/sh -c; Windows: the inline Node wrapper (terminal-command.ts).
+            const spawn = command
+              ? terminalCommandSpawn(command, shell, args, this.deps.platform ?? process.platform)
+              : { file: shell, args };
             return {
-              file: command ? '/bin/sh' : shell,
-              args: command ? terminalCommandArgs(command, shell, args) : args,
+              file: spawn.file,
+              args: spawn.args,
               cwd: command?.cwd ?? worktreePath,
               env: { ...env, ...command?.env },
               cols: 120,
@@ -966,6 +1004,41 @@ export class SessionService extends EventEmitter {
       return;
     }
     this.legacy.spawnTerminal(sessionId, worktreePath, command);
+  }
+
+  /**
+   * Windows terminals run PowerShell with Puddle's hook, and a PowerShell host
+   * in ConstrainedLanguage mode is refused through spawn_failed before any
+   * launch intent. A one-shot command terminal runs through the inline Node
+   * wrapper, which hands over to that same shell (terminal-command.ts).
+   */
+  /**
+   * A Windows command terminal's checks that need no session row: the session
+   * shell's language mode, and that the wrapper can carry every command (a
+   * batch file whose arguments cmd.exe cannot hold throws
+   * `UnsafeCmdArgumentError`). The plan built here is discarded; the launch
+   * builds its own with the session's shell. Both refusals are spawn_failed.
+   */
+  private async admitWindowsCommand(command: TerminalCommand): Promise<void> {
+    try {
+      await this.environment.requireUsableShell();
+      // Any absolute programme stands in for the shell, which is not checked here.
+      terminalCommandSpawn(command, process.execPath, [], 'win32');
+    } catch (error) {
+      throw new ApiError(500, 'spawn_failed', (error as Error).message);
+    }
+  }
+
+  private async refuseWindowsTerminal(sessionId: string): Promise<void> {
+    try {
+      await this.environment.requireUsableShell();
+    } catch (error) {
+      if (!this.shuttingDown && this.deps.sessions.get(sessionId).status !== 'archived') {
+        this.transition(sessionId, 'exited');
+        this.deps.events.record(sessionId, 'spawn_failed', { message: (error as Error).message });
+      }
+      throw new ApiError(500, 'spawn_failed', (error as Error).message);
+    }
   }
 
   /** Discovery is metadata; admission and exact native attachment remain launch responsibilities. */
@@ -1320,12 +1393,21 @@ export class SessionService extends EventEmitter {
     assertBinaryAvailable(targetAdapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(target, targetAdapter);
 
-    const prompt = await buildHandoffPrompt({
-      adapter: this.deps.adapters.get(session.agent_type),
-      account: this.deps.accounts.get(session.account_id),
-      session,
-      logs: this.deps.logs,
-    });
+    const prompt = await buildHandoffPrompt(
+      {
+        adapter: this.deps.adapters.get(session.agent_type),
+        account: this.deps.accounts.get(session.account_id),
+        session,
+        logs: this.deps.logs,
+        // Joining the worktree puts the concurrency note before the briefing.
+        launchPromptFor: (briefing) =>
+          buildConcurrentWorktreeNote(
+            this.deps.profiles.getSettings(project.profile_id).concurrentTemplate,
+            briefing,
+          ),
+      },
+      this.deps.platform ?? process.platform,
+    );
     // `join_worktree` lands the new session in the source's directory, on
     // whatever branch is checked out there — no second `git worktree add`, and
     // no onboarding, since the worktree is a reuse rather than a fresh one.
@@ -1481,6 +1563,15 @@ export class SessionService extends EventEmitter {
   async spawnShell(sessionId: string, authorised: () => boolean = () => true): Promise<string> {
     if (this.deps.sessions.get(sessionId).kind === 'huddle')
       throw ApiError.conflict('huddle_control_required', 'Huddles do not own terminal shells');
+    // Windows: the first language probe starts PowerShell, so it runs before
+    // the state checks below; an archive while it runs is then still seen.
+    if ((this.deps.platform ?? process.platform) === 'win32') {
+      try {
+        await this.environment.requireUsableShell();
+      } catch (error) {
+        throw new ApiError(500, 'spawn_failed', (error as Error).message);
+      }
+    }
     const external = this.deps.runtimes?.ownerOf(sessionId);
     if (external && !this.deps.runtimeControls) this.assertLegacyRuntime(sessionId);
     const session = this.deps.sessions.get(sessionId);

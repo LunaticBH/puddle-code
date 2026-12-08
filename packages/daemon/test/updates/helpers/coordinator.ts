@@ -64,6 +64,8 @@ export function updateCoordinatorFixture(
       definition_digest: digest('existing service configuration'),
     };
   const coordinator = new HostUpdateCoordinator({
+    // A POSIX host: Windows hosts refuse every mutation (S4-8).
+    platform: 'linux',
     home: f.home,
     operations: f.store,
     inspection: { inspect, prepare: repair },

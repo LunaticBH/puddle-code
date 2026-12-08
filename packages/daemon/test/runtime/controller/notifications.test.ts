@@ -9,8 +9,10 @@ import { readRuntimeJson } from '../../../src/runtime/ownership/storage.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
 import {
   clients,
+  fixtureLine,
   launchOwner,
   setup,
+  stopFixtureProcess,
   terminal,
   waitForOwner,
   waitForSnapshot,
@@ -27,7 +29,10 @@ it('reads a bounded preview only for the current exact attention condition', asy
     term: 'agent',
     generation: main.generation,
     source: 'human',
-    data: "stty -echo; printf 'current-attention-preview\\n'\n",
+    data: fixtureLine(
+      "stty -echo; printf 'current-attention-preview\\n'\n",
+      "console.log('current-attention-' + 'preview')",
+    ),
   });
   await waitForSnapshot(f.client, main.generation, 'current-attention-preview');
   const hook = readRuntimeJson(join(f.home, `${f.launch.identity.session_id}.signals.json`)) as {
@@ -92,7 +97,8 @@ it.each([false, true])(
     };
     const stop = async () => {
       const exited = once(daemon!.child, 'exit');
-      daemon!.child.kill('SIGTERM');
+      // SIGTERM on POSIX, as before; a `stop` line on Windows.
+      await stopFixtureProcess(daemon!.child);
       expect((await exited)[0]).toBe(0);
     };
     try {
@@ -108,7 +114,10 @@ it.each([false, true])(
           term: 'agent',
           generation: original.generation,
           source: 'human',
-          data: 'while [ ! -f "$HOME/test-natural-exit" ]; do sleep 0.05; done; exit 0\n',
+          data: fixtureLine(
+            'while [ ! -f "$HOME/test-natural-exit" ]; do sleep 0.05; done; exit 0\n',
+            `setInterval(() => require('node:fs').existsSync(${JSON.stringify(join(f.home, 'test-natural-exit'))}) && process.exit(0), 50)`,
+          ),
         });
       const hook = readRuntimeJson(join(f.home, `${f.session.id}.signals.json`)) as {
         url: string;

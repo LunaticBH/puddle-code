@@ -1,19 +1,17 @@
 import { prepareOpenCodeInteractive } from './control.js';
 import { prepareOpenCodeHeadless } from './headless.js';
-import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, type Dirent } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { basename, join } from 'node:path';
+import { agentEnv, execAgent } from '../agent-process.js';
 import type { AgentAdapter } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
+import { sameNativeCwd } from '../native-cwd.js';
 import { installOpenCodePlugin, OPENCODE_PLUGIN_SOURCE } from './plugin.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { OPENCODE_V2_PLUGIN_SOURCE } from './v2-plugin.js';
 import { OPENCODE_V2_TURNS_SOURCE } from './v2-turns.js';
 import { openCodeDatabaseSessions } from './store.js';
-
-const execFileAsync = promisify(execFile);
 
 /** Subdirectories of the account config dir that back opencode's XDG roots. */
 const CONFIG_HOME = 'config';
@@ -127,8 +125,8 @@ export const opencode: AgentAdapter = {
 
   async checkLoggedIn(account) {
     try {
-      const { stdout } = await execFileAsync('opencode', ['auth', 'list'], {
-        env: { ...process.env, ...xdgEnv(account.config_dir) },
+      const { stdout } = await execAgent('opencode', ['auth', 'list'], {
+        env: agentEnv(xdgEnv(account.config_dir)),
         timeout: 15_000,
       });
       // `auth list` exits 0 whether or not anything is configured, so the
@@ -185,8 +183,8 @@ export const opencode: AgentAdapter = {
 
   async exportTranscript(ref, account) {
     try {
-      const { stdout } = await execFileAsync('opencode', ['export', ref], {
-        env: { ...process.env, ...xdgEnv(account.config_dir) },
+      const { stdout } = await execAgent('opencode', ['export', ref], {
+        env: agentEnv(xdgEnv(account.config_dir)),
         timeout: 30_000,
         maxBuffer: 32 * 1024 * 1024,
       });
@@ -278,7 +276,7 @@ function stripHeading(stdout: string): string {
  * matches — including when the layout is not what this expects, which the
  * acceptance script exists to catch.
  */
-interface StoredSession {
+export interface StoredSession {
   id: string;
   directory: string;
   title: string | null;
@@ -305,12 +303,27 @@ const activeSessionScans = new Map<string, Promise<StoredSession[]>>();
  * one scan.
  */
 async function sessionsFor(configDir: string, worktreePath?: string): Promise<StoredSession[]> {
+  return openCodeSessionsFor(configDir, worktreePath);
+}
+
+/**
+ * Top-level sessions, newest first, optionally only those recorded against
+ * `worktreePath`. The recorded directory is compared through `sameNativeCwd`:
+ * exact on POSIX, while on Windows OpenCode may record one directory with a
+ * different drive-letter case or separators than the daemon's worktree path.
+ * Exported, with an injectable platform, for the every-OS discovery cases.
+ */
+export async function openCodeSessionsFor(
+  configDir: string,
+  worktreePath?: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<StoredSession[]> {
   // `parentID` identifies child/subagent sessions. They are native side
   // threads, never the top-level conversation a Puddle runtime owns.
   const all = (await allSessions(configDir)).filter((session) => session.parentID === null);
   return worktreePath === undefined
     ? all
-    : all.filter((session) => session.directory === worktreePath);
+    : all.filter((session) => sameNativeCwd(session.directory, worktreePath, platform));
 }
 
 async function allSessions(configDir: string): Promise<StoredSession[]> {
@@ -352,7 +365,8 @@ async function readStoredSession(
   file: string,
   cached: Map<string, CachedSession>,
 ): Promise<CachedSession | null> {
-  const name = file.split('/').pop() ?? '';
+  // `basename`, not a split on `/`: Windows walks yield `\`-separated paths.
+  const name = basename(file);
   if (!name.startsWith('ses_') || !name.endsWith('.json')) return null;
   try {
     const stats = await stat(file);

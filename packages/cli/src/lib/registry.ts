@@ -1,7 +1,12 @@
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { atomicPrivateJson, privateDirectory } from '@puddle/shared/node';
+import {
+  isPidAlive as processAlive,
+  listWindowsProcesses,
+  type WindowsProcess,
+} from '@puddle/shared/node/platform';
 import { join } from 'node:path';
-import { clientHome } from './paths.js';
+import { clientHome, prepareClientHome } from './paths.js';
 
 /**
  * The frontend registry: one JSON file per target in the shared launcher registry,
@@ -62,6 +67,7 @@ export function frontendLogPath(target: string): string {
 }
 
 export function writeFrontendRecord(record: FrontendRecord): void {
+  prepareClientHome();
   privateDirectory(frontendsDir());
   atomicPrivateJson(frontendRecordPath(record.target), sanitise(record));
 }
@@ -102,23 +108,61 @@ export function listFrontendRecords(): FrontendRecord[] {
   return records.sort((a, b) => a.target.localeCompare(b.target));
 }
 
-/** Signal-0 probe; embeddable (no TTY, no console) so it may live here. */
-export function isPidAlive(pid: number): boolean {
+/**
+ * Signal-0 probe; embeddable (no TTY, no console) so it may live here. On
+ * Windows EPERM means alive: the process exists but runs elevated or as
+ * another user.
+ */
+export function isPidAlive(pid: number, platform: NodeJS.Platform = process.platform): boolean {
+  return processAlive(pid, platform);
+}
+
+/** How far a frontend's creation time may follow its record's `startedAt` (clock rounding). */
+const RECORD_SLACK_MS = 2_000;
+
+/**
+ * Whether the record's pid still names the process that wrote the record.
+ * Windows recycles pids quickly, so a live pid proves little there: the
+ * process must also have been created no later than the record it claims
+ * (a frontend writes its record after it starts), with a little slack.
+ * Null when the process table is unavailable. POSIX trusts the pid, as it
+ * always has.
+ */
+export async function isRecordedProcess(
+  record: Pick<FrontendRecord, 'pid' | 'startedAt'>,
+  platform: NodeJS.Platform = process.platform,
+  list: () => Promise<readonly WindowsProcess[]> = listWindowsProcesses,
+): Promise<boolean | null> {
+  if (platform !== 'win32') return true;
+  let processes: readonly WindowsProcess[];
   try {
-    process.kill(pid, 0);
-    return true;
+    processes = await list();
   } catch {
-    return false;
+    return null;
   }
+  const entry = processes.find((candidate) => candidate.pid === record.pid);
+  const started = Date.parse(record.startedAt);
+  return (
+    entry !== undefined &&
+    entry.createdAtMs !== null &&
+    Number.isFinite(started) &&
+    entry.createdAtMs <= started + RECORD_SLACK_MS
+  );
 }
 
 /**
  * Is the record's frontend actually there? 'running' requires the process to
  * be alive AND the recorded origin to echo the recorded nonce — identity,
- * never reachability alone.
+ * never reachability alone. On Windows a pid that now names a younger
+ * process means the frontend is gone.
  */
-export async function checkFrontend(record: FrontendRecord): Promise<FrontendLiveness> {
-  if (!isPidAlive(record.pid)) return 'dead';
+export async function checkFrontend(
+  record: FrontendRecord,
+  platform: NodeJS.Platform = process.platform,
+  list?: () => Promise<readonly WindowsProcess[]>,
+): Promise<FrontendLiveness> {
+  if (!isPidAlive(record.pid, platform)) return 'dead';
+  if ((await isRecordedProcess(record, platform, list)) === false) return 'dead';
   if (record.status === 'starting') return 'starting';
   if (record.status !== 'ready' || record.origin === undefined || record.nonce === undefined) {
     return 'unverified';

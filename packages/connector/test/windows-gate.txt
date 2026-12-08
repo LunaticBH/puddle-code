@@ -1,0 +1,10 @@
+packages/connector/test/authority.test.ts
+packages/connector/test/host-control-proof.test.ts
+packages/connector/test/image-uploads.test.ts
+packages/connector/test/inspect.test.ts
+packages/connector/test/maintenance/grants.test.ts
+packages/connector/test/maintenance/policy.test.ts
+packages/connector/test/notifications.test.ts
+packages/connector/test/participation.test.ts
+packages/connector/test/posix-invariance.test.ts
+packages/connector/test/releases/policy.test.ts

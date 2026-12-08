@@ -1,6 +1,7 @@
 import { placement } from '../../helpers/runtime-placement.js';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -205,7 +206,11 @@ describe('runtime turn IPC', () => {
   });
 
   it('retains interruption when the agent exits during an accepted turn', async () => {
-    const { client, owner, directory, launch } = await setup('headless');
+    const { client, owner, directory, launch, home } = await setup('headless');
+    // Windows: a console stop of the main PTY takes longer than the fixture's
+    // 300 ms turn, which would then complete first; the slow turn keeps it
+    // accepted until the owner disposes of the provider.
+    if (process.platform === 'win32') writeFileSync(join(home, 'test-slow-turn'), '');
     await client.request({
       placement: placement(client),
       t: 'start-turn',

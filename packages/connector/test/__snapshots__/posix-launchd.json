@@ -1,0 +1,45 @@
+{
+  "first installation": {
+    "files": {
+      "Library/LaunchAgents/dev.puddle.connector.plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Label</key><string>dev.puddle.connector</string><key>ProgramArguments</key><array><string><home>/bin/current/bin/node</string><string><home>/bin/current/daemon/connector.mjs</string></array><key>EnvironmentVariables</key><dict><key>PUDDLE_HOME</key><string><home></string></dict><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>Umask</key><integer>63</integer></dict></plist>"
+    },
+    "commands": [
+      {
+        "file": "launchctl",
+        "args": [
+          "print",
+          "gui/<uid>/dev.puddle.connector"
+        ]
+      },
+      {
+        "file": "launchctl",
+        "args": [
+          "bootstrap",
+          "gui/<uid>",
+          "<account>/Library/LaunchAgents/dev.puddle.connector.plist"
+        ]
+      }
+    ]
+  },
+  "already loaded": {
+    "files": {
+      "Library/LaunchAgents/dev.puddle.connector.plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Label</key><string>dev.puddle.connector</string><key>ProgramArguments</key><array><string><home>/bin/current/bin/node</string><string><home>/bin/current/daemon/connector.mjs</string></array><key>EnvironmentVariables</key><dict><key>PUDDLE_HOME</key><string><home></string></dict><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>Umask</key><integer>63</integer></dict></plist>"
+    },
+    "commands": [
+      {
+        "file": "launchctl",
+        "args": [
+          "print",
+          "gui/<uid>/dev.puddle.connector"
+        ]
+      },
+      {
+        "file": "launchctl",
+        "args": [
+          "kickstart",
+          "gui/<uid>/dev.puddle.connector"
+        ]
+      }
+    ]
+  }
+}

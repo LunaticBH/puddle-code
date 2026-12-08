@@ -38,6 +38,7 @@ import { runInstall, runRemove, runUpgrade } from './manage.js';
 import { runUpdates } from './management/updates.js';
 import {
   isFrontendChild,
+  killFrontends,
   killHint,
   launchDetached,
   spawnDetachedRefresh,
@@ -88,10 +89,23 @@ async function openTarget(host: string | undefined) {
   };
 }
 
-/** Keep the process alive until Ctrl-C; second Ctrl-C hard-exits. */
-function runUntilInterrupted(stop: () => Promise<void>, farewell: string): Promise<void> {
+/**
+ * Keep the process alive until Ctrl-C; second Ctrl-C hard-exits. `requested`
+ * receives a function that stops it as SIGTERM does: a Windows launcher
+ * `shutdown` request, since no signal can reach another process there.
+ */
+function runUntilInterrupted(
+  stop: () => Promise<void>,
+  farewell: string,
+  requested?: (stopNow: () => void) => void,
+): Promise<void> {
   return new Promise((resolve) => {
     let stopping = false;
+    requested?.(() => {
+      if (stopping) return;
+      stopping = true;
+      void stop().then(resolve);
+    });
     process.on('SIGINT', () => {
       if (stopping) process.exit(130);
       stopping = true;
@@ -101,6 +115,17 @@ function runUntilInterrupted(stop: () => Promise<void>, farewell: string): Promi
     process.on('SIGTERM', () => {
       void stop().then(resolve);
     });
+    if (process.platform === 'win32') {
+      // Closing a Windows console sends SIGHUP (Ctrl-Break SIGBREAK) with a
+      // few seconds' grace: stop as SIGTERM does.
+      const quietStop = () => {
+        if (stopping) return;
+        stopping = true;
+        void stop().then(resolve);
+      };
+      process.on('SIGHUP', quietStop);
+      process.on('SIGBREAK', quietStop);
+    }
   });
 }
 
@@ -262,15 +287,7 @@ export async function run(command: Command): Promise<number> {
         }
         victims = live;
       }
-      for (const victim of victims) {
-        await terminateFrontend(victim);
-        const where = victim.target === 'local' ? 'this machine' : victim.target;
-        logger.info(
-          victim.daemonLifetime === 'frontend'
-            ? `stopped the frontend for ${victim.target} — daemon data remains on ${where}; interrupted sessions can resume on the next launch`
-            : `stopped the frontend for ${victim.target} — sessions keep running on ${where}`,
-        );
-      }
+      await killFrontends(victims, logger);
       return 0;
     }
 
@@ -313,6 +330,11 @@ export async function run(command: Command): Promise<number> {
             stdout: process.stdout,
             stderr: process.stderr,
             onResize: (cb) => {
+              // Windows consoles raise no SIGWINCH; the TTY stream reports resizes.
+              if (process.platform === 'win32') {
+                process.stdout.on('resize', cb);
+                return () => process.stdout.off('resize', cb);
+              }
               process.on('SIGWINCH', cb);
               return () => process.off('SIGWINCH', cb);
             },
@@ -427,6 +449,15 @@ async function runFrontend(
     );
   };
 
+  // A launcher `shutdown` before the frontend waits for it is held until then.
+  let stopRequested: (() => void) | null = null;
+  let shutdownPending = false;
+  const onShutdownRequest = () => {
+    logger.info('stop requested over the launcher pipe');
+    if (stopRequested) stopRequested();
+    else shutdownPending = true;
+  };
+
   let frontend: RunningFrontend;
   try {
     const common = {
@@ -440,6 +471,7 @@ async function runFrontend(
         )) satisfies ConfirmHostUpdateInterruption,
       logger,
       onRefreshRequest,
+      onShutdownRequest,
       refreshId: process.env.PUDDLE_REFRESH_ID,
     };
     frontend =
@@ -485,6 +517,10 @@ async function runFrontend(
     frontend.daemonLifetime === 'frontend'
       ? `frontend closed — daemon data remains on ${where}; interrupted sessions can resume on the next launch`
       : `frontend closed — sessions keep running on ${where}`,
+    (stopNow) => {
+      stopRequested = stopNow;
+      if (shutdownPending) stopNow();
+    },
   );
   return 0;
 }

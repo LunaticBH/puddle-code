@@ -63,6 +63,30 @@ class FixtureControl implements AgentControl {
   }
 }
 
+/**
+ * The fixture agent's PTY command. POSIX keeps `/bin/sh`; ConPTY cannot start a
+ * POSIX script, so Windows runs Node's REPL (`node.exe -i`), the same command
+ * runtime-fixture.ts's fixtureCommand gives plain terminals. Tests type
+ * fixtureLine(posix, windows) into it.
+ */
+const FIXTURE_BINARY = process.platform === 'win32' ? process.execPath : '/bin/sh';
+const FIXTURE_ARGS: readonly string[] = process.platform === 'win32' ? ['-i'] : [];
+
+/**
+ * The sidecar's environment. Windows Node cannot open sockets without
+ * `SystemRoot`, and `PATHEXT` keeps any lookup it makes ordinary.
+ */
+function sidecarEnv(home: string): NodeJS.ProcessEnv {
+  if (process.platform !== 'win32') return { HOME: home, PATH: '/usr/bin:/bin' };
+  const root = process.env['SystemRoot'] ?? 'C:\\Windows';
+  return {
+    USERPROFILE: home,
+    SystemRoot: root,
+    PATH: join(root, 'System32'),
+    PATHEXT: process.env['PATHEXT'] ?? '.COM;.EXE;.BAT;.CMD',
+  };
+}
+
 /** No installed provider CLI is used: this sidecar exposes an in-memory counter. */
 async function prepare(context: LifecycleLaunchContext) {
   if (context.env?.['PUDDLE_TEST_UNSUPPORTED'] === '1') throw new Error('Unsupported test version');
@@ -83,8 +107,11 @@ async function prepare(context: LifecycleLaunchContext) {
   `,
     ],
     {
-      env: { HOME: context.account.config_dir, PATH: '/usr/bin:/bin' },
+      env: sidecarEnv(context.account.config_dir),
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      // A Windows owner may have no console of its own: without this the
+      // sidecar gets a visible console window.
+      windowsHide: true,
     },
   );
   const [ready] = (await once(child, 'message')) as [{ port: number }];
@@ -113,7 +140,7 @@ async function prepare(context: LifecycleLaunchContext) {
     captured: context.env?.['CAPTURED_FOR_TEST'],
   });
   return {
-    args: [],
+    args: [...FIXTURE_ARGS],
     control,
     sidecarPids: [child.pid!],
     hiddenPorts: [ready.port],
@@ -137,7 +164,7 @@ async function prepare(context: LifecycleLaunchContext) {
 export const runtimeTestAdapter: AgentAdapter = {
   id: 'runtime-test',
   displayName: 'Runtime test',
-  binary: '/bin/sh',
+  binary: FIXTURE_BINARY,
   scriptedTurns: true,
   capabilities: {
     resume: true,
@@ -149,8 +176,8 @@ export const runtimeTestAdapter: AgentAdapter = {
   runtimeAssets: () => ({
     'puddle-signal.mjs': 'process.stdout.write("pinned-runtime-helper\\n");',
   }),
-  launchArgs: () => [],
-  resumeArgs: () => [],
+  launchArgs: () => [...FIXTURE_ARGS],
+  resumeArgs: () => [...FIXTURE_ARGS],
   loginArgs: () => [],
   resolveSessionRef: async () => 'unused',
   // A fixed token, so owner tests can raise a screen limit from the shell.

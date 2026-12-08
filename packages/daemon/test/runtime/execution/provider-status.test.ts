@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeLaunch } from '@puddle/shared';
+import { pathListDelimiter, system32Path } from '@puddle/shared/node/platform';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { geminiCli } from '../../../src/agents/gemini-cli/index.js';
 import { opencode } from '../../../src/agents/opencode/index.js';
 import { RuntimeAgent } from '../../../src/runtime/execution/agent.js';
 import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
+import { assertFakeExecutable, writeFakeExecutable } from '../../helpers/fake-executable.js';
+
+const windows = process.platform === 'win32';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -29,12 +33,23 @@ describe('supervised provider status', () => {
       const config = join(home, 'account');
       mkdirSync(bin, { mode: 0o700 });
       mkdirSync(config, { mode: 0o700 });
-      writeFileSync(join(bin, adapter.binary), `#!/bin/sh\nprintf '${version}\\n'\n`, {
-        mode: 0o700,
-      });
+      // Windows runs no shell script by name: the fake is an npm shim around Node,
+      // so the launch PATH also names Node's directory (and System32).
+      const launchPath = windows
+        ? [bin, dirname(process.execPath), dirname(system32Path('cmd.exe'))].join(
+            pathListDelimiter(),
+          )
+        : bin;
+      if (windows)
+        writeFakeExecutable(bin, adapter.binary, `process.stdout.write('${version}\\n');\n`);
+      else
+        writeFileSync(join(bin, adapter.binary), `#!/bin/sh\nprintf '${version}\\n'\n`, {
+          mode: 0o700,
+        });
+      assertFakeExecutable(adapter.binary, launchPath, bin);
       await adapter.prepareConfigDir?.(config);
       // A service manager's PATH does not include the user's agent installation.
-      vi.stubEnv('PATH', '/usr/bin:/bin');
+      vi.stubEnv('PATH', windows ? dirname(system32Path('cmd.exe')) : '/usr/bin:/bin');
       const launch: RuntimeLaunch = {
         format: 1,
         identity: {
@@ -47,7 +62,14 @@ describe('supervised provider status', () => {
           canonical_worktree_path: home,
         },
         secret: 'a'.repeat(64),
-        main: { file: adapter.binary, args: [], cwd: home, env: { PATH: bin }, cols: 80, rows: 24 },
+        main: {
+          file: adapter.binary,
+          args: [],
+          cwd: home,
+          env: { PATH: launchPath },
+          cols: 80,
+          rows: 24,
+        },
         provider: {
           id: adapter.id,
           config_dir: config,
@@ -71,7 +93,7 @@ describe('supervised provider status', () => {
       cleanups.push(() => agent.close());
       const command = await agent.prepare();
       expect(agent.state().native_sync).toBe('full');
-      expect(command.env.PATH).toBe(bin);
+      expect(command.env.PATH).toBe(launchPath);
       const send = async (body: Record<string, unknown>) => {
         const response = await fetch(command.env.PUDDLE_AGENT_SIGNAL_URL!, {
           method: 'POST',
@@ -82,7 +104,12 @@ describe('supervised provider status', () => {
         expect(response.status).toBe(204);
       };
       const ref = randomUUID();
-      await send({ event: 'session_start', agent_session_ref: ref, cwd: home, source: 'startup' });
+      await send({
+        event: 'session_start',
+        agent_session_ref: ref,
+        cwd: home,
+        source: 'startup',
+      });
       await send({
         event: 'session_end',
         agent_session_ref: 'previous',

@@ -1,0 +1,34 @@
+{
+  "systemd": [
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "start",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    }
+  ],
+  "launchd": [
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "bootstrap",
+        "gui/501",
+        "/Users/alice/Library/LaunchAgents/dev.puddle.puddled.plist"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    }
+  ]
+}

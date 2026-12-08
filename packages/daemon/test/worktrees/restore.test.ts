@@ -48,7 +48,9 @@ it('recreates a deleted tracked file and its missing parent directory', async ()
 
 it('requires deletion consent and deletes just the literal untracked filename', async () => {
   const root = repo();
-  const name = ':(glob)*.txt';
+  // NTFS stores neither `:` nor `*`. Windows uses wildcard magic it can
+  // store, which keep.txt would match unless the pathspec stays literal.
+  const name = process.platform === 'win32' ? '[k]eep.txt' : ':(glob)*.txt';
   writeFileSync(join(root, name), 'discard');
   writeFileSync(join(root, 'keep.txt'), 'keep');
   await expect(restorePath(root, root, name, false)).rejects.toMatchObject({

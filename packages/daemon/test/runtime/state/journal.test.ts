@@ -110,7 +110,9 @@ describe('runtime event journal', () => {
     });
     journal.append(delta(5, 'A', 'next-placement'));
     journal.append({ t: 'cwd', cursor: 6, term: 'shell-1', generation, cwd: directory });
-    journal.append({ t: 'cwd', cursor: 7, term: 'shell-1', generation, cwd: '/tmp' });
+    // Any other absolute host path; Windows host paths are drive-rooted (S2-3b).
+    const elsewhere = process.platform === 'win32' ? 'C:\\tmp' : '/tmp';
+    journal.append({ t: 'cwd', cursor: 7, term: 'shell-1', generation, cwd: elsewhere });
     journal.append({
       t: 'env-delta',
       cursor: 8,
@@ -183,7 +185,9 @@ describe('runtime event journal', () => {
     journal.append(first);
     journal.append(last);
     expect(await journal.flush()).toBe(true);
-    expect(statSync(join(directory, 'events.json')).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX permission bits: a writable file reads as 0o666 there.
+    if (process.platform !== 'win32')
+      expect(statSync(join(directory, 'events.json')).mode & 0o777).toBe(0o600);
     expect(readRuntimeJournal(directory, identity).events).toEqual([first, last]);
     expect(journal.read(0)).toMatchObject({
       events: [first, last],

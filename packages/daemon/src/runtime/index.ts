@@ -6,6 +6,7 @@ import {
   runtimeAgentCapabilities,
   runtimeReleaseCapabilities,
 } from '@puddle/shared';
+import { disableCurrentDirectorySearch } from '@puddle/shared/node/platform';
 import { RuntimeHost } from './host.js';
 import { HuddleOwner } from './huddle/owner.js';
 import { readRuntimeJson, runtimeDirectory } from './ownership/storage.js';
@@ -36,11 +37,25 @@ if (process.argv.length === 3 && process.argv[2] === '--runtime-capabilities') {
       `Usage: ${fileURLToPath(import.meta.url)} --home <private-home> --runtime <runtime-id>`,
     );
   }
+  // Windows: a name that reaches spawn unresolved never runs from a worktree.
+  // The owner's PTYs restore the search for the programmes they run.
+  disableCurrentDirectorySearch();
   const launch = readRuntimeJson(join(runtimeDirectory(args[1]!, args[3]!), 'launch.json'));
   const huddle =
     typeof launch === 'object' && launch !== null && 'role' in launch && launch.role === 'huddle';
   if (typeof launch === 'object' && launch !== null && 'role' in launch && !huddle)
     throw new Error('Unsupported runtime role');
+  // One stop path for SIGTERM, SIGINT and the runtime `shutdown` request, which
+  // Windows needs because a signal there terminates the process outright.
+  const stopAndExit = (owner: { stop(): Promise<void> }) => {
+    void owner
+      .stop()
+      .then(() => process.exit(0))
+      .catch((error: unknown) => {
+        // Unknown child termination must retain the owner claim for explicit recovery.
+        console.error(error instanceof Error ? error.message : 'Runtime stop failed');
+      });
+  };
   const host = huddle
     ? await HuddleOwner.start(
         args[1]!,
@@ -48,16 +63,10 @@ if (process.argv.length === 3 && process.argv[2] === '--runtime-capabilities') {
         version,
         fileURLToPath(new URL('./huddle/runner.js', import.meta.url)),
       )
-    : await RuntimeHost.start(args[1]!, args[3]!, version);
+    : await RuntimeHost.start(args[1]!, args[3]!, version, undefined, {
+        onShutdown: stopAndExit,
+      });
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-    process.on(signal, () => {
-      void host
-        .stop()
-        .then(() => process.exit(0))
-        .catch((error: unknown) => {
-          // Unknown child termination must retain the owner claim for explicit recovery.
-          console.error(error instanceof Error ? error.message : 'Runtime stop failed');
-        });
-    });
+    process.on(signal, () => stopAndExit(host));
   }
 }

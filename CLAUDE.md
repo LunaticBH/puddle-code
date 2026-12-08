@@ -13,6 +13,7 @@ packages/
 ├── daemon/    # puddled: Hono HTTP/WS server, PTY manager, worktree manager, SQLite
 │   ├── scripts/transcript-shapes.mjs # structure-only Claude transcript tail for chat-mode facts
 │   ├── src/storage/      # capacity monitoring, admission checks and bounded runtime persistence recovery
+│   ├── src/supervision/windows/ # resident Windows supervisor core: owner start/stop/reap/re-adoption on its proven pipe
 │   ├── src/security/     # private host control, process claims, connection leases and resource revocation
 │   ├── src/updates/operations/ # durable host-update state, exact approval/dispatch and bounded history
 │   ├── src/updates/worker/ # pinned one-shot updater and exact component activation
@@ -156,6 +157,8 @@ pnpm test:remote        # transport, host authority and live relay authenticatio
 pnpm test:mobile        # after build: isolated HTTPS browser/connector/daemon flow (Playwright Chromium)
 pnpm test:ssh           # after build: loopback OpenSSH integration (sshd + ssh-keygen required)
 pnpm build:tarball      # self-contained puddled tarball for this platform (dist-release/)
+                        # on Windows: an unsigned development .zip (SPEC §10); `--development-node
+                        # <node.exe>` ships a non-pinned runtime of the native modules' ABI
 pnpm build:cli-tarball  # standalone CLI archive (after build; same output directory)
 pnpm --filter @puddle-code/desktop start   # run the Electron shell (after pnpm build; NOT from
                                       # inside an agent session — see the puddled warning below)
@@ -564,6 +567,7 @@ supervised one.
 - Layout-tree node ids are **unique within a tree** (`layout-tree.ts` "Node identity"). Anything that COPIES a tree re-ids the copy (`reidNodes`) and anything that combines trees deduplicates (`dedupeIds`): ids are the tiling area's React keys and resizable-panel ids, so a repeat aliases panes and throws "Panel ids must be unique" mid-render (this shipped in v0.0.22–v0.0.23, when it blanked every window).
 - A render throw is now caught (`components/error-boundary.tsx`, mounted around the routed view and at the root — SPEC §12), so a crash is a legible message rather than a white page. That is a net, NOT a licence: it neither fixes nor hides anything, the console still gets the error and component stack, and the two invariants above are still what keep the app rendering.
 - Prefer small modules with one responsibility over utils grab-bags. If a file passes ~300 lines, look for a seam.
+- Every `node:child_process` spawn passes `windowsHide: true`: a console-less parent (desktop, service, scheduled task, detached frontend or owner) otherwise opens a visible console window on Windows. `pnpm lint` runs `scripts/check-windows-hide.mjs`, which refuses an unhidden call in `packages/*/src`, `packages/*/scripts` and `scripts/` unless a `// windows-hide-exempt: <reason>` comment sits on the line before the statement (POSIX-only tools, or GUI programmes that must stay visible, such as the browser opener and Explorer). Only the literal `true` counts, and one marker exempts one call. Git (`git/exec.ts`) is the computed exception: hidden exactly when the daemon has no console (`\\.\CONOUT$` opens), otherwise sharing it. Tests may only lower their counts in `scripts/lib/windows-hide/test-baseline.json` (`--write-baseline` after removing calls). Keep `detached` for children that must outlive their launcher: a non-detached Windows child joins libuv's kill-on-close job. Never change stdio to make the flag apply, and never hide the terminal CLI's ssh, whose prompts use its console.
 - Web production builds use `vite.build.config.ts` with only web dependencies; the default `vite.config.ts` adds the authenticated development frontend gateway. Keep CLI imports out of the production configuration so filtered Docker installs remain buildable.
 - Remote runtime images explicitly make package metadata, configuration and public assets readable by their unprivileged users. The service's `/data` must start at mode `0700`, owned by UID 10001: Docker copies this metadata into fresh volumes. CI builds from a private checkout and runs `node deploy/remote/test-images.mjs` with a real service volume, read-only filesystems and dropped capabilities; never rely on the operator's umask or relax permissions on deployment secrets. The app's Caddy binary must have no privileged-port file capability: it serves port 8080.
 

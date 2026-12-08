@@ -1,5 +1,11 @@
 import { connect } from 'node:net';
-import { ipcPath, jsonLines, privatePath } from '@puddle/shared/node';
+import {
+  checkIpcEndpoint,
+  checkIpcProof,
+  ipcChallenge,
+  ipcPath,
+  jsonLines,
+} from '@puddle/shared/node';
 import { readFile } from 'node:fs/promises';
 import { CliError } from '../types.js';
 import { join } from 'node:path';
@@ -65,11 +71,29 @@ export async function inspectLegacyHost(home: string): Promise<HostInspection | 
   }
 }
 
-/** Modern inspection also stays on the host; only validated summary data leaves it. */
-export async function inspectHostLocally(home: string): Promise<HostInspection | null> {
+/** A Windows host pipe whose server did not prove it can read the home (28.62). */
+export function notProven(): CliError {
+  return new CliError(
+    'daemon_unreachable',
+    "the host control pipe is not served by this home's daemon",
+    'another program may be holding its name: stop it, or sign out and back in, then try again',
+  );
+}
+
+/**
+ * Modern inspection also stays on the host; only validated summary data leaves it.
+ * On Windows (28.62) the pipe's server must first prove it can read the home:
+ * any local user could be serving a pipe name it saw. An answer without that
+ * proof is refused before anything it says is used.
+ */
+export async function inspectHostLocally(
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<HostInspection | null> {
   const path = ipcPath(home, 'host');
+  const challenge = platform === 'win32' ? ipcChallenge() : undefined;
   try {
-    privatePath(path);
+    checkIpcEndpoint(path);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return inspectLegacyHost(home);
     throw err;
@@ -86,13 +110,19 @@ export async function inspectHostLocally(home: string): Promise<HostInspection |
         socket,
         (value) => {
           const message = controlResponseSchema.parse(value);
+          const proof = 'proof' in message ? message.proof : undefined;
+          if (challenge !== undefined && !checkIpcProof(home, 'host', challenge, proof)) {
+            reject(notProven());
+            socket.destroy();
+            return;
+          }
           if (message.t !== 'authority' || !message.token)
             throw new Error('Host authority unavailable');
           resolve(message);
         },
         () => socket.destroy(new Error('Invalid host control response')),
       );
-      socket.write(JSON.stringify({ t: 'open' }) + '\n');
+      socket.write(JSON.stringify({ t: 'open', ...(challenge ? { challenge } : {}) }) + '\n');
     });
     const response = await fetch(`http://127.0.0.1:${grant.port}/api/sessions`, {
       headers: { authorization: `Bearer ${grant.token}` },
@@ -112,7 +142,11 @@ export async function inspectHostLocally(home: string): Promise<HostInspection |
       ).length,
     });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ECONNREFUSED') return inspectLegacyHost(home);
+    const code = (err as NodeJS.ErrnoException).code;
+    // A named pipe is never checked before connecting, so on Windows an absent
+    // host pipe first shows up here as ENOENT.
+    if (code === 'ECONNREFUSED' || (process.platform === 'win32' && code === 'ENOENT'))
+      return inspectLegacyHost(home);
     throw err;
   } finally {
     socket.destroy();

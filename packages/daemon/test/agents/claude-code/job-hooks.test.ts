@@ -6,10 +6,12 @@ import { afterEach, expect, it } from 'vitest';
 import { atomicPrivateJson } from '@puddle/shared/node';
 import {
   claudeHookCommand,
+  claudeHookEntry,
   installClaudeHookDispatcher,
   routeClaudeJob,
 } from '../../../src/agents/claude-code/jobs/hooks.js';
 import type { LifecycleLaunchContext } from '../../../src/agents/adapter.js';
+import { runHook } from '../../helpers/hook-commands.js';
 const homes: string[] = [];
 afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
@@ -62,26 +64,59 @@ function fixture() {
     });
   return { config, job, context, run };
 }
-it('routes an attached copy through its pinned owner while leaving foreground dispatch intact', async () => {
-  const f = fixture();
-  expect(await f.run(true)).toBe(''); // No fallback to inherited original nonce.
-  const unroute = routeClaudeJob(f.context, '12345678');
-  expect(JSON.parse(await f.run(true))).toEqual({
-    nonce: 'copy-owner',
-    args: ['lifecycle', 'session_start'],
-    input: '{"session_id":"synthetic-ref"}',
-  });
-  expect(JSON.parse(await f.run(false)).nonce).toBe('original-owner');
-  unroute();
-  expect(await f.run(true)).toBe('');
-});
-it('retains a replacement route and refuses unrecognised helper dispatch', async () => {
-  const f = fixture();
-  const unroute = routeClaudeJob(f.context, '12345678');
-  const file = join(f.job, '.puddle-runtime-route.json');
-  const replacement = { ...JSON.parse(readFileSync(file, 'utf8')), nonce: 'replacement' };
-  atomicPrivateJson(file, replacement);
-  unroute();
-  expect(JSON.parse(await f.run(true)).nonce).toBe('replacement');
-  expect(await f.run(true, 'unrecognised.mjs')).toBe('');
-});
+// Windows: Claude background-job attachment is refused there (S3-4), so the
+// job router (a `/bin/sh` dispatcher and a POSIX ownership check) never runs;
+// the Windows dispatcher's own refusal is the last case below.
+it.skipIf(process.platform === 'win32')(
+  'routes an attached copy through its pinned owner while leaving foreground dispatch intact',
+  async () => {
+    const f = fixture();
+    expect(await f.run(true)).toBe(''); // No fallback to inherited original nonce.
+    const unroute = routeClaudeJob(f.context, '12345678');
+    expect(JSON.parse(await f.run(true))).toEqual({
+      nonce: 'copy-owner',
+      args: ['lifecycle', 'session_start'],
+      input: '{"session_id":"synthetic-ref"}',
+    });
+    expect(JSON.parse(await f.run(false)).nonce).toBe('original-owner');
+    unroute();
+    expect(await f.run(true)).toBe('');
+  },
+);
+it.skipIf(process.platform === 'win32')(
+  'retains a replacement route and refuses unrecognised helper dispatch',
+  async () => {
+    const f = fixture();
+    const unroute = routeClaudeJob(f.context, '12345678');
+    const file = join(f.job, '.puddle-runtime-route.json');
+    const replacement = { ...JSON.parse(readFileSync(file, 'utf8')), nonce: 'replacement' };
+    atomicPrivateJson(file, replacement);
+    unroute();
+    expect(JSON.parse(await f.run(true)).nonce).toBe('replacement');
+    expect(await f.run(true, 'unrecognised.mjs')).toBe('');
+  },
+);
+it.runIf(process.platform === 'win32')(
+  'leaves a Windows background copy inert even when a route exists, keeping foreground dispatch',
+  async () => {
+    const f = fixture();
+    routeClaudeJob(f.context, '12345678');
+    const entry = claudeHookEntry(f.config, 'puddle-signal.mjs', ['lifecycle', 'session_start']);
+    const run = (job: string) =>
+      runHook(entry, '{"session_id":"synthetic-ref"}', {
+        PATH: process.env.PATH!,
+        ...f.context.env,
+        PUDDLE_AGENT_SIGNAL_NONCE: 'original-owner',
+        CLAUDE_JOB_DIR: job,
+      } as Record<string, string>);
+    expect(await run(f.job)).toEqual({ code: 0, stdout: '', stderr: '' });
+    const foreground = await run('');
+    expect(foreground.code).toBe(0);
+    expect(JSON.parse(foreground.stdout)).toEqual({
+      nonce: 'original-owner',
+      job: '',
+      args: ['lifecycle', 'session_start'],
+      input: '{"session_id":"synthetic-ref"}',
+    });
+  },
+);

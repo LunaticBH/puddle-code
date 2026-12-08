@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { jsonLines } from '@puddle/shared/node';
+import { disableCurrentDirectorySearch } from '@puddle/shared/node/platform';
 import { disableAllProfiles, requireAllProfilesDisabled } from './host/disable.js';
 import { continueRemovalDisable } from './host/removal.js';
 import { administrativeRequest, configureConnector, resetConnectorIdentity } from './admin.js';
@@ -13,6 +14,10 @@ import {
   connectorAdminSchema,
   connectorConfigureSchema,
 } from '@puddle/shared';
+
+// Windows: a programme name that reaches spawn unresolved never runs from the
+// working directory. POSIX never searches it.
+disableCurrentDirectorySearch();
 
 const home = process.env.PUDDLE_HOME ?? join(homedir(), '.puddle');
 if (process.argv.includes('--version')) {

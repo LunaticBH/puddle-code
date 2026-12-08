@@ -37,7 +37,9 @@ vi.mock('node:child_process', async (original) => {
   return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
-it.each(['nohup', 'none'])(
+// Windows: POSIX only. The nohup/none markers and service-manager fakes select a
+// POSIX lifetime; the Windows selection is covered by windows-launch.test.ts.
+it.skipIf(process.platform === 'win32').each(['nohup', 'none'])(
   'uses a limited host-session owner only for an explicit %s installation',
   async (marker) => {
     const f = prepare();
@@ -54,7 +56,9 @@ it.each(['nohup', 'none'])(
   },
 );
 
-it.each(['systemd', 'launchd', 'unexpected', null])(
+// Windows: POSIX only. The nohup/none markers and service-manager fakes select a
+// POSIX lifetime; the Windows selection is covered by windows-launch.test.ts.
+it.skipIf(process.platform === 'win32').each(['systemd', 'launchd', 'unexpected', null])(
   'refuses an unavailable manager for marker %s without choosing another lifetime',
   async (marker) => {
     const f = prepare();
@@ -90,77 +94,82 @@ it('refuses a launch from another boot before consuming intent or starting its s
   expect(existsSync(join(f.directory, 'state.json'))).toBe(false);
 });
 
-it('keeps a detached shell and its state through controller replacement, then retires without service commands', async () => {
-  const f = prepare();
-  const boot = await readHostBootIdentity();
-  expect(boot).not.toBeNull();
-  const launch = { ...f.launch, boot_id: boot!, lifetime: 'host_session' as const };
-  atomicPrivateJson(join(f.directory, 'launch.json'), launch);
-  const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
-  let owner: { child: ChildProcess; errors: () => string } | undefined;
-  vi.mocked(spawn).mockImplementationOnce((...args: Parameters<typeof spawn>) => {
-    const child = actual.spawn(...args);
-    children.push(child);
-    owner = { child, errors: () => 'Detached runtime did not publish state' };
-    return child;
-  });
-  const run = vi.fn(async () => {
-    throw new Error('No service manager command expected');
-  });
-  const options = {
-    kind: 'detached' as const,
-    nodePath: process.execPath,
-    entryPath: join(bundleDir, 'puddler.mjs'),
-    environment: environment(f.home),
-    run,
-  };
-  admitFixtureOwner(f.home, launch.identity.runtime_id);
-  const record = await startRuntimeService(f.home, launch.identity, options);
-  await waitForOwner(owner!, f.directory);
-  expect(record.state).toBe('dispatched');
-  expect(await startRuntimeService(f.home, launch.identity, options)).toEqual(record);
-  expect(run).not.toHaveBeenCalled();
-  const first = await RuntimeClient.open(f.home, launch, f.controller.record);
-  clients.push(first);
-  const main = terminal(first.state);
-  await first.request({
-    t: 'input',
-    placement: { session_id: launch.identity.session_id, segment_id: launch.identity.runtime_id },
-    term: 'agent',
-    generation: main.generation,
-    source: 'human',
-    data: 'stty -echo; kept=detached; cd /; printf "before-%s\\n" "$kept"\n',
-  });
-  await waitForSnapshot(first, main.generation, 'before-detached');
-  expect(await removeRuntimeService(f.home, launch.identity, run)).toBe('owned');
-  first.close();
-  f.controller.release();
-  const replacement = await acquireRuntimeControllerWhenAvailable(f.home);
-  controllers.push(replacement);
-  const next = await RuntimeClient.open(f.home, launch, replacement.record);
-  clients.push(next);
-  expect(next.state?.lifetime).toBe('host_session');
-  expect(terminal(next.state)).toMatchObject({ pid: main.pid, generation: main.generation });
-  owner!.child.kill('SIGHUP');
-  await next.request({
-    t: 'input',
-    placement: { session_id: launch.identity.session_id, segment_id: launch.identity.runtime_id },
-    term: 'agent',
-    generation: main.generation,
-    source: 'human',
-    data: 'printf "after-%s-%s\\n" "$kept" "$PWD"\n',
-  });
-  await waitForSnapshot(next, main.generation, 'after-detached-/');
-  const exited = once(owner!.child, 'exit');
-  await next.request({
-    t: 'stop',
-    placement: { session_id: launch.identity.session_id, segment_id: launch.identity.runtime_id },
-  });
-  await exited;
-  expect(await removeRuntimeService(f.home, launch.identity, run)).toBe('removed');
-  expect(run).not.toHaveBeenCalled();
-  expect(runtimeStateSchema.parse(readRuntimeJson(join(f.directory, 'state.json'))).state).toBe(
-    'exited',
-  );
-  await expect(startRuntimeService(f.home, launch.identity, options)).rejects.toThrow('retired');
-});
+// Windows: POSIX only. A Windows detached owner is created through WMI, not the
+// local spawn this fixture observes (windows-launch.test.ts, windows-daemon.test.ts).
+it.skipIf(process.platform === 'win32')(
+  'keeps a detached shell and its state through controller replacement, then retires without service commands',
+  async () => {
+    const f = prepare();
+    const boot = await readHostBootIdentity();
+    expect(boot).not.toBeNull();
+    const launch = { ...f.launch, boot_id: boot!, lifetime: 'host_session' as const };
+    atomicPrivateJson(join(f.directory, 'launch.json'), launch);
+    const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+    let owner: { child: ChildProcess; errors: () => string } | undefined;
+    vi.mocked(spawn).mockImplementationOnce((...args: Parameters<typeof spawn>) => {
+      const child = actual.spawn(...args);
+      children.push(child);
+      owner = { child, errors: () => 'Detached runtime did not publish state' };
+      return child;
+    });
+    const run = vi.fn(async () => {
+      throw new Error('No service manager command expected');
+    });
+    const options = {
+      kind: 'detached' as const,
+      nodePath: process.execPath,
+      entryPath: join(bundleDir, 'puddler.mjs'),
+      environment: environment(f.home),
+      run,
+    };
+    admitFixtureOwner(f.home, launch.identity.runtime_id);
+    const record = await startRuntimeService(f.home, launch.identity, options);
+    await waitForOwner(owner!, f.directory);
+    expect(record.state).toBe('dispatched');
+    expect(await startRuntimeService(f.home, launch.identity, options)).toEqual(record);
+    expect(run).not.toHaveBeenCalled();
+    const first = await RuntimeClient.open(f.home, launch, f.controller.record);
+    clients.push(first);
+    const main = terminal(first.state);
+    await first.request({
+      t: 'input',
+      placement: { session_id: launch.identity.session_id, segment_id: launch.identity.runtime_id },
+      term: 'agent',
+      generation: main.generation,
+      source: 'human',
+      data: 'stty -echo; kept=detached; cd /; printf "before-%s\\n" "$kept"\n',
+    });
+    await waitForSnapshot(first, main.generation, 'before-detached');
+    expect(await removeRuntimeService(f.home, launch.identity, run)).toBe('owned');
+    first.close();
+    f.controller.release();
+    const replacement = await acquireRuntimeControllerWhenAvailable(f.home);
+    controllers.push(replacement);
+    const next = await RuntimeClient.open(f.home, launch, replacement.record);
+    clients.push(next);
+    expect(next.state?.lifetime).toBe('host_session');
+    expect(terminal(next.state)).toMatchObject({ pid: main.pid, generation: main.generation });
+    owner!.child.kill('SIGHUP');
+    await next.request({
+      t: 'input',
+      placement: { session_id: launch.identity.session_id, segment_id: launch.identity.runtime_id },
+      term: 'agent',
+      generation: main.generation,
+      source: 'human',
+      data: 'printf "after-%s-%s\\n" "$kept" "$PWD"\n',
+    });
+    await waitForSnapshot(next, main.generation, 'after-detached-/');
+    const exited = once(owner!.child, 'exit');
+    await next.request({
+      t: 'stop',
+      placement: { session_id: launch.identity.session_id, segment_id: launch.identity.runtime_id },
+    });
+    await exited;
+    expect(await removeRuntimeService(f.home, launch.identity, run)).toBe('removed');
+    expect(run).not.toHaveBeenCalled();
+    expect(runtimeStateSchema.parse(readRuntimeJson(join(f.directory, 'state.json'))).state).toBe(
+      'exited',
+    );
+    await expect(startRuntimeService(f.home, launch.identity, options)).rejects.toThrow('retired');
+  },
+);

@@ -1,7 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { expect, it } from 'vitest';
-import { huddleHistoryPageSchema, type HuddleOperationRecord } from '@puddle/shared';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import {
+  huddleHistoryPageSchema,
+  overrideRuntimeHostPlatform,
+  type HuddleOperationRecord,
+} from '@puddle/shared';
 import { projectHuddleHistory } from '../../../src/huddle/execution/history/projection.js';
+
+// These records describe a POSIX host's huddle (huddles are refused on Windows hosts),
+// so their host paths are parsed under the POSIX rule on every OS.
+let restorePlatform: () => void;
+beforeAll(() => {
+  restorePlatform = overrideRuntimeHostPlatform('linux');
+});
+afterAll(() => restorePlatform());
 
 it('projects only exact agent operation identities when requested, without leaking private targets', () => {
   const target = {

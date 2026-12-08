@@ -247,6 +247,7 @@ it.runIf(!!process.env.PUDDLE_TEST_RUNTIME_RELEASE)(
           env,
           encoding: 'utf8',
           timeout: 5000,
+          windowsHide: true,
         }),
       ),
     ).toEqual(hostReleaseCapabilities(version, DATABASE_SCHEMA_VERSION));
@@ -256,6 +257,7 @@ it.runIf(!!process.env.PUDDLE_TEST_RUNTIME_RELEASE)(
         env,
         encoding: 'utf8',
         timeout: 5000,
+        windowsHide: true,
       }).trim(),
     ).toBe(`puddler ${version} (runtime protocol ${protocol})`);
     expect(readdirSync(f.home).sort()).toEqual(before);
@@ -278,6 +280,7 @@ it.runIf(!!process.env.PUDDLE_TEST_RUNTIME_RELEASE)(
       {
         env,
         detached: true,
+        windowsHide: true,
         stdio: ['ignore', 'ignore', 'pipe'],
       },
     );

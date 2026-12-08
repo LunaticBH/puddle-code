@@ -1,8 +1,8 @@
-import { inspectClaudeJob, observeClaudeJobs } from './jobs/store.js';
-import { prepareClaudeInteractive } from './control.js';
+import { observeClaudeJobs } from './jobs/store.js';
+import { claudeJobRuntimeProtocol } from './jobs/launch.js';
+import { prepareClaudeInteractive, refreshClaudeTurnHooks } from './control.js';
 import { prepareClaudeHeadless } from './headless.js';
 import { claudeRuntimeAssets } from './runtime-assets.js';
-import { execFile } from 'node:child_process';
 import {
   closeSync,
   existsSync,
@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { cp, open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { agentEnv, execAgent } from '../agent-process.js';
 import type { AgentAdapter } from '../adapter.js';
 import { withAccountProbe } from '../accounts/probes.js';
 import {
@@ -33,7 +33,6 @@ import { installStatusHooks } from './hooks.js';
 import { launchSettingsArgs } from './launch-settings.js';
 import { claudeMcpServerCommands } from './mcp-commands.js';
 import { CLAUDE_CONNECTORS_URL, listClaudeConnectors } from './connectors.js';
-import { scrubbedClaudeEnv } from './env.js';
 import { applyClaudeRetentionFloor, readClaudeRetention } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
 import { installStatusLine, readLiveRateLimits, readLiveUsage } from './statusline.js';
@@ -41,6 +40,7 @@ import {
   clearSubscriptionUsage,
   fetchSubscriptionUsage,
   readSubscriptionUsage,
+  scrubbedEnv,
 } from './usage-cli.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { matchesAgentProcess } from '../process-match.js';
@@ -55,8 +55,6 @@ import {
   rememberTranscriptPath,
 } from './transcript/locate.js';
 import { claudeContentText } from './transcript/records.js';
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Claude Code adapter.
@@ -253,8 +251,8 @@ export const claudeCode: AgentAdapter = {
       // Counted as account activity, so shared config never rewrites
       // `.claude.json` under it (`accounts/probes.ts`).
       const { stdout } = await withAccountProbe(account.config_dir, () =>
-        execFileAsync('claude', ['auth', 'status'], {
-          env: { ...process.env, CLAUDE_CONFIG_DIR: account.config_dir },
+        execAgent('claude', ['auth', 'status'], {
+          env: agentEnv({ CLAUDE_CONFIG_DIR: account.config_dir }),
           timeout: 15_000,
         }),
       );
@@ -266,8 +264,9 @@ export const claudeCode: AgentAdapter = {
   },
 
   async checkSubscriptionLogin(account) {
-    // `auth status` with the usage probe's scrubbed environment, so an API key
-    // in the daemon's environment cannot describe the wrong login (D9).
+    // `auth status` with the usage probe's scrubbed environment (`scrubbedEnv`,
+    // Windows-aware), so an API key in the daemon's environment cannot
+    // describe the wrong login (D9).
     // checkLoggedIn keeps the daemon's environment for owners who launch on a key.
     // Only an answer that ran and parsed says logged in or out: a timeout, a
     // signal, a missing binary or unreadable output throws a fixed error, so
@@ -282,8 +281,8 @@ export const claudeCode: AgentAdapter = {
     let exitedZero = true;
     try {
       ({ stdout } = await withAccountProbe(account.config_dir, () =>
-        execFileAsync('claude', ['auth', 'status'], {
-          env: scrubbedClaudeEnv(account.config_dir),
+        execAgent('claude', ['auth', 'status'], {
+          env: scrubbedEnv(account.config_dir),
           timeout: 15_000,
         }),
       ));
@@ -397,11 +396,8 @@ export const claudeCode: AgentAdapter = {
     discover: (account) => discoverClaudeConversations(account.config_dir),
   },
   lifecycleSignals: true,
-  async resumeRuntimeProtocol(ref, account) {
-    const job = await inspectClaudeJob(account.config_dir, ref);
-    return job && (job.pid !== null || !['done', 'failed', 'stopped'].includes(job.state))
-      ? { major: 1, minor: 1 }
-      : null;
+  resumeRuntimeProtocol(ref, account) {
+    return claudeJobRuntimeProtocol(account.config_dir, ref);
   },
   checkLifecycleSupport: (account) =>
     lifecycleVersionAtLeast(
@@ -444,6 +440,8 @@ export const claudeCode: AgentAdapter = {
       materialiseSettingsLink(account.config_dir);
       installStatusLine(account.config_dir);
       installStatusHooks(account.config_dir);
+      // Windows turn hooks name a launching owner's node.exe; refresh it (POSIX: no-op).
+      refreshClaudeTurnHooks(account.config_dir);
     }
   },
 

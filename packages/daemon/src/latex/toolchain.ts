@@ -28,6 +28,14 @@ export type LatexTool = (typeof LATEX_TOOLS)[number];
 export interface LatexToolchain {
   paths: Partial<Record<LatexTool, string>>;
   searchPath: string;
+  /**
+   * Engines that are MiKTeX programs on a Windows host. They run with
+   * `--disable-installer`: MiKTeX's default asks before installing a missing
+   * package, through a dialogue that would open on the desktop during a hidden
+   * build and hold it until the compile timeout. The build fails instead, with
+   * the missing file in its log.
+   */
+  miktex?: readonly LatexEngine[];
 }
 
 export function capabilitiesOf(toolchain: LatexToolchain): LatexHostCapabilities {

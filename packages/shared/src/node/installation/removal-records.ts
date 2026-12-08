@@ -50,6 +50,12 @@ export function readPurgedHostRemoval(home: string) {
 function hasDatabase(home: string): boolean {
   try {
     const info = lstatSync(join(home, 'puddle.db'));
+    // Windows has no owner uid or mode bits: a regular file (never a reparse
+    // point) inside the home, whose private ACL stage 1 checks as a whole.
+    if (process.platform === 'win32') {
+      if (!info.isFile()) throw new Error('Unsafe current host database');
+      return true;
+    }
     if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o022) !== 0)
       throw new Error('Unsafe current host database');
     return true;

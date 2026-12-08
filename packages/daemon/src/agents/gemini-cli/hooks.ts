@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { installGeminiTurnHooks } from './control.js';
 import {
   installHookDispatcher,
-  managedHookCommand,
+  managedHookEntry,
+  runsManagedHelper,
   writeManagedHelper,
 } from '../managed-helpers.js';
 
@@ -51,16 +52,19 @@ process.stdout.write('{}\\n');
 
 interface HookGroup {
   matcher?: string;
-  hooks: Array<{ name: string; type: string; command: string }>;
+  hooks: Array<{ name: string; type: string; command: string; args?: string[] }>;
 }
 
 /** Additive SessionStart/SessionEnd hooks, verified for Gemini CLI 0.53.x. */
-export function installGeminiLifecycleHooks(configDir: string): void {
+export function installGeminiLifecycleHooks(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
   const dir = join(configDir, '.gemini');
   mkdirSync(dir, { recursive: true });
   const helperPath = join(dir, HELPER_FILE);
   writeManagedHelper(helperPath, GEMINI_SIGNAL_SOURCE);
-  installHookDispatcher(dir);
+  installHookDispatcher(dir, platform);
 
   const settingsPath = join(dir, 'settings.json');
   let settings: Record<string, unknown> = {};
@@ -81,22 +85,18 @@ export function installGeminiLifecycleHooks(configDir: string): void {
   ] as const) {
     const groups = Array.isArray(hooks[event]) ? (hooks[event] as HookGroup[]) : [];
     const foreign = groups.filter(
-      (group) => !(group.hooks ?? []).some((hook) => hook.command?.includes(HELPER_FILE)),
+      (group) => !(group.hooks ?? []).some((hook) => runsManagedHelper(hook, HELPER_FILE)),
     );
     hooks[event] = [
       ...foreign,
       {
         hooks: [
-          {
-            name: `puddle-${signal}`,
-            type: 'command',
-            command: managedHookCommand(dir, HELPER_FILE, signal),
-          },
+          { name: `puddle-${signal}`, ...managedHookEntry(dir, HELPER_FILE, [signal], platform) },
         ],
       } satisfies HookGroup,
     ];
   }
   settings['hooks'] = hooks;
   writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
-  installGeminiTurnHooks(configDir);
+  installGeminiTurnHooks(configDir, platform);
 }

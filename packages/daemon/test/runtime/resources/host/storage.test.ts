@@ -52,23 +52,40 @@ function unlinkedObservation(file: string, after: () => void, change?: (stat: St
   });
 }
 
-it('accepts a concurrently deleted rollback journal without retrying database work', () => {
-  const { paths, journal } = fixture();
-  unlinkedObservation(journal, () => unlinkSync(journal));
-  expect(() => requireMemorySidecars(paths)).not.toThrow();
-  expect(vi.mocked(lstatSync).mock.calls.filter(([path]) => path === journal)).toHaveLength(2);
-});
+// Windows: POSIX only, by design. The case fakes an unlinked or replaced file
+// through a mocked lstat; on Windows the opened file is compared by volume and file
+// id (S2-7), which refuses the mocked observation as a reparse point first.
+it.skipIf(process.platform === 'win32')(
+  'accepts a concurrently deleted rollback journal without retrying database work',
+  () => {
+    const { paths, journal } = fixture();
+    unlinkedObservation(journal, () => unlinkSync(journal));
+    expect(() => requireMemorySidecars(paths)).not.toThrow();
+    expect(vi.mocked(lstatSync).mock.calls.filter(([path]) => path === journal)).toHaveLength(2);
+  },
+);
 
-it('fully validates a fresh singly linked replacement journal', () => {
-  const { paths, journal } = fixture();
-  unlinkedObservation(journal, () => {
-    unlinkSync(journal);
-    writeFileSync(journal, 'new transaction', { mode: 0o600 });
-  });
-  expect(() => requireMemorySidecars(paths)).not.toThrow();
-});
+// Windows: POSIX only, by design. The case fakes an unlinked or replaced file
+// through a mocked lstat; on Windows the opened file is compared by volume and file
+// id (S2-7), which refuses the mocked observation as a reparse point first.
+it.skipIf(process.platform === 'win32')(
+  'fully validates a fresh singly linked replacement journal',
+  () => {
+    const { paths, journal } = fixture();
+    unlinkedObservation(journal, () => {
+      unlinkSync(journal);
+      writeFileSync(journal, 'new transaction', { mode: 0o600 });
+    });
+    expect(() => requireMemorySidecars(paths)).not.toThrow();
+  },
+);
 
-it.each(['permissions', 'file type', 'link count', 'oversized', 'owner'])(
+// Windows: POSIX only, by design. The case fakes an unlinked or replaced file
+// through a mocked lstat; on Windows the opened file is compared by volume and file
+// id (S2-7), which refuses the mocked observation as a reparse point first.
+it
+  .skipIf(process.platform === 'win32')
+  .each(['permissions', 'file type', 'link count', 'oversized', 'owner'])(
   'refuses an unsafe replacement journal: %s',
   (reason) => {
     const { paths, journal } = fixture();
@@ -93,22 +110,32 @@ it.each(['permissions', 'file type', 'link count', 'oversized', 'owner'])(
   },
 );
 
-it('refuses a second unlinked observation without a polling loop', () => {
-  const { paths, journal } = fixture();
-  unlinkedObservation(journal, () => {
-    const stat = real.lstatSync(journal);
-    stat.nlink = 0;
-    vi.mocked(lstatSync).mockReturnValueOnce(stat);
-  });
-  expect(() => requireMemorySidecars(paths)).toThrow(
-    'link count: managed-memory.sqlite-journal (0)',
-  );
-  expect(lstatSync).toHaveBeenCalledTimes(2);
-});
+// Windows: POSIX only, by design. The case fakes an unlinked or replaced file
+// through a mocked lstat; on Windows the opened file is compared by volume and file
+// id (S2-7), which refuses the mocked observation as a reparse point first.
+it.skipIf(process.platform === 'win32')(
+  'refuses a second unlinked observation without a polling loop',
+  () => {
+    const { paths, journal } = fixture();
+    unlinkedObservation(journal, () => {
+      const stat = real.lstatSync(journal);
+      stat.nlink = 0;
+      vi.mocked(lstatSync).mockReturnValueOnce(stat);
+    });
+    expect(() => requireMemorySidecars(paths)).toThrow(
+      'link count: managed-memory.sqlite-journal (0)',
+    );
+    expect(lstatSync).toHaveBeenCalledTimes(2);
+  },
+);
 
-it.each(['permissions', 'owner', 'oversized', 'link count'])(
+it.for(['permissions', 'owner', 'oversized', 'link count'])(
   'does not re-observe a first unsafe journal: %s',
-  (reason) => {
+  (reason, { skip }) => {
+    // Windows: POSIX only, by design, except `oversized`. Permission bits, the owner
+    // uid and the link count of a mocked lstat are not checked on Windows, where the
+    // opened file is compared by volume and file id (S2-7) instead.
+    skip(process.platform === 'win32' && reason !== 'oversized', 'POSIX lstat checks');
     const { paths, journal } = fixture();
     unlinkedObservation(
       journal,
@@ -125,7 +152,12 @@ it.each(['permissions', 'owner', 'oversized', 'link count'])(
   },
 );
 
-it.each(['managed-memory.sqlite', 'managed-memory.seal', 'managed-memory.sqlite-wal'])(
+// Windows: POSIX only, by design. The case fakes an unlinked or replaced file
+// through a mocked lstat; on Windows the opened file is compared by volume and file
+// id (S2-7), which refuses the mocked observation as a reparse point first.
+it
+  .skipIf(process.platform === 'win32')
+  .each(['managed-memory.sqlite', 'managed-memory.seal', 'managed-memory.sqlite-wal'])(
   'never tolerates an unlinked permanent or unexpected file: %s',
   (name) => {
     const { paths } = fixture();

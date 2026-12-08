@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
+import { pathListDelimiter, system32Path } from '@puddle/shared/node/platform';
 import { WebSocket } from 'ws';
 import type { AgentNativeTurn, AgentSignalRequest } from '@puddle/shared';
+import { assertFakeExecutable, writeFakeExecutable } from '../fake-executable.js';
 import type { RuntimeByteAllowance } from '../../../src/runtime/resources/budget.js';
 import { prepareCodexLifecycle } from '../../../src/agents/codex/lifecycle.js';
 
@@ -13,6 +15,15 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
   const directory = mkdtempSync(join(tmpdir(), 'puddle-codex-bridge-'));
   const nonce = randomUUID();
   writeCodexFixture(directory);
+  // Windows: the fake codex.cmd, node for it and System32, never the inherited
+  // PATH, whose Node directory can hold a real npm-installed codex.cmd.
+  const path =
+    process.platform === 'win32'
+      ? [directory, dirname(process.execPath), dirname(system32Path('cmd.exe'))].join(
+          pathListDelimiter(),
+        )
+      : `${directory}${pathListDelimiter()}${process.env['PATH']}`;
+  if (process.platform === 'win32') assertFakeExecutable('codex', path, directory);
   const signals: AgentSignalRequest[] = [];
   const events: Array<{ event: AgentNativeTurn; bound: string | null }> = [];
   const gaps: Array<[string, string]> = [];
@@ -23,7 +34,7 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
       account: { config_dir: directory },
       opts: { sessionId: randomUUID(), worktreePath: directory, skipPermissions: false },
       args: [],
-      env: { PATH: `${directory}:${process.env['PATH']}` },
+      env: { PATH: path },
       signalUrl: 'http://127.0.0.1:1/unused-direct-delivery',
       signalNonce: nonce,
       bufferAllowance: allowance,
@@ -71,12 +82,14 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
   }
 }
 
-/** Pinned native-protocol fixture executable; never calls an installed provider. */
+/**
+ * Pinned native-protocol fixture executable; never calls an installed provider.
+ * POSIX runs it through its shebang; Windows through an npm-style `codex.cmd`
+ * (writeFakeExecutable), as an ES module with the same behaviour.
+ */
 export function writeCodexFixture(directory: string): void {
   const ws = createRequire(import.meta.url).resolve('ws');
-  writeFileSync(
-    join(directory, 'codex'),
-    `#!${process.execPath}
+  const body = `
     if (process.argv.includes('--version')) { console.log('codex-cli 0.166.0'); process.exit(0); }
     const { WebSocketServer, WebSocket } = require(${JSON.stringify(ws)});
     if (process.argv.includes('--remote')) {
@@ -93,8 +106,7 @@ export function writeCodexFixture(directory: string): void {
       }, 20);
       socket.on('close', () => { clearInterval(timer); process.exit(0); });
       socket.on('error', () => process.exit(1));
-      return;
-    }
+    } else {
     const url = new URL(process.argv[process.argv.indexOf('--listen') + 1]);
     const server = new WebSocketServer({ host: '127.0.0.1', port: Number(url.port), perMessageDeflate: false });
     let serial = 0;
@@ -113,7 +125,22 @@ export function writeCodexFixture(directory: string): void {
         }
       }
     }));
-  `,
-    { mode: 0o700 },
-  );
+    }
+  `;
+  if (process.platform === 'win32') {
+    writeFakeExecutable(
+      directory,
+      'codex',
+      [
+        "import { createRequire } from 'node:module';",
+        "import { dirname } from 'node:path';",
+        "import { fileURLToPath } from 'node:url';",
+        'const require = createRequire(import.meta.url);',
+        'const __dirname = dirname(fileURLToPath(import.meta.url));',
+        body,
+      ].join('\n'),
+    );
+    return;
+  }
+  writeFileSync(join(directory, 'codex'), `#!${process.execPath}${body}`, { mode: 0o700 });
 }

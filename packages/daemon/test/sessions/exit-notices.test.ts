@@ -11,7 +11,14 @@ import { fakeAdapter, fixture, waitFor } from '../helpers/daemon-fixtures.js';
 describe('abnormal-exit notices', () => {
   /** An agent that prints a failure and dies, like a rejected CLI flag. */
   function failingAdapter() {
-    const die = ['-c', 'echo "error: unexpected argument \'--yolo\'" >&2; exit 2'];
+    // Windows runs the fixture's agent as Node (no bash there), so it dies in Node.
+    const die =
+      process.platform === 'win32'
+        ? [
+            '-e',
+            'process.stderr.write("error: unexpected argument \'--yolo\'\\n"); process.exit(2)',
+          ]
+        : ['-c', 'echo "error: unexpected argument \'--yolo\'" >&2; exit 2'];
     // Both paths must fail: resume is what the later-crash case exercises.
     return { ...fakeAdapter(), launchArgs: () => die, resumeArgs: () => die };
   }

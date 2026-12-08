@@ -52,7 +52,8 @@ it('reuses a fixed slot after successful atomic saves without changing destinati
   const f = fixture();
   for (let index = 0; index < 8; index++) await f.writer.write(f.file, `${index}\n`);
   expect(readFileSync(f.file, 'utf8')).toBe('7\n');
-  expect(statSync(f.file).mode & 0o777).toBe(0o600);
+  // Windows has no POSIX permission bits: a writable file reads as 0o666 there.
+  if (process.platform !== 'win32') expect(statSync(f.file).mode & 0o777).toBe(0o600);
   expect(readdirSync(f.root)).toEqual(['events.json']);
   expect(
     new Set(
@@ -123,21 +124,26 @@ it('retains the slot and original error after an uncertain file close, without u
   expect(readFileSync(f.file, 'utf8')).toBe('old\n');
 });
 
-it('pins an uncertain directory descriptor even after its temporary was renamed', async () => {
-  const f = fixture();
-  const storage = error('EIO');
-  vi.mocked(fs.open).mockImplementationOnce(actual.open);
-  await nextHandle((handle) => {
-    handle.close = vi.fn(async () => {
-      throw storage;
+// Windows: POSIX only, by design. Windows atomic writers skip the directory flush
+// Windows refuses (S2-7), so there is no directory sync failure to observe.
+it.skipIf(process.platform === 'win32')(
+  'pins an uncertain directory descriptor even after its temporary was renamed',
+  async () => {
+    const f = fixture();
+    const storage = error('EIO');
+    vi.mocked(fs.open).mockImplementationOnce(actual.open);
+    await nextHandle((handle) => {
+      handle.close = vi.fn(async () => {
+        throw storage;
+      });
     });
-  });
-  await expect(f.writer.write(f.file, 'new\n')).rejects.toBe(storage);
-  expect(readFileSync(f.file, 'utf8')).toBe('new\n');
-  expect(readdirSync(f.root)).toEqual(['events.json']);
-  await expect(f.writer.write(f.file, 'later\n')).rejects.toThrow('slots are unavailable');
-  expect(fs.unlink).not.toHaveBeenCalled();
-});
+    await expect(f.writer.write(f.file, 'new\n')).rejects.toBe(storage);
+    expect(readFileSync(f.file, 'utf8')).toBe('new\n');
+    expect(readdirSync(f.root)).toEqual(['events.json']);
+    await expect(f.writer.write(f.file, 'later\n')).rejects.toThrow('slots are unavailable');
+    expect(fs.unlink).not.toHaveBeenCalled();
+  },
+);
 
 it.each(['write', 'sync', 'rename'] as const)(
   'allows a later save only after %s failure has closed and cleaned its own temporary',
@@ -164,20 +170,25 @@ it.each(['write', 'sync', 'rename'] as const)(
   },
 );
 
-it('preserves a renamed destination after directory sync failure and reuses only its closed slot', async () => {
-  const f = fixture();
-  const storage = error('EIO');
-  vi.mocked(fs.open).mockImplementationOnce(actual.open);
-  await nextHandle((handle) => {
-    handle.sync = vi.fn(async () => {
-      throw storage;
+// Windows: POSIX only, by design. Windows atomic writers skip the directory flush
+// Windows refuses (S2-7), so there is no directory sync failure to observe.
+it.skipIf(process.platform === 'win32')(
+  'preserves a renamed destination after directory sync failure and reuses only its closed slot',
+  async () => {
+    const f = fixture();
+    const storage = error('EIO');
+    vi.mocked(fs.open).mockImplementationOnce(actual.open);
+    await nextHandle((handle) => {
+      handle.sync = vi.fn(async () => {
+        throw storage;
+      });
     });
-  });
-  await expect(f.writer.write(f.file, 'uncertain-durability\n')).rejects.toBe(storage);
-  expect(readFileSync(f.file, 'utf8')).toBe('uncertain-durability\n');
-  await f.writer.write(f.file, 'recovered\n');
-  expect(readFileSync(f.file, 'utf8')).toBe('recovered\n');
-});
+    await expect(f.writer.write(f.file, 'uncertain-durability\n')).rejects.toBe(storage);
+    expect(readFileSync(f.file, 'utf8')).toBe('uncertain-durability\n');
+    await f.writer.write(f.file, 'recovered\n');
+    expect(readFileSync(f.file, 'utf8')).toBe('recovered\n');
+  },
+);
 
 it('rejects oversized UTF-8 including the newline before allocating a slot', async () => {
   const f = fixture('journal', { maxBytes: 4 });

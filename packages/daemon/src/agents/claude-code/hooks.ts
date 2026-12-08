@@ -1,10 +1,14 @@
 import {
   installClaudeHookDispatcher as installHookDispatcher,
-  claudeHookCommand as managedHookCommand,
+  claudeHookEntry,
 } from './jobs/hooks.js';
 import { join } from 'node:path';
 import { updateJsonFile } from '../accounts/json-file.js';
-import { writeManagedHelper } from '../managed-helpers.js';
+import {
+  runsManagedHelper,
+  writeManagedHelper,
+  type ManagedHookEntry,
+} from '../managed-helpers.js';
 
 /**
  * Hook-driven status signals for claude-code (SPEC §4/§5): the reliable
@@ -99,7 +103,7 @@ const HOOK_EVENTS: HookEvent[] = [
 
 interface HookGroup {
   matcher?: string;
-  hooks: Array<{ type: string; command: string }>;
+  hooks: ManagedHookEntry[];
 }
 
 /**
@@ -108,26 +112,35 @@ interface HookGroup {
  * groups whose commands reference our helper are replaced; everything else in
  * the file (including foreign hooks on the same events) is preserved.
  */
-export function installStatusHooks(configDir: string): void {
+export function installStatusHooks(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
   const helperPath = join(configDir, HELPER_FILE);
   writeManagedHelper(helperPath, CLAUDE_SIGNAL_SOURCE);
-  installHookDispatcher(configDir);
+  installHookDispatcher(configDir, platform);
 
   // A corrupt settings file is replaced by one carrying only our hooks. The
   // write is atomic and never follows a symlinked settings.json.
-  updateJsonFile(join(configDir, 'settings.json'), (settings) => mergeHooks(configDir, settings), {
-    onCorrupt: 'replace',
-  });
+  updateJsonFile(
+    join(configDir, 'settings.json'),
+    (settings) => mergeHooks(configDir, settings, platform),
+    { onCorrupt: 'replace' },
+  );
 }
 
-function mergeHooks(configDir: string, settings: Record<string, unknown>): Record<string, unknown> {
+function mergeHooks(
+  configDir: string,
+  settings: Record<string, unknown>,
+  platform: NodeJS.Platform,
+): Record<string, unknown> {
   const hooks =
     settings['hooks'] && typeof settings['hooks'] === 'object'
       ? (settings['hooks'] as Record<string, unknown>)
       : {};
 
-  const command = (mode: string, value: string) =>
-    managedHookCommand(configDir, HELPER_FILE, mode, value);
+  const entry = (mode: string, value: string) =>
+    claudeHookEntry(configDir, HELPER_FILE, [mode, value], platform);
 
   // Collate our groups per event FIRST — an event can carry several matchers
   // (Notification), and filtering per entry would strip the sibling just added.
@@ -136,14 +149,14 @@ function mergeHooks(configDir: string, settings: Record<string, unknown>): Recor
     const { event, mode, value } = hook;
     const ours: HookGroup = {
       ...('matcher' in hook && hook.matcher !== undefined ? { matcher: hook.matcher } : {}),
-      hooks: [{ type: 'command', command: command(mode, value) }],
+      hooks: [entry(mode, value)],
     };
     byEvent.set(event, [...(byEvent.get(event) ?? []), ours]);
   }
   for (const [event, oursList] of byEvent) {
     const groups: HookGroup[] = Array.isArray(hooks[event]) ? (hooks[event] as HookGroup[]) : [];
     const foreign = groups.filter(
-      (g) => !(g?.hooks ?? []).some((h) => h?.command?.includes(HELPER_FILE)),
+      (g) => !(g?.hooks ?? []).some((h) => runsManagedHelper(h, HELPER_FILE)),
     );
     hooks[event] = [...foreign, ...oursList];
   }

@@ -7,7 +7,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { ATTACHMENT_LIMITS, UPLOADS_DIR, type UploadResponse } from '@puddle/shared';
 import { ApiError } from '../../../errors.js';
-import { containedPath } from '../worktree-shared.js';
+import { wireRelative } from '../../../../host-path.js';
+import { assertStorableName, containedPath } from '../worktree-shared.js';
 import { admitFileTransfer } from './admission.js';
 import { attachmentName, numberedName } from './attachment-names.js';
 import { checkUploadsDir, ensureUploadsDir, type UploadsDir } from './uploads-dir.js';
@@ -37,7 +38,10 @@ interface UploadPlan {
   maxBytes: number;
   maxFiles: number;
   maxFileBytes?: number;
-  /** A safe name for the browser's file name, or null to skip that part. */
+  /**
+   * A safe name for the browser's file name, or null to skip that part. A
+   * thrown error refuses the whole request before any destination is written.
+   */
   name(raw: string): string | null;
   /** Write every staged file to its destination; runs only after the whole body staged. */
   commit(files: Staged[], signal: AbortSignal): Promise<UploadResponse['files']>;
@@ -107,7 +111,14 @@ async function receiveUpload(request: Request, plan: UploadPlan): Promise<Upload
           ),
         ),
       );
-      const name = plan.name(info.filename);
+      let name: string | null;
+      try {
+        name = plan.name(info.filename);
+      } catch (error) {
+        fail(error);
+        file.resume();
+        return;
+      }
       if (!name) {
         file.resume();
         return;
@@ -181,28 +192,40 @@ async function receiveUpload(request: Request, plan: UploadPlan): Promise<Upload
   }
 }
 
-/** Upload into `rel` under `root`, keeping the browser's relative paths and overwriting. */
+/**
+ * Upload into `rel` under `root`, keeping the browser's relative paths and overwriting.
+ *
+ * Windows also splits a multipart filename on `\` (legal inside a POSIX name,
+ * so it would otherwise smuggle `..` past the segment filter) and refuses the
+ * whole batch with 400 `invalid_name` before any destination is written when a
+ * name cannot be stored there (application 28.60).
+ */
 export async function uploadFiles(
   request: Request,
   root: string,
   rel: string,
   maxBytes = MAX_UPLOAD_BYTES,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<UploadResponse> {
   const files = await receiveUpload(request, {
     maxBytes,
     maxFiles: MAX_FILES,
-    name: (raw) =>
-      raw
-        .split('/')
+    name: (raw) => {
+      const name = raw
+        .split(platform === 'win32' ? /[\\/]/ : '/')
         .filter((part) => part !== '' && part !== '.' && part !== '..')
-        .join('/') || null,
+        .join('/');
+      if (!name) return null;
+      if (platform === 'win32') assertStorableName(name);
+      return name;
+    },
     commit: async (staged, signal) => {
       // Resolve every destination before the first write: a part that escapes
-      // the root (a Windows separator survives the '/' split) must refuse the
+      // the root (a `..` in `rel` can make a later part do so) must refuse the
       // whole request, not land after earlier parts have overwritten files.
       const targets = staged.map((entry) => {
-        const path = rel ? `${rel}/${entry.name}` : entry.name;
-        return { entry, path, dest: containedPath(root, path) };
+        const path = wireRelative(rel ? `${rel}/${entry.name}` : entry.name, platform);
+        return { entry, path, dest: containedPath(root, path, platform) };
       });
       const written: UploadResponse['files'] = [];
       for (const { entry, path, dest } of targets) {

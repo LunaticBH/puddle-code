@@ -4,9 +4,10 @@ import { geminiRuntimeAssets } from './runtime-assets.js';
 import { geminiHistory } from './history.js';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import type { AgentAdapter } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
+import { sameNativeCwd } from '../native-cwd.js';
 import { installGeminiLifecycleHooks } from './hooks.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 
@@ -45,7 +46,14 @@ const GEMINI_DIR = '.gemini';
  *   CLI. Unauthenticated runs fail with "Please set an Auth method in your
  *   <home>/.gemini/settings.json …".
  * - Projects are keyed in `<home>/.gemini/projects.json` (absolute cwd → short
- *   name) with per-project `history/<name>/` and `tmp/<name>/` dirs.
+ *   name) with per-project `history/<name>/` and `tmp/<name>/` dirs. On
+ *   Windows the keys are lower-cased (gemini-cli source reading), so they are
+ *   matched through sameNativeCwd there; see geminiChatsDir.
+ * - On Windows state also lives under `GEMINI_CLI_HOME`, since its homedir()
+ *   override is platform-neutral, and hooks get Puddle's one shell string that
+ *   cmd.exe, Windows PowerShell and Git Bash run alike (managed-helpers.ts).
+ *   Which shell Gemini CLI really uses there, and its install shape, are
+ *   unverified: no Gemini CLI was installed on the port machine.
  * - Additive SessionStart/SessionEnd hooks carry native identity without
  *   replacing user hooks. Fixtures pin their configuration shape; repeat the
  *   logged-in lifecycle acceptance when upgrading beyond 0.53.1.
@@ -178,12 +186,29 @@ function settingsHasAuth(dir: string): boolean {
  * recomputing its hashing. Null when the project has not been seen yet.
  */
 function chatsDir(configDir: string, worktreePath: string): string | null {
+  return geminiChatsDir(configDir, worktreePath);
+}
+
+/**
+ * `chatsDir` with an injectable platform, exported for the every-OS cases.
+ * An exact key wins. On Windows Gemini CLI lower-cases its projects.json keys
+ * (ProjectRegistry.normalizePath, read in gemini-cli's source; not run live,
+ * as no Gemini CLI is installed on the port machine), so a key naming the
+ * same directory through `sameNativeCwd` is accepted there. POSIX stays exact.
+ */
+export function geminiChatsDir(
+  configDir: string,
+  worktreePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
   const dir = geminiDir(configDir);
   let name: string | undefined;
   try {
     const raw = readFileSync(join(dir, 'projects.json'), 'utf8');
     const map = (JSON.parse(raw) as { projects?: Record<string, string> }).projects ?? {};
-    name = map[worktreePath];
+    name =
+      map[worktreePath] ??
+      (platform === 'win32' ? windowsProjectName(map, worktreePath) : undefined);
   } catch {
     return null;
   }
@@ -197,6 +222,25 @@ function chatsDir(configDir: string, worktreePath: string): string | null {
     if (existsSync(candidate)) return candidate;
   }
   return null;
+}
+
+/**
+ * The Windows fallback for `geminiChatsDir`. Several keys can name one
+ * directory (an older CLI kept the original spelling, a newer one the
+ * lower-cased form). Keys that agree on a project name are not ambiguous;
+ * when they differ, only the lower-cased normalised form Gemini writes on
+ * Windows is taken, and otherwise discovery refuses rather than reading
+ * whichever stale project happens to come first in the file.
+ */
+function windowsProjectName(map: Record<string, string>, worktreePath: string): string | undefined {
+  const matches = Object.entries(map).filter(([cwd]) => sameNativeCwd(cwd, worktreePath, 'win32'));
+  const names = new Set(matches.map(([, name]) => name));
+  if (names.size <= 1) return matches[0]?.[1];
+  const normalised = win32.normalize(worktreePath);
+  const lowered = (
+    normalised.length > 3 ? normalised.replace(/\\+$/, '') : normalised
+  ).toLowerCase();
+  return matches.find(([cwd]) => cwd === lowered)?.[1];
 }
 
 function safeReaddir(dir: string): string[] {

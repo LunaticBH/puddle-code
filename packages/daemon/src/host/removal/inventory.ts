@@ -12,6 +12,7 @@ import { serviceHasNoProcess } from '../supervision/stopped.js';
 import { readSupervisorMarker } from '../supervision/marker.js';
 import { HostRemovalGuard } from './guard.js';
 import { reviewRemovalService } from './services.js';
+import { reviewWindowsRemoval } from './windows/service.js';
 
 export interface RemovalInventoryOptions {
   platform?: NodeJS.Platform;
@@ -23,6 +24,8 @@ export async function reviewInstalledRemovalServices(
   guard: HostRemovalGuard,
   options: RemovalInventoryOptions = {},
 ): Promise<HostRemovalServiceReview[]> {
+  // Windows (S4-11): one service, the home's resident supervisor and its logon task.
+  if (guard.platform === 'win32') return [await reviewWindowsRemoval(guard)];
   const run = guard.commands(options.run);
   const manager = await inspectHostServiceManager(guard.home, { ...options, run });
   if ((await readSupervisorMarker(guard.home, process.getuid!())) !== manager.kind)

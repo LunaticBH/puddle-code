@@ -49,6 +49,7 @@ it('inspects an actual bundled connector through its pinned Node and release met
       external: ['better-sqlite3', 'bufferutil', 'utf-8-validate'],
       alias: {
         '@puddle/shared/node/host-control': join(repo, 'packages/shared/src/node/host-control.ts'),
+        '@puddle/shared/node/platform': join(repo, 'packages/shared/src/node/platform.ts'),
         '@puddle/shared/node': join(repo, 'packages/shared/src/node/security.ts'),
         '@puddle/shared': join(repo, 'packages/shared/src/index.ts'),
         '@puddle/remote-transport': join(repo, 'packages/remote-transport/src/index.ts'),

@@ -45,6 +45,7 @@ import { LogStore } from './logs/log-store.js';
 import { LatexProvider } from './latex/provider.js';
 import { ensureHome, resolvePaths } from './paths.js';
 import { PortScanner } from './ports/scanner.js';
+import { beginExecutionStops } from './execution-stops.js';
 import { attachProxyUpgrade } from './proxy/upgrade.js';
 import { ProxySocketTracker } from './proxy/sockets.js';
 import { PtyManager } from './pty/pty-manager.js';
@@ -92,6 +93,7 @@ import { HostUpdateOperations } from './updates/operations/store.js';
 import { HostAdmission } from './host/lifecycle/admission.js';
 import { HostBackgroundTasks } from './host/lifecycle/background.js';
 import { ReleaseCollectionMaintenance } from './host/installation/collection/maintenance.js';
+import { logHeldReleaseCollection } from './host/installation/collection/held.js';
 import { RuntimeLogRetention } from './storage/runtime-retention/compaction.js';
 import { startUpdateWorker } from './updates/worker/supervisor.js';
 import { startUpdateRecoveryWorker } from './updates/recovery/worker/supervisor.js';
@@ -157,8 +159,18 @@ export interface DaemonOptions {
   /**
    * How this process closes and exits on request, the same path SIGTERM takes. Shut down
    * uses it only for a daemon no service manager supervises (an installer nohup marker).
+   * It is separate from `onShutdown`, which answers the Windows host-control request.
    */
   exit?: () => void;
+  /**
+   * Accepts the host-control `shutdown` request (28.62) on Windows: the daemon
+   * stops as `stop()` does, then calls this, with the error when stopping
+   * failed (puddled's entry point then exits 0, or 1 after a failure).
+   * Without it, and off Windows, the request is answered `invalid_control`.
+   */
+  onShutdown?: (error?: unknown) => void;
+  /** Injected for tests; selects the Windows shutdown order. */
+  platform?: NodeJS.Platform;
 }
 
 export interface RunningDaemon {
@@ -214,6 +226,24 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   } | null = null;
   const failedStartup: Array<() => void | Promise<void>> = [];
   let cleanupFailed = false;
+  const platform = opts.platform ?? process.platform;
+  // A shutdown request can arrive between the bind and startDaemon's return:
+  // it then waits for the stop handle.
+  let stopDaemon: (() => Promise<void>) | null = null;
+  let shutdownRequested = false;
+  const onShutdown = opts.onShutdown;
+  const requestShutdown = onShutdown
+    ? () => {
+        if (!stopDaemon) {
+          shutdownRequested = true;
+          return;
+        }
+        void stopDaemon().then(
+          () => onShutdown(),
+          (error: unknown) => onShutdown(error ?? new Error('Daemon stop failed')),
+        );
+      }
+    : undefined;
   try {
     const closeControl = await startHostControl(
       paths.home,
@@ -234,6 +264,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
             : Promise.resolve({ kind: 'error', code: 'unavailable' }),
         release: (channel) => hostShutdown?.release(channel),
       },
+      { platform, ...(requestShutdown ? { onShutdown: requestShutdown } : {}) },
     );
     failedStartup.push(closeControl);
     requireNoHostRemoval(paths.home);
@@ -789,6 +820,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         huddles,
         huddleExecution,
         transcripts,
+        onboarding,
       },
       ws: { gateway, upgradeWebSocket },
     });
@@ -1056,28 +1088,33 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         ),
     });
     // This task pauses upkeep, so it must own its schedule outside that admission.
-    releaseCollection = new ReleaseCollectionMaintenance({
-      home: paths.home,
-      runtimes,
-      // Existing terminal I/O cannot create or change a release reference.
-      pause: daemonUpdatePause({ ...pauseParticipants, clients: [admission] }),
-      controller: () => runtimeConnections.controllerIdentity(),
-      reclaimResults: () => runtimeReconciler.observations.reclaimResults(),
-      retireRuntimeResults: (id) => runtimeReconciler.retireResultReservations(id),
-      runtimeLogs: new RuntimeLogRetention({
+    // Windows holds release collection (stage 4 plan, S4-11): it has no
+    // reference-aware retirement under its file locks yet, so every release
+    // tree is retained.
+    if (platform === 'win32') logHeldReleaseCollection(paths.home);
+    else
+      releaseCollection = new ReleaseCollectionMaintenance({
         home: paths.home,
         runtimes,
-        retentionDays: () => readConfig(paths).logRetentionDays,
-      }),
-    });
-    failedStartup.push(() => releaseCollection!.close());
+        // Existing terminal I/O cannot create or change a release reference.
+        pause: daemonUpdatePause({ ...pauseParticipants, clients: [admission] }),
+        controller: () => runtimeConnections.controllerIdentity(),
+        reclaimResults: () => runtimeReconciler.observations.reclaimResults(),
+        retireRuntimeResults: (id) => runtimeReconciler.retireResultReservations(id),
+        runtimeLogs: new RuntimeLogRetention({
+          home: paths.home,
+          runtimes,
+          retentionDays: () => readConfig(paths).logRetentionDays,
+        }),
+      });
+    failedStartup.push(() => releaseCollection?.close());
     huddleDispatcher.start();
     huddleSessionDispatcher.start();
     huddleCompletionDispatcher.start();
 
     let stopping: Promise<void> | null = null;
     let shutdownUpdate: string | undefined;
-    return {
+    const running: RunningDaemon = {
       port,
       authority,
       paths,
@@ -1118,7 +1155,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         clearInterval(fetchTimer);
         updateCoordinator?.close();
         releaseChecks.close();
-        const collectionClosed = releaseCollection!.close();
+        const collectionClosed = releaseCollection?.close();
         // A request already preparing a launch must not create another child
         // after cleanup has taken its inventory of daemon-owned terminals.
         ptys.beginShutdown();
@@ -1142,12 +1179,20 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           stopPush();
           controlInfo = null;
           authority.dispose();
-          await closeControl();
+          // Windows: the control pipe is the home's single-instance lock, so it
+          // closes only once SQLite has (below). A successor never opens the
+          // database beside this daemon, and meanwhile every request is
+          // answered `unavailable`. POSIX keeps its order.
+          if (platform !== 'win32') await closeControl();
           await catalogue.dispose();
           stopTranscriptContinuity();
           transcriptFollowers.dispose();
-          compilation.dispose();
-          await notebooks.dispose();
+          // POSIX disposes of both here. Windows begins their stops here and
+          // waits for them, within one bound, alongside the PTYs' teardown.
+          const executionsSettled = await beginExecutionStops({
+            compilation: () => compilation.dispose(),
+            notebooks: () => notebooks.dispose(),
+          });
           onboarding.dispose();
           await runtimeControls.close();
           await shutdownClosed;
@@ -1168,6 +1213,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
             }
             await new Promise((r) => setTimeout(r, 25));
           }
+          // Windows: what the consoles still held is ended, and the compile
+          // and kernel stops have been carried out (both at once on POSIX).
+          await Promise.all([ptys.settleTeardowns(5000), executionsSettled()]);
           await ptys.closeTerminalStates();
           logs.closeAll();
           // Proxied WebSocket sockets (client + outbound upstream) are not covered
@@ -1196,10 +1244,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
             checkpoint && ((controller) => checkpoint.commit(controller)),
           );
           db.close();
+          if (platform === 'win32') await closeControl();
         })();
         return stopping;
       },
     };
+    stopDaemon = () => running.stop();
+    if (shutdownRequested) requestShutdown!();
+    return running;
   } catch (err) {
     admission.close();
     terminalIO.close();

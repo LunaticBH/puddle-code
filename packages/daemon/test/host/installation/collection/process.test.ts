@@ -52,6 +52,7 @@ throw new Error('Expected the fixture to crash after quarantine');`,
       external: ['node-pty', 'better-sqlite3'],
       alias: {
         '@puddle/shared/node/host-control': join(root, 'packages/shared/src/node/host-control.ts'),
+        '@puddle/shared/node/platform': join(root, 'packages/shared/src/node/platform.ts'),
         '@puddle/shared/node': join(root, 'packages/shared/src/node/security.ts'),
         '@puddle/shared': join(root, 'packages/shared/src/index.ts'),
       },

@@ -23,6 +23,7 @@ import {
 import {
   clients,
   controllers,
+  fixtureLine,
   launchOwner,
   prepare,
   setup,
@@ -122,7 +123,10 @@ it('commits native switches before binding, fences stale mutations and recovers 
       term: 'agent',
       generation: main.generation,
       source: 'human',
-      data: "stty -echo; retained=alive; printf 'ready-%s\\n' binding\n",
+      data: fixtureLine(
+        "stty -echo; retained=alive; printf 'ready-%s\\n' binding\n",
+        "globalThis.retained = 'alive'; console.log('ready-' + 'binding')",
+      ),
     });
     await waitForSnapshot(client, main.generation, 'ready-binding');
     await signal('second');
@@ -135,7 +139,7 @@ it('commits native switches before binding, fences stale mutations and recovers 
         term: 'agent',
         generation: main.generation,
         source: 'human' as const,
-        data: 'retained=wrong\n',
+        data: fixtureLine('retained=wrong\n', "globalThis.retained = 'wrong'"),
       },
       { t: 'resize' as const, term: 'agent', generation: main.generation, cols: 20, rows: 5 },
       { t: 'kill-terminal' as const, term: 'agent', generation: main.generation },
@@ -152,12 +156,19 @@ it('commits native switches before binding, fences stale mutations and recovers 
       });
     // Knowing the current segment is insufficient: the placement needs a committed binding.
     await expect(
-      client.request({ t: 'stop', placement: { segment_id: current.id, session_id: initial.id } }),
+      client.request({
+        t: 'stop',
+        placement: { segment_id: current.id, session_id: initial.id },
+      }),
     ).rejects.toMatchObject({ code: 'stale_placement' });
     await expect(
       client.request({
         t: 'bind-placement',
-        binding: { segment_id: current.id, session_id: initial.id, through: current.start_cursor },
+        binding: {
+          segment_id: current.id,
+          session_id: initial.id,
+          through: current.start_cursor,
+        },
       }),
     ).rejects.toMatchObject({ code: 'stale_placement' });
 
@@ -328,7 +339,10 @@ it('commits native switches before binding, fences stale mutations and recovers 
       term: 'agent',
       generation: main.generation,
       source: 'human',
-      data: 'printf \'retained-%s\\n\' "$retained"\n',
+      data: fixtureLine(
+        'printf \'retained-%s\\n\' "$retained"\n',
+        "console.log('retained-' + globalThis.retained)",
+      ),
     });
     await waitForSnapshot(next, main.generation, 'retained-alive');
   } finally {

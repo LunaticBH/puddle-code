@@ -101,56 +101,61 @@ it('collects only ended bindings, preserves live claims and retries failed compl
   }
 });
 
-it('keeps unconfirmed supervisor removal pending across controller replacement', async () => {
-  const f = runtimeDatabase();
-  f.runtimes.finish(f.binding.runtime_id, 'exited', () => {});
-  const store = new RuntimeServiceCleanupStore(f.db);
-  let absent = false;
-  let bootouts = 0;
-  const run: CompilationCommandRunner = async (command) => {
-    if (command.args[0] === 'bootout') bootouts++;
-    return { exitCode: command.args[0] === 'print' && absent ? 113 : 0, stdout: '', stderr: '' };
-  };
-  const record = await startRuntimeService(f.home, f.launch.identity, {
-    kind: 'launchd',
-    nodePath: process.execPath,
-    entryPath: process.execPath,
-    run,
-  });
-  const createCleanup = () =>
-    new RuntimeServiceCleanup({
-      home: f.home,
-      store,
-      reconciler: f.reconciler,
-      remove: (home, identity) => removeRuntimeService(home, identity, run),
+// Windows: POSIX only. systemd and launchd registration needs a POSIX host user
+// (process.getuid); Windows owners use the supervisor (windows-launch.test.ts).
+it.skipIf(process.platform === 'win32')(
+  'keeps unconfirmed supervisor removal pending across controller replacement',
+  async () => {
+    const f = runtimeDatabase();
+    f.runtimes.finish(f.binding.runtime_id, 'exited', () => {});
+    const store = new RuntimeServiceCleanupStore(f.db);
+    let absent = false;
+    let bootouts = 0;
+    const run: CompilationCommandRunner = async (command) => {
+      if (command.args[0] === 'bootout') bootouts++;
+      return { exitCode: command.args[0] === 'print' && absent ? 113 : 0, stdout: '', stderr: '' };
+    };
+    const record = await startRuntimeService(f.home, f.launch.identity, {
+      kind: 'launchd',
+      nodePath: process.execPath,
+      entryPath: process.execPath,
+      run,
     });
-  const cleanup = createCleanup();
-  try {
-    await cleanup.flush();
-    expect(bootouts).toBe(1);
-    expect(store.pending()).toHaveLength(1);
-    expect(readRuntimeJson(join(f.directory, 'supervisor.json'))).toEqual(record);
-    await cleanup.close();
-    const replacement = createCleanup();
-    try {
-      // The already accepted unload finishes later. A new controller observes it.
-      absent = true;
-      await replacement.flush();
-      expect(store.pending()).toEqual([]);
-      expect(bootouts).toBe(1);
-      expect(readRuntimeJson(join(f.directory, 'supervisor.json'))).toEqual({
-        ...record,
-        state: 'removed',
+    const createCleanup = () =>
+      new RuntimeServiceCleanup({
+        home: f.home,
+        store,
+        reconciler: f.reconciler,
+        remove: (home, identity) => removeRuntimeService(home, identity, run),
       });
+    const cleanup = createCleanup();
+    try {
+      await cleanup.flush();
+      expect(bootouts).toBe(1);
+      expect(store.pending()).toHaveLength(1);
+      expect(readRuntimeJson(join(f.directory, 'supervisor.json'))).toEqual(record);
+      await cleanup.close();
+      const replacement = createCleanup();
+      try {
+        // The already accepted unload finishes later. A new controller observes it.
+        absent = true;
+        await replacement.flush();
+        expect(store.pending()).toEqual([]);
+        expect(bootouts).toBe(1);
+        expect(readRuntimeJson(join(f.directory, 'supervisor.json'))).toEqual({
+          ...record,
+          state: 'removed',
+        });
+      } finally {
+        await replacement.close();
+      }
     } finally {
-      await replacement.close();
+      await cleanup.close();
+      await f.reconciler.close();
+      f.db.close();
     }
-  } finally {
-    await cleanup.close();
-    await f.reconciler.close();
-    f.db.close();
-  }
-});
+  },
+);
 
 it('queues previously ended owners when upgrading without claiming cleanup already happened', async () => {
   const f = runtimeDatabase();

@@ -6,6 +6,10 @@ export default defineConfig({
       '@puddle/shared/node/host-control': fileURLToPath(
         new URL('../shared/src/node/host-control.ts', import.meta.url),
       ),
+      // Before '@puddle/shared/node', whose prefix would otherwise capture it.
+      '@puddle/shared/node/platform': fileURLToPath(
+        new URL('../shared/src/node/platform.ts', import.meta.url),
+      ),
       '@puddle/shared/node': fileURLToPath(
         new URL('../shared/src/node/security.ts', import.meta.url),
       ),

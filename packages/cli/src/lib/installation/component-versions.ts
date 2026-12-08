@@ -8,6 +8,11 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
+  readSelector,
+  WindowsSelectorError,
+  type WindowsSelector,
+} from '@puddle/shared/node/platform';
+import {
   PROTOCOL_VERSION,
   parseHostReleaseVersion,
   parseLegacyHostVersion,
@@ -247,7 +252,18 @@ export function recordDesktopInstallation(
   }
 }
 
-function selectedRelease(home: string, selector: string): string | undefined {
+function selectedRelease(home: string, selector: WindowsSelector): string | undefined {
+  // Windows selectors are junctions read through readSelector (stage 4 plan,
+  // S4-5 and S4-9). A selector being changed reads as unknown. Anything else
+  // readSelector does not accept (a fork-era fixed-version junction, a plain
+  // link) still reads through its target as before, so its version is shown.
+  if (process.platform === 'win32') {
+    try {
+      return readSelector(home, selector).path;
+    } catch (err) {
+      if (err instanceof WindowsSelectorError && err.code === 'unavailable') return undefined;
+    }
+  }
   try {
     return realpathSync(join(home, 'bin', selector));
   } catch {

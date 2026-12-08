@@ -37,6 +37,7 @@ import { pinRuntimeShellHooks } from '../execution/shell-hooks.js';
 import type { ShellHooks } from '../../pty/shell-hooks.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
 import { selectRuntimeSupervisor } from './lifetime.js';
+import type { WindowsSupervisorClient } from './windows.js';
 import { reserveRuntimeLaunchMemory } from '../resources/host/bootstrap.js';
 import { acquireHuddleRecoverySource } from '../huddle/recovery/source.js';
 import { resolveHuddleRuntimeRelease } from '../huddle/control/release.js';
@@ -74,6 +75,16 @@ export type RuntimeLaunchConfiguration = {
   kind?: RuntimeSupervisor['kind'];
   /** Supervisor command runner; isolated integration tests supply a fake supervisor. */
   run?: CompilationCommandRunner;
+  /** The host platform; process.platform by default. */
+  platform?: NodeJS.Platform;
+  /** Windows: the resident supervisor's pipe client; isolated tests supply one. */
+  supervisor?: WindowsSupervisorClient;
+  /** Kind `detached`: replaces the WMI dispatch; only isolated fixtures supply one. */
+  dispatchDetached?: (
+    home: string,
+    record: RuntimeSupervisor,
+    environment?: NodeJS.ProcessEnv,
+  ) => Promise<void>;
 } & (
   | {
       /** Read the independent runtime selector for every new launch. */
@@ -130,7 +141,20 @@ export class RuntimeLauncher {
     return true;
   }
 
+  /**
+   * No stage of the Windows port runs huddle owners yet: refuse a launch or a
+   * recovery before anything is dispatched or connected to.
+   */
+  private refuseWindowsHuddle(): void {
+    if ((this.configuration.platform ?? process.platform) === 'win32')
+      throw ApiError.conflict(
+        'huddle_runtime_unavailable',
+        'Huddles are not available on Windows hosts yet',
+      );
+  }
+
   selectedHuddleRelease() {
+    this.refuseWindowsHuddle();
     if (!('installed' in this.configuration))
       throw ApiError.conflict(
         'huddle_runtime_unavailable',
@@ -161,6 +185,7 @@ export class RuntimeLauncher {
   async checkHuddleAvailable() {
     this.assertUnfenced();
     this.admission.assertOpen();
+    this.refuseWindowsHuddle();
     const lifetime = await this.lifetime();
     const selected = this.selectedHuddleRelease();
     this.admission.assertOpen();
@@ -177,6 +202,7 @@ export class RuntimeLauncher {
     options: { autoStartOnly?: boolean; after?: 'owner-crash'; automatic?: boolean } = {},
   ): Promise<void> {
     return this.admit(async () => {
+      this.refuseWindowsHuddle();
       const lifetime = await this.lifetime();
       const selected = this.selectedHuddleRelease();
       const { autoStartOnly = false, automatic = false } = options;
@@ -272,6 +298,7 @@ export class RuntimeLauncher {
 
   launchHuddle(sessionId: string, options: HuddleLaunchOptions): Promise<void> {
     return this.admit(async () => {
+      this.refuseWindowsHuddle();
       const lifetime = await this.lifetime();
       const selected = this.selectedHuddleRelease();
       await launchHuddleOwner(
@@ -289,7 +316,10 @@ export class RuntimeLauncher {
   private async supervisor(): Promise<RuntimeSupervisor['kind']> {
     if (this.configuration.kind !== undefined) return this.configuration.kind;
     try {
-      return await selectRuntimeSupervisor(this.deps.home, this.configuration.run);
+      return await selectRuntimeSupervisor(this.deps.home, this.configuration.run, {
+        platform: this.configuration.platform,
+        supervisor: this.configuration.supervisor,
+      });
     } catch {
       throw new ApiError(
         503,

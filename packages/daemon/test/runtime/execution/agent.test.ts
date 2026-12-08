@@ -15,6 +15,7 @@ import { readRuntimeJournal } from '../../../src/runtime/state/journal.js';
 import {
   clients,
   controllers,
+  fixtureLine,
   launchOwner,
   launchOwnerWhenAvailable,
   prepare,
@@ -77,7 +78,10 @@ describe('runtime-owned provider resources', () => {
       term: 'agent',
       generation: term.generation,
       source: 'human',
-      data: '"$PUDDLE_AGENT_HELPER_NODE" "$PUDDLE_AGENT_HELPER_DIR/puddle-signal.mjs"; printf \'captured-%s\\n\' "$CAPTURED_FOR_TEST"\n',
+      data: fixtureLine(
+        '"$PUDDLE_AGENT_HELPER_NODE" "$PUDDLE_AGENT_HELPER_DIR/puddle-signal.mjs"; printf \'captured-%s\\n\' "$CAPTURED_FOR_TEST"\n',
+        "process.stdout.write(require('node:child_process').spawnSync(process.env.PUDDLE_AGENT_HELPER_NODE, [require('node:path').join(process.env.PUDDLE_AGENT_HELPER_DIR, 'puddle-signal.mjs')]).stdout.toString()); console.log('captured-' + process.env.CAPTURED_FOR_TEST)",
+      ),
     });
     await waitForSnapshot(client, term.generation, 'pinned-runtime-helper');
     await waitForSnapshot(client, term.generation, 'captured-seed');
@@ -247,7 +251,10 @@ describe('runtime-owned provider resources', () => {
           term: 'agent',
           generation: term.generation,
           source: 'human',
-          data: "stty -echo; printf 'fallback-running\\n'\n",
+          data: fixtureLine(
+            "stty -echo; printf 'fallback-running\\n'\n",
+            "console.log('fallback-' + 'running')",
+          ),
         });
         await waitForSnapshot(client, term.generation, 'fallback-running');
       }

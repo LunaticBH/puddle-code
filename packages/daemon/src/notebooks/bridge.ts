@@ -3,6 +3,36 @@ import { NOTEBOOK_CELL_BRIDGE } from './cell-bridge.js';
 import { NOTEBOOK_WIDGET_BRIDGE } from './widget-bridge.js';
 
 /**
+ * Removes the bridge's private runtime directory (the pinned kernelspec and
+ * the kernel's connection file, which holds its ports and HMAC key). On
+ * Windows a kernel still exiting may hold kernel.json open for a moment, and
+ * the first cleanup() has already detached the directory's finaliser, so
+ * nothing would remove it later: the removal is retried for about a second.
+ * POSIX keeps the single attempt and its error. Its own snippet so a test can
+ * run it without Jupyter.
+ */
+export const NOTEBOOK_RUNTIME_CLEANUP = String.raw`
+import shutil
+
+async def remove_runtime(runtime):
+    try:
+        runtime.cleanup()
+        return
+    except OSError:
+        if sys.platform != 'win32':
+            raise
+    for _ in range(10):
+        await asyncio.sleep(0.1)
+        try:
+            shutil.rmtree(runtime.name)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            pass
+`;
+
+/**
  * Installed Jupyter owns wire messages and language kernels. This small private
  * bridge keeps its KernelManager alive independently of notebook executions.
  * Passed through stdin to Python: no generated module or shell command.
@@ -166,7 +196,7 @@ async def shutdown():
         client.stop_channels()
     manager = None
     emit({'event': 'stopped'})
-    runtime.cleanup()
+    await remove_runtime(runtime)
 
 async def monitor():
     while not closing:
@@ -182,6 +212,7 @@ async def start_request(message):
     except Exception as error:
         emit({'id': message['id'], 'error': str(error)})
 
+${NOTEBOOK_RUNTIME_CLEANUP}
 ${NOTEBOOK_CELL_BRIDGE}
 ${NOTEBOOK_INTELLIGENCE_BRIDGE}
 ${NOTEBOOK_WIDGET_BRIDGE}

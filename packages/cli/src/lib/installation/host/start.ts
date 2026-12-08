@@ -1,4 +1,5 @@
 import { hostShutdownRestoreResultSchema, type HostShutdownRestoreResult } from '@puddle/shared';
+import { windowsOps } from '../../host/windows/ops.js';
 import { hostPaths } from '../../paths.js';
 import type { Transport } from '../../transport/transport.js';
 import { waitForStartedDaemon, waitForInspectedDaemon } from '../../auth/readiness.js';
@@ -34,16 +35,22 @@ async function startSelectedDaemon<T>(
   logger?: Logger,
   onConnectorRestore?: OnConnectorRestore,
 ): Promise<T> {
+  const windows = windowsOps(transport);
   try {
-    const started = await transport.exec(
-      `${hostPaths.current}/bin/node ${hostPaths.current}/daemon/host-update.mjs ` +
-        `--home ${hostPaths.home} --start-daemon`,
-      { timeoutMs: 120_000 },
-    );
-    const restore = started.code === 0 ? readConnectorRestore(started.stdout) : null;
-    if (restore) {
-      if (logger) reportConnectorRestore(transport, restore, logger);
-      onConnectorRestore?.(restore);
+    // Windows: the same helper mode, as argv to the selected release's node.exe.
+    // Shut down keeps no connector journal there, so there is no restore to read.
+    if (windows) await windows.startSelectedDaemon();
+    else {
+      const started = await transport.exec(
+        `${hostPaths.current}/bin/node ${hostPaths.current}/daemon/host-update.mjs ` +
+          `--home ${hostPaths.home} --start-daemon`,
+        { timeoutMs: 120_000 },
+      );
+      const restore = started.code === 0 ? readConnectorRestore(started.stdout) : null;
+      if (restore) {
+        if (logger) reportConnectorRestore(transport, restore, logger);
+        onConnectorRestore?.(restore);
+      }
     }
   } catch {
     // A failed channel may have lost a successful supervisor reply. Observe once

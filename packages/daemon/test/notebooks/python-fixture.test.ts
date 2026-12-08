@@ -7,6 +7,9 @@ import { runCompilationCommand } from '../../src/compilation/process.js';
 import { notebookPythonEnvironment } from '../helpers/notebooks/python.js';
 
 const python = findCodeExecutable(['python3', 'python']);
+/** A venv's interpreter: `Scripts\python.exe` on Windows, `bin/python` elsewhere. */
+const interpreter = (venv: string) =>
+  join(venv, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 
 it.skipIf(!python)(
   'makes source-venv packages available while preserving the selected prefix',
@@ -20,7 +23,7 @@ it.skipIf(!python)(
       args: ['-m', 'venv', '--without-pip', source],
       cwd: root,
     });
-    const sourcePython = join(source, 'bin/python');
+    const sourcePython = interpreter(source);
     const packages = await runCompilationCommand({
       file: sourcePython,
       args: ['-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'],
@@ -32,7 +35,7 @@ it.skipIf(!python)(
     );
     await notebookPythonEnvironment(sourcePython, selected);
     const result = await runCompilationCommand({
-      file: join(selected, 'bin/python'),
+      file: interpreter(selected),
       args: [
         '-I',
         '-c',

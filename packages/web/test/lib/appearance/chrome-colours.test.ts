@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error build-time JavaScript guard
-import { chromeColourViolations } from '../../../scripts/check-chrome-colours.mjs';
+import { chromeColourViolations, toPosixPath } from '../../../scripts/check-chrome-colours.mjs';
 
 describe('application chrome colour guard', () => {
   it.each([
@@ -20,5 +20,16 @@ describe('application chrome colour guard', () => {
     ['x.css', '/* background: #fff */ button { background: var(--bg-base); }'],
   ])('permits semantic colours and commentary in %s', (name, source) => {
     expect(chromeColourViolations(source, name)).toHaveLength(0);
+  });
+});
+
+describe('chrome colour guard paths', () => {
+  it('normalises win32 separators so the tokens.css exemption matches', () => {
+    expect(toPosixPath('packages\\web\\src\\styles\\tokens.css', '\\')).toBe(
+      'packages/web/src/styles/tokens.css',
+    );
+  });
+  it('leaves posix paths untouched', () => {
+    expect(toPosixPath('packages/web/src/x.css', '/')).toBe('packages/web/src/x.css');
   });
 });

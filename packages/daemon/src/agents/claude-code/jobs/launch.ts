@@ -3,7 +3,9 @@ import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { listWindowsProcesses, type WindowsProcessSource } from '@puddle/shared/node/platform';
 import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../../adapter.js';
+import { ApiError } from '../../../http/errors.js';
 import { AgentLaunchError } from '../../launch-error.js';
 import { interactiveResource } from '../../interactive/control.js';
 import { claudeJobRequest, inspectClaudeDaemon, type ClaudeDaemon } from './control.js';
@@ -21,15 +23,98 @@ function ended(pid: number | null): boolean {
   }
 }
 
+const TERMINAL_STATES = ['done', 'failed', 'stopped'];
+
+/** A finished job whose recorded process has gone: its transcript resumes normally. */
+function finished(job: ObservedClaudeJob): boolean {
+  return TERMINAL_STATES.includes(job.state) && ended(job.pid);
+}
+
+/**
+ * Slack between the job's reported start and its process's creation time:
+ * a holder of the pid created later than this is another process.
+ */
+const WINDOWS_PID_REUSE_SLACK_MS = 10_000;
+/** Before this a `startedAt` is not a Unix millisecond time, so it tells nothing. */
+const PLAUSIBLE_STARTED_AT_MS = 1e12;
+
+/**
+ * `finished` on a Windows host, where pids are reused quickly: a finished
+ * job's last reported pid counts as gone when no process holds it, or when
+ * its holder was created after the job started (plus slack), so is another
+ * process. Without a usable start time or process table the pid is presumed
+ * still the job's, and the job is refused as live.
+ */
+async function finishedOnWindows(
+  job: ObservedClaudeJob,
+  processes: WindowsProcessSource,
+): Promise<boolean> {
+  if (!TERMINAL_STATES.includes(job.state)) return false;
+  if (job.pid === null) return true;
+  if (!Number.isFinite(job.startedAt) || job.startedAt < PLAUSIBLE_STARTED_AT_MS) return false;
+  let table;
+  try {
+    table = await processes({ fresh: true });
+  } catch {
+    return false;
+  }
+  const holder = table.find((entry) => entry.pid === job.pid);
+  if (!holder) return true;
+  return (
+    holder.createdAtMs !== null && holder.createdAtMs > job.startedAt + WINDOWS_PID_REUSE_SLACK_MS
+  );
+}
+
+/**
+ * Windows refuses to attach a live Claude background job. Attachment speaks
+ * to Claude's own supervisor over Unix sockets, and which transport Claude
+ * uses for it on Windows has not been verified. A finished job still resumes
+ * as an ordinary transcript.
+ */
+const WINDOWS_JOB_REFUSAL = 'Claude background jobs are not supported on Windows hosts yet';
+function windowsJobRefusal(): AgentLaunchError {
+  return new AgentLaunchError(WINDOWS_JOB_REFUSAL);
+}
+
+/**
+ * The runtime protocol an existing native job needs (the adapter's
+ * `resumeRuntimeProtocol`). The daemon asks before any launch intent, so on
+ * Windows a live job is refused here, ahead of the owner's own check in
+ * prepareClaudeJob, as the existing `spawn_failed` error so the caller reads
+ * the reason (the session returns to exited before any launch intent). POSIX
+ * is unchanged.
+ */
+export async function claudeJobRuntimeProtocol(
+  configDir: string,
+  ref: string,
+  platform: NodeJS.Platform = process.platform,
+  processes: WindowsProcessSource = listWindowsProcesses,
+): Promise<{ major: number; minor: number } | null> {
+  const job = await inspectClaudeJob(configDir, ref);
+  if (!job) return null;
+  if (platform === 'win32') {
+    if (await finishedOnWindows(job, processes)) return null;
+    throw new ApiError(500, 'spawn_failed', WINDOWS_JOB_REFUSAL);
+  }
+  return job.pid !== null || !TERMINAL_STATES.includes(job.state) ? { major: 1, minor: 1 } : null;
+}
+
 /** Attach one existing native worker; never resume its transcript beside it. */
 export async function prepareClaudeJob(
   context: LifecycleLaunchContext,
+  platform: NodeJS.Platform = process.platform,
+  processes: WindowsProcessSource = listWindowsProcesses,
 ): Promise<LifecycleLaunchResource | null> {
   if (!context.resumeRef) return null;
   try {
     let job = await inspectClaudeJob(context.account.config_dir, context.resumeRef, context.env);
     if (!job) return null;
-    const terminal = () => ['done', 'failed', 'stopped'].includes(job!.state) && ended(job!.pid);
+    // Before Claude's supervisor or any Unix socket is touched.
+    if (platform === 'win32') {
+      if (await finishedOnWindows(job, processes)) return null;
+      throw windowsJobRefusal();
+    }
+    const terminal = () => finished(job!);
     // A completed public native inspection with no remaining process is a
     // normal transcript resume, including when its idle supervisor has exited.
     if (terminal()) return null;

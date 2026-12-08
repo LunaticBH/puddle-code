@@ -1,14 +1,60 @@
 import { spawn } from 'node:child_process';
 import type { RuntimeSupervisor } from '@puddle/shared';
 import { runCompilationCommand, type CompilationCommandRunner } from '../../compilation/process.js';
+import { createWindowsProcess, type WindowsTaskOptions } from '@puddle/shared/node/platform';
+import { inheritedJob, type InheritedJob } from '../../pty/conpty-jobs.js';
+import { windowsCommandLine } from '../../pty/pty-spawn.js';
+
+/** Seams of a Windows detached dispatch; production asks WMI. */
+export interface DetachedDispatchOptions {
+  platform?: NodeJS.Platform;
+  /** createWindowsProcess by default; tests capture the command line. */
+  createProcess?: (
+    commandLine: string,
+    directory: string,
+    opts?: WindowsTaskOptions,
+  ) => Promise<number>;
+}
+
+/**
+ * The command line WMI hands CreateProcess for a detached Windows owner: the
+ * programme always quoted (CreateProcess must not search for it), then each
+ * argument quoted as libuv quotes it (pty-spawn.ts).
+ */
+export function detachedRuntimeCommandLine(home: string, record: RuntimeSupervisor): string {
+  const program = record.node_path;
+  if (program.includes('"')) throw new Error('Invalid runtime executable path');
+  return `"${program}" ${windowsCommandLine([
+    record.entry_path,
+    '--home',
+    home,
+    '--runtime',
+    record.identity.runtime_id,
+  ])}`;
+}
 
 /** Dispatch only. Authenticated adoption establishes readiness, never the spawn event. */
 export async function dispatchDetachedRuntime(
   home: string,
   record: RuntimeSupervisor,
   environment?: NodeJS.ProcessEnv,
+  options: DetachedDispatchOptions = {},
 ): Promise<void> {
+  if ((options.platform ?? process.platform) === 'win32') {
+    // A detached libuv child stays in every job its launcher is in, and a job
+    // that kills on close would end the owner with the daemon. WMI creates the
+    // process outside the daemon's jobs (stage 2 plan, S2-9). It starts with
+    // the user's default environment rather than `environment`; the launch
+    // record carries what terminals need. A refusal refuses the launch, never
+    // falling back to a spawn that would share the daemon's lifetime.
+    await (options.createProcess ?? createWindowsProcess)(
+      detachedRuntimeCommandLine(home, record),
+      home,
+    );
+    return;
+  }
   await new Promise<void>((resolve, reject) => {
+    // windows-hide-exempt: POSIX only (Windows owners start through WMI above, hidden)
     const child = spawn(
       record.node_path,
       [record.entry_path, '--home', home, '--runtime', record.identity.runtime_id],
@@ -46,4 +92,26 @@ export async function requireIndependentProcessGroup(
     Number(result.stdout.trim()) !== process.pid
   )
     throw new Error('Runtime is not in its own process group');
+}
+
+/**
+ * The Windows counterpart of requireIndependentProcessGroup for a
+ * `host_session` owner (stage 2 plan, S2-7): Windows has no hang-up or
+ * process group, but a process in a job that kills on close ends when that
+ * job's last handle closes, which is how a launcher's end would take the
+ * owner with it (libuv's own job for every non-detached child, a terminal's
+ * or a CI runner's job). The ConPTY helper, started detached, reads the job
+ * this process was started in (conpty-jobs.ts, `inheritedJob`). It fails
+ * closed: an unknown answer (no helper, no answer, or a job the helper cannot
+ * show is this process's) refuses, as a kill-on-close job does. Only one job
+ * is read, so this proves no more than that job's lifetime, as the process
+ * group check proves no more than separation from the launching group.
+ * Windows only; the job reader is injectable for tests.
+ */
+export async function requireNoKillOnCloseJob(
+  readJob: () => Promise<InheritedJob | null> = () => inheritedJob(),
+): Promise<void> {
+  const job = await readJob();
+  if (job === null) throw new Error('Runtime job is unknown, so it may end with its launcher');
+  if (job.killOnClose) throw new Error('Runtime is in a job that ends it with its launcher');
 }

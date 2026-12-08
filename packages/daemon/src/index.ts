@@ -7,7 +7,9 @@ import {
   hostReleaseCapabilities,
   daemonRuntimeCapabilities,
 } from '@puddle/shared';
+import { disableCurrentDirectorySearch } from '@puddle/shared/node/platform';
 import { startDaemon } from './daemon.js';
+import { alreadyActiveExit } from './security/control.js';
 import { DATABASE_SCHEMA_VERSION } from './db/migrations/index.js';
 
 // Inlined by esbuild in release tarballs (scripts/build-tarball.mjs); dev tsc
@@ -55,6 +57,10 @@ if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535))
   process.exit(1);
 }
 
+// Windows: a name that reaches spawn unresolved never runs from a worktree.
+// Terminals and other user programmes restore the search (pty-spawn.ts).
+disableCurrentDirectorySearch();
+
 const started: { daemon?: Awaited<ReturnType<typeof startDaemon>> } = {};
 let exitRequested = false;
 /** A Shut down of a daemon no service manager supervises runs the same close as SIGTERM. */
@@ -69,6 +75,23 @@ const daemon = await startDaemon({
   version,
   ...(port !== undefined ? { port } : {}),
   exit: exitOnRequest,
+  // Windows only (28.62): the host-control `shutdown` request. The daemon has
+  // stopped as it does on SIGTERM; independent runtimes keep running.
+  onShutdown: (error) => {
+    if (error !== undefined) {
+      console.error(`shutdown requested over host control failed: ${String(error)}`);
+      process.exit(1);
+    }
+    console.log('shutdown requested over host control (independent runtimes remain running)');
+    process.exit(0);
+  },
+}).catch((error: unknown) => {
+  // Windows: another process serves this home's host pipe. The status tells a
+  // supervisor never to compete, rather than a crash to restart.
+  const status = alreadyActiveExit(error);
+  if (status === undefined) throw error;
+  console.error(`${(error as Error).message}: another process serves this home`);
+  process.exit(status);
 });
 started.daemon = daemon;
 console.log(`puddled ${version} listening on http://127.0.0.1:${daemon.port}`);

@@ -33,7 +33,9 @@ it('records turn identity before dispatch, recovers a lost acknowledgement and r
     await expect(
       f.turns.ask(f.binding.runtime_id, f.scope, 'once only', new AbortController().signal),
     ).rejects.toMatchObject({ code: 'operation_already_dispatched' });
-    expect(readRuntimeJson(join(f.home, `${f.session.id}.turns.json`))).toMatchObject({ count: 1 });
+    expect(readRuntimeJson(join(f.home, `${f.session.id}.turns.json`))).toMatchObject({
+      count: 1,
+    });
   } finally {
     await f.close();
   }
@@ -166,7 +168,11 @@ it('rejects a full unread result store before dispatching another provider promp
   try {
     const binding = f.runtimes.get(f.binding.runtime_id)!;
     for (let turn = 1; turn <= 128; turn++) {
-      f.reconciler.observations.saveTurn(binding, { turn, expected_ref: null, status: 'running' });
+      f.reconciler.observations.saveTurn(binding, {
+        turn,
+        expected_ref: null,
+        status: 'running',
+      });
       f.reconciler.observations.saveTurn(binding, {
         turn,
         expected_ref: null,

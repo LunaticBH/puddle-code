@@ -36,13 +36,21 @@ import { openHostTransport } from '../lib/transport/open.js';
 import { CliError, type Logger } from '../lib/types.js';
 import { upgradeDaemon } from '../lib/installation/upgrade.js';
 import { upgradeHostComponent } from '../lib/installation/host/upgrade.js';
-import { restoreInstalledDaemon } from '../lib/installation/host/restore.js';
+import {
+  restoreInstalledDaemon,
+  windowsRemovalRecorded,
+} from '../lib/installation/host/restore.js';
 import { cliVersion, pinnedDaemonVersion } from '../lib/version.js';
 import type { Command, Component } from './args.js';
 import { terminateFrontend } from './detach.js';
 import { ask, confirm } from './prompt.js';
 import { hasPersistentHostInstallation } from '../lib/installation/host/presence.js';
 import { removePersistentDaemonCmd } from './manage-host-removal.js';
+import {
+  refuseManagedWindowsUpdate,
+  windowsOps,
+  type WindowsHostOps,
+} from '../lib/host/windows/ops.js';
 
 /**
  * `puddle install / upgrade / remove` — component management (SPEC §10).
@@ -99,6 +107,8 @@ export async function runInstall(
 
   const transport = await openHostTransport(cmd.host);
   try {
+    const windows = windowsOps(transport);
+    if (windows) return await runWindowsInstall(cmd, windows, transport, logger);
     const restored = cmd.what === 'daemon' && (await restoreInstalledDaemon(transport, logger));
     const installed = await installedVersion(transport, cmd.what);
     // install = ensure present: an installed daemon with no version named is
@@ -122,6 +132,65 @@ export async function runInstall(
   } finally {
     transport.dispose();
   }
+}
+
+/**
+ * `puddle install` on a Windows host (stage 4 plan, S4-9): the daemon
+ * component only, through the in-process installer. A recorded removal is
+ * restored first (S4-11), as on POSIX: its task re-registered and the
+ * selected daemon started once. The runtime alone and replacing an installed
+ * release are refused here, before anything is written.
+ */
+async function runWindowsInstall(
+  cmd: Extract<Command, { cmd: 'install' }>,
+  windows: WindowsHostOps,
+  transport: Transport,
+  logger: Logger,
+): Promise<number> {
+  if (cmd.what === 'runtime')
+    throw new CliError(
+      'unsupported_platform',
+      'installing the runtime alone is not available on Windows hosts',
+      'puddle install daemon installs the runtime with it',
+    );
+  // Only a home holding removal records asks its helper, including one whose
+  // restoration handed off before its daemon start was lost: one cut short
+  // mid-install may have no usable helper yet, and is finished below.
+  const restored =
+    windowsRemovalRecorded(windows.home) && (await restoreInstalledDaemon(transport, logger));
+  const installed = await windows.installedVersion('daemon');
+  if (installed !== null && (cmd.version === undefined || installed === cmd.version)) {
+    if (restored || (await windows.installationComplete())) {
+      logger.info(
+        `puddled v${installed} is ${restored ? 'ready' : 'already installed'} on ${transport.label}`,
+      );
+      return 0;
+    }
+    // Cut short after `current`: the installer reuses the selected
+    // generation, registers the logon task, writes the marker and starts it.
+    logger.info(`finishing the interrupted installation of puddled v${installed}`);
+    await windows.installDaemon({
+      version: installed,
+      ...(cmd.tarball !== undefined ? { tarball: cmd.tarball } : {}),
+      logger,
+    });
+    return 0;
+  }
+  if (installed !== null)
+    throw new CliError(
+      'unsupported_platform',
+      `puddled v${installed} is installed on ${transport.label}; moving it to v${cmd.version} is an upgrade`,
+      `puddle upgrade daemon@${cmd.version} upgrades a Windows host that has no live work`,
+    );
+  const version =
+    cmd.version ?? (cmd.tarball !== undefined ? undefined : await resolveHostVersion());
+  if (cmd.version !== undefined) pinWarning(logger, cmd.version);
+  await windows.installDaemon({
+    ...(version !== undefined ? { version } : {}),
+    ...(cmd.tarball !== undefined ? { tarball: cmd.tarball } : {}),
+    logger,
+  });
+  return 0;
 }
 
 /** Resolve the version (explicit → tarball-derived → newest), warn, install. */
@@ -159,6 +228,8 @@ async function installRuntimeAt(
   tarball: string | undefined,
   logger: Logger,
 ): Promise<number> {
+  // The runtime alone needs the coordinator's live-owner review (S4-12).
+  refuseManagedWindowsUpdate(transport, 'runtime');
   if (tarball !== undefined && explicit === undefined)
     throw new CliError('bad_arguments', 'A runtime --tarball requires an explicit @version');
   const version = explicit ?? (await resolveHostVersion('runtime'));
@@ -222,8 +293,15 @@ export async function runUpgrade(
   }
 
   const transport = new LocalTransport();
-  const daemonInstalled = (await installedVersion(transport)) !== null;
-  const runtimeInstalled = (await installedVersion(transport, 'runtime')) !== null;
+  const daemonVersion = await localInstalledVersion(transport, 'daemon');
+  const hostUnchecked = daemonVersion === undefined;
+  const daemonInstalled = typeof daemonVersion === 'string';
+  // A Windows daemon upgrade selects its release's runtime with it (S4-12),
+  // and the runtime alone is refused there.
+  const runtimeInstalled =
+    !hostUnchecked &&
+    transport.hostPlatform !== 'win32' &&
+    typeof (await localInstalledVersion(transport, 'runtime')) === 'string';
   if (runtimeInstalled && cmd.tarball !== undefined && cmd.version === undefined)
     throw new CliError('bad_arguments', 'A runtime --tarball requires an explicit @version');
   const desktopInstalled =
@@ -238,11 +316,31 @@ export async function runUpgrade(
       : cmd.version;
   if (daemonInstalled)
     await installDaemonAt(transport, hostVersion, cmd.tarball, logger, cmd.version !== undefined);
+  else if (hostUnchecked)
+    logger.info("this Windows machine's host components cannot be checked yet — skipping them");
   else logger.info('no daemon installed on this machine — skipping (puddle install daemon)');
   if (runtimeInstalled) await installRuntimeAt(transport, cmd.version, cmd.tarball, logger);
   if (desktopInstalled) await setDesktop({ version: cmd.version, verb: 'upgrade' }, logger);
   else if (process.platform === 'darwin') logger.info('no desktop app installed — skipping');
   return upgradeCli(cmd.version, logger);
+}
+
+/**
+ * The local host component's version for a bare upgrade, or undefined when
+ * it cannot be checked. A Windows machine's home is read natively through
+ * its operations (S4-12); an `unsupported_platform` refusal skips the host
+ * components, and the bare upgrade still reaches the CLI step.
+ */
+async function localInstalledVersion(
+  transport: Transport,
+  component: 'daemon' | 'runtime',
+): Promise<string | null | undefined> {
+  try {
+    return await installedVersion(transport, component);
+  } catch (error) {
+    if (error instanceof CliError && error.code === 'unsupported_platform') return undefined;
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -380,6 +478,7 @@ async function installDesktopAppImage(
   });
   logger.info(`installed — run it directly (${target}) or add it to your launcher`);
   // Show the file where it landed; a headless box just skips this.
+  // windows-hide-exempt: Linux only (AppImage install; xdg-open shows the folder)
   const opener = spawn('xdg-open', [dir], { stdio: 'ignore', detached: true });
   opener.on('error', () => undefined);
   opener.unref();
@@ -464,6 +563,16 @@ async function removeDaemonCmd(
       );
       return 0;
     }
+    // A Windows home is removed only by coordinated removal (stage 4 plan,
+    // S4-11). One without its persistent markers is refused here, before any
+    // probe, question, worktree sweep or frontend stop; removeDaemon refuses
+    // too, as a backstop.
+    if (transport.hostPlatform === 'win32')
+      throw new CliError(
+        'unsupported_platform',
+        `${transport.label} runs Windows, whose installations are removed only by coordinated removal`,
+        'a Windows home without its installed release cannot be removed by this command',
+      );
 
     // Best-effort inventory: what this removal interrupts and whose data
     // stays behind. A daemon that is down simply lists as unknown.

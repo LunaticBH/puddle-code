@@ -33,6 +33,8 @@ export class HostUpdateCoordinator {
   constructor(
     private readonly deps: {
       home: string;
+      /** The host platform; process.platform by default. */
+      platform?: NodeJS.Platform;
       operations: HostUpdateOperations;
       inspection: Pick<HostUpdateInspection, 'inspect'> &
         Partial<Pick<HostUpdateInspection, 'prepare'>>;
@@ -98,6 +100,9 @@ export class HostUpdateCoordinator {
             : {}),
         };
       }
+      // Windows hosts have no update worker lifetime (stage 4 plan, S4-8):
+      // every mutation is refused before any claim, stage or ledger write.
+      if ((this.deps.platform ?? process.platform) === 'win32') throw new Unsupported();
       claim = acquireHostClaim(this.deps.home, 'host-update-coordinator');
       requireAuthority();
       if (command.action === 'begin') {

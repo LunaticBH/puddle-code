@@ -17,6 +17,8 @@ afterEach(async () => {
 async function fixture(lost = false) {
   const f = await recoveryWorkerFixture();
   const coordinator = new HostUpdateCoordinator({
+    // A POSIX host: Windows hosts refuse every mutation (S4-8).
+    platform: 'linux',
     home: f.home,
     operations: f.store,
     installedRuntime: () => null,

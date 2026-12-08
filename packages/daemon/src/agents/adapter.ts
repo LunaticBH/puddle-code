@@ -163,6 +163,11 @@ export interface LifecycleLaunchResource {
   control?: AgentControl;
   /** Replacement CLI arguments (for example Codex's `--remote` transport). */
   args: string[];
+  /**
+   * Variables for the terminal driver only, over every other layer (the
+   * Windows headless driver's per-launch token, kept out of its argv).
+   */
+  env?: Record<string, string>;
   /** Sidecar process roots included in runtime port/process ownership. */
   sidecarPids?: number[];
   /** Internal bridge ports excluded from the user-facing port catalogue. */

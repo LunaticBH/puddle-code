@@ -225,7 +225,12 @@ it('keeps native switches on their exact segments without assigning an unadopted
         { event: 'started', segmentId: oldSegment, sessionId: f.launch.identity.session_id },
         { event: 'interrupted', segmentId: oldSegment, sessionId: f.launch.identity.session_id },
         { event: 'started', segmentId: nextSegment, sessionId: null },
-        { event: 'completed', segmentId: nextSegment, sessionId: null, reply: 'new conversation' },
+        {
+          event: 'completed',
+          segmentId: nextSegment,
+          sessionId: null,
+          reply: 'new conversation',
+        },
       ],
     },
   });

@@ -373,6 +373,8 @@ it.each(['verifying', 'recovery_required', 'continuation', 'restart-owners'] as 
     f.deps.port = () => port;
     const observe = vi.fn((operation, nonce) => f.writer.review(operation, nonce));
     const coordinator = new HostUpdateCoordinator({
+      // A POSIX host: Windows hosts refuse every mutation (S4-8).
+      platform: 'linux',
       home: f.home,
       operations: new HostUpdateOperations(f.home),
       inspection: {

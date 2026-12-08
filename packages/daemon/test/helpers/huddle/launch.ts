@@ -97,7 +97,7 @@ export async function huddleLaunchFixture(
     const child = spawn(
       record.node_path,
       [record.entry_path, '--home', f.home, '--runtime', record.identity.runtime_id],
-      { env: environment(f.home), detached: true, stdio: 'ignore' },
+      { env: environment(f.home), detached: true, stdio: 'ignore', windowsHide: true },
     );
     children.push(child);
     await once(child, 'spawn');

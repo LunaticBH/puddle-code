@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import {
   AtomicSlotPool,
   atomicFileIdentity,
+  flushesDirectory,
   requireAtomicFile,
   type AtomicFileIdentity,
   type AtomicFileOptions,
@@ -56,7 +57,7 @@ export class AtomicFileSlots {
         await rename(temporary, file);
         published = true;
         reusable = true;
-        if (this.pool.options.syncDirectory) {
+        if (flushesDirectory(this.pool.options)) {
           const directory = await open(dirname(file), 'r');
           try {
             await directory.sync();

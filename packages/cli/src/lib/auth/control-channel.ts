@@ -2,7 +2,7 @@ import { hostControlHelper } from './host-control-helper.js';
 import { CliError } from '../types.js';
 import { randomUUID } from 'node:crypto';
 import { connect } from 'node:net';
-import { ipcPath, privatePath } from '@puddle/shared/node';
+import { ipcPath, checkIpcEndpoint } from '@puddle/shared/node';
 import {
   CONTROL_MAX_BYTES,
   controlResponseSchema,
@@ -26,7 +26,7 @@ import { requestParticipatingUpdate } from '../host/updates/channel.js';
 export async function openControlChannel(transport: Transport): Promise<Duplex> {
   if (transport.kind === 'local') {
     const path = ipcPath(clientHome(), 'host');
-    privatePath(path);
+    checkIpcEndpoint(path);
     return connect(path);
   }
   if (!transport.openChannel) throw new Error('Transport has no bidirectional control channel');

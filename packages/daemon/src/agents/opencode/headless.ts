@@ -1,3 +1,4 @@
+import { win32 } from 'node:path';
 import type { LifecycleLaunchContext } from '../adapter.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { prepareHeadless } from '../headless/control.js';
@@ -7,13 +8,18 @@ import { record, schemaPrompt, type HeadlessDriver } from '../headless/codec.js'
 export function openCodeDriver(
   context: LifecycleLaunchContext,
   standalone = false,
+  platform: NodeJS.Platform = process.platform,
 ): HeadlessDriver {
   return {
     binary: 'opencode',
     env: Object.fromEntries(
       ['CONFIG', 'DATA', 'CACHE', 'STATE'].map((kind) => [
         `XDG_${kind}_HOME`,
-        `${context.account.config_dir}/${kind.toLowerCase()}`,
+        // Windows joins natively, matching the interactive `env` roots, so
+        // OpenCode never records a mixed `C:\cfg/data` root. POSIX unchanged.
+        platform === 'win32'
+          ? win32.join(context.account.config_dir, kind.toLowerCase())
+          : `${context.account.config_dir}/${kind.toLowerCase()}`,
       ]),
     ),
     command: (ref, prompt, schema) => ({

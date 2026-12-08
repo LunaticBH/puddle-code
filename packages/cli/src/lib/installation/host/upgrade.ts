@@ -2,6 +2,7 @@ import type { HostUpdateOperation, VersionResponse } from '@puddle/shared';
 import { acquireAuthority, acquireHostUpdateAuthority } from '../../auth/connection-authority.js';
 import type { Transport } from '../../transport/transport.js';
 import { silentLogger } from '../../types.js';
+import { refuseManagedWindowsUpdate } from '../../host/windows/ops.js';
 import { installedVersion, type BootstrapOptions, type HostComponent } from '../bootstrap.js';
 import { applyHostUpdate, hostUpdateFailure, type ConfirmHostUpdateInterruption } from './apply.js';
 import { prepareHostUpdate } from './updates.js';
@@ -17,6 +18,9 @@ export async function upgradeHostComponent(
     outgoing?: VersionResponse;
   },
 ): Promise<{ from: string | null; to: string; operation: HostUpdateOperation }> {
+  // Windows hosts have no managed updates (S4-12): refused before the
+  // coordinator is contacted or anything is read.
+  refuseManagedWindowsUpdate(transport, component === 'runtime' ? 'runtime' : 'update');
   const logger = options.logger ?? silentLogger;
   const from = await installedVersion(transport, component);
   const authority = options.outgoing

@@ -2,20 +2,52 @@ import { z } from 'zod';
 import { hostServiceReplacementSchema } from '../supervision.js';
 
 const service = hostServiceReplacementSchema.shape;
-const target = z
+const posixTarget = z
   .object({ kind: service.kind, name: service.name, domain: service.domain })
   .strict();
-const process = target.extend({
-  pid: service.pid,
-  invocation: service.invocation,
-  controlGroup: service.controlGroup,
-});
+/**
+ * A Windows home's supervision (stage 4 plan, S4-11): the per-home logon task
+ * `Puddle <16 hex>` in Task Scheduler's root folder, owned by the user whose
+ * SID is `domain`, which starts the resident supervisor that parents the
+ * daemon and the connector. One service stands for both.
+ */
+const windowsTarget = z
+  .object({
+    kind: z.literal('windows'),
+    name: z.string().regex(/^Puddle [0-9a-f]{16}$/),
+    domain: z
+      .string()
+      .max(184)
+      .regex(/^S-1-\d+(-\d+)+$/),
+  })
+  .strict();
+const target = z.union([posixTarget, windowsTarget]);
+const process = z.union([
+  posixTarget.extend({
+    pid: service.pid,
+    invocation: service.invocation,
+    controlGroup: service.controlGroup,
+  }),
+  // The supervisor, by its pid and creation time (null when it could not read its own).
+  windowsTarget.extend({
+    pid: service.pid,
+    invocation: z.null(),
+    controlGroup: z.null(),
+    created_at_ms: z.number().int().nonnegative().safe().nullable(),
+  }),
+]);
 
 /** Private host evidence only; no browser-selected service names, paths or commands. */
 export const hostRemovalServiceReviewSchema = z
   .object({
     target,
     component: z.enum(['daemon', 'connector']),
+    /**
+     * Windows only: the home's supervision marker. `task`: the recorded source is
+     * the exported task XML. `detached`: no task was ever registered, and the
+     * source is the marker's bytes.
+     */
+    supervision: z.enum(['task', 'detached']).optional(),
     definition: z.string().min(1).max(4096),
     sourceDigest: service.definition_digest,
     definitionDigest: service.definition_digest,
@@ -25,7 +57,21 @@ export const hostRemovalServiceReviewSchema = z
   .superRefine((review, context) => {
     const observed = review.process;
     const expected = review.target;
+    if (expected.kind === 'windows') {
+      if (
+        review.component !== 'daemon' ||
+        review.supervision === undefined ||
+        review.definition !== `\\${expected.name}` ||
+        (observed &&
+          (observed.kind !== 'windows' ||
+            observed.name !== expected.name ||
+            observed.domain !== expected.domain))
+      )
+        context.addIssue({ code: 'custom', message: 'Inconsistent removal service evidence' });
+      return;
+    }
     if (
+      review.supervision !== undefined ||
       (expected.kind === 'systemd'
         ? expected.domain !== null || !expected.name.endsWith('.service')
         : expected.domain === null) ||
@@ -55,6 +101,8 @@ export const hostRemovalServiceActionSchema = z.enum([
   'unregister-delete-daemon',
   'unregister-reload-connector',
   'unregister-reload-daemon',
+  // Windows: the resident supervisor's own shutdown, before its task is deleted.
+  'unregister-shutdown-daemon',
 ]);
 export type HostRemovalServiceAction = z.infer<typeof hostRemovalServiceActionSchema>;
 
@@ -63,6 +111,8 @@ export function hostRemovalUnregisterPlan(
   review: HostRemovalServiceReview,
 ): HostRemovalServiceAction[] {
   const component = review.component;
+  if (review.target.kind === 'windows')
+    return ['unregister-shutdown-daemon', 'unregister-delete-daemon'];
   return review.target.kind === 'systemd'
     ? [
         `unregister-disable-${component}`,
@@ -120,7 +170,12 @@ export const hostRemovalServicesSchema = z
             ),
       ),
     ];
+    // A Windows home has one service (its supervisor) and only the stepwise plan.
+    const windows = record.services.some(({ review }) => review.target.kind === 'windows');
     if (
+      (windows &&
+        (record.services.length !== 1 ||
+          record.actions.some(({ action }) => action === 'unregister-daemon'))) ||
       new Set(components).size !== components.length ||
       !components.includes('daemon') ||
       JSON.stringify(record.actions.map(({ action }) => action)) !== JSON.stringify(plan)

@@ -116,6 +116,7 @@ function defaultUserManagerReachable(env) {
     env,
     stdio: 'ignore',
     timeout: 5000,
+    windowsHide: true,
   });
   return result.status === 0;
 }

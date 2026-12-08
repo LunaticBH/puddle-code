@@ -18,6 +18,7 @@ import { clearLatexDiscoveryCache, discoverLatexToolchain } from '../../src/late
 import { parseLatexDiagnostics } from '../../src/latex/diagnostics.js';
 import { LatexCommandError, type LatexCommandRunner } from '../../src/latex/process.js';
 import { LatexProvider } from '../../src/latex/provider.js';
+import { defaultLatexCommand } from '../../src/latex/compiler.js';
 import { resolveLatexSource, selectDirectEngine, texDirectives } from '../../src/latex/source.js';
 import type { LatexToolchain } from '../../src/latex/toolchain.js';
 import { NO_SESSION } from '../../src/http/routes/worktrees/worktree-shared.js';
@@ -31,24 +32,109 @@ const emptyStores = {
 afterEach(() => clearLatexDiscoveryCache());
 
 describe('LaTeX tool discovery', () => {
-  it('finds executables on PATH and caches the result briefly', () => {
-    const bin = mkdtempSync(join(tmpdir(), 'puddle-tex-bin-'));
-    const latexmk = join(bin, 'latexmk');
-    writeFileSync(latexmk, '#!/bin/sh\nexit 0\n');
-    chmodSync(latexmk, 0o755);
-    let now = 100;
-    const options = {
-      env: { PATH: bin },
-      home: mkdtempSync(join(tmpdir(), 'puddle-tex-home-')),
-      platform: 'linux' as const,
-      now: () => now,
+  // Asserts Unix execute bits, which Windows does not have; covered below for Windows.
+  it.skipIf(process.platform === 'win32')(
+    'finds executables on PATH and caches the result briefly',
+    () => {
+      const bin = mkdtempSync(join(tmpdir(), 'puddle-tex-bin-'));
+      const latexmk = join(bin, 'latexmk');
+      writeFileSync(latexmk, '#!/bin/sh\nexit 0\n');
+      chmodSync(latexmk, 0o755);
+      let now = 100;
+      const options = {
+        env: { PATH: bin },
+        home: mkdtempSync(join(tmpdir(), 'puddle-tex-home-')),
+        platform: 'linux' as const,
+        now: () => now,
+      };
+      expect(discoverLatexToolchain(options).paths.latexmk).toBe(latexmk);
+      chmodSync(latexmk, 0o644);
+      now += 1;
+      expect(discoverLatexToolchain(options).paths.latexmk).toBe(latexmk);
+      now += 31_000;
+      expect(discoverLatexToolchain(options).paths.latexmk).toBeUndefined();
+    },
+  );
+
+  it('completes Windows tool names and searches MiKTeX, TeX Live and TinyTeX defaults', () => {
+    const root = mkdtempSync(join(tmpdir(), 'puddle-tex-windows-'));
+    const tool = (dir: string, name: string) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, name), '');
+      return join(dir, name);
     };
-    expect(discoverLatexToolchain(options).paths.latexmk).toBe(latexmk);
-    chmodSync(latexmk, 0o644);
-    now += 1;
-    expect(discoverLatexToolchain(options).paths.latexmk).toBe(latexmk);
-    now += 31_000;
-    expect(discoverLatexToolchain(options).paths.latexmk).toBeUndefined();
+    const onPath = join(root, 'on path');
+    const miktex = join(root, 'Local', 'Programs', 'MiKTeX', 'miktex', 'bin', 'x64');
+    const texlive = join(root, 'home', 'texlive', '2025', 'bin', 'windows');
+    const tinytex = join(root, 'Roaming', 'TinyTeX', 'bin', 'windows');
+    const xelatex = tool(onPath, 'xelatex.exe');
+    // Never run: Windows cannot start an extensionless file.
+    writeFileSync(join(onPath, 'pdflatex'), '#!/bin/sh\n');
+    const pdflatex = tool(miktex, 'pdflatex.exe');
+    const lualatex = tool(texlive, 'lualatex.exe');
+    const biber = tool(tinytex, 'biber.exe');
+    const toolchain = discoverLatexToolchain({
+      env: {
+        Path: [`"${onPath}"`, '%TEXLIVE%\\bin', ''].join(';'),
+        LOCALAPPDATA: join(root, 'Local'),
+        APPDATA: join(root, 'Roaming'),
+      },
+      home: join(root, 'home'),
+      platform: 'win32',
+    });
+    expect(toolchain.paths).toMatchObject({ xelatex, pdflatex, lualatex, biber });
+    // Only MiKTeX's engine runs with its package installer switched off.
+    expect(toolchain.miktex).toEqual(['pdflatex']);
+    expect(toolchain.searchPath.split(';')[0]).toBe(onPath);
+    expect(toolchain.searchPath).not.toContain('%');
+  });
+
+  it('never searches Windows folders another local account could create', () => {
+    const root = mkdtempSync(join(tmpdir(), 'puddle-tex-planted-'));
+    const drive = join(root, 'drive');
+    const texlive = join(drive, 'texlive', '2025', 'bin', 'windows');
+    const strawberry = join(drive, 'Strawberry', 'perl', 'bin');
+    for (const dir of [texlive, strawberry]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(texlive, 'pdflatex.exe'), '');
+    writeFileSync(join(strawberry, 'perl.exe'), '');
+    const miktex = join(root, 'miktex', 'bin', 'x64');
+    mkdirSync(miktex, { recursive: true });
+    writeFileSync(join(miktex, 'latexmk.exe'), '');
+    const toolchain = discoverLatexToolchain({
+      env: { PATH: miktex, SystemDrive: drive },
+      home: join(root, 'home'),
+      platform: 'win32',
+    });
+    // No planted engine, and no planted Perl to switch MiKTeX's latexmk on.
+    expect(toolchain.paths).toEqual({});
+    expect(toolchain.searchPath).not.toContain(drive);
+  });
+
+  it('offers latexmk on Windows only with a Perl to run it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'puddle-tex-perl-'));
+    const miktex = join(root, 'miktex', 'bin', 'x64');
+    mkdirSync(miktex, { recursive: true });
+    writeFileSync(join(miktex, 'latexmk.exe'), '');
+    writeFileSync(join(miktex, 'pdflatex.exe'), '');
+    const discover = (path: string) => {
+      clearLatexDiscoveryCache();
+      return discoverLatexToolchain({ env: { PATH: path }, home: root, platform: 'win32' });
+    };
+    // MiKTeX's latexmk without Perl fails every build: fall back to the engine.
+    expect(discover(miktex).paths).toEqual({ pdflatex: join(miktex, 'pdflatex.exe') });
+    const perl = join(root, 'perl', 'bin');
+    mkdirSync(perl, { recursive: true });
+    writeFileSync(join(perl, 'perl.exe'), '');
+    expect(discover(`${miktex};${perl}`).paths.latexmk).toBe(join(miktex, 'latexmk.exe'));
+    // TeX Live's latexmk runs on the Perl TeX Live bundles.
+    const texlive = join(root, 'texlive', '2025');
+    mkdirSync(join(texlive, 'bin', 'windows'), { recursive: true });
+    mkdirSync(join(texlive, 'tlpkg', 'tlperl', 'bin'), { recursive: true });
+    writeFileSync(join(texlive, 'bin', 'windows', 'latexmk.exe'), '');
+    writeFileSync(join(texlive, 'tlpkg', 'tlperl', 'bin', 'perl.exe'), '');
+    expect(discover(join(texlive, 'bin', 'windows')).paths.latexmk).toBe(
+      join(texlive, 'bin', 'windows', 'latexmk.exe'),
+    );
   });
 });
 
@@ -363,6 +449,69 @@ describe('LatexProvider', () => {
     const pdf = built.artifacts[0]?.file;
     if (!pdf?.root) throw new Error('compiled PDF has no root');
     expect(readFileSync(join(pdf.root, 'build.log'), 'utf8')).toContain('--untrusted');
+  });
+
+  it('builds with MiKTeX’s package installer switched off, so no dialogue can open', async () => {
+    const sourceRoot = mkdtempSync(join(tmpdir(), 'puddle-miktex-project-'));
+    writeFileSync(join(sourceRoot, 'paper.tex'), '\\documentclass{article}\n');
+    writeFileSync(
+      join(sourceRoot, 'unicode.tex'),
+      '% !TEX program = xelatex\n\\documentclass{article}\n',
+    );
+    const bin = 'C:\\Users\\u\\AppData\\Local\\Programs\\MiKTeX\\miktex\\bin\\x64';
+    const commands: { file: string; args: string[] }[] = [];
+    const runner: LatexCommandRunner = async (command) => {
+      commands.push({ file: command.file, args: command.args });
+      const out = command.args
+        .find((arg) => /^-(?:outdir|output-directory)=/.test(arg))
+        ?.replace(/^[^=]*=/, '');
+      if (!out) throw new Error('missing output directory');
+      const job = basename(command.args.at(-1) ?? '', '.tex');
+      writeFileSync(join(out, `${job}.pdf`), '%PDF-fake');
+      return { exitCode: 0, stdout: '', stderr: '' };
+    };
+    const build = async (toolchain: LatexToolchain, path: string) => {
+      commands.length = 0;
+      const provider = new LatexProvider({ ...emptyStores, discover: () => toolchain, runner });
+      await provider.run({ session: NO_SESSION, root: sourceRoot, path });
+      return [...commands];
+    };
+    const engines: LatexToolchain = {
+      paths: { pdflatex: `${bin}\\pdflatex.exe`, xelatex: `${bin}\\xelatex.exe` },
+      searchPath: bin,
+      miktex: ['pdflatex', 'xelatex'],
+    };
+    // An engine run directly is given the flag.
+    const direct = await build(engines, 'paper.tex');
+    expect(direct.length).toBeGreaterThan(0);
+    for (const command of direct) expect(command.args[0]).toBe('--disable-installer');
+    // latexmk is given it for the engine it runs, through that engine's command option.
+    const latexmk: LatexToolchain = {
+      ...engines,
+      paths: { ...engines.paths, latexmk: `${bin}\\latexmk.exe` },
+    };
+    expect((await build(latexmk, 'paper.tex'))[0]?.args).toContain(
+      '-pdflatex=pdflatex --disable-installer %O %S',
+    );
+    expect((await build(latexmk, 'unicode.tex'))[0]?.args).toContain(
+      '-xelatex=xelatex --disable-installer %O %S',
+    );
+    expect(defaultLatexCommand({ content: '' }, latexmk)).toContain(
+      '-pdflatex=pdflatex --disable-installer %O %S',
+    );
+    expect(defaultLatexCommand({ content: '' }, engines)).toContain('--disable-installer');
+    // Any other TeX keeps its command line.
+    const texlive: LatexToolchain = {
+      paths: { pdflatex: '/fake/pdflatex', latexmk: '/fake/latexmk' },
+      searchPath: '/fake',
+    };
+    expect((await build(texlive, 'paper.tex'))[0]?.args.join(' ')).not.toContain('installer');
+    const engineOnly: LatexToolchain = { ...texlive, paths: { pdflatex: '/fake/pdflatex' } };
+    for (const command of await build(engineOnly, 'paper.tex')) {
+      expect(command.args.join(' ')).not.toContain('installer');
+    }
+    expect(defaultLatexCommand({ content: '' }, texlive)).not.toContain('installer');
+    expect(defaultLatexCommand({ content: '' }, engineOnly)).not.toContain('installer');
   });
 
   it('falls back to a requested engine with bounded bibliography reruns', async () => {

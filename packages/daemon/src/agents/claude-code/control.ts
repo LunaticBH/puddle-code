@@ -1,15 +1,17 @@
+import { stableNodePath } from '../stable-node.js';
 import { prepareClaudeJob } from './jobs/launch.js';
 import {
   installClaudeHookDispatcher as installHookDispatcher,
-  claudeHookCommand as managedHookCommand,
+  claudeHookEntry,
 } from './jobs/hooks.js';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { updateJsonFile } from '../accounts/json-file.js';
 import type { LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { interactiveResource } from '../interactive/control.js';
 import { turnHookSource } from '../interactive/hook-source.js';
-import { writeManagedHelper } from '../managed-helpers.js';
+import { runsManagedHelper, writeManagedHelper } from '../managed-helpers.js';
 import {
   CLAUDE_PROMPT_HOOKS_FROM,
   claudePromptHooksWanted,
@@ -28,18 +30,27 @@ export const CLAUDE_TURN_SOURCE = turnHookSource(`
   return { kind: 'end', ref, reply: input.last_assistant_message };
 `);
 
+const TURN_EVENTS = [
+  ['UserPromptSubmit', 'start'],
+  ['Stop', 'complete'],
+  ['StopFailure', 'failed'],
+] as const;
+
 /**
  * `prompts` adds the permission prompt hooks (`prompt-hooks.ts`) in the same
- * atomic write, and without it any earlier prompt entries are removed.
+ * atomic write, and without it any earlier prompt entries are removed. Prompt
+ * hooks run through `/bin/sh`, so win32 never gets them and only has any
+ * earlier entries removed.
  */
 export function installClaudeTurnHooks(
   configDir: string,
-  options: { prompts?: boolean } = {},
+  options: { prompts?: boolean; platform?: NodeJS.Platform } = {},
 ): void {
-  const prompts = options.prompts === true;
+  const platform = options.platform ?? process.platform;
+  const prompts = options.prompts === true && platform !== 'win32';
   const file = join(configDir, 'puddle-turn.mjs');
   writeManagedHelper(file, CLAUDE_TURN_SOURCE);
-  installHookDispatcher(configDir);
+  installHookDispatcher(configDir, platform);
   if (prompts) installClaudePromptHelper(configDir);
   // This runs in the runtime owner at each interactive launch. A corrupt file
   // aborts the launch preparation instead of dropping the user's settings, and
@@ -49,23 +60,12 @@ export function installClaudeTurnHooks(
     (settings) => {
       const hooks = (
         settings['hooks'] && typeof settings['hooks'] === 'object' ? settings['hooks'] : {}
-      ) as Record<string, Array<{ hooks?: Array<{ type: string; command?: string }> }>>;
-      for (const [event, mode] of [
-        ['UserPromptSubmit', 'start'],
-        ['Stop', 'complete'],
-        ['StopFailure', 'failed'],
-      ] as const) {
+      ) as Record<string, Array<{ hooks?: unknown[] } | null>>;
+      for (const [event, mode] of TURN_EVENTS) {
         const groups = Array.isArray(hooks[event]) ? hooks[event] : [];
         hooks[event] = [
-          ...groups.filter((g) => !g?.hooks?.some((h) => h?.command?.includes('puddle-turn.mjs'))),
-          {
-            hooks: [
-              {
-                type: 'command',
-                command: managedHookCommand(configDir, 'puddle-turn.mjs', mode),
-              },
-            ],
-          },
+          ...groups.filter((g) => !g?.hooks?.some((h) => runsManagedHelper(h, 'puddle-turn.mjs'))),
+          { hooks: [claudeHookEntry(configDir, 'puddle-turn.mjs', [mode], platform)] },
         ];
       }
       mergeClaudePromptHooks(configDir, hooks, prompts);
@@ -74,6 +74,49 @@ export function installClaudeTurnHooks(
     },
     { onCorrupt: 'abort' },
   );
+}
+
+/**
+ * Windows turn hooks are exec form naming the launching owner's `node.exe`,
+ * which reference-aware collection may later remove; on POSIX they name the sh
+ * dispatcher the daemon rewrites at boot. So at reconcile on Windows, rewrite
+ * the turn hooks already present with the given Node (the daemon's), in place.
+ * Only an owner launch on Claude 2.1.300 or later adds them, so none are added
+ * here, and a missing or unreadable settings file is left alone.
+ */
+export function refreshClaudeTurnHooks(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+  node: string = stableNodePath(platform),
+): void {
+  if (platform !== 'win32') return;
+  const settingsFile = join(configDir, 'settings.json');
+  let settings: { hooks?: unknown };
+  try {
+    settings = JSON.parse(readFileSync(settingsFile, 'utf8')) as { hooks?: unknown };
+  } catch {
+    return;
+  }
+  const hooks = settings?.hooks;
+  if (!hooks || typeof hooks !== 'object') return;
+  let changed = false;
+  for (const [event, mode] of TURN_EVENTS) {
+    const groups = (hooks as Record<string, unknown>)[event];
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups) {
+      const entries = (group as { hooks?: unknown } | null)?.hooks;
+      if (!Array.isArray(entries)) continue;
+      entries.forEach((entry, index) => {
+        if (!runsManagedHelper(entry, 'puddle-turn.mjs')) return;
+        const current = claudeHookEntry(configDir, 'puddle-turn.mjs', [mode], platform, node);
+        if (JSON.stringify(entry) === JSON.stringify(current)) return;
+        entries[index] = current;
+        changed = true;
+      });
+    }
+  }
+  if (changed)
+    writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
 }
 
 /**

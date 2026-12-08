@@ -1,5 +1,6 @@
 import { open, readdir, realpath, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { sameNativeCwd } from '../native-cwd.js';
 
 /** Native project buckets can be symlinked into a profile's shared store. */
 export async function* transcriptFiles(configDir: string): AsyncGenerator<string> {
@@ -26,7 +27,7 @@ const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
  * `--resume` treats such a name (it also accepts a session name) is not verified.
  */
 export function transcriptRef(path: string): string | null {
-  const name = path.split('/').pop()!;
+  const name = basename(path);
   if (!name.endsWith('.jsonl')) return null;
   const ref = name.slice(0, -'.jsonl'.length);
   return CONVERSATION_ID.test(ref) ? ref : null;
@@ -42,10 +43,14 @@ export async function transcriptHead(handle: FileHandle): Promise<string> {
 export async function discoverClaudeRef(
   configDir: string,
   worktreePath: string,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
   const targets = new Set([worktreePath]);
   const canonical = await realpath(worktreePath).catch(() => null);
   if (canonical) targets.add(canonical);
+  // Exact on POSIX; Windows records `C:\…` however the worktree was spelt.
+  const matchesTarget = (cwd: string) =>
+    [...targets].some((target) => sameNativeCwd(cwd, target, platform));
   let best: { ref: string; mtime: number } | null = null;
   for await (const path of transcriptFiles(configDir)) {
     const ref = transcriptRef(path);
@@ -65,7 +70,7 @@ export async function discoverClaudeRef(
               typeof value === 'object' &&
               'cwd' in value &&
               typeof value.cwd === 'string' &&
-              targets.has(value.cwd)
+              matchesTarget(value.cwd)
             );
           } catch {
             return false;

@@ -409,7 +409,20 @@
 // 28.55: project kind, local/SSH chat project creation and the chatProjectsRoot setting.
 // 28.56: account usage answers from the last reading, with its age and the windows' state.
 // 28.57: private host-control Shut down, its frontend route shapes and two WS notices.
-export const PROTOCOL_VERSION = { major: 28, minor: 57 } as const;
+// 28.58: Windows daemons refuse an interactive first prompt too long for a command line
+// with 400 `prompt_too_long`.
+// 28.59: Windows daemons answer 400 `unsafe_repository` for git's safe.directory refusal, and
+// `worktree_busy` gains `details.cause: 'open_handle'` for a worktree held open on Windows.
+// 28.60: `GET /api/host` gains optional `platform` and, on Windows, `osBuild`; Windows
+// daemons answer file routes with native canonical paths and add `invalid_name`, `path_busy`
+// and `source_not_removed` refusals.
+// 28.61: Windows daemons answer 409 `source_stranded` when a cross-volume move's source cannot
+// be renamed back from its probe name, and `POST /api/accounts` answers 409 `path_busy` for a
+// leftover config directory it cannot remove.
+// 28.62: proven host control on Windows: an optional `challenge` on `open` and the new
+// `shutdown`, answered with an optional `proof`; Windows daemons stop on `shutdown`
+// (`shutting_down`), POSIX daemons answer it `invalid_control`.
+export const PROTOCOL_VERSION = { major: 28, minor: 62 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

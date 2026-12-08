@@ -15,6 +15,7 @@ import type { RepoStore } from '../db/stores/repos.js';
 import type { SessionStore } from '../db/stores/sessions.js';
 import { git } from '../git/exec.js';
 import { gitMutexKey } from '../git/mutex.js';
+import { canonicalHostPath, sameHostPath } from '../host-path.js';
 import type { WorktreeManager } from '../worktrees/manager.js';
 import { HostAdmission } from '../host/lifecycle/admission.js';
 
@@ -84,6 +85,8 @@ export class ConversationCatalogue extends EventEmitter {
       sessions: SessionStore;
       adapters: AdapterRegistry;
       worktrees: WorktreeManager;
+      /** Selects Windows path identity; the host's by default. */
+      platform?: NodeJS.Platform;
     },
     private readonly timings: {
       watchDebounceMs?: number;
@@ -511,27 +514,36 @@ export class ConversationCatalogue extends EventEmitter {
       }
       if (this.inactive) return null;
       if (repoKey !== commonKey) continue;
-      const canonicalPath = this.realOf(worktreePath);
-      const exposed = (await this.deps.worktrees.listWorktrees(repo)).find(
-        (worktree) => this.realOf(worktree.path) === canonicalPath,
+      const identity = this.realOf(worktreePath);
+      const exposed = (await this.deps.worktrees.listWorktrees(repo)).find((worktree) =>
+        sameHostPath(this.realOf(worktree.path), identity, this.platform),
       );
       if (this.inactive || !exposed?.branch) return null;
       return {
         repo,
         worktreePath: exposed.path,
-        canonicalPath,
+        // The placement lookup key must be the canonical_worktree_path that
+        // SessionStore writes for the inserted worktree_path, whatever spelling
+        // matched it: Windows' native realpath may name a mapped drive's share.
+        canonicalPath: storedCanonicalPath(exposed.path),
         branch: exposed.branch,
       };
     }
     return null;
   }
 
+  private get platform(): NodeJS.Platform {
+    return this.deps.platform ?? process.platform;
+  }
+
+  /**
+   * Git prints `C:/…` on Windows, and an agent may record any spelling of a
+   * directory there, so Windows compares the canonical host spelling
+   * (docs/windows.md decision 11). POSIX keeps the realpath.
+   */
   private realOf(path: string): string {
-    try {
-      return realpathSync(path);
-    } catch {
-      return path;
-    }
+    if (this.platform === 'win32') return canonicalHostPath(path, this.platform);
+    return storedCanonicalPath(path);
   }
 
   private disposeState(state: WatchState): void {
@@ -539,5 +551,14 @@ export class ConversationCatalogue extends EventEmitter {
     if (state.debounce) clearTimeout(state.debounce);
     if (state.verification) clearTimeout(state.verification);
     if (state.fallback) clearTimeout(state.fallback);
+  }
+}
+
+/** The `canonical_worktree_path` SessionStore records for a `worktree_path`. */
+function storedCanonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
   }
 }

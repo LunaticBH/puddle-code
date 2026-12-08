@@ -1,6 +1,11 @@
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { inspectHostRemoval, updateWorkerExecutables } from '@puddle/shared/node/host-control';
+import {
+  inspectHostRemoval,
+  updateWorkerExecutables,
+  windowsHostExecutables,
+} from '@puddle/shared/node/host-control';
+import { readSelector } from '@puddle/shared/node/platform';
 import { disposeCompilationCommands, runCompilationCommand } from '../../compilation/process.js';
 import { startSelectedDaemon } from '../startup/daemon.js';
 import { restoreRemovedHostServices } from '../removal/restoration/execute.js';
@@ -18,8 +23,21 @@ import {
   withdrawShutdownExit,
 } from '../shutdown/services.js';
 
+/**
+ * The fixed refusal of purging a Windows host (stage 4 plan, S4-11): it has
+ * no reboot barrier, verified retirement or accepted bulk deletion under
+ * Windows file locks. Coordinated removal and restoration run there.
+ * Printed before anything is read or written.
+ */
+export const WINDOWS_PURGE_REFUSAL =
+  'Purging a removed host is not available on Windows hosts; its data is kept';
+
 /** Commands reachable only through trusted host OS/SSH execution of the selected helper. */
-export async function runHostInstallationEntry(args: string[], entry: string): Promise<boolean> {
+export async function runHostInstallationEntry(
+  args: string[],
+  entry: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
   if (args[0] !== '--home') return false;
   const action = args[2];
   if (!(
@@ -41,6 +59,14 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
       args[3] === '--attempt')
   ))
     return false;
+  if (
+    platform === 'win32' &&
+    ['--inspect-purge', '--prepare-purge', '--apply-purge'].includes(action!)
+  ) {
+    console.error(WINDOWS_PURGE_REFUSAL);
+    process.exitCode = 1;
+    return true;
+  }
   const home = args[1]!;
   let interrupted = false;
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
@@ -50,14 +76,30 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
   };
   for (const signal of signals) process.on(signal, interrupt);
   try {
-    entry = realpathSync(entry);
-    const paths = updateWorkerExecutables(home, dirname(dirname(entry)));
-    if (
-      paths.entry_path !== entry ||
-      paths.node_path !== realpathSync(process.execPath) ||
-      realpathSync(join(home, 'bin/current')) !== paths.release_path
-    )
-      throw new Error('Host management must use its own selected release');
+    let paths: { release_path: string };
+    if (platform === 'win32') {
+      // Every path canonical (realpathSync.native), as readSelector and
+      // windowsHostExecutables spell them (S4-5 review, S4-8).
+      entry = realpathSync.native(entry);
+      const windows = windowsHostExecutables(home, dirname(dirname(entry)));
+      if (
+        windows.entry_path !== entry ||
+        windows.node_path !== realpathSync.native(process.execPath) ||
+        readSelector(home, 'current').path !== windows.release_path
+      )
+        throw new Error('Host management must use its own selected release');
+      paths = windows;
+    } else {
+      entry = realpathSync(entry);
+      const posix = updateWorkerExecutables(home, dirname(dirname(entry)));
+      if (
+        posix.entry_path !== entry ||
+        posix.node_path !== realpathSync(process.execPath) ||
+        realpathSync(join(home, 'bin/current')) !== posix.release_path
+      )
+        throw new Error('Host management must use its own selected release');
+      paths = posix;
+    }
     const run: typeof runCompilationCommand = (command) => {
       if (interrupted) throw new Error('Host management was interrupted');
       return runCompilationCommand({ ...command, detached: false });
@@ -100,6 +142,7 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
         JSON.stringify(
           await prepareHostRemoval(home, paths.release_path, args[3], {
             run,
+            platform,
             authorised: () => !interrupted,
           }),
         ),
@@ -114,15 +157,26 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
           attempt_id: args[5],
           disposition: args[6],
         }),
-        { run, authorised: () => !interrupted },
+        { run, platform, authorised: () => !interrupted },
       );
     else if (action === '--restore-services')
       await restoreRemovedHostServices(home, paths.release_path, args[3]!, {
         run,
+        platform,
         authorised: () => !interrupted,
         resume: args[4] === '--resume',
       });
-    else console.log(JSON.stringify(await startSelectedDaemon(home, paths.release_path, { run })));
+    else
+      console.log(
+        JSON.stringify(
+          await startSelectedDaemon(home, paths.release_path, {
+            run,
+            platform,
+            // A local start may leave the supervisor as a detached child; an SSH session never does.
+            windows: { detached: true },
+          }),
+        ),
+      );
     if (interrupted) throw new Error('Host management was interrupted');
   } catch {
     // Saved service configuration may contain secrets; never forward raw diagnostics.

@@ -1,4 +1,3 @@
-import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   hostRemovalFinishSchema,
@@ -15,10 +14,19 @@ import { reviewInstalledRemovalServices, type RemovalInventoryOptions } from './
 import { HostRemovalServiceOperation } from './operations/services.js';
 import { removalRemoteAccess } from './remote.js';
 import type { RuntimeRemovalReview } from './runtimes/inspection.js';
+import type { WindowsRemovalSeams } from './windows/seams.js';
 
 interface Options extends RemovalInventoryOptions {
   authorised: () => boolean;
+  /** Windows only: what removal reaches outside this process (tests replace it). */
+  windows?: WindowsRemovalSeams;
 }
+
+const acquire = (home: string, options: Options) =>
+  HostRemovalGuard.acquire(home, {
+    ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.windows ? { windows: options.windows } : {}),
+  });
 
 /** A receipt binds the exact runtime disposition, not just completed service unregistration. */
 export function inspectHostRemovalResult(home: string): HostRemovalFinish | null {
@@ -50,7 +58,7 @@ function publicReview(id: string, review: RuntimeRemovalReview): HostRemovalRunt
 function requireSelected(guard: HostRemovalGuard, release: string, options: Options): void {
   guard.requireHeld();
   if (!options.authorised()) throw new Error('Host removal authority expired');
-  if (realpathSync(join(guard.home, 'bin/current')) !== release)
+  if (guard.selectedRelease() !== release)
     throw new Error('Selected release changed during removal');
 }
 
@@ -91,7 +99,7 @@ export async function prepareHostRemoval(
   options: Options,
 ): Promise<HostRemovalRuntimeReview> {
   if (resume) hostRemovalServicesSchema.shape.id.parse(resume);
-  const guard = HostRemovalGuard.acquire(home);
+  const guard = acquire(home, options);
   try {
     requireSelected(guard, release, options);
     const state = inspectHostRemoval(home);
@@ -133,7 +141,7 @@ export async function finishHostRemoval(
   options: Options,
 ): Promise<void> {
   const request = hostRemovalFinishSchema.parse(input);
-  const guard = HostRemovalGuard.acquire(home);
+  const guard = acquire(home, options);
   try {
     requireSelected(guard, release, options);
     if (inspectHostRemoval(home).state === 'restoring')

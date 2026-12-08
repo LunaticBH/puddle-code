@@ -158,6 +158,9 @@ describe('bounded asynchronous file transfer', () => {
     const dir = await root();
     await writeFile(join(dir, 'existing'), 'old');
     await chmod(join(dir, 'existing'), 0o755);
+    // Windows keeps only the read-only bit (chmod 0o755 leaves it clear, read
+    // back as 0o666), so there the preserved mode is the one read back here.
+    const modeBefore = (await stat(join(dir, 'existing'))).mode & 0o777;
     await symlink('existing', join(dir, 'link'));
     await link(join(dir, 'existing'), join(dir, 'hard'));
     const payload = Buffer.alloc(64 * 1024, 42);
@@ -184,7 +187,9 @@ describe('bounded asynchronous file transfer', () => {
       expect(await stat(join(dir, 'nested/写真.bin'))).toMatchObject({ size: 16 * 1024 * 1024 });
       expect(await readFile(join(dir, 'existing'), 'utf8')).toBe('last');
       expect(await readFile(join(dir, 'hard'), 'utf8')).toBe('last');
-      expect((await stat(join(dir, 'existing'))).mode & 0o777).toBe(0o755);
+      expect((await stat(join(dir, 'existing'))).mode & 0o777).toBe(
+        process.platform === 'win32' ? modeBefore : 0o755,
+      );
     } finally {
       clearInterval(timer);
     }
@@ -274,10 +279,14 @@ describe('bounded asynchronous file transfer', () => {
   });
 
   // The quoted filename parameter escapes each backslash, so `..\\\\` arrives as `..\`.
+  // Windows splits the name on `\` too and drops its `..` segments (application
+  // 28.60), so such a name stays inside the target instead of escaping it.
   it.runIf(process.platform === 'win32').each(['..\\\\..\\\\evil.txt', '\\\\evil.txt'])(
-    'refuses a Windows name %s before overwriting an earlier part',
+    'keeps a Windows name %s inside the worktree',
     async (name) => {
-      const dir = await root();
+      const parent = await root();
+      const dir = join(parent, 'wt');
+      await mkdir(dir);
       await writeFile(join(dir, 'ok.txt'), 'original');
       await expect(
         uploadFiles(
@@ -293,8 +302,14 @@ describe('bounded asynchronous file transfer', () => {
           dir,
           '',
         ),
-      ).rejects.toMatchObject({ code: 'path_outside_worktree', status: 400 });
-      expect(await readFile(join(dir, 'ok.txt'), 'utf8')).toBe('original');
+      ).resolves.toEqual({
+        files: [
+          { path: 'ok.txt', size: 8 },
+          { path: 'evil.txt', size: 1 },
+        ],
+      });
+      expect(await readFile(join(dir, 'evil.txt'), 'utf8')).toBe('x');
+      await expect(stat(join(parent, 'evil.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
     },
   );
 

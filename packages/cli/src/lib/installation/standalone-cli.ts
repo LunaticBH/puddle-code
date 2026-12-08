@@ -74,7 +74,7 @@ export function upgradeStandaloneCli(
   if (version !== undefined) args.push('--version', version);
   if (repo !== undefined) args.push('--repo', repo);
   return new Promise((resolve, reject) => {
-    const child = spawn('sh', args, { stdio: ['pipe', 'inherit', 'inherit'] });
+    const child = spawn('sh', args, { stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true });
     child.on('error', reject);
     child.stdin.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code !== 'EPIPE') reject(error);

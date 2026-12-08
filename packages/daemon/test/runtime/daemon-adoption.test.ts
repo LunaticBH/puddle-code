@@ -13,7 +13,9 @@ import { runtimeDatabase } from '../helpers/runtime-database.js';
 import {
   clients,
   controllers,
+  fixtureLine,
   launchOwner,
+  stopFixtureProcess,
   terminal,
   waitForOwner,
   waitForSnapshot,
@@ -66,7 +68,10 @@ it('reconciles offline native switches and a completed turn through real daemon 
       term: 'agent',
       generation: main.generation,
       source: 'human',
-      data: "stty -echo; survivor=unchanged; printf 'adoption-%s\\n' ready\n",
+      data: fixtureLine(
+        "stty -echo; survivor=unchanged; printf 'adoption-%s\\n' ready\n",
+        "globalThis.survivor = 'unchanged'; console.log('adoption-' + 'ready')",
+      ),
     });
     await waitForSnapshot(original, main.generation, 'adoption-ready');
     await original.request({
@@ -148,7 +153,8 @@ it('reconciles offline native switches and a completed turn through real daemon 
       currentSession = committed.active_session_id;
       auditCount = f.sessions.list().flatMap((placement) => f.events.list(placement.id)).length;
       const stopped = once(daemon.child, 'exit');
-      daemon.child.kill('SIGTERM');
+      // SIGTERM on POSIX, as before; a `stop` line on Windows.
+      await stopFixtureProcess(daemon.child);
       expect((await stopped)[0]).toBe(0);
       expect(runtime.child.exitCode).toBeNull();
     }
@@ -166,7 +172,7 @@ it('reconciles offline native switches and a completed turn through real daemon 
         term: 'agent',
         generation: main.generation,
         source: 'human',
-        data: 'survivor=wrong\n',
+        data: fixtureLine('survivor=wrong\n', "globalThis.survivor = 'wrong'"),
       }),
     ).rejects.toMatchObject({ code: 'stale_placement' });
     await next.request({
@@ -175,7 +181,10 @@ it('reconciles offline native switches and a completed turn through real daemon 
       term: 'agent',
       generation: main.generation,
       source: 'human',
-      data: 'printf \'survivor-%s\\n\' "$survivor"\n',
+      data: fixtureLine(
+        'printf \'survivor-%s\\n\' "$survivor"\n',
+        "console.log('survivor-' + globalThis.survivor)",
+      ),
     });
     await waitForSnapshot(next, main.generation, 'survivor-unchanged');
     expect(readRuntimeJson(join(home, `${f.session.id}.turns.json`))).toMatchObject({ count: 1 });

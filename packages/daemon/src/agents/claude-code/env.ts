@@ -1,3 +1,5 @@
+import { scrubbedEnv } from './usage-cli.js';
+
 /**
  * The environment for Puddle's own short `claude` checks (the usage probe, the
  * parity login check, the connectors list), pointed at one account.
@@ -7,14 +9,10 @@
  * the windows and `auth status` could describe the key rather than the account.
  * Both are removed, along with the CLAUDECODE and CLAUDE_CODE_* nested-session
  * markers a development daemon may have inherited.
+ *
+ * It is the usage probe's `scrubbedEnv`, which also handles Windows, where
+ * environment names are case-insensitive.
  */
 export function scrubbedClaudeEnv(configDir: string): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  delete env['ANTHROPIC_API_KEY'];
-  delete env['ANTHROPIC_AUTH_TOKEN'];
-  for (const key of Object.keys(env)) {
-    if (key === 'CLAUDECODE' || key.startsWith('CLAUDE_CODE_')) delete env[key];
-  }
-  env['CLAUDE_CONFIG_DIR'] = configDir;
-  return env;
+  return scrubbedEnv(configDir);
 }

@@ -74,6 +74,143 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+The five Windows entries 28.58 to 28.62 below carried the numbers 28.37 to 28.41 on
+the windows-native branch before the two lines of work were joined, and no release
+was published with them.
+
+Application **28.62: proven host control and shutdown.** Any local user can serve a named
+pipe whose name it has seen, so a Windows client now proves the daemon's private host
+control pipe before it trusts a reply. The host control request `open` gains an optional
+`challenge` (64 lower-case hex characters), and a new request `{t:'shutdown', challenge?}`
+asks the daemon to stop gracefully. The replies `authority`, `inspection` and `error` gain
+an optional `proof`, and a new reply `{t:'shutting_down', proof?}` accepts a shutdown. A
+daemon answers a challenged request with `proof`, the home's `ipcProof` for scope `host`.
+A Windows client (CLI, connector and the daemon's own update verification) sends the
+challenge and refuses any reply without a valid proof, sending nothing more on that
+connection. POSIX clients send no challenge, so their frames are byte for byte unchanged,
+and a POSIX daemon answers `shutdown` with `invalid_control`. A Windows daemon accepts
+`shutdown` only once it is ready (otherwise it answers `error` `unavailable` with the
+proof), ends the connection with `shutting_down`, revokes its control generation, stops as
+SIGTERM would (runtime owners keep running) and exits 0. Its control pipe closes only after
+SQLite has closed, because on Windows that pipe is the home's single-instance lock. A
+Windows daemon that finds the pipe already served exits 75. Clients send `shutdown` only
+to a Windows daemon at 28.62 or later (`HOST_SHUTDOWN_INTRODUCED`). The frontend launcher
+pipe is private to one machine and changes without a bump of its own: a Windows client
+first sends `{t:'challenge', challenge}` and the launcher answers `{t:'proven', proof}` for
+scope `launcher-pipe:<path>`. The client releases its stored secret only after that proof.
+A new launcher request `{t:'shutdown', secret?}` is answered `{t:'stopping'}` by a Windows
+frontend and closes the connection elsewhere. No error codes are added. Runtime protocol
+1.3, remote framing and database versions are unchanged.
+
+Application **28.61** adds two Windows-only refusals. A move across volumes first proves
+its source can go by renaming it to a sibling probe name and back; when renaming it back
+fails (another programme kept the probe name for about ten seconds, or a new entry appeared
+under the original name, which is never replaced), `POST /api/worktrees/:sid/transfer`
+answers the new code `source_stranded` (409, `details: { cause, probe }`, where `probe` is
+the absolute native path the source is now under and `cause` the failing error code, `EEXIST`
+for a recreated name). Nothing has been copied; the message names the probe path so the user
+can rename it back. `POST /api/accounts` now also answers the existing `path_busy` (409, the
+same `details: { cause }`) when a directory left by a deleted account (one no account row
+names any longer, compared without case or separator differences) is in the new account's
+place and still cannot be removed; such a leftover is otherwise removed before the account
+is created, so the label no longer answers `account_exists` for an account that does not
+exist. A directory a row still names keeps answering `account_exists`. POSIX daemons are
+unchanged. Clients show the codes as they show any other error. No runtime, database or
+remote-framing version changes.
+
+Application **28.60** adds the host platform and the Windows file routes. `GET /api/host`
+gains an optional `platform` (the daemon's `process.platform`, such as `win32`, `linux` or
+`darwin`) and, on Windows hosts only, `osBuild` (the Windows build number, the third part of
+`os.release()`). An absent `platform` means an older daemon, which is a POSIX host. On a
+Windows daemon every absolute host path a route answers with is native and canonical (`C:\x`,
+an upper-case drive letter, `\` separators, the case the filesystem stores), the `home` of
+`GET /api/host` included, and every root-relative path keeps `/` separators, as on POSIX. The
+worktree file routes accept either separator in a relative path there, a bare drive (`C:`) as
+`?root=` for its drive root, and `~\` as well as `~/`. They answer a path in the case Windows
+stores it (`GET /resolve`, and `PUT /file`'s `path`), and refuse `/x`, `\x` and `C:x` as
+roots (`invalid_root`), as they already refuse every non-absolute root. `GET /resolve`
+answers 404 for a UNC or device path (`\\server\share`, `\\?\`, `\\.\`) outside the session's
+own tree without opening it. Three error codes are added, sent only by Windows daemons:
+`invalid_name` (400) when a path about to be created (create, save, rename, copy and transfer
+destinations, uploads) has a segment Windows cannot store (a reserved device name such as
+`CON`, one of `<>:"|?*` or a control character, or a trailing dot or space), and when an
+account label cannot name a directory there (`POST /api/accounts` and `PATCH
+/api/accounts/:id`, while a label that differs from another of the same agent and profile only
+in case, or whose directory is still held by a renamed account, answers the existing 409
+`account_exists`). The code was already sent by the profile routes for untitled drafts.
+`path_busy` (409, `details: { cause }` with `EBUSY`, `EPERM` or `EACCES`) when a rename,
+delete or move fails because another programme holds the entry or something inside it open,
+or because access is denied (Windows reports both as `EPERM`). `source_not_removed` (409, the
+same `details`) when a move across volumes copied everything but could not remove its source,
+so the move is not one to retry. A drive root's listing includes entries the system holds
+open (`pagefile.sys`) without a size, and a directory download leaves them out. POSIX daemons
+send `platform` and are otherwise unchanged. Clients feature-detect `platform` and show the
+new codes as they show any other error. No runtime, database or remote-framing version
+changes.
+
+Application **28.59** adds two git refusals, sent only by Windows daemons. The error code
+`unsafe_repository` (400) answers `POST /api/repos` and the source-control mutation routes
+under `/api/worktrees/:sid/git-*` when git refuses a repository through its `safe.directory`
+ownership check (common there for a repository on another drive, a share, or one created by
+an elevated process). It is recognised by the untranslated config key `safe.directory` in
+git's message, and the message is git's own, including the `git config --global --add
+safe.directory` command that trusts the repository. Those requests answered
+`not_a_git_repo` (400) and `git_failed` (409) before. `worktree_busy` (409) on
+`DELETE /api/repos/:id/worktrees` gains `details: { cause: 'open_handle' }` when another
+programme holds a file, a watch or a working directory inside the worktree: the daemon proves
+the tree can go before git deletes anything, so the worktree is left registered and intact.
+The existing refusal for a running session keeps no details. POSIX daemons never send either.
+Clients show the message as they show any other error. No runtime, database or
+remote-framing version changes.
+
+Application **28.58** adds the error code `prompt_too_long` (400) to `POST /api/sessions`
+and `POST /api/sessions/:id/handoff`, sent only by Windows daemons. An interactive agent
+there receives its first prompt as one command-line argument, and Windows caps a command
+line at 32,767 characters, so the daemon measures the prompt after the launch text it may
+get (the profile's onboarding preamble with the repository's notes, or its concurrency
+note for a joined worktree), quoted as the command line quotes it, against a budget of
+24,000 characters. A longer one is refused before any worktree, session row or launch
+intent exists, and the message names the budget and how far it is exceeded. Headless agents
+receive their prompt on standard input and are not measured. A Windows hand-off composes
+its briefing to fit the same budget (the transcript tail shrinks, and the commit and
+working-tree sections keep their first 4,000 characters each), so a hand-off is refused
+only when the profile's concurrency note leaves too little room even with no transcript.
+POSIX daemons never send the
+code and compose prompts as before. Clients show the message as they show any other error.
+No runtime, database or remote-framing version changes.
+
+Private agent/terminal runtime protocol **1.3** adds three additive messages for
+Windows runtime owners. The request `challenge` (`{t, id, challenge}`, 64 lower-case
+hex characters) is sent only by Windows clients, only as the first frame of a
+connection, and the owner answers `proven` (`{t, id, proof}`) with the home's
+`ipcProof` for scope `runtime:<id>`. The client checks the proof before it sends
+`hello` with the launch secret, and closes the connection without sending anything
+else when the proof is missing or wrong. A POSIX owner answers `challenge` with
+`invalid_request`, and POSIX clients keep `hello` as their first frame, so a 1.3
+POSIX client still adopts a running 1.2 owner. The request `shutdown`
+(`{t, id, runtime_id, incarnation, secret}`) stops the owner gracefully, as
+SIGTERM does. Its authority is the launch secret and identity alone, before or
+after `hello`, it binds no controller and carries no sequence, and a repeat while
+stopping answers `ok`. One that arrives while the owner is still starting is
+answered `ok` at once and takes effect when start-up succeeds; if start-up fails,
+the owner has already stopped. In this release only Windows code sends it. 1.3 also
+widens the host path rule (`runtimeHostPathSchema`, used by `canonical_worktree_path`,
+command and lifecycle `cwd`, retained `cwd` events, provider `config_dir` and the helper
+inventory's `node_path`) on Windows hosts only: there a host path is a drive path
+(`C:\x`, either separator) or a UNC path with a server and a share, and `/x`, `\x`,
+`C:`, `C:x`, device paths (`\\?\`, `\\.\`) and relative paths are refused. Off Windows
+the rule is unchanged (`/`-rooted, no NUL), so a POSIX owner refuses every Windows path.
+The rule follows the platform the record is parsed on. 1.3 also adds the owner
+supervision kind `windows` to the private `supervisor.json` record
+(`runtimeSupervisorSchema.kind`), for an owner the resident Windows supervisor
+parents (its private pipe is described under "Private Windows supervisor pipe" below).
+Its name keeps the `.process` suffix that any kind other than systemd or
+launchd takes, and its domain is null. Nothing records that kind yet: the daemon's dispatch and
+removal through the supervisor arrive later, and until then a `windows` record is
+refused for dispatch, and its removal is never taken as proven. Compatibility
+still compares the major version only. No new error codes. Application 28.36,
+remote framing and database versions are unchanged.
+
 Application **28.57** adds the reviewed host Shut down (roadmap shutdown P1). All of its
 wire shapes are in `api/connection/host-shutdown.ts`. Private host control gains
 `{t:'host-shutdown', request_id, command}` and `{t:'host-shutdown-result', request_id,
@@ -1693,6 +1830,18 @@ and cannot be expanded after an attempted action. File deletion and its recovery
 observation sync the owned service directory before completing the step. Public
 removal/reinstallation is integrated; collection/purge and full platform acceptance
 remain in progress.
+A Windows home's record (stage 4 plan, S4-11) adds the service target kind
+`windows`: one `daemon` service, the home's resident supervisor, named by its
+logon task `Puddle <16 hex>` and owned by the user's SID, with a `supervision`
+field of `task` or `detached` (POSIX records carry none). Its definition is the
+task's root-folder path, and its source the task XML Export-ScheduledTask gives
+(UTF-8 in base64) or, for `detached`, the marker's bytes. The process evidence
+kind `windows` adds the supervisor's creation time. Its only unregistration plan
+is `unregister-shutdown-daemon` (the supervisor's own shutdown) then
+`unregister-delete-daemon` (the task's exact deletion, a verified no-op for
+`detached`); a coarse `unregister-daemon` or a second service is invalid. Its
+restoration plan is `restore-daemon` only. Purge records stay refused on Windows.
+This is private storage only: no application, runtime or remote version changes.
 The shared Node helper also supplies passive removal fencing for host startup and
 updates. Active records block mutation regardless of whether their contents parse;
 cancelled reviews are kept separately. This adds no wire shape or permission.
@@ -2029,6 +2178,121 @@ Its introduction changes no wire shape or protocol version.
   session requests and response shapes are unchanged. This changes the default
   policy, not the meaning of a supplied value; daemon/frontend remains 22.0 and
   remote protocol remains 3.
+
+## Private Windows supervisor pipe
+
+The resident Windows supervisor (`daemon/src/supervision/windows/`, native Windows
+port stage 2) serves `ipcPath(home, 'supervisor')`, one per home. Its contract,
+`api/connection/supervisor-control.ts`, is versioned on its own (`v: 1`) and changes
+neither the application nor the runtime protocol. Each connection carries one JSON
+line each way, at most 128 KiB. A request is `{v, t, challenge, runtime_id?}` with `t`
+one of `status`, `start-runtime`, `stop-runtime`, `runtimes` and `shutdown`, and
+`runtime_id` present exactly for the two runtime verbs. The answer is
+`{t: 'supervisor', v, proof, pid, created_at_ms, stopping, contained, runtimes?,
+outcome?, message?}`, where `proof` is `ipcProof(home, 'supervisor', challenge)` and a
+client believes nothing without it. `runtimes` lists at most 512 owners as
+`{runtime_id, pid, created_at_ms, state, exit_code?}`, `state` being `starting`,
+`running`, `stopping` or `exited`. `outcome` (`accepted`, `already` or `refused`)
+answers the runtime verbs. A request for another version or an unknown verb is
+answered `{t: 'error', proof, code: 'unsupported'}`, and a malformed known verb
+`code: 'invalid_request'`, so a newer client can tell an older supervisor apart and
+replacing a supervisor is always safe for its owners. `contained` is true while the
+supervisor runs in a job that would end its owners with it (one that kills on close,
+or one its ConPTY helper cannot show is safe), and `start-runtime` is then refused.
+`start-runtime` starts a dispatched `windows` owner at most once (its
+`owner-process.json`, written before the spawn, says it was started), `stop-runtime`
+answers `accepted` or `already` only once the owner has exited and its consoles were
+reaped and is idempotent (a reap that cannot finish, without a helper or with one that
+goes silent, is retried on each later `stop-runtime` and answered `refused` with
+`consoles not reaped (...)` meanwhile; a recorded owner the supervisor does not track is
+answered `refused`, and `already` without a record or after retirement), and
+`shutdown` closes the pipe and leaves every owner running. Nothing connects to it yet:
+the daemon's selection and dispatch through it arrive in stage 2's last package.
+
+Contract version 2 (stage 4, S4-7) makes the supervisor the Windows equivalent of the
+systemd and launchd units for `puddled` and the connector. It changes neither the
+application nor the runtime protocol. A version 2 request is `{v: 2, t, challenge,
+runtime_id?}`, where `t` is any version 1 verb or one of `daemon`, `start-daemon`,
+`stop-daemon`, `start-connector` and `stop-connector`, and `runtime_id` is present exactly
+for the two runtime verbs (`supervisorRequestV2Schema`). Every version 2 answer has the
+version 1 fields with `v: 2`, plus `daemon` and `connector`, each `{state, pid,
+created_at_ms, restarts, given_up}` (`supervisorServiceSchema`, strict). `state` is
+`stopped`, `starting`, `running`, `stopping` or `restarting` (an abnormal exit waiting out
+its backoff), `restarts` counts automatic restarts since the last explicit start, and
+`given_up` is set after ten failures in ten minutes and cleared by the next explicit
+start. `daemon` answers like `status`. The start and stop verbs answer `outcome`
+(`accepted`, `already` or `refused`, with a `message` for a refusal); a stop is answered
+once the process has exited, gracefully or by its handle after 20 s. A process that still
+runs 5 s after being ended by its handle is answered `refused` and stays `running`, never
+reported stopped. A start that must wait for another connector manager is answered
+`accepted` with a `message` saying it waits (`restarting` meanwhile), never `refused` and
+then started. `supervisorServiceRequest` waits 60 s by default for a start, a stop or
+`shutdown`, longer than a stop can take and inside the supervisor's own 120 s bound, and
+5 s for the other verbs. A version 1 request
+is still answered in the version 1 shape, without either field, and a version 1 request
+for a version 2 verb is answered `unsupported`, as before. A supervisor without daemon
+and connector supervision answers every version 2 request `unsupported`, so a client can
+tell it apart. Clients use `supervisorServiceRequest` for version 2 and keep
+`supervisorRequest` for version 1, and each refuses an answer of the other version.
+
+The supervisor starts the release `bin\current` selects (read with `readSelector`, its
+`bin\node.exe` and `daemon\puddled.mjs` checked to lie inside `bin\versions`) when it
+starts, as a hidden child that is not detached, with `daemonEnvironment` and an absolute
+`PUDDLE_HOME`. The daemon's output goes to the rotated `logs\puddled.out.log`, and its
+pid, creation time, generation and executables to the private `daemon-process.json`
+(format 1) while it runs; the record is removed only while it still names the process
+that exited. The daemon is not detached, so libuv's kill-on-close job ends it with its
+supervisor. Before every start, and after an exit 75, the supervisor looks for a daemon of
+the home that already runs: the one `daemon-process.json` names, while its pid and
+creation time still match the process table, or else the one process whose command line
+is exactly a `node.exe` running a `daemon\puddled.mjs` directly under the home's
+`bin\versions`. It parents that daemon rather than start a second, follows it in the
+process table and stops it like its own child (then by its pid while the table still shows
+its creation time); several such processes, or a table that cannot be read, refuse the
+start. An adopted daemon's exit status cannot be read, so its exit counts as a crash. A
+crash is restarted after 1 s, doubling to 60 s, and a selector met missing or invalid on
+such a restart (an installer's change met half-way) waits out the same backoff, while an
+explicit start refuses it. Exit 0 (a requested stop) and exit 75 (the home's host pipe was
+already served) are never restarted. `stop-daemon` sends host control `shutdown` (application 28.62), asking again
+while the daemon cannot take it yet, then ends the process by its handle after 20 s. The
+connector (`daemon\connector.mjs` of the same release, with an IPC channel, its output in
+`logs\connector.out.log`) runs only while `remote\supervised` exists, is never started
+while something serves the home's `remote` pipe (it looks again after 30 s), is not
+restarted after exit 0, and is stopped by closing its IPC channel, then with what it
+started by its handle. The supervisor stays resident when its daemon exits. Its own
+`shutdown` stops the connector and the daemon before its pipe closes, and owners run on.
+
+## Private Windows installation records
+
+The native Windows port (stage 4, S4-5) keeps install.sh's installation records on
+Windows hosts. None is a wire shape, so neither protocol changes. The primitives live in
+`shared/src/node/installation/windows/` and are exported from
+`@puddle/shared/node/platform`.
+
+- The selectors `bin\current` and `bin\runtime-current` are directory junctions to a
+  generation directly under `bin\versions` (`<release>~<suffix>`). A change creates
+  `<selector>.new-<random>`, removes the old junction with a non-recursive `rmdir`, then
+  renames the new one into place, all under the install lock. Each lock acquisition first
+  repairs an interrupted change: leftovers beside a selector are removed, one valid leftover
+  for a missing selector is completed, and anything else refuses. A rename that fails after
+  the old junction is removed is completed the same way before the publisher reports it.
+  Junction targets are written, and paths compared, in their canonical spelling
+  (`realpathSync.native`), so the case in which a caller spelled home does not matter.
+  Readers retry a changing selector, or one Windows reports busy (EPERM, EACCES, EBUSY),
+  three times 50 ms apart; a selector missing with no `.new-` leftover reads as absent at
+  once. They refuse a link that is not a junction into `bin\versions`. A target naming a
+  fixed-version tree without `~` reads as a fork-era home.
+- The install lock is the permanent file `bin\.install-lock`, opened with libuv's
+  exclusive-share flag (`0x10000000`) and never unlinked. Installers retry busy opens for
+  about two seconds before refusing; the daemon refuses at once, as flock's non-blocking
+  lock does on POSIX. Children do not inherit it.
+- The supervision marker `supervisor` holds `task` or `detached`. It is read without an
+  owner or mode check, refusing a reparse point and a file replaced between lstat and open.
+- The stage receipt `.puddle-stage.json` keeps record format 1. The Windows tree digest
+  hashes each entry as `[name, type, reparse, size]` with no mode bits, where `reparse` is
+  whether the entry is a junction or symbolic link and a link hashes its normalised target.
+  The root hashes `['', 'directory', false, null]`. Receipts are never compared across
+  operating systems. With a POSIX platform the port gives install.sh's digest and bytes.
 
 ## Remote transport
 

@@ -248,6 +248,7 @@ function homeEnv(home: string): Record<string, string> {
 function run(args: string[], env: Record<string, string> = {}) {
   return spawnSync(process.execPath, [SCRIPT, ...args], {
     encoding: 'utf8',
+    windowsHide: true,
     env: { PATH: process.env.PATH ?? '', ...homeEnv(scratch()), ...env },
     timeout: 20_000,
   });
@@ -394,6 +395,7 @@ describe('transcript-shapes', () => {
     const child = spawn(process.execPath, [SCRIPT, file, '--once', '--from-start', '--json'], {
       env: { PATH: process.env.PATH ?? '', ...homeEnv(scratch()) },
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
     });
     let out = '';
     child.stdout.setEncoding('utf8');
@@ -414,6 +416,7 @@ describe('transcript-shapes', () => {
     const file = writeFixture(scratch());
     const child = spawn(process.execPath, [SCRIPT, file, '--json', '--interval', '25'], {
       env: { PATH: process.env.PATH ?? '', ...homeEnv(home) },
+      windowsHide: true,
     });
     let out = '';
     let err = '';
@@ -444,6 +447,7 @@ describe('transcript-shapes', () => {
     const file = writeFixture(dir);
     const child = spawn(process.execPath, [SCRIPT, file, '--json', '--interval', '25'], {
       env: { PATH: process.env.PATH ?? '', ...homeEnv(scratch()) },
+      windowsHide: true,
     });
     let out = '';
     child.stdout.setEncoding('utf8');

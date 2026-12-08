@@ -13,6 +13,7 @@ import {
 import {
   clients,
   controllers,
+  fixtureLine,
   setup,
   terminal,
   waitForSnapshot,
@@ -76,7 +77,10 @@ describe('native lifecycle history continuity', () => {
       term: 'shell-1',
       generation: shell.generation,
       source: 'human',
-      data: "stty -echo; extra=retained; printf 'extra-%s\\n' ready\n",
+      data: fixtureLine(
+        "stty -echo; extra=retained; printf 'extra-%s\\n' ready\n",
+        "globalThis.extra = 'retained'; console.log('extra-' + 'ready')",
+      ),
     });
     await snapshot(client, 'shell-1', shell.generation, 'extra-ready');
     await client.request({
@@ -85,7 +89,10 @@ describe('native lifecycle history continuity', () => {
       term: 'agent',
       generation: main.generation,
       source: 'human',
-      data: "stty -echo; mainState=retained; printf 'echo-%s\\n' disabled\n",
+      data: fixtureLine(
+        "stty -echo; mainState=retained; printf 'echo-%s\\n' disabled\n",
+        "globalThis.mainState = 'retained'; console.log('echo-' + 'disabled')",
+      ),
     });
     await waitForSnapshot(client, main.generation, 'echo-disabled');
     const gateOne = join(home, 'second-gate'),
@@ -102,13 +109,34 @@ describe('native lifecycle history continuity', () => {
       ].join('\n'),
       { mode: 0o600 },
     );
+    // Windows: the same output from a Node child of the REPL, which waits for it.
+    const windowsScript = join(home, 'segmented-output.cjs');
+    if (process.platform === 'win32')
+      writeFileSync(
+        windowsScript,
+        [
+          "const { existsSync } = require('node:fs');",
+          'const gate = (file) => new Promise((resolve) => {',
+          '  const timer = setInterval(() => existsSync(file) && (clearInterval(timer), resolve()), 20);',
+          '});',
+          "process.stdout.write('\\x1b[?1002h\\x1b[?1006hsegment-first\\n');",
+          `gate(${JSON.stringify(gateOne)})`,
+          "  .then(() => process.stdout.write('segment-second\\n'))",
+          `  .then(() => gate(${JSON.stringify(gateTwo)}))`,
+          "  .then(() => process.stdout.write('segment-third\\n'));",
+        ].join('\n'),
+        { mode: 0o600 },
+      );
     await client.request({
       placement: placement(client),
       t: 'input',
       term: 'agent',
       generation: main.generation,
       source: 'human',
-      data: `/bin/sh ${quote(script)}\n`,
+      data: fixtureLine(
+        `/bin/sh ${quote(script)}\n`,
+        `require('node:child_process').spawnSync(process.execPath, [${JSON.stringify(windowsScript)}], { stdio: 'inherit' })`,
+      ),
     });
     await waitForSnapshot(client, main.generation, 'segment-first');
     client.close();
@@ -134,8 +162,21 @@ describe('native lifecycle history continuity', () => {
     clients.push(next);
     const current = await snapshot(next, 'agent', main.generation, 'segment-third');
     expect(current.segment_id).toBe(third.id);
-    expect(current.data).toContain('?1006h');
-    expect(current.data).toContain('?1002h');
+    // Windows: the console host consumes a programme's mouse-mode requests
+    // (DECSET 1002/1006) instead of passing them to the PTY's output (node-pty
+    // 1.1's ConPTY on Windows 11, checked 2026-12-06), so there is no mode
+    // for the frozen screen to keep. No stage 3 package owns this: it is an
+    // open limitation in docs/acceptance/windows-native.md (Windows owners
+    // cannot give agents mouse tracking). The win32 branch asserts the modes
+    // are absent, so a console host that passes them through fails here and
+    // the ordinary assertions must then be restored on Windows.
+    if (process.platform !== 'win32') {
+      expect(current.data).toContain('?1006h');
+      expect(current.data).toContain('?1002h');
+    } else {
+      expect(current.data).not.toContain('?1006h');
+      expect(current.data).not.toContain('?1002h');
+    }
     const observed = await next.request({ t: 'events', after: 0 });
     if (observed.t !== 'events' || observed.page.gap) throw new Error('Incomplete history');
     // The database transaction is exercised separately in the binding tests.
@@ -153,7 +194,10 @@ describe('native lifecycle history continuity', () => {
       term: 'agent',
       generation: main.generation,
       source: 'human',
-      data: 'printf \'main-%s\\n\' "$mainState"\n',
+      data: fixtureLine(
+        'printf \'main-%s\\n\' "$mainState"\n',
+        "console.log('main-' + globalThis.mainState)",
+      ),
     });
     await snapshot(next, 'agent', main.generation, 'main-retained');
     await next.request({
@@ -162,7 +206,10 @@ describe('native lifecycle history continuity', () => {
       term: 'shell-1',
       generation: shell.generation,
       source: 'human',
-      data: 'printf \'extra-%s\\n\' "$extra"\n',
+      data: fixtureLine(
+        'printf \'extra-%s\\n\' "$extra"\n',
+        "console.log('extra-' + globalThis.extra)",
+      ),
     });
     await snapshot(next, 'shell-1', shell.generation, 'extra-retained');
     await next.request({ t: 'inspect' });

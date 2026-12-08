@@ -43,7 +43,8 @@ describe('bounded headless helper sends', () => {
       reportLifecycleUnavailable: unavailable,
     } as unknown as HeadlessContext;
     const driver = {
-      binary: 'fake',
+      // An absolute path: on Windows a CLI that is not on PATH fails before any send.
+      binary: process.execPath,
       env: {},
       command: () => ({ args: [], stdin: '' }),
       decoder: () => () => ({}),

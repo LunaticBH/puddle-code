@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from 'node:fs';
-import { extname, join, relative } from 'node:path';
+import { extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -49,6 +49,11 @@ export function chromeColourViolations(source, filename) {
   return found;
 }
 
+/** Path with `/` separators, so comparisons and output match on Windows too. */
+export function toPosixPath(name, separator = sep) {
+  return separator === '/' ? name : name.split(separator).join('/');
+}
+
 export function checkChromeColours() {
   const failures = [];
   const walk = (directory) => {
@@ -58,7 +63,7 @@ export function checkChromeColours() {
         // Content/assets and fixtures have their own colour semantics.
         if (!['assets', 'dev', 'vendor', 'generated'].includes(entry.name)) walk(path);
       } else if (['.ts', '.tsx', '.css', '.html'].includes(extname(path))) {
-        const name = relative(root, path);
+        const name = toPosixPath(relative(root, path));
         if (name === 'packages/web/src/styles/tokens.css') continue;
         failures.push(...chromeColourViolations(readFileSync(path, 'utf8'), name));
       }

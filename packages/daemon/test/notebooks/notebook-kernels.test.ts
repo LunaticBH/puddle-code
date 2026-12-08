@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { NOTEBOOK_BRIDGE } from '../../src/notebooks/bridge.js';
+import { NOTEBOOK_BRIDGE, NOTEBOOK_RUNTIME_CLEANUP } from '../../src/notebooks/bridge.js';
 import {
   existsSync,
   mkdirSync,
@@ -13,14 +13,63 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
+import { killProcessTree } from '@puddle/shared/node/platform';
 import type { RepoStore } from '../../src/db/stores/repos.js';
 import type { SessionStore } from '../../src/db/stores/sessions.js';
 import { NO_SESSION } from '../../src/http/routes/worktrees/worktree-shared.js';
-import { NotebookKernels } from '../../src/notebooks/kernels.js';
+import { NotebookKernels, pythonFor } from '../../src/notebooks/kernels.js';
+import { pythonEnvironment } from '../../src/notebooks/python-env.js';
 import { CodeProvider } from '../../src/code/provider.js';
 import { findCodeExecutable } from '../../src/code/discovery.js';
 import { CODE_RECIPES } from '../../src/code/recipes.js';
 import { notebookPythonEnvironment } from '../helpers/notebooks/python.js';
+
+const windows = process.platform === 'win32';
+
+it('keeps the bridge script within the Windows command-line limit', () => {
+  // `python -u -c <bridge>`: CreateProcess accepts at most 32,767 characters.
+  expect(NOTEBOOK_BRIDGE.length).toBeLessThan(30_000);
+});
+
+// Windows refuses to delete a file another handle holds open; POSIX does not,
+// so there is nothing to hold the directory there.
+const cleanupPython = windows ? findCodeExecutable(['python', 'py']) : null;
+it.skipIf(!cleanupPython)(
+  'removes the kernel runtime directory once an exiting kernel lets its connection file go (skipped: not Windows, or no Python on this host)',
+  async () => {
+    const parent = mkdtempSync(join(tmpdir(), 'puddle-kernel-cleanup-'));
+    onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
+    const script = [
+      'import asyncio, os, sys, tempfile, threading',
+      NOTEBOOK_RUNTIME_CLEANUP,
+      'def held(seconds):',
+      "    runtime = tempfile.TemporaryDirectory(prefix='puddle-kernel-', dir=sys.argv[1])",
+      "    connection = open(os.path.join(runtime.name, 'kernel.json'), 'w')",
+      '    if seconds is not None:',
+      '        threading.Timer(seconds, connection.close).start()',
+      '    asyncio.run(remove_runtime(runtime))',
+      '    print(os.path.exists(runtime.name))',
+      '    connection.close()',
+      // Let go a moment after the first attempt: removed.
+      'held(0.3)',
+      // Never let go: given up within its bound, without an error.
+      'held(None)',
+    ].join('\n');
+    const child = spawn(cleanupPython!, ['-I', '-c', script, parent], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let output = '';
+    let errors = '';
+    child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
+    child.stderr.on('data', (chunk: Buffer) => (errors += chunk.toString()));
+    const [code] = (await once(child, 'exit')) as [number | null];
+    expect(errors).toBe('');
+    expect(code).toBe(0);
+    expect(output.split(/\r?\n/).filter(Boolean)).toEqual(['False', 'True']);
+  },
+  30_000,
+);
 
 // Integration with installed Jupyter, without starting puddled or a server.
 // Minimal CI hosts skip it; the ordinary provider suite uses deterministic runners.
@@ -28,10 +77,8 @@ it.skipIf(!findCodeExecutable(['jupyter-nbconvert']))(
   'executes in the selected venv without a global nbconvert executable',
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'puddle-python-kernel-')));
-    const executable = findCodeExecutable(['jupyter-nbconvert'])!;
-    const python =
-      /^#!(\S*python\S*)/.exec(readFileSync(executable, 'utf8'))?.[1] ??
-      findCodeExecutable(['python3', 'python'])!;
+    // A Windows console script is a launcher executable without a shebang line.
+    const python = await pythonFor(findCodeExecutable(['jupyter-nbconvert'])!);
     const deps = { sessions: {} as SessionStore, repos: {} as RepoStore };
     const kernels = new NotebookKernels(deps);
     onTestFinished(async () => {
@@ -66,7 +113,7 @@ it.skipIf(!findCodeExecutable(['jupyter-nbconvert']))(
     expect(selected).toMatchObject({
       state: 'idle',
       environment: {
-        python: join(root, 'custom env/bin/python'),
+        python: join(root, 'custom env', windows ? 'Scripts/python.exe' : 'bin/python'),
         ipykernel: true,
         nbconvert: true,
       },
@@ -225,10 +272,8 @@ it.skipIf(!findCodeExecutable(['jupyter-nbconvert']))(
 it.skipIf(!findCodeExecutable(['jupyter-nbconvert'])).each(['ready', 'starting'] as const)(
   'stops a %s kernel when its daemon pipe disappears',
   async (phase) => {
-    const executable = findCodeExecutable(['jupyter-nbconvert'])!;
-    const python =
-      /^#!(\S*python\S*)/.exec(readFileSync(executable, 'utf8'))?.[1] ??
-      findCodeExecutable(['python3', 'python'])!;
+    // A Windows console script is a launcher executable without a shebang line.
+    const python = await pythonFor(findCodeExecutable(['jupyter-nbconvert'])!);
     const root = mkdtempSync(join(tmpdir(), 'puddle-kernel-eof-'));
     const kernelDirectory = join(root, 'share', 'kernels', 'slow');
     mkdirSync(kernelDirectory, { recursive: true });
@@ -242,7 +287,7 @@ it.skipIf(!findCodeExecutable(['jupyter-nbconvert'])).each(['ready', 'starting']
     );
     const child = spawn(python, ['-u', '-c', NOTEBOOK_BRIDGE], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, JUPYTER_PATH: join(root, 'share') },
+      env: { ...(pythonEnvironment(python) ?? process.env), JUPYTER_PATH: join(root, 'share') },
     });
     const exited = once(child, 'exit');
     let pid: number | null = null;
@@ -269,7 +314,8 @@ it.skipIf(!findCodeExecutable(['jupyter-nbconvert'])).each(['ready', 'starting']
       child.stdin.end();
       if (child.exitCode === null) {
         child.kill('SIGKILL');
-        if (pid) {
+        if (pid && windows) void killProcessTree(pid);
+        else if (pid) {
           try {
             process.kill(-pid, 'SIGKILL');
           } catch {

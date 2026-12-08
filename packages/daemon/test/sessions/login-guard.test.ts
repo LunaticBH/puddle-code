@@ -69,6 +69,7 @@ function countingAdapter(): AgentAdapter {
       try {
         const { stdout } = await execFileAsync(shim, ['auth', 'status'], {
           env: { CLAUDE_CONFIG_DIR: account.config_dir },
+          windowsHide: true,
         });
         return (JSON.parse(stdout) as { loggedIn?: boolean }).loggedIn === true;
       } catch {

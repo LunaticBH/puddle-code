@@ -5,11 +5,14 @@ import { prepareClaudeJob } from '../../../src/agents/claude-code/jobs/launch.js
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { system32Path } from '@puddle/shared/node/platform';
+import { writeFakeExecutable } from '../../helpers/fake-executable.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { claudeJobs, inspectClaudeJob } from '../../../src/agents/claude-code/jobs/store.js';
 import { claudeJobRequest } from '../../../src/agents/claude-code/jobs/control.js';
 
+const windows = process.platform === 'win32';
 const homes: string[] = [];
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -86,7 +89,9 @@ async function control(reply: (socket: Socket) => void) {
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
-it('never retries an uncertain exact-job stop', async () => {
+// Windows skip, Claude Windows supervisor transport unverified: the supervisor control
+// socket is a Unix socket here, and live jobs are refused on Windows hosts (S3-4).
+it.skipIf(windows)('never retries an uncertain exact-job stop', async () => {
   const native = await control((peer) => peer.destroy());
   try {
     await expect(claudeJobRequest(native, { op: 'kill', short: '12345678' })).rejects.toThrow(
@@ -97,7 +102,9 @@ it('never retries an uncertain exact-job stop', async () => {
     await native.close();
   }
 });
-it('validates bounded correlated native replies across chunks', async () => {
+// Windows skip, Claude Windows supervisor transport unverified: the supervisor control
+// socket is a Unix socket here, and live jobs are refused on Windows hosts (S3-4).
+it.skipIf(windows)('validates bounded correlated native replies across chunks', async () => {
   const native = await control((peer) => {
     peer.write('{"ok":true,');
     peer.end('"op":"ping","proto":1}\n');
@@ -123,6 +130,11 @@ it('separates immutable job identity from the current conversation and refuses u
   mkdirSync(bin);
   writeFileSync(join(path, 'state.json'), JSON.stringify(state));
   const executable = join(bin, 'claude');
+  // Windows runs no `#!` script by name: the fake is an npm shim around Node,
+  // so its PATH also names Node's directory and System32.
+  const searchPath = windows
+    ? [bin, dirname(process.execPath), dirname(system32Path('cmd.exe'))].join(';')
+    : bin;
   const live = {
     kind: 'background',
     id: '12345678',
@@ -132,28 +144,27 @@ it('separates immutable job identity from the current conversation and refuses u
     startedAt: Date.now(),
     state: 'blocked',
   };
+  // A live job needs runtime protocol 1.1 on POSIX and is refused on Windows.
+  const expectLive = (protocol: Promise<unknown>) =>
+    windows
+      ? expect(protocol).rejects.toThrow('Claude background jobs are not supported on Windows')
+      : expect(protocol).resolves.toEqual({ major: 1, minor: 1 });
+  const write = (source: string) =>
+    windows
+      ? writeFakeExecutable(bin, 'claude', source)
+      : writeFileSync(executable, `#!${process.execPath}\n${source}`, { mode: 0o700 });
   const respond = (value: unknown) =>
-    writeFileSync(
-      executable,
-      `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(JSON.stringify([value]))});\n`,
-      { mode: 0o700 },
-    );
+    write(`process.stdout.write(${JSON.stringify(JSON.stringify([value]))});\n`);
   respond(live);
-  vi.stubEnv('PATH', bin);
+  vi.stubEnv('PATH', searchPath);
   const account = { config_dir: root } as Account;
-  await expect(claudeCode.resumeRuntimeProtocol!(parent, account)).resolves.toEqual({
-    major: 1,
-    minor: 1,
-  });
+  await expectLive(claudeCode.resumeRuntimeProtocol!(parent, account));
   await expect(claudeCode.resumeRuntimeProtocol!(ref, account)).resolves.toBeNull();
   respond({ ...live, state: 'working', pid: null });
-  await expect(claudeCode.resumeRuntimeProtocol!(parent, account)).resolves.toEqual({
-    major: 1,
-    minor: 1,
-  });
+  await expectLive(claudeCode.resumeRuntimeProtocol!(parent, account));
   respond(live);
-  expect(await inspectClaudeJob(root, ref, { PATH: bin })).toBeNull();
-  expect(await inspectClaudeJob(root, parent, { PATH: bin })).toMatchObject({
+  expect(await inspectClaudeJob(root, ref, { PATH: searchPath })).toBeNull();
+  expect(await inspectClaudeJob(root, parent, { PATH: searchPath })).toMatchObject({
     id: '12345678',
     launchRef: ref,
     ref: parent,
@@ -166,16 +177,14 @@ it('separates immutable job identity from the current conversation and refuses u
     prepareClaudeJob({
       account: { config_dir: root },
       resumeRef: parent,
-      env: { PATH: bin },
+      env: { PATH: searchPath },
     } as LifecycleLaunchContext),
   ).resolves.toBeNull();
-  writeFileSync(executable, `#!${process.execPath}\nprocess.stdout.write('unavailable');\n`, {
-    mode: 0o700,
-  });
+  write(`process.stdout.write('unavailable');\n`);
   await expect(claudeCode.resumeRuntimeProtocol!(parent, account)).rejects.toThrow(
     'refusing a duplicate',
   );
-  await expect(inspectClaudeJob(root, parent, { PATH: bin })).rejects.toThrow(
+  await expect(inspectClaudeJob(root, parent, { PATH: searchPath })).rejects.toThrow(
     'refusing a duplicate',
   );
 });

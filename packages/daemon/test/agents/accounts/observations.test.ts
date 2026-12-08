@@ -50,7 +50,10 @@ function fixture(
   };
   const check = vi.fn(async () => true);
   const adapter = {
-    ...fakeAdapter({ binary: options.binary ?? '/bin/sh' }),
+    // Any installed executable will do; Windows has no `/bin/sh`.
+    ...fakeAdapter({
+      binary: options.binary ?? (process.platform === 'win32' ? process.execPath : '/bin/sh'),
+    }),
     checkLoggedIn: options.noCheck ? undefined : check,
     ...(options.reconcile ? { reconcileConfigDir: options.reconcile } : {}),
     ...(options.floor ? { applyTranscriptRetention: options.floor } : {}),

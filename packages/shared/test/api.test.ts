@@ -22,6 +22,7 @@ import {
   diffStatusSchema,
   editorTabRefSchema,
   errorResponseSchema,
+  hostInfoSchema,
   fileResponseSchema,
   logResponseSchema,
   latexSynctexRequestSchema,
@@ -50,8 +51,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.57 for the reviewed host shut down', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 57 });
+  it('declares protocol 28.62 for proven host control and the Windows shutdown request', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 62 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {
@@ -227,6 +228,70 @@ describe('shared API schemas', () => {
     for (const value of ['true', 1, null]) {
       expect(profileSettingsSchema.safeParse({ sharedAgentConfig: value }).success).toBe(false);
     }
+  });
+
+  it('carries the optional host platform and Windows build, and still reads older replies', () => {
+    const windows = hostInfoSchema.parse({
+      username: 'a',
+      hostname: 'h',
+      home: 'C:\\Users\\a',
+      platform: 'win32',
+      osBuild: 26200,
+    });
+    expect(windows).toMatchObject({ platform: 'win32', osBuild: 26200 });
+    expect(hostInfoSchema.parse({ username: 'a', hostname: 'h', home: '/home/a' })).toEqual({
+      username: 'a',
+      hostname: 'h',
+      home: '/home/a',
+    });
+    expect(() =>
+      hostInfoSchema.parse({ username: 'a', hostname: 'h', home: '/', osBuild: -1 }),
+    ).toThrow();
+  });
+
+  it('carries the Windows file refusals in the ordinary error envelope', () => {
+    for (const [code, details] of [
+      ['invalid_name', undefined],
+      ['path_busy', { cause: 'EBUSY' }],
+      ['source_not_removed', { cause: 'EPERM' }],
+      ['source_stranded', { cause: 'EEXIST', probe: 'D:\\a.puddle-move-1-00ff00ff' }],
+    ] as const) {
+      const parsed = errorResponseSchema.parse({
+        error: { code, message: 'x', ...(details ? { details } : {}) },
+      });
+      expect(parsed.error).toMatchObject({ code, ...(details ? { details } : {}) });
+    }
+  });
+
+  it('carries unsafe_repository and the open-handle worktree_busy in the error envelope', () => {
+    const unsafe = errorResponseSchema.parse({
+      error: {
+        code: 'unsafe_repository',
+        message: "fatal: detected dubious ownership in repository at 'C:/x/repo'",
+      },
+    });
+    expect(unsafe.error.code).toBe('unsafe_repository');
+    const busy = errorResponseSchema.parse({
+      error: {
+        code: 'worktree_busy',
+        message: 'files in C:/x are open in another program',
+        details: { cause: 'open_handle' },
+      },
+    });
+    expect(busy.error).toMatchObject({ code: 'worktree_busy', details: { cause: 'open_handle' } });
+  });
+
+  it('carries the Windows prompt_too_long refusal in the ordinary error envelope', () => {
+    const parsed = errorResponseSchema.parse({
+      error: {
+        code: 'prompt_too_long',
+        message:
+          'on a Windows host the first prompt and the launch text before it, onboarding notes ' +
+          'included, must fit in 24,000 characters, because Windows limits a command line to ' +
+          '32,767; shorten them by 1',
+      },
+    });
+    expect(parsed.error.code).toBe('prompt_too_long');
   });
 
   it('accepts headless mode and rejects the previous scripted name', () => {

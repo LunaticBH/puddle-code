@@ -300,6 +300,7 @@ export async function applyDesktopUpdate(
   await writeFile(scriptPath, script, { mode: 0o755 });
   logger.info(`applying ${staged.version} via ${scriptPath}`);
   if (opts.detach ?? true) {
+    // windows-hide-exempt: macOS only (the swap script runs under /bin/sh)
     const child = spawn('/bin/sh', [scriptPath], { detached: true, stdio: 'ignore' });
     child.unref();
     return;
@@ -435,6 +436,7 @@ export async function desktopAppInstallPath(
 /** Whether the installed app is currently running (its swap must wait). */
 export function isDesktopAppRunning(appPath: string): Promise<boolean> {
   return new Promise((resolve) => {
+    // windows-hide-exempt: macOS only (pgrep for the installed app)
     const child = spawn('/usr/bin/pgrep', ['-f', `${appPath}/Contents/MacOS/`], {
       stdio: 'ignore',
     });
@@ -450,6 +452,7 @@ function fileSha256(path: string): Promise<string> {
 
 function run(command: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
+    // windows-hide-exempt: macOS only (ditto and the swap script)
     const child = spawn(command, args, { stdio: 'ignore' });
     child.on('error', reject);
     child.on('exit', (code) =>

@@ -3,6 +3,7 @@ import {
   RUNTIME_LIMITS,
   runtimeCommandSchema,
   runtimeCaptureSchema,
+  runtimeHostPathSchema,
   runtimeIdentitySchema,
   runtimeJournalStatusSchema,
   runtimeProviderLaunchSchema,
@@ -13,10 +14,7 @@ import {
 /** Immutable helper inventory; release collection must retain its exact Node executable. */
 export const runtimeAssetsSchema = z.object({
   format: z.literal(1),
-  node_path: z
-    .string()
-    .max(4096)
-    .refine((value) => value.startsWith('/') && !value.includes('\0')),
+  node_path: runtimeHostPathSchema,
   files: z
     .record(z.string().regex(/^[a-z0-9][a-z0-9-]*\.(mjs|js)$/), z.string().regex(/^[a-f0-9]{64}$/))
     .refine((value) => Object.keys(value).length <= 16),
@@ -81,7 +79,7 @@ export type RuntimeControllerRecord = z.infer<typeof runtimeControllerSchema>;
 export const runtimeSupervisorSchema = z.object({
   format: z.literal(1),
   identity: runtimeIdentitySchema,
-  kind: z.enum(['systemd', 'launchd', 'detached']),
+  kind: z.enum(['systemd', 'launchd', 'detached', 'windows']),
   name: z
     .string()
     .regex(

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { atomicPrivateJson } from '@puddle/shared/node';
+import { pathListDelimiter, system32Path } from '@puddle/shared/node/platform';
 import { RuntimeClient } from '../../../src/runtime/transport/client.js';
 import { acquireRuntimeControllerWhenAvailable } from '../../../src/runtime/ownership/storage.js';
 import { readNativeTurnJournal } from '../../../src/runtime/state/native-turns/records.js';
 import { writeCodexFixture } from '../../helpers/agents/codex.js';
+import { assertFakeExecutable } from '../../helpers/fake-executable.js';
 import {
   clients,
   controllers,
@@ -19,7 +21,15 @@ it('retains external Codex turns without a controller and exact huddle attributi
   const f = prepare('interactive');
   writeCodexFixture(f.home);
   f.launch.main.env.PUDDLE_TEST_CODEX_NATIVE = '1';
-  f.launch.main.env.PATH = `${f.home}:/usr/bin:/bin`;
+  // Windows: the fake is an npm-style codex.cmd, which looks node up on PATH.
+  f.launch.main.env.PATH =
+    process.platform === 'win32'
+      ? [f.home, dirname(process.execPath), dirname(system32Path('cmd.exe'))].join(
+          pathListDelimiter(),
+        )
+      : `${f.home}:/usr/bin:/bin`;
+  // Node's directory can hold a real npm-installed codex.cmd: never reach it.
+  if (process.platform === 'win32') assertFakeExecutable('codex', f.launch.main.env.PATH, f.home);
   atomicPrivateJson(join(f.directory, 'launch.json'), f.launch);
   const owner = launchOwner(f.home, f.launch.identity.runtime_id, 'provider-owner.mjs');
   await waitForOwner(owner, f.directory);
@@ -67,7 +77,11 @@ it('retains external Codex turns without a controller and exact huddle attributi
   controllers.push(controller);
   const replacement = await RuntimeClient.open(f.home, f.launch, controller.record);
   clients.push(replacement);
-  const origin = { huddleId: 'f'.repeat(32), executionId: randomUUID(), operationId: randomUUID() };
+  const origin = {
+    huddleId: 'f'.repeat(32),
+    executionId: randomUUID(),
+    operationId: randomUUID(),
+  };
   await replacement.request({
     t: 'start-turn',
     placement: placement(replacement),

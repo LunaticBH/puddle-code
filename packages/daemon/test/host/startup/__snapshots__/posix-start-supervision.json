@@ -1,0 +1,751 @@
+{
+  "systemd": [
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=Version"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "cat",
+        "--no-pager",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=Id,LoadState,ActiveState,SubState,MainPID,NeedDaemonReload",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "cat",
+        "--no-pager",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=ExecStart",
+        "--value",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=Id,LoadState,ActiveState,SubState,MainPID,NeedDaemonReload,Result",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "cat",
+        "--no-pager",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=ExecStart",
+        "--value",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "start",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    }
+  ],
+  "systemd-start-limit-hit": [
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=Version"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "cat",
+        "--no-pager",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=Id,LoadState,ActiveState,SubState,MainPID,NeedDaemonReload",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "cat",
+        "--no-pager",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=ExecStart",
+        "--value",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=Id,LoadState,ActiveState,SubState,MainPID,NeedDaemonReload,Result",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "cat",
+        "--no-pager",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=ExecStart",
+        "--value",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=Id,LoadState,ActiveState,SubState,MainPID,NeedDaemonReload,Result",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "reset-failed",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "cat",
+        "--no-pager",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=ExecStart",
+        "--value",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=Id,LoadState,ActiveState,SubState,MainPID,NeedDaemonReload,Result",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "cat",
+        "--no-pager",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "show",
+        "--property=ExecStart",
+        "--value",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "systemctl",
+      "args": [
+        "--user",
+        "start",
+        "puddled.service"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    }
+  ],
+  "launchd-idle": [
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print-disabled",
+        "gui/501"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/usr/bin/plutil",
+      "args": [
+        "-convert",
+        "json",
+        "-o",
+        "-",
+        "--",
+        "/Users/alice/Library/LaunchAgents/dev.puddle.puddled.plist"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print-disabled",
+        "gui/501"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print",
+        "gui/501/dev.puddle.puddled"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "managername"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "manageruid"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print",
+        "gui/501/dev.puddle.puddled"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "list"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/usr/bin/plutil",
+      "args": [
+        "-convert",
+        "json",
+        "-o",
+        "-",
+        "--",
+        "/Users/alice/Library/LaunchAgents/dev.puddle.puddled.plist"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print-disabled",
+        "gui/501"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print",
+        "gui/501/dev.puddle.puddled"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "managername"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "manageruid"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print",
+        "gui/501/dev.puddle.puddled"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "list"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/usr/bin/plutil",
+      "args": [
+        "-convert",
+        "json",
+        "-o",
+        "-",
+        "--",
+        "/Users/alice/Library/LaunchAgents/dev.puddle.puddled.plist"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "managername"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "manageruid"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print",
+        "gui/501/dev.puddle.puddled"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "list"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/usr/bin/plutil",
+      "args": [
+        "-convert",
+        "json",
+        "-o",
+        "-",
+        "--",
+        "/Users/alice/Library/LaunchAgents/dev.puddle.puddled.plist"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "bootout",
+        "gui/501/dev.puddle.puddled"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print-disabled",
+        "gui/501"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "print",
+        "gui/501/dev.puddle.puddled"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/usr/bin/plutil",
+      "args": [
+        "-convert",
+        "json",
+        "-o",
+        "-",
+        "--",
+        "/Users/alice/Library/LaunchAgents/dev.puddle.puddled.plist"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/usr/bin/plutil",
+      "args": [
+        "-convert",
+        "json",
+        "-o",
+        "-",
+        "--",
+        "/Users/alice/Library/LaunchAgents/dev.puddle.puddled.plist"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    },
+    {
+      "file": "/bin/launchctl",
+      "args": [
+        "bootstrap",
+        "gui/501",
+        "/Users/alice/Library/LaunchAgents/dev.puddle.puddled.plist"
+      ],
+      "cwd": "/home/alice/.puddle",
+      "timeoutMs": 15000,
+      "maxOutputBytes": 65536,
+      "inheritedFds": [
+        3
+      ]
+    }
+  ]
+}

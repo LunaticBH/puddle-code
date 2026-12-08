@@ -8,8 +8,8 @@ import {
   type PushPreference,
   type RemoteMaintenanceClaim,
 } from '@puddle/shared';
-import { ipcPath, privatePath } from '@puddle/shared/node';
-import { HostControlClient } from '@puddle/shared/node/host-control';
+import { ipcPath, checkIpcEndpoint } from '@puddle/shared/node';
+import { HostControlClient, homeHostProof } from '@puddle/shared/node/host-control';
 import type { EncryptedChannel } from '@puddle/remote-transport';
 import { permittedEvent, permittedRequest, permittedTerminal } from './policy.js';
 import { ImageUploads, ImageUploadError } from './image-uploads.js';
@@ -40,13 +40,15 @@ export class RemoteUpstream {
     this.authority = new HostControlClient(
       async () => {
         const path = ipcPath(home, 'host');
-        privatePath(path);
+        checkIpcEndpoint(path);
         return connect(path);
       },
       false,
       undefined,
       profile,
       maintenanceClaim,
+      undefined,
+      homeHostProof(home),
     );
     if (maintenanceClaim)
       this.maintenance = new RemoteMaintenance(home, profile, maintenanceClaim, valid);

@@ -1,7 +1,12 @@
 import { LeaseRegistry } from '../../src/security/leases.js';
 import { describe, expect, it, vi } from 'vitest';
-import { versionResponseSchema } from '@puddle/shared';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { homedir, release, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hostInfoSchema, versionResponseSchema } from '@puddle/shared';
 import { buildApp } from '../../src/http/app.js';
+import { hostRoutes } from '../../src/http/routes/host.js';
+import { resolvePaths } from '../../src/paths.js';
 import { HostAdmission } from '../../src/host/lifecycle/admission.js';
 
 const authority = new LeaseRegistry();
@@ -119,5 +124,44 @@ describe('host request admission', () => {
     expect((await request).status).toBe(204);
     await drain;
     expect(drained).toHaveBeenCalledOnce();
+  });
+});
+
+describe('GET /api/host', () => {
+  /** A home with no config.json: the route only reads it for the display name. */
+  function host() {
+    const home = mkdtempSync(join(tmpdir(), 'puddle-host-route-'));
+    return {
+      home,
+      route: hostRoutes({ paths: resolvePaths(home) }),
+    };
+  }
+
+  it('reports the platform, and the Windows build only on Windows (application 28.60)', async () => {
+    const { home, route } = host();
+    try {
+      const info = hostInfoSchema.parse(await (await route.request('/')).json());
+      expect(info.platform).toBe(process.platform);
+      if (process.platform === 'win32') {
+        expect(info.osBuild).toEqual(expect.any(Number));
+        expect(Number.isInteger(info.osBuild)).toBe(true);
+        expect(info.osBuild).toBe(Number(release().split('.')[2]));
+        // The home is answered in canonical form: upper-case drive, `\` separators.
+        expect(info.home).toMatch(/^[A-Z]:\\/);
+      } else {
+        expect(info).not.toHaveProperty('osBuild');
+        expect(info.home).toBe(homedir());
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('still parses a reply from an older daemon without the new fields', () => {
+    expect(hostInfoSchema.parse({ username: 'a', hostname: 'h', home: '/home/a' })).toEqual({
+      username: 'a',
+      hostname: 'h',
+      home: '/home/a',
+    });
   });
 });

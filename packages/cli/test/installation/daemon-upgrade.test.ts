@@ -23,6 +23,19 @@ const hostUpgrade = vi.hoisted(() => vi.fn());
 vi.mock('../../src/lib/installation/host/upgrade.js', () => ({
   upgradeHostComponent: hostUpgrade,
 }));
+// These cases model the upgrade of a POSIX host's daemon, so on a Windows
+// machine this machine's transport is given a POSIX platform. A Windows
+// host's daemon is refused before the prompt until upgrading it exists
+// (stage 4 plan, S4-10; covered by test/connection/windows-launch.test.ts).
+vi.mock('../../src/lib/transport/local.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../src/lib/transport/local.js')>();
+  class PosixLocalTransport extends real.LocalTransport {
+    constructor(opts: ConstructorParameters<typeof real.LocalTransport>[0] = {}) {
+      super(process.platform === 'win32' ? { platform: 'linux', ...opts } : opts);
+    }
+  }
+  return { ...real, LocalTransport: PosixLocalTransport };
+});
 import { ensureDaemon } from '../../src/lib/connection/frontend.js';
 import { startLocal } from '../../src/lib/connection/start.js';
 

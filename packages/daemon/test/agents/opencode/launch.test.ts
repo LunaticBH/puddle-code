@@ -2,24 +2,53 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { system32Path } from '@puddle/shared/node/platform';
 import type { LifecycleLaunchContext } from '../../../src/agents/adapter.js';
 import { AgentLaunchError } from '../../../src/agents/launch-error.js';
 import { prepareOpenCodeInteractive } from '../../../src/agents/opencode/control.js';
 import { prepareOpenCodeHeadless } from '../../../src/agents/opencode/headless.js';
+import { assertFakeExecutable, writeFakeExecutable } from '../../helpers/fake-executable.js';
 
 const homes: string[] = [];
 afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
+/** The POSIX fixture's behaviour as an ES module, for Windows. */
+function windowsFake(version: string): string {
+  return `const args = process.argv.slice(2);
+const version = ${JSON.stringify(version)};
+if (args[0] === '--version') { process.stdout.write(version + '\\n'); process.exit(0); }
+if (args[0] !== 'run') process.exit(98);
+if (version === '2.0.0') { if (args[1] !== '--standalone') process.exit(97); }
+else if (args[1] === '--standalone') process.exit(96);
+for await (const chunk of process.stdin) void chunk;
+process.stdout.write(
+  '{"type":"text","sessionID":"ses_fixture","part":{"text":"answer"}}\\n' +
+    '{"type":"step_finish","sessionID":"ses_fixture","part":{"reason":"stop"}}\\n',
+);
+`;
+}
+
 function fixture(version: string): LifecycleLaunchContext {
   const home = mkdtempSync(join(tmpdir(), 'puddle-opencode-lifetime-'));
   homes.push(home);
-  writeFileSync(
-    join(home, 'opencode'),
-    `#!/bin/sh
+  // Windows: the same fake as an npm cmd-shim around Node (a POSIX script
+  // cannot start there), on a PATH of the fake's directory, Node's and
+  // System32 only, so no installed OpenCode can be reached.
+  const path =
+    process.platform === 'win32'
+      ? [home, dirname(process.execPath), dirname(system32Path('cmd.exe'))].join(';')
+      : home;
+  if (process.platform === 'win32') {
+    writeFakeExecutable(home, 'opencode', windowsFake(version));
+    assertFakeExecutable('opencode', path, home);
+  } else
+    writeFileSync(
+      join(home, 'opencode'),
+      `#!/bin/sh
 if [ "$1" = '--version' ]; then printf '${version}\\n'; exit 0; fi
 if [ "$1" != 'run' ]; then exit 98; fi
 if [ '${version}' = '2.0.0' ]; then
@@ -30,13 +59,13 @@ fi
 /bin/cat > /dev/null
 printf '%s\\n' '{"type":"text","sessionID":"ses_fixture","part":{"text":"answer"}}' '{"type":"step_finish","sessionID":"ses_fixture","part":{"reason":"stop"}}'
 `,
-    { mode: 0o700 },
-  );
+      { mode: 0o700 },
+    );
   return {
     account: { config_dir: home },
     opts: { sessionId: 'fixture', worktreePath: home, skipPermissions: false },
     args: ['--session', 'ses_fixture', '--prompt', 'continue --server work'],
-    env: { PATH: home },
+    env: { PATH: path },
     signalUrl: 'http://127.0.0.1:1',
     signalNonce: 'fixture',
     reportLifecycleUnavailable: vi.fn(),
@@ -86,8 +115,10 @@ describe('OpenCode server lifetime', () => {
       const resource = await prepareOpenCodeHeadless(context);
       const child = spawn(resource.binary!, resource.args, {
         cwd: context.opts.worktreePath,
-        env: { ...process.env, ...context.env },
+        // The owner merges the resource's env last (the Windows headless token).
+        env: { ...process.env, ...context.env, ...resource.env },
         stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
       });
       const closed = once(child, 'close');
       try {

@@ -7,6 +7,7 @@ import {
   checkFrontend,
   frontendLogPath,
   frontendRecordPath,
+  isRecordedProcess,
   listFrontendRecords,
   readFrontendRecord,
   removeFrontendRecord,
@@ -104,5 +105,50 @@ describe('frontend registry', () => {
     expect(await checkFrontend(record({ origin, nonce: 'the-nonce' }))).toBe('running');
     // Still bootstrapping → starting (no origin to verify yet).
     expect(await checkFrontend(record({ status: 'starting' }))).toBe('starting');
+  });
+
+  it('on Windows, trusts a live pid only for a process no younger than its record', async () => {
+    const startedAt = '2026-11-03T12:00:00.000Z';
+    const table = (createdAtMs: number | null) => async () => [
+      { pid: 77, ppid: 1, name: 'node.exe', command: 'node', commandLine: null, createdAtMs },
+    ];
+    const at = Date.parse(startedAt);
+    expect(await isRecordedProcess({ pid: 77, startedAt }, 'win32', table(at - 800))).toBe(true);
+    // Within the slack for clock rounding.
+    expect(await isRecordedProcess({ pid: 77, startedAt }, 'win32', table(at + 1500))).toBe(true);
+    // Recycled: the pid now names a process started after the frontend recorded itself.
+    expect(await isRecordedProcess({ pid: 77, startedAt }, 'win32', table(at + 60_000))).toBe(
+      false,
+    );
+    expect(await isRecordedProcess({ pid: 78, startedAt }, 'win32', table(at))).toBe(false);
+    expect(await isRecordedProcess({ pid: 77, startedAt }, 'win32', table(null))).toBe(false);
+    expect(await isRecordedProcess({ pid: 77, startedAt: 'not a time' }, 'win32', table(at))).toBe(
+      false,
+    );
+    // Unknowable without the process table; POSIX keeps trusting the pid.
+    const broken = () => Promise.reject(new Error('PowerShell blocked'));
+    expect(await isRecordedProcess({ pid: 77, startedAt }, 'win32', broken)).toBeNull();
+    expect(await isRecordedProcess({ pid: 77, startedAt }, 'linux', broken)).toBe(true);
+  });
+
+  it('on Windows, reads a live pid that names a younger process as dead', async () => {
+    const young = async () => [
+      {
+        pid: process.pid,
+        ppid: 1,
+        name: 'node.exe',
+        command: 'node',
+        commandLine: null,
+        createdAtMs: Date.now() + 60_000,
+      },
+    ];
+    expect(await checkFrontend(record({ origin, nonce: 'the-nonce' }), 'win32', young)).toBe(
+      'dead',
+    );
+    // Without the table the nonce still decides, as on POSIX.
+    const broken = () => Promise.reject(new Error('no table'));
+    expect(await checkFrontend(record({ origin, nonce: 'the-nonce' }), 'win32', broken)).toBe(
+      'running',
+    );
   });
 });

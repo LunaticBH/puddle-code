@@ -14,7 +14,9 @@ import { runtimeDatabase } from '../../helpers/runtime-database.js';
 import {
   clients,
   controllers,
+  fixtureLine,
   launchOwner,
+  stopFixtureProcess,
   terminal,
   waitForOwner,
   waitForSnapshot,
@@ -87,7 +89,10 @@ it('routes the real daemon WebSocket to surviving PTYs and immutable native hist
       term: 'agent',
       generation: main.generation,
       source: 'human',
-      data: "stty -echo; survivor=kept; printf 'initial-%s\\n' screen\n",
+      data: fixtureLine(
+        "stty -echo; survivor=kept; printf 'initial-%s\\n' screen\n",
+        "globalThis.survivor = 'kept'; console.log('initial-' + 'screen')",
+      ),
     });
     await waitForSnapshot(original, main.generation, 'initial-screen');
     const serverFile = join(f.home, 'test-preview-server.json');
@@ -169,7 +174,12 @@ it('routes the real daemon WebSocket to surviving PTYs and immutable native hist
         const hidden = await request(`/proxy/${liveSession}/${hook.port}/`);
         expect(hidden.status).toBe(403);
         await hidden.arrayBuffer();
-        live.input(`printf 'window-${pass}-%s\\n' "$survivor"; stty size\n`);
+        live.input(
+          fixtureLine(
+            `printf 'window-${pass}-%s\\n' "$survivor"; stty size\n`,
+            `console.log('window-${pass}-' + globalThis.survivor, process.stdout.rows, process.stdout.columns)`,
+          ),
+        );
         await until(
           () => live.text().includes(`window-${pass}-kept`) && live.text().includes('25 90'),
           'Runtime input/resize was not routed',
@@ -219,7 +229,9 @@ it('routes the real daemon WebSocket to surviving PTYs and immutable native hist
           ),
         ).toBe(true);
         sockets.push(second.ws);
-        second.input("printf 'new-%s\\n' segment\n");
+        second.input(
+          fixtureLine("printf 'new-%s\\n' segment\n", "console.log('new-' + 'segment')"),
+        );
         await until(
           () => second.text().includes('new-segment'),
           'New placement did not receive live output',
@@ -236,7 +248,8 @@ it('routes the real daemon WebSocket to surviving PTYs and immutable native hist
       }
       for (const ws of sockets) ws.close();
       const stopped = once(daemon.child, 'exit');
-      daemon.child.kill('SIGTERM');
+      // SIGTERM on POSIX, as before; a `stop` line on Windows.
+      await stopFixtureProcess(daemon.child);
       expect((await stopped)[0]).toBe(0);
       if (pass < 2) expect(runtime.child.exitCode).toBeNull();
       else expect(runtime.child.exitCode).not.toBeNull();

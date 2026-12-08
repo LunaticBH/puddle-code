@@ -1,13 +1,11 @@
-import { execFile } from 'node:child_process';
 import { constants, closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { connect } from 'node:net';
 import { isAbsolute, join } from 'node:path';
-import { promisify } from 'node:util';
 import { privatePath } from '@puddle/shared/node';
 import { withAccountProbe } from '../../accounts/probes.js';
+import { agentEnv, execAgent } from '../../agent-process.js';
 import { AgentLaunchError } from '../../launch-error.js';
 
-const exec = promisify(execFile);
 export interface ClaudeDaemon {
   socket: string;
   auth: string;
@@ -70,11 +68,10 @@ export async function inspectClaudeDaemon(
   try {
     // Counted as account activity (`accounts/probes.ts`).
     const { stdout } = await withAccountProbe(configDir, () =>
-      exec('claude', ['daemon', 'status'], {
-        env: { ...process.env, ...env, CLAUDE_CONFIG_DIR: configDir },
+      execAgent('claude', ['daemon', 'status'], {
+        env: agentEnv({ ...env, CLAUDE_CONFIG_DIR: configDir }),
         timeout: 5000,
         maxBuffer: 64 * 1024,
-        encoding: 'utf8',
       }),
     );
     const directory = /^\s*sock dir:\s*([^\r\n]+)$/m.exec(stdout)?.[1]?.trim();

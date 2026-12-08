@@ -86,7 +86,7 @@ export function readProcessTable(): Promise<Map<number, ProcessRow>> {
     execFile(
       'ps',
       ['-ww', '-axo', 'pid=,ppid=,etime=,args='],
-      { encoding: 'utf8', timeout: 2000, maxBuffer: 16 * 1024 * 1024 },
+      { encoding: 'utf8', timeout: 2000, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
       (error, stdout) => {
         if (error) reject(error);
         else resolve(parseProcessTable(stdout));

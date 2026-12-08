@@ -1,0 +1,68 @@
+{
+  "definitions": {
+    "systemd": "[Unit]\nDescription=Puddle runtime abc\n[Service]\nType=simple\nExecStart=\"/home/alice/.puddle/bin/versions/1.2.3~ABC123/bin/node\" \"/home/alice/.puddle/bin/versions/1.2.3~ABC123/runtime/puddler.mjs\" \"--home\" \"/home/alice/.puddle\" \"--owner\"\nWorkingDirectory=/home/alice/.puddle/.\nRestart=no\nKillMode=control-group\nTimeoutStopSec=10\nUMask=0077\nStandardOutput=null\nStandardError=journal\n",
+    "systemd, bounded, with characters to escape": "[Unit]\nDescription=Puddle update <1> & \"more\"\n[Service]\nType=simple\nExecStart=\"/home/al ice/node\" \"a\\\"b\" \"c\\\\d\" \"$$HOME\" \"100%%\" \"<x>&\"\nWorkingDirectory=/home/al ice/100%%$.puddle/.\nRestart=no\nKillMode=control-group\nTimeoutStopSec=10\nRuntimeMaxSec=600\nUMask=0077\nStandardOutput=null\nStandardError=journal\n",
+    "launchd": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>dev.puddle.runtime.abc</string><key>ProgramArguments</key><array><string>/home/alice/.puddle/bin/versions/1.2.3~ABC123/bin/node</string><string>/home/alice/.puddle/bin/versions/1.2.3~ABC123/runtime/puddler.mjs</string><string>--home</string><string>/home/alice/.puddle</string><string>--owner</string></array><key>WorkingDirectory</key><string>/home/alice/.puddle</string><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>AbandonProcessGroup</key><false/><key>Umask</key><integer>63</integer></dict></plist>\n",
+    "launchd, bounded, with characters to escape": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>dev.puddle.update.1</string><key>ProgramArguments</key><array><string>/home/al ice/node</string><string>a&quot;b</string><string>c\\d</string><string>$HOME</string><string>100%</string><string>&lt;x&gt;&amp;</string></array><key>WorkingDirectory</key><string>/home/al ice/100%$.puddle</string><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>AbandonProcessGroup</key><false/><key>Umask</key><integer>63</integer></dict></plist>\n"
+  },
+  "dispatched": {
+    "systemd": [
+      {
+        "file": "systemctl",
+        "args": [
+          "--user",
+          "link",
+          "/home/alice/.puddle/services/puddle-runtime-abc.service"
+        ],
+        "cwd": "/home/alice/.puddle",
+        "timeoutMs": 15000,
+        "maxOutputBytes": 65536
+      },
+      {
+        "file": "systemctl",
+        "args": [
+          "--user",
+          "daemon-reload"
+        ],
+        "cwd": "/home/alice/.puddle",
+        "timeoutMs": 15000,
+        "maxOutputBytes": 65536
+      },
+      {
+        "file": "systemctl",
+        "args": [
+          "--user",
+          "start",
+          "puddle-runtime-abc.service"
+        ],
+        "cwd": "/home/alice/.puddle",
+        "timeoutMs": 15000,
+        "maxOutputBytes": 65536
+      }
+    ],
+    "launchd": [
+      {
+        "file": "/bin/launchctl",
+        "args": [
+          "bootstrap",
+          "gui/501",
+          "/home/alice/.puddle/services/dev.puddle.runtime.abc"
+        ],
+        "cwd": "/home/alice/.puddle",
+        "timeoutMs": 15000,
+        "maxOutputBytes": 65536
+      }
+    ]
+  },
+  "supervisor command": {
+    "file": "systemctl",
+    "args": [
+      "--user",
+      "is-active",
+      "puddled.service"
+    ],
+    "cwd": "/home/alice/.puddle",
+    "timeoutMs": 15000,
+    "maxOutputBytes": 65536
+  }
+}

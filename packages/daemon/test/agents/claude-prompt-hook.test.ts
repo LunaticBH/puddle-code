@@ -73,6 +73,7 @@ async function run(
   env: Record<string, string> = {},
 ): Promise<{ out: string; err: string; code: number | null }> {
   const child = spawn('/bin/sh', ['-c', command], {
+    windowsHide: true,
     env: {
       PATH: process.env['PATH'] ?? '/usr/bin:/bin',
       PUDDLE_AGENT_SIGNAL_URL: url,

@@ -39,6 +39,7 @@ export async function smokeHuddleWorker(stage, nodePath = join(stage, 'bin/node'
     cwd: stage,
     env: {},
     stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
   let diagnostic = '';
   let response = Buffer.alloc(0);

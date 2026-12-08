@@ -17,7 +17,7 @@ import {
   atomicPrivateJson,
   ipcPath,
   jsonLines,
-  privatePath,
+  checkIpcEndpoint,
   readPrivateJson,
   syncPrivateDirectory,
 } from '@puddle/shared/node';
@@ -37,7 +37,7 @@ async function exchange(
   profile: string,
 ): Promise<RemoteAdminResponse> {
   const path = ipcPath(home, `remote-${profile}`);
-  privatePath(path);
+  checkIpcEndpoint(path);
   return new Promise((resolve, reject) => {
     const socket = connect(path);
     const timer = setTimeout(() => {

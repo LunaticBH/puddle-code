@@ -1,7 +1,113 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
+import {
+  listWindowsProcesses,
+  system32Path,
+  type WindowsProcess,
+} from '@puddle/shared/node/platform';
 import { findFreePort, loopbackPortOccupied, sleep, tcpListening, waitForTcp } from './net.js';
+import { clientStopped, startedThroughCmd } from './spawn.js';
 import type { SshTransport } from './ssh.js';
+import { collectSshStderr, sshSaidSuffix, sshStderrSettled } from './ssh-stderr.js';
 import { CliError, type CliEvent, type Logger, silentLogger } from '../types.js';
+
+/**
+ * The processes that `netstat -ano -p TCP` output shows listening on TCP
+ * port `port` of IPv4 loopback (or of every address), by PID. A listening
+ * row is told by its foreign address, `0.0.0.0:0`, and its PID is the last
+ * column: the State column is localised (docs/windows.md, decision 8).
+ */
+export function netstatListeners(stdout: string, port: number): number[] {
+  const pids: number[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = /^\s*TCP\s+(\S+)\s+0\.0\.0\.0:0\s.*?(\d+)\s*$/i.exec(line);
+    if (match === null) continue;
+    if (match[1] !== `127.0.0.1:${port}` && match[1] !== `0.0.0.0:${port}`) continue;
+    pids.push(Number(match[2]));
+  }
+  return pids;
+}
+
+/** Whether `netstat -ano -p TCP` output has any socket listening on loopback port `port`. */
+export function netstatListens(stdout: string, port: number): boolean {
+  return netstatListeners(stdout, port).length > 0;
+}
+
+/** System32's `netstat -ano -p TCP`, or null when it fails. */
+function readNetstat(): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      system32Path('netstat.exe'),
+      ['-ano', '-p', 'TCP'],
+      { encoding: 'utf8', windowsHide: true, timeout: 10_000, maxBuffer: 16 * 1024 * 1024 },
+      (err, stdout) => resolve(err ? null : stdout),
+    );
+  });
+}
+
+/**
+ * Whether anything listens on 127.0.0.1:<port>, from System32's netstat
+ * (Windows only): unlike tcpListening, looking connects to nothing.
+ */
+export async function windowsLoopbackListening(port: number): Promise<boolean> {
+  const stdout = await readNetstat();
+  return stdout !== null && netstatListens(stdout, port);
+}
+
+/** What `forwardListening` reads; the real netstat and process table by default. */
+export interface ForwardListeningSources {
+  netstat?: () => Promise<string | null>;
+  processes?: () => Promise<readonly WindowsProcess[]>;
+}
+
+/**
+ * Whether the forwarding ssh `owner` itself listens on 127.0.0.1:<port>
+ * (Windows only), from netstat's PID column: another process that bound the
+ * port after the pre-check is not the forward, and ssh keeps running under
+ * `-N` when its own bind fails, so a listener alone proves nothing. An ssh
+ * started through cmd.exe (a batch file that is not a shim) is cmd.exe's
+ * child, created after the spawn; nothing further away is accepted.
+ */
+export async function forwardListening(
+  port: number,
+  owner: ChildProcess,
+  sources: ForwardListeningSources = {},
+): Promise<boolean> {
+  const stdout = await (sources.netstat ?? readNetstat)();
+  if (stdout === null || owner.pid === undefined) return false;
+  const listeners = netstatListeners(stdout, port);
+  if (listeners.includes(owner.pid)) return true;
+  const startedAtMs = startedThroughCmd(owner);
+  if (listeners.length === 0 || startedAtMs === null) return false;
+  let table: readonly WindowsProcess[];
+  try {
+    table = await (sources.processes ?? (() => listWindowsProcesses({ fresh: true })))();
+  } catch {
+    return false;
+  }
+  return table.some(
+    (entry) =>
+      listeners.includes(entry.pid) &&
+      entry.ppid === owner.pid &&
+      entry.createdAtMs !== null &&
+      entry.createdAtMs >= startedAtMs,
+  );
+}
+
+/** Poll until `port` listens; false once the forward's ssh has exited, or after `timeoutMs`. */
+async function waitForListener(
+  child: ChildProcess,
+  port: number,
+  timeoutMs: number,
+  listening: (port: number, owner: ChildProcess) => Promise<boolean>,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    if (await listening(port, child)) return true;
+    await sleep(150);
+  }
+  return false;
+}
 
 export interface Tunnel {
   /** The forward's local end — pure transport, never user-visible. */
@@ -33,11 +139,28 @@ const HEALTH_INTERVAL_MS = 1000;
  * load-bearing: no health loop, no reconnect, and a busy local port (another
  * frontend, or a genuinely local login server) skips it with a warning rather
  * than failing the connect. Returns a closer, or null when skipped.
+ *
+ * Nothing listens on the host's end until a login runs there, so a
+ * connection through the forward only makes ssh report the refused channel
+ * ("channel N: open failed: connect failed"). A Windows client's ssh owns
+ * the listener and reports on the user's terminal, so there the forward is
+ * found in the OS's listener table (`listening`, netstat by default)
+ * instead, and only the forwarding ssh's own listener counts. Elsewhere the
+ * master holds the forward, and its reports go nowhere: connecting stays the
+ * way to find it.
  */
 export async function openCallbackForward(
   ssh: SshTransport,
   port: number,
-  opts: { sshBinary?: string; logger?: Logger } = {},
+  opts: {
+    sshBinary?: string;
+    logger?: Logger;
+    /**
+     * Test seam: whether the forwarding ssh listens on the local port, without
+     * connecting to it (Windows clients; `forwardListening` by default).
+     */
+    listening?: (port: number, owner: ChildProcess) => Promise<boolean>;
+  } = {},
 ): Promise<(() => Promise<void>) | null> {
   const logger = opts.logger ?? silentLogger;
   const skip = (why: string) => {
@@ -48,21 +171,36 @@ export async function openCallbackForward(
     return null;
   };
   if (await tcpListening(port)) return skip('local port busy');
-  const child = spawn(
-    opts.sshBinary ?? 'ssh',
-    ssh.args('-N', '-L', `${port}:127.0.0.1:${port}`, ssh.host),
-    { stdio: ['ignore', 'ignore', 'inherit'], env: ssh.spawnEnv() },
-  );
-  if (!(await waitForTcp(port, 5000))) {
+  let child: ChildProcess;
+  try {
+    child = ssh.spawnChild(
+      opts.sshBinary ?? 'ssh',
+      ssh.args('-N', '-L', `${port}:127.0.0.1:${port}`, ssh.host),
+      { stdio: ['ignore', 'ignore', ssh.childStderr] },
+    );
+  } catch {
+    return skip('ssh could not be started');
+  }
+  // Piped only for a Windows client in askpass mode; reported on failure only.
+  const said = collectSshStderr(child);
+  child.on('error', () => {}); // a failed start shows as the forward not coming up
+  const up =
+    ssh.clientPlatform === 'win32'
+      ? await waitForListener(child, port, 5000, opts.listening ?? forwardListening)
+      : await waitForTcp(port, 5000);
+  if (!up) {
     child.kill('SIGTERM');
     void ssh.cancelForward(port, port);
-    return skip('forward did not come up');
+    // A direct child's stop resolves before its pipe's last 'data'.
+    await Promise.all([clientStopped(child), sshStderrSettled(child)]);
+    return skip(`forward did not come up${sshSaidSuffix(said())}`);
   }
-  return () => {
+  return async () => {
     child.kill('SIGTERM');
     // A mux server leaves the -L on the master after the client dies (see
     // openTunnel's header): cancel it or the port leaks until the master ends.
-    return ssh.cancelForward(port, port);
+    // A Windows forwarder started through cmd.exe ends with its tree.
+    await Promise.all([clientStopped(child), ssh.cancelForward(port, port)]);
   };
 }
 
@@ -129,14 +267,25 @@ export async function openTunnel(
   // down and lets that loop resume it on completion.
   let reconnectActive = false;
   let healthTimer: ReturnType<typeof setTimeout> | null = null;
+  // What the last forward that failed to come up said on a piped stderr
+  // (a Windows client in askpass mode); empty when inherited.
+  let lastSaid = '';
 
   const spawnForward = async (port: number): Promise<boolean> => {
     if (stopping) return false;
-    const child = spawn(
-      sshBinary,
-      ssh.args('-N', '-L', `${port}:127.0.0.1:${remotePort}`, ssh.host),
-      { stdio: ['ignore', 'ignore', 'inherit'], env: ssh.spawnEnv() },
-    );
+    let child: ChildProcess;
+    try {
+      child = ssh.spawnChild(
+        sshBinary,
+        ssh.args('-N', '-L', `${port}:127.0.0.1:${remotePort}`, ssh.host),
+        { stdio: ['ignore', 'ignore', ssh.childStderr] },
+      );
+    } catch (err) {
+      logger.warn(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+    // Piped only for a Windows client in askpass mode; reported on failure only.
+    const said = collectSshStderr(child);
     state.child = child;
     // Readiness by the forward, not the client: the local end accepts and the
     // daemon answers through it. We deliberately do not require this ssh child
@@ -145,7 +294,13 @@ export async function openTunnel(
     // A probe that throws is a forward that is not ready. It must never escape a
     // reconnect started with `void`, where it would end the whole frontend.
     const ready = (await waitForTcp(port, 5000)) && (await isReady(port).catch(() => false));
-    if (!ready) discard(child, port);
+    if (!ready) {
+      discard(child, port);
+      // Read ssh's report once its pipe has drained, not in the same tick.
+      await sshStderrSettled(child);
+      lastSaid = sshSaidSuffix(said());
+      if (lastSaid !== '') logger.warn(`tunnel forward to ${ssh.host} failed${lastSaid}`);
+    }
     return ready;
   };
 
@@ -234,7 +389,9 @@ export async function openTunnel(
       reconnectActive = false;
     }
     if (stopping) {
-      state.child?.kill('SIGTERM'); // close() may have missed a child adopted mid-loop
+      const child = state.child;
+      child?.kill('SIGTERM'); // close() may have missed a child adopted mid-loop
+      if (child) await clientStopped(child);
       return;
     }
     if (restored) {
@@ -250,7 +407,7 @@ export async function openTunnel(
     stopping = true; // no Tunnel handle will exist — nothing may keep respawning
     throw new CliError(
       'ssh_unreachable',
-      `could not open a tunnel to ${ssh.host}:${remotePort}`,
+      `could not open a tunnel to ${ssh.host}:${remotePort}${lastSaid}`,
       'is the daemon running on the host? try: puddle status ' + ssh.host,
     );
   }
@@ -272,7 +429,7 @@ export async function openTunnel(
       portCbs.add(cb);
       return () => portCbs.delete(cb);
     },
-    close() {
+    async close() {
       stopping = true;
       // Refresh must retire a pending password/2FA request along with the
       // old forward, before another frontend starts authenticating this host.
@@ -285,8 +442,12 @@ export async function openTunnel(
       state.child = null;
       child?.kill('SIGTERM');
       // Killing the client is enough for a non-mux forward; a mux server leaves
-      // the -L on the master, so cancel it too (and that Promise is our close).
-      return ssh.cancelForward(localPort, remotePort);
+      // the -L on the master, so cancel it too. A Windows forwarder started
+      // through cmd.exe ends with its tree, which close also waits for.
+      await Promise.all([
+        child ? clientStopped(child) : undefined,
+        ssh.cancelForward(localPort, remotePort),
+      ]);
     },
   };
 }

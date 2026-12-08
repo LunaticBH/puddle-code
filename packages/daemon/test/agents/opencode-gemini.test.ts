@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Account } from '@puddle/shared';
-import { geminiCli } from '../../src/agents/gemini-cli/index.js';
-import { opencode } from '../../src/agents/opencode/index.js';
+import type { LifecycleLaunchContext } from '../../src/agents/adapter.js';
+import { geminiChatsDir, geminiCli } from '../../src/agents/gemini-cli/index.js';
+import { openCodeDriver } from '../../src/agents/opencode/headless.js';
+import { opencode, openCodeSessionsFor } from '../../src/agents/opencode/index.js';
 
 function account(configDir: string, agentType: string): Account {
   return {
@@ -26,11 +28,14 @@ describe('opencode adapter', () => {
     // Verified against opencode 1.18.10 `debug paths`: OPENCODE_CONFIG_DIR
     // relocates nothing, so all four XDG roots must be redirected.
     const env = opencode.env(account('/cfg', 'opencode'));
+    // A native join: `\cfg\config` on Windows, the literal POSIX roots elsewhere.
+    const root = (sub: string) =>
+      process.platform === 'win32' ? join('/cfg', sub) : `/cfg/${sub}`;
     expect(env).toEqual({
-      XDG_CONFIG_HOME: '/cfg/config',
-      XDG_DATA_HOME: '/cfg/data',
-      XDG_CACHE_HOME: '/cfg/cache',
-      XDG_STATE_HOME: '/cfg/state',
+      XDG_CONFIG_HOME: root('config'),
+      XDG_DATA_HOME: root('data'),
+      XDG_CACHE_HOME: root('cache'),
+      XDG_STATE_HOME: root('state'),
     });
     expect(env['OPENCODE_CONFIG_DIR']).toBeUndefined();
   });
@@ -338,5 +343,119 @@ describe('gemini-cli adapter', () => {
     expect(await geminiCli.conversationDiscovery?.discover(account(cfg, 'gemini-cli'))).toEqual([
       expect.objectContaining({ ref: 'sess-1', cwd: '/wt' }),
     ]);
+  });
+});
+
+// Windows spells one directory several ways (agents/native-cwd.ts): OpenCode
+// may record a different drive-letter case or separators, and Gemini CLI
+// lower-cases its projects.json keys. These run on every OS with an injected
+// platform, and pin POSIX's exact identity beside the Windows match.
+describe('Windows-spelt native directories', () => {
+  const WORKTREE = 'C:\\Users\\Me\\Projects\\wt';
+
+  it('matches OpenCode sessions recorded under another spelling of the worktree on Windows only', async () => {
+    const cfg = mkdtempSync(join(tmpdir(), 'oc-cfg-'));
+    const store = join(cfg, 'data', 'opencode', 'storage', 'session', 'proj');
+    mkdirSync(store, { recursive: true });
+    for (const [id, directory, updated] of [
+      ['ses_lower', 'c:/users/me/projects/wt', 100],
+      ['ses_verbatim', '\\\\?\\C:\\Users\\Me\\Projects\\wt', 200],
+      ['ses_exact', WORKTREE, 50],
+      ['ses_other', 'C:\\Users\\Me\\Projects\\wt-2', 300],
+    ] as const) {
+      writeFileSync(
+        join(store, `${id}.json`),
+        JSON.stringify({ id, directory, time: { created: updated, updated } }),
+      );
+    }
+    const ids = async (platform: NodeJS.Platform) =>
+      (await openCodeSessionsFor(cfg, WORKTREE, platform)).map((session) => session.id);
+    expect(await ids('win32')).toEqual(['ses_verbatim', 'ses_lower', 'ses_exact']);
+    expect(await ids('linux')).toEqual(['ses_exact']);
+    expect(await ids('darwin')).toEqual(['ses_exact']);
+    // The catalogue keeps each directory exactly as OpenCode recorded it.
+    const catalogue = await opencode.conversationDiscovery?.discover(account(cfg, 'opencode'));
+    expect(catalogue?.find((row) => row.ref === 'ses_lower')?.cwd).toBe('c:/users/me/projects/wt');
+  });
+
+  it('finds Gemini chats through a lower-cased projects.json key on Windows only', async () => {
+    const cfg = mkdtempSync(join(tmpdir(), 'gm-cfg-'));
+    const dir = join(cfg, '.gemini');
+    mkdirSync(join(dir, 'tmp', 'wt', 'chats'), { recursive: true });
+    writeFileSync(
+      join(dir, 'projects.json'),
+      JSON.stringify({ projects: { 'c:\\users\\me\\projects\\wt': 'wt' } }),
+    );
+    writeFileSync(join(dir, 'tmp', 'wt', 'chats', 'sess-1.json'), '{}');
+    expect(geminiChatsDir(cfg, WORKTREE, 'win32')).toBe(join(dir, 'tmp', 'wt', 'chats'));
+    expect(geminiChatsDir(cfg, 'C:/Users/Me/Projects/wt', 'win32')).toBe(
+      join(dir, 'tmp', 'wt', 'chats'),
+    );
+    expect(geminiChatsDir(cfg, 'C:\\Users\\Me\\Projects\\wt-2', 'win32')).toBeNull();
+    expect(geminiChatsDir(cfg, WORKTREE, 'linux')).toBeNull();
+    expect(geminiChatsDir(cfg, WORKTREE, 'darwin')).toBeNull();
+    // An exact key still wins over another spelling on Windows.
+    mkdirSync(join(dir, 'tmp', 'exact', 'chats'), { recursive: true });
+    writeFileSync(
+      join(dir, 'projects.json'),
+      JSON.stringify({ projects: { 'c:\\users\\me\\projects\\wt': 'wt', [WORKTREE]: 'exact' } }),
+    );
+    expect(geminiChatsDir(cfg, WORKTREE, 'win32')).toBe(join(dir, 'tmp', 'exact', 'chats'));
+    expect(await geminiCli.conversationDiscovery?.discover(account(cfg, 'gemini-cli'))).toEqual([
+      expect.objectContaining({ ref: 'sess-1', cwd: 'c:\\users\\me\\projects\\wt' }),
+    ]);
+  });
+
+  it('never guesses between Gemini projects that spell one Windows directory differently', () => {
+    const cfg = mkdtempSync(join(tmpdir(), 'gm-cfg-'));
+    const dir = join(cfg, '.gemini');
+    for (const name of ['old', 'new', 'same'])
+      mkdirSync(join(dir, 'tmp', name, 'chats'), { recursive: true });
+    const write = (projects: Record<string, string>) =>
+      writeFileSync(join(dir, 'projects.json'), JSON.stringify({ projects }));
+    // An older CLI's key comes first in the file; the lower-cased key Gemini
+    // writes on Windows names the current project and wins whatever the order.
+    write({ 'C:\\Users\\Me\\Projects\\wt': 'old', 'c:\\users\\me\\projects\\wt': 'new' });
+    expect(geminiChatsDir(cfg, 'C:/Users/Me/Projects/wt', 'win32')).toBe(
+      join(dir, 'tmp', 'new', 'chats'),
+    );
+    expect(geminiChatsDir(cfg, 'C:\\USERS\\me\\Projects\\wt\\', 'win32')).toBe(
+      join(dir, 'tmp', 'new', 'chats'),
+    );
+    // With no lower-cased key among differing names, discovery refuses.
+    write({ 'C:\\Users\\Me\\Projects\\wt': 'old', 'C:/Users/Me/Projects/wt': 'new' });
+    expect(geminiChatsDir(cfg, 'c:\\users\\ME\\projects\\wt', 'win32')).toBeNull();
+    // Several spellings that agree on the project name are not ambiguous.
+    write({ 'C:\\Users\\Me\\Projects\\wt': 'same', 'C:/Users/Me/Projects/wt': 'same' });
+    expect(geminiChatsDir(cfg, 'c:\\users\\ME\\projects\\wt', 'win32')).toBe(
+      join(dir, 'tmp', 'same', 'chats'),
+    );
+    // POSIX stays exact.
+    expect(geminiChatsDir(cfg, 'C:/Users/Me/Projects/wt', 'linux')).toBe(
+      join(dir, 'tmp', 'same', 'chats'),
+    );
+    expect(geminiChatsDir(cfg, 'c:\\users\\ME\\projects\\wt', 'linux')).toBeNull();
+  });
+
+  it('joins the OpenCode headless XDG roots natively on Windows and keeps the POSIX text', () => {
+    const context = (configDir: string) =>
+      ({
+        account: account(configDir, 'opencode'),
+        opts: { skipPermissions: false },
+      }) as unknown as LifecycleLaunchContext;
+    expect(openCodeDriver(context('C:\\Puddle\\acct'), false, 'win32').env).toEqual({
+      XDG_CONFIG_HOME: 'C:\\Puddle\\acct\\config',
+      XDG_DATA_HOME: 'C:\\Puddle\\acct\\data',
+      XDG_CACHE_HOME: 'C:\\Puddle\\acct\\cache',
+      XDG_STATE_HOME: 'C:\\Puddle\\acct\\state',
+    });
+    for (const platform of ['linux', 'darwin'] as const) {
+      expect(openCodeDriver(context('/home/me/acct'), false, platform).env).toEqual({
+        XDG_CONFIG_HOME: '/home/me/acct/config',
+        XDG_DATA_HOME: '/home/me/acct/data',
+        XDG_CACHE_HOME: '/home/me/acct/cache',
+        XDG_STATE_HOME: '/home/me/acct/state',
+      });
+    }
   });
 });

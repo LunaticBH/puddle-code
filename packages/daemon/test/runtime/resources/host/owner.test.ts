@@ -43,42 +43,47 @@ it('refuses an unadmitted launch before consuming intent or spawning a PTY', asy
   }
 });
 
-it('retains admitted memory after graceful shutdown until the actual owner process exits', async () => {
-  const f = prepare();
-  const owner = launchOwner(f.home, f.launch.identity.runtime_id, 'memory-owner.mjs');
-  try {
-    await waitForOwner(owner, f.directory);
-    const stopped = once(owner.child.stdout!, 'data');
-    owner.child.kill('SIGTERM');
-    expect(String((await stopped)[0])).toContain('execution-stopped');
-    expect(owner.child.exitCode).toBeNull();
-    const execution = acquireHostClaim(f.home, `runtime:${f.launch.identity.runtime_id}`);
-    execution.release();
-    expect(() =>
-      acquireHostClaim(f.home, `runtime-memory:${f.launch.identity.runtime_id}`),
-    ).toThrow(HostClaimBusy);
-    expect(retireMissingRuntime(f.home, f.launch.identity, () => {})).toBe('owned');
-    const ledger = HostMemoryLedger.openExisting(f.home)!;
+// Windows: stage 2 follow-up. The memory-owner fixture is stopped with SIGTERM and
+// SIGUSR1, which Windows cannot deliver; Windows owners stop through `shutdown` (S2-2).
+it.skipIf(process.platform === 'win32')(
+  'retains admitted memory after graceful shutdown until the actual owner process exits',
+  async () => {
+    const f = prepare();
+    const owner = launchOwner(f.home, f.launch.identity.runtime_id, 'memory-owner.mjs');
     try {
-      expect(ledger.readGrant(f.launch.identity)!.bytes).toBeGreaterThan(40 * 1024 * 1024);
-    } finally {
-      ledger.close();
-    }
-    const exited = once(owner.child, 'exit');
-    owner.child.kill('SIGUSR1');
-    await exited;
-    expect(retireMissingRuntime(f.home, f.launch.identity, () => {})).toBe('retired');
-    const final = HostMemoryLedger.openExisting(f.home)!;
-    try {
-      final.requireEmpty();
-    } finally {
-      final.close();
-    }
-  } finally {
-    if (owner.child.exitCode === null && owner.child.signalCode === null) {
+      await waitForOwner(owner, f.directory);
+      const stopped = once(owner.child.stdout!, 'data');
+      owner.child.kill('SIGTERM');
+      expect(String((await stopped)[0])).toContain('execution-stopped');
+      expect(owner.child.exitCode).toBeNull();
+      const execution = acquireHostClaim(f.home, `runtime:${f.launch.identity.runtime_id}`);
+      execution.release();
+      expect(() =>
+        acquireHostClaim(f.home, `runtime-memory:${f.launch.identity.runtime_id}`),
+      ).toThrow(HostClaimBusy);
+      expect(retireMissingRuntime(f.home, f.launch.identity, () => {})).toBe('owned');
+      const ledger = HostMemoryLedger.openExisting(f.home)!;
+      try {
+        expect(ledger.readGrant(f.launch.identity)!.bytes).toBeGreaterThan(40 * 1024 * 1024);
+      } finally {
+        ledger.close();
+      }
       const exited = once(owner.child, 'exit');
-      owner.child.kill('SIGKILL');
+      owner.child.kill('SIGUSR1');
       await exited;
+      expect(retireMissingRuntime(f.home, f.launch.identity, () => {})).toBe('retired');
+      const final = HostMemoryLedger.openExisting(f.home)!;
+      try {
+        final.requireEmpty();
+      } finally {
+        final.close();
+      }
+    } finally {
+      if (owner.child.exitCode === null && owner.child.signalCode === null) {
+        const exited = once(owner.child, 'exit');
+        owner.child.kill('SIGKILL');
+        await exited;
+      }
     }
-  }
-});
+  },
+);

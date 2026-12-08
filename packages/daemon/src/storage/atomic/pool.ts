@@ -9,6 +9,17 @@ export interface AtomicFileOptions {
   maxBytes: number;
   syncFile?: boolean;
   syncDirectory?: boolean;
+  /** The host whose directory-flush rule applies; process.platform by default. */
+  platform?: NodeJS.Platform;
+}
+/**
+ * Whether a writer flushes the directory after its rename. Windows has no
+ * directory flush (FlushFileBuffers needs write access, which no directory
+ * handle Node opens has, so it fails with EPERM) and NTFS logs the rename
+ * itself, as `syncPrivateDirectory` already treats it.
+ */
+export function flushesDirectory(options: Readonly<AtomicFileOptions>): boolean {
+  return options.syncDirectory === true && (options.platform ?? process.platform) !== 'win32';
 }
 export interface AtomicFileIdentity {
   dev: number;

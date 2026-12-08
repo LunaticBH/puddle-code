@@ -21,7 +21,7 @@ import type {
   PtyExitEvent,
 } from '../../pty/pty-manager.js';
 import { StatusDetector, type DetectedStatus } from '../../pty/status-detector.js';
-import { terminalCommandArgs, type TerminalCommand } from '../terminal-command.js';
+import { terminalCommandSpawn, type TerminalCommand } from '../terminal-command.js';
 import type { SessionIdentity } from '../identity.js';
 import { TerminalAgentMonitor } from '../terminal-agent-monitor.js';
 import { notificationContent } from '../notification-content.js';
@@ -97,6 +97,7 @@ type LegacyDeps = Pick<
   | 'onboarding'
   | 'statusQuietMs'
   | 'titleRefreshMs'
+  | 'platform'
 >;
 interface PlacementHooks {
   transition(id: string, status: SessionStatus): void;
@@ -261,13 +262,14 @@ export class LegacySessionOwner {
     const { shell, args, env } = this.environment.shellSpawnParts(sessionId);
     try {
       this.deps.runtimes?.useLegacyTerminals(sessionId);
-      this.deps.ptys.spawn(
-        sessionId,
-        'agent',
-        command ? '/bin/sh' : shell,
-        command ? terminalCommandArgs(command, shell, args) : args,
-        { cwd: command?.cwd ?? worktreePath, env: { ...env, ...command?.env } },
-      );
+      // POSIX: /bin/sh -c; Windows: the inline Node wrapper (terminal-command.ts).
+      const spawn = command
+        ? terminalCommandSpawn(command, shell, args, this.deps.platform ?? process.platform)
+        : { file: shell, args };
+      this.deps.ptys.spawn(sessionId, 'agent', spawn.file, spawn.args, {
+        cwd: command?.cwd ?? worktreePath,
+        env: { ...env, ...command?.env },
+      });
     } catch (e) {
       this.hooks.transition(sessionId, 'exited');
       this.deps.events.record(sessionId, 'spawn_failed', { message: (e as Error).message });
@@ -403,6 +405,7 @@ export class LegacySessionOwner {
           env: {
             ...this.environment.capturedSpawnEnv(this.deps.sessions.get(sessionId)),
             ...adapter.env(account),
+            ...lifecycleResource?.env,
             ...(signalNonce !== null
               ? {
                   PUDDLE_AGENT_SIGNAL_URL: `http://127.0.0.1:${this.signalPort}/agent-signal`,

@@ -46,6 +46,7 @@ export const spawnDetachedDaemon: DetachedDaemonSpawner = (executable, log, home
       detached: true,
       env: { ...process.env, PUDDLE_HOME: home },
       stdio: ['ignore', output, output],
+      windowsHide: true,
     });
     let exited = false;
     // A failed exec is reported through the missing pid below, never as an uncaught event.

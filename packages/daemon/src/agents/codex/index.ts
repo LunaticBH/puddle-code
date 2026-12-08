@@ -1,8 +1,7 @@
 import { prepareCodexHeadless } from './headless.js';
-import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { agentEnv, execAgent } from '../agent-process.js';
 import type { AgentAdapter, NativeConversation } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
 import {
@@ -16,7 +15,6 @@ import { codexThread, codexThreadIndex, threadTitle } from './threads.js';
 import { prepareCodexLaunch } from './launch.js';
 import { lastJsonlOutput } from '../notification-output.js';
 
-const execFileAsync = promisify(execFile);
 const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
 
 /**
@@ -65,7 +63,9 @@ const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
  * `409 migration_unsupported`; tier-2 hand-off still works).
  */
 export const codex: AgentAdapter = {
-  detachedForks: true,
+  // The detached fork viewer is a /bin/sh programme; Windows hosts keep forks
+  // and fresh chats in the main terminal until a Node viewer exists.
+  detachedForks: process.platform !== 'win32',
   scriptedTurns: true,
   prepareHeadlessLaunch: prepareCodexHeadless,
   id: 'codex',
@@ -88,6 +88,8 @@ export const codex: AgentAdapter = {
     // viewing terminal. An empty presence-only marker invents no SSH endpoint
     // or tty path; preserve an actual inherited SSH_TTY when one exists.
     // The separate lifecycle app-server does not receive this marker.
+    // Windows hosts keep the same rule; whether Codex there skips OSC 52 the
+    // same way is unverified (no live Codex was available to check).
     return { CODEX_HOME: account.config_dir, SSH_TTY: process.env['SSH_TTY'] ?? '' };
   },
 
@@ -126,8 +128,8 @@ export const codex: AgentAdapter = {
     try {
       // Exits 0 logged in, 1 logged out (verified 0.146.0). execFile rejects on
       // a non-zero exit, so reaching the return means authenticated.
-      await execFileAsync('codex', ['login', 'status'], {
-        env: { ...process.env, CODEX_HOME: account.config_dir },
+      await execAgent('codex', ['login', 'status'], {
+        env: agentEnv({ CODEX_HOME: account.config_dir }),
         timeout: 15_000,
       });
       return true;

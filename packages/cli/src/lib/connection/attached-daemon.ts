@@ -159,7 +159,10 @@ export class AttachedDaemon implements DaemonLease {
       );
     }
     this.pid = claimedPid;
-    await this.ssh.exec(`printf '%s\\n' '${this.pid}' > ${hostPaths.pid}`, { timeoutMs: 5000 });
+    await this.ssh.exec(`printf '%s\\n' '${this.pid}' > ${hostPaths.pid}`, {
+      timeoutMs: 5000,
+      purpose: 'record the attached daemon process',
+    });
     return outcome.started;
   }
 

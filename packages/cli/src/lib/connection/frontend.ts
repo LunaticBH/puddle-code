@@ -15,6 +15,7 @@ import { CliError, type CliEvent, type Logger, silentLogger } from '../types.js'
 import { hasPersistentHostInstallation } from '../installation/host/presence.js';
 import { startInstalledDaemonForInspection } from '../installation/host/start.js';
 import { upgradeDaemon } from '../installation/upgrade.js';
+import { windowsOps, type WindowsHostOps } from '../host/windows/ops.js';
 
 /**
  * A running frontend: the UI server (and tunnel, in SSH mode) behind one
@@ -89,6 +90,12 @@ export async function ensureDaemon(
   } catch (err) {
     if (err instanceof CliError && err.code === 'protocol_mismatch') mismatch = err;
   }
+  // A Windows host pipe that answers without the home's proof is not the
+  // home's daemon: the home's pipes are renamed away from it under the
+  // install lock, and a silent holder refuses (stage 4 plan, S4-10). The
+  // daemon is then started as from any stopped installation below.
+  const windows = windowsOps(transport);
+  if (windows !== null && mismatch === undefined) await renameForeignHostPipe(windows, logger);
   let inspection = await inspectHost(transport).catch((err: unknown) => {
     // A known, live mismatch must never become a blind bootstrap when inspection fails.
     if (err instanceof CliError || mismatch) throw err;
@@ -114,6 +121,8 @@ export async function ensureDaemon(
     await installDaemon(transport, opts);
     return waitAfterInstall(transport, opts, logger, true, startTimeoutMs);
   };
+  // A Windows host's daemon is upgraded through the same approval: upgradeDaemon
+  // takes its quiescent path there (stage 4 plan, S4-12), which refuses live work.
   if (inspection) {
     let replacement: DaemonEndpoint | undefined;
     try {
@@ -153,6 +162,20 @@ export async function ensureDaemon(
   return install();
 }
 
+/**
+ * Renames a Windows home's pipes away from a host pipe holder that answers
+ * without the home's proof, under the install lock. A holder that stays
+ * silent is never grounds to rotate (exported for tests).
+ */
+export async function renameForeignHostPipe(
+  windows: Pick<WindowsHostOps, 'hostPipe' | 'renameSquattedPipes'>,
+  logger: Logger,
+): Promise<boolean> {
+  if ((await windows.hostPipe()) !== 'foreign') return false;
+  logger.warn(`a programme that is not this home's daemon answers on its host pipe`);
+  return windows.renameSquattedPipes(logger);
+}
+
 async function waitAfterInstall(
   transport: Transport,
   opts: { attachedFallback?: () => Promise<DaemonEndpoint> },
@@ -183,9 +206,10 @@ async function waitAfterInstall(
 /**
  * A fallback is safe only when install.sh explicitly selected nohup and its
  * recorded child is no longer alive. A live-but-unhealthy process or a real
- * supervisor must be diagnosed, never joined by a competing daemon.
+ * supervisor must be diagnosed, never joined by a competing daemon. Exported
+ * only so the POSIX invariance test can pin the commands it sends.
  */
-async function detachedNohupWasReaped(transport: Transport): Promise<boolean> {
+export async function detachedNohupWasReaped(transport: Transport): Promise<boolean> {
   if (transport.kind !== 'ssh') return false;
   const supervisor = (await transport.readFile(hostPaths.supervisor))?.trim();
   if (supervisor !== 'nohup') return false;

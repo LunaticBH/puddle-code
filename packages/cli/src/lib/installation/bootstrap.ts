@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { windowsOps } from '../host/windows/ops.js';
 import { hostPaths } from '../paths.js';
 import type { Transport } from '../transport/transport.js';
 import { CliError, type Logger, silentLogger } from '../types.js';
@@ -35,15 +36,20 @@ export async function installedVersion(
   transport: Transport,
   component: HostComponent = 'daemon',
 ): Promise<string | null> {
+  const windows = windowsOps(transport);
+  if (windows) return windows.installedVersion(component);
   const current =
     component === 'runtime' ? `${hostPaths.home}/bin/runtime-current` : hostPaths.current;
   const metadata = await transport.exec(
     `if [ -e ${current}/VERSION ]; then head -c 130 ${current}/VERSION; else exit 3; fi`,
-    { timeoutMs: 15_000 },
+    { timeoutMs: 15_000, purpose: `read the installed ${component} version` },
   );
   if (metadata.code === 0) return parseHostReleaseVersion(metadata.stdout) ?? null;
   if (metadata.code !== 3 || component === 'runtime') return null;
-  const result = await transport.exec(`readlink ${hostPaths.current}`, { timeoutMs: 15_000 });
+  const result = await transport.exec(`readlink ${hostPaths.current}`, {
+    timeoutMs: 15_000,
+    purpose: 'read the installed daemon version',
+  });
   if (result.code !== 0) return null;
   return parseLegacyHostVersion(result.stdout) ?? null;
 }
@@ -79,6 +85,30 @@ export async function bootstrapHostComponent(
 ): Promise<string> {
   const logger = opts.logger ?? silentLogger;
   const version = opts.version ?? pinnedHostVersion(component);
+  const windows = windowsOps(transport);
+  if (windows) {
+    // Stage 4 installs only the daemon component on Windows (stage 4 plan,
+    // "Operations on a Windows host"): runtime selection needs the update
+    // coordinator's live-owner review, and stage-only exists only for it.
+    if (component !== 'daemon' || action !== 'install')
+      throw new CliError(
+        'unsupported_platform',
+        component === 'runtime'
+          ? 'installing or upgrading the runtime alone is not available on Windows hosts'
+          : 'staged host updates are not available on Windows hosts',
+        'install or upgrade the daemon instead',
+      );
+    if (opts.tarball !== undefined && /^https?:\/\//.test(opts.tarball))
+      throw new CliError('bad_arguments', '--tarball must be a local file path');
+    logger.info(`installing puddled ${version} on ${transport.label}`);
+    await windows.installDaemon({
+      version,
+      ...(opts.tarball !== undefined ? { tarball: opts.tarball } : {}),
+      ...(opts.repository !== undefined ? { repository: opts.repository } : {}),
+      logger,
+    });
+    return '';
+  }
 
   const args: string[] = ['--version', version, '--component', component];
   if (action === 'stage') args.push('--stage-only');
@@ -148,6 +178,13 @@ export async function runHostInstaller(
   args: string[],
   logger: Logger = silentLogger,
 ): Promise<string> {
+  // install.sh never runs on a Windows host; its other modes exist only for
+  // the update coordinator, which Windows hosts refuse.
+  if (windowsOps(transport))
+    throw new CliError(
+      'unsupported_platform',
+      'this host installer mode is not available on Windows hosts',
+    );
   const quoted = args.map((a) => `'${a.replaceAll("'", `'\\''`)}'`).join(' ');
   const script = readInstallScript();
   const compressed =
@@ -161,6 +198,7 @@ export async function runHostInstaller(
   const result = await transport.exec(command, {
     stdin: compressed ? gzipSync(script, { level: 9 }) : script,
     timeoutMs: 10 * 60_000,
+    purpose: 'run the host installer',
     onStdout: (chunk) => {
       for (const line of chunk.split('\n')) if (line.trim() !== '') logger.info(line.trimEnd());
     },

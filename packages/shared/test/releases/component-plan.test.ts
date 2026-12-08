@@ -78,6 +78,34 @@ it.each(['daemon', 'runtime'] as const)(
     });
   },
 );
+it('resolves the shared platform subpath inside the analysed daemon closure', () => {
+  const f = fixture();
+  f.put('packages/shared/src/node/platform.ts', 'export const windows = false;');
+  f.put(
+    'packages/daemon/src/index.ts',
+    "import { windows } from '@puddle/shared/node/platform';\nconsole.log(windows);",
+  );
+  expect(f.plan().components).toEqual({ frontend: '1.0.1', daemon: '1.0.1', runtime: '1.0.0' });
+});
+it('bundles the real shipped host closures with the release aliases', () => {
+  const closures = new URL('../../../../scripts/lib/releases/closures.mjs', import.meta.url).href;
+  const repo = fileURLToPath(new URL('../../../../', import.meta.url));
+  const out = execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `const { hostClosures } = await import(${JSON.stringify(closures)});
+const c = await hostClosures(${JSON.stringify(repo)});
+console.log(JSON.stringify({ daemon: [...c.daemon], runtime: [...c.runtime] }));`,
+    ],
+    { encoding: 'utf8', stdio: 'pipe' },
+  );
+  const { daemon, runtime } = JSON.parse(out) as { daemon: string[]; runtime: string[] };
+  // pty-spawn.ts reaches both hosts through '@puddle/shared/node/platform'.
+  expect(daemon).toContain('packages/daemon/src/pty/pty-spawn.ts');
+  expect(runtime).toContain('packages/daemon/src/pty/pty-spawn.ts');
+}, 60_000);
 it('retains deferred changes by comparing against the last component publication', () => {
   const f = fixture();
   f.put('packages/daemon/src/index.ts', 'console.log(2);');

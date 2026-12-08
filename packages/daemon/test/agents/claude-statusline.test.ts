@@ -19,6 +19,19 @@ import {
 } from '../../src/agents/claude-code/statusline.js';
 import { claudeRuntimeAssets } from '../../src/agents/claude-code/runtime-assets.js';
 import { pinRuntimeAssets } from '../../src/runtime/execution/assets.js';
+import { powershellLiteral } from '../../src/agents/shell-quote.js';
+import { hookArgs, runHook } from '../helpers/hook-commands.js';
+
+/**
+ * The command an earlier owner wrote. POSIX: upstream's two JSON literals.
+ * Windows: the earlier fork's direct form, `& '<node>' '<helper>'` encoded for
+ * Windows PowerShell, without the dispatcher (its Node path had a space).
+ */
+function legacyCommand(script: string): string {
+  if (process.platform !== 'win32') return `${JSON.stringify(execPath)} ${JSON.stringify(script)}`;
+  const payload = `& ${powershellLiteral(execPath)} ${powershellLiteral(script)}`;
+  return `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(payload, 'utf16le').toString('base64')}`;
+}
 
 const homes: string[] = [];
 afterEach(() => {
@@ -41,13 +54,13 @@ function fixture() {
 }
 
 describe('claude-code status line capture', () => {
-  it('migrates only the owned legacy command and keeps pinned usage in the managed account', () => {
+  it('migrates only the owned legacy command and keeps pinned usage in the managed account', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'puddle-sl-'));
     homes.push(dir);
     const owner = join(dir, 'owner');
     mkdirSync(owner, { mode: 0o700 });
     const env = pinRuntimeAssets(owner, claudeRuntimeAssets());
-    const legacy = `${JSON.stringify(execPath)} ${JSON.stringify(join(dir, 'puddle-statusline.mjs'))}`;
+    const legacy = legacyCommand(join(dir, 'puddle-statusline.mjs'));
     writeFileSync(
       join(dir, 'settings.json'),
       JSON.stringify({ statusLine: { type: 'command', command: legacy, padding: 2 } }),
@@ -56,18 +69,21 @@ describe('claude-code status line capture', () => {
     const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as {
       statusLine: { command: string; padding: number };
     };
-    expect(settings.statusLine.command).toContain('puddle-claude-hooks-v2.sh');
+    expect(settings.statusLine.command).not.toBe(legacy);
+    if (process.platform !== 'win32')
+      expect(settings.statusLine.command).toContain('puddle-claude-hooks-v2.sh');
     expect(settings.statusLine.padding).toBe(2);
     writeFileSync(
       join(dir, 'puddle-statusline.mjs'),
       'throw new Error("account helper replaced");',
     );
-    const line = execFileSync('/bin/sh', ['-c', settings.statusLine.command], {
-      env: { ...env, CLAUDE_CONFIG_DIR: dir },
-      input: JSON.stringify({ context_window: { used_percentage: 12 } }),
-      encoding: 'utf8',
-    });
-    expect(line).toContain('12%');
+    const line = await runHook(
+      { command: settings.statusLine.command },
+      JSON.stringify({ context_window: { used_percentage: 12 } }),
+      { ...env, CLAUDE_CONFIG_DIR: dir },
+    );
+    expect(line.code).toBe(0);
+    expect(line.stdout).toContain('12%');
     expect(readLiveUsage(dir)?.context_used_percentage).toBe(12);
     expect(existsSync(join(owner, 'helpers/puddle-status.json'))).toBe(false);
     for (const custom of [
@@ -91,7 +107,8 @@ describe('claude-code status line capture', () => {
     const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as {
       statusLine?: { command: string };
     };
-    expect(settings.statusLine?.command).toContain('puddle-statusline.mjs');
+    // On Windows the helper name may sit inside an encoded PowerShell payload.
+    expect(hookArgs({ command: settings.statusLine!.command })).toContain('puddle-statusline.mjs');
 
     // A user-defined status line is respected on re-install.
     writeFileSync(

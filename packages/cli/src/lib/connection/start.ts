@@ -12,6 +12,7 @@ import { RemoteAccessControl } from '../host/remote-access.js';
 import { localFileManager } from '../host/file-manager.js';
 import { FrontendHostUpdates } from '../host/updates/frontend.js';
 import { FrontendShutdown } from '../host/shutdown/engine.js';
+import { windowsOps } from '../host/windows/ops.js';
 
 export interface StartOptions {
   /** UI port; auto-picks the next free one when omitted (7433 default). */
@@ -30,6 +31,8 @@ export interface StartOptions {
   /** POST /frontend/refresh (the UI's refresh button) invokes this — the CLI
    *  layer supplies the process-spawning behaviour; lib stays process-free. */
   onRefreshRequest?: (refreshId: string) => void;
+  /** A Windows launcher `shutdown` request (`puddle kill`) invokes this. */
+  onShutdownRequest?: () => void;
   refreshId?: string;
 }
 
@@ -52,6 +55,7 @@ export async function startLocal(opts: StartOptions): Promise<RunningFrontend> {
   let endpoint: Awaited<ReturnType<typeof ensureDaemon>> | undefined;
   try {
     endpoint = await ensureDaemon(transport, bootstrap);
+    const windows = windowsOps(transport);
     const authority = endpoint.authority;
     const client = new DaemonClient(endpoint.port, authority);
     const daemon = verifyDaemonVersion(await client.version());
@@ -74,10 +78,14 @@ export async function startLocal(opts: StartOptions): Promise<RunningFrontend> {
       ...(opts.onRefreshRequest !== undefined
         ? { control: { onRefresh: opts.onRefreshRequest } }
         : {}),
+      ...(opts.onShutdownRequest !== undefined
+        ? { onShutdownRequest: opts.onShutdownRequest }
+        : {}),
       localSync: { file: join(clientHome(), 'local-sync.json') },
       fileManager: localFileManager(),
-      remoteAccess: new RemoteAccessControl(transport),
-      hostUpdates: new FrontendHostUpdates(transport, authority),
+      // Null for a POSIX host: a Windows one has its own operations (S4-10).
+      remoteAccess: new RemoteAccessControl(transport, windows),
+      hostUpdates: new FrontendHostUpdates(transport, authority, windows),
       shutdown: new FrontendShutdown(
         transport,
         authority,

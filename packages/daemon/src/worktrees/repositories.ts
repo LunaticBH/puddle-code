@@ -9,7 +9,7 @@ import type {
   GitStatusEntry,
   IndexFileResponse,
 } from '@puddle/shared';
-import { git, gitBuffer } from '../git/exec.js';
+import { git, gitBuffer, GitError } from '../git/exec.js';
 import { gitMutexKey, KeyedMutex } from '../git/mutex.js';
 import { ApiError } from '../http/errors.js';
 
@@ -18,6 +18,24 @@ const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const mutationMutex = new KeyedMutex();
 
 export type RepositoryLock = <T>(repoRoot: string, run: () => Promise<T>) => Promise<T>;
+
+/**
+ * Git's `safe.directory` refusal, reported as such on Windows (application
+ * 28.59) instead of "not a git repository" or a bare git failure: a
+ * repository on another drive, a USB disk or a share, or one created by an
+ * elevated process, commonly belongs to another account there. Matched on the
+ * config key, which git prints untranslated in the `git config --global --add
+ * safe.directory` command its message carries, never on the translated prose.
+ * POSIX keeps its existing errors (null).
+ */
+export function unsafeRepository(
+  error: unknown,
+  platform: NodeJS.Platform = process.platform,
+): ApiError | null {
+  if (platform !== 'win32' || !(error instanceof GitError)) return null;
+  if (!/\bsafe\.directory\b/.test(error.stderr)) return null;
+  return ApiError.badRequest('unsafe_repository', error.stderr.trim());
+}
 
 interface PorcelainEntry {
   path: string;
@@ -538,12 +556,36 @@ export async function stagePaths(
   const literal = literalPaths(root, paths);
   await underRepositoryLock(
     root,
-    () =>
-      git(['--literal-pathspecs', 'add', '-A', '--', ...literal], { cwd: root }).then(
-        () => undefined,
-      ),
+    () => withPathspecs(root, ['--literal-pathspecs', 'add', '-A'], literal).then(() => undefined),
     lock,
   );
+}
+
+/**
+ * Runs a git command over literal pathspecs. Windows passes them on stdin
+ * (`--pathspec-from-file=- --pathspec-file-nul`, Git 2.26+): a Windows command
+ * line holds at most 32,767 characters, which a few hundred deep paths exceed.
+ * POSIX keeps them in argv after `--`. A path holding NUL, which argv refuses
+ * outright, is refused on Windows too: on stdin it would split into two
+ * pathspecs and reach a file the request never named.
+ */
+export function withPathspecs(
+  cwd: string,
+  args: string[],
+  paths: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): Promise<string> {
+  if (platform !== 'win32') return git([...args, '--', ...paths], { cwd });
+  const split = paths.find((path) => path.includes('\0'));
+  if (split !== undefined) {
+    return Promise.reject(
+      ApiError.badRequest('path_outside_repository', 'a path contains a NUL character'),
+    );
+  }
+  return git([...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
+    cwd,
+    input: paths.join('\0'),
+  });
 }
 
 export async function unstagePaths(
@@ -561,11 +603,9 @@ export async function unstagePaths(
         () => null,
       );
       if (head) {
-        await git(['--literal-pathspecs', 'reset', '-q', 'HEAD', '--', ...literal], { cwd: root });
+        await withPathspecs(root, ['--literal-pathspecs', 'reset', '-q', 'HEAD'], literal);
       } else {
-        await git(['--literal-pathspecs', 'rm', '--cached', '-r', '-q', '--', ...literal], {
-          cwd: root,
-        });
+        await withPathspecs(root, ['--literal-pathspecs', 'rm', '--cached', '-r', '-q'], literal);
       }
     },
     lock,
@@ -664,7 +704,12 @@ export async function commitRepository(
       if (!status.entries.some((entry) => entry.conflict || entry.x !== '.')) {
         throw ApiError.conflict('no_staged_changes', `there are no staged changes to commit`);
       }
-      await git(['commit', '-m', message], { cwd: root });
+      // Windows reads the message from stdin, clear of the command-line limit.
+      if (process.platform === 'win32') {
+        await git(['commit', '-F', '-'], { cwd: root, input: message });
+      } else {
+        await git(['commit', '-m', message], { cwd: root });
+      }
       return git(['rev-parse', 'HEAD'], { cwd: root });
     },
     lock,

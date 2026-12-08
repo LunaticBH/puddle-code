@@ -1,7 +1,7 @@
 import type { NativeBackgroundFork } from '../../sessions/native-background.js';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import {
   RUNTIME_LIMITS,
@@ -25,6 +25,8 @@ import type { SessionStore } from '../../db/stores/sessions.js';
 import type { ConversationStore } from '../../db/stores/conversations.js';
 import type { EventStore } from '../../db/stores/events.js';
 import { isDeniedEnvName } from '../../pty/shell-hooks.js';
+import { reapOwnerConsoles, type ConsoleReapResult } from '../../pty/console-reap.js';
+import { ptyRootsFile } from '../../pty/pty-roots.js';
 import type { SessionSwitchEvent, StatusEvent } from '../../sessions/service.js';
 import type { RuntimeClient } from '../transport/client.js';
 import { readRuntimeJson, runtimeDirectory } from '../ownership/storage.js';
@@ -47,7 +49,26 @@ interface ReconcileDeps {
   events: EventStore;
   captureEnabled?: (profileId: string) => boolean;
   theme?: () => RuntimeTheme | null;
+  /** The host's platform (tests); `process.platform` by default. */
+  platform?: NodeJS.Platform;
+  /**
+   * Windows only: ends what a dead owner left on its consoles
+   * (pty/console-reap.ts), told the boot the owner's launch recorded.
+   */
+  reapConsoles?: (rootsFile: string, ownerBoot: string | null) => Promise<ConsoleReapResult>;
+  /** The clock that bounds how long a kept console record holds retirement (tests). */
+  now?: () => number;
 }
+
+/**
+ * How long a Windows runtime's retirement waits while its console reap
+ * keeps the record (the helper could not start, or stopped answering):
+ * longer than the helper's own pause before it is tried again (5 min), so
+ * a passing failure is retried by discovery's backoff. A helper that stays
+ * unavailable must not hold the binding live for ever: past this the
+ * runtime retires and the record stays for the supervisor's reap (S2-8).
+ */
+export const CONSOLE_REAP_HOLD_MS = 10 * 60_000;
 interface Attachment {
   client: RuntimeClient;
   active: Promise<void> | null;
@@ -80,6 +101,14 @@ export class RuntimeReconciler extends EventEmitter {
   private paused = false;
   private readonly admission = new HostAdmission();
   private readonly resumableLosses = new Set<string>();
+  /** Windows console reaps in flight, by runtime id: whether the record was kept. */
+  private readonly consoleReaps = new Map<string, Promise<boolean>>();
+  /** When a runtime's console reap first kept its record, by runtime id. */
+  private readonly consoleReapsKept = new Map<string, number>();
+  /** Runtimes whose kept console record no longer holds retirement. */
+  private readonly consoleReapsReleased = new Set<string>();
+  /** Ended runtimes maintenance has had reaped once. */
+  private readonly consoleReapsAsked = new Set<string>();
 
   constructor(private readonly deps: ReconcileDeps) {
     super();
@@ -449,6 +478,17 @@ export class RuntimeReconciler extends EventEmitter {
     if (entry && !entry.disconnected) return false;
     await entry?.active;
     if (this.closed || this.paused) return false;
+    if (this.windows) {
+      // A dead Windows owner leaves no hang-up behind: end what it left on
+      // its consoles before retiring it (S2-7), then read again what this
+      // await may have changed. A record the reap had to keep holds the
+      // retirement for a bounded time, so that discovery tries again.
+      const kept = await this.reapConsoles(id);
+      const again = this.attached.get(id);
+      if (this.closed || this.paused || again !== entry || (again && !again.disconnected))
+        return false;
+      if (kept && this.holdForConsoles(id)) return false;
+    }
     const binding = this.current(id);
     const retired = retireMissingRuntime(
       this.deps.home,
@@ -477,6 +517,23 @@ export class RuntimeReconciler extends EventEmitter {
         .get(id)
     )
       return false;
+    if (this.windows) {
+      // Reap a dead owner's consoles first (S2-7); maintenance asks again.
+      // Once, unless the reap kept the record (no helper, say): then again
+      // at each pass, for as long as a kept record holds retirement.
+      if (this.consoleReaps.has(id)) return true;
+      const record = ptyRootsFile(runtimeDirectory(this.deps.home, id));
+      if (!this.consoleReapsReleased.has(id) && existsSync(record)) {
+        const again = this.consoleReapsKept.has(id)
+          ? this.holdForConsoles(id)
+          : !this.consoleReapsAsked.has(id);
+        if (again) {
+          this.consoleReapsAsked.add(id);
+          void this.reapConsoles(id);
+          return true;
+        }
+      }
+    }
     retireMissingRuntime(this.deps.home, runtimeBindingIdentity(binding), (state, journal) => {
       this.deps.db.transaction(() => {
         const current = this.deps.runtimes.get(id);
@@ -502,6 +559,73 @@ export class RuntimeReconciler extends EventEmitter {
     return !!this.deps.db
       .prepare('SELECT 1 FROM runtime_result_usage WHERE runtime_id = ? AND pending_cleanup = 1')
       .get(id);
+  }
+
+  private get windows(): boolean {
+    return (this.deps.platform ?? process.platform) === 'win32';
+  }
+
+  /**
+   * Ends what a dead Windows owner left attached to its consoles, from its
+   * `pty-roots.json` (pty/console-reap.ts), which acts only once the recorded
+   * owner no longer runs and is idempotent. One reap per runtime at a time;
+   * never rejects. Resolves true when the record was kept for a later reap
+   * (no helper, one that stopped answering, or a failure) and still exists:
+   * the first such time is remembered, for `holdForConsoles`.
+   */
+  private reapConsoles(id: string): Promise<boolean> {
+    let pending = this.consoleReaps.get(id);
+    if (pending) return pending;
+    const directory = runtimeDirectory(this.deps.home, id);
+    const file = ptyRootsFile(directory);
+    const reap =
+      this.deps.reapConsoles ??
+      ((rootsFile: string, ownerBoot: string | null) =>
+        reapOwnerConsoles(rootsFile, { ownerBoot }));
+    let started: Promise<ConsoleReapResult>;
+    try {
+      started = reap(file, launchBoot(directory));
+    } catch (error) {
+      started = Promise.reject(error);
+    }
+    pending = started
+      .then(
+        (result) => result.outcome === 'unavailable' || result.outcome === 'incomplete',
+        (error: unknown) => {
+          console.warn(`runtime ${id}: console reap failed`, error);
+          return true;
+        },
+      )
+      .then((kept) => {
+        if (!kept || !existsSync(file)) {
+          this.consoleReapsKept.delete(id);
+          return false;
+        }
+        if (!this.consoleReapsKept.has(id)) this.consoleReapsKept.set(id, this.now());
+        return true;
+      })
+      .finally(() => this.consoleReaps.delete(id));
+    this.consoleReaps.set(id, pending);
+    return pending;
+  }
+
+  /**
+   * Whether a console record the reap kept still holds this runtime's
+   * retirement: for CONSOLE_REAP_HOLD_MS after it was first kept. Past
+   * that the runtime retires and the record stays for another reaper.
+   */
+  private holdForConsoles(id: string): boolean {
+    if (this.consoleReapsReleased.has(id)) return false;
+    const first = this.consoleReapsKept.get(id);
+    if (first === undefined) return false;
+    if (this.now() - first < CONSOLE_REAP_HOLD_MS) return true;
+    this.consoleReapsReleased.add(id);
+    console.warn(`runtime ${id}: retiring with its console record kept for a later reap`);
+    return false;
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
   }
 
   private commitFinal(
@@ -722,7 +846,10 @@ export class RuntimeReconciler extends EventEmitter {
           const path = relative(realpathSync(session.worktree_path), directory);
           this.deps.sessions.setCwd(
             id,
-            !path || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path) ? null : path,
+            !path || path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)
+              ? null
+              : // Root-relative and `/`-separated on every host (a no-op on POSIX).
+                path.split(sep).join('/'),
           );
         } catch {
           /* A removed directory cannot become a valid resume location. */
@@ -957,5 +1084,20 @@ export class RuntimeReconciler extends EventEmitter {
     await Promise.all([this.admission.drain(), this.huddles.close()]);
     this.attached.clear();
     this.prompts.clear();
+  }
+}
+
+/**
+ * The kernel boot a runtime's launch recorded, which its owner checks
+ * before it starts any work (lifecycle/lifetime.ts); null when the launch
+ * recorded none or cannot be read.
+ */
+function launchBoot(directory: string): string | null {
+  try {
+    return (
+      runtimeLaunchSchema.parse(readRuntimeJson(join(directory, 'launch.json'))).boot_id ?? null
+    );
+  } catch {
+    return null;
   }
 }

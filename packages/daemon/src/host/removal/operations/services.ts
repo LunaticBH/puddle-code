@@ -1,4 +1,4 @@
-import { realpathSync, renameSync } from 'node:fs';
+import { renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
@@ -22,11 +22,20 @@ import { readOwnedServiceDefinition } from '../../supervision/definition.js';
 import { HostRemovalGuard } from '../guard.js';
 import { RemovalUnregistrationSteps, type UnregistrationStep } from '../unregistration/steps.js';
 import {
+  posixRemovalReview,
   stopRemovalService,
   unregisterRemovalService,
   verifyRemovalServiceStopped,
   verifyRemovalServiceUnregistered,
 } from '../services.js';
+import {
+  deleteWindowsTask,
+  isWindowsReview,
+  shutDownWindowsSupervisor,
+  verifyWindowsRemovalUnregistered,
+  verifyWindowsSupervisorShutdown,
+  windowsRemovalSource,
+} from '../windows/service.js';
 
 type Component = HostRemovalServiceReview['component'];
 interface Options {
@@ -72,10 +81,15 @@ export class HostRemovalServiceOperation {
   ): Promise<HostRemovalServiceOperation> {
     guard.requireHeld();
     if (!options.authorised()) throw new Error('Host removal authority expired');
-    const release = realpathSync(join(guard.home, 'bin/current'));
+    const release = guard.selectedRelease();
     const services: ServiceJournal['services'] = [];
     for (const review of reviews) {
-      services.push({ review, source: await readOwnedServiceDefinition(review.definition) });
+      services.push({
+        review,
+        source: isWindowsReview(review)
+          ? await windowsRemovalSource(guard, review)
+          : await readOwnedServiceDefinition(review.definition),
+      });
       guard.requireHeld();
       if (!options.authorised()) throw new Error('Host removal authority expired');
     }
@@ -160,11 +174,8 @@ export class HostRemovalServiceOperation {
   private requireCurrent(): void {
     this.guard.requireHeld();
     if (!this.options.authorised()) throw new Error('Host removal authority expired');
-    const release = realpathSync(join(this.guard.home, 'bin/current'));
-    if (
-      release !== this.journal.release_path ||
-      dirname(release) !== realpathSync(join(this.guard.home, 'bin/versions'))
-    )
+    const release = this.guard.selectedRelease();
+    if (release !== this.journal.release_path || dirname(release) !== this.guard.versions())
       throw new Error('Selected daemon release changed during removal');
   }
 
@@ -226,9 +237,11 @@ export class HostRemovalServiceOperation {
 
   private async unregisterSteps(component: Component, dispatch: boolean): Promise<void> {
     this.guard.requireController();
+    const review = this.review(component);
+    if (isWindowsReview(review)) return this.windowsSteps(component, review, dispatch);
     const steps = new RemovalUnregistrationSteps(
       this.guard,
-      this.review(component),
+      posixRemovalReview(review),
       this.options.authorised,
       this.options.run,
     );
@@ -248,6 +261,38 @@ export class HostRemovalServiceOperation {
       this.options.authorised,
       this.options.run,
     );
+  }
+
+  /**
+   * Windows (S4-11): the supervisor's shutdown, then the task's deletion, each
+   * dispatched once from `planned` and only observed once started.
+   */
+  private async windowsSteps(
+    component: Component,
+    review: Parameters<typeof deleteWindowsTask>[1],
+    dispatch: boolean,
+  ): Promise<void> {
+    const authorised = this.options.authorised;
+    for (const action of this.unregistrationActions(component)) {
+      const state = this.read().actions.find((entry) => entry.action === action)!.state;
+      if (state === 'finished') continue;
+      const shutdown = action === `unregister-shutdown-${component}`;
+      if (state === 'started')
+        await this.writer.observe(action, () =>
+          shutdown
+            ? verifyWindowsSupervisorShutdown(this.guard, review, authorised)
+            : verifyWindowsRemovalUnregistered(this.guard, review, authorised),
+        );
+      else {
+        if (!dispatch) throw new Error('Host action has no recorded attempt to observe');
+        await this.writer.run(action, () =>
+          shutdown
+            ? shutDownWindowsSupervisor(this.guard, review, authorised, () => {})
+            : deleteWindowsTask(this.guard, review, authorised, () => {}),
+        );
+      }
+    }
+    await verifyWindowsRemovalUnregistered(this.guard, review, authorised);
   }
 
   async observe(component: Component, phase: 'stop' | 'unregister'): Promise<void> {

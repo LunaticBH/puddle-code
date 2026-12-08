@@ -48,6 +48,11 @@ export interface UiServerOptions {
   browserPort?: number;
   refreshId?: string;
   control?: { onRefresh: (refreshId: string) => void };
+  /**
+   * A Windows launcher `shutdown` request (see startLauncher) invokes this.
+   * Without it the request is refused, as it is on every other platform.
+   */
+  onShutdownRequest?: () => void;
   localSync?: LocalSyncOptions;
   remoteAccess?: RemoteAccessControl;
   fileManager?: LocalFileManager;
@@ -255,7 +260,9 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   const bridge = new WsBridge(browsers, authority, target);
   const createInvitation = () =>
     `${origin}/${opts.identity === 'local' ? '' : `?host=${encodeURIComponent(opts.identity)}`}#invite=${browsers.invite()}`;
-  const launcher = await startLauncher(home, `${opts.identity}:${origin}`, createInvitation);
+  const launcher = await startLauncher(home, `${opts.identity}:${origin}`, createInvitation, {
+    ...(opts.onShutdownRequest !== undefined ? { onShutdown: opts.onShutdownRequest } : {}),
+  });
   return {
     port,
     origin,
@@ -279,6 +286,17 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   };
 }
 
+/**
+ * Windows has no privileged ports: EACCES there means a port inside a range
+ * that Hyper-V, WSL or Docker reserved, which is as taken as EADDRINUSE.
+ */
+export function portTaken(
+  code: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return code === 'EADDRINUSE' || (platform === 'win32' && code === 'EACCES');
+}
+
 async function listen(
   server: Server,
   startPort: number,
@@ -291,7 +309,7 @@ async function listen(
     const ok = await new Promise<boolean>((resolve, rejectListen) => {
       const onError = (err: NodeJS.ErrnoException) => {
         server.off('listening', onListening);
-        if (err.code === 'EADDRINUSE') resolve(false);
+        if (portTaken(err.code)) resolve(false);
         else rejectListen(err);
       };
       const onListening = () => {

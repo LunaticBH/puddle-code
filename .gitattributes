@@ -1,0 +1,21 @@
+# Keep LF in every checkout. Windows clones with core.autocrlf=true would
+# otherwise embed CRLF shell installers and fail prettier/eslint checks.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary assets: never normalise or diff as text.
+*.woff2 binary
+*.png binary
+*.icns binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.pdf binary
+*.node binary
+*.zip binary
+*.tar binary
+*.gz binary
+*.tgz binary

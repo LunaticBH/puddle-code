@@ -13,6 +13,9 @@ import { ApiError } from '../../src/http/errors.js';
 import { fakeAdapter } from '../helpers/daemon-fixtures.js';
 
 const ABSENT = 'puddle-nonexistent-agent';
+const windows = process.platform === 'win32';
+/** What a launcher is called on this OS: Windows has no execute bit, PATHEXT decides. */
+const launcher = (name: string) => (windows ? `${name}.cmd` : name);
 
 describe('agent binary resolution', () => {
   const originalPath = process.env.PATH;
@@ -24,9 +27,10 @@ describe('agent binary resolution', () => {
   });
 
   it('resolves a binary that is on PATH', () => {
-    const found = resolveBinary('sh');
+    // Windows has no `sh` on a plain PATH; Node's own directory is always there.
+    const found = resolveBinary(windows ? 'node' : 'sh');
     expect(found).not.toBeNull();
-    expect(found).toMatch(/\/sh$/);
+    expect(found).toMatch(windows ? /\\node\.exe$/i : /\/sh$/);
   });
 
   it('returns null for a binary that is not installed', () => {
@@ -39,6 +43,13 @@ describe('agent binary resolution', () => {
     process.env.PATH = dir;
     expect(resolveBinary(ABSENT)).toBeNull();
 
+    if (windows) {
+      // Windows: a file without a PATHEXT extension never runs by name; a shim does.
+      writeFileSync(join(dir, `${ABSENT}.cmd`), '@exit /b 0\r\n');
+      clearBinaryCache();
+      expect(resolveBinary(ABSENT)).toBe(join(dir, `${ABSENT}.cmd`));
+      return;
+    }
     // Same file, now executable — the mode is what decides.
     chmodSync(join(dir, ABSENT), 0o755);
     clearBinaryCache();
@@ -47,18 +58,33 @@ describe('agent binary resolution', () => {
 
   it('serves a cached result until the cache is cleared', () => {
     const dir = mkdtempSync(join(tmpdir(), 'puddle-bin-'));
-    writeFileSync(join(dir, ABSENT), '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(dir, launcher(ABSENT)), '#!/bin/sh\n', { mode: 0o755 });
     expect(resolveBinary(ABSENT)).toBeNull(); // not on PATH yet, and now cached
 
     process.env.PATH = dir;
     expect(resolveBinary(ABSENT)).toBeNull(); // still the cached miss
     clearBinaryCache();
-    expect(resolveBinary(ABSENT)).toBe(join(dir, ABSENT));
+    expect(resolveBinary(ABSENT)).toBe(join(dir, launcher(ABSENT)));
   });
 
   it('treats a name containing a slash as a path rather than searching PATH', () => {
-    expect(resolveBinary('/bin/sh')).toBe('/bin/sh');
+    const path = windows ? process.execPath : '/bin/sh';
+    expect(resolveBinary(path)).toBe(path);
     expect(resolveBinary('./nope/sh')).toBeNull();
+  });
+
+  it.runIf(windows)('never resolves a bare Windows name from the working directory', () => {
+    // cmd.exe would run `.\<name>.cmd`; the daemon searches absolute PATH entries only.
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-bin-cwd-'));
+    writeFileSync(join(dir, `${ABSENT}.cmd`), '@exit /b 0\r\n');
+    const cwd = process.cwd();
+    process.env.PATH = `.;${dir.slice(2)}`; // relative and drive-relative entries
+    try {
+      process.chdir(dir);
+      expect(resolveBinary(ABSENT)).toBeNull();
+    } finally {
+      process.chdir(cwd);
+    }
   });
 });
 

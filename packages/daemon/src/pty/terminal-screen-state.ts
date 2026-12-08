@@ -3,6 +3,7 @@ import { readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import headless, {
   type ITerminalAddon as HeadlessTerminalAddon,
+  type ITerminalOptions as HeadlessTerminalOptions,
   type Terminal as HeadlessTerminal,
 } from '@xterm/headless';
 import { SerializeAddon } from '@xterm/addon-serialize';
@@ -19,6 +20,8 @@ import { readScreenFile } from './screen/files.js';
 import { ScreenSnapshotFiles } from './screen/persistence.js';
 import { serialiseScreen } from './screen/serialise.js';
 import { preserveXtermScrollUp } from './xterm-scrollback.js';
+import { windowsBuildNumber } from './windows-console.js';
+import { xtermWindowsPty } from './xterm-windows-pty.js';
 import { ScreenRetainedBudget } from './screen/retained/budget.js';
 import { XtermRetainedState } from './screen/retained/xterm.js';
 import { admitScreen, ScreenAdmissionError } from './screen/admission.js';
@@ -87,6 +90,8 @@ export class TerminalScreenStateStore {
   private readonly captureBudget: RuntimeBufferBudget;
   private readonly work: ScreenSnapshotWork;
   private readonly retained: ScreenRetainedBudget;
+  /** Windows: the browser terminals' ConPTY emulation (xterm-windows-pty.ts); nothing on POSIX. */
+  private readonly windowsPty: Pick<HeadlessTerminalOptions, 'windowsPty'>;
 
   private retryAt = 0;
   private retryMs = 1000;
@@ -98,8 +103,12 @@ export class TerminalScreenStateStore {
       transientBudget?: RuntimeBufferBudget;
       retainedBudget?: ScreenRetainedBudget;
       allowance?: RuntimeByteAllowance & RuntimeRetainedAllowance;
+      /** The host platform; process.platform by default. */
+      platform?: NodeJS.Platform;
     } = {},
   ) {
+    const platform = options.platform ?? process.platform;
+    this.windowsPty = xtermWindowsPty(platform, windowsBuildNumber(platform));
     this.parserBudget =
       options.parserBudget ??
       new RuntimeBufferBudget(
@@ -431,6 +440,7 @@ export class TerminalScreenStateStore {
         cols,
         rows,
         scrollback: lease.scrollback,
+        ...this.windowsPty,
       });
       preserveXtermScrollUp(terminal);
       serialiser = new SerializeAddon();

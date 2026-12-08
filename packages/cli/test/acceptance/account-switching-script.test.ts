@@ -290,6 +290,7 @@ describe('the default probes', () => {
   it('runs as a command, exits 1 in an agent shell and prints no value', () => {
     const home = scratch();
     const result = spawnSync(process.execPath, [SCRIPT, 'check'], {
+      windowsHide: true,
       env: {
         PATH: process.env.PATH,
         HOME: home,

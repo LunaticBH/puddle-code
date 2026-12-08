@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, fsyncSync, openSync } from 'node:fs';
+import { closeSync, constants, fsyncSync, openSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   RUNTIME_LIMITS,
@@ -10,7 +10,7 @@ import {
 } from '@puddle/shared';
 import { readPrivateJson, syncPrivateDirectory } from '@puddle/shared/node';
 import type { RuntimeRetirementClaims } from '../../ownership/retirement-claims.js';
-import { memoryFile, memoryIo } from './storage.js';
+import { memoryFile, memoryFstat, memoryIo } from './storage.js';
 
 /** Prove the exact delayed-start fence durable before returning any cached owner credit. */
 export function retiredGrantProof(
@@ -52,9 +52,16 @@ export function retiredGrantProof(
           throw new Error('Runtime memory retirement evidence changed');
       });
     requireCurrent();
-    const fd = openSync(retiredFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // Windows flushes only a handle open for writing (FlushFileBuffers), and
+    // refuses fsync on a read-only one with EPERM; the open writes nothing.
+    // POSIX keeps its read-only, no-follow open. The inode check below holds
+    // on both.
+    const fd = openSync(
+      retiredFile,
+      process.platform === 'win32' ? constants.O_RDWR : constants.O_RDONLY | constants.O_NOFOLLOW,
+    );
     try {
-      const opened = fstatSync(fd),
+      const opened = memoryFstat(fd),
         named = memoryFile(retiredFile, 64 * 1024);
       if (!opened.isFile() || opened.dev !== named.dev || opened.ino !== named.ino)
         throw new Error('Runtime retirement fence inode changed');

@@ -17,6 +17,7 @@ import { supervisorCommand } from '../services.js';
 import { inspectStartupHuddles } from './huddles.js';
 import { startDetachedDaemon, type DetachedStartOptions } from './detached.js';
 import { restoreShutdownConnector } from '../shutdown/restore.js';
+import { startSelectedWindowsDaemon, type WindowsStartupSeams } from './windows.js';
 import {
   requireSelectedDaemonExecutable,
   serviceDefinitionDigest,
@@ -46,8 +47,17 @@ export async function startSelectedDaemon(
     bootIdentity?: () => Promise<string | null>;
     /** P4: how a daemon no service manager supervises is started and awaited. Tests inject it. */
     detached?: DetachedStartOptions;
+    /** Windows only: seams of the resident supervisor branch (windows.ts). */
+    windows?: WindowsStartupSeams;
   } = {},
 ): Promise<HostShutdownRestoreResult> {
+  // A Windows host has no user service manager: its resident supervisor
+  // starts the daemon (stage 4 plan, S4-8). POSIX below is unchanged.
+  // Shut down keeps no connector journal there, so there is nothing to restore.
+  if ((options.platform ?? process.platform) === 'win32') {
+    await startSelectedWindowsDaemon(home, releasePath, options.windows);
+    return { connector_restore: 'none' };
+  }
   const claims: Array<{ release(): void }> = [];
   let installation: ReturnType<typeof acquireInstallationLock> | undefined;
   try {

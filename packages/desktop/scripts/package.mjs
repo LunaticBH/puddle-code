@@ -38,6 +38,7 @@ function runBuilder(args) {
       {
         cwd: fileURLToPath(new URL('../', import.meta.url)),
         stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
       },
     );
     let output = '';

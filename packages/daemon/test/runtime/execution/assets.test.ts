@@ -21,6 +21,7 @@ import {
   writeManagedHelper,
 } from '../../../src/agents/managed-helpers.js';
 import { installOpenCodePlugin } from '../../../src/agents/opencode/plugin.js';
+import { gitBashPath, runHook, type HookShell } from '../../helpers/hook-commands.js';
 
 const homes: string[] = [];
 afterEach(() => {
@@ -35,14 +36,6 @@ function directory(parent?: string, name = 'puddle-assets-'): string {
   const path = join(parent, name);
   mkdirSync(path, { mode: 0o700 });
   return path;
-}
-function run(command: string, env: Record<string, string> = {}, cwd?: string): string {
-  return execFileSync('/bin/sh', ['-c', command], {
-    env,
-    cwd,
-    encoding: 'utf8',
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
 }
 
 describe('runtime helper ownership', () => {
@@ -61,8 +54,14 @@ describe('runtime helper ownership', () => {
       },
     });
     expect(env['PUDDLE_AGENT_HELPER_NODE']).toBe(record.node_path);
-    expect(statSync(join(home, 'helpers/puddle-signal.mjs')).mode & 0o777).toBe(0o400);
-    expect(statSync(join(home, 'hook-state')).mode & 0o777).toBe(0o700);
+    // Windows has no POSIX permission bits: a pinned helper is read-only there (0o444)
+    // and a directory reads as 0o666, so only the missing write bits are checked.
+    if (process.platform === 'win32') {
+      expect(statSync(join(home, 'helpers/puddle-signal.mjs')).mode & 0o222).toBe(0);
+    } else {
+      expect(statSync(join(home, 'helpers/puddle-signal.mjs')).mode & 0o777).toBe(0o400);
+      expect(statSync(join(home, 'hook-state')).mode & 0o777).toBe(0o700);
+    }
     expect(() => pinRuntimeAssets(home, { 'puddle-signal.mjs': 'replacement' })).toThrow(
       'already pinned',
     );
@@ -86,7 +85,7 @@ describe('runtime helper ownership', () => {
     expect(existsSync(join(empty, 'helpers'))).toBe(false);
   });
 
-  it('dispatches two builds from one updated account, preserving literal paths and arguments', () => {
+  it('dispatches two builds from one updated account, preserving literal paths and arguments', async () => {
     const home = directory();
     const account = directory(home, "account ' `touch unwanted` $(touch unwanted) $HOME");
     const args = ["quote'", '$(touch unwanted)', '`touch unwanted`', 'with spaces'];
@@ -97,27 +96,34 @@ describe('runtime helper ownership', () => {
     installHookDispatcher(account);
     writeManagedHelper(join(account, 'puddle-signal.mjs'), source('shared replacement'));
     installHookDispatcher(account);
-    const command = managedHookCommand(account, 'puddle-signal.mjs', ...args);
-    for (const [version, env] of [
-      ['old', old],
-      ['new', next],
-    ] as const) {
-      expect(JSON.parse(run(command, env, home))).toEqual({
-        version,
-        args,
-        node: realpathSync(process.execPath),
-      });
+    const command = { command: managedHookCommand(account, 'puddle-signal.mjs', ...args) };
+    // POSIX: `/bin/sh -c`. Windows: every shell an agent CLI may run it through.
+    const shells: HookShell[] =
+      process.platform === 'win32'
+        ? ['cmd', 'powershell', ...(gitBashPath() ? (['git-bash'] as const) : [])]
+        : ['sh'];
+    for (const shell of shells) {
+      const run = async (env: Record<string, string>) => {
+        const result = await runHook(command, '', env, shell, home);
+        if (result.code !== 0) throw new Error(`${shell} exited ${result.code}: ${result.stderr}`);
+        return JSON.parse(result.stdout) as unknown;
+      };
+      for (const [version, env] of [
+        ['old', old],
+        ['new', next],
+      ] as const) {
+        expect(await run(env)).toEqual({ version, args, node: realpathSync(process.execPath) });
+      }
+      expect(await run({})).toMatchObject({ version: 'shared replacement', args });
+      const missingNode =
+        process.platform === 'win32' ? join(home, 'missing-node.exe') : '/bin/false';
+      await expect(run({ ...old, PUDDLE_AGENT_HELPER_NODE: '' })).rejects.toThrow();
+      await expect(run({ ...old, PUDDLE_AGENT_HELPER_NODE: missingNode })).rejects.toThrow();
+      await expect(
+        run({ ...old, PUDDLE_AGENT_HELPER_DIR: join(home, 'missing') }),
+      ).rejects.toThrow();
+      expect(existsSync(join(home, 'unwanted'))).toBe(false);
     }
-    expect(JSON.parse(run(command, {}, home))).toMatchObject({
-      version: 'shared replacement',
-      args,
-    });
-    expect(() => run(command, { ...old, PUDDLE_AGENT_HELPER_NODE: '' }, home)).toThrow();
-    expect(() => run(command, { ...old, PUDDLE_AGENT_HELPER_NODE: '/bin/false' }, home)).toThrow();
-    expect(() =>
-      run(command, { ...old, PUDDLE_AGENT_HELPER_DIR: join(home, 'missing') }, home),
-    ).toThrow();
-    expect(existsSync(join(home, 'unwanted'))).toBe(false);
   });
 
   it('loads each runtime’s OpenCode plugin even after the account plugin is reinstalled', () => {

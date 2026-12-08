@@ -1,4 +1,4 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import { fork, type ChildProcess, type ForkOptions } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { puddlangRunnerMessageSchema, type PuddlangStart } from '@puddle/shared';
 import { PuddlangStore } from './store.js';
@@ -86,8 +86,11 @@ export class PuddlangService {
       child = fork(this.runner, [], {
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         execArgv: [],
+        // fork passes its options to spawn, which honours windowsHide; the
+        // ForkOptions type does not list it.
+        windowsHide: true,
         env: { ...process.env, PUDDLE_PROFILE_ID: profile },
-      });
+      } as ForkOptions);
     } catch (error) {
       this.store.finish(run.id, 'failed', null, String(error));
       return this.store.get(profile, run.id);

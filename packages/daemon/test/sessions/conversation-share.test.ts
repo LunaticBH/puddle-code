@@ -1,9 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   readlinkSync,
@@ -13,12 +16,32 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import type { Account } from '@puddle/shared';
-import { describe, expect, it, vi } from 'vitest';
-import type { ShareSession } from '../../src/sessions/conversation-share.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { KeyedMutex } from '../../src/git/mutex.js';
+import { ConversationShare, type ShareSession } from '../../src/sessions/conversation-share.js';
 import { removeDirWithin } from '../../src/http/fs-cleanup.js';
 import { fixture, waitFor, type Fixture } from '../helpers/daemon-fixtures.js';
 
-/** Path is a symlink (regardless of whether its target exists). */
+// Junction creation refused with a chosen error code, standing in for a busy
+// parent or a volume without junction support, neither of which a test can make.
+const junctions = vi.hoisted(() => ({ refuseWith: null as string | null }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const symlinkSync: typeof actual.symlinkSync = (target, path, type) => {
+    if (type === 'junction' && junctions.refuseWith !== null) {
+      throw Object.assign(new Error(`${junctions.refuseWith}: refused`), {
+        code: junctions.refuseWith,
+      });
+    }
+    return actual.symlinkSync(target, path, type);
+  };
+  return { ...actual, symlinkSync, default: { ...actual, symlinkSync } };
+});
+afterEach(() => {
+  junctions.refuseWith = null;
+});
+
+/** Path is a symlink or, on Windows, a junction (regardless of whether its target exists). */
 function isSymlink(p: string): boolean {
   try {
     return lstatSync(p).isSymbolicLink();
@@ -87,6 +110,41 @@ function cfg(f: Fixture, accountId: number): string {
   return f.stores.accounts.get(accountId).config_dir;
 }
 
+/** The fixture's manager, or one forced onto the Windows junction paths. */
+function managerFor(f: Fixture, platform: 'native' | 'win32'): ConversationShare {
+  if (platform === 'native') return f.share;
+  return new ConversationShare({
+    accounts: f.stores.accounts,
+    adapters: f.adapters,
+    paths: f.paths,
+    mutex: new KeyedMutex(),
+    events: f.stores.events,
+    platform: 'win32',
+  });
+}
+
+// Windows runs the junction paths natively; elsewhere they run on symlinks too
+// (Node ignores the junction type off Windows).
+const PLATFORMS =
+  process.platform === 'win32' ? (['native'] as const) : (['native', 'win32'] as const);
+
+/**
+ * Windows only: whether `path` is a directory junction (rather than a directory
+ * symlink), by its reparse tag IO_REPARSE_TAG_MOUNT_POINT, which reads the same
+ * in every display language.
+ */
+function isJunction(path: string): boolean {
+  try {
+    const query = execFileSync('fsutil.exe', ['reparsepoint', 'query', path], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    return /\b0xa0000003\b/i.test(query);
+  } catch {
+    return false; // not a reparse point
+  }
+}
+
 describe('ConversationShare adoption (live agent)', () => {
   it('drains a status-triggered adoption before shutdown completes', async () => {
     const f = fixture({ share: true });
@@ -147,6 +205,9 @@ describe('ConversationShare adoption (live agent)', () => {
     const canonical = join(storeRoot, key);
     const jsonl = join(canonical, `${ref}.jsonl`);
     await waitFor(() => isSymlink(join(cfg(f, f.ids.account), 'projects', key)));
+    // Windows links with a junction, which needs no privilege.
+    if (process.platform === 'win32')
+      expect(isJunction(join(cfg(f, f.ids.account), 'projects', key))).toBe(true);
     expect(existsSync(jsonl)).toBe(true);
     expect(f.stores.events.list(session.id).map((e) => e.type)).toContain('conversation_adopted');
 
@@ -159,13 +220,14 @@ describe('ConversationShare adoption (live agent)', () => {
   });
 });
 
-describe('ConversationShare manager', () => {
+describe.each(PLATFORMS)('ConversationShare manager (%s)', (platform) => {
+  const share = (f: Fixture) => managerFor(f, platform);
   it('mirrors the adopted conversation into every other account of the profile', async () => {
     const f = fixture({ share: true });
     const a = f.stores.accounts.get(f.ids.account);
     const b = addAccount(f, 'work');
     writeConv(a.config_dir, 'k1', 'refA');
-    const done = await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    const done = await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
     expect(done).toBe(true);
 
     const canonical = join(storeRootOf(f), 'k1');
@@ -181,9 +243,9 @@ describe('ConversationShare manager', () => {
     const b = addAccount(f, 'work');
     writeConv(a.config_dir, 'k1', 'refA');
     writeConv(b.config_dir, 'k1', 'refB');
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
     // B's real dir is folded into canonical during A's adoption; adopting B again is a no-op.
-    await f.share.adoptIfNeeded(makeSession(f, b.id, 'refB'));
+    await share(f).adoptIfNeeded(makeSession(f, b.id, 'refB'));
 
     const canonical = join(storeRootOf(f), 'k1');
     expect(existsSync(join(canonical, 'refA.jsonl'))).toBe(true);
@@ -196,19 +258,19 @@ describe('ConversationShare manager', () => {
     const f = fixture({ share: true });
     const a = f.stores.accounts.get(f.ids.account);
     writeConv(a.config_dir, 'k1', 'refA');
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
     const canonical = join(storeRootOf(f), 'k1');
 
     // Plain new account → gets a symlink.
     const c = addAccount(f, 'third');
-    await f.share.backfillAccount(c);
+    await share(f).backfillAccount(c);
     expect(isSymlink(join(c.config_dir, 'projects', 'k1'))).toBe(true);
     expect(f.adapters.get('fake').hasConversation!('refA', c)).toBe(true);
 
     // Imported account already holding a real dir of the same key → merged in.
     const d = addAccount(f, 'imported');
     writeConv(d.config_dir, 'k1', 'refD');
-    await f.share.backfillAccount(d);
+    await share(f).backfillAccount(d);
     expect(isSymlink(join(d.config_dir, 'projects', 'k1'))).toBe(true);
     expect(existsSync(join(canonical, 'refD.jsonl'))).toBe(true);
     expect(existsSync(join(canonical, 'refA.jsonl'))).toBe(true);
@@ -219,17 +281,17 @@ describe('ConversationShare manager', () => {
     const a = f.stores.accounts.get(f.ids.account);
     const b = addAccount(f, 'work');
     writeConv(a.config_dir, 'k1', 'refA');
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
     const storeRoot = storeRootOf(f);
 
     // A deleted mirror link is recreated.
     rmSync(join(b.config_dir, 'projects', 'k1'), { force: true });
-    await f.share.reconcile();
+    await share(f).reconcile();
     expect(isSymlink(join(b.config_dir, 'projects', 'k1'))).toBe(true);
 
     // Canonical dir gone → both links are dangling → removed.
     rmSync(join(storeRoot, 'k1'), { recursive: true, force: true });
-    await f.share.reconcile();
+    await share(f).reconcile();
     expect(lexists(join(a.config_dir, 'projects', 'k1'))).toBe(false);
     expect(lexists(join(b.config_dir, 'projects', 'k1'))).toBe(false);
   });
@@ -240,7 +302,7 @@ describe('ConversationShare manager', () => {
     const b = addAccount(f, 'work');
     writeConv(a.config_dir, 'k1', 'refA');
     const sA = makeSession(f, a.id, 'refA');
-    await f.share.adoptIfNeeded(sA);
+    await share(f).adoptIfNeeded(sA);
     const canonical = join(storeRootOf(f), 'k1');
 
     // A second conversation shares the same store key.
@@ -249,7 +311,7 @@ describe('ConversationShare manager', () => {
     const sB = makeSession(f, a.id, 'refB');
 
     // Archiving A removes only refA's files; the dir + links survive.
-    await f.share.removeSessionData(sA);
+    await share(f).removeSessionData(sA);
     expect(existsSync(join(canonical, 'refA.jsonl'))).toBe(false);
     expect(existsSync(join(a.config_dir, 'todos', 'refA.json'))).toBe(false);
     expect(existsSync(join(canonical, 'refB.jsonl'))).toBe(true);
@@ -257,7 +319,7 @@ describe('ConversationShare manager', () => {
     expect(isSymlink(join(b.config_dir, 'projects', 'k1'))).toBe(true);
 
     // Archiving B empties the dir → dir and every account's link go.
-    await f.share.removeSessionData(sB);
+    await share(f).removeSessionData(sB);
     expect(existsSync(canonical)).toBe(false);
     expect(lexists(join(a.config_dir, 'projects', 'k1'))).toBe(false);
     expect(lexists(join(b.config_dir, 'projects', 'k1'))).toBe(false);
@@ -269,13 +331,13 @@ describe('ConversationShare manager', () => {
     const b = addAccount(f, 'work');
     writeConv(a.config_dir, 'k1', 'refA');
     const sA = makeSession(f, a.id, 'refA');
-    await f.share.adoptIfNeeded(sA);
+    await share(f).adoptIfNeeded(sA);
     const canonical = join(storeRootOf(f), 'k1');
 
     // Account deletion requires archived sessions, then removes its config dir.
     f.stores.sessions.setStatus(sA.id, 'archived');
     const removed = f.stores.removals.deleteAccount(a.id);
-    removeDirWithin(f.paths.profilesDir, removed.config_dir);
+    await removeDirWithin(f.paths.profilesDir, removed.config_dir);
 
     // The rm -rf of A's config dir unlinks its symlink but never follows it.
     expect(existsSync(join(canonical, 'refA.jsonl'))).toBe(true);
@@ -287,12 +349,12 @@ describe('ConversationShare manager', () => {
     const a = f.stores.accounts.get(f.ids.account);
     writeConv(a.config_dir, 'k1', 'refA');
     const sA = makeSession(f, a.id, 'refA');
-    await f.share.adoptIfNeeded(sA);
+    await share(f).adoptIfNeeded(sA);
     const adoptEvents = () =>
       f.stores.events.list(sA.id).filter((e) => e.type === 'conversation_adopted').length;
     expect(adoptEvents()).toBe(1);
 
-    expect(await f.share.adoptIfNeeded(sA)).toBe(true);
+    expect(await share(f).adoptIfNeeded(sA)).toBe(true);
     expect(adoptEvents()).toBe(1);
     expect(isSymlink(join(a.config_dir, 'projects', 'k1'))).toBe(true);
   });
@@ -305,7 +367,8 @@ function writeIn(configDir: string, key: string, rel: string, content: string): 
   writeFileSync(path, content);
 }
 
-describe('ConversationShare memory-safe merge', () => {
+describe.each(PLATFORMS)('ConversationShare memory-safe merge (%s)', (platform) => {
+  const share = (f: Fixture) => managerFor(f, platform);
   it('merges two real memory/ directories recursively', async () => {
     const f = fixture({ share: true });
     const a = f.stores.accounts.get(f.ids.account);
@@ -317,7 +380,7 @@ describe('ConversationShare memory-safe merge', () => {
     writeIn(b.config_dir, 'k1', 'memory/nested/deep.md', 'deep B\n');
 
     // A adopts first, then B's real dir is folded in while mirroring.
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
 
     const memory = join(storeRootOf(f), 'k1', 'memory');
     expect(readFileSync(join(memory, 'from-a.md'), 'utf8')).toBe('fact A\n');
@@ -337,7 +400,7 @@ describe('ConversationShare memory-safe merge', () => {
     writeIn(b.config_dir, 'k1', 'memory/MEMORY.md', '- incoming index\n');
     writeIn(b.config_dir, 'k1', 'memory/same.md', 'identical\n');
 
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
 
     const memory = join(storeRootOf(f), 'k1', 'memory');
     expect(readFileSync(join(memory, 'MEMORY.md'), 'utf8')).toBe('- canonical index\n');
@@ -352,11 +415,11 @@ describe('ConversationShare memory-safe merge', () => {
     writeConv(a.config_dir, 'k1', 'refA');
     writeIn(a.config_dir, 'k1', 'memory/MEMORY.md', 'one\n');
     writeIn(a.config_dir, 'k1', 'memory/MEMORY.a-b.md', 'two\n');
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
 
     const b = addAccount(f, 'a/b');
     writeIn(b.config_dir, 'k1', 'memory/MEMORY.md', 'three\n');
-    await f.share.backfillAccount(b);
+    await share(f).backfillAccount(b);
 
     const memory = join(storeRootOf(f), 'k1', 'memory');
     expect(readFileSync(join(memory, 'MEMORY.md'), 'utf8')).toBe('one\n');
@@ -372,7 +435,7 @@ describe('ConversationShare memory-safe merge', () => {
     writeIn(a.config_dir, 'k1', 'refA/subagents/agent-1.jsonl', '{"a":1}\n');
     writeIn(b.config_dir, 'k1', 'refA/subagents/agent-2.jsonl', '{"b":2}\n');
 
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
 
     const subagents = join(storeRootOf(f), 'k1', 'refA', 'subagents');
     expect(readdirSync(subagents).sort()).toEqual(['agent-1.jsonl', 'agent-2.jsonl']);
@@ -384,13 +447,13 @@ describe('ConversationShare memory-safe merge', () => {
     const b = addAccount(f, 'work');
     writeConv(a.config_dir, 'k1', 'refA');
     writeIn(a.config_dir, 'k1', 'memory/a.md', 'A\n');
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
 
     // B's link went missing and the agent wrote a real dir there again.
     rmSync(join(b.config_dir, 'projects', 'k1'), { force: true });
     writeConv(b.config_dir, 'k1', 'refB');
     writeIn(b.config_dir, 'k1', 'memory/b.md', 'B\n');
-    await f.share.adoptIfNeeded(makeSession(f, b.id, 'refB'));
+    await share(f).adoptIfNeeded(makeSession(f, b.id, 'refB'));
 
     const canonical = join(storeRootOf(f), 'k1');
     expect(readdirSync(join(canonical, 'memory')).sort()).toEqual(['a.md', 'b.md']);
@@ -406,7 +469,7 @@ describe('ConversationShare memory-safe merge', () => {
     writeIn(a.config_dir, 'k1', 'memory', 'a file, not a directory\n');
     writeIn(b.config_dir, 'k1', 'memory/b.md', 'B\n');
 
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
 
     const canonical = join(storeRootOf(f), 'k1');
     expect(readFileSync(join(canonical, 'memory'), 'utf8')).toBe('a file, not a directory\n');
@@ -420,7 +483,7 @@ describe('ConversationShare memory-safe merge', () => {
     writeIn(a.config_dir, 'k1', 'refA.jsonl', '{"n":1}\n');
     writeIn(b.config_dir, 'k1', 'refA.jsonl', '{"n":1}\n{"n":2}\n');
 
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
 
     const canonical = join(storeRootOf(f), 'k1');
     expect(readFileSync(join(canonical, 'refA.jsonl'), 'utf8')).toBe('{"n":1}\n{"n":2}\n');
@@ -434,7 +497,7 @@ describe('ConversationShare memory-safe merge', () => {
     writeIn(a.config_dir, 'k1', 'refA.jsonl', '{"n":1}\n{"n":2}\n');
     writeIn(b.config_dir, 'k1', 'refA.jsonl', '{"n":1}\n');
 
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
 
     const canonical = join(storeRootOf(f), 'k1');
     expect(readFileSync(join(canonical, 'refA.jsonl'), 'utf8')).toBe('{"n":1}\n{"n":2}\n');
@@ -453,7 +516,7 @@ describe('ConversationShare memory-safe merge', () => {
     writeIn(b.config_dir, 'k1', 'refA.jsonl', '{"side":"b"}\n');
     writeIn(b.config_dir, 'k1', 'memory/MEMORY.md', 'two\n');
 
-    await f.share.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    await share(f).adoptIfNeeded(makeSession(f, a.id, 'refA'));
 
     const canonical = join(storeRootOf(f), 'k1');
     expect(readFileSync(join(canonical, 'refA.jsonl'), 'utf8')).toBe('{"side":"a"}\n');
@@ -463,7 +526,12 @@ describe('ConversationShare memory-safe merge', () => {
     // A null answer keeps the default name.
     expect(readFileSync(join(canonical, 'memory', 'MEMORY.work.md'), 'utf8')).toBe('two\n');
   });
+});
 
+// POSIX only: the staging dir holds a merge that failed. Windows merges in
+// place behind a staged junction and retries a refused move instead, and a
+// directory's read-only attribute cannot make the merge fail there.
+describe.skipIf(process.platform === 'win32')('ConversationShare staged merge', () => {
   it('links an account before merging, and reconcile finishes a merge that failed', async () => {
     if (process.getuid?.() === 0) return; // root ignores the permission used to fail the merge
     const f = fixture({ share: true });
@@ -504,7 +572,8 @@ function findHeld(f: Fixture, rel: string): string[] {
     .filter((p) => lexists(p));
 }
 
-describe('ConversationShare merge with symlinks', () => {
+// Directory symlinks need Developer Mode or elevation on Windows.
+describe.skipIf(process.platform === 'win32')('ConversationShare merge with symlinks', () => {
   it('keeps one link when both sides link to the same target, leaving the target alone', async () => {
     const f = fixture({ share: true });
     const a = f.stores.accounts.get(f.ids.account);
@@ -573,4 +642,157 @@ describe('ConversationShare merge with symlinks', () => {
     expect(readdirSync(outside)).toEqual(['secret.md']);
     expect(readFileSync(join(outside, 'secret.md'), 'utf8')).toBe('outside\n');
   });
+});
+
+describe('ConversationShare on Windows', () => {
+  it('removes a staged junction a crash left behind', async () => {
+    const f = fixture({ share: true });
+    const manager = managerFor(f, 'win32');
+    const a = f.stores.accounts.get(f.ids.account);
+    writeConv(a.config_dir, 'k1', 'refA');
+    await manager.adoptIfNeeded(makeSession(f, a.id, 'refA'));
+    const staged = join(a.config_dir, 'projects', '.k1.puddle-link-0123abcd');
+    symlinkSync(join(storeRootOf(f), 'k1'), staged, 'junction');
+    await manager.reconcile();
+    expect(lexists(staged)).toBe(false);
+    expect(isSymlink(join(a.config_dir, 'projects', 'k1'))).toBe(true);
+    expect(existsSync(join(storeRootOf(f), 'k1', 'refA.jsonl'))).toBe(true);
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'deletes an account through its junction without touching the canonical store',
+    async () => {
+      const f = fixture({ share: true });
+      const a = f.stores.accounts.get(f.ids.account);
+      const b = addAccount(f, 'work');
+      writeConv(a.config_dir, 'k1', 'refA');
+      const sA = makeSession(f, a.id, 'refA');
+      await f.share.adoptIfNeeded(sA);
+      const canonical = join(storeRootOf(f), 'k1');
+      expect(isJunction(join(a.config_dir, 'projects', 'k1'))).toBe(true);
+      expect(isJunction(join(b.config_dir, 'projects', 'k1'))).toBe(true);
+
+      // Removing the junction itself, recursively, leaves its target whole.
+      rmSync(join(b.config_dir, 'projects', 'k1'), { recursive: true, force: true });
+      expect(lexists(join(b.config_dir, 'projects', 'k1'))).toBe(false);
+      expect(existsSync(join(canonical, 'refA.jsonl'))).toBe(true);
+
+      f.stores.sessions.setStatus(sA.id, 'archived');
+      const removed = f.stores.removals.deleteAccount(a.id);
+      await removeDirWithin(f.paths.profilesDir, removed.config_dir);
+      expect(existsSync(removed.config_dir)).toBe(false);
+      expect(existsSync(join(canonical, 'refA.jsonl'))).toBe(true);
+    },
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'leaves a store dir a live agent holds open in place and adopts it once released',
+    async () => {
+      const f = fixture({ share: true });
+      const a = f.stores.accounts.get(f.ids.account);
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const projects = join(a.config_dir, 'projects');
+      const held = openSync(join(projects, 'k1', 'refA.jsonl'), 'a');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        expect(await f.share.adoptIfNeeded(session)).toBe(false);
+        expect(isSymlink(join(projects, 'k1'))).toBe(false);
+        expect(readdirSync(projects)).toEqual(['k1']); // no staged junction left behind
+        expect(readdirSync(join(projects, 'k1'))).toEqual(['refA.jsonl']);
+        expect(existsSync(join(storeRootOf(f), 'k1'))).toBe(false);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('is in use'));
+      } finally {
+        closeSync(held);
+        warn.mockRestore();
+      }
+      expect(await f.share.adoptIfNeeded(session)).toBe(true);
+      expect(isSymlink(join(projects, 'k1'))).toBe(true);
+      expect(existsSync(join(storeRootOf(f), 'k1', 'refA.jsonl'))).toBe(true);
+    },
+  );
+
+  // A volume without junction support refuses with a code such as EINVAL; this
+  // machine has none to test against, so the refusal is injected.
+  it.each(['EINVAL', 'ENOTSUP', 'EXDEV'])(
+    'keeps sharing off, without moving anything, where the volume refuses a junction (%s)',
+    async (code) => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      writeConv(a.config_dir, 'k1', 'refA');
+      const projects = join(a.config_dir, 'projects');
+      junctions.refuseWith = code;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        expect(await manager.adoptIfNeeded(makeSession(f, a.id, 'refA'))).toBe(true);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('cannot create a junction'));
+      } finally {
+        warn.mockRestore();
+      }
+      expect(isSymlink(join(projects, 'k1'))).toBe(false);
+      expect(readdirSync(projects)).toEqual(['k1']);
+      expect(existsSync(join(projects, 'k1', 'refA.jsonl'))).toBe(true);
+      expect(existsSync(join(storeRootOf(f), 'k1'))).toBe(false);
+    },
+  );
+
+  // An antivirus scanner or indexer holding the parent refuses for a while; the
+  // dir stays as it was and a later adoption links it.
+  it.each(['EBUSY', 'EPERM', 'EACCES'])(
+    'retries a junction refused while the parent is busy (%s) and links it later',
+    async (code) => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const projects = join(a.config_dir, 'projects');
+      junctions.refuseWith = code;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        expect(await manager.adoptIfNeeded(session)).toBe(false);
+        expect(await manager.adoptIfNeeded(session)).toBe(false);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('adoption will retry'));
+      } finally {
+        warn.mockRestore();
+      }
+      expect(isSymlink(join(projects, 'k1'))).toBe(false);
+      expect(readdirSync(projects)).toEqual(['k1']);
+      expect(existsSync(join(storeRootOf(f), 'k1'))).toBe(false);
+      junctions.refuseWith = null;
+      expect(await manager.adoptIfNeeded(session)).toBe(true);
+      expect(isSymlink(join(projects, 'k1'))).toBe(true);
+      expect(existsSync(join(storeRootOf(f), 'k1', 'refA.jsonl'))).toBe(true);
+    },
+  );
+
+  // POSIX only: a read-only parent refuses the staged link with EACCES, which is
+  // retried like any access refusal. Windows ignores a directory's read-only attribute.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'retries, without moving anything, where the parent refuses the link (POSIX stand-in)',
+    async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const projects = join(a.config_dir, 'projects');
+      chmodSync(projects, 0o555);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        expect(await manager.adoptIfNeeded(session)).toBe(false);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('adoption will retry'));
+      } finally {
+        chmodSync(projects, 0o755);
+        warn.mockRestore();
+      }
+      expect(isSymlink(join(projects, 'k1'))).toBe(false);
+      expect(existsSync(join(projects, 'k1', 'refA.jsonl'))).toBe(true);
+      expect(existsSync(join(storeRootOf(f), 'k1'))).toBe(false);
+      expect(await manager.adoptIfNeeded(session)).toBe(true);
+      expect(isSymlink(join(projects, 'k1'))).toBe(true);
+    },
+  );
 });

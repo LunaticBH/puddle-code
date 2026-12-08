@@ -69,7 +69,9 @@ afterAll(() => {
 
 // These are process/channel acceptance tests, not proof of native SSH logout,
 // PAM/cgroup policy, permanent detached persistence or service-manager updates.
-it.each([
+// Windows: stage 4 (CLI and SSH). The fixture packs its release with /usr/bin/tar
+// and drives the attached SSH lifetime through POSIX shell wrappers.
+it.skipIf(process.platform === 'win32').each([
   { reap: false, autoResume: true },
   { reap: true, autoResume: true },
   { reap: true, autoResume: false },

@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { initialisePrivateHome } from '@puddle/shared/node';
+import { windowsHomeProblem } from '@puddle/shared/node/platform';
 
 /** Every filesystem location the daemon touches, derived from one home dir. */
 export interface PuddlePaths {
@@ -62,7 +63,15 @@ export function resolvePaths(
   };
 }
 
-export function ensureHome(paths: PuddlePaths): void {
+export function ensureHome(paths: PuddlePaths, platform: NodeJS.Platform = process.platform): void {
+  // Windows (stage 4 plan, S4-7): a supervised daemon runs in another
+  // directory, where a relative home would name another one, and a device
+  // or UNC home is not a local directory the home's rules were checked on.
+  // Refused before anything is created.
+  if (platform === 'win32') {
+    const problem = windowsHomeProblem(paths.home);
+    if (problem !== undefined) throw new Error(problem);
+  }
   initialisePrivateHome(paths.home);
   mkdirSync(paths.profilesDir, { recursive: true });
   mkdirSync(paths.worktreesDir, { recursive: true });

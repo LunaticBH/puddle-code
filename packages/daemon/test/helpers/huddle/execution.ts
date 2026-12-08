@@ -17,7 +17,7 @@ import { huddleLaunchFixture } from './launch.js';
 
 export async function huddleExecutionFixture(native?: 'interactive', nativeSupervisor = false) {
   const f = await huddleLaunchFixture(false, native, nativeSupervisor);
-  execFileSync('git', ['init', '-b', 'main', f.home], { stdio: 'ignore' });
+  execFileSync('git', ['init', '-b', 'main', f.home], { stdio: 'ignore', windowsHide: true });
   const repos = new RepoStore(f.db);
   const projects = new ProjectStore(f.db);
   const worktrees = new WorktreeManager({

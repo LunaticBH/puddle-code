@@ -11,6 +11,7 @@ import {
   type RuntimeLaunch,
   type RuntimeLifecycle,
 } from '@puddle/shared';
+import { deleteEnv } from '@puddle/shared/node/platform';
 import type {
   AgentAdapter,
   AgentControl,
@@ -18,6 +19,7 @@ import type {
   PromptAnswer,
   PromptAnswerTarget,
 } from '../../agents/adapter.js';
+import { mergeAgentEnv } from '../../agents/agent-process.js';
 import { AgentLaunchError } from '../../agents/launch-error.js';
 import { StatusDetector } from '../../pty/status-detector.js';
 import { RuntimeConversationClaim } from '../ownership/conversation-claim.js';
@@ -128,8 +130,9 @@ export class RuntimeAgent {
       'PUDDLE_AGENT_HELPER_NODE',
       'PUDDLE_AGENT_TURN_STATE_DIR',
     ])
-      delete captured[key];
-    const env = { ...captured, ...this.adapter.env(account), ...assets };
+      deleteEnv(captured, key);
+    // Windows keys are case-insensitive: each layer replaces every spelling.
+    const env = mergeAgentEnv([captured, this.adapter.env(account), assets]);
     const args = provider.resume_ref
       ? this.adapter.resumeArgs(provider.resume_ref, opts)
       : this.adapter.launchArgs(opts);
@@ -177,7 +180,7 @@ export class RuntimeAgent {
               }
             : {}),
           ...(provider.resume_ref ? { resumeRef: provider.resume_ref } : {}),
-          env: { ...captured, ...assets },
+          env: mergeAgentEnv([captured, assets]),
           writeInput: (data) => {
             if (this.closed) throw new Error('Agent runtime has exited');
             this.observers.writeInput(data);
@@ -220,7 +223,11 @@ export class RuntimeAgent {
       file: this.resource?.binary ?? this.adapter.binary,
       args: this.resource?.args ?? args,
       cwd: opts.worktreePath,
-      env: { ...env, PUDDLE_AGENT_SIGNAL_URL: signalUrl, PUDDLE_AGENT_SIGNAL_NONCE: this.nonce },
+      env: mergeAgentEnv([
+        env,
+        ...(this.resource?.env ? [this.resource.env] : []),
+        { PUDDLE_AGENT_SIGNAL_URL: signalUrl, PUDDLE_AGENT_SIGNAL_NONCE: this.nonce },
+      ]),
     };
   }
 
