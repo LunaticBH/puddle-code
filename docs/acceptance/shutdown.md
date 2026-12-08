@@ -1,6 +1,6 @@
 # Shut down: acceptance
 
-Status: P1a built (2026-12-08). P1b, P1c and P1d are not built, so nothing offers the action yet. Design: [`docs/roadmap/shutdown.md`](../roadmap/shutdown.md). Branch: `chat-mode`.
+Status: P1a and P1b built (2026-12-08). P1c and P1d are not built, so nothing offers the action yet. Design: [`docs/roadmap/shutdown.md`](../roadmap/shutdown.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each part updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour.
 
@@ -9,7 +9,7 @@ This document records what actually shipped and how it was verified. Each part u
 | Package | State | How it was verified | Where |
 | --- | --- | --- | --- |
 | P1a the live daemon reviews and stops sessions | done | unit, host-control socket and in-process daemon tests in WSL (Linux), see Automated coverage | `shared/src/api/connection/host-shutdown.ts`, `connection-auth.ts`, `ws/messages.ts`, `shared/src/node/host-control.ts` (`hostShutdown`), `daemon/src/host/shutdown/review.ts`, `attempt.ts`, `security/control.ts`, `runtime/lifecycle/launcher.ts` (`fence`), `runtime/transport/connections.ts`, `ws/gateway.ts`, `daemon.ts` |
-| P1b the helper stops and restores services | not built | | |
+| P1b the helper stops and restores services | done | unit tests with an injected service-manager runner, and the pinned helper built as it ships against a scripted `systemctl` on PATH, all in temporary homes in WSL (Linux), see Automated coverage | `daemon/src/host/shutdown/services.ts`, `targets.ts`, `exclusion.ts`, `journal.ts`, `restore.ts`, `host/installation/entry.ts`, `host/installation/action-writer.ts` (`skip`), `host/startup/daemon.ts`, `shared/src/api/connection/host-shutdown.ts` (helper output) |
 | P1c the CLI engine and the frontend route | not built | | |
 | P1d the dialog, the stopped strip and the entries | not built | | |
 | P2 stop start at boot or login | not built, only if the owner asks | | |
@@ -47,6 +47,18 @@ P1a review fixes (2026-12-08), after an independent review of P1a:
 
 Runs: `review.test.ts` 9 passed, `attempt.test.ts` 22 passed, `real-controls.test.ts` 4 passed. With the neighbours (`host/shutdown/`, `runtime/controller/controls.test.ts`, `session-controls.test.ts`, `runtime/lifecycle/launch-fence.test.ts`, `launcher.test.ts`, `runtime/transport/stop-discovery.test.ts`, every file in `test/security/`, `host/removal/runtimes.test.ts`): 23 files and 143 tests passed. `S typecheck` and `S lint` exit 0.
 
+P1b (2026-12-08):
+
+- `daemon/test/host/shutdown/services.test.ts` (24 tests), over `test/helpers/shutdown-services.ts`: a temporary home and a scripted systemd or launchd that answers every supervisor command through the injected runner. No test reaches a real service manager and no PID is signalled. The daemon's controller claim is held by the test and released by the fake stop. Covered, for systemd and launchd: the connector then the daemon stopped with one command each, the journal showing each stop as started when its command arrives, proof by the stopped service plus the silent connector socket or the released controller claim, nothing disabled, definitions unchanged, private modes (journal and `latest.json` 0600, directory 0700), exclusion released, and output free of paths, PIDs and definition values. The connector actions left out when no connector is installed, and an installed connector that is already stopped left alone with no restore planned. Eleven refusals, each before anything is stopped or written, from both verbs: a dispatched unfinished update, a worker that has not ended, a held execution claim, a held coordinator claim (`busy`), a held installer lock (`busy`), a removal record, a purge record, a `nohup` marker, no service manager, no daemon record and a connector that cannot be identified (`service_unknown`). A staged update that was never dispatched accepted and left as it was. An existing attempt journal refused and observed without another stop. A second attempt after a relaunch, with its own journal. Retention of the eight newest journals over eleven attempts. A lost stop reply for each service observed without a resend. A daemon that keeps its controller claim reported `unconfirmed` at the 15 s deadline of an injected clock, with one stop, then observed by `--inspect-shutdown` without another. A connector stop that is not confirmed leaving the daemon running. A definition that changes between review and stop, and an interrupted helper, sending nothing.
+- `daemon/test/host/shutdown/restore.test.ts` (10 tests): the connector the latest shut down stopped started once on systemd and launchd, then `none`. Skipped and recorded as `skipped` after a kernel boot change, an unknown boot identity, a connector that already runs and a changed definition, and never run later. A lost start reply marked started and never repeated. A restore after a daemon stop that was sent but not confirmed in time. Nothing without a recorded shut down, and reading creates no directory. A host change refuses before any start.
+- `daemon/test/host/shutdown/entry.test.ts` (1 test): the pinned helper built as it ships, run with a scripted `systemctl` on PATH and `HOME` in a temporary directory. A malformed attempt id prints the fixed error line. `--inspect-shutdown` reports ready without a supervisor mutation, `--stop-services` stops the daemon once and proves it, a repeat answers `attempt_exists` without a second stop, and `--start-daemon` prints `{"connector_restore":"none"}` after its one start.
+- `daemon/test/host/startup/daemon.test.ts` (3 new tests, 36 in the file): `--start-daemon` reports `none` and creates nothing without a recorded shut down, starts the recorded connector after the daemon's start command while update and installer exclusion are still held, and still starts the daemon with `failed` when `latest.json` is malformed. Before the change to `host/startup/daemon.ts`, all three failed with `expected undefined`.
+- `shared/test/host-shutdown.test.ts` (1 new test, 9 in the file): the helper's output and the restore result are strict and refuse unknown fields, unknown actions and a fourth action.
+
+The new tests failed first for the right reason: `services.test.ts` (24) and `restore.test.ts` (10) failed with "Not built" against stub modules before the implementation. Two restore tests first failed on a name clash in the test itself, which was fixed before the implementation.
+
+Runs (WSL, 2026-12-08): the five files above passed (24, 10, 1, 36 and 9 tests). Neighbours: `host/shutdown/`, `host/startup/`, `host/supervision/`, `host/installation/` and `updates/worker/actions.test.ts` 27 files and 259 tests passed, 3 files and 5 tests skipped (the `-live` supervision files, which need a real service manager and stay off). `host/removal/` 18 files and 133 tests passed, 1 file skipped. `updates/worker/` and `updates/recovery/`, which share the journal writer, 20 files and 141 tests passed. `S typecheck` and `S lint` exit 0.
+
 ## Manual acceptance
 
 To be run once P1d offers the action. Each run uses a test home and test sessions, never the owner's working sessions.
@@ -61,4 +73,6 @@ To be run once P1d offers the action. Each run uses a test home and test session
 
 - No real runtime owner process, agent or huddle was stopped by the attempt. `real-controls.test.ts` uses the real `RuntimeControls` with a faked owner transport. `HuddleControls.stop` is not composed with the attempt in any test, and a huddle's real stop-owned cleanup is not exercised with it.
 - The connector `stopped` value is never produced by the daemon's review, which cannot tell a stopped connector from an absent one without a service manager. The helper (P1b) can.
-- Everything in P1b, P1c and P1d, and every manual script above.
+- No real systemd or launchd was driven by the helper. Every supervisor command in P1b's tests is scripted, so the exact output of a real `systemctl show` or `launchctl`, a real connector socket going silent and a real daemon releasing its controller claim on exit are not exercised. Manual scripts 1, 2 and 4 cover them.
+- A restore after a lost daemon start reply: `--start-daemon` then fails before the restore, and the next start refuses a running daemon, so the connector stays stopped until the next boot or login. Not exercised.
+- Everything in P1c and P1d, and every manual script above.
