@@ -51,6 +51,7 @@ import { SessionEnvironment } from './environment.js';
 import { buildHandoffPrompt } from './handoff.js';
 import { SessionIdentity } from './identity.js';
 import { LegacySessionOwner } from './legacy/owner.js';
+import { LaunchOptionsFallback } from './migration/launch-options.js';
 import { migrateSessionAccount } from './migration/service.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
 import { carryAccountState, type CarryOutcome } from './migration/carry.js';
@@ -247,6 +248,7 @@ export class SessionService extends EventEmitter {
 
   private readonly runtimeMaintenance: SessionRuntimeService;
   private readonly preflights: MigrationPreflights;
+  private readonly launchOptionsFallback: LaunchOptionsFallback;
 
   constructor(private readonly deps: SessionServiceDeps) {
     super();
@@ -278,6 +280,21 @@ export class SessionService extends EventEmitter {
         ),
       emit: (event, ...args) => this.emit(event, ...args),
     });
+    this.launchOptionsFallback = new LaunchOptionsFallback({
+      sessions: deps.sessions,
+      accounts: deps.accounts,
+      ...(deps.runtimes ? { runtimes: deps.runtimes } : {}),
+      events: deps.events,
+      // Same admission and exclusion as any resume. Not a switch: the account stays.
+      resume: (sessionId, prompt) =>
+        this.lifecycleAdmission.run(() =>
+          this.lifecycleMutex.run('native-conversation-switch', () =>
+            this.resumeCore(sessionId, undefined, undefined, undefined, undefined, false, prompt),
+          ),
+        ),
+      notice: (event) => this.emit('notice', event),
+    });
+    this.on('status', (event: StatusEvent) => this.launchOptionsFallback.observe(event));
     this.on('status', (event: StatusEvent) => {
       if (LIVE_STATUSES.includes(event.status)) return;
       if (this.deps.sessions.pendingHistoryIds(event.session).has(event.session)) {
@@ -326,6 +343,7 @@ export class SessionService extends EventEmitter {
    */
   beginShutdown(): void {
     this.shuttingDown = true;
+    this.launchOptionsFallback.close();
     this.lifecycleAdmission.close();
     this.identity.beginShutdown();
     this.legacy.beginShutdown();
@@ -930,6 +948,8 @@ export class SessionService extends EventEmitter {
     caller?: SessionLaunchCaller,
     exactRef?: string,
     launchPrepared = false,
+    /** Sent when there is no interruption note: the model fallback's continue message. */
+    prompt?: string,
   ): Promise<Session> {
     this.assertLegacyRuntime(id);
     const session = this.deps.sessions.get(id);
@@ -1013,6 +1033,7 @@ export class SessionService extends EventEmitter {
     const wasInterrupted = session.status === 'interrupted';
     const { skip } = await this.resumeSpawn(session, account, adapter, project.profile_id, ref, {
       interruptedNote: wasInterrupted,
+      ...(prompt === undefined ? {} : { prompt }),
       beforeLaunch,
       beforeLegacySpawn,
       caller,
@@ -1139,12 +1160,22 @@ export class SessionService extends EventEmitter {
             checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
             prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
             kill: (sessionId, check) => this.kill(sessionId, check),
-            resume: (session, account, adapter, profile, ref, beforeLaunch, prompt) =>
-              this.resumeSpawn(session, account, adapter, profile, ref, {
-                interruptedNote: false,
-                prompt,
-                beforeLaunch,
-              }),
+            // The model fallback watches this launch (SPEC §5, "Model and effort").
+            resume: async (session, account, adapter, profile, ref, beforeLaunch, prompt) => {
+              this.launchOptionsFallback.arm(id, prompt);
+              try {
+                const result = await this.resumeSpawn(session, account, adapter, profile, ref, {
+                  interruptedNote: false,
+                  prompt,
+                  beforeLaunch,
+                });
+                this.launchOptionsFallback.bind(id);
+                return result;
+              } catch (error) {
+                this.launchOptionsFallback.disarm(id);
+                throw error;
+              }
+            },
             preflight: (sessionId, state) => this.preflights.review(sessionId, state),
             carryAccountState: (ref, source, target, adapter) =>
               this.carryAccountState(id, ref, source, target, adapter),

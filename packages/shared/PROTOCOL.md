@@ -90,7 +90,10 @@ fields and launches with the default. Remote leases cannot set them: the connect
 a creation body carrying either key, and profile access refuses it again until C33. Remote
 reads of the lease's own sessions and of `GET /api/agents` keep the fields, which name
 settings, not conversation content. No remote-framing version change. Migration 055 adds
-the two columns.
+the two columns. A migration whose resumed launch ends before its first `waiting_input`
+clears the choice, resumes once more without it and records the session event
+`launch_options_reset` with `{account_id, model, effort}`. Event types are open strings,
+so that event needs no version change.
 
 Unversioned, on 28.53 and runtime 1.2 (chat mode C28): the provider launch gains optional
 `model` and `effort` with the same rules, and an owner that passes them to its agent sets

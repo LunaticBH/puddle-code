@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CreateSessionRequest } from '@puddle/shared';
 import type { AgentAdapter, LaunchOpts } from '../../src/agents/adapter.js';
@@ -118,6 +119,53 @@ describe('model and effort through launch', () => {
     expect(launch).toHaveBeenCalledTimes(2);
     expect(provider(1)).toMatchObject({ config_dir: dir, effort: 'low' });
     expect(provider(1)).not.toHaveProperty('model');
+  });
+
+  it('resumes once more on the same account without the choice when the migrated launch exits early', async () => {
+    const { f, launch, provider, create } = setup();
+    const dir = f.paths.accountConfigDir(f.ids.profile, 'fake', 'other');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'creds.json'), '{}');
+    writeFileSync(join(dir, 'conv-exact-ref'), '');
+    const target = f.stores.accounts.create({
+      profile_id: f.ids.profile,
+      agent_type: 'fake',
+      label: 'other',
+      config_dir: dir,
+      skip_permissions_default: false,
+    });
+    const session = await create({ model: 'sonnet', effort: 'high' });
+    f.stores.sessions.setAgentSessionRef(session.id, 'exact-ref');
+    f.stores.sessions.setStatus(session.id, 'exited');
+    const notices: unknown[] = [];
+    f.service.on('notice', (event) => notices.push(event));
+    await f.service.migrate(session.id, target.id, () => true, { prompt: 'Continue.' });
+    expect(provider(1)).toMatchObject({ config_dir: dir, model: 'sonnet', effort: 'high' });
+    // The other account refuses the model: the agent exits before waiting for input.
+    f.stores.sessions.setStatus(session.id, 'exited');
+    f.service.emit('status', { session: session.id, status: 'exited', last_activity_at: null });
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(notices).toHaveLength(1));
+    expect(provider(2)).toMatchObject({ config_dir: dir, resume_ref: 'exact-ref' });
+    expect(provider(2)).not.toHaveProperty('model');
+    expect(provider(2)).not.toHaveProperty('effort');
+    const row = f.service.get(session.id);
+    expect(row.account_id).toBe(target.id);
+    expect(row.status).toBe('running');
+    expect(row).not.toHaveProperty('agent_model');
+    const types = f.stores.events.list(session.id).map((event) => event.type);
+    expect(types.filter((type) => type === 'launch_options_reset')).toHaveLength(1);
+    // One switch: one migration, and no auto-continue switch counted.
+    expect(types.filter((type) => type === 'migrated')).toHaveLength(1);
+    const db = new Database(f.paths.dbFile, { readonly: true });
+    try {
+      expect(db.prepare('SELECT COUNT(*) AS n FROM auto_continue_attempts').get()).toEqual({
+        n: 0,
+      });
+    } finally {
+      db.close();
+    }
+    expect(notices[0]).toMatchObject({ level: 'warning', session: session.id });
   });
 
   it('refuses a choice before anything exists when the selected release lacks launchOptions', async () => {
