@@ -115,11 +115,25 @@ describe('Claude subscription login check', () => {
     ).toBe(false);
   });
 
+  // Claude Code 2.1.303 exits 1 when logged out and still prints the answer.
+  it('reads a logged-out answer that exits 1 as not logged in', async () => {
+    const target = account([
+      `printf '{"loggedIn": false, "authMethod": "none"}\\n'`,
+      `echo 'MARKER' >&2`,
+      `exit 1`,
+    ]);
+    expect(await claudeCode.checkSubscriptionLogin!(target)).toBe(false);
+    expect(await claudeCode.checkLoggedIn!(target)).toBe(false);
+  });
+
   it('throws a fixed error, never the output, when the check itself fails', async () => {
     for (const script of [
       `printf 'not json MARKER\\n'`,
       `printf '{"other": true}\\n'`,
       `printf '{"loggedIn": true}\\n'; echo 'MARKER' >&2; exit 3`,
+      `printf 'not json MARKER\\n'; exit 1`,
+      `exit 1`,
+      `printf '{"loggedIn": false}\\n'; kill -TERM $$`,
     ]) {
       const failure = await claudeCode.checkSubscriptionLogin!(account([script])).then(
         () => null,

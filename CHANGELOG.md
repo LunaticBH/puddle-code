@@ -98,6 +98,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Report a logged-out Claude account as logged out when comparing accounts or choosing where to continue. Claude Code 2.1.303 exits 1 from `claude auth status` when logged out, and Puddle read every non-zero exit as a failed check.
 - Merge an account's conversation directory into the shared store recursively, so its `memory/` and subagent transcripts are no longer deleted when another account already shares the same project, and keep both copies of a file that differs, renaming the incoming one with the account label.
 - Link an account to the shared conversation store before merging its directory in, so the agent's writes during the merge land in the shared copy and a merge that fails is finished at the next startup instead of splitting the conversation.
 - Keep the longer of two copies of a file when one only extends the other, so a transcript continued under one account keeps its newest history, and keep a differing Claude transcript copy under a name the conversation list and recovery never read as a conversation.

@@ -40,7 +40,7 @@ This document records what actually shipped and how it was verified. Each work p
 
 Claude Code 2.1.303, native Windows build (`claude.exe`), checked 2026-12-05. Each check ran with a scratch `CLAUDE_CONFIG_DIR` that was never signed in and with every `CLAUDE*` and `ANTHROPIC*` variable unset. No account was signed in and no API call was made.
 
-- `claude auth status` prints JSON with `loggedIn` (false here), `authMethod`, `apiProvider`, `projectsDirectory` and `configDirectory`. It exits 0 when logged out.
+- `claude auth status` prints JSON with `loggedIn` (false here), `authMethod`, `apiProvider`, `projectsDirectory` and `configDirectory`. An earlier note here said it exits 0 when logged out. That was wrong. Run again on 2026-12-08 with a scratch config, `claude.exe` 2.1.303 exits 1 when logged out and still prints the answer.
 - `claude mcp add-json --scope user <name> <json>` works with no login and no network. It creates `<config>/.claude.json` and stores the server under the top-level key `mcpServers`, as `{"<name>": {"type": "stdio", "command": ..., "args": [...], "env": {...}}}`.
 - `claude mcp remove --scope user <name>` works with no login and leaves `"mcpServers": {}`.
 - `claude mcp add-json` takes the JSON only as a command-line argument. `-` for stdin is refused ("Invalid configuration"). A server config with secrets would sit in the process table while the command runs. This is why MCP sync writes `.claude.json` directly (roadmap D4).
@@ -49,6 +49,30 @@ Claude Code 2.1.303, native Windows build (`claude.exe`), checked 2026-12-05. Ea
 - `cleanupPeriodDays` in user `settings.json`: 3650, 36500, 1000000 and 99999999999 all load. `0`, `-1` and a string are refused.
 - When one key fails validation, Claude drops the whole settings file, including hooks and permission rules. A bad value written by Puddle would also switch off Puddle's own hooks and status line in that account (roadmap D6).
 - `claude -p` in a config directory that is not signed in prints "Not logged in · Please run /login" and still creates `projects/<key>` and `sessions/` in that directory.
+
+### Confirmed on the Linux build and on two signed-in accounts
+
+Claude Code 2.1.303, Linux build in WSL Ubuntu 24.04, checked 2026-12-08. The first group ran with a scratch `CLAUDE_CONFIG_DIR` that was never signed in and with every `CLAUDE*` and `ANTHROPIC*` variable unset. The second group is from the owner's two signed-in test accounts `a` and `b` in a throwaway Puddle home, at Puddle `af9494d4`. Only structure was recorded: key names, file names, counts and the fixed texts the UI showed. No credential file was opened and no conversation text was read.
+
+Without a login:
+
+- Check 15. `claude auth status` prints the keys `loggedIn`, `authMethod`, `apiProvider`, `analyticsDisabled`, `projectsDirectory` and `configDirectory`, with `loggedIn` false and `authMethod` "none". It exits 1. Puddle's subscription login check treated every non-zero exit as a failed check, so a logged-out account was reported as "check failed" and never as logged out. Fixed on 2026-12-08: a non-zero exit whose answer says logged out is read as logged out, and a non-zero exit that claims a login is still a failed check.
+- Check 15. `claude mcp add-json --scope user` and `claude mcp remove --scope user` work with no login, and the server sits under the top-level key `mcpServers` of `<config>/.claude.json`. A fresh `.claude.json` has the same top-level keys as on Windows.
+- Check 15. `cleanupPeriodDays` 3650 loads. `0`, `-1` and a string are refused. Claude then prints on stderr "These settings files did not load, so nothing in them is in effect, including hooks and permission rules." and names the file and the key.
+- Check 5, in part. A user `settings.json` hook stays in effect when `--settings <file>` is also passed. A refused key in the `--settings` file drops only that file. An unknown hook event gives a softer warning that names the skipped entry and keeps the rest of the file. Not checked with a login, and the status line was not checked.
+- Check 7. `claude -p` run in a linked worktree puts the transcript under the key of the folder it ran in, the worktree, and only an empty `memory/` under the key of the main repository root. Run in a subfolder, the transcript goes under the subfolder's key. The key is the path with every character other than a letter or digit replaced by `-`. A path whose key would pass 200 characters keeps the first 200 and gains `-` and six more characters, and a second run from the same path gives the same six. This was a logged-out run. Puddle finds a conversation's folder by looking for `<ref>.jsonl` under `projects/*`, so nothing depends on computing this key, but the comments in `share.ts`, `index.ts` and `launch-settings.ts` that say conversations sit under the main root's name are wrong for a worktree and need correcting once a signed-in session confirms the same rule.
+
+With the two signed-in accounts:
+
+- Both accounts show "Logged in". "Keeps transcripts 3650 days" shows on both, and `cleanupPeriodDays: 3650` is in both `settings.json` files.
+- Check 12. The `/usage` lines still parse. Account `a` showed "38% left" with "session: 62% used" and "week (Fable): 28% used", each with its reset time. Account `b` showed "100% left" with "week (all models): 0% used" and "week (Fable): 0% used".
+- Check 4. `claude mcp list` shows claude.ai connectors, named "claude.ai <name>". "Check connectors" listed 31 on `a` and 6 on `b`, and each row named what the other account has and this one lacks. "Manage connectors" opens `https://claude.ai/customize/connectors`.
+- Shared agent config. Switching it on made `shared/claude-code/CLAUDE.md` and empty `agents/`, `output-styles/` and `skills/`. After test items were written there and "Apply shared config" was pressed, both accounts reported "6 items in sync" and "Memory is not compared yet.". In each account `CLAUDE.md`, `agents/`, `output-styles/` and `skills/accept-skill` are links to the shared folder, `puddle-shared.json` exists, `settings.json` has the keys `cleanupPeriodDays`, `hooks`, `spinnerTipsEnabled` and `statusLine`, so the account's own hooks and status line were kept, and `.claude.json` names the MCP server `accept-idle`.
+- Check 9, in part. `skills/synced/` exists in each account, with a different bucket id in each. Whether one account's sync deletes the other's skills in a shared folder was not tried.
+- Each account's `projects/` holds a folder named after the daemon's working folder and one named after the Puddle home. So Puddle's own probes and the login terminal run `claude` in those folders and leave project folders there. Nothing was done about it.
+- `puddle-status.json` in the account holds `captured_at`, `context_used_percentage`, `model` and `total_cost_usd`. It held no `rate_limits`, because no session had run. Check 13 stays open.
+
+The run ended there. The owner stopped it with Ctrl+C because the app was too slow to use, so no session was started. Checks 1 to 3, 6, 8, 10, 11, 13 and 14, the signed-in half of 5 and 7, and every step that needs a running session are still open.
 
 ### Still to confirm
 

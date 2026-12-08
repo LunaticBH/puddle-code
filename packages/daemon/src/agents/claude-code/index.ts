@@ -266,10 +266,16 @@ export const claudeCode: AgentAdapter = {
     // in the daemon's environment cannot describe the wrong login (D9).
     // checkLoggedIn keeps the daemon's environment for owners who launch on a key.
     // Only an answer that ran and parsed says logged in or out: a timeout, a
-    // non-zero exit, a missing binary or unreadable output throws a fixed error,
-    // so callers report a failed check and no output reaches a message. Verified
-    // on 2.1.303: `auth status` exits 0 with `"loggedIn": false` when logged out.
-    let stdout: string;
+    // signal, a missing binary or unreadable output throws a fixed error, so
+    // callers report a failed check and no output reaches a message. Verified on
+    // 2.1.303 (Linux, and `claude.exe` on Windows): a logged-out `auth status`
+    // prints `"loggedIn": false` and exits 1, and a logged-in one exits 0. So a
+    // non-zero exit counts only when its answer says logged out. A non-zero
+    // exit that claims a login is a failed check.
+    // The caught error holds the process output, so it is never rethrown or
+    // attached as a cause: only its exit state and stdout are read here.
+    let stdout: string | null = null;
+    let exitedZero = true;
     try {
       ({ stdout } = await withAccountProbe(account.config_dir, () =>
         execFileAsync('claude', ['auth', 'status'], {
@@ -277,9 +283,19 @@ export const claudeCode: AgentAdapter = {
           timeout: 15_000,
         }),
       ));
-    } catch {
-      throw new Error('claude auth status did not complete');
+    } catch (error) {
+      exitedZero = false;
+      const failure = error as {
+        code?: unknown;
+        killed?: unknown;
+        signal?: unknown;
+        stdout?: unknown;
+      };
+      const ranToExit =
+        typeof failure.code === 'number' && failure.killed !== true && failure.signal == null;
+      if (ranToExit && typeof failure.stdout === 'string') stdout = failure.stdout;
     }
+    if (stdout === null) throw new Error('claude auth status did not complete');
     let loggedIn: unknown;
     try {
       loggedIn = (JSON.parse(stdout) as { loggedIn?: unknown } | null)?.loggedIn;
@@ -287,6 +303,7 @@ export const claudeCode: AgentAdapter = {
       loggedIn = undefined;
     }
     if (typeof loggedIn !== 'boolean') throw new Error('claude auth status answer unreadable');
+    if (!exitedZero && loggedIn) throw new Error('claude auth status did not complete');
     return loggedIn;
   },
 
