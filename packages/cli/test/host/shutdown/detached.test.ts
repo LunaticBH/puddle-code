@@ -138,12 +138,41 @@ it('sends no exit when the first helper reply is lost', async () => {
   await f.engine.settled();
   expect(f.daemon.sent('exit-daemon')).toEqual([]);
   expect(f.helperCalls.filter((call) => call.verb === 'stop')).toHaveLength(1);
+  // Nothing was sent, so the daemon is reported as left running, never as a stop sent.
   expect(f.engine.progress(body.attempt_id)).toMatchObject({
     phase: 'incomplete',
-    not_stopped: [{ what: 'daemon', reason: 'service_reply_lost' }],
+    not_stopped: [{ what: 'daemon', reason: 'changed' }],
   });
+  // The journal's recorded intent is withdrawn once, after the observation settled.
+  expect(f.helperCalls.map((call) => call.verb).slice(-2)).toEqual(['inspect', 'withdraw']);
+  expect(f.helperCalls.filter((call) => call.verb === 'withdraw')).toHaveLength(1);
   // The fence is withdrawn on the attempt's own channel, once.
   expect(f.daemon.sent('abandon')).toHaveLength(1);
+});
+
+it('reports a helper refusal observed after a lost first reply, withdrawing nothing', async () => {
+  const f = await fixture();
+  const review = await f.engine.review(allowed, live());
+  const body = request(review);
+  f.helper.stop = () => 'lost';
+  const inspect = f.helper.inspect;
+  f.helper.inspect = (attempt) =>
+    attempt === body.attempt_id && f.helperCalls.some((call) => call.verb === 'stop')
+      ? detached(attempt, {
+          refusal: 'update_in_progress',
+          journal: 'absent',
+          actions: [],
+          daemon: 'running',
+        })
+      : inspect(attempt);
+  await f.engine.start(body, allowed, live());
+  await f.engine.settled();
+  expect(f.daemon.sent('exit-daemon')).toEqual([]);
+  expect(f.helperCalls.filter((call) => call.verb === 'withdraw')).toEqual([]);
+  expect(f.engine.progress(body.attempt_id)).toMatchObject({
+    phase: 'incomplete',
+    not_stopped: [{ what: 'daemon', reason: 'update_in_progress' }],
+  });
 });
 
 it('sends no exit when the helper refused to record one', async () => {
@@ -170,6 +199,8 @@ it('ends the attempt on a refused exit, without proving or resending', async () 
   await f.engine.settled();
   expect(f.daemon.sent('exit-daemon')).toHaveLength(1);
   expect(f.helperCalls.filter((call) => call.verb === 'stop')).toHaveLength(1);
+  // The refused exit was never dispatched: the journal records that, once.
+  expect(f.helperCalls.filter((call) => call.verb === 'withdraw')).toHaveLength(1);
   expect(f.engine.progress(body.attempt_id)).toMatchObject({
     phase: 'incomplete',
     not_stopped: [{ what: 'daemon', reason: 'changed' }],
@@ -196,6 +227,8 @@ it('proves a stop whose exit reply was lost, and never sends the exit again', as
   await f.engine.settled();
   expect(f.daemon.sent('exit-daemon')).toHaveLength(1);
   expect(f.helperCalls.filter((call) => call.verb === 'stop')).toHaveLength(2);
+  // An exit that may have been accepted is never withdrawn.
+  expect(f.helperCalls.filter((call) => call.verb === 'withdraw')).toEqual([]);
   expect(f.engine.progress(body.attempt_id)).toMatchObject({
     phase: 'stopped',
     stopped: expect.arrayContaining([{ what: 'daemon' }]),
@@ -211,6 +244,7 @@ it('reports a daemon that did not exit as unconfirmed, sending nothing more', as
   await f.engine.settled();
   expect(f.daemon.sent('exit-daemon')).toHaveLength(1);
   expect(f.helperCalls.filter((call) => call.verb === 'stop')).toHaveLength(2);
+  expect(f.helperCalls.filter((call) => call.verb === 'withdraw')).toEqual([]);
   expect(f.engine.progress(body.attempt_id)).toMatchObject({
     phase: 'incomplete',
     not_stopped: [{ what: 'daemon', reason: 'service_unconfirmed' }],

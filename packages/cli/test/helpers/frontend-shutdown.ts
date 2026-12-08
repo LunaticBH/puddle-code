@@ -185,7 +185,7 @@ export const servicesResult = (
   ...fields,
 });
 
-type HelperVerb = 'inspect' | 'stop';
+type HelperVerb = 'inspect' | 'stop' | 'withdraw';
 type HelperAnswer = (attempt: string) => HostShutdownServicesResult | 'lost';
 
 /**
@@ -239,6 +239,14 @@ export async function frontendShutdownFixture(
         connector: 'running',
       }),
     stop: (attempt) => servicesResult(attempt),
+    withdraw: (attempt) =>
+      servicesResult(attempt, {
+        supervisor: 'nohup',
+        refusal: 'attempt_exists',
+        actions: [{ name: 'stop-daemon', state: 'skipped' }],
+        connector: 'absent',
+        daemon: 'running',
+      }),
   };
   /** Each helper run, with the channels the daemon had seen close by then. */
   const helperCalls: Array<{
@@ -257,9 +265,11 @@ export async function frontendShutdownFixture(
   const exec = vi.fn(async (command: string) => {
     if (command.includes('HOST_CAPABILITIES.json'))
       return { code: 0, stdout: JSON.stringify(capabilities), stderr: '' };
-    const match = /--(inspect-shutdown|stop-services) --attempt ([0-9a-f-]{36})$/.exec(command);
+    const match =
+      /--(inspect-shutdown|stop-services|withdraw-exit) --attempt ([0-9a-f-]{36})$/.exec(command);
     if (!match) throw new Error(`Unexpected host command: ${command}`);
-    const verb: HelperVerb = match[1] === 'stop-services' ? 'stop' : 'inspect';
+    const verb: HelperVerb =
+      match[1] === 'stop-services' ? 'stop' : match[1] === 'withdraw-exit' ? 'withdraw' : 'inspect';
     helperCalls.push({
       verb,
       attempt: match[2]!,

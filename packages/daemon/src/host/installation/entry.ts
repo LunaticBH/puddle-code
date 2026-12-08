@@ -12,7 +12,11 @@ import {
 import { hostRemovalFinishSchema, hostPurgeApplySchema } from '@puddle/shared';
 import { prepareHostPurge, applyHostPurge } from '../removal/purge/coordinator.js';
 import { inspectHostPurge } from '../removal/purge/records.js';
-import { inspectShutdownServices, stopShutdownServices } from '../shutdown/services.js';
+import {
+  inspectShutdownServices,
+  stopShutdownServices,
+  withdrawShutdownExit,
+} from '../shutdown/services.js';
 
 /** Commands reachable only through trusted host OS/SSH execution of the selected helper. */
 export async function runHostInstallationEntry(args: string[], entry: string): Promise<boolean> {
@@ -32,7 +36,7 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
     (action === '--finish-removal' && args.length === 7) ||
     (action === '--restore-services' &&
       (args.length === 4 || (args.length === 5 && args[4] === '--resume'))) ||
-    (['--inspect-shutdown', '--stop-services'].includes(action!) &&
+    (['--inspect-shutdown', '--stop-services', '--withdraw-exit'].includes(action!) &&
       args.length === 5 &&
       args[3] === '--attempt')
   ))
@@ -66,6 +70,10 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
     else if (action === '--stop-services')
       console.log(
         JSON.stringify(await stopShutdownServices(home, paths.release_path, args[4]!, shutdown)),
+      );
+    else if (action === '--withdraw-exit')
+      console.log(
+        JSON.stringify(await withdrawShutdownExit(home, paths.release_path, args[4]!, shutdown)),
       );
     else if (action === '--inspect-removal') console.log(JSON.stringify(inspectHostRemoval(home)));
     else if (action === '--inspect-purge') console.log(JSON.stringify(inspectHostPurge(home)));
@@ -121,7 +129,9 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
     console.error(
       action === '--start-daemon'
         ? 'The selected daemon could not be started'
-        : action === '--inspect-shutdown' || action === '--stop-services'
+        : action === '--inspect-shutdown' ||
+            action === '--stop-services' ||
+            action === '--withdraw-exit'
           ? 'The host shut down could not be inspected or completed'
           : 'The recorded host removal could not be inspected or restored',
     );

@@ -6,6 +6,7 @@ import { hostShutdownServicesResultSchema } from '@puddle/shared';
 import {
   inspectShutdownServices,
   stopShutdownServices,
+  withdrawShutdownExit,
 } from '../../../src/host/shutdown/services.js';
 import { acceptedCheckpointUpdate } from '../../helpers/update-checkpoint.js';
 import { shutdownServicesFixture } from '../../helpers/shutdown-services.js';
@@ -32,6 +33,8 @@ function fixture(connector: 'running' | 'absent' = 'absent') {
     stop: (attempt: string) => stopShutdownServices(f.home, f.root, attempt, f.options).then(parse),
     inspect: (attempt: string) =>
       inspectShutdownServices(f.home, f.root, attempt, f.options).then(parse),
+    withdraw: (attempt: string) =>
+      withdrawShutdownExit(f.home, f.root, attempt, f.options).then(parse),
   };
 }
 
@@ -100,6 +103,44 @@ it('reports a daemon that keeps its claim as unconfirmed and never finishes the 
   });
   expect(f.journal(attempt).actions).toEqual([{ action: 'stop-daemon', state: 'started' }]);
   expect(f.commands).toEqual([]);
+});
+
+it('records an exit the engine never sent as skipped, so observation says running', async () => {
+  const f = fixture();
+  const attempt = randomUUID();
+  await f.stop(attempt);
+  expect(await f.withdraw(attempt)).toMatchObject({
+    refusal: 'attempt_exists',
+    actions: [{ name: 'stop-daemon', state: 'skipped' }],
+    daemon: 'running',
+  });
+  expect(f.journal(attempt).actions).toEqual([{ action: 'stop-daemon', state: 'skipped' }]);
+  expect(await f.inspect(attempt)).toMatchObject({ daemon: 'running' });
+  // Repeated, it only observes. A later stop never sends or proves anything for it.
+  expect(await f.withdraw(attempt)).toMatchObject({
+    actions: [{ name: 'stop-daemon', state: 'skipped' }],
+  });
+  expect(await f.stop(attempt)).toMatchObject({
+    refusal: 'attempt_exists',
+    actions: [{ name: 'stop-daemon', state: 'skipped' }],
+    daemon: 'running',
+  });
+  expect(f.commands).toEqual([]);
+});
+
+it('never withdraws a proven exit, a service attempt or an attempt that was not recorded', async () => {
+  const f = fixture();
+  const attempt = randomUUID();
+  await f.stop(attempt);
+  f.exitDaemon();
+  await f.stop(attempt);
+  expect(await f.withdraw(attempt)).toMatchObject({
+    actions: [{ name: 'stop-daemon', state: 'finished' }],
+    daemon: 'stopped',
+  });
+  const unknown = randomUUID();
+  expect(await f.withdraw(unknown)).toMatchObject({ journal: 'absent', daemon: 'unknown' });
+  expect(f.journalExists(unknown)).toBe(false);
 });
 
 it('leaves a connector no manager supervises running, and plans no restore', async () => {

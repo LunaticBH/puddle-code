@@ -17,6 +17,11 @@ export interface ShutdownHelper {
    * (P4) second call sends nothing: it only proves the exit the engine asked for.
    */
   stop(attemptId: string): Promise<HostShutdownServicesResult>;
+  /**
+   * P4: the detached daemon's exit recorded by `stop` was never sent. Records only that
+   * fact, so the journal matches what was dispatched. Sends nothing.
+   */
+  withdraw(attemptId: string): Promise<HostShutdownServicesResult>;
 }
 
 /** The selected release predates the helper verbs. Nothing was run. */
@@ -37,7 +42,10 @@ const INSPECT_TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 4096;
 
 export function selectedShutdownHelper(transport: Transport): ShutdownHelper {
-  const run = async (verb: '--inspect-shutdown' | '--stop-services', input: string) => {
+  const run = async (
+    verb: '--inspect-shutdown' | '--stop-services' | '--withdraw-exit',
+    input: string,
+  ) => {
     const attempt = frontendShutdownAcceptedSchema.shape.attempt_id.parse(input);
     // An older selected release must never receive a management flag it does not know.
     // Read each time: an update can change the selected release under a running frontend.
@@ -61,5 +69,6 @@ export function selectedShutdownHelper(transport: Transport): ShutdownHelper {
   return {
     inspect: (attemptId) => run('--inspect-shutdown', attemptId),
     stop: (attemptId) => run('--stop-services', attemptId),
+    withdraw: (attemptId) => run('--withdraw-exit', attemptId),
   };
 }

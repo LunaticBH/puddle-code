@@ -132,6 +132,7 @@ async function observe(
  * P4: the helper records the stop before anything is sent, the daemon's exit is asked once on
  * the attempt's own channel, and the helper's second call only proves it by the released
  * controller claim. A lost first reply sends no exit. A refused exit is not proved or resent.
+ * Either way the journal is told the exit was never sent, and the daemon is left running.
  */
 async function stopDetached(
   run: AttemptRun,
@@ -143,7 +144,12 @@ async function stopDetached(
   try {
     recorded = await deps.helper.stop(run.id);
   } catch {
-    return servicesProgress(base, await observe(run, deps), true);
+    const observed = await observe(run, deps);
+    // Its own refusal before anything was recorded keeps its reason.
+    if (observed?.journal === 'absent' && observed.refusal && observed.refusal !== 'busy')
+      return servicesProgress(base, observed, false);
+    if (observed?.daemon === 'stopped') return servicesProgress(base, observed, true);
+    return exitNotSent(run, base, deps);
   }
   const intent =
     recorded.refusal === null &&
@@ -153,7 +159,7 @@ async function stopDetached(
   let lost = false;
   try {
     const reply = await connection.hostShutdown({ action: 'exit-daemon', attempt_id: run.id });
-    if (reply.kind !== 'attempt') return servicesNotStarted(base, 'changed');
+    if (reply.kind !== 'attempt') return exitNotSent(run, base, deps);
   } catch {
     // The daemon may have accepted and closed before its reply: only proof can tell.
     lost = true;
@@ -163,6 +169,20 @@ async function stopDetached(
   } catch {
     return servicesProgress(base, await observe(run, deps), true);
   }
+}
+
+/**
+ * The exit the helper may have recorded as started was never sent: its first reply was lost,
+ * or the daemon refused it. The daemon was left running, and the helper is told once so its
+ * journal matches what was dispatched. A lost answer to that leaves the journal as it is.
+ */
+async function exitNotSent(
+  run: AttemptRun,
+  base: FrontendShutdownProgress,
+  deps: AttemptDependencies,
+): Promise<FrontendShutdownProgress> {
+  await deps.helper.withdraw(run.id).catch(() => null);
+  return servicesNotStarted(base, 'changed');
 }
 
 /**

@@ -102,6 +102,13 @@ else if (args.includes('--property=ExecStart')) {
       daemon: 'stopped',
     });
     expect(readFileSync(join(home, 'supervisor.log'), 'utf8')).toBe('stop\n');
+    // A withdrawal is only for a detached exit: on a service journal it only observes.
+    expect(parse((await invoke('--withdraw-exit', '--attempt', attempt)).stdout)).toMatchObject({
+      refusal: 'attempt_exists',
+      actions: [{ name: 'stop-daemon', state: 'finished' }],
+      daemon: 'stopped',
+    });
+    expect(readFileSync(join(home, 'supervisor.log'), 'utf8')).toBe('stop\n');
     // The next explicit start reports that no connector needed restoring.
     expect(JSON.parse((await invoke('--start-daemon')).stdout)).toEqual({
       connector_restore: 'none',

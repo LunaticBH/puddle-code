@@ -161,6 +161,38 @@ export async function inspectShutdownServices(
 }
 
 /**
+ * `--withdraw-exit` (P4): the engine never sent the exit this attempt recorded as started,
+ * because the first reply was lost or the daemon refused it. Only the engine can know that,
+ * and it says so once. The started `stop-daemon` of a detached journal becomes skipped, so
+ * observation reports the daemon as left running. Nothing is sent. Anything else, including
+ * a journal that is busy, absent, proven or not detached, is only observed.
+ */
+export async function withdrawShutdownExit(
+  home: string,
+  release: string,
+  attemptInput: string,
+  options: ShutdownServiceOptions = {},
+): Promise<Result> {
+  const attempt = z.uuid().parse(attemptInput);
+  const supervisor = await readShutdownSupervisor(home, options);
+  const exclusion = acquireShutdownExclusion(home);
+  if (typeof exclusion === 'string') return result(attempt, supervisor, { refusal: exclusion });
+  try {
+    const run = exclusion.commands(options.run);
+    if (realpathSync(join(home, 'bin/current')) !== release)
+      throw new Error('Host management must use its own selected release');
+    const journal = readShutdownJournal(home, attempt);
+    if (!journal) return result(attempt, supervisor, {});
+    if (journal.daemon === null && unproven(journal) && !(await daemonStopped(home, null, run)))
+      ShutdownJournalWriter.open(home, attempt, () => {}).withdraw('stop-daemon');
+    const current = readShutdownJournal(home, attempt)!;
+    return await observe(home, current, supervisor, options, run, true);
+  } finally {
+    exclusion.release();
+  }
+}
+
+/**
  * The daemon stop was never sent, so no explicit start will restore the connector this
  * attempt stopped. Restore it now, once, when its stop is proven. A connector that has not
  * stopped keeps its restore recorded, and the next attempt carries it.
