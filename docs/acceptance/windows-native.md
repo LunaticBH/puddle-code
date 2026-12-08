@@ -3549,3 +3549,39 @@ upgrade daemon@<newer>` with a session open and check the refusal, then with no 
 that the task still starts the new daemon at the next logon. Approve an upgrade from `puddle launch`
 against an older daemon. Follow `docs/windows.md` to return to the kept generation and check that
 the old daemon starts.
+
+#### S4-12 review fixes
+
+An independent review of `3cea4542..60b9a023` reported four findings. All four held and are fixed
+in `bd5ff4cd`:
+
+- A selection that failed part way (the runtime junction moved and the daemon's did not, or a
+  rename failed after its `rmdir`) was treated as a refusal before selection: the new generations
+  were discarded and the "unchanged" daemon was started again through whatever `bin\current` then
+  named. The upgrade now marks the selection as in progress. If it does not finish, nothing is
+  discarded or started, and it refuses as `upgrade_failed` naming the generations and asking for
+  `bin\current` and `bin\runtime-current` to be inspected. `selectedBy` now keeps a tree whenever a
+  selector reads as anything but a settled `absent` or `invalid` (for example `unavailable` or
+  `legacy`), which also makes the S4-9 installer's cleanup keep it. New cases in
+  `windows-upgrade.test.ts` (every OS) and `windows-upgrade-home.test.ts` (Windows, a legacy
+  selector) fail before the fix.
+- `steps.lock()` kept the permanent install lock when its fence recheck refused, and the
+  orchestrator took it outside its `try`. Both are fixed: the step releases what it took, and the
+  orchestrator's catch covers the lock. New cases in both files fail before the fix (the home case
+  reacquires the lock with one attempt).
+- `start()` read the daemon selector synchronously, so an unreadable selector threw past the
+  single start's handling and replaced the refusal. It is now async and rejects instead. The new
+  home case fails before the fix.
+- `docs/windows.md` described a manual return through a `stop-daemon` no command sends and a
+  junction change outside the install lock. It now names `puddle upgrade daemon@<earlier version>`,
+  which stages that release afresh under the same quiescent stop, select and start, refused once
+  the schema is beyond its ceiling, and says not to move the junctions by hand. A dated note under
+  the plan's Deviations records this.
+
+Run on this Windows 11 machine after the fixes: `pnpm typecheck`, `pnpm lint` and `pnpm build`
+pass. The shared project passed (547 tests, 16 skipped). The daemon list passed in three parts
+(883 tests with 40 skipped, 1018 with 14 skipped, 843 with 48 skipped). The CLI list (62 files)
+passed in two parts (287 tests with 2 skipped, and 302). The connector list passed (52 tests). The
+three e2e files passed. No process naming a scratch directory was left, and the window watcher log
+still holds only its first line. Nothing ran on Linux or macOS; a partial selection on a real
+home was exercised only through the injected steps.
