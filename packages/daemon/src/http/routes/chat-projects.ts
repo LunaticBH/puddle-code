@@ -9,6 +9,7 @@ import {
   DEFAULT_CHAT_PROJECTS_ROOT,
   type Project,
 } from '@puddle/shared';
+import type { AdapterRegistry } from '../../agents/registry.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { ProjectStore } from '../../db/stores/projects.js';
@@ -18,6 +19,7 @@ import type { ConversationCatalogue } from '../../sessions/conversation-catalogu
 import {
   chatFolderPath,
   chatProjectSlug,
+  chatSeedFiles,
   createChatFolder,
   expandChatParent,
   forbiddenChatLocation,
@@ -32,6 +34,8 @@ export interface ChatProjectRouteDeps {
   projects: ProjectStore;
   repos: RepoStore;
   accounts: Pick<AccountStore, 'list'>;
+  /** Each agent's `chatProjectSeed` (C31) is written into the new folder. */
+  adapters: Pick<AdapterRegistry, 'list'>;
   catalogue: Pick<ConversationCatalogue, 'reconcileWatchers' | 'refreshProject'>;
   /** The host home for `~`; tests pass a temporary one. */
   homeDir?: () => string;
@@ -73,6 +77,8 @@ export function chatProjectRoutes(deps: ChatProjectRouteDeps): Hono {
       ...deps.accounts.list().map((account) => account.config_dir),
     ];
     if (forbiddenChatLocation(realLocation(target), roots)) throw forbidden();
+    // Each agent's seed is checked before anything is created (C31).
+    const seed = chatSeedFiles(deps.adapters.list());
 
     if (configured) {
       await mkdir(parent, { recursive: true });
@@ -84,7 +90,7 @@ export function chatProjectRoutes(deps: ChatProjectRouteDeps): Hono {
     const real = realLocation(target);
     if (forbiddenChatLocation(real, roots)) throw forbidden();
 
-    const folder = await createChatFolder(real, body.name);
+    const folder = await createChatFolder(real, body.name, seed);
     let project: Project;
     try {
       project = deps.projects.transaction(() => {

@@ -438,6 +438,12 @@ export interface PromptAnswerTarget {
 export type PromptAnswer =
   { keys: string } | { refused: 'not_on_screen' | 'other_dialog' | 'unchecked' };
 
+/** One file of a chat project seed: a relative path with `/` separators, and its text. */
+export interface ChatProjectSeedFile {
+  path: string;
+  content: string;
+}
+
 export interface AgentAdapter {
   /** Can leave the source bound while opening a released native fork in another placement. */
   detachedForks?: boolean;
@@ -560,6 +566,14 @@ export interface AgentAdapter {
     target: PromptAnswerTarget,
     choice: 'approve' | 'deny',
   ): PromptAnswer;
+  /**
+   * Files a new chat project starts with (roadmap chat-mode C31): for Claude
+   * Code, its assistant output style and the project settings that select it.
+   * The core checks every path before the folder exists and writes each file
+   * with an exclusive create inside the new folder only, never in an account
+   * folder. Absent → the agent adds nothing to chat projects.
+   */
+  chatProjectSeed?(): readonly ChatProjectSeedFile[];
   /**
    * When the agent last recorded real work for conversation `ref` — for
    * Claude Code, the transcript's mtime (a cached stat). Distinct from PTY

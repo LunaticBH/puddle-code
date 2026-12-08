@@ -1,8 +1,9 @@
 import type { CreateSessionRequest } from '@puddle/shared';
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { isPathWithin } from '../agents/accounts/owned-dir.js';
+import type { AgentAdapter, ChatProjectSeedFile } from '../agents/adapter.js';
 import { git } from '../git/exec.js';
 import { ApiError } from '../http/errors.js';
 
@@ -10,7 +11,8 @@ import { ApiError } from '../http/errors.js';
  * The folder of a chat project (SPEC §11, "Chat projects"; roadmap chat-mode
  * C30). Puddle creates it exclusively, runs `git init` with an unborn `main`
  * and seeds `CLAUDE.md`, `uploads/` and `artifacts/INDEX.md`, each with an
- * exclusive create. Nothing here writes outside the new folder, and the folder
+ * exclusive create, then each agent's own seed (C31, for Claude Code its
+ * output style). Nothing here writes outside the new folder, and the folder
  * is never placed inside the Puddle home, an account folder or a Claude config.
  */
 
@@ -118,6 +120,69 @@ function gitHere(args: string[], cwd: string): Promise<string> {
   return git(args, { cwd, env, timeoutMs: 30_000 });
 }
 
+/** At most this many bytes per seed file: a seed is a small text file. */
+const SEED_FILE_BYTES = 64 * 1024;
+
+/**
+ * Collects every adapter's chat project seed (roadmap chat-mode C31) and
+ * checks it before anything is created: each path is relative, uses `/`,
+ * has no empty, `.` or `..` segment, no `.git` segment in any case, no `:`,
+ * backslash or control character, and no two paths (folded for case) are the
+ * same or sit one inside the other. A bad seed is an adapter bug, so the error
+ * is fixed wording and the request fails before the folder exists.
+ */
+export function chatSeedFiles(
+  adapters: readonly Pick<AgentAdapter, 'chatProjectSeed'>[],
+): ChatProjectSeedFile[] {
+  const files = adapters.flatMap((adapter) => [...(adapter.chatProjectSeed?.() ?? [])]);
+  const folded = new Set<string>();
+  const dirs = new Set<string>();
+  for (const file of files) {
+    const parts = file.path.split('/');
+    const valid =
+      typeof file.content === 'string' &&
+      Buffer.byteLength(file.content, 'utf8') <= SEED_FILE_BYTES &&
+      file.path.length <= 255 &&
+      !/[\\:\p{Cc}]/u.test(file.path) &&
+      parts.every((part) => part !== '' && part !== '.' && part !== '..') &&
+      parts.every((part) => part.toLowerCase() !== '.git');
+    if (!valid) throw new Error('chat project seed holds a path outside the folder');
+    const key = file.path.normalize('NFC').toLowerCase();
+    if (folded.has(key) || dirs.has(key)) throw new Error('chat project seed paths overlap');
+    folded.add(key);
+    const keyParts = key.split('/');
+    for (let end = 1; end < keyParts.length; end += 1) {
+      const dir = keyParts.slice(0, end).join('/');
+      if (folded.has(dir)) throw new Error('chat project seed paths overlap');
+      dirs.add(dir);
+    }
+  }
+  return files;
+}
+
+/**
+ * Writes checked seed files into the new folder: every missing folder on the
+ * way is created without `recursive`, an existing one must be a real folder
+ * (never a link), and each file is an exclusive create.
+ */
+async function writeSeed(folder: string, files: readonly ChatProjectSeedFile[]): Promise<void> {
+  for (const file of files) {
+    const parts = file.path.split('/');
+    let dir = folder;
+    for (const part of parts.slice(0, -1)) {
+      dir = join(dir, part);
+      try {
+        await mkdir(dir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if (!(await lstat(dir)).isDirectory())
+          throw new Error('chat project seed folder is not a folder', { cause: error });
+      }
+    }
+    await writeFile(join(dir, parts.at(-1)!), file.content, { flag: 'wx' });
+  }
+}
+
 export interface ChatFolder {
   path: string;
   /** Removes the folder this call created, and only that folder. */
@@ -127,9 +192,14 @@ export interface ChatFolder {
 /**
  * Creates and seeds `target` (whose parent must exist). The folder itself is
  * created without `recursive`, so an existing folder is 409 and stays as it
- * was. Any later failure removes the new folder before the error goes on.
+ * was. `seed` comes from `chatSeedFiles`, checked before this call. Any later
+ * failure removes the new folder before the error goes on.
  */
-export async function createChatFolder(target: string, name: string): Promise<ChatFolder> {
+export async function createChatFolder(
+  target: string,
+  name: string,
+  seed: readonly ChatProjectSeedFile[] = [],
+): Promise<ChatFolder> {
   try {
     await mkdir(target);
   } catch (error) {
@@ -151,6 +221,7 @@ export async function createChatFolder(target: string, name: string): Promise<Ch
     await mkdir(join(target, 'uploads'));
     await mkdir(join(target, 'artifacts'));
     await writeFile(join(target, 'artifacts', 'INDEX.md'), CHAT_ARTIFACT_INDEX, { flag: 'wx' });
+    await writeSeed(target, seed);
   } catch (error) {
     await folder.remove().catch(() => undefined);
     throw error;

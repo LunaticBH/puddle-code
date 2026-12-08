@@ -43,6 +43,7 @@ import { matchesAgentProcess } from '../process-match.js';
 import { lastJsonlOutput } from '../notification-output.js';
 import { claudeChatTranscript } from './transcript/hooks.js';
 import { claudePromptAnswer } from './prompt-dialog.js';
+import { claudeChatProjectSeed } from './chat-project.js';
 import { CLAUDE_LAUNCH_OPTIONS, claudeLaunchOptionArgs } from './launch-options.js';
 import {
   cachedTranscriptPath,
@@ -332,6 +333,9 @@ export const claudeCode: AgentAdapter = {
 
   // The dialog layout behind it is fact R9 and unconfirmed: see prompt-dialog.ts.
   promptAnswer: claudePromptAnswer,
+
+  // Whether Claude activates the project style is fact R28 and unconfirmed: see chat-project.ts.
+  chatProjectSeed: claudeChatProjectSeed,
 
   async exportTranscript(ref, account) {
     const projectsDir = join(account.config_dir, 'projects');

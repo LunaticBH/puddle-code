@@ -12,6 +12,10 @@ import { join } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { projectSchema, uploadResponseSchema } from '@puddle/shared';
+import type { AgentAdapter } from '../../src/agents/adapter.js';
+import { CLAUDE_ASSISTANT_STYLE } from '../../src/agents/claude-code/chat-project.js';
+import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { AdapterRegistry } from '../../src/agents/registry.js';
 import { ApiError } from '../../src/http/errors.js';
 import { chatProjectRoutes } from '../../src/http/routes/chat-projects.js';
 import { projectRoutes } from '../../src/http/routes/projects.js';
@@ -213,10 +217,137 @@ describe('POST /api/projects/chat', () => {
     expect(existsSync(join(home, '.claude', 'chats'))).toBe(false);
   });
 
+  it('writes no seed beyond its own files when no adapter offers one', async () => {
+    // The fixture's fake adapter has no chatProjectSeed hook.
+    const project = projectSchema.parse(await (await create({ name: 'Plain' })).json());
+    expect(existsSync(join(repoPathOf(project.id), '.claude'))).toBe(false);
+  });
+
   it('gives a name without letters or digits the folder name chat', async () => {
     const response = await create({ name: '!!!' });
     expect(response.status).toBe(201);
     expect(repoPathOf(projectSchema.parse(await response.json()).id)).toBe(join(root, 'chat'));
+  });
+});
+
+/** A tree's files and folders, with each file's content, relative to `root`. */
+function snapshot(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    out[path] = entry.isFile() ? readFileSync(path, 'utf8') : '<dir>';
+  }
+  return out;
+}
+
+describe('chat project seed (roadmap chat-mode C31)', () => {
+  function seeded(...adapters: AgentAdapter[]): Hono {
+    const seededApp = new Hono();
+    seededApp.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json({ error: { code: err.code, message: err.message } }, err.status as 400)
+        : c.json({ error: { code: 'internal', message: 'internal' } }, 500),
+    );
+    const deps = {
+      ...fx.stores,
+      ...fx,
+      adapters: new AdapterRegistry(adapters),
+      catalogue,
+      homeDir: () => home,
+    };
+    seededApp.route('/api/projects', chatProjectRoutes(deps));
+    return seededApp;
+  }
+
+  function createWith(target: Hono, name: string) {
+    return target.request('/api/projects/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ profile_id: fx.ids.profile, name }),
+    });
+  }
+
+  it('writes the Claude style and project settings with exactly outputStyle', async () => {
+    const account = fx.stores.accounts.get(fx.ids.account).config_dir;
+    const accountBefore = snapshot(account);
+    const profilesBefore = snapshot(fx.paths.profilesDir);
+    const response = await createWith(seeded(fx.adapters.list()[0]!, claudeCode), 'Assistant');
+    expect(response.status).toBe(201);
+    const folder = repoPathOf(projectSchema.parse(await response.json()).id);
+
+    expect(readdirSync(folder).sort()).toEqual([
+      '.claude',
+      '.git',
+      'CLAUDE.md',
+      'artifacts',
+      'uploads',
+    ]);
+    const claude = join(folder, '.claude');
+    expect(readdirSync(claude).sort()).toEqual(['output-styles', 'settings.json']);
+    expect(readdirSync(join(claude, 'output-styles'))).toEqual(['puddle-assistant.md']);
+    const settings = readFileSync(join(claude, 'settings.json'), 'utf8');
+    expect(JSON.parse(settings)).toEqual({ outputStyle: 'Puddle Assistant' });
+    const style = readFileSync(join(claude, 'output-styles', 'puddle-assistant.md'));
+    expect(style.toString('utf8')).toBe(CLAUDE_ASSISTANT_STYLE);
+    expect(style.toString('utf8')).not.toMatch(/keep-coding-instructions/);
+
+    // Nothing under any account folder or the profiles tree changed.
+    expect(snapshot(account)).toEqual(accountBefore);
+    expect(snapshot(fx.paths.profilesDir)).toEqual(profilesBefore);
+    expect(existsSync(join(home, '.claude'))).toBe(false);
+  });
+
+  function seeding(id: string, paths: string[]): AgentAdapter {
+    return {
+      ...fx.adapters.list()[0]!,
+      id,
+      chatProjectSeed: () => paths.map((path) => ({ path, content: 'x' })),
+    };
+  }
+
+  it('refuses a seed path outside the folder before anything is created', async () => {
+    const cases = [
+      ['../escape.md'],
+      ['/abs/file.md'],
+      ['.claude/../../escape.md'],
+      ['./file.md'],
+      ['.git/hooks/post-checkout'],
+      ['.GIT/config'],
+      ['C:\\file.md'],
+      ['notes\\file.md'],
+      ['notes//file.md'],
+      ['notes/'],
+      [''],
+      ['nul\u0000.md'],
+      ['notes/a.md', 'notes/a.md/b.md'],
+    ];
+    for (const [index, paths] of cases.entries()) {
+      const response = await createWith(seeded(seeding('bad', paths)), `Bad ${index}`);
+      expect(response.status, paths.join(' ')).toBe(500);
+      expect(existsSync(root) ? readdirSync(root) : [], paths.join(' ')).toEqual([]);
+    }
+    expect(existsSync(join(home, 'escape.md'))).toBe(false);
+    expect(fx.stores.projects.list(fx.ids.profile).map((p) => p.name)).toEqual(['demo']);
+  });
+
+  it('refuses two adapters seeding the same path before anything is created', async () => {
+    const twin: AgentAdapter = { ...claudeCode, id: 'twin' };
+    const response = await createWith(seeded(claudeCode, twin), 'Twins');
+    expect(response.status).toBe(500);
+    expect(existsSync(root) ? readdirSync(root) : []).toEqual([]);
+  });
+
+  it('removes the whole folder when a seed write fails', async () => {
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'sibling.txt'), 'keep');
+    // Exclusive create: a seed file over Puddle's own CLAUDE.md fails after
+    // the first seed file was written.
+    const clash = seeding('clash', ['extra.md', 'CLAUDE.md']);
+    const response = await createWith(seeded(clash), 'Clash');
+    expect(response.status).toBe(500);
+    expect(readdirSync(root)).toEqual(['sibling.txt']);
+    expect(fx.stores.projects.list(fx.ids.profile).map((p) => p.name)).toEqual(['demo']);
   });
 });
 
