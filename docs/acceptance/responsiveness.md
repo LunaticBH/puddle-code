@@ -159,6 +159,20 @@ Neighbours rerun and passing: daemon `claude-parity`, `agent-not-installed`, `ac
 
 Rerun and passing: web `parity-settle`, `parity-merge`, `parity` and `parity-queries` (32 cases). `profile-parity.mjs` against the UI preview passes in both themes. `S typecheck` and `S lint` exit 0. No daemon code changed.
 
+### Whole run at `0a4f0f89` (2026-12-08)
+
+One run in the WSL clone after L1 review fixes, L2 and L3, steps one after another.
+
+- Typecheck and lint exit 0. The build exits 0.
+- The whole suite in four parts: 6,806 tests passed and 7 failed, in 6 files. `pnpm test:e2e`: 25 passed and 1 failed.
+- Every failing file is on the list of failures that unmodified upstream has too, or of files that pass and fail across runs of the same code:
+  - `web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` and the e2e file `e2e/updates/frontend-inspection.test.ts` fail on upstream as well. This branch does not touch what they test.
+  - `daemon test/runtime/lifecycle/agent-launch.test.ts` and `daemon test/huddle/operations/spawns/retention.test.ts` are timing dependent in WSL. The second passed when run alone. The first was run six times alone on this tip and six times with the sources of the previous pushed tip `b65bb69e`: it passed 1 of 6 and 2 of 6, so the build did not change it.
+  - `daemon test/huddle/controller/removal.test.ts` failed once with `SqliteError: database is locked` from the runtime memory ledger and passed alone.
+- No file failed that is not on that list.
+- Browser checks, one after another against one headless preview: `perf-popups.mjs` (settle 96 to 103 ms, 17 frames in 300 ms, longest frame 17 ms, event to node 56 and 61 ms for the dialogs, 12 and 17 ms for the popover and menu), `profile-usage.mjs` (378 px at all three points in both themes), `profile-parity.mjs`, `host-peek.mjs`, `chat-settings.mjs` and `chat-scroll.mjs`. All pass.
+- Afterwards no preview server, browser or test helper was left running in WSL.
+
 ## Not tested
 
 - Nothing has been timed against a real daemon, in the owner's browser, in the desktop app or on a release build.
