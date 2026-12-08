@@ -4,17 +4,12 @@ import {
   repoWorktreeListResponseSchema,
   supportsApplicationFeature,
 } from '@puddle/shared';
-import { useDaemonVersion } from '../../../lib/queries/queries';
+import { useDaemonVersion, worktreeListKey } from '../../../lib/queries/queries';
 import { api } from '../../../lib/transport/api';
 import { browserTransport } from '../../../lib/transport/browser-transport';
 
 /** The worktree list changes only through a session or a prune, so ten seconds is plenty. */
 export const WORKTREE_LIST_STALE_MS = 10_000;
-
-/** Under the repository's worktree prefix, so every invalidation of it reaches this one. */
-export function worktreeListKey(repoId: number | undefined) {
-  return ['repo-worktrees', repoId, 'list'] as const;
-}
 
 /**
  * The lean view (28.58) skips a git status and a local-only read per worktree and the

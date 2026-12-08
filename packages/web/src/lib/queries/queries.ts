@@ -203,6 +203,27 @@ export function useRepoBranches(repoId: number | undefined) {
   });
 }
 
+/**
+ * The new-session dialogue's lean worktree list (roadmap responsiveness L5). Under the
+ * repository's worktree prefix, so every invalidation of that prefix reaches it too.
+ */
+export function worktreeListKey(repoId: number | undefined) {
+  return ['repo-worktrees', repoId, 'list'] as const;
+}
+
+/**
+ * After a prune or a branch delete: the reply is the full list as it is now, and the lean list
+ * may still name a removed directory, so it is marked stale and read again when next shown.
+ */
+export function settleWorktreeChange(
+  qc: QueryClient,
+  repoId: number | undefined,
+  res: RepoWorktreesResponse,
+): void {
+  qc.setQueryData(['repo-worktrees', repoId], res);
+  void qc.invalidateQueries({ queryKey: worktreeListKey(repoId), exact: true });
+}
+
 /** Every git worktree currently checked out for a repo (SPEC §4, join_worktree). */
 export function useRepoWorktrees(repoId: number | undefined, staleTime = 10_000) {
   return useQuery({
@@ -228,7 +249,7 @@ export function usePruneWorktree(repoId: number | undefined, projectId: string |
         `/api/repos/${repoId}/worktrees?path=${encodeURIComponent(path)}`,
       ),
     onSuccess: (res) => {
-      qc.setQueryData(['repo-worktrees', repoId], res);
+      settleWorktreeChange(qc, repoId, res);
       void qc.invalidateQueries({ queryKey: ['project', projectId] });
     },
   });
@@ -248,7 +269,7 @@ export function useDeleteBranch(repoId: number | undefined, projectId: string | 
       return api<RepoWorktreesResponse>('DELETE', `/api/repos/${repoId}/branches?${qs.toString()}`);
     },
     onSuccess: (res) => {
-      qc.setQueryData(['repo-worktrees', repoId], res);
+      settleWorktreeChange(qc, repoId, res);
       void qc.invalidateQueries({ queryKey: ['project', projectId] });
     },
   });
