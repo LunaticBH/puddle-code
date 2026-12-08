@@ -29,6 +29,7 @@ async function fixture(
   kind: 'local' | 'ssh',
   outcome: 'ready' | 'lost-reply' | 'refused' = 'ready',
   older = false,
+  startOutput = '',
 ) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-start-selected-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
@@ -73,6 +74,7 @@ async function fixture(
           })),
         );
         if (outcome === 'lost-reply') throw new Error('Startup reply lost');
+        return { code: 0, stdout: startOutput, stderr: '' };
       }
       return { code: 0, stdout: '', stderr: '' };
     },
@@ -207,3 +209,36 @@ it.each(['declined', 'missing', 'no-upgrade'] as const)(
     expect(f.commands.some((command) => command.includes('sh -s --'))).toBe(false);
   },
 );
+
+it.each([
+  ['restored', 'info', 'remote access again'],
+  ['failed', 'warn', 'may still be stopped'],
+] as const)(
+  'reports a connector restore that is %s after the selected start',
+  async (restore, level, text) => {
+    const f = await fixture('ssh', 'ready', false, JSON.stringify({ connector_restore: restore }));
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    const endpoint = await ensureDaemon(f.transport, { logger });
+    cleanups.push(() => endpoint.authority.close());
+    expect(logger[level]).toHaveBeenCalledWith(expect.stringContaining(text));
+    // A failed restore never fails the start, and nothing is started twice.
+    expect(endpoint.authority.version?.version).toBe('0.4.37');
+    expect(f.starts()).toBe(1);
+  },
+);
+
+it.each([
+  JSON.stringify({ connector_restore: 'none' }),
+  JSON.stringify({ connector_restore: 'not_needed' }),
+  'not json /private/path',
+  '',
+])('says nothing about the connector for start output %j', async (output) => {
+  const f = await fixture('local', 'ready', false, output);
+  const logger = { info: vi.fn(), warn: vi.fn() };
+  const endpoint = await ensureDaemon(f.transport, { logger });
+  cleanups.push(() => endpoint.authority.close());
+  expect(logger.warn).not.toHaveBeenCalled();
+  for (const [message] of logger.info.mock.calls)
+    expect(message).not.toMatch(/remote access|private/);
+  expect(f.starts()).toBe(1);
+});

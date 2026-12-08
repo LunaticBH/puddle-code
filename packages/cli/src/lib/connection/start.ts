@@ -11,6 +11,7 @@ import { silentLogger } from '../types.js';
 import { RemoteAccessControl } from '../host/remote-access.js';
 import { localFileManager } from '../host/file-manager.js';
 import { FrontendHostUpdates } from '../host/updates/frontend.js';
+import { FrontendShutdown } from '../host/shutdown/engine.js';
 
 export interface StartOptions {
   /** UI port; auto-picks the next free one when omitted (7433 default). */
@@ -77,6 +78,7 @@ export async function startLocal(opts: StartOptions): Promise<RunningFrontend> {
       fileManager: localFileManager(),
       remoteAccess: new RemoteAccessControl(transport),
       hostUpdates: new FrontendHostUpdates(transport, authority),
+      shutdown: new FrontendShutdown(transport, authority),
     });
     currentUi = ui;
 

@@ -1,0 +1,151 @@
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import type { FrontendShutdownReview } from '@puddle/shared';
+import {
+  servicesProgress,
+  sessionsProgress,
+  servicesNotStarted,
+} from '../../../src/lib/host/shutdown/progress.js';
+import { preflightRefusal, refineReview } from '../../../src/lib/host/shutdown/review.js';
+import { servicesResult } from '../../helpers/frontend-shutdown.js';
+
+const id = randomUUID();
+const base = {
+  attempt_id: id,
+  phase: 'stopping_connector' as const,
+  stopped: [{ what: 'session' as const, session_id: randomUUID() }],
+  not_stopped: [],
+};
+
+describe('sessions progress', () => {
+  it('shows owners still in hand in neither list until the loop ends', () => {
+    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    const owners = [
+      { session_id: a, outcome: 'stopped' as const, reason: null },
+      { session_id: b, outcome: 'started' as const, reason: null },
+      { session_id: c, outcome: 'planned' as const, reason: null },
+    ];
+    expect(sessionsProgress({ attempt_id: id, phase: 'stopping', owners })).toEqual({
+      attempt_id: id,
+      phase: 'stopping_sessions',
+      stopped: [{ what: 'session', session_id: a }],
+      not_stopped: [],
+    });
+    // After an abandon the owners never reached were left running.
+    expect(sessionsProgress({ attempt_id: id, phase: 'incomplete', owners }).not_stopped).toEqual([
+      { what: 'session', session_id: b, reason: 'changed' },
+      { what: 'session', session_id: c, reason: 'changed' },
+    ]);
+  });
+});
+
+describe('services progress', () => {
+  it('names a stopped connector beside a daemon whose stop is unconfirmed', () => {
+    const result = servicesResult(id, {
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'started' },
+        { name: 'restore-connector', state: 'planned' },
+      ],
+      daemon: 'unconfirmed',
+    });
+    expect(servicesProgress(base, result, false)).toMatchObject({
+      phase: 'incomplete',
+      stopped: [...base.stopped, { what: 'connector' }],
+      not_stopped: [{ what: 'daemon', reason: 'service_unconfirmed' }],
+    });
+    expect(servicesProgress(base, result, true).not_stopped).toEqual([
+      { what: 'daemon', reason: 'service_reply_lost' },
+    ]);
+  });
+
+  it('keeps the daemon running when the connector did not confirm, and says why once', () => {
+    const result = servicesResult(id, {
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'planned' },
+        { name: 'restore-connector', state: 'planned' },
+      ],
+      connector: 'unconfirmed',
+      daemon: 'running',
+    });
+    expect(servicesProgress(base, result, false)).toMatchObject({
+      phase: 'incomplete',
+      stopped: base.stopped,
+      not_stopped: [{ what: 'connector', reason: 'service_unconfirmed' }],
+    });
+  });
+
+  it('reports a connector restored at once as nothing stopped', () => {
+    const result = servicesResult(id, {
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'skipped' },
+        { name: 'restore-connector', state: 'finished' },
+      ],
+      connector: 'running',
+      daemon: 'running',
+    });
+    expect(servicesProgress(base, result, false)).toMatchObject({
+      phase: 'incomplete',
+      not_stopped: [{ what: 'daemon', reason: 'changed' }],
+    });
+  });
+
+  it('maps a refusal before anything stopped and an unanswered helper', () => {
+    const refused = servicesResult(id, {
+      refusal: 'service_unknown',
+      journal: 'absent',
+      actions: [],
+      daemon: 'unknown',
+    });
+    expect(servicesProgress(base, refused, false).not_stopped).toEqual([
+      { what: 'daemon', reason: 'unavailable' },
+    ]);
+    expect(servicesProgress(base, null, true)).toMatchObject({
+      phase: 'incomplete',
+      not_stopped: [{ what: 'daemon', reason: 'service_reply_lost' }],
+    });
+    expect(servicesNotStarted(base, 'changed').phase).toBe('incomplete');
+  });
+
+  it('reports a host without a connector as stopped with the daemon alone', () => {
+    const result = servicesResult(id, {
+      actions: [{ name: 'stop-daemon', state: 'finished' }],
+      connector: 'absent',
+    });
+    expect(servicesProgress(base, result, false)).toEqual({
+      ...base,
+      phase: 'stopped',
+      stopped: [...base.stopped, { what: 'daemon' }],
+    });
+  });
+});
+
+describe('review refinement', () => {
+  const review = (daemon_stop: FrontendShutdownReview['daemon_stop']): FrontendShutdownReview => ({
+    availability: 'ready',
+    refusal: null,
+    pending_attempt_id: null,
+    review_id: randomUUID(),
+    fingerprint: 'f',
+    owners: [],
+    daemon_work: { kernels: 0, programmes: 0, compilations: 0, terminals: 0 },
+    supervisor: 'systemd',
+    connector: 'absent',
+    daemon_stop,
+  });
+
+  it('accepts unsupported supervision only for an attached daemon', () => {
+    const nohup = servicesResult(id, { refusal: 'unsupported_supervision', journal: 'absent' });
+    expect(preflightRefusal(nohup, 'attached')).toBeNull();
+    expect(preflightRefusal(nohup, 'service')).toBe('unsupported_supervision');
+    for (const refusal of ['update_in_progress', 'busy', 'removal_in_progress'] as const)
+      expect(preflightRefusal(servicesResult(id, { refusal }), 'attached')).toBe(refusal);
+    expect(preflightRefusal(servicesResult(id, { refusal: 'attempt_exists' }), 'service')).toBe(
+      'busy',
+    );
+    expect(refineReview(review('service'), nohup).daemon_stop).toBe('unsupported');
+    expect(refineReview(review('attached'), nohup).daemon_stop).toBe('attached');
+  });
+});

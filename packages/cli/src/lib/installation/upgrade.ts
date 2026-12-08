@@ -42,7 +42,7 @@ export async function upgradeDaemon(
   });
   if (!inspection && (await hasPersistentHostInstallation(transport))) {
     logger.info(`starting the selected puddled service on ${transport.label} before updating`);
-    inspection = await startInstalledDaemonForInspection(transport);
+    inspection = await startInstalledDaemonForInspection(transport, undefined, logger);
   }
   const protocol = inspection?.version.protocol;
   if (

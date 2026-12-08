@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import {
   browserBootstrapSchema,
   frontendRefreshRequestSchema,
+  frontendStatusQuerySchema,
   proxyGrantRequestSchema,
 } from '@puddle/shared';
 import type { ConnectionAuthority } from '../auth/connection-authority.js';
@@ -30,6 +31,8 @@ import { fileManagerHandler } from './file-manager.js';
 import type { LocalFileManager } from '../host/file-manager.js';
 import type { FrontendHostUpdates } from '../host/updates/frontend.js';
 import { hostUpdatesHandler } from './host-updates.js';
+import type { FrontendShutdown } from '../host/shutdown/engine.js';
+import { shutdownHandler } from './shutdown.js';
 
 export interface UiServerOptions {
   assetsDir: string;
@@ -49,6 +52,8 @@ export interface UiServerOptions {
   remoteAccess?: RemoteAccessControl;
   fileManager?: LocalFileManager;
   hostUpdates?: FrontendHostUpdates;
+  /** Shut down for the actual local or SSH target only (28.57). */
+  shutdown?: FrontendShutdown;
 }
 export interface UiServer {
   port: number;
@@ -70,6 +75,7 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   const serveStatic = createStaticHandler(opts.assetsDir);
   const handleRemoteAccess = remoteAccessHandler(opts.remoteAccess);
   const handleHostUpdates = hostUpdatesHandler(opts.hostUpdates);
+  const handleShutdown = shutdownHandler(opts.shutdown);
   const handleFileManager = fileManagerHandler(
     opts.identity === 'local' ? opts.fileManager : undefined,
   );
@@ -122,10 +128,17 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
         return json(res, 200, { status: 'revoked' });
       }
       if (url.pathname === '/frontend/status' && req.method === 'GET') {
+        if ([...url.searchParams.keys()].some((key) => url.searchParams.getAll(key).length > 1))
+          return fail(res, 400, 'bad_request');
+        const query = frontendStatusQuerySchema.parse(Object.fromEntries(url.searchParams));
+        // Shut down (28.57): a probe makes one establishment attempt for a stopped host.
+        const shutdown = opts.shutdown ? await opts.shutdown.status(query.probe === '1') : {};
+        if (!browsers.valid(browser)) return fail(res, 401, 'browser_rejected');
         return json(res, 200, {
           instance: nonce,
           refreshId: opts.refreshId ?? null,
           upstream: authority.state,
+          ...shutdown,
         });
       }
       if (url.pathname === '/frontend/local-sync')
@@ -148,6 +161,19 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
           );
         } finally {
           unbindUpdate();
+          res.off('close', cancel);
+        }
+      }
+      if (url.pathname === '/frontend/shutdown') {
+        // The browser's request cancels the attempt only until the daemon accepts it.
+        const cancellation = new AbortController();
+        const cancel = () => cancellation.abort();
+        const unbindShutdown = browsers.bind(browser, cancel);
+        res.once('close', cancel);
+        try {
+          return await handleShutdown(req, res, () => browsers.valid(browser), cancellation.signal);
+        } finally {
+          unbindShutdown();
           res.off('close', cancel);
         }
       }

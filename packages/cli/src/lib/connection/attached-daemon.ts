@@ -20,6 +20,7 @@ export class AttachedDaemon implements DaemonLease {
   private pid: number | null = null;
   private port: number | undefined;
   private leasePidPath: string | null = null;
+  private suspended = false;
 
   constructor(
     private readonly ssh: SshTransport,
@@ -36,8 +37,18 @@ export class AttachedDaemon implements DaemonLease {
     };
   }
 
+  /**
+   * Shut down on request: this frontend never starts the daemon again by itself.
+   * Start Puddle relaunches the frontend, which makes a fresh lease.
+   */
+  suspend(): void {
+    this.suspended = true;
+  }
+
   async ensureRunning(): Promise<void> {
     if (!this.commandExited) return;
+    if (this.suspended)
+      throw new CliError('daemon_unreachable', `puddled was shut down on ${this.ssh.label}`);
     this.logger.info(`restarting SSH-attached puddled on ${this.ssh.label}`);
     if (this.leasePidPath !== null) {
       await this.ssh.exec(`rm -f ${this.leasePidPath}`, { timeoutMs: 5000 });
@@ -48,9 +59,10 @@ export class AttachedDaemon implements DaemonLease {
     started.authority.close();
   }
 
-  async stop(): Promise<void> {
+  /** True when no daemon of this lease is left: it exited, or none was running. */
+  async stop(): Promise<boolean> {
     const command = this.command;
-    if (command === null) return;
+    if (command === null) return true;
     const pid = this.pid;
     const leasePidPath = this.leasePidPath;
 
@@ -81,6 +93,7 @@ export class AttachedDaemon implements DaemonLease {
     this.commandExited = true;
     this.pid = null;
     this.leasePidPath = null;
+    return exited;
   }
 
   private async launchAndWait(

@@ -1,0 +1,311 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, vi } from 'vitest';
+import {
+  PROTOCOL_VERSION,
+  hostReleaseCapabilities,
+  type HostShutdownAttempt,
+  type HostShutdownCommand,
+  type HostShutdownReply,
+  type HostShutdownServicesResult,
+} from '@puddle/shared';
+import { ipcPath } from '@puddle/shared/node';
+import {
+  startHostControl,
+  type HostShutdownControl,
+} from '../../../daemon/src/security/control.js';
+import { LeaseRegistry } from '../../../daemon/src/security/leases.js';
+import { HostConnection } from '../../src/lib/auth/connection-authority.js';
+import {
+  FrontendShutdown,
+  type FrontendShutdownOptions,
+} from '../../src/lib/host/shutdown/engine.js';
+import type { Transport } from '../../src/lib/transport/transport.js';
+
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const close of cleanup.splice(0).reverse()) await close();
+  vi.restoreAllMocks();
+});
+
+/**
+ * The daemon half as P1a answers it, held in memory. Each command records the channel
+ * that carried it, and `release` records the channel whose socket closed.
+ */
+export class FakeShutdownDaemon implements HostShutdownControl {
+  readonly commands: Array<{ command: HostShutdownCommand; channel: object }> = [];
+  readonly released: object[] = [];
+  readonly sessions = [randomUUID(), randomUUID()];
+  attempt: (HostShutdownAttempt & { channel: object; servicesStopping: boolean }) | null = null;
+  /** Status polls the loop answers `stopping` before it settles. */
+  stoppingPolls = 1;
+  settleAs: 'sessions_stopped' | 'incomplete' = 'sessions_stopped';
+  /** Withheld before the daemon decides on stop-sessions, to test a browser that leaves. */
+  acceptance: Promise<void> = Promise.resolve();
+  servicesStopping: HostShutdownReply | null = null;
+  onStatus: (() => void) | null = null;
+
+  review(): HostShutdownReply {
+    return {
+      kind: 'review',
+      review: {
+        availability: 'ready',
+        refusal: null,
+        pending_attempt_id: null,
+        review_id: randomUUID(),
+        fingerprint: 'f'.repeat(64),
+        owners: this.sessions.map((session_id, index) => ({
+          session_id,
+          profile_id: '0123456789',
+          project_id: 'abcdef0123',
+          kind: 'agent',
+          title: `Session ${index}`,
+          status: index === 0 ? 'running' : 'waiting_input',
+          working: index === 0,
+          agent_hint: null,
+          huddle_lifecycle: null,
+          blocker: null,
+        })),
+        daemon_work: { kernels: 0, programmes: 0, compilations: 0, terminals: 0 },
+        supervisor: 'systemd',
+        connector: 'running',
+      },
+    };
+  }
+
+  private reply(): HostShutdownReply {
+    const { channel: _channel, servicesStopping: _stopping, ...attempt } = this.attempt!;
+    return { kind: 'attempt', attempt };
+  }
+
+  async execute(
+    command: HostShutdownCommand,
+    authorised: () => boolean,
+    channel: object,
+  ): Promise<HostShutdownReply> {
+    this.commands.push({ command, channel });
+    switch (command.action) {
+      case 'review':
+        return this.review();
+      case 'stop-sessions':
+        await this.acceptance;
+        // As the daemon: synchronous from the authority check to the attempt's creation.
+        if (!authorised()) return { kind: 'error', code: 'rejected' };
+        if (this.attempt) return { kind: 'error', code: 'busy' };
+        this.attempt = {
+          attempt_id: command.attempt_id,
+          phase: 'stopping',
+          owners: this.sessions.map((session_id) => ({
+            session_id,
+            outcome: 'planned',
+            reason: null,
+          })),
+          channel,
+          servicesStopping: false,
+        };
+        return this.reply();
+      case 'status':
+        this.onStatus?.();
+        if (this.attempt?.attempt_id !== command.attempt_id)
+          return { kind: 'error', code: 'unavailable' };
+        if (this.attempt.phase === 'stopping' && this.stoppingPolls-- <= 0) {
+          this.attempt.phase = this.settleAs;
+          this.attempt.owners = this.attempt.owners.map((owner, index) =>
+            this.settleAs === 'incomplete' && index === 0
+              ? { ...owner, outcome: 'not_stopped', reason: 'unconsented_work' }
+              : { ...owner, outcome: 'stopped' },
+          );
+        }
+        return this.reply();
+      case 'services-stopping':
+        if (this.servicesStopping) return this.servicesStopping;
+        if (
+          this.attempt?.attempt_id !== command.attempt_id ||
+          this.attempt.channel !== channel ||
+          this.released.includes(channel)
+        )
+          return { kind: 'error', code: 'rejected' };
+        this.attempt.servicesStopping = true;
+        return this.reply();
+      case 'abandon':
+        if (this.attempt?.attempt_id !== command.attempt_id)
+          return { kind: 'error', code: 'rejected' };
+        if (this.attempt.servicesStopping && this.attempt.channel !== channel)
+          return { kind: 'error', code: 'rejected' };
+        // Mid-loop, the owners not yet reached stay planned.
+        if (this.attempt.phase === 'stopping') this.attempt.phase = 'incomplete';
+        return this.reply();
+    }
+  }
+
+  release(channel: object): void {
+    this.released.push(channel);
+  }
+
+  /** Commands of one kind, in order. */
+  sent(action: HostShutdownCommand['action']) {
+    return this.commands.filter((entry) => entry.command.action === action);
+  }
+}
+
+export const servicesResult = (
+  attempt_id: string,
+  fields: Partial<HostShutdownServicesResult> = {},
+): HostShutdownServicesResult => ({
+  attempt_id,
+  refusal: null,
+  supervisor: 'systemd',
+  journal: 'present',
+  actions: [
+    { name: 'stop-connector', state: 'finished' },
+    { name: 'stop-daemon', state: 'finished' },
+    { name: 'restore-connector', state: 'planned' },
+  ],
+  connector: 'stopped',
+  daemon: 'stopped',
+  ...fields,
+});
+
+type HelperVerb = 'inspect' | 'stop';
+type HelperAnswer = (attempt: string) => HostShutdownServicesResult | 'lost';
+
+/**
+ * A real private host-control socket in a temporary home, with the daemon half faked.
+ * The transport scripts the selected helper: no command reaches a real service manager.
+ */
+export async function frontendShutdownFixture(
+  options: {
+    minor?: number;
+    marker?: string | null;
+    application?: { major: number; minor: number };
+    engine?: Partial<FrontendShutdownOptions>;
+  } = {},
+) {
+  const home = mkdtempSync(join(tmpdir(), 'puddle-shutdown-frontend-'));
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+  const daemon = new FakeShutdownDaemon();
+  const registry = new LeaseRegistry();
+  cleanup.push(() => registry.dispose());
+  let available = true;
+  /** Messages refused while the daemon is unavailable: on a fresh channel, its open. */
+  let refused = 0;
+  const create = vi.spyOn(registry, 'create');
+  const stopControl = await startHostControl(
+    home,
+    registry,
+    () => {
+      if (!available) {
+        refused++;
+        return null;
+      }
+      return {
+        port: 7434,
+        version: {
+          version: '0.4.37',
+          protocol: { ...PROTOCOL_VERSION, minor: options.minor ?? PROTOCOL_VERSION.minor },
+        },
+      };
+    },
+    undefined,
+    undefined,
+    daemon,
+  );
+  cleanup.push(stopControl);
+  const helper: Record<HelperVerb, HelperAnswer> = {
+    inspect: (attempt) =>
+      servicesResult(attempt, {
+        journal: 'absent',
+        actions: [],
+        daemon: 'running',
+        connector: 'running',
+      }),
+    stop: (attempt) => servicesResult(attempt),
+  };
+  /** Each helper run, with the channels the daemon had seen close by then. */
+  const helperCalls: Array<{
+    verb: HelperVerb;
+    attempt: string;
+    released: object[];
+    /** Whether the engine's newest channel was still open on its own side. */
+    attemptOpen: boolean;
+  }> = [];
+  /** Every channel the engine opened, for a review, an abandon or an attempt. */
+  const connections: HostConnection[] = [];
+  const capabilities = {
+    ...hostReleaseCapabilities('0.4.37'),
+    application: options.application ?? PROTOCOL_VERSION,
+  };
+  const exec = vi.fn(async (command: string) => {
+    if (command.includes('HOST_CAPABILITIES.json'))
+      return { code: 0, stdout: JSON.stringify(capabilities), stderr: '' };
+    const match = /--(inspect-shutdown|stop-services) --attempt ([0-9a-f-]{36})$/.exec(command);
+    if (!match) throw new Error(`Unexpected host command: ${command}`);
+    const verb: HelperVerb = match[1] === 'stop-services' ? 'stop' : 'inspect';
+    helperCalls.push({
+      verb,
+      attempt: match[2]!,
+      released: [...daemon.released],
+      attemptOpen: connections.at(-1)?.state === 'ready',
+    });
+    const answer = helper[verb](match[2]!);
+    if (answer === 'lost') return { code: -1, stdout: '', stderr: '/private/path SECRET' };
+    return { code: 0, stdout: JSON.stringify(answer), stderr: '' };
+  });
+  // A local transport opens the private socket under PUDDLE_HOME.
+  vi.stubEnv('PUDDLE_HOME', home);
+  cleanup.push(() => vi.unstubAllEnvs());
+  const transport: Transport = {
+    kind: 'local',
+    label: 'fixture-host',
+    exec,
+    openChannel: () => connect(ipcPath(home, 'host')),
+    readFile: vi.fn(async (path: string) =>
+      path.endsWith('/supervisor')
+        ? options.marker === undefined
+          ? 'systemd\n'
+          : options.marker
+        : null,
+    ),
+    copyTo: async () => {
+      throw new Error('Not used');
+    },
+    dispose() {},
+  };
+  const authority = new HostConnection(transport);
+  cleanup.push(() => authority.close());
+  await authority.establish();
+  const engine = new FrontendShutdown(transport, authority, {
+    // Paces the engine's status reads; no test waits on it for time to pass.
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 1))),
+    connect: () => {
+      const connection = new HostConnection(transport);
+      connections.push(connection);
+      return connection;
+    },
+    ...options.engine,
+  });
+  cleanup.push(() => engine.settled());
+  return {
+    home,
+    daemon,
+    registry,
+    helper,
+    helperCalls,
+    exec,
+    /** Channels that reached the daemon's open, answered or refused. */
+    opens: () => create.mock.calls.length + refused,
+    stopControl,
+    transport,
+    authority,
+    engine,
+    setAvailable(value: boolean) {
+      available = value;
+    },
+    cleanup(close: () => void | Promise<void>) {
+      cleanup.push(close);
+    },
+  };
+}

@@ -38,8 +38,10 @@ export interface RunningFrontend {
 export interface DaemonLease {
   /** Re-establish the attached daemon after the SSH connection itself recovers. */
   ensureRunning(): Promise<void>;
-  /** Cleanly stop the daemon before closing the frontend's SSH connection. */
-  stop(): Promise<void>;
+  /** Cleanly stop the daemon before closing the frontend's SSH connection. True once it exited. */
+  stop(): Promise<boolean>;
+  /** Shut down on request: ensureRunning refuses from now on (28.57). */
+  suspend(): void;
 }
 
 export interface DaemonEndpoint {
@@ -92,7 +94,7 @@ export async function ensureDaemon(
   let selectedStarted = false;
   if (!inspection && (await hasPersistentHostInstallation(transport))) {
     logger.info(`starting the selected puddled service on ${transport.label}`);
-    inspection = await startInstalledDaemonForInspection(transport, startTimeoutMs);
+    inspection = await startInstalledDaemonForInspection(transport, startTimeoutMs, logger);
     selectedStarted = true;
   }
   const install = async () => {

@@ -1,6 +1,6 @@
 # Shut down: acceptance
 
-Status: P1a and P1b built (2026-12-08). P1c and P1d are not built, so nothing offers the action yet. Design: [`docs/roadmap/shutdown.md`](../roadmap/shutdown.md). Branch: `chat-mode`.
+Status: P1a, P1b and P1c built (2026-12-08). P1d is not built, so nothing offers the action yet. Design: [`docs/roadmap/shutdown.md`](../roadmap/shutdown.md). Branch: `chat-mode`.
 
 This document records what actually shipped and how it was verified. Each part updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour.
 
@@ -10,7 +10,7 @@ This document records what actually shipped and how it was verified. Each part u
 | --- | --- | --- | --- |
 | P1a the live daemon reviews and stops sessions | done | unit, host-control socket and in-process daemon tests in WSL (Linux), see Automated coverage | `shared/src/api/connection/host-shutdown.ts`, `connection-auth.ts`, `ws/messages.ts`, `shared/src/node/host-control.ts` (`hostShutdown`), `daemon/src/host/shutdown/review.ts`, `attempt.ts`, `security/control.ts`, `runtime/lifecycle/launcher.ts` (`fence`), `runtime/transport/connections.ts`, `ws/gateway.ts`, `daemon.ts` |
 | P1b the helper stops and restores services | done | unit tests with an injected service-manager runner, and the pinned helper built as it ships against a scripted `systemctl` on PATH, all in temporary homes in WSL (Linux), see Automated coverage | `daemon/src/host/shutdown/services.ts`, `targets.ts`, `exclusion.ts`, `journal.ts`, `restore.ts`, `host/installation/entry.ts`, `host/installation/action-writer.ts` (`skip`, `withdraw`), `host/startup/daemon.ts`, `shared/src/api/connection/host-shutdown.ts` (helper output) |
-| P1c the CLI engine and the frontend route | not built | | |
+| P1c the CLI engine and the frontend route | done | unit tests and a real private host-control socket with the daemon half faked, the helper scripted through an injected transport, and the route through a real UI server, all in temporary homes in WSL (Linux), see Automated coverage | `cli/src/lib/host/shutdown/engine.ts`, `attempt.ts`, `helper.ts`, `progress.ts`, `review.ts`, `cli/src/lib/serve/shutdown.ts`, `serve/ui-server.ts` (`/frontend/status`), `connection/attached-daemon.ts` (`suspend`, `stop`), `connection/start.ts`, `connect.ts`, `installation/host/start.ts` (restore log), `shared/src/node/host-control.ts` (`pause`, `resume`), `shared/src/api/connection/host-shutdown.ts` (`frontendShutdownPostSchema`), `daemon/src/host/shutdown/attempt.ts` (abandon rule) |
 | P1d the dialog, the stopped strip and the entries | not built | | |
 | P2 stop start at boot or login | not built, only if the owner asks | | |
 | P3 other frontends stop retrying | not built | | |
@@ -75,6 +75,17 @@ Whole run at `cf963328` (2026-12-08), after P1a, P1b and their review fixes, in 
 - `host/removal/coordinator-process.test.ts` uses the journal writer that P1b changed. Its failure is the host memory ledger refusing a second opener under load, raised while the removal guard takes the runtime controller claim. The file then passed alone, and the other removal, restoration and update journal files passed in the same run.
 - No node process was left in WSL afterwards.
 
+P1c (2026-12-08):
+
+- `cli/test/host/shutdown/engine.test.ts` (15 tests), against a real private host-control socket in a temporary home with the daemon half faked and every helper run scripted. The order test records, at the moment `--stop-services` runs, that the attempt's channel is still open on both sides and that the frontend's client is not yet paused, and that the client pauses only after the helper returned. Removing the channel's hold made it fail. Also: a browser that leaves before acceptance closes the channel and nothing is stopped, one attempt at a time and a reused attempt id, authority lost before acceptance, a preflight refusal before anything is sent, the review refined by the helper, a lost `--stop-services` reply observed once with `--inspect-shutdown` and never resent, a rejected `services-stopping` ending the attempt with no helper run, an incomplete sessions step running no services step, the daemon lost mid-attempt giving no detail, the SSH-attached stop through the suspended lease, `unsupported` for an older daemon, a `nohup` marker and an older helper, the probe resuming a paused client once, abandon, and the engine refusing to abandon its own attempt once its services step began.
+- `cli/test/serve/shutdown.test.ts` (6 tests), through a real UI server: exact Origin and browser authority, strict bodies and queries, 202 only after acceptance and progress then served from memory, a browser closing before acceptance leaving nothing stopped, one mutation at a time, a thrown private path answered 503 without detail, the daemon lost mid-attempt answered 503 without detail, abandon through the route, and the `/frontend/status` fields with `?probe=1` only when asked.
+- `cli/test/host/shutdown/progress.test.ts` and `helper.test.ts`: the progress mapping (helper refusals, lost and unconfirmed stops, an incomplete sessions step) and the helper's bounds (capability gate, exit code, output size, attempt id match). Both were written after their code.
+- `cli/test/connection/attached-suspend.test.ts` (2 tests): a suspended attached daemon is never started again and answers `daemon_unreachable`. `selected-start.test.ts` gains the restore log: `restored` and `failed` are logged, and `none`, `not_needed`, oversized and unparsable output are not.
+- `shared/test/host-shutdown.test.ts` gains `HostControlClient.pause` (no channel opened while paused, through the timer or a transport change, one explicit establish still allowed, resume opening one) and the abandon body.
+- `daemon/test/host/shutdown/attempt.test.ts` gains "refuses abandon from another channel once the services step began".
+
+Runs (WSL, 2026-12-08): the changed and new CLI files, 8 files and 66 tests passed. Neighbours `cli test/serve`, `test/host`, `test/connection`, `test/auth` and `installation/upgrade.test.ts`, 28 files and 183 tests passed. `test/installation/host` and `daemon-upgrade.test.ts`, 10 files and 127 tests passed. `daemon test/host/shutdown/`, 7 files and 80 tests passed. `shared/test/host-shutdown.test.ts`, 11 tests passed. The engine and route files also passed three runs in a row. `S typecheck` and `S lint` exit 0.
+
 ## Manual acceptance
 
 To be run once P1d offers the action. Each run uses a test home and test sessions, never the owner's working sessions.
@@ -91,5 +102,8 @@ To be run once P1d offers the action. Each run uses a test home and test session
 - The connector `stopped` value is never produced by the daemon's review, which cannot tell a stopped connector from an absent one without a service manager. The helper (P1b) can.
 - No real systemd or launchd was driven by the helper. Every supervisor command in P1b's tests is scripted, so the exact output of a real `systemctl show` or `launchctl`, a real connector socket going silent and a real daemon releasing its controller claim on exit are not exercised. Manual scripts 1, 2 and 4 cover them.
 - A restore after a lost daemon start reply: `--start-daemon` then fails before the restore, and the next start refuses a running daemon, so the connector stays stopped until the next boot or login. Not exercised.
-- A helper interrupted between the two stops sends nothing more, so its connector stays stopped while the daemon runs until another shut down carries the restore or the daemon is started explicitly. Tested only through the carry. P1c should offer the restore when it observes such an attempt.
-- Everything in P1c and P1d, and every manual script above.
+- A helper interrupted between the two stops sends nothing more, so its connector stays stopped while the daemon runs until another shut down carries the restore or the daemon is started explicitly. Tested only through the carry. P1c reports this connector as stopped beside the daemon's reason in the progress, and offers no separate restore.
+- P1c's route is not exercised end to end. The isolated end-to-end harness runs a real `puddled` under a `nohup` marker, where the route is `unsupported`, and a test that stops real services is not allowed. No real systemd, launchd or SSH-attached host was stopped through the engine. Manual scripts 1 to 4 cover them.
+- The engine's own client keeps reconnecting once a second while the helper runs and the daemon is gone. It is bounded by the attempt but was not measured.
+- The restore log lines were checked only through scripted `--start-daemon` output.
+- Everything in P1d, and every manual script above.

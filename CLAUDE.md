@@ -80,7 +80,8 @@ packages/
 │   ├── src/lib/auth/    # connection authority, host-only inspection and protected launcher IPC
 │   ├── src/lib/connection/ # attach, frontend lifecycle, daemon connection and compatibility handshake
 │   ├── src/lib/installation/ # bootstrap, releases, component versions, upgrades and removal
-│   ├── src/lib/host/    # host-side file-manager and remote-registration controls
+│   ├── src/lib/host/    # host-side file-manager, remote-registration and update controls, and
+│   │                    # shutdown/: the Shut down engine behind /frontend/shutdown (serve/shutdown.ts)
 │   ├── src/lib/transport/ + serve/ # local/SSH transport and browser gateway integrations
 │   └── scripts/build.mjs   # esbuild bundle + embeds both installers + copies web assets into dist/
 └── desktop/   # @puddle-code/desktop (private): the Electron shell — a thin main process calling

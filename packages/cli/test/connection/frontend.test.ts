@@ -119,7 +119,13 @@ describe('SSH daemon lifetime fallback', () => {
           authority: {} as import('../../src/lib/auth/connection-authority.js').HostConnection,
           bootstrapped: true,
           daemonLifetime: 'frontend',
-          lease: { async ensureRunning() {}, async stop() {} },
+          lease: {
+            async ensureRunning() {},
+            async stop() {
+              return true;
+            },
+            suspend() {},
+          },
         };
       },
     });

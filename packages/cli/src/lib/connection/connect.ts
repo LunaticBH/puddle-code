@@ -9,6 +9,7 @@ import { clientHome } from '../paths.js';
 import { startUiServer } from '../serve/ui-server.js';
 import { RemoteAccessControl } from '../host/remote-access.js';
 import { FrontendHostUpdates } from '../host/updates/frontend.js';
+import { FrontendShutdown } from '../host/shutdown/engine.js';
 import { openCallbackForward, openTunnel } from '../transport/tunnel.js';
 import { LocalTransport } from '../transport/local.js';
 import { SshTransport } from '../transport/ssh.js';
@@ -190,6 +191,11 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
       localSync: { file: join(clientHome(), 'local-sync.json') },
       remoteAccess: new RemoteAccessControl(ssh),
       hostUpdates: new FrontendHostUpdates(ssh, endpoint.authority),
+      shutdown: new FrontendShutdown(
+        ssh,
+        endpoint.authority,
+        endpoint.lease ? { lease: endpoint.lease } : {},
+      ),
     });
     uiResource = ui;
 
@@ -235,7 +241,9 @@ async function closeRemoteResources(
     () => ui?.close(),
     () => oauthForward?.(),
     () => endpoint?.authority.close(),
-    () => endpoint?.lease?.stop(),
+    async () => {
+      await endpoint?.lease?.stop();
+    },
     () => tunnel?.close(),
     () => ssh.dispose(),
   ];

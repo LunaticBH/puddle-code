@@ -97,7 +97,7 @@ it('starts the selected stopped daemon before staging an explicitly requested up
   f.exec.mockResolvedValueOnce({ code: 0, stdout: '', stderr: '' });
   const result = await upgradeDaemon(f.transport, { version: '0.4.1' });
   expect(result.to).toBe('0.4.1');
-  expect(mock.start).toHaveBeenCalledExactlyOnceWith(f.transport);
+  expect(mock.start).toHaveBeenCalledExactlyOnceWith(f.transport, undefined, expect.anything());
   expect(mock.update).toHaveBeenCalledExactlyOnceWith(f.transport, 'daemon', { version: '0.4.1' });
   expect(mock.install).not.toHaveBeenCalled();
 });
