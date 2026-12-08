@@ -242,6 +242,47 @@ export async function terminateFrontend(
   removeRecordWeActedOn(record);
 }
 
+/**
+ * `puddle kill`: stop each frontend in turn. A Windows frontend that cannot
+ * be proven is refused (terminateWindowsFrontend) rather than forced; that
+ * refusal is reported and the remaining frontends are still stopped, so
+ * `--all` never leaves the rest running because of one. Any refusal fails
+ * the command at the end; a single one keeps its own message and hint.
+ */
+export async function killFrontends(
+  victims: readonly FrontendRecord[],
+  logger: Logger,
+  terminate: (record: FrontendRecord) => Promise<void> = terminateFrontend,
+): Promise<void> {
+  const refused: Array<{ target: string; error: CliError }> = [];
+  for (const victim of victims) {
+    try {
+      await terminate(victim);
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error;
+      refused.push({ target: victim.target, error });
+      if (victims.length > 1) {
+        logger.warn(`could not stop the frontend for ${victim.target}: ${error.message}`);
+        if (error.hint !== undefined) logger.warn(`  hint: ${error.hint}`);
+      }
+      continue;
+    }
+    const where = victim.target === 'local' ? 'this machine' : victim.target;
+    logger.info(
+      victim.daemonLifetime === 'frontend'
+        ? `stopped the frontend for ${victim.target} — daemon data remains on ${where}; interrupted sessions can resume on the next launch`
+        : `stopped the frontend for ${victim.target} — sessions keep running on ${where}`,
+    );
+  }
+  if (refused.length === 0) return;
+  if (victims.length === 1) throw refused[0]!.error;
+  throw new CliError(
+    refused[0]!.error.code,
+    `could not stop ${refused.length} of ${victims.length} frontends: ${refused.map((r) => r.target).join(', ')}`,
+    'see the warnings above, then run: puddle list',
+  );
+}
+
 /** Test seams for terminateFrontend; production passes none. */
 export interface TerminateOptions {
   platform?: NodeJS.Platform;

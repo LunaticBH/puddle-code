@@ -38,6 +38,7 @@ import { runInstall, runRemove, runUpgrade } from './manage.js';
 import { runUpdates } from './management/updates.js';
 import {
   isFrontendChild,
+  killFrontends,
   killHint,
   launchDetached,
   spawnDetachedRefresh,
@@ -286,15 +287,7 @@ export async function run(command: Command): Promise<number> {
         }
         victims = live;
       }
-      for (const victim of victims) {
-        await terminateFrontend(victim);
-        const where = victim.target === 'local' ? 'this machine' : victim.target;
-        logger.info(
-          victim.daemonLifetime === 'frontend'
-            ? `stopped the frontend for ${victim.target} — daemon data remains on ${where}; interrupted sessions can resume on the next launch`
-            : `stopped the frontend for ${victim.target} — sessions keep running on ${where}`,
-        );
-      }
+      await killFrontends(victims, logger);
       return 0;
     }
 

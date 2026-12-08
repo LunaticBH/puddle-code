@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { terminateFrontend, type TerminateOptions } from '../../src/cli/detach.js';
+import { killFrontends, terminateFrontend, type TerminateOptions } from '../../src/cli/detach.js';
 import {
   isPidAlive,
   readFrontendRecord,
@@ -169,6 +169,51 @@ describe('terminateFrontend on Windows', () => {
     };
     await terminateFrontend(record(), seams);
     expect(calls).toEqual(['identity', 'refused', 'identity', 'force 4242']);
+  });
+});
+
+describe('puddle kill over several frontends', () => {
+  it('stops the rest when one Windows frontend cannot be proven, then fails', async () => {
+    const remote = record({ target: 'user@host', pid: 5151 });
+    const local = record();
+    writeFrontendRecord(remote);
+    writeFrontendRecord(local);
+    const unproven = world({ identity: [null], verified: false });
+    const proven = world({ exits: 'on-request' });
+    const warnings: string[] = [];
+    const infos: string[] = [];
+    const logger = { info: (m: string) => infos.push(m), warn: (m: string) => warnings.push(m) };
+    await expect(
+      killFrontends([remote, local], logger, (r) =>
+        terminateFrontend(r, r.target === 'user@host' ? unproven.seams : proven.seams),
+      ),
+    ).rejects.toMatchObject({
+      code: 'frontend_launch_failed',
+      message: 'could not stop 1 of 2 frontends: user@host',
+    });
+    // The unproven one was sent nothing and keeps its record; the other stopped.
+    expect(unproven.calls).toEqual(['identity', 'verified']);
+    expect(proven.calls).toEqual(['identity', 'shutdown \\\\.\\pipe\\puddle-launcher-test']);
+    expect(readFrontendRecord('user@host')?.pid).toBe(5151);
+    expect(readFrontendRecord('local')).toBeNull();
+    expect(warnings[0]).toContain('could not stop the frontend for user@host: cannot confirm');
+    expect(infos).toEqual([expect.stringContaining('stopped the frontend for local')]);
+  });
+
+  it('keeps a single refusal as it was', async () => {
+    const only = record();
+    writeFrontendRecord(only);
+    const unproven = world({ identity: [null], verified: false });
+    const warnings: string[] = [];
+    await expect(
+      killFrontends([only], { info: () => {}, warn: (m) => warnings.push(m) }, (r) =>
+        terminateFrontend(r, unproven.seams),
+      ),
+    ).rejects.toMatchObject({
+      code: 'frontend_launch_failed',
+      message: 'cannot confirm that pid 4242 is the frontend for local',
+    });
+    expect(warnings).toEqual([]);
   });
 });
 
