@@ -9,7 +9,35 @@ export interface ServiceObservation extends ServiceTarget {
   controlGroup: string | null;
 }
 
-/** Select an available user manager without relying on the daemon installer marker. */
+/**
+ * A host's supervision: a POSIX user service manager, or on Windows the
+ * resident supervisor (stage 4 plan, S4-8), which is no service manager and
+ * is reached over its proven pipe, never through a command.
+ */
+export type HostSupervision =
+  Pick<ServiceTarget, 'kind' | 'domain'> | { kind: 'windows'; domain: null };
+
+/**
+ * inspectHostServiceManager, with Windows answered as kind `windows`
+ * without running anything: no `systemctl` or `launchctl` exists there.
+ */
+export async function inspectHostSupervision(
+  home: string,
+  options: {
+    platform?: NodeJS.Platform;
+    uid?: number;
+    run?: CompilationCommandRunner;
+  } = {},
+): Promise<HostSupervision> {
+  if ((options.platform ?? process.platform) === 'win32') return { kind: 'windows', domain: null };
+  return inspectHostServiceManager(home, options);
+}
+
+/**
+ * Select an available user manager without relying on the daemon installer
+ * marker. On Windows (inspectHostSupervision) there is none: the flows that
+ * reach this (managed updates, removal) are refused there before it.
+ */
 export async function inspectHostServiceManager(
   home: string,
   options: {
@@ -19,6 +47,10 @@ export async function inspectHostServiceManager(
   } = {},
 ): Promise<Pick<ServiceTarget, 'kind' | 'domain'>> {
   const platform = options.platform ?? process.platform;
+  if (platform === 'win32')
+    throw new Error(
+      'Windows hosts are supervised by the resident supervisor, not a service manager',
+    );
   const kind = platform === 'linux' ? 'systemd' : platform === 'darwin' ? 'launchd' : null;
   const uid = options.uid ?? process.getuid?.();
   if (!kind || uid === undefined) throw new Error('No supported independent supervisor');

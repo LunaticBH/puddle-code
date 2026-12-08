@@ -12,6 +12,7 @@ import { executeUpdateRecovery } from '../recovery/worker/execute.js';
 import { startUpdateRecoveryWorker } from '../recovery/worker/supervisor.js';
 import { runHostInstallationEntry } from '../../host/installation/entry.js';
 import { watchUpdateParticipation } from '@puddle/shared/node/host-control';
+import { refuseWindowsWorker } from './windows.js';
 
 declare const __PUDDLED_VERSION__: string | undefined;
 const version =
@@ -26,6 +27,9 @@ const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === '--version') {
   console.log(`puddle host updater ${version}`);
 } else if (!(await runHostInstallationEntry(args, fileURLToPath(import.meta.url)))) {
+  // No update worker or offline continuation exists on Windows hosts (stage 4
+  // plan, S4-8): managed host updates are refused there before any operation.
+  if (process.platform === 'win32') refuseWindowsWorker(args);
   if (
     (args.length !== 4 &&
       !(

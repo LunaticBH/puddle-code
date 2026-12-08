@@ -74,6 +74,8 @@ function fixture(selected = true) {
     throw new Error('Recovery must not dispatch');
   });
   const coordinator = new HostUpdateCoordinator({
+    // A POSIX host: Windows hosts refuse every mutation (S4-8).
+    platform: 'linux',
     home,
     operations: store,
     inspection: {

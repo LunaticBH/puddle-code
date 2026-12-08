@@ -15,6 +15,7 @@ import { readUpdateWorker } from '../../updates/worker/supervisor.js';
 import { requireEndedUpdateRecoveryWorkers } from '../../updates/recovery/worker/records.js';
 import { supervisorCommand } from '../services.js';
 import { inspectStartupHuddles } from './huddles.js';
+import { startSelectedWindowsDaemon, type WindowsStartupSeams } from './windows.js';
 import {
   requireSelectedDaemonExecutable,
   serviceDefinitionDigest,
@@ -36,8 +37,14 @@ export async function startSelectedDaemon(
     uid?: number;
     definitionPath?: string;
     run?: CompilationCommandRunner;
+    /** Windows only: seams of the resident supervisor branch (windows.ts). */
+    windows?: WindowsStartupSeams;
   } = {},
 ): Promise<void> {
+  // A Windows host has no user service manager: its resident supervisor
+  // starts the daemon (stage 4 plan, S4-8). POSIX below is unchanged.
+  if ((options.platform ?? process.platform) === 'win32')
+    return startSelectedWindowsDaemon(home, releasePath, options.windows);
   const claims: Array<{ release(): void }> = [];
   let installation: ReturnType<typeof acquireInstallationLock> | undefined;
   try {

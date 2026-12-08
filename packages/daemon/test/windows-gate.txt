@@ -73,6 +73,8 @@ packages/daemon/test/host/removal/startup.test.ts
 packages/daemon/test/host/services.test.ts
 packages/daemon/test/host/startup/posix-invariance.test.ts
 packages/daemon/test/host/startup/posix-supervision-invariance.test.ts
+packages/daemon/test/host/startup/start-daemon-windows.test.ts
+packages/daemon/test/host/startup/windows.test.ts
 packages/daemon/test/host/supervision/inspection.test.ts
 packages/daemon/test/host/supervision/removed.test.ts
 packages/daemon/test/host/supervision/stopped.test.ts
@@ -317,6 +319,7 @@ packages/daemon/test/supervision/windows/supervisor-windows.test.ts
 packages/daemon/test/supervision/windows/supervisor.test.ts
 packages/daemon/test/updates/catalogue/inventory.test.ts
 packages/daemon/test/updates/catalogue/releases.test.ts
+packages/daemon/test/updates/coordinator-windows.test.ts
 packages/daemon/test/updates/coordinator.test.ts
 packages/daemon/test/updates/maintenance/pause.test.ts
 packages/daemon/test/updates/preflight/capacity.test.ts

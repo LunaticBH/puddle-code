@@ -70,6 +70,8 @@ it('starts the selected service with the same systemctl and launchctl argv', asy
     manager.domain = domain;
     const commands: CompilationCommand[] = [];
     await startSelectedDaemon(HOME, RELEASE, {
+      // Named, so the run on a Windows test machine takes the POSIX branch it pins (S4-8).
+      platform: kind === 'systemd' ? 'linux' : 'darwin',
       uid: 501,
       definitionPath: '/Users/alice/Library/LaunchAgents/dev.puddle.puddled.plist',
       run: async (command) => {

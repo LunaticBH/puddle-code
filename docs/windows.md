@@ -121,7 +121,13 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    to it. It restarts the connector with the same backoff, and after giving up waits until remote
    access is enabled again. Starts go task → WMI `Win32_Process.Create` (which escapes the caller's
    job object) → a detached child (local only); a task run Task Scheduler refuses (no desktop
-   session) counts as not run, so WMI follows at once. The marker is `task`; `detached` records a home whose task could not be
+   session) counts as not run, so WMI follows at once. A start whose outcome is uncertain (the task
+   ran or WMI answered, but no supervisor came up) stops there and is never retried.
+   `host-update.mjs --start-daemon` needs one of the two markers below and takes the POSIX helper's
+   claims, the install lock and its fences. It sends one `start-daemon` to a supervisor that reports
+   its daemon stopped, or makes one start in this order when no supervisor runs. Managed host
+   updates, their offline continuation and the removal actions are refused on Windows hosts. The
+   marker is `task`; `detached` records a home whose task could not be
    registered. Stops send the `shutdown` control request, wait for the supervisor and daemon pids,
    and force only processes whose command line is that home's `windows-supervisor.mjs` or versioned
    `puddled.mjs`. Removal disables the connector, unregisters the task, stops and deletes. After a

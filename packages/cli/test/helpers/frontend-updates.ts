@@ -65,6 +65,9 @@ export async function frontendUpdatesFixture(
   });
   const coordinator = new HostUpdateCoordinator({
     home: f.home,
+    // A scripted POSIX coordinator on every test OS: a Windows host answers
+    // every mutation `unsupported` (stage 4 plan, S4-8).
+    platform: 'linux',
     operations: f.store,
     inspection: { inspect },
     installedRuntime: () => f.capabilities.runtime,
