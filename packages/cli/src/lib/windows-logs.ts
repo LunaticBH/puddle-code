@@ -13,8 +13,8 @@ import { CliError } from './types.js';
  * `logs\supervisor.log` and its daemon's output to `logs\puddled.out.log`,
  * each moved aside to `<file>.1` past 10 MiB when it is opened (stage 4
  * plan, S4-7): a tail shorter than 200 lines continues from that rotated
- * copy, and a followed file that shrinks was rotated and is read again from
- * its start.
+ * copy, and a followed file that shrinks or is replaced was rotated: the end
+ * it gained in `<file>.1` is printed, then the new file from its start.
  */
 
 const SESSION_TAIL_BYTES = 262_144;
@@ -92,14 +92,22 @@ function readRange(file: string, start: number, end: number): Buffer {
 export function lastLines(file: string, size: number, count: number): string {
   const chunk = 64 * 1024;
   let start = size;
-  let text = '';
+  // Bytes, decoded once at the end: a chunk boundary may fall inside a
+  // multibyte character, and decoding each chunk alone would print U+FFFD.
+  const chunks: Buffer[] = [];
+  let newlines = 0;
   while (start > 0) {
     const from = Math.max(0, start - chunk);
-    text = readRange(file, from, start).toString('utf8') + text;
+    const data = readRange(file, from, start);
+    chunks.push(data);
+    for (const byte of data) if (byte === 0x0a) newlines += 1;
     start = from;
     // One more newline than lines: the last line's terminator.
-    if ((text.match(/\n/g)?.length ?? 0) > count) break;
+    if (newlines > count) break;
   }
+  // Only the earliest chunk's start can fall mid-character, and when more
+  // lines were read than asked for that partial first line is sliced off.
+  const text = Buffer.concat(chunks.reverse()).toString('utf8');
   const lines = text.split('\n');
   const trailing = lines.at(-1) === '' ? lines.pop() : undefined;
   return lines.slice(-count).join('\n') + (trailing === '' ? '\n' : '');
@@ -109,19 +117,40 @@ async function follow(
   files: Array<{ file: string; offset: number }>,
   opts: LogsOptions,
 ): Promise<void> {
-  // Appends may end mid-character; each file keeps its own decoder.
-  const tracked = files.map((entry) => ({ ...entry, decoder: new StringDecoder('utf8') }));
+  // Appends may end mid-character; each file keeps its own decoder. The
+  // identity tells a rotation from growth even when the new file is
+  // already as long as the old offset.
+  const tracked: Followed[] = files.map((entry) => ({
+    ...entry,
+    identity: fileIdentity(entry.file),
+    decoder: new StringDecoder('utf8'),
+  }));
   let last = tracked.at(-1)!.file;
   while (!opts.signal?.aborted) {
     await sleep(FOLLOW_INTERVAL_MS);
     for (const entry of tracked) {
       let size: number;
+      let identity: string;
       try {
-        size = statSync(entry.file).size;
+        const stats = statSync(entry.file, { bigint: true });
+        size = Number(stats.size);
+        identity = `${stats.dev}:${stats.ino}`;
       } catch {
         continue; // Rotated away for a moment.
       }
-      if (size < entry.offset) entry.offset = 0;
+      const replaced = entry.identity !== undefined && identity !== entry.identity;
+      if (replaced || size < entry.offset) {
+        // Rotated: the supervisor renamed the file to `<file>.1` past 10 MiB.
+        // What the old file gained since the last poll (often the crash
+        // that caused the restart) is now at the end of that copy: print it,
+        // then start again from the new file's beginning with a fresh
+        // decoder, since a character split at the old end never continues.
+        const header = tracked.length > 1 && last !== entry.file;
+        if (drainRotated(entry, opts, header)) last = entry.file;
+        entry.offset = 0;
+        entry.decoder = new StringDecoder('utf8');
+      }
+      entry.identity = identity;
       if (size === entry.offset) continue;
       const data = readRange(
         entry.file,
@@ -134,4 +163,55 @@ async function follow(
       opts.write(entry.decoder.write(data));
     }
   }
+}
+
+interface Followed {
+  file: string;
+  offset: number;
+  /** `dev:ino` of the file being read, undefined until it exists. */
+  identity: string | undefined;
+  decoder: StringDecoder;
+}
+
+function fileIdentity(file: string): string | undefined {
+  try {
+    const stats = statSync(file, { bigint: true });
+    return `${stats.dev}:${stats.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Print what a rotated file gained after `entry.offset`, from its `<file>.1`
+ * copy, and flush the old decoder. Returns whether anything was printed. The
+ * copy is read only when it is the file that was followed (same identity),
+ * or, with no identity known, when it is at least as long as the offset; a
+ * truncated rather than rotated file has nothing to recover.
+ */
+function drainRotated(entry: Followed, opts: LogsOptions, header: boolean): boolean {
+  const rotated = `${entry.file}.1`;
+  let size = -1;
+  try {
+    const stats = statSync(rotated, { bigint: true });
+    const same =
+      entry.identity === undefined
+        ? stats.size >= BigInt(entry.offset)
+        : `${stats.dev}:${stats.ino}` === entry.identity;
+    if (same) size = Number(stats.size);
+  } catch {
+    // No rotated copy: nothing to recover.
+  }
+  let text = '';
+  for (let offset = entry.offset; offset < size;) {
+    const data = readRange(rotated, offset, Math.min(size, offset + FOLLOW_CHUNK_BYTES));
+    if (data.length === 0) break;
+    offset += data.length;
+    text += entry.decoder.write(data);
+  }
+  text += entry.decoder.end();
+  if (text === '') return false;
+  if (header) opts.write(`\n==> ${entry.file} <==\n`);
+  opts.write(text);
+  return true;
 }

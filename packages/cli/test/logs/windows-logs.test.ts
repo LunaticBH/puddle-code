@@ -1,4 +1,12 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -102,6 +110,44 @@ describe('puddle logs on a Windows host, without tail or journald', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('prints the lines a followed log gained just before it was rotated', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const dir = home();
+      const file = join(dir, 'logs', 'puddled.out.log');
+      writeFileSync(file, 'old\n');
+      const abort = new AbortController();
+      let out = '';
+      const following = showWindowsLogs(dir, {
+        follow: true,
+        signal: abort.signal,
+        write: (chunk) => (out += chunk),
+      });
+      // Between two polls: the crash lines land, then the restart rotates.
+      appendFileSync(file, 'crash é\n');
+      renameSync(file, `${file}.1`);
+      writeFileSync(file, 'new\n');
+      await vi.advanceTimersByTimeAsync(600);
+      expect(out.endsWith('old\ncrash é\nnew\n')).toBe(true);
+      abort.abort();
+      await vi.advanceTimersByTimeAsync(600);
+      await following;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a multibyte character whole across a 64 KiB read boundary', () => {
+    const dir = home();
+    const file = join(dir, 'wide.log');
+    // Two-byte characters from byte 2, so the boundary 64 KiB before the
+    // end (byte 14469) falls inside one of them.
+    const wide = 'é'.repeat(40_000);
+    writeFileSync(file, `a\n${wide}\nz\n`);
+    expect(statSync(file).size).toBe(80_005);
+    expect(lastLines(file, statSync(file).size, 2)).toBe(`${wide}\nz\n`);
   });
 
   it('reads lines from the end of a large log, keeping a missing final newline missing', () => {
