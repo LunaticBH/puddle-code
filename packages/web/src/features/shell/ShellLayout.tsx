@@ -47,6 +47,9 @@ import { NewProjectDialog } from '../dashboard/NewProjectDialog';
 import { CommandPalette } from '../palette/CommandPalette';
 import { HotkeysHost } from './HotkeysHost';
 import { ConnectionBanner } from './ConnectionBanner';
+import { ShutdownHost } from '../host-shutdown/ShutdownHost';
+import { openShutdown } from '../host-shutdown/dialog-store';
+import { useShutdownOffered } from '../host-shutdown/queries';
 import { ProfilePanel } from '../profile/ProfilePanel';
 import { useCurrentProfileId } from '../profile/profile-store';
 import { NewSessionProvider, useNewSession } from './new-session-context';
@@ -149,6 +152,7 @@ function HomeButton() {
   const host = useHostInfo();
   const patchConfig = usePatchConfig();
   const [editing, setEditing] = useState(false);
+  const shutdownOffered = useShutdownOffered();
   const label = hostLabel(host.data);
 
   const commit = (value: string) => {
@@ -208,6 +212,7 @@ function HomeButton() {
         pending={patchAppearance.isPending || !profileId}
         custom={customHostColourSupported(protocol)}
         onUpdates={() => openSettings('host')}
+        onShutdown={shutdownOffered ? openShutdown : undefined}
       />
     </ContextMenu>
   );
@@ -414,6 +419,7 @@ function ShellBody() {
       {/* Bottom-anchored, like the workspace's resume banner. */}
       <StorageBanner />
       <ConnectionBanner />
+      <ShutdownHost />
       <UpdateToast />
       <HostUpdateToast />
       <HostReleaseNotes />

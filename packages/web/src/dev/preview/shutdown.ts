@@ -1,0 +1,237 @@
+import {
+  frontendShutdownPostSchema,
+  frontendShutdownProgressSchema,
+  frontendShutdownReviewSchema,
+  profileSchema,
+  sessionSchema,
+  type FrontendShutdownProgress,
+  type HostShutdownOwner,
+  type Session,
+} from '@puddle/shared';
+import { profile, project, repo } from './data';
+
+/**
+ * Shut down in the UI preview (roadmap shutdown.md). Synthetic data only. A browser check picks
+ * a scenario before the page loads with `sessionStorage['puddle-preview-shutdown']`:
+ *
+ * - unset: the plain preview, where nothing is running and a shut down stops at once.
+ * - `review`: a working agent, an idle agent, a terminal with an agent hint, an armed huddle
+ *   and another profile's session. A shut down runs through its steps to Stopped.
+ * - `stopping`: as `review`, and the attempt stays at its Remote access step.
+ * - `incomplete`: two sessions are left running and the daemon is not stopped.
+ * - `incomplete-services`: the daemon stop is sent but not confirmed, remote access stays off.
+ * - `refused-<reason>`: the frontend refuses the attempt, read back from its progress.
+ * - `refusal-<refusal>`: the review itself refuses, as for an update or an earlier shut down.
+ * - `old-host` and `nohup`: a daemon below 28.57, and a frontend that cannot stop its daemon.
+ *
+ * `sessionStorage['puddle-preview-shutdown-delay']` sets how long the review takes (ms).
+ */
+const KEY = 'puddle-preview-shutdown';
+const scenario = () => sessionStorage.getItem(KEY) ?? '';
+const reviewDelay = () => Number(sessionStorage.getItem(`${KEY}-delay`) ?? 400);
+const sampled = () => scenario() !== '';
+
+const OTHER_PROFILE = '0000000008';
+const OTHER_PROJECT = '0000000009';
+export const otherProfile = profileSchema.parse({
+  id: OTHER_PROFILE,
+  name: 'Work',
+  branch_prefix: 'work/',
+  created_at: profile.created_at,
+});
+
+const live = (n: number, fields: Partial<Session>): Session =>
+  sessionSchema.parse({
+    id: `00000000-0000-4000-8000-0000000005${String(n).padStart(2, '0')}`,
+    project_id: project.id,
+    account_id: null,
+    worktree_path: repo.path,
+    base_branch: 'main',
+    branch: 'main',
+    separate_branch: false,
+    kind: 'agent',
+    agent_type: 'claude-code',
+    agent_session_ref: null,
+    title: null,
+    status: 'waiting_input',
+    skip_permissions: false,
+    created_at: profile.created_at,
+    updated_at: profile.created_at,
+    last_activity_at: profile.created_at,
+    ...fields,
+  });
+
+const SAMPLE = [
+  live(1, { title: 'Fix the flaky upload test', status: 'running' }),
+  live(2, { title: 'Draft the release notes' }),
+  live(3, {
+    kind: 'terminal',
+    agent_type: null,
+    title: 'Release checks',
+    status: 'running',
+    detected_agent_type: 'codex',
+  }),
+  live(4, {
+    kind: 'huddle',
+    agent_type: null,
+    huddle_id: '0123456789abcdef0123456789abcdef',
+    title: 'Nightly review',
+    status: 'running',
+  }),
+  live(5, { kind: 'terminal', agent_type: null, title: 'Dev server', status: 'running' }),
+  live(6, { title: 'Tidy the website copy', project_id: OTHER_PROJECT }),
+];
+
+/** The extra sessions a scenario shows. None in the plain preview. */
+export function shutdownSessions(): Session[] {
+  return sampled() ? SAMPLE : [];
+}
+
+export function shutdownProfiles() {
+  return sampled() ? [otherProfile] : [];
+}
+
+function owners(): HostShutdownOwner[] {
+  return shutdownSessions().map((session) => ({
+    session_id: session.id,
+    profile_id: session.project_id === OTHER_PROJECT ? OTHER_PROFILE : profile.id,
+    project_id: session.project_id,
+    kind: session.kind,
+    title: session.title,
+    status: session.status,
+    working:
+      session.kind === 'agent'
+        ? session.status === 'running'
+        : session.kind === 'terminal' && !!session.detected_agent_type,
+    agent_hint: session.detected_agent_type ?? null,
+    huddle_lifecycle: session.kind === 'huddle' ? 'armed' : null,
+    blocker: null,
+  }));
+}
+
+/** Set once a shut down proved the daemon stopped, until a probe finds it again. */
+let stoppedOnRequest = false;
+let abandoned = false;
+const attempts = new Map<string, { reads: number; scenario: string }>();
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const error = (status: number, code: string) =>
+  Response.json({ error: { code, message: code } }, { status });
+
+function review() {
+  const refusal = scenario().startsWith('refusal-') && !abandoned ? scenario().slice(8) : null;
+  return frontendShutdownReviewSchema.parse({
+    availability: refusal ? 'refused' : 'ready',
+    refusal,
+    pending_attempt_id:
+      refusal === 'shutdown_in_progress' ? '00000000-0000-4000-8000-000000000599' : null,
+    review_id: crypto.randomUUID(),
+    fingerprint: refusal ? '' : 'preview',
+    owners: refusal ? [] : owners(),
+    daemon_work: sampled()
+      ? { kernels: 1, programmes: 0, compilations: 2, terminals: 0 }
+      : { kernels: 0, programmes: 0, compilations: 0, terminals: 0 },
+    supervisor: 'systemd',
+    connector: sampled() ? 'running' : 'absent',
+    daemon_stop: 'service',
+  });
+}
+
+const PHASES: FrontendShutdownProgress['phase'][] = [
+  'stopping_sessions',
+  'stopping_connector',
+  'stopping_daemon',
+];
+
+function progress(id: string): FrontendShutdownProgress {
+  const attempt = attempts.get(id)!;
+  const reads = attempt.reads++;
+  const sessions = owners().map((owner) => ({
+    what: 'session' as const,
+    session_id: owner.session_id,
+  }));
+  const base = { attempt_id: id, stopped: [], not_stopped: [] };
+  if (attempt.scenario.startsWith('refused-'))
+    return frontendShutdownProgressSchema.parse({
+      ...base,
+      phase: 'refused',
+      not_stopped: [{ what: 'daemon', reason: attempt.scenario.slice(8) }],
+    });
+  if (attempt.scenario === 'stopping')
+    return frontendShutdownProgressSchema.parse({
+      ...base,
+      phase: 'stopping_connector',
+      stopped: sessions,
+    });
+  if (reads < PHASES.length)
+    return frontendShutdownProgressSchema.parse({ ...base, phase: PHASES[reads] });
+  if (attempt.scenario === 'incomplete')
+    return frontendShutdownProgressSchema.parse({
+      ...base,
+      phase: 'incomplete',
+      stopped: sessions.filter((item) => ![SAMPLE[1]!.id, SAMPLE[3]!.id].includes(item.session_id)),
+      not_stopped: [
+        { what: 'session', session_id: SAMPLE[1]!.id, reason: 'unconsented_work' },
+        { what: 'session', session_id: SAMPLE[3]!.id, reason: 'huddle_cleanup' },
+      ],
+    });
+  if (attempt.scenario === 'incomplete-services')
+    return frontendShutdownProgressSchema.parse({
+      ...base,
+      phase: 'incomplete',
+      stopped: [...sessions, { what: 'connector' }],
+      not_stopped: [{ what: 'daemon', reason: 'service_reply_lost' }],
+      connector_restore: 'pending',
+    });
+  stoppedOnRequest = true;
+  return frontendShutdownProgressSchema.parse({
+    ...base,
+    phase: 'stopped',
+    stopped: [
+      ...sessions,
+      ...(sampled() ? [{ what: 'connector' as const }] : []),
+      { what: 'daemon' as const },
+    ],
+  });
+}
+
+/** /frontend/status and /frontend/shutdown, or null for any other route. */
+export async function previewShutdown(
+  method: string,
+  url: URL,
+  body: unknown,
+): Promise<Response | null> {
+  // An older host and a nohup host: Shut down is offered on neither.
+  if (url.pathname === '/api/version' && scenario() === 'old-host')
+    return Response.json({ version: '0.4.0', protocol: { major: 28, minor: 56 } });
+  if (url.pathname === '/frontend/status' && method === 'GET') {
+    // A probe finds the preview's daemon answering again.
+    if (url.searchParams.get('probe') === '1') stoppedOnRequest = false;
+    return Response.json({
+      instance: '00000000-0000-4000-8000-000000000500',
+      refreshId: null,
+      upstream: stoppedOnRequest ? 'upstream_unavailable' : 'ready',
+      stopped_on_request: stoppedOnRequest,
+      daemon_stop: scenario() === 'nohup' ? 'unsupported' : 'service',
+    });
+  }
+  if (url.pathname !== '/frontend/shutdown') return null;
+  if (method === 'GET') {
+    const attempt = url.searchParams.get('attempt');
+    if (!attempt) {
+      await delay(reviewDelay());
+      return Response.json(review());
+    }
+    if (!attempts.has(attempt)) return error(404, 'shutdown_unknown');
+    return Response.json(progress(attempt));
+  }
+  if (method !== 'POST') return error(405, 'method_not_allowed');
+  const post = frontendShutdownPostSchema.parse(body);
+  if ('abandon' in post) {
+    abandoned = true;
+    return Response.json({ attempt_id: post.abandon });
+  }
+  attempts.set(post.attempt_id, { reads: 0, scenario: scenario() });
+  if (scenario().startsWith('refused-')) return error(409, 'shutdown_refused');
+  return Response.json({ attempt_id: post.attempt_id }, { status: 202 });
+}

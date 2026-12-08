@@ -6,6 +6,7 @@ import {
   Moon,
   MonitorCog,
   Plus,
+  Power,
   RefreshCw,
   Settings,
   Sun,
@@ -38,6 +39,8 @@ import { collectCommands, type PaletteCommand } from './commands';
 import { useCurrentProfileId, profileStore } from '../profile/profile-store';
 import { useSessionTitleRenderer } from '../profile/use-session-title';
 import { orderByDrag } from '../workspace/sessions/session-order';
+import { openShutdown } from '../host-shutdown/dialog-store';
+import { useShutdownOffered } from '../host-shutdown/queries';
 
 /** ⌘K palette: switch project/session, new project/agent/terminal, theme, settings (Phase 2). */
 export function CommandPalette({
@@ -62,6 +65,7 @@ export function CommandPalette({
   const sessions = useSessions(projectId);
   const renderTitle = useSessionTitleRenderer();
   const bindings = useHotkeyBindings();
+  const shutdownOffered = useShutdownOffered();
 
   // The ⌘K binding is the `palette.toggle` hotkey (customisable, SPEC §11).
   useEffect(() => registerHotkey('palette.toggle', () => setOpen((o) => !o)), []);
@@ -203,6 +207,15 @@ export function CommandPalette({
         run: () => triggerConnectionRefresh(),
       },
     );
+    if (shutdownOffered)
+      items.push({
+        id: 'shutdown',
+        group: 'Actions',
+        label: 'Shut down Puddle…',
+        icon: Power,
+        keywords: 'shut down stop daemon sessions host power off quit',
+        run: openShutdown,
+      });
     return [...items, ...collectCommands()];
     // `open`: registered sources describe the current moment (the focused
     // tab's chat or terminal view), so they are asked again on every open.
@@ -217,6 +230,7 @@ export function CommandPalette({
     onNewSession,
     onNewProject,
     renderTitle,
+    shutdownOffered,
   ]);
 
   const groups = useMemo(() => {

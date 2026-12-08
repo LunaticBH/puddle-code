@@ -16,6 +16,7 @@ import {
 import { previewCollection } from './collections';
 import { previewConversation, previewTranscriptReply } from './chat';
 import { patchProjectRequestSchema } from '@puddle/shared';
+import { previewShutdown, shutdownProfiles, shutdownSessions } from './shutdown';
 
 const json = (value: unknown) => Response.json(value);
 const unavailable = () =>
@@ -35,9 +36,14 @@ export async function previewRequest(
   path: string,
   body?: unknown,
 ): Promise<Response> {
+  // Counted for browser checks that prove a window makes no requests, such as a stopped one.
+  const counter = window as unknown as { __previewRequests?: number };
+  counter.__previewRequests = (counter.__previewRequests ?? 0) + 1;
   const url = new URL(path, 'http://preview');
   const route = url.pathname;
   const patch = typeof body === 'object' && body !== null ? body : {};
+  const shutdown = await previewShutdown(method, url, body);
+  if (shutdown) return shutdown;
   const collection = previewCollection(method, route, patch);
   if (collection) return collection;
   if (route === `/api/projects/${project.id}` && method === 'PATCH') {
@@ -101,7 +107,7 @@ export async function previewRequest(
     case '/api/release-notes':
       return json({ releases: [] });
     case '/api/profiles':
-      return json([profile]);
+      return json([profile, ...shutdownProfiles()]);
     case '/api/projects':
       return json([project]);
     case '/api/projects/catalogue':
@@ -121,7 +127,10 @@ export async function previewRequest(
         project_order: { [profile.id]: settings.projectOrder ?? [] },
       });
     case `/api/projects/${project.id}`:
-      return json({ project, sessions });
+      return json({
+        project,
+        sessions: [...sessions, ...shutdownSessions().filter((s) => s.project_id === project.id)],
+      });
     case '/api/repos':
       return json([repo]);
     case '/api/version':
@@ -133,8 +142,12 @@ export async function previewRequest(
         displayName: config.displayName,
         home: '/preview',
       });
-    case '/api/sessions':
-      return json(sessions);
+    case '/api/sessions': {
+      const scope = url.searchParams.get('project');
+      return json(
+        [...sessions, ...shutdownSessions()].filter((s) => !scope || s.project_id === scope),
+      );
+    }
     case '/api/accounts':
     case '/api/agents':
     case '/api/scratchpad':

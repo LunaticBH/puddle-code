@@ -67,6 +67,8 @@ packages/
 │   │                      # prompts/ (permission prompt card: answers sent once, never retried),
 │   │                      # attachments/ (files into uploads/, paths into the draft, never sent)
 │   ├── src/features/guide/ # public deployed-app /guide; edit guide.md for setup/upgrade instructions
+│   ├── src/features/host-shutdown/ # Shut down dialog, entries and stopped strip, with pure models
+│   │                     # (inventory, copy, progress, offer, stopped-store) beside their React wiring
 │   └── src/features/remote/ + mobile/ # remote account/pairing/settings + host-grouped project cards,
 │                                     # Files/Terminals workspace, session rail and touch terminal keys
 ├── remote-transport/ # standalone Noise XX + bounded encrypted framing (remote protocol 5)
@@ -484,6 +486,7 @@ supervised one.
 - TypeScript strict; no `any` without a comment justifying it.
 - Every REST/WS shape is a zod schema in `packages/shared`; daemon validates input, web imports the inferred types. Never define an API shape locally. The schemas are a versioned protocol: any wire-shape change bumps `PROTOCOL_VERSION` per `packages/shared/PROTOCOL.md` in the same commit (additive → minor, breaking → major).
 - Launcher compatibility and daemon-update approval share `cli/src/lib/connection/handshake.ts`, reached through host control/inspection before API access. Desktop and CLI supply confirmation callbacks; background CLI launches relay the prompt over private parent/child IPC. Cancellation, missing approval and `--no-upgrade` never update an older live daemon. Later HTTP/reconnect checks only verify; never add a second upgrader or bypass the host authority boundary.
+- Shut down (28.57, `docs/roadmap/shutdown.md`) is one deliberate action through local/SSH `/frontend/shutdown` and private host-wide control only, never `/api`, the connector or a profile lease. It is not a close path: never add a prompt, timer, setting or stop to closing a tab or window, Ctrl+C, `puddle kill` or `refresh`, or attached-daemon teardown. Sessions stop only through the reviewed stop with exact consent, stay stopped and never auto-resume. A stopped window suspends its socket and queries, and only Start or the visible 30 s probe reads again.
 - Host maintenance and runtime inspection gates use shared `supportsApplicationFeature` with a fixed introduction version. Keep current-major compatibility separate from that floor: a later major resets its minor but retains existing features. This check never grants authority or replaces the handshake.
 - Ordinary daemon bootstrap initialises the mandatory runtime default only when no runtime selector exists and the archive includes runtime support. Validate both executables, publish the initial runtime before the daemon and retain generations referenced by either selector after interruption. Preserve existing runtime pins; staged activation selects only explicitly reviewed components.
 - Bootstrap and staging verify/extract/hash the same private archive snapshot and share the bounded receipt writer. Stamp only newly extracted supported generations; never rewrite or retrospectively verify reused trees. Unchecked local archives retain `checksum_verified: false`. Preserve a durably receipted generation after later failure for retention/collection.

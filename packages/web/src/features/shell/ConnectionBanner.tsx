@@ -4,6 +4,10 @@ import { toast } from 'sonner';
 import { Button } from '../../components/ui/button';
 import { registerRefreshTrigger, refreshController } from '../../lib/transport/frontend-refresh';
 import { wsManager } from '../../lib/transport/ws';
+import { localFrontend } from '../host-shutdown/queries';
+import { hostStopped, useHostStopped } from '../host-shutdown/stopped';
+import { StoppedStrip } from '../host-shutdown/StoppedStrip';
+import { useShutdownDialog } from '../host-shutdown/dialog-store';
 
 /** A blip this short (the WS manager's own reconnect usually wins) shows nothing. */
 const LOST_GRACE_MS = 4000;
@@ -17,11 +21,17 @@ type Phase = 'hidden' | 'lost' | 'refreshing';
  * tunnel, restart the daemon if needed — after which this page reloads
  * itself. Also the registered target of the ⌘K "Refresh connection" command,
  * so a refresh can be driven while nominally connected too.
+ *
+ * It defers to Shut down (28.57): once the drop outlasts its grace, one status read of this
+ * window's own frontend tells a stopped host from a lost connection, and a stopped host shows
+ * the calm strip instead.
  */
 export function ConnectionBanner() {
   const [phase, setPhase] = useState<Phase>('hidden');
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+  const stopped = useHostStopped().phase === 'stopped';
+  const dialogOpen = useShutdownDialog().open;
 
   useEffect(() => {
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -36,7 +46,12 @@ export function ConnectionBanner() {
       if (graceTimer !== null || phaseRef.current !== 'hidden') return;
       graceTimer = setTimeout(() => {
         graceTimer = null;
-        if (phaseRef.current === 'hidden') setPhase('lost');
+        if (phaseRef.current !== 'hidden') return;
+        if (!localFrontend()) return setPhase('lost');
+        void hostStopped.confirmDrop().then((hostIsStopped) => {
+          if (!hostIsStopped && phaseRef.current === 'hidden' && !wsManager.isConnected())
+            setPhase('lost');
+        });
       }, LOST_GRACE_MS);
     });
     return () => {
@@ -59,6 +74,8 @@ export function ConnectionBanner() {
   // The ⌘K palette drives the same flow through the trigger registry.
   useEffect(() => registerRefreshTrigger(() => void refresh()), [refresh]);
 
+  // The open dialog already says so and offers Start: the strip waits for it to close.
+  if (stopped) return dialogOpen ? null : <StoppedStrip />;
   if (phase === 'hidden') return null;
   return (
     <div className="flex shrink-0 items-center gap-3 bg-elevated px-3 py-2">

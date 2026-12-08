@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Palette, Pencil, RefreshCw } from 'lucide-react';
+import { Palette, Pencil, Power, RefreshCw } from 'lucide-react';
 import { ColourPicker } from './colour-picker';
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from './ui/context-menu';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
@@ -13,6 +13,7 @@ export function IdentityMenuContent({
   custom = true,
   pending = false,
   onUpdates,
+  onShutdown,
 }: {
   kind: 'host' | 'profile';
   colour: string | null | undefined;
@@ -21,6 +22,8 @@ export function IdentityMenuContent({
   custom?: boolean;
   pending?: boolean;
   onUpdates?: () => void;
+  /** Shut down, offered only on a host where it applies. */
+  onShutdown?: () => void;
 }) {
   const [choosingColour, setChoosingColour] = useState(false);
   return (
@@ -40,6 +43,15 @@ export function IdentityMenuContent({
             <ContextMenuItem onSelect={onUpdates}>
               <RefreshCw />
               Host updates
+            </ContextMenuItem>
+          </>
+        )}
+        {onShutdown && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={onShutdown}>
+              <Power />
+              Shut down Puddle…
             </ContextMenuItem>
           </>
         )}

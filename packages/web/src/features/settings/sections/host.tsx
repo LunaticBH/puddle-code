@@ -11,6 +11,7 @@ import {
 } from '../../../lib/queries/queries';
 import { SectionTitle, SettingRow } from '../parts';
 import { HostUpdatesSection } from '../../host-updates/HostUpdatesSection';
+import { ShutdownSetting } from '../../host-shutdown/ShutdownEntries';
 
 function NumberSetting({
   label,
@@ -159,6 +160,7 @@ export function HostSection() {
           }
         />
       </SettingRow>
+      <ShutdownSetting />
     </div>
   );
 }
