@@ -3,9 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountUsageSchema, type Account, type AccountUsage } from '@puddle/shared';
+import {
+  accountUsageSchema,
+  profileSettingsSchema,
+  type Account,
+  type AccountUsage,
+} from '@puddle/shared';
 import type { AgentAdapter, AgentUsage, SubscriptionUsageRead } from '../../src/agents/adapter.js';
-import { loginChanged } from '../../src/agents/accounts/usage-reads.js';
+import { accountUsageReads, loginChanged } from '../../src/agents/accounts/usage-reads.js';
 import { BackgroundRefresh } from '../../src/agents/background-refresh.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
 import { createSubscriptionUsageProbe } from '../../src/agents/claude-code/usage-cli.js';
@@ -83,7 +88,11 @@ function gate<T>() {
 
 function app(
   adapter: AgentAdapter,
-  options: { now?: () => number; refreshed?: (account: Account) => void } = {},
+  options: {
+    now?: () => number;
+    refreshed?: (account: Account) => void;
+    historyFirstWaitMs?: number;
+  } = {},
 ) {
   const routes = new Hono();
   routes.route(
@@ -95,6 +104,9 @@ function app(
       adapters: new AdapterRegistry([adapter]),
       ...(options.now ? { now: options.now } : {}),
       ...(options.refreshed ? { usageRefreshed: options.refreshed } : {}),
+      ...(options.historyFirstWaitMs !== undefined
+        ? { historyFirstWaitMs: options.historyFirstWaitMs }
+        : {}),
     }),
   );
   return routes;
@@ -340,7 +352,11 @@ describe('account usage reads behind the history scan', () => {
     const time = clock();
     const hand = handAdapter(time);
     let refreshed = gate<void>();
-    const routes = app(hand.adapter, { now: time.now, refreshed: () => refreshed.resolve() });
+    const routes = app(hand.adapter, {
+      historyFirstWaitMs: 0,
+      now: time.now,
+      refreshed: () => refreshed.resolve(),
+    });
     const account = handAccount();
 
     const first = await timedRead(routes, account);
@@ -384,7 +400,11 @@ describe('account usage reads behind the history scan', () => {
     const time = clock();
     const hand = handAdapter(time);
     const refreshed: number[] = [];
-    const routes = app(hand.adapter, { now: time.now, refreshed: (a) => refreshed.push(a.id) });
+    const routes = app(hand.adapter, {
+      historyFirstWaitMs: 0,
+      now: time.now,
+      refreshed: (a) => refreshed.push(a.id),
+    });
     const account = handAccount();
     const { usage } = await timedRead(routes, account);
     expect(usage.subscription_state).toBe('refreshing');
@@ -411,7 +431,11 @@ describe('account usage reads behind the history scan', () => {
         },
       };
       const refreshed: number[] = [];
-      const routes = app(adapter, { now: time.now, refreshed: (a) => refreshed.push(a.id) });
+      const routes = app(adapter, {
+        historyFirstWaitMs: 0,
+        now: time.now,
+        refreshed: (a) => refreshed.push(a.id),
+      });
       const account = handAccount();
       await timedRead(routes, account);
       hand.scans[0]!.resolve(null);
@@ -438,7 +462,11 @@ describe('account usage reads behind the history scan', () => {
     const time = clock();
     const hand = handAdapter(time);
     const refreshed: number[] = [];
-    const routes = app(hand.adapter, { now: time.now, refreshed: (a) => refreshed.push(a.id) });
+    const routes = app(hand.adapter, {
+      historyFirstWaitMs: 0,
+      now: time.now,
+      refreshed: (a) => refreshed.push(a.id),
+    });
     const account = handAccount();
     const reads = await Promise.all(Array.from({ length: 5 }, () => timedRead(routes, account)));
     for (const { usage } of reads) expect(usage.subscription_state).toBe('refreshing');
@@ -452,5 +480,61 @@ describe('account usage reads behind the history scan', () => {
     });
     await new Promise((resolve) => setImmediate(resolve));
     expect(refreshed).toEqual([account.id]);
+  });
+});
+
+describe("an account's first usage read", () => {
+  const account: Account = {
+    id: 9,
+    profile_id: 'p',
+    agent_type: 'hand',
+    label: 'first',
+    config_dir: '/nowhere',
+    skip_permissions_default: false,
+    logged_in: true,
+    created_at: '2026-12-08T09:00:00Z',
+  };
+
+  function reads() {
+    const time = clock();
+    return accountUsageReads({
+      accounts: { get: () => account },
+      profiles: { getSettings: () => profileSettingsSchema.parse({}) },
+      paths: { profilesDir: '/nowhere' },
+      now: time.now,
+    });
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('waits at most 100 ms for its scan, then answers without it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const scan = gate<AgentUsage | null>();
+    const adapter = { ...claudeCode, usageStats: () => scan.promise } as AgentAdapter;
+    let answer: { value: AgentUsage | null } | undefined;
+    void reads()
+      .history(adapter, account)
+      .then((result) => (answer = result));
+    await vi.advanceTimersByTimeAsync(99);
+    expect(answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answer).toMatchObject({ value: null, at: null });
+  });
+
+  it('carries a scan that ends within the wait', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const totals: AgentUsage = {
+      input_tokens: 3,
+      output_tokens: 1,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      message_count: 1,
+    };
+    const adapter = { ...claudeCode, usageStats: async () => totals } as AgentAdapter;
+    const answer = reads().history(adapter, account);
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await answer).value).toEqual(totals);
   });
 });

@@ -15,6 +15,8 @@ export interface UsageReadDeps {
   /** Told when a background read ended with something new (the account change event). */
   usageRefreshed?: (account: Account) => void;
   now?: () => number;
+  /** How long an account's first read waits for its scan. Tests set 0: no wait at all. */
+  historyFirstWaitMs?: number;
 }
 
 /**
@@ -57,6 +59,7 @@ const usageKey = (account: Pick<Account, 'id' | 'created_at'>) =>
  */
 export function accountUsageReads(deps: UsageReadDeps) {
   const now = deps.now ?? Date.now;
+  const firstWaitMs = deps.historyFirstWaitMs ?? HISTORY_FIRST_WAIT_MS;
   const history = new BackgroundRefresh<AgentUsage | null>({
     successTtlMs: HISTORY_TTL_MS,
     failureTtlMs: HISTORY_FAILURE_TTL_MS,
@@ -100,11 +103,11 @@ export function accountUsageReads(deps: UsageReadDeps) {
       const key = usageKey(account);
       const before = history.read(key);
       const pending = history.refresh(key, async () => (await scan(account)) ?? null);
-      if (pending && before.value === undefined) {
+      if (pending && before.value === undefined && firstWaitMs > 0) {
         let timer: NodeJS.Timeout | undefined;
         await Promise.race([
           pending,
-          new Promise<void>((resolve) => (timer = setTimeout(resolve, HISTORY_FIRST_WAIT_MS))),
+          new Promise<void>((resolve) => (timer = setTimeout(resolve, firstWaitMs))),
         ]);
         clearTimeout(timer);
       }

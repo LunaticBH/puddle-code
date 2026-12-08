@@ -48,6 +48,8 @@ export interface AccountRouteDeps {
   usageRefreshed?: (account: Account) => void;
   /** The clock for usage ages and their times to live. Tests inject it. */
   now?: () => number;
+  /** How long an account's first usage read waits for its history scan. Tests set 0. */
+  historyFirstWaitMs?: number;
 }
 
 /**
