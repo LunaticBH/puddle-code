@@ -1,4 +1,4 @@
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { hostUpdateTerminal } from '@puddle/shared';
 import { ipcPath } from '@puddle/shared/node';
 import {
@@ -37,14 +37,34 @@ export interface WindowsStartupSeams {
   detached?: boolean;
 }
 
-/** Whether the home's host control pipe exists: only ENOENT says that no daemon serves it. */
-function hostPipeServed(home: string): Promise<boolean> {
+/** How long the host pipe probe may take before it counts as served. */
+const HOST_PIPE_PROBE_MS = 3000;
+
+export interface HostPipeProbeOptions {
+  /** net.connect by default. */
+  connect?: (path: string) => Socket;
+  timeoutMs?: number;
+}
+
+/**
+ * Whether the home's host control pipe exists: only ENOENT says that no
+ * daemon serves it. libuv keeps waiting while every instance of a pipe is
+ * busy, so the probe is bounded, and one that does not settle in time counts
+ * as served: startup then refuses rather than hold its claims and the
+ * install lock indefinitely, and a timeout is never read as absence.
+ */
+export function hostPipeServed(home: string, opts: HostPipeProbeOptions = {}): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = connect(ipcPath(home, 'host'));
+    const socket = (opts.connect ?? connect)(ipcPath(home, 'host'));
+    let settled = false;
     const settle = (served: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       socket.destroy();
       resolve(served);
     };
+    const timer = setTimeout(() => settle(true), opts.timeoutMs ?? HOST_PIPE_PROBE_MS);
     socket.once('connect', () => settle(true));
     socket.once('error', (err: NodeJS.ErrnoException) => settle(err.code !== 'ENOENT'));
   });
@@ -144,11 +164,16 @@ export async function startSelectedWindowsDaemon(
         throw new Error('The supervisor did not accept the daemon start; it is not retried');
       return;
     }
-    await (seams.startSupervisor ?? startWindowsSupervisor)(home, {
+    const started = await (seams.startSupervisor ?? startWindowsSupervisor)(home, {
       marker: marker as 'task' | 'detached',
       detached: seams.detached ?? false,
       env: seams.env ?? process.env,
     });
+    // A supervisor that came up after the observation above (its logon task,
+    // or a user) started nothing of ours: whether its daemon runs is unknown,
+    // and no start-daemon is sent to it automatically.
+    if (started === 'running')
+      throw new Error('A supervisor appeared during startup; inspect and retry');
   } finally {
     try {
       installation?.release();

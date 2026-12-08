@@ -1,8 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
-import type { SupervisorServiceAnswer, StartSupervisorOptions } from '@puddle/shared/node/platform';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import type { Socket } from 'node:net';
+import type {
+  SupervisorServiceAnswer,
+  StartSupervisorOptions,
+  SupervisorStart,
+} from '@puddle/shared/node/platform';
 import { atomicPrivateJson, privateDirectory } from '@puddle/shared/node';
 
 /**
@@ -38,7 +44,7 @@ vi.mock('@puddle/shared/node/host-control', async (importOriginal) => ({
 }));
 
 import { startSelectedDaemon } from '../../../src/host/startup/daemon.js';
-import type { WindowsStartupSeams } from '../../../src/host/startup/windows.js';
+import { hostPipeServed, type WindowsStartupSeams } from '../../../src/host/startup/windows.js';
 import { acquireHostClaim } from '../../../src/security/claims.js';
 import { acceptedCheckpointUpdate } from '../../helpers/update-checkpoint.js';
 
@@ -90,7 +96,7 @@ function fixture(marker: string | null = 'task') {
     daemon: supervisorAnswer({}) as SupervisorServiceAnswer,
     start: supervisorAnswer({ state: 'starting' }) as SupervisorServiceAnswer,
     served: false,
-    startSupervisor: async (): Promise<'task'> => 'task',
+    startSupervisor: async (): Promise<SupervisorStart> => 'task',
     /** Runs during the dispatch, to check the exclusion held then. */
     during: () => {},
   };
@@ -228,4 +234,72 @@ it('reads the selector again after asking the supervisor', async () => {
   });
   await expect(f.start()).rejects.toThrow('Selected daemon changed before startup');
   expect(f.asked).toEqual(['daemon']);
+});
+
+it('refuses when a supervisor appears between the observation and the start', async () => {
+  const f = fixture();
+  f.state.daemon = { kind: 'absent' };
+  f.state.startSupervisor = async () => 'running';
+  await expect(f.start()).rejects.toThrow(
+    'A supervisor appeared during startup; inspect and retry',
+  );
+  // Its daemon is never started a second way.
+  expect(f.asked).toEqual(['daemon']);
+  expect(f.starts).toHaveLength(1);
+  expect(lock.held).toBe(false);
+});
+
+describe('the host pipe probe', () => {
+  function socket() {
+    const fake = new EventEmitter() as Socket & { destroyed: boolean };
+    fake.destroyed = false;
+    fake.destroy = (() => {
+      fake.destroyed = true;
+      return fake;
+    }) as Socket['destroy'];
+    return fake;
+  }
+
+  it('reads only ENOENT as absent', async () => {
+    for (const [event, served] of [
+      [() => Object.assign(new Error('missing'), { code: 'ENOENT' }), false],
+      [() => Object.assign(new Error('busy'), { code: 'EBUSY' }), true],
+      [() => Object.assign(new Error('denied'), { code: 'EACCES' }), true],
+    ] as const) {
+      const fake = socket();
+      const probe = hostPipeServed(join(tmpdir(), 'puddle-probe-unused'), {
+        connect: () => fake,
+        timeoutMs: 60_000,
+      });
+      fake.emit('error', event());
+      expect(await probe).toBe(served);
+      expect(fake.destroyed).toBe(true);
+    }
+    const fake = socket();
+    const probe = hostPipeServed(join(tmpdir(), 'puddle-probe-unused'), {
+      connect: () => fake,
+      timeoutMs: 60_000,
+    });
+    fake.emit('connect');
+    expect(await probe).toBe(true);
+  });
+
+  it('counts a probe that never settles as served, never as absent', async () => {
+    vi.useFakeTimers();
+    try {
+      // A pipe whose instances are all busy: libuv keeps waiting, nothing is emitted.
+      const fake = socket();
+      const probe = hostPipeServed(join(tmpdir(), 'puddle-probe-unused'), {
+        connect: () => fake,
+        timeoutMs: 3000,
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await probe).toBe(true);
+      expect(fake.destroyed).toBe(true);
+      // A late error after the timeout changes nothing.
+      fake.emit('error', Object.assign(new Error('missing'), { code: 'ENOENT' }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
