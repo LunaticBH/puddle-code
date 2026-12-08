@@ -316,6 +316,74 @@ describe('WsManager', () => {
     expect(changed).toHaveBeenCalledOnce();
   });
 
+  it('routes the Shut down notices to their listeners', async () => {
+    const ws = await manager();
+    const notices = vi.fn();
+    const dispose = ws.onHostStopping(notices);
+    const socket = FakeWebSocket.instances[0]!;
+    socket.emit('open', {});
+    socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+    const attempt = crypto.randomUUID();
+    socket.emit('message', { data: JSON.stringify({ t: 'host-stopping', attempt_id: attempt }) });
+    socket.emit('message', {
+      data: JSON.stringify({ t: 'host-stopping-cancelled', attempt_id: attempt }),
+    });
+    expect(notices.mock.calls).toEqual([
+      [{ stopping: true, attempt_id: attempt }],
+      [{ stopping: false, attempt_id: attempt }],
+    ]);
+    dispose();
+    socket.emit('message', { data: JSON.stringify({ t: 'host-stopping', attempt_id: attempt }) });
+    expect(notices).toHaveBeenCalledTimes(2);
+    expect(ws.isConnected()).toBe(true);
+  });
+
+  it('opens no socket while suspended and reconnects once on resume', async () => {
+    const ws = await manager();
+    ws.onStatus(() => {});
+    const first = FakeWebSocket.instances[0]!;
+    first.emit('open', {});
+    first.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+    // The daemon stopped: a reconnect is already scheduled when the window learns it.
+    first.close();
+    ws.suspend();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    // A listener added while stopped does not open one either.
+    ws.onSessionsChanged(() => {});
+    ws.onHostUpdatesChanged(() => {});
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    ws.resume();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    ws.resume();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const second = FakeWebSocket.instances[1]!;
+    second.emit('open', {});
+    second.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+    expect(ws.isConnected()).toBe(true);
+  });
+
+  it('keeps a suspended socket closed when it drops, and resumes with the first backoff', async () => {
+    const ws = await manager();
+    ws.onStatus(() => {});
+    const first = FakeWebSocket.instances[0]!;
+    first.emit('open', {});
+    first.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+    ws.suspend();
+    first.close();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    ws.resume();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    // The new socket fails at once: the next try follows the initial backoff, not a grown one.
+    FakeWebSocket.instances[1]!.close();
+    vi.advanceTimersByTime(499);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
   it('authenticates first, then subscribes and attaches', async () => {
     const ws = await manager();
     const data: string[] = [];

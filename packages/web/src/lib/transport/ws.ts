@@ -59,6 +59,12 @@ export interface SessionsChangedEvent {
   project_ids: string[];
 }
 
+/** A Shut down announced its services step (`stopping`), or withdrew it. */
+export interface HostStoppingEvent {
+  stopping: boolean;
+  attempt_id: string;
+}
+
 export interface TerminalHandlers {
   /**
    * Called for both the initial replay chunk and live output. A replay that
@@ -168,6 +174,9 @@ export class WsManager {
   private readonly switchListeners = new Set<(e: SessionSwitchEvent) => void>();
   private readonly sessionsChangedListeners = new Set<(e: SessionsChangedEvent) => void>();
   private readonly hostUpdatesListeners = new Set<() => void>();
+  private readonly hostStoppingListeners = new Set<(e: HostStoppingEvent) => void>();
+  /** Set while this window shows the host stopped by Shut down: nothing reconnects. */
+  private suspended = false;
   private readonly connectionListeners = new Set<ConnectionListener>();
   private readonly readyListeners = new Set<() => void>();
   private readonly shellWaiters = new Map<
@@ -449,8 +458,34 @@ export class WsManager {
     return () => this.hostUpdatesListeners.delete(listener);
   }
 
+  /** Shut down notices (28.57): `stopping` true on host-stopping, false on its cancellation. */
+  onHostStopping(listener: (e: HostStoppingEvent) => void): () => void {
+    this.hostStoppingListeners.add(listener);
+    this.ensureConnected();
+    return () => this.hostStoppingListeners.delete(listener);
+  }
+
   isConnected(): boolean {
     return this.open;
+  }
+
+  /**
+   * The host was stopped by Shut down: no reconnection is scheduled or opened until
+   * `resume`, whatever listeners register meanwhile. An open socket is left as it is.
+   */
+  suspend(): void {
+    this.suspended = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+
+  /** The host answers again: reconnect once now, with the first backoff after it. */
+  resume(): void {
+    if (!this.suspended) return;
+    this.suspended = false;
+    this.backoff = INITIAL_BACKOFF_MS;
+    if (this.ws || this.reconnectTimer || !this.dependants()) return;
+    this.connect();
   }
 
   /** Report the terminal colours (14.1) — now, and again on every reconnect. */
@@ -470,6 +505,8 @@ export class WsManager {
     const socket = this.ws;
     this.ws = null;
     this.open = false;
+    // Another host was never stopped by this window's Shut down.
+    this.suspended = false;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.terminals.clear();
@@ -485,8 +522,23 @@ export class WsManager {
   }
 
   private ensureConnected(): void {
-    if (this.ws || this.reconnectTimer) return;
+    if (this.ws || this.reconnectTimer || this.suspended) return;
     this.connect();
+  }
+
+  /** Whether anything depends on the socket, so a dropped one is worth reopening. */
+  private dependants(): boolean {
+    return (
+      this.terminals.size > 0 ||
+      this.transcripts.size > 0 ||
+      this.statusListeners.size > 0 ||
+      this.notificationListeners.size > 0 ||
+      this.renameListeners.size > 0 ||
+      this.promptListeners.size > 0 ||
+      this.accountListeners.size > 0 ||
+      this.switchListeners.size > 0 ||
+      this.sessionsChangedListeners.size > 0
+    );
   }
 
   private connect(): void {
@@ -555,20 +607,10 @@ export class WsManager {
   }
 
   private scheduleReconnect(): void {
-    if (this.reconnectTimer) return;
+    // Suspended by Shut down: only `resume` opens the next socket.
+    if (this.reconnectTimer || this.suspended) return;
     // Nothing depends on the socket → let it stay down until something does.
-    if (
-      this.terminals.size === 0 &&
-      this.transcripts.size === 0 &&
-      this.statusListeners.size === 0 &&
-      this.notificationListeners.size === 0 &&
-      this.renameListeners.size === 0 &&
-      this.promptListeners.size === 0 &&
-      this.accountListeners.size === 0 &&
-      this.switchListeners.size === 0 &&
-      this.sessionsChangedListeners.size === 0
-    )
-      return;
+    if (!this.dependants()) return;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();
@@ -674,6 +716,11 @@ export class WsManager {
         break;
       case 'host-updates-changed':
         for (const listener of this.hostUpdatesListeners) listener();
+        break;
+      case 'host-stopping':
+      case 'host-stopping-cancelled':
+        for (const listener of this.hostStoppingListeners)
+          listener({ stopping: msg.t === 'host-stopping', attempt_id: msg.attempt_id });
         break;
       case 'transcript-changed':
         for (const handlers of [...(this.transcripts.get(msg.session)?.handlers ?? [])])
