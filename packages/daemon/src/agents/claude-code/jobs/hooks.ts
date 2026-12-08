@@ -1,3 +1,4 @@
+import { stableNodePath } from '../../stable-node.js';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, win32 } from 'node:path';
 import { atomicPrivateJson } from '@puddle/shared/node';
@@ -85,7 +86,7 @@ export function claudeShellCommand(
   file: string,
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
-  node: string = process.execPath,
+  node: string = stableNodePath(platform),
 ): string {
   return managedShellCommand(
     directory,
@@ -102,8 +103,8 @@ export function claudeShellCommand(
  * The settings entry for a Claude hook running the managed helper `file`.
  * POSIX: the shell-form command, unchanged. Windows: Claude Code's exec form,
  * `command` plus `args` spawned with no shell (Claude Code 2.1.139 and later;
- * the lifecycle floor is 2.1.238), naming the writer's Node and the Node
- * dispatcher, so no shell Claude may pick (Git Bash, PowerShell) parses it.
+ * the lifecycle floor is 2.1.238), naming the writer's stable Node (stableNodePath) and the
+ * Node dispatcher, so no shell Claude may pick (Git Bash, PowerShell) parses it.
  * Further managed hooks register through this and add their helper names to
  * `MANAGED_HOOK_HELPERS`.
  */
@@ -112,7 +113,7 @@ export function claudeHookEntry(
   file: string,
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
-  node: string = process.execPath,
+  node: string = stableNodePath(platform),
 ): ManagedHookEntry {
   if (platform !== 'win32')
     return { type: 'command', command: claudeShellCommand(directory, file, args, platform) };

@@ -11,6 +11,7 @@ import {
 import { basename, dirname, join, win32 } from 'node:path';
 import type { Environment } from '@puddle/shared/node/platform';
 import { encodedCommandRuns, windowsShellCommand } from './windows-hook-command.js';
+import { stableNodePath } from './stable-node.js';
 
 const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 const DISPATCHER = 'puddle-hooks-v1.sh';
@@ -127,7 +128,7 @@ export function managedHookCommand(directory: string, file: string, ...args: str
 /**
  * A shell-form command running `file` through a dispatcher: on POSIX the
  * long-standing quoted `/bin/sh` line, on Windows {@link windowsShellCommand}
- * running the Node twin on the writer's Node.
+ * running the Node twin on the writer's stable Node (stableNodePath).
  */
 export function managedShellCommand(
   directory: string,
@@ -136,7 +137,7 @@ export function managedShellCommand(
   file: string,
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
-  node: string = process.execPath,
+  node: string = stableNodePath(platform),
   env: Environment = process.env,
 ): string {
   if (platform !== 'win32')
@@ -159,7 +160,7 @@ export function managedHookEntry(
   file: string,
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
-  node: string = process.execPath,
+  node: string = stableNodePath(platform),
 ): ManagedHookEntry {
   return {
     type: 'command',

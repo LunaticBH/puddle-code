@@ -1,3 +1,4 @@
+import { stableNodePath } from '../stable-node.js';
 import {
   CLAUDE_NODE_DISPATCHER,
   installClaudeHookDispatcher as installHookDispatcher,
@@ -96,12 +97,12 @@ export interface ClaudeLiveUsage {
  * The status-line command: the Claude dispatcher running the helper. Claude
  * Code's status line has only a shell form, so on Windows this is the one
  * string cmd.exe, Windows PowerShell and Git Bash all run alike (see
- * `windowsShellCommand`), naming the writer's Node.
+ * `windowsShellCommand`), naming the writer's stable Node (stableNodePath).
  */
 export function claudeStatusLineCommand(
   configDir: string,
   platform: NodeJS.Platform = process.platform,
-  node: string = process.execPath,
+  node: string = stableNodePath(platform),
 ): string {
   return claudeShellCommand(configDir, HELPER_FILE, [], platform, node);
 }

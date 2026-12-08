@@ -1,3 +1,4 @@
+import { stableNodePath } from '../stable-node.js';
 import { prepareClaudeJob } from './jobs/launch.js';
 import {
   installClaudeHookDispatcher as installHookDispatcher,
@@ -62,7 +63,7 @@ export function installClaudeTurnHooks(
 export function refreshClaudeTurnHooks(
   configDir: string,
   platform: NodeJS.Platform = process.platform,
-  node: string = process.execPath,
+  node: string = stableNodePath(platform),
 ): void {
   if (platform !== 'win32') return;
   const settingsFile = join(configDir, 'settings.json');

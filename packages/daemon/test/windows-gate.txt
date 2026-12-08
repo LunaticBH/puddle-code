@@ -40,6 +40,7 @@ packages/daemon/test/agents/opencode/plugin.test.ts
 packages/daemon/test/agents/opencode/store.test.ts
 packages/daemon/test/agents/opencode/v2-selection.test.ts
 packages/daemon/test/agents/opencode/v2-turns.test.ts
+packages/daemon/test/agents/stable-node.test.ts
 packages/daemon/test/agents/windows-agent-paths.test.ts
 packages/daemon/test/agents/windows-hook-commands.test.ts
 packages/daemon/test/agents/windows-recognition.test.ts

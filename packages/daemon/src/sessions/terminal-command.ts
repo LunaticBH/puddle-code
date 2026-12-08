@@ -1,4 +1,5 @@
 import { resolveSpawn, setEnv, type Environment } from '@puddle/shared/node/platform';
+import { stableNodePath } from '../agents/stable-node.js';
 
 /** An explicit, one-shot programme before an ordinary interactive session shell. */
 export interface TerminalCommand {
@@ -147,9 +148,11 @@ const run = (step) => new Promise((resolve) => {
   .replace(/\n\s*/g, ' ');
 
 /**
- * `process.execPath -e RUN_WRAPPER <plan>`. The daemon always runs on a real
- * node.exe (the release bundles one), so the wrapper needs no file beside the
- * bundled daemon. Commands are resolved here, against the daemon's
+ * `<node> -e RUN_WRAPPER <plan>`, where `<node>` is the stable interpreter
+ * path (`stableNodePath`: `<home>\bin\current\bin\node.exe` when the writer
+ * runs from an installed release, else `process.execPath`). The daemon always
+ * runs on a real node.exe (the release bundles one), so the wrapper needs no
+ * file beside the bundled daemon. Commands are resolved here, against the daemon's
  * environment with the command's variables applied: npm shims become
  * `node <script>` and other batch files run through cmd.exe with strict
  * quoting, which throws `UnsafeCmdArgumentError` for an argument cmd.exe
@@ -183,7 +186,7 @@ function windowsRunWrapperSpawn(
     shell: step(shell, shellArgs),
   };
   return {
-    file: process.execPath,
+    file: stableNodePath('win32'),
     args: ['-e', RUN_WRAPPER, Buffer.from(JSON.stringify(plan), 'utf8').toString('base64')],
   };
 }
