@@ -82,6 +82,7 @@ packages/daemon/test/host/supervision/inspection.test.ts
 packages/daemon/test/host/supervision/removed.test.ts
 packages/daemon/test/host/supervision/stopped.test.ts
 packages/daemon/test/host/supervision/windows-marker.test.ts
+packages/daemon/test/host/supervision/windows/stop.test.ts
 packages/daemon/test/http/accounts-routes.test.ts
 packages/daemon/test/http/app.test.ts
 packages/daemon/test/http/compilation-routes.test.ts

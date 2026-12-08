@@ -4,6 +4,13 @@ import type { HostRemovalServiceReview, SupervisorResponseV2 } from '@puddle/sha
 import { digest } from '@puddle/shared/node';
 import { supervisorTaskAction, supervisorTaskName } from '@puddle/shared/node/platform';
 import { readSupervisorMarker, WINDOWS_SUPERVISOR_MARKERS } from '../../supervision/marker.js';
+import {
+  currentSupervisor,
+  sameSupervisor,
+  supervisorEnded as reviewedSupervisorEnded,
+  supervisorShutDown,
+  waitForProof,
+} from '../../supervision/windows/stop.js';
 import type { HostRemovalGuard } from '../guard.js';
 import type { ResolvedWindowsRemovalSeams } from './seams.js';
 import { exportRemovalTask, registerRemovalTask, unregisterRemovalTask } from './task.js';
@@ -122,20 +129,12 @@ export async function windowsRemovalSource(
 }
 
 /** The home's supervisor as it answers now: null when none serves its pipe. */
-async function supervisor(guard: HostRemovalGuard): Promise<SupervisorResponseV2 | null> {
-  const answer = await seams(guard).supervisor(guard.home, 'daemon');
-  if (answer.kind === 'absent') return null;
-  if (answer.kind !== 'proven') throw new Error(`The home's supervisor is ${answer.kind}`);
-  if (answer.reply.t !== 'supervisor')
-    throw new Error("The home's supervisor cannot report its daemon");
-  return answer.reply;
+function supervisor(guard: HostRemovalGuard): Promise<SupervisorResponseV2 | null> {
+  return currentSupervisor(guard.home, seams(guard));
 }
 
 function same(reply: SupervisorResponseV2, process: WindowsProcess): boolean {
-  return (
-    reply.pid === process.pid &&
-    (process.created_at_ms === null || reply.created_at_ms === process.created_at_ms)
-  );
+  return sameSupervisor(reply, process);
 }
 
 function windowsProcess(review: WindowsRemovalReview): WindowsProcess | null {
@@ -146,21 +145,13 @@ function windowsProcess(review: WindowsRemovalReview): WindowsProcess | null {
 }
 
 /**
- * Whether the reviewed supervisor has ended: its pid is dead, or now names
- * a process created at another time. Without a recorded creation time, a
- * live pid is never taken for a reused one.
+ * Whether the reviewed supervisor has ended (supervision/windows/stop.ts,
+ * shared with Shut down): its pid is dead, or now names a process created at
+ * another time. Without a recorded creation time, a live pid is never taken
+ * for a reused one.
  */
-async function supervisorEnded(
-  guard: HostRemovalGuard,
-  review: WindowsRemovalReview,
-): Promise<boolean> {
-  const process = windowsProcess(review);
-  if (process === null) return true;
-  const s = seams(guard);
-  if (!s.alive(process.pid)) return true;
-  if (process.created_at_ms === null) return false;
-  const entry = (await s.processes()).find((each) => each.pid === process.pid);
-  return entry === undefined || entry.createdAtMs !== process.created_at_ms;
+function supervisorEnded(guard: HostRemovalGuard, review: WindowsRemovalReview): Promise<boolean> {
+  return reviewedSupervisorEnded(seams(guard), windowsProcess(review));
 }
 
 /** Inspect the supervision, its definition and its running supervisor before offering interruption. */
@@ -247,19 +238,13 @@ export async function verifyWindowsRemovalStopped(
 const STOP_DEADLINE_MS = 15_000;
 const SHUTDOWN_DEADLINE_MS = 60_000;
 
-async function waitFor(
+function waitFor(
   guard: HostRemovalGuard,
   ms: number,
   check: () => Promise<boolean>,
   failure: string,
 ): Promise<void> {
-  const s = seams(guard);
-  const deadline = s.now() + ms;
-  for (;;) {
-    if (await check()) return;
-    if (s.now() >= deadline) throw new Error(failure);
-    await s.sleep(100);
-  }
+  return waitForProof(seams(guard), ms, check, failure);
 }
 
 /**
@@ -311,12 +296,8 @@ export async function stopWindowsRemovalService(
   );
 }
 
-async function shutDownNow(guard: HostRemovalGuard, review: WindowsRemovalReview) {
-  return (
-    (await supervisor(guard)) === null &&
-    !(await seams(guard).hostPipeServed(guard.home)) &&
-    (await supervisorEnded(guard, review))
-  );
+function shutDownNow(guard: HostRemovalGuard, review: WindowsRemovalReview) {
+  return supervisorShutDown(guard.home, seams(guard), windowsProcess(review));
 }
 
 /** The reviewed supervisor has ended and nothing serves the home's pipes. */
