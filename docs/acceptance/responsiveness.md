@@ -10,7 +10,7 @@ The plan is `docs/roadmap/responsiveness.md`. This file records what was built, 
 | L2 account usage answers at once | built, checked in tests and the preview, review fixes applied | protocol 28.56. Continue target selection still waits on the probe (see the roadmap's Deviations) |
 | L3 one login check per account | built, checked in tests and the preview | no wire change. Continue target selection still checks live (see the roadmap's Deviations) |
 | L4 focus and the shell | built, review fixes in, checked in tests and the preview | no wire change. A change made by another client to a list no event covers shows on focus only for projects, repositories and accounts (see Focus opt-ins) |
-| L5 dialogs that open at once | not started | |
+| L5 dialogs that open at once | built, checked in tests and the preview | protocol 28.58 (`view=list` on the repo worktrees route, local/SSH only). Sign in cannot be closed while its request is pending (see the roadmap's Deviations) |
 | L6 no pause and no blocked loop | not started | |
 | L7 the frontend server | not started | |
 | L8 idle daemon and owners | not started | |
@@ -45,7 +45,7 @@ Opted in:
 - A worktree's huddle definitions, `['huddle-definitions', …]` (`features/huddle/documents/queries.ts`). Same reason.
 - One huddle's document, `['huddle-document', …]` (`features/huddle/documents/queries.ts`). Same reason.
 - Live huddle history while its dialog is open (`features/huddle/execution/HistoryDialog.tsx`). It polls every 3 s and stops after a failed read, so a return to the window is its retry. Retained history does not opt in.
-- Remote access status while its settings section is open, unless an action is running (`features/settings/remote-access/RemoteAccessSection.tsx`). It comes from a host helper with no event. L5 changes its poll.
+- Remote access status while its settings section is open, unless an action is running (`features/settings/remote-access/RemoteAccessSection.tsx`). It comes from a host helper with no event. Since L5 it polls every 30 s, every 5 s while a pairing invitation is shown, and shows the last status at once on reopening.
 - A profile's accounts, `['accounts', …]` (`lib/queries/queries.ts`). Another frontend or the CLI may add, remove or rename one, and no event says so. The account event changes only the login of an account the list already holds.
 - The repositories, `['repos']` (`lib/queries/queries.ts`). Another frontend or the CLI may add or change one, and no event says so.
 - The project list, `['projects', …]` (`lib/queries/queries.ts`). Another frontend or the CLI may add, rename or archive one, and no event says so.
@@ -245,6 +245,33 @@ Neighbours rerun and passing: every file in `test/lib/queries`, `test/shell/stor
 
 Screenshots read: the workspace after the fifth focus in light and in dark. Both show the explorer with the modified `packages` folder marked, the session rail with its two terminals and no banner, the same as before the fixes.
 
+### L5 (2026-12-08)
+
+The kept check is `packages/web/test/dev/perf-dialogs.mjs`, third in `test:preview` after `perf-focus.mjs`. It holds each dialog's read unanswered, times the pointer event to the titled node with a MutationObserver against the 100 ms mount bound of `perf-popups.mjs`, and compares the height with the read held and after it is let go. It runs in light and dark and saves each state with `SCREENSHOT_DIR`.
+
+| dialog | before | after, light | after, dark |
+| --- | --- | --- | --- |
+| New agent, worktree read held | mount 74 to 84 ms, 1 workspace render, height 440 then 436 px | mount 36 ms, 0 workspace renders, 436 then 436 px | mount 41 ms, 0 workspace renders, 436 then 436 px |
+| Continue on, preflight held, first and second opening | the check failed: no kept review and no fresh state to wait on | mount 50 and 37 ms, 270.56 px in all four measurements, move off then on | mount 58 and 48 ms, 270.56 px in all four, move off then on |
+| Sign in, POST /login held, then answered and then refused | the check failed: no dialog until the request answered | mount 21 and 13 ms, 680 then 680 px, terminal box 152+566 px throughout, no Close and Escape refused while pending | mount 22 and 13 ms, the same heights and box |
+| Remote & Sync, reopened with its status read held | the check failed: "Checking remote access…" until the read answered, and a read every 5 s | last status 8 ms after the click, 362.92 px held and loaded, 5 of 5 actions enabled throughout and after a failed poll, 0 reads in 6 s | 5 ms, the same |
+
+`perf-popups.mjs`, run last: the New agent dialog's median mount fell from 62 or 63 ms at L4 to 31 ms.
+
+Unit tests, each run first against the old code or before its module existed:
+
+- `shared/test/repo-worktrees.test.ts`: the `view=list` query and reply schemas and the 28.58 feature floor. `daemon/test/worktrees/worktree-prune.test.ts`: the lean view reads no Git status and no orphan branches, and a bad or repeated `view` answers 400. `daemon/test/security/profile-access.test.ts` and `connector/test/authority.test.ts`: `?view=list` is denied to remote leases.
+- `web/test/workspace/sessions/worktree-list.test.ts`: the lean list's key, path and stale time.
+- `web/test/workspace/sessions/migration/review-state.test.ts` (7 cases): the Continue on review never confirms on a kept review or a failed recheck.
+- `web/test/accounts/login-flow.test.ts` (8 cases): the Sign in flow opens pending, refuses to close while pending, shows a failure and drops a stale reply. It failed before the module existed.
+- `cli/test/host/remote-access-capabilities.test.ts` (5 cases): the connector is started with `--version` once per selected tree, again when the selection changes, never cached for an unnamed or unsafe selection, and forgotten when the connector is gone or the probe fails. Three cases failed against the old class, which started it on every status. A POSIX shell ran the probe against a fake tree: a miss runs `--version`, a hit prints `unchanged`, another selection runs `--version`.
+- `web/test/settings/remote-status-policy.test.ts` (5 cases): the 30 s poll, 5 s while pairing, none during an operation, and controls that a failed poll leaves alone.
+- `web/test/terminal/terminal-agent.test.ts` (4 cases): the terminal's selector names its own agent, and a QueryObserver with the selector sees no change when another session's status changes or a session is added. Against a stand-in returning the whole list, as the terminal subscribed before, all four failed and the observer saw two changes.
+
+Neighbours run after the change and passing: web `test/host-shutdown`, `test/dev/preview.test.ts`, `test/lib/queries`, `test/workspace/sessions`, `test/settings`, `test/accounts`, `test/terminal` and `test/profile` (56 files, 483 tests), and cli `test/host`, `test/serve/remote-access.test.ts` and `test/serve/serve.test.ts` (12 files, 103 tests). Browser, one after another: `perf-dialogs.mjs`, `perf-focus.mjs` (5 6 5 6 5 requests and 0 shell renders per focus, as at L4), `shutdown.mjs` (a stopped window still makes no request), `chat-settings.mjs`, `session-limit.mjs`, `migration-preflight.mjs`, `profile-parity.mjs`, `profile-usage.mjs` (378 px at all three points), then `perf-popups.mjs` last, with medians event to node and node to end of appear of 56 and 108 ms for the Settings dialog, 31 and 96 for the New agent dialog, 13 and 97 for the Layouts popover and 21 and 104 for the host menu, 16 to 17 frames in 300 ms, and a longest frame of 33 ms for the Settings dialog and 17 for the others. `ripple.mjs` and `ripple-agents.mjs` pass after the terminal change when their screenshot path is moved from `/private/tmp` to `/tmp` in a copy. `S typecheck` and `S lint` exit 0.
+
+Screenshots read, light and dark: the New agent dialog with "Reading the directories…" in a muted picker, then the clone. Continue on with a reserved blank line on its first opening, the kept review dimmed under "Checking again" with Move session off on the second, and "Checked at" with Move session on. Sign in with "Starting the login on the host…" over an empty canvas and no Close, the terminal in the same box, and the refusal "claude is not on the host PATH" in the description. Remote & Sync reopened with "Connected to relay" and its actions while the read is held, and after a failed poll the same status and actions under the alert that the status shown is the last one read.
+
 ## Not tested
 
 - Nothing has been timed against a real daemon, in the owner's browser, in the desktop app or on a release build.
@@ -254,5 +281,6 @@ Screenshots read: the workspace after the fifth focus in light and in dark. Both
 - L3: no real `claude` was run. The time a create, resume or move saves was not measured: the guard tests count `auth status` starts, not milliseconds. The `onLoggedInChanged` wiring in `daemon.ts` is not covered by a test, only `flagChanged` and the handler it sits beside. A move between accounts was not run through the guard test, only create and resume. It reaches the same `assertLoggedIn` and `spawnAgent`. No screenshots were taken: the panel's look did not change, and `profile-parity.mjs` checks its contrast in both themes as before.
 - L3 review fixes: the kept age after a fold was checked against the query cache, not in the rendered panel or move dialog. The panel does not mark a capacity read from the status line only.
 - L4: real window focus was not tested. Headless Chromium keeps `document.hasFocus()` true, so the check dispatches the window's blur and focus events, and the desktop shell was not run. A hidden tab becoming visible was not tested in a browser, only the decision it shares with focus. The storage banner's 30 s poll was not seen in the preview, which serves no storage answer. The reconnect reads were tested on their handler, not over a dropped socket. Another window's change reaches this one over a BroadcastChannel. The preview check posts on that channel from a channel of its own in the same page, and two real windows were not tried. A change from another client to profiles, layouts, config or a scratchpad shows only when a view that reads it mounts again or after a reload. The outage reads of failed views and host facts were tested on the handler with a fake client, not over a dropped socket or a replaced daemon. The render counter's change was not tried against a build that renders the shell on focus. The remote app was not looked at.
+- L5: no real daemon, `claude` or connector was run. The lean worktree list was timed in the preview, not against a repository with many worktrees. The Sign in flow's 30 s timeout was tested on its constant, not by waiting for it, and the timeout's message was not seen. The connector probe ran in a POSIX shell against a fake tree, not over SSH or on a Windows host, where `readlink` may be absent and nothing is cached. The pairing poll at 5 s was not seen in a browser. The terminal selector was tested with a QueryObserver, not by counting terminal renders in the workspace, which has no status patch to send in the preview. The remote app was not looked at.
 - The owner's report came from a machine with about 88 percent of its memory committed. That state was not reproduced for the baseline, which ran on a quiet machine.
 - Whether the lag the owner saw came mostly from the dialog paint, from the reads that wait on `claude`, or from the machine is not known. The baseline shows the first two are real. It does not rank them on his machine.
