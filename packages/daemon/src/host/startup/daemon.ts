@@ -15,7 +15,7 @@ import { readUpdateWorker } from '../../updates/worker/supervisor.js';
 import { requireEndedUpdateRecoveryWorkers } from '../../updates/recovery/worker/records.js';
 import { supervisorCommand } from '../services.js';
 import { inspectStartupHuddles } from './huddles.js';
-import { startDetachedDaemon, type DetachedDaemonSpawner } from './detached.js';
+import { startDetachedDaemon, type DetachedStartOptions } from './detached.js';
 import { restoreShutdownConnector } from '../shutdown/restore.js';
 import {
   requireSelectedDaemonExecutable,
@@ -44,8 +44,8 @@ export async function startSelectedDaemon(
     run?: CompilationCommandRunner;
     userHome?: string;
     bootIdentity?: () => Promise<string | null>;
-    /** P4: how a daemon no service manager supervises is started. Tests inject it. */
-    spawnDetached?: DetachedDaemonSpawner;
+    /** P4: how a daemon no service manager supervises is started and awaited. Tests inject it. */
+    detached?: DetachedStartOptions;
   } = {},
 ): Promise<HostShutdownRestoreResult> {
   const claims: Array<{ release(): void }> = [];
@@ -78,12 +78,12 @@ export async function startSelectedDaemon(
     if (marker === 'nohup') {
       // No service manager: started detached as install.sh does, under the same exclusion.
       await startDetachedDaemon(home, {
+        ...options.detached,
         requireCurrent: async () => {
           await inspectStartupHuddles(home, paths.release_path);
           check();
         },
         releaseController: () => controller.release(),
-        spawn: options.spawnDetached,
       });
       return { connector_restore: await restoreAfterStart(home, options, run, check) };
     }
