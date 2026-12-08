@@ -93,9 +93,10 @@ describe('shared API schemas', () => {
     const refused = ['-p', '--model', 'son net', 'a\nb', 'a\tb', '', ' sonnet', 'a'.repeat(101)];
     for (const model of refused)
       expect(createSessionRequestSchema.safeParse({ ...base, model }).success, model).toBe(false);
-    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'])
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max'])
       expect(createSessionRequestSchema.parse({ ...base, effort }).effort).toBe(effort);
-    for (const effort of ['auto', 'HIGH', '', 'extreme', null])
+    // `ultracode` is a typed /effort level, not one `claude --effort` lists.
+    for (const effort of ['auto', 'HIGH', '', 'extreme', 'ultracode', null])
       expect(
         createSessionRequestSchema.safeParse({ ...base, effort }).success,
         String(effort),

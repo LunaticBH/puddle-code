@@ -318,8 +318,14 @@ describe('claude-code adapter', () => {
 
   it('declares its model and effort catalogue', () => {
     const catalogue = claudeCode.launchOptions!;
-    expect(catalogue.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultracode']);
-    expect(catalogue.models.map((model) => model.value)).toEqual(['opus', 'sonnet', 'haiku']);
+    // What `claude --help` lists for --effort and names for --model (2.1.303), then haiku.
+    expect(catalogue.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(catalogue.models.map((model) => model.value)).toEqual([
+      'fable',
+      'opus',
+      'sonnet',
+      'haiku',
+    ]);
   });
 
   it('passes the per-launch settings file to each headless turn', () => {

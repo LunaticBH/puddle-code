@@ -2,13 +2,22 @@ import { AGENT_EFFORTS, type AgentLaunchOptions } from '@puddle/shared';
 import type { LaunchOpts } from '../adapter.js';
 
 /**
- * Model and effort for one launch (chat mode C28). From the documentation only,
- * not yet run on the binary:
- * - `--model <alias|name>` and `--effort <level>` apply to that session and are
- *   not saved to the account's settings. Unconfirmed, fact R26.
- * - The aliases `opus`, `sonnet` and `haiku`, and the effort levels `low`,
- *   `medium`, `high`, `xhigh`, `max` and `ultracode`. Unconfirmed against
- *   `claude --help`, fact R27, so no checked version is recorded here.
+ * Model and effort for one launch (chat mode C28).
+ *
+ * Read from `claude --help` on Claude Code 2.1.303 (2026-12-07), and from
+ * nothing else: no session was launched with these flags.
+ * - `--model <model>`: "Model for the current session. Provide an alias for
+ *   the latest model (e.g. 'fable', 'opus', or 'sonnet') or a model's full
+ *   name."
+ * - `--effort <level>`: "Effort level for the current session (low, medium,
+ *   high, xhigh, max)". The help lists no other level, so `ultracode`, which
+ *   the documentation gives for a typed `/effort`, is never passed here.
+ *
+ * Still unconfirmed:
+ * - That the two flags leave the account's settings alone on launch and on
+ *   resume, fact R26.
+ * - The `haiku` alias, which the help does not name, and the model id an
+ *   assistant record carries for each alias, fact R27.
  * - What a launch does with a model the account's plan lacks (exit, or a
  *   failed first turn) is unconfirmed, fact R30. The migration fallback in
  *   `sessions/migration/launch-options.ts` covers an early exit.
@@ -22,9 +31,10 @@ export function claudeLaunchOptionArgs(opts: Pick<LaunchOpts, 'model' | 'effort'
   ];
 }
 
-/** The pickers' catalogue. Unconfirmed, fact R27. */
+/** The pickers' catalogue: the help's aliases, then `haiku` (see above). */
 export const CLAUDE_LAUNCH_OPTIONS: AgentLaunchOptions = Object.freeze({
   models: [
+    { value: 'fable', label: 'Fable' },
     { value: 'opus', label: 'Opus' },
     { value: 'sonnet', label: 'Sonnet' },
     { value: 'haiku', label: 'Haiku' },

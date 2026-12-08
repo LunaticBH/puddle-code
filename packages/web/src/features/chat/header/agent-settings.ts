@@ -73,7 +73,6 @@ const EFFORT_LABELS: Record<AgentEffort, string> = {
   high: 'High',
   xhigh: 'Extra high',
   max: 'Max',
-  ultracode: 'Ultracode',
 };
 
 export function modelLabel(model: AgentModel | null, catalogue?: AgentLaunchOptions): string {

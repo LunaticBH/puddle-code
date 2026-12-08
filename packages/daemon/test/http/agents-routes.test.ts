@@ -13,6 +13,7 @@ it('lists the launch options of an agent that declares them, and none otherwise'
   const agents = agentTypeSchema.array().parse(await response.json());
   const claude = agents.find((agent) => agent.id === claudeCode.id)!;
   expect(claude.launch_options).toEqual(claudeCode.launchOptions);
-  expect(claude.launch_options?.efforts).toContain('ultracode');
+  expect(claude.launch_options?.efforts).toContain('max');
+  expect(claude.launch_options?.efforts).not.toContain('ultracode');
   expect(agents.find((agent) => agent.id === 'fake')).not.toHaveProperty('launch_options');
 });

@@ -16,8 +16,12 @@ export const agentModelSchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/, 'Not a model name');
 export type AgentModel = z.infer<typeof agentModelSchema>;
 
-/** The effort levels an agent can be launched with. */
-export const AGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'] as const;
+/**
+ * The effort levels an agent can be launched with: the ones `claude --help`
+ * lists for `--effort` (Claude Code 2.1.303). A level that only a typed
+ * `/effort` offers is not a launch argument and is not here.
+ */
+export const AGENT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export const agentEffortSchema = z.enum(AGENT_EFFORTS);
 export type AgentEffort = z.infer<typeof agentEffortSchema>;
 

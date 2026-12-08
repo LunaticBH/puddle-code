@@ -36,7 +36,7 @@ const catalogue = {
     { value: 'sonnet', label: 'Sonnet' },
     { value: 'haiku', label: 'Haiku' },
   ],
-  efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
 } as NonNullable<AgentSettings['launch_options']>;
 
 type Logged = { method: string; path: string; body?: unknown };

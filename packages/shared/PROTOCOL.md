@@ -93,7 +93,7 @@ Application **28.53** adds a session's model and effort (chat mode C28). `sessio
 gains optional nullable `agent_model` and `agent_effort`, and `createSessionRequestSchema`
 gains optional `model` and `effort`. A model is a name or alias of at most 100 letters,
 digits, dots, underscores, brackets and hyphens that starts with a letter or digit. An
-effort is `low`, `medium`, `high`, `xhigh`, `max` or `ultracode`. Null or absent means the
+effort is `low`, `medium`, `high`, `xhigh` or `max`. Null or absent means the
 agent's own default. `agentTypeSchema` (`GET /api/agents`) gains optional
 `launch_options`, `{models: [{value, label}], efforts}`, for an agent whose launches carry
 them. Creation refuses a choice with 400 `launch_options_unsupported` for a terminal or an

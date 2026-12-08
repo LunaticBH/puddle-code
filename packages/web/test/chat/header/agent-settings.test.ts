@@ -77,7 +77,7 @@ describe('labels', () => {
     expect(modelLabel('claude-opus-5-5', catalogue)).toBe('claude-opus-5-5');
     expect(effortLabel(null)).toBe('Default');
     expect(effortLabel('xhigh')).toBe('Extra high');
-    expect(effortLabel('ultracode')).toBe('Ultracode');
+    expect(effortLabel('max')).toBe('Max');
   });
 });
 
