@@ -3210,3 +3210,66 @@ Manual steps left: build the S4-6 zip and run the opt-in case with `PUDDLE_TEST_
 real Windows account, with the window watcher on, run `puddle install daemon --tarball <zip>`,
 then check the logon task, the junctions and that the daemon starts with no window. Log off and on
 and see the task start it again. Check that a Claude session's hooks name `bin\current\bin\node.exe`.
+
+#### S4-9 review fixes
+
+An independent review of `e3d8f91e..2aea7e7a` reported six findings. All six held and are fixed
+with tests that fail on the code before them (11 cases, all failing with the source of `2aea7e7a`).
+There is no wire change; the application protocol stays 28.41 and the runtime protocol 1.3.
+
+- A daemon release whose manifest keeps an older runtime (a format 2 release that skipped its
+  runtime) could not be installed on Windows: the installer refused with "Install runtime ... before
+  bootstrapping this daemon", and installing the runtime alone is refused there. When
+  `runtime-current` is absent and the daemon archive's own manifest names another runtime, the
+  installer now reuses a selected generation of that release whose `puddler` smoke passes, or
+  downloads that release's own zip and `SHA256SUMS` under the same lock into a fresh generation. That
+  generation's manifest must publish the runtime, its `puddler` is smoke-tested and its receipt names
+  the `runtime` component. It becomes `runtime-current` before `current`. A local `--tarball` holds
+  only its own release, so it is refused with "puddled V runs new sessions on runtime R, which a local
+  archive of V does not contain" and the hint to install without `--tarball`. The new generations are
+  removed when the install fails. The manifest comes from the archive rather than through
+  `componentReleaseAt`, since host archives embed it.
+- `puddle install daemon` reported "already installed" after an install cut short after `current`,
+  so the task, the marker and the start were never repaired. `runWindowsInstall` now takes that
+  shortcut only when the supervision marker is a regular file holding `task` or `detached`
+  (`WindowsHostOps.installationComplete`). Otherwise it calls the installer with the installed
+  release, which reuses the selected generation, registers the task, writes the marker and starts the
+  daemon. The installer now checks reuse before downloading anything, so this repair needs no release
+  source. Checking the task itself is left to the marker, which is written only after registration.
+- `probeHostPipe` took the proof only from a reply that passed the strict `controlResponseSchema`, so
+  a daemon of the home from another build was classed `foreign` and the nonce rotated away from it.
+  The proof is now read from the raw reply object. A reply with the home's proof is `proven` whatever
+  its other fields.
+- The installer probed again after releasing the install lock and could rotate the nonce there.
+  `inspectRunning` now takes `rotate`, and only the call under the lock may rotate. A foreign holder
+  found after the lock is released refuses the start ("a programme that is not this home's daemon or
+  supervisor holds one of its pipes") and the installation stands.
+- A `--tarball` with a non-ASCII file name was refused by the tar.exe path check. The staged copy is
+  now always `archive.zip`. The user's file name still finds its `.sha256` entry.
+- A release download had no bound while it held the install lock. It now has a 30 minute overall
+  bound and a 60 s idle bound that restarts on each chunk, both passed as an `AbortSignal` to the
+  two fetches and the body pipeline. Expiry reports `download abandoned: ...` through
+  `downloadFailure`.
+
+Tests: `cli/test/installation/windows-installer-units.test.ts` adds the ASCII staging name and the
+idle and overall download bounds with a short injected bound (19 cases). `windows-installer.test.ts`
+replaces the old manifest refusal with the local-zip refusal and a download of both releases from a
+loopback server, and adds the non-ASCII zip name, the repair after `current` with no source, a
+reply carrying the proof and an unknown field, and the post-lock foreign holder (26 cases and 1
+opt-in). Its fixtures moved to `cli/test/helpers/windows-archive.ts`. The new
+`cli/test/cli/manage-install-windows.test.ts` (Windows only, 2 cases) runs `runInstall` through
+`windowsOps` and the real installer in a temporary home with only the installer's seams added. It
+covers the older runtime installed first and the repair of an install cut short after `current`. It
+joined the CLI list (52 files). `SPEC.md`, `docs/windows.md` and the changelog line describe the new
+behaviour.
+
+Gates run on Windows: typecheck, lint and build pass. The shared tests pass (61 files, 547 passed,
+16 skipped). The daemon gate passed in three parts at the first run: 116 files and 883 passed, 115
+files and 1015 passed, 115 files and 831 passed. The CLI list passed in two parts (26 files and
+270 passed with 1 skipped, 26 files and 215 passed) and the connector list passed (10 files, 52
+tests). No test process was left running. The window watcher, running since 16:05 on 2026-12-07,
+logged no window during this work: its only entries after the first line are at 00:59 and 01:11,
+from another session's WSL runs, before this work began.
+
+Not verified: nothing was run on Linux or macOS. No real release was downloaded: the two-release
+install used a loopback server. No logon task was registered and no daemon was started for real.
