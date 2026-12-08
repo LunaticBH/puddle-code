@@ -17,6 +17,7 @@ import { resolveDefaultBaseBranch } from '../git/base-branch.js';
 import { gitMutexKey, type KeyedMutex } from '../git/mutex.js';
 import { ApiError } from '../http/errors.js';
 import type { PuddlePaths } from '../paths.js';
+import { CHAT_SHARED_MESSAGE } from './chat-project.js';
 import { memorableName } from './names.js';
 import { promptSlug, slugify } from './slug.js';
 
@@ -93,7 +94,15 @@ export class WorktreeManager {
    * `worktrees/<repo_id>/branch-<slug>/`; the first such session creates it,
    * later ones attach.
    */
-  attachShared(opts: { repo: Repo; baseBranch?: string }): Promise<CreateWorktreeResult> {
+  attachShared(opts: {
+    repo: Repo;
+    baseBranch?: string;
+    /**
+     * A chat project's folder (28.55): only the clone itself on its own branch
+     * is offered. Anything else is refused before a branch or worktree exists.
+     */
+    chatFolder?: boolean;
+  }): Promise<CreateWorktreeResult> {
     const { repo } = opts;
     return this.runGitMutation(repo.path, async () => {
       await this.deps.storage?.assertAdmission([
@@ -118,6 +127,14 @@ export class WorktreeManager {
           baseRef: branch,
           created: false,
         };
+      }
+      if (opts.chatFolder) {
+        if (!primary?.branch)
+          throw ApiError.conflict(
+            'chat_folder_off_branch',
+            'The chat folder is not on a branch, so a chat cannot start in it.',
+          );
+        throw ApiError.badRequest('chat_project_shared', CHAT_SHARED_MESSAGE);
       }
 
       const localExists = await this.refExists(repo, `refs/heads/${branch}`);

@@ -1,3 +1,4 @@
+import type { CreateSessionRequest } from '@puddle/shared';
 import { existsSync, realpathSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -72,7 +73,8 @@ export function realLocation(path: string): string {
   }
   let real = current;
   try {
-    real = realpathSync(current);
+    // The native call returns the on-disk spelling on macOS, not the caller's.
+    real = realpathSync.native(current);
   } catch {
     // An unreadable ancestor keeps its resolved spelling.
   }
@@ -80,17 +82,32 @@ export function realLocation(path: string): string {
 }
 
 /**
+ * macOS volumes are case- and normalisation-insensitive by default, and the
+ * missing parts of a real location keep the caller's spelling. Folding there
+ * only ever makes more places forbidden. Windows already folds case in
+ * `isPathWithin`, and Linux keeps case, where another spelling is another folder.
+ */
+function foldFor(platform: NodeJS.Platform): (path: string) => string {
+  return platform === 'darwin' ? (path) => path.normalize('NFC').toLowerCase() : (path) => path;
+}
+
+/**
  * Whether a folder at `target` (a real location) would sit inside a place
  * Puddle must not write to: any of `roots` (or one of them itself), or any
  * folder named `.claude`, which is a Claude config Puddle did not create.
  */
-export function forbiddenChatLocation(target: string, roots: readonly string[]): boolean {
-  const parts = target.split(/[/\\]+/).map((part) => part.toLowerCase());
+export function forbiddenChatLocation(
+  target: string,
+  roots: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const parts = target.split(/[/\\]+/).map((part) => part.normalize('NFC').toLowerCase());
   if (parts.includes('.claude')) return true;
+  const fold = foldFor(platform);
   // A child of the target lies within a root exactly when the target is the
   // root or inside it.
-  const probe = join(target, 'probe');
-  return roots.some((root) => isPathWithin(realLocation(root), probe));
+  const probe = fold(join(target, 'probe'));
+  return roots.some((root) => isPathWithin(fold(realLocation(root)), probe, platform));
 }
 
 /** Git with no inherited GIT_* variables, so `GIT_DIR` can never aim init at another repository. */
@@ -139,6 +156,43 @@ export async function createChatFolder(target: string, name: string): Promise<Ch
     throw error;
   }
   return folder;
+}
+
+/** The canonical on-disk spelling of an existing path, or the path itself. */
+function canonical(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+export const CHAT_SHARED_MESSAGE =
+  'Chats in a chat project share its folder, so a separate branch or directory is not offered.';
+
+type PlacementChoice = 'separate_branch' | 'separate_worktree' | 'branch' | 'join_worktree';
+
+/**
+ * Chats and terminals in a chat project (28.55) share its one folder, so a
+ * separate branch or directory, a named branch and a joined directory other
+ * than the folder itself are refused before anything is created. A named base
+ * branch is checked against the folder's own branch by the worktree manager.
+ */
+export function assertChatShared(
+  kind: string,
+  folder: string,
+  input: Pick<CreateSessionRequest, PlacementChoice>,
+): void {
+  if (kind !== 'chat') return;
+  const elsewhere =
+    input.join_worktree !== undefined && canonical(input.join_worktree) !== canonical(folder);
+  if (
+    input.separate_branch === true ||
+    input.separate_worktree === true ||
+    input.branch !== undefined ||
+    elsewhere
+  )
+    throw ApiError.badRequest('chat_project_shared', CHAT_SHARED_MESSAGE);
 }
 
 /** Joins a parent and a slug without letting the slug carry a separator. */

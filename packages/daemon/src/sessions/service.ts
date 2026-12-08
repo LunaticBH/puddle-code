@@ -47,6 +47,7 @@ import type { RuntimeProgrammeTurns } from '../runtime/controller/programme-turn
 import type { RuntimeLauncher, RuntimeLaunchGuard } from '../runtime/lifecycle/launcher.js';
 import type { StorageMonitor } from '../storage/monitor.js';
 import { RuntimePersistence } from '../storage/runtime-persistence.js';
+import { assertChatShared } from '../worktrees/chat-project.js';
 import type { CreateWorktreeResult, WorktreeManager } from '../worktrees/manager.js';
 import type { ConversationShare } from './conversation-share.js';
 import { SessionEnvironment } from './environment.js';
@@ -544,19 +545,8 @@ export class SessionService extends EventEmitter {
     const project = this.deps.projects.get(input.project_id);
     const profile = this.deps.profiles.get(project.profile_id);
     const repo = this.deps.repos.get(project.repo_id);
-    // Chats in a chat project (28.55) share its one folder on its unborn
-    // `main`, so a separate branch or directory is refused before anything exists.
     const chat = project.kind === 'chat';
-    if (
-      chat &&
-      (input.separate_branch === true ||
-        input.separate_worktree === true ||
-        input.branch !== undefined)
-    )
-      throw ApiError.badRequest(
-        'chat_project_shared',
-        'Chats in a chat project share its folder, so a separate branch or directory is not offered.',
-      );
+    assertChatShared(project.kind, repo.path, input);
     await this.deps.storage?.assertAdmission([...(this.deps.storagePaths ?? []), repo.path]);
 
     // A terminal session has no account/agent — it forks off into its own path
@@ -626,6 +616,7 @@ export class SessionService extends EventEmitter {
       input,
       separateBranch,
       separateWorktree,
+      chat,
     });
     await this.deps.storage?.assertAdmission([worktree.worktreePath]);
     creation?.check();
@@ -767,8 +758,20 @@ export class SessionService extends EventEmitter {
     separateBranch: boolean;
     /** Effective directory axis (its own default already applied per kind). */
     separateWorktree: boolean;
+    /**
+     * A chat project (28.55): the session lands in the registered clone on the
+     * branch checked out there, or nothing is created. `assertChatShared` has
+     * already refused every other axis and directory.
+     */
+    chat?: boolean;
   }): Promise<CreateWorktreeResult> {
     const { repo, profile, sessionId, input, separateBranch, separateWorktree } = opts;
+    if (opts.chat)
+      return this.deps.worktrees.attachShared({
+        repo,
+        baseBranch: input.base_branch,
+        chatFolder: true,
+      });
 
     if (separateBranch) {
       // A separate branch always gets its own directory; an explicit request to
@@ -823,11 +826,13 @@ export class SessionService extends EventEmitter {
     command: TerminalCommand,
   ): Promise<Session> {
     const project = this.deps.projects.get(input.project_id);
+    const repo = this.deps.repos.get(project.repo_id);
+    assertChatShared(project.kind, repo.path, input);
     return this.createTerminal(
       { ...input, kind: 'terminal' },
       project,
       this.deps.profiles.get(project.profile_id),
-      this.deps.repos.get(project.repo_id),
+      repo,
       command,
     );
   }
@@ -850,6 +855,7 @@ export class SessionService extends EventEmitter {
       input,
       separateBranch,
       separateWorktree,
+      chat: project.kind === 'chat',
     });
     await this.deps.storage?.assertAdmission([worktree.worktreePath]);
     const session = this.deps.sessions.create({

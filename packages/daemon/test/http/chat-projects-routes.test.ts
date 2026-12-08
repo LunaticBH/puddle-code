@@ -260,6 +260,65 @@ describe('sessions in a chat project', () => {
     expect(worktrees.match(/^worktree /gm)).toHaveLength(1);
   });
 
+  it('refuses another base branch or another worktree, for chats and terminals alike', async () => {
+    const project = projectSchema.parse(await (await create({ name: 'Branches' })).json());
+    const folder = repoPathOf(project.id);
+    // Claude or the owner made a second branch and a second checkout in the folder.
+    sh(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'one');
+    sh(folder, 'branch', 'draft');
+    const other = join(home, 'other-checkout');
+    sh(folder, 'worktree', 'add', other, 'draft');
+    const before = fx.stores.sessions.list({ project_id: project.id }).length;
+    const agent = { project_id: project.id, account_id: fx.ids.account };
+    const terminal = { project_id: project.id, kind: 'terminal' as const };
+    for (const input of [
+      { ...agent, base_branch: 'draft' },
+      { ...agent, join_worktree: other },
+      { ...terminal, base_branch: 'draft' },
+      { ...terminal, join_worktree: other },
+      { ...terminal, separate_worktree: true },
+    ])
+      await expect(fx.service.create(input), JSON.stringify(input)).rejects.toMatchObject({
+        status: 400,
+        code: 'chat_project_shared',
+      });
+    const command = { cwd: folder, commands: [{ file: 'true', args: [] }] };
+    for (const input of [
+      { project_id: project.id, base_branch: 'draft' },
+      { project_id: project.id, join_worktree: other },
+      { project_id: project.id, separate_worktree: true },
+    ])
+      await expect(
+        fx.service.createCommandTerminal(input, command),
+        JSON.stringify(input),
+      ).rejects.toMatchObject({ status: 400, code: 'chat_project_shared' });
+    expect(fx.stores.sessions.list({ project_id: project.id })).toHaveLength(before);
+    // Only the folder and the owner's own checkout: no shared worktree was made for draft.
+    const worktrees = sh(folder, 'worktree', 'list', '--porcelain');
+    expect(worktrees.match(/^worktree /gm)).toHaveLength(2);
+
+    // The folder's own branch, named or joined by its path, is still the shared folder.
+    const named = await fx.service.create({ ...agent, base_branch: 'main' });
+    live.push(named.id);
+    expect(realpathSync(named.worktree_path)).toBe(folder);
+    const joined = await fx.service.create({ ...terminal, join_worktree: folder });
+    live.push(joined.id);
+    expect(realpathSync(joined.worktree_path)).toBe(folder);
+  });
+
+  it('refuses a chat when the folder is not on a branch, before anything is created', async () => {
+    const project = projectSchema.parse(await (await create({ name: 'Detached' })).json());
+    const folder = repoPathOf(project.id);
+    sh(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'one');
+    sh(folder, 'checkout', '--quiet', '--detach');
+    await expect(
+      fx.service.create({ project_id: project.id, account_id: fx.ids.account }),
+    ).rejects.toMatchObject({ status: 409, code: 'chat_folder_off_branch' });
+    expect(fx.stores.sessions.list({ project_id: project.id })).toHaveLength(0);
+    const worktrees = sh(folder, 'worktree', 'list', '--porcelain');
+    expect(worktrees.match(/^worktree /gm)).toHaveLength(1);
+  });
+
   it('do not exclude uploads/ from git, and the reply says nothing about tracking', async () => {
     const project = projectSchema.parse(await (await create({ name: 'Files' })).json());
     const session = await fx.service.create({ project_id: project.id, account_id: fx.ids.account });

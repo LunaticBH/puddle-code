@@ -87,8 +87,10 @@ folder), 409 `project_exists` and 409 `chat_folder_exists`, each before anything
 written. The profile settings object gains the optional string `chatProjectsRoot`, and
 `PATCH /api/profiles/:id/settings` refuses an unusable one with 400
 `invalid_chat_projects_root` (`chatProjectsRootRefusal`). `POST /api/sessions` answers 400
-`chat_project_shared` for a separate branch, a separate directory or a `branch` in a chat
-project. In a chat project an attachment reply carries no `uploads_tracked`, since
+`chat_project_shared` for a separate branch, a separate directory, a `branch`, a
+`join_worktree` other than the folder or a `base_branch` other than the folder's own branch in
+a chat project, terminals included, and 409 `chat_folder_off_branch` when the folder is on no
+branch. In a chat project an attachment reply carries no `uploads_tracked`, since
 `uploads/` is not excluded there. Remote leases cannot create chat projects or change the
 setting: the connector has no row for the route, and profile access refuses both. Database
 migration 056 adds `projects.kind`. No runtime or remote-framing version changes.
