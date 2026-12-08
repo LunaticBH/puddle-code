@@ -101,12 +101,14 @@ export class HostActionWriter<Action extends string, Journal extends Actions<Act
   /**
    * Record that a started action was refused by its own checks before its one dispatch.
    * Only the caller that ran it can know this. It records a fact, so it needs no authority.
+   * `planned` instead of `skipped` keeps it reading as an action that still had to happen,
+   * for a caller whose result has no other field to say so.
    */
-  withdraw(action: Action): void {
+  withdraw(action: Action, as: 'skipped' | 'planned' = 'skipped'): void {
     const journal = this.read();
     const entry = journal.actions.find((item) => item.action === action);
     if (entry?.state !== 'started') throw new Error('Host action has no unsent attempt');
-    entry.state = 'skipped';
+    entry.state = as;
     this.save(journal);
   }
 

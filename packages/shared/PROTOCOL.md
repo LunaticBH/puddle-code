@@ -86,7 +86,11 @@ The daemon's own review (`hostShutdownReviewSchema`, sent over host control) doe
 a CLI from 28.57 parses it with a strict enum, so a Windows daemon still reports its
 supervisor as `unknown` there. The supervisor's pipe contract does not change either. A
 client checks `WINDOWS_SHUTDOWN_FEATURE` (28.64) against the selected release before it runs
-the Windows verbs. No runtime, database or remote-framing version changes.
+the Windows verbs. On Windows, `stop-supervisor` in any state but `finished` means the supervisor
+is not proven gone, so the stop is incomplete even with the daemon stopped. A refused check
+before its send leaves it `planned`. A finished `stop-connector` with an unfinished
+`stop-supervisor` leaves remote access off until that supervisor next starts. No runtime,
+database or remote-framing version changes.
 
 The entry 28.63 carried the number 28.58 on the chat-mode branch before the two lines of
 work were joined, and no release was published with it.

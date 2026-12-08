@@ -261,7 +261,13 @@ export const hostShutdownServicesResultSchema = z.strictObject({
   ]),
   /** Whether this attempt's journal exists. A lost reply is observed through it. */
   journal: z.enum(['absent', 'present']),
-  /** The journal's states: `skipped` was recorded as unnecessary and never dispatched. */
+  /**
+   * The journal's states: `skipped` was never dispatched, found unnecessary or refused by
+   * its own checks before the send. On Windows, `stop-supervisor` in any state but
+   * `finished` means the supervisor is not proven gone: the stop is incomplete even with
+   * the daemon stopped. A `stop-connector` that finished while `stop-supervisor` did not
+   * leaves remote access off until that supervisor next starts.
+   */
   actions: z
     .array(
       z.strictObject({

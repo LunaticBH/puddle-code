@@ -260,7 +260,10 @@ export async function stopWindowsShutdownServices(
         return 'stopped';
       } catch (error) {
         // Its own checks refused it before the one send: record that it was never sent.
-        if (started && !dispatched) writer.withdraw(action);
+        // The result has no supervisor field, so a refused `stop-supervisor` goes back to
+        // planned: `skipped` would read as unnecessary while the supervisor still runs.
+        if (started && !dispatched)
+          writer.withdraw(action, action === 'stop-supervisor' ? 'planned' : 'skipped');
         if (!authorised()) throw error;
         return dispatched ? 'unconfirmed' : 'running';
       }
@@ -279,7 +282,8 @@ export async function stopWindowsShutdownServices(
     );
     if (daemon === 'stopped')
       // The daemon has stopped whatever becomes of the supervisor. A supervisor that does
-      // not exit leaves `stop-supervisor` started, never finished, and is never killed.
+      // not exit leaves `stop-supervisor` started, one that could not be asked leaves it
+      // planned. Either is short of finished, and the supervisor is never killed.
       await stopOnce('stop-supervisor', 'shutdown', SUPERVISOR_MS, () =>
         supervisorShutDown(home, s, w.supervisor),
       );

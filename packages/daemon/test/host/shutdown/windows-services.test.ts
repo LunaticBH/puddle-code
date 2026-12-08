@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SupervisorV2Verb } from '@puddle/shared';
 import { hostShutdownServicesResultSchema } from '@puddle/shared';
 import type { SupervisorServiceAnswer } from '@puddle/shared/node/platform';
@@ -29,6 +30,14 @@ vi.mock('../../../src/host/installation/lock.js', async (importOriginal) => ({
   },
 }));
 
+// The supervisor stop that kills by pid after its grace must never be reached from here.
+vi.mock('@puddle/shared/node/platform', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@puddle/shared/node/platform')>()),
+  stopWindowsSupervisor: () => {
+    throw new Error('Shut down called stopWindowsSupervisor');
+  },
+}));
+
 import { readWindowsShutdownJournal } from '../../../src/host/shutdown/journal.js';
 import {
   inspectShutdownServices,
@@ -40,7 +49,16 @@ const RELEASE = 'C:\\h\\bin\\versions\\0.4.0~ABC123';
 const PROOF = 'a'.repeat(64);
 
 const homes: string[] = [];
+// Nothing in Shut down signals a process. A call throws, so nothing could be killed either.
+let processKill: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  processKill = vi.spyOn(process, 'kill').mockImplementation(() => {
+    throw new Error('Shut down called process.kill');
+  });
+});
 afterEach(() => {
+  expect(processKill).not.toHaveBeenCalled();
+  processKill.mockRestore();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
   lock.held = false;
 });
@@ -76,6 +94,8 @@ function fixture(marker: string | null = 'task') {
     refuse: new Set<SupervisorV2Verb>(),
     /** A supervisor that accepts `shutdown` but never exits. */
     lingers: false,
+    /** What a `stop-daemon` leaves in place although the supervisor reports it stopped. */
+    keep: new Set<'controller' | 'host-pipe'>(),
     sends: [] as SupervisorV2Verb[],
     /** The journal's state of the matching action at the moment of each send. */
     recorded: [] as Array<string | undefined>,
@@ -130,8 +150,8 @@ function fixture(marker: string | null = 'task') {
           state.remotePipe = false;
         } else if (t === 'stop-daemon') {
           state.daemon.state = 'stopped';
-          state.hostPipe = 'absent';
-          state.controllerHeld = false;
+          if (!state.keep.has('host-pipe')) state.hostPipe = 'absent';
+          if (!state.keep.has('controller')) state.controllerHeld = false;
         } else if (t === 'shutdown') {
           state.stopping = true;
           if (!state.lingers) state.alive = false;
@@ -411,4 +431,69 @@ describe('--stop-services on a native Windows home', () => {
     expect(f.state.sends).toEqual([]);
     expect(f.recorded('stop-connector')).toBe('skipped');
   });
+
+  it.each<['controller' | 'host-pipe', string]>([
+    ['controller', 'the daemon-controller claim is still held'],
+    ['host-pipe', 'the host pipe is still served'],
+  ])('never proves a daemon stopped while %s is in place (%s)', async (kept) => {
+    const f = fixture();
+    f.state.keep.add(kept);
+    expect(await f.stop()).toMatchObject({ connector: 'stopped', daemon: 'unconfirmed' });
+    expect(f.state.daemon.state).toBe('stopped');
+    expect(f.state.sends).toEqual(['stop-connector', 'stop-daemon']);
+    expect(f.recorded('stop-daemon')).toBe('started');
+    expect(f.recorded('stop-supervisor')).toBe('planned');
+    expect(f.state.now).toBeGreaterThanOrEqual(15_000);
+    expect(f.state.now).toBeLessThan(16_000);
+    expect(f.kill).not.toHaveBeenCalled();
+  });
+
+  it.each<['unavailable' | 'foreign']>([['unavailable'], ['foreign']])(
+    'leaves stop-supervisor planned, never skipped, when the supervisor is %s before its send',
+    async (answer) => {
+      const f = fixture();
+      const original = f.supervisor.getMockImplementation()!;
+      let asked = 0;
+      f.supervisor.mockImplementation(async (home, t) => {
+        // The proof after stop-daemon sees the supervisor, the stop-supervisor check does not.
+        if (t === 'daemon' && f.state.sends.includes('stop-daemon') && ++asked === 2)
+          f.state.answer = answer;
+        return original(home, t);
+      });
+      const result = hostShutdownServicesResultSchema.parse(await f.stop());
+      expect(result).toMatchObject({
+        refusal: null,
+        daemon: 'stopped',
+        actions: [
+          { name: 'stop-connector', state: 'finished' },
+          { name: 'stop-daemon', state: 'finished' },
+          // Anything but finished: the supervisor is not proven gone, and was never asked.
+          { name: 'stop-supervisor', state: 'planned' },
+        ],
+      });
+      expect(f.state.sends).toEqual(['stop-connector', 'stop-daemon']);
+      expect(f.state.alive).toBe(true);
+      expect(f.kill).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('Shut down on Windows ends nothing itself', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '../../../src/host');
+  const sources = [
+    ...readdirSync(join(root, 'shutdown'), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
+      .map((entry) => join(entry.parentPath, entry.name)),
+    join(root, 'supervision/windows/stop.ts'),
+  ];
+
+  it.each(sources.map((path) => [path.slice(root.length + 1)]))(
+    '%s has no kill, no stopWindowsSupervisor and no stop-runtime',
+    (relative) => {
+      const text = readFileSync(join(root, relative), 'utf8');
+      expect(text).not.toMatch(
+        /process\.kill|\.kill\(|stopWindowsSupervisor|stop-runtime|taskkill|Stop-Process|TerminateProcess/,
+      );
+    },
+  );
 });
