@@ -13,6 +13,7 @@ import type {
   ProfileSettings,
   Project,
   CreateProjectRequest,
+  CreateChatProjectRequest,
   PatchProjectRequest,
   ProjectDetail,
   ScratchpadEntry,
@@ -426,6 +427,25 @@ export function useCreateProject() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['projects'] });
       void qc.invalidateQueries({ queryKey: ['project-catalogue'] });
+    },
+  });
+}
+
+/**
+ * Create a chat project (28.55, local/SSH only): the host makes and registers
+ * a fresh folder. Never retried, since a lost reply may follow a folder that
+ * now exists, and a second try would answer 409 `chat_folder_exists`.
+ */
+export function useCreateChatProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: (body: CreateChatProjectRequest) =>
+      api<Project>('POST', '/api/projects/chat', body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['projects'] });
+      void qc.invalidateQueries({ queryKey: ['project-catalogue'] });
+      void qc.invalidateQueries({ queryKey: ['repos'] });
     },
   });
 }

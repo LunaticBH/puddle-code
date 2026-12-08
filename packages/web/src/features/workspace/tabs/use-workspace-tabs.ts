@@ -1,7 +1,7 @@
 import { huddleShellSupported } from '../../huddle/documents/queries';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import type { Session, TabRef } from '@puddle/shared';
+import type { Session, TabRef, TerminalTabView } from '@puddle/shared';
 import { huddleSourcePaths } from '@puddle/shared';
 import { tabKind } from '../../editor/tabs/editor-tabs';
 import { wsManager } from '../../../lib/transport/ws';
@@ -376,7 +376,17 @@ export function useWorkspaceTabs({
     [layout, activeSessionId, tabSessions, navigate, projectScoped, projectId],
   );
 
+  /**
+   * A session this window just created lands in `view` when navigation opens
+   * it (a chat in a chat project, chat-mode C32). Still a preview tab, as any
+   * single-click navigation is.
+   */
+  const expectCreated = useCallback((session: string, view: TerminalTabView | undefined) => {
+    pendingOpen.current = { session, pin: false, view: { stored: view } };
+  }, []);
+
   return {
+    expectCreated,
     closeTab,
     onActivateTab,
     onCloseTab,

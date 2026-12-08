@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chat projects fixture</title>
+  </head>
+  <body>
+    <div id="root" style="height: 100vh"></div>
+    <script type="module">
+      import { mountChatProjectsFixture } from './chat-projects-fixture.tsx';
+      window.chatProjectsMount = mountChatProjectsFixture();
+    </script>
+  </body>
+</html>

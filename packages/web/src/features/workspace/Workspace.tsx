@@ -59,6 +59,8 @@ import { MessagesSquare, TerminalSquare } from 'lucide-react';
 import { registerCommandSource, type PaletteCommand } from '../palette/commands';
 import { toggledTerminalView } from '../chat/availability';
 import { useTerminalViews } from '../chat/use-terminal-views';
+import { createdSessionView, isChatProject } from '../chat/projects/chat-projects';
+import { ChatProjectHomeContext, type ChatProjectHomeTarget } from '../chat/projects/home-context';
 import { requestViewFocus } from '../chat/view-focus';
 import { setScratchpadInsertHandler } from '../scratchpad/scratchpad-store';
 import { LocalPhonePane } from '../mobile/LocalPhonePane';
@@ -498,6 +500,7 @@ function WorkspaceInner() {
     openEditorTab,
   });
   const {
+    expectCreated,
     closeTab,
     onActivateTab,
     onCloseTab,
@@ -826,6 +829,42 @@ function WorkspaceInner() {
     'main',
     ...(sessionsCollapsed ? [] : ['sessions']),
   ]);
+
+  // An empty pane of a chat project lists its chats (chat-mode C32). The
+  // instructions open as the folder's CLAUDE.md through the project-directory
+  // target, which needs no chat to exist yet.
+  const chatHome: ChatProjectHomeTarget | null =
+    project && isChatProject(project)
+      ? {
+          project,
+          sessions,
+          accounts,
+          onNewChat: () => openCreate('agent'),
+          onOpenInstructions: projectDirectory
+            ? () =>
+                openEditorTab(
+                  {
+                    kind: 'external',
+                    session: UNTITLED_SESSION,
+                    path: 'CLAUDE.md',
+                    root: projectDirectory.path,
+                  },
+                  undefined,
+                  { preview: false },
+                )
+            : undefined,
+          onArchived: closeTab,
+        }
+      : null;
+  // A Claude chat created in a chat project opens in chat view (C32).
+  const onSessionCreated = (session: Session) => {
+    const target =
+      profileProjects.data?.find((p) => p.id === session.project_id) ??
+      (session.project_id === project?.id ? project : undefined);
+    const view = createdSessionView(session, target, terminalViews.defaultView);
+    if (view) expectCreated(session.id, view.stored);
+    void navigate(`/project/${session.project_id}/session/${session.id}`);
+  };
 
   const phoneWarm = phoneWarmSessions({ narrow: isNarrow, session: phoneSession, view: phoneView });
 
@@ -1216,9 +1255,7 @@ function WorkspaceInner() {
             onOpenChange={setCreating}
             // Navigate to the session's OWN project — a header context menu can
             // create it in a project other than the one the URL names.
-            onCreated={(session) =>
-              void navigate(`/project/${session.project_id}/session/${session.id}`)
-            }
+            onCreated={onSessionCreated}
           />
           {drafts.dialogs}
           {compilation.settingsDialog}
@@ -1229,7 +1266,9 @@ function WorkspaceInner() {
   return (
     <FileCloseScope state={baseUiState}>
       <NativeWindowRecovery profileId={profileId} snapshot={baseUiState.snapshot}>
-        {workspace}
+        <ChatProjectHomeContext.Provider value={chatHome}>
+          {workspace}
+        </ChatProjectHomeContext.Provider>
       </NativeWindowRecovery>
     </FileCloseScope>
   );

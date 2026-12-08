@@ -40,6 +40,8 @@ import { paneInteractionIntent } from './pane-interaction';
 import { LazyHuddlePane } from '../../huddle/lazy-huddle';
 import { MissingHuddle } from '../../windows/recovery/MissingHuddle';
 import { ChatPane } from '../../chat/ChatPane';
+import { ChatProjectHome } from '../../chat/projects/ChatProjectHome';
+import { useChatProjectHome } from '../../chat/projects/home-context';
 import type { TerminalViews } from '../../chat/use-terminal-views';
 import { requestViewFocus, takeViewFocus } from '../../chat/view-focus';
 import { focusTerminal } from '../../terminal/input/input';
@@ -162,6 +164,8 @@ export function PaneLeaf({
   const indicator = useDropIndicator();
   const isDragging = useTilingDragging();
   const paletteKey = useHotkeyLabel('palette.toggle');
+  // An empty pane in a chat project lists its chats (chat-mode C32).
+  const chatHome = useChatProjectHome();
   const activeEditor = activeRef?.type === 'editor' ? activeRef.tab : null;
   const activeView = activeEditor?.view ?? 'source';
   const renderableEditor =
@@ -449,6 +453,7 @@ export function PaneLeaf({
                 <MissingHuddle session={activeRef.session} />
               );
             })()}
+          {!activeRef && chatHome && <ChatProjectHome {...chatHome} />}
           {terminalKey && !shownSession && (
             <div className="absolute inset-0 flex items-center justify-center text-sm text-fg-muted">
               Session unavailable — this tab is retained for reconnection.
@@ -470,7 +475,7 @@ export function PaneLeaf({
           {nativeZone !== null && <DropZoneOverlay zone={nativeZone} />}
           {/* The shown session's resume control, inside ITS pane. */}
           {shownSession && <PaneSessionOverlay session={shownSession} />}
-          {!activeRef && (
+          {!activeRef && !chatHome && (
             <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
               <PuddleGlyph className="size-24 text-fg-muted/40" />
               <button

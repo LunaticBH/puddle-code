@@ -2,7 +2,14 @@ import { useState } from 'react';
 import { supportsApplicationFeature } from '@puddle/shared';
 import { useDaemonVersion } from '../../lib/queries/queries';
 import { useProjectCatalogue } from '../../lib/queries/project-catalogue-queries';
-import { Archive, ChevronRight, FolderGit2, FolderOpen, SquareTerminal } from 'lucide-react';
+import {
+  Archive,
+  ChevronRight,
+  FolderGit2,
+  FolderOpen,
+  MessagesSquare,
+  SquareTerminal,
+} from 'lucide-react';
 import {
   useProfileSettings,
   usePatchProfileSettings,
@@ -16,6 +23,8 @@ import { useCurrentProfileId } from '../profile/profile-store';
 import { HomeTerminalPane, useHomeTerminal } from './HomeTerminal';
 import { ExpandingContent } from '../../components/ui/expanding-content';
 import { NewProjectDialog } from './NewProjectDialog';
+import { NewChatProjectDialog } from '../chat/projects/NewChatProjectDialog';
+import { useChatProjectsOffered } from '../chat/projects/use-chat-projects';
 import { ProjectCard } from './ProjectCard';
 import { useArrangementReady } from '../windows/arrangements/use-arrangement-ready';
 
@@ -60,6 +69,8 @@ export function Dashboard() {
   const settings = useProfileSettings(profileId ?? undefined);
   const patchSettings = usePatchProfileSettings(profileId ?? '');
   const [creating, setCreating] = useState(false);
+  const [creatingChat, setCreatingChat] = useState(false);
+  const chatProjects = useChatProjectsOffered();
   const [dragging, setDragging] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const home = useHomeTerminal();
@@ -129,6 +140,14 @@ export function Dashboard() {
               hint="Point at a repository on this host"
               onClick={() => setCreating(true)}
             />
+            {chatProjects && (
+              <ActionTile
+                icon={MessagesSquare}
+                label="New chat project"
+                hint="A new folder for conversations"
+                onClick={() => setCreatingChat(true)}
+              />
+            )}
             <ActionTile
               icon={SquareTerminal}
               label={home.open ? 'Close terminal' : 'Open terminal'}
@@ -182,6 +201,13 @@ export function Dashboard() {
 
       {profileId !== null && (
         <NewProjectDialog profileId={profileId} open={creating} onOpenChange={setCreating} />
+      )}
+      {profileId !== null && chatProjects && (
+        <NewChatProjectDialog
+          profileId={profileId}
+          open={creatingChat}
+          onOpenChange={setCreatingChat}
+        />
       )}
     </div>
   );

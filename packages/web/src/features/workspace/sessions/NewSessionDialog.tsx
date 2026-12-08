@@ -41,6 +41,7 @@ import {
 } from '../../../lib/queries/queries';
 import { tildify } from '../../../lib/tildify';
 import { useCurrentProfileId } from '../../profile/profile-store';
+import { chatSessionRequest, isChatProject } from '../../chat/projects/chat-projects';
 import { orderAccountPickerItems } from './account-picker-order';
 import { resolveSessionSeed } from './session-seed';
 
@@ -115,6 +116,9 @@ export function NewSessionDialog({
   const effectiveProjectId = project || projectId;
   const targetProject = pickableProjects.find((p) => p.id === effectiveProjectId);
   const effectiveRepoId = targetProject?.repo_id ?? repoId;
+  // Every session in a chat project shares its one folder (chat-mode C30/C32):
+  // no branch or directory choice is offered or sent.
+  const chatProject = isChatProject(targetProject);
 
   const repo = repos.data?.find((r) => r.id === effectiveRepoId);
   const branches = useRepoBranches(open ? effectiveRepoId : undefined);
@@ -209,6 +213,27 @@ export function NewSessionDialog({
 
   const submit = () => {
     setError(null);
+    const onDone = {
+      onSuccess: (session: Session) => {
+        onOpenChange(false);
+        setBranch('');
+        setSkip(false);
+        onCreated(session);
+      },
+      onError: (e: Error) => setError(e.message),
+    };
+    if (chatProject) {
+      create.mutate(
+        chatSessionRequest({
+          projectId: effectiveProjectId,
+          kind: isTerminal ? 'terminal' : 'agent',
+          ...(isTerminal ? {} : { accountId: Number(effectiveAccountId) }),
+          skip: showSkipToggle && skip,
+        }),
+        onDone,
+      );
+      return;
+    }
     create.mutate(
       {
         project_id: effectiveProjectId,
@@ -227,35 +252,32 @@ export function NewSessionDialog({
           : {}),
         ...(showSkipToggle && skip ? { skip_permissions: true } : {}),
       },
-      {
-        onSuccess: (session) => {
-          onOpenChange(false);
-          setBranch('');
-          setSkip(false);
-          onCreated(session);
-        },
-        onError: (e) => setError(e.message),
-      },
+      onDone,
     );
   };
 
   const noun = isTerminal ? 'a shell' : 'an agent';
-  const where = separateBranch
-    ? `on a new branch off ${baseName || '…'}, in its own directory`
-    : sharingDirectory
-      ? `on ${baseName || '…'}, sharing an existing directory`
-      : `on ${baseName || '…'}, in its own directory`;
+  const where = chatProject
+    ? 'in the folder every chat there shares'
+    : separateBranch
+      ? `on a new branch off ${baseName || '…'}, in its own directory`
+      : sharingDirectory
+        ? `on ${baseName || '…'}, sharing an existing directory`
+        : `on ${baseName || '…'}, in its own directory`;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{isTerminal ? 'New terminal' : 'New agent'}</DialogTitle>
+          <DialogTitle>
+            {isTerminal ? 'New terminal' : chatProject ? 'New chat' : 'New agent'}
+          </DialogTitle>
           {/* The project rides IN the sentence rather than above the fields —
               it is nearly always already right, and a field of its own would
               present it as another decision to make (HUMANS.md). */}
           <DialogDescription>
-            {isTerminal ? 'Opens' : 'Spawns'} {noun} in{' '}
+            {isTerminal ? 'Opens' : chatProject ? 'Starts' : 'Spawns'}{' '}
+            {chatProject && !isTerminal ? 'a chat' : noun} in{' '}
             <ProjectPicker
               projects={pickableProjects}
               value={effectiveProjectId}
@@ -313,127 +335,134 @@ export function NewSessionDialog({
           )}
 
           {/* Branch selection: base branch, and — only with a separate branch —
-              the new branch name, side by side. */}
-          <div className="flex gap-2">
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <Label htmlFor="base-branch">Base branch</Label>
-              <HintInput
-                id="base-branch"
-                placeholder={repo?.default_base_branch || 'current clone branch'}
-                value={baseBranch}
-                onValueChange={setBaseBranch}
-                hints={(branches.data?.branches ?? [])
-                  .filter((b) => b.name.toLowerCase().includes(baseBranch.trim().toLowerCase()))
-                  .slice(0, 20)
-                  .map((b) => ({
-                    value: b.name,
-                    badge:
-                      b.name === defaultBaseName
-                        ? 'default'
-                        : b.is_session
-                          ? `session: ${b.session_title ?? 'untitled'}`
-                          : undefined,
-                  }))}
-                hintsClassName="w-max min-w-full max-w-[36rem]"
-              />
-              {followsClone && (
-                <p className="text-xs text-fg-muted">
-                  Uses the clone’s current branch when created{baseName ? ` (now ${baseName})` : ''}
-                  .
-                </p>
-              )}
-            </div>
-            {separateBranch && (
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <div className="flex items-baseline gap-2">
-                  <Label htmlFor="session-branch">New branch</Label>
-                  <span className="text-xs text-fg-muted">optional</span>
+              the new branch name, side by side. A chat project has none. */}
+          {!chatProject && (
+            <>
+              <div className="flex gap-2">
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <Label htmlFor="base-branch">Base branch</Label>
+                  <HintInput
+                    id="base-branch"
+                    placeholder={repo?.default_base_branch || 'current clone branch'}
+                    value={baseBranch}
+                    onValueChange={setBaseBranch}
+                    hints={(branches.data?.branches ?? [])
+                      .filter((b) => b.name.toLowerCase().includes(baseBranch.trim().toLowerCase()))
+                      .slice(0, 20)
+                      .map((b) => ({
+                        value: b.name,
+                        badge:
+                          b.name === defaultBaseName
+                            ? 'default'
+                            : b.is_session
+                              ? `session: ${b.session_title ?? 'untitled'}`
+                              : undefined,
+                      }))}
+                    hintsClassName="w-max min-w-full max-w-[36rem]"
+                  />
+                  {followsClone && (
+                    <p className="text-xs text-fg-muted">
+                      Uses the clone’s current branch when created
+                      {baseName ? ` (now ${baseName})` : ''}.
+                    </p>
+                  )}
                 </div>
-                <Input
-                  id="session-branch"
-                  placeholder={branchPreview}
-                  value={branch}
-                  onChange={(e) => setBranch(e.target.value)}
-                />
+                {separateBranch && (
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <div className="flex items-baseline gap-2">
+                      <Label htmlFor="session-branch">New branch</Label>
+                      <span className="text-xs text-fg-muted">optional</span>
+                    </div>
+                    <Input
+                      id="session-branch"
+                      placeholder={branchPreview}
+                      value={branch}
+                      onChange={(e) => setBranch(e.target.value)}
+                    />
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Axis 1: separate branch. Axis 2: separate directory (forced on, and
-              greyed, while a separate branch is used — a new branch is always
-              its own directory). */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <Switch
-                id="separate-branch"
-                checked={separateBranch}
-                onCheckedChange={(v) => {
-                  setSeparateBranch(v);
-                  if (v) setSeparateWorktree(true);
-                }}
-              />
-              <Label htmlFor="separate-branch">Use separate branch</Label>
-            </div>
-            <div className="flex items-center gap-2">
-              <Switch
-                id="separate-worktree"
-                checked={separateBranch ? true : separateWorktree}
-                disabled={separateBranch}
-                onCheckedChange={setSeparateWorktree}
-              />
-              <Label htmlFor="separate-worktree" className={cn(separateBranch && 'text-fg-muted')}>
-                Use separate directory
-              </Label>
-            </div>
-          </div>
+              {/* Axis 1: separate branch. Axis 2: separate directory (forced on, and
+                  greyed, while a separate branch is used — a new branch is always
+                  its own directory). */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="separate-branch"
+                    checked={separateBranch}
+                    onCheckedChange={(v) => {
+                      setSeparateBranch(v);
+                      if (v) setSeparateWorktree(true);
+                    }}
+                  />
+                  <Label htmlFor="separate-branch">Use separate branch</Label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="separate-worktree"
+                    checked={separateBranch ? true : separateWorktree}
+                    disabled={separateBranch}
+                    onCheckedChange={setSeparateWorktree}
+                  />
+                  <Label
+                    htmlFor="separate-worktree"
+                    className={cn(separateBranch && 'text-fg-muted')}
+                  >
+                    Use separate directory
+                  </Label>
+                </div>
+              </div>
 
-          {/* Sharing a directory: pick which existing one to join. */}
-          {sharingDirectory && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="join-dir">Directory to join</Label>
-              {joinable.length === 0 ? (
-                <p className="text-xs text-fg-muted">
-                  No existing directory on{' '}
-                  <span className="text-fg-secondary">{baseName || '…'}</span> — a shared one will
-                  be created for later sessions to join.
-                </p>
-              ) : (
-                <Select value={effectiveJoin} onValueChange={setJoinWorktree}>
-                  <SelectTrigger id="join-dir">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {/* The trigger shows only the label (detail is menu-only),
-                        so a deep path can never overflow the dialog; the open
-                        list gets the ~-compressed path, the title the full one. */}
-                    {joinable.map((j) => (
-                      <SelectItem
-                        key={j.path}
-                        value={j.path}
-                        title={j.path}
-                        detail={
-                          <span className="ml-auto min-w-0 truncate text-2xs text-fg-muted">
-                            {tildify(j.path, host.data?.home)}
-                          </span>
-                        }
-                      >
-                        {j.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              {/* Sharing a directory: pick which existing one to join. */}
+              {sharingDirectory && (
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="join-dir">Directory to join</Label>
+                  {joinable.length === 0 ? (
+                    <p className="text-xs text-fg-muted">
+                      No existing directory on{' '}
+                      <span className="text-fg-secondary">{baseName || '…'}</span> — a shared one
+                      will be created for later sessions to join.
+                    </p>
+                  ) : (
+                    <Select value={effectiveJoin} onValueChange={setJoinWorktree}>
+                      <SelectTrigger id="join-dir">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {/* The trigger shows only the label (detail is menu-only),
+                            so a deep path can never overflow the dialog; the open
+                            list gets the ~-compressed path, the title the full one. */}
+                        {joinable.map((j) => (
+                          <SelectItem
+                            key={j.path}
+                            value={j.path}
+                            title={j.path}
+                            detail={
+                              <span className="ml-auto min-w-0 truncate text-2xs text-fg-muted">
+                                {tildify(j.path, host.data?.home)}
+                              </span>
+                            }
+                          >
+                            {j.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
               )}
-            </div>
-          )}
 
-          {!separateBranch && !isTerminal && (
-            <p className="text-xs text-warning">
-              The {isTerminal ? 'shell' : 'agent'} commits straight to{' '}
-              <span>{baseName || '…'}</span>
-              {sharingDirectory
-                ? ' and shares its working directory with concurrent sessions — they can trample each other’s edits.'
-                : '.'}
-            </p>
+              {!separateBranch && !isTerminal && (
+                <p className="text-xs text-warning">
+                  The {isTerminal ? 'shell' : 'agent'} commits straight to{' '}
+                  <span>{baseName || '…'}</span>
+                  {sharingDirectory
+                    ? ' and shares its working directory with concurrent sessions — they can trample each other’s edits.'
+                    : '.'}
+                </p>
+              )}
+            </>
           )}
 
           {showSkipToggle && (
@@ -453,7 +482,7 @@ export function NewSessionDialog({
               type="submit"
               disabled={(!isTerminal && !effectiveAccountId) || create.isPending}
             >
-              {isTerminal ? 'Open terminal' : 'Start agent'}
+              {isTerminal ? 'Open terminal' : chatProject ? 'Start chat' : 'Start agent'}
             </Button>
           </DialogFooter>
         </form>
