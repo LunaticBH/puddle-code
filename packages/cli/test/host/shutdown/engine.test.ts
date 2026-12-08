@@ -460,8 +460,9 @@ it('offers nothing on an older daemon, an older helper or a host it cannot stop'
   const none = await frontendShutdownFixture({ marker: 'none\n' });
   expect((await none.engine.status(false)).daemon_stop).toBe('unsupported');
 
-  // The helper verbs are POSIX, so a Windows host is never offered a stop, whatever its marker.
-  const windows = await frontendShutdownFixture({ hostPlatform: 'win32' });
+  // A Windows home with no supervision marker is never offered a stop, and no POSIX read
+  // or command reaches it (windows.test.ts has the Windows cases).
+  const windows = await frontendShutdownFixture({ hostPlatform: 'win32', windowsMarker: null });
   expect((await windows.engine.status(false)).daemon_stop).toBe('unsupported');
   expect(windows.transport.readFile).not.toHaveBeenCalled();
   expect(windows.exec).not.toHaveBeenCalled();

@@ -104,9 +104,16 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
     let remotePort = opts.remotePort ?? endpoint.port;
     const eventCbs = new Set<(e: CliEvent) => void>();
 
+    // The daemon's HTTP API is reachable once the tunnel exists. Shut down's first read
+    // waits for it, outside any request, so a Windows host never receives a POSIX read.
+    let reachable!: (client: DaemonClient) => void;
+    const hostClient = new Promise<DaemonClient>((resolve) => {
+      reachable = resolve;
+    });
     const shutdown = new FrontendShutdown(ssh, endpoint.authority, {
       ...(endpoint.lease ? { lease: endpoint.lease } : {}),
       ...(endpoint.connectorRestore ? { connectorRestore: endpoint.connectorRestore } : {}),
+      daemonPlatform: async () => (await (await hostClient).host()).platform,
     });
     // Readiness is the daemon answering /api/version through the forward — any
     // HTTP status proves the byte path (the authenticated handshake follows).
@@ -121,6 +128,7 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
     });
     tunnelResource = tunnel;
     const client = new DaemonClient(tunnel.localPort, endpoint.authority);
+    reachable(client);
     const watchTunnel = (active: typeof tunnel) => {
       active.onPortChange((port) => {
         if (tunnelResource !== active) return;

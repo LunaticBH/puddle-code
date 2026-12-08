@@ -18,11 +18,18 @@ packages/cli/test/connection/handshake.test.ts
 packages/cli/test/connection/selected-start.test.ts
 packages/cli/test/connection/windows-launch.test.ts
 packages/cli/test/helpers/process-guard.test.ts
+packages/cli/test/host/shutdown/detached.test.ts
+packages/cli/test/host/shutdown/engine.test.ts
+packages/cli/test/host/shutdown/helper.test.ts
+packages/cli/test/host/shutdown/progress.test.ts
+packages/cli/test/host/shutdown/windows-start.test.ts
+packages/cli/test/host/shutdown/windows.test.ts
 packages/cli/test/host/updates/channel.test.ts
 packages/cli/test/host/updates/continuation.test.ts
 packages/cli/test/host/updates/frontend.test.ts
 packages/cli/test/host/updates/inspection.test.ts
 packages/cli/test/host/updates/offline-frontend.test.ts
+packages/cli/test/host/windows/marker.test.ts
 packages/cli/test/huddle/authoring/tools.test.ts
 packages/cli/test/huddle/execution-tools.test.ts
 packages/cli/test/huddle/placement-tools.test.ts
@@ -50,6 +57,7 @@ packages/cli/test/serve/browser.test.ts
 packages/cli/test/serve/host-updates.test.ts
 packages/cli/test/serve/remote-access.test.ts
 packages/cli/test/serve/serve.test.ts
+packages/cli/test/serve/shutdown.test.ts
 packages/cli/test/serve/ssh-bandwidth.test.ts
 packages/cli/test/serve/ws-flow.test.ts
 packages/cli/test/transport/local.test.ts

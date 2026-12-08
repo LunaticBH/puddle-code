@@ -200,6 +200,8 @@ export async function frontendShutdownFixture(
     engine?: Partial<FrontendShutdownOptions>;
     /** The platform the transport reports for the host. */
     hostPlatform?: NodeJS.Platform;
+    /** A Windows home's marker as its operations read it: `task` unless set. */
+    windowsMarker?: string | null;
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-shutdown-frontend-'));
@@ -264,24 +266,50 @@ export async function frontendShutdownFixture(
     ...hostReleaseCapabilities('0.4.37'),
     application: options.application ?? PROTOCOL_VERSION,
   };
+  const answerHelper = (flag: string, attempt: string) => {
+    const verb: HelperVerb =
+      flag === 'stop-services' ? 'stop' : flag === 'withdraw-exit' ? 'withdraw' : 'inspect';
+    helperCalls.push({
+      verb,
+      attempt,
+      released: [...daemon.released],
+      attemptOpen: connections.at(-1)?.state === 'ready',
+    });
+    const answer = helper[verb](attempt);
+    if (answer === 'lost') return { code: -1, stdout: '', stderr: '/private/path SECRET' };
+    return { code: 0, stdout: JSON.stringify(answer), stderr: '' };
+  };
   const exec = vi.fn(async (command: string) => {
     if (command.includes('HOST_CAPABILITIES.json'))
       return { code: 0, stdout: JSON.stringify(capabilities), stderr: '' };
     const match =
       /--(inspect-shutdown|stop-services|withdraw-exit) --attempt ([0-9a-f-]{36})$/.exec(command);
     if (!match) throw new Error(`Unexpected host command: ${command}`);
-    const verb: HelperVerb =
-      match[1] === 'stop-services' ? 'stop' : match[1] === 'withdraw-exit' ? 'withdraw' : 'inspect';
-    helperCalls.push({
-      verb,
-      attempt: match[2]!,
-      released: [...daemon.released],
-      attemptOpen: connections.at(-1)?.state === 'ready',
-    });
-    const answer = helper[verb](match[2]!);
-    if (answer === 'lost') return { code: -1, stdout: '', stderr: '/private/path SECRET' };
-    return { code: 0, stdout: JSON.stringify(answer), stderr: '' };
+    return answerHelper(match[1]!, match[2]!);
   });
+  /**
+   * A local Windows home's operations (P5b): the marker, the selected release's capabilities
+   * and its helper run as argv. Nothing reaches a real home, supervisor or process.
+   */
+  const windows = {
+    supervisorMarker: vi.fn(async () => {
+      const marker = options.windowsMarker === undefined ? 'task' : options.windowsMarker;
+      return marker === 'task' || marker === 'detached' ? marker : null;
+    }),
+    readSelectedFile: vi.fn(async (name: string) =>
+      name === 'HOST_CAPABILITIES.json' ? JSON.stringify(capabilities) : null,
+    ),
+    runSelectedHelper: vi.fn(async (args: readonly string[], _timeoutMs: number) => {
+      const [flag, attemptFlag, attempt] = args;
+      if (
+        args.length !== 3 ||
+        attemptFlag !== '--attempt' ||
+        !/^--(inspect-shutdown|stop-services|withdraw-exit)$/.test(flag ?? '')
+      )
+        throw new Error(`Unexpected helper argv: ${args.join(' ')}`);
+      return answerHelper(flag!.slice(2), attempt!);
+    }),
+  };
   // A local transport opens the private socket under PUDDLE_HOME.
   vi.stubEnv('PUDDLE_HOME', home);
   cleanup.push(() => vi.unstubAllEnvs());
@@ -314,6 +342,7 @@ export async function frontendShutdownFixture(
       connections.push(connection);
       return connection;
     },
+    ...(options.hostPlatform === 'win32' ? { windows } : {}),
     ...options.engine,
   });
   cleanup.push(() => engine.settled());
@@ -325,6 +354,7 @@ export async function frontendShutdownFixture(
     helperCalls,
     connections,
     exec,
+    windows,
     /** Channels that reached the daemon's open, answered or refused. */
     opens: () => create.mock.calls.length + refused,
     stopControl,

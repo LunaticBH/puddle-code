@@ -116,7 +116,12 @@ export function servicesProgress(
   // A daemon stop never sent: the connector's own reason above says why, or it was withdrawn.
   else if (!notStopped.some((item) => item.what === 'connector'))
     notStopped.push({ what: 'daemon', reason: 'changed' });
-  const phase = result.daemon === 'stopped' ? 'stopped' : 'incomplete';
+  // Windows (28.64): the daemon has stopped, but its supervisor is not proven gone. Only
+  // `finished` proves it, and nothing is killed. The progress items have no supervisor, so
+  // this is the one incomplete Windows stop that lists the daemon as stopped.
+  const supervisor = result.actions.find((action) => action.name === 'stop-supervisor');
+  const supervisorLeft = !!supervisor && supervisor.state !== 'finished';
+  const phase = result.daemon === 'stopped' && !supervisorLeft ? 'stopped' : 'incomplete';
   // The daemon kept running, or may have: no start follows to restore this connector.
   const pending =
     phase === 'incomplete' &&

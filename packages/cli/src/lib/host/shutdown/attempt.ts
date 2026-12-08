@@ -89,7 +89,9 @@ export async function continueAttempt(
       : deps.detached
         ? await stopDetached(run, base, connection, deps)
         : await stopServices(run, base, deps);
-    proven = run.progress.phase === 'stopped';
+    // The daemon's own proof. A Windows supervisor that did not exit leaves the attempt
+    // incomplete with the daemon stopped: there is no fence left to withdraw then.
+    proven = run.progress.stopped.some((item) => item.what === 'daemon');
     // The daemon may still run: withdraw the fence once, on this channel. A lost reply is left.
     if (!proven)
       await connection.hostShutdown({ action: 'abandon', attempt_id: run.id }).catch(() => {});

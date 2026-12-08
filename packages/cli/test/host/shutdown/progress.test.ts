@@ -175,4 +175,108 @@ describe('review refinement', () => {
     expect(refineReview(review('service'), nohup).daemon_stop).toBe('unsupported');
     expect(refineReview(review('attached'), nohup).daemon_stop).toBe('attached');
   });
+
+  it('says what starts Puddle again on Windows, from the helper alone', () => {
+    const windows = (fields: Parameters<typeof servicesResult>[1]) =>
+      servicesResult(id, {
+        journal: 'absent',
+        actions: [
+          { name: 'stop-daemon', state: 'planned' },
+          { name: 'stop-supervisor', state: 'planned' },
+        ],
+        connector: 'absent',
+        daemon: 'running',
+        ...fields,
+      });
+    expect(refineReview(review('windows'), windows({ supervisor: 'windows_task' }))).toMatchObject({
+      daemon_stop: 'windows',
+      windows_start: 'sign_in',
+    });
+    expect(
+      refineReview(review('windows'), windows({ supervisor: 'windows_detached' })),
+    ).toMatchObject({ daemon_stop: 'windows', windows_start: 'launch' });
+    // A Windows refusal hides the stop, and says nothing about a start.
+    for (const refused of [
+      windows({ supervisor: 'windows_task', refusal: 'unsupported_supervision' }),
+      windows({ supervisor: 'windows_task', refusal: 'service_unknown' }),
+      // A helper that reads no Windows marker cannot stop this host.
+      windows({ supervisor: 'unknown' }),
+      windows({ supervisor: 'systemd' }),
+    ]) {
+      const refined = refineReview(review('windows'), refused);
+      expect(refined.daemon_stop).toBe('unsupported');
+      expect(refined).not.toHaveProperty('windows_start');
+    }
+    expect(preflightRefusal(windows({ supervisor: 'nohup' }), 'windows')).toBe(
+      'unsupported_supervision',
+    );
+    expect(preflightRefusal(windows({ supervisor: 'windows_detached' }), 'windows')).toBeNull();
+    // Another host never gains the Windows field.
+    expect(refineReview(review('service'), servicesResult(id))).not.toHaveProperty('windows_start');
+  });
+});
+
+describe('Windows services progress', () => {
+  const windows = (
+    actions: Array<[string, 'planned' | 'started' | 'finished' | 'skipped']>,
+    fields: Parameters<typeof servicesResult>[1] = {},
+  ) =>
+    servicesResult(id, {
+      supervisor: 'windows_task',
+      actions: actions.map(([name, state]) => ({
+        name: name as 'stop-daemon',
+        state,
+      })),
+      connector: 'absent',
+      ...fields,
+    });
+
+  it('is stopped once the daemon and the supervisor are both proven gone', () => {
+    const result = windows([
+      ['stop-daemon', 'finished'],
+      ['stop-supervisor', 'finished'],
+    ]);
+    expect(servicesProgress(base, result, false)).toEqual({
+      ...base,
+      phase: 'stopped',
+      stopped: [...base.stopped, { what: 'daemon' }],
+    });
+  });
+
+  it('is incomplete with the daemon stopped when the supervisor did not exit', () => {
+    for (const [state, lost] of [
+      ['started', false],
+      ['started', true],
+      // Its own check refused the send: the supervisor was never asked.
+      ['planned', false],
+    ] as const) {
+      const result = windows([
+        ['stop-connector', 'finished'],
+        ['stop-daemon', 'finished'],
+        ['stop-supervisor', state],
+      ]);
+      const progress = servicesProgress(base, { ...result, connector: 'stopped' }, lost);
+      expect(progress).toEqual({
+        ...base,
+        phase: 'incomplete',
+        stopped: [...base.stopped, { what: 'connector' }, { what: 'daemon' }],
+        not_stopped: [],
+      });
+    }
+  });
+
+  it('never lists the supervisor while the daemon was not proven stopped', () => {
+    const result = windows(
+      [
+        ['stop-daemon', 'started'],
+        ['stop-supervisor', 'planned'],
+      ],
+      { daemon: 'unconfirmed' },
+    );
+    expect(servicesProgress(base, result, true)).toMatchObject({
+      phase: 'incomplete',
+      stopped: base.stopped,
+      not_stopped: [{ what: 'daemon', reason: 'service_reply_lost' }],
+    });
+  });
 });

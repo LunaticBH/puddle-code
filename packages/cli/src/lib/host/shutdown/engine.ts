@@ -18,10 +18,13 @@ import type { DaemonLease } from '../../connection/frontend.js';
 import { hostPaths } from '../../paths.js';
 import type { Transport } from '../../transport/transport.js';
 import { continueAttempt, type AttemptConnection, type AttemptRun } from './attempt.js';
+import { windowsOps } from '../windows/ops.js';
 import {
   selectedShutdownHelper,
   UnsupportedShutdownHelper,
+  windowsShutdownCapable,
   type ShutdownHelper,
+  type WindowsShutdownHost,
 } from './helper.js';
 import { checkingProgress, refusedProgress, sessionsProgress } from './progress.js';
 import { preflightRefusal, refineReview } from './review.js';
@@ -51,9 +54,19 @@ export interface FrontendShutdownOptions {
   sleep?: (ms: number) => Promise<void>;
   /** What the start that launched this frontend did with a stopped connector. */
   connectorRestore?: 'none' | 'restored' | 'not_needed' | 'failed';
+  /** A local Windows home's operations; this machine's own (`windowsOps`) when absent. */
+  windows?: WindowsShutdownHost;
+  /**
+   * Over SSH: the platform the daemon reports in `GET /api/host` (28.60). An SSH transport
+   * never knows its host's platform itself, and a Windows host there is never offered a
+   * stop. A failed read keeps the marker read and is asked again at the next read.
+   */
+  daemonPlatform?: () => Promise<string | undefined>;
 }
 
 type MarkerRead = { generation: string | null; value: Promise<FrontendDaemonStop> };
+/** A stop kind, and whether it may be kept for this control generation. */
+type StopRead = { stop: FrontendDaemonStop; keep: boolean };
 
 /** Results kept for GET ?attempt, newest last. */
 const RUN_LIMIT = 8;
@@ -81,7 +94,7 @@ export class FrontendShutdown {
     private readonly authority: MainAuthority,
     private readonly options: FrontendShutdownOptions = {},
   ) {
-    this.helper = options.helper ?? selectedShutdownHelper(transport);
+    this.helper = options.helper ?? selectedShutdownHelper(transport, options.windows);
     this.connect = options.connect ?? (() => new HostConnection(transport));
     this.sleep = options.sleep ?? ((ms) => delay(ms));
     const restore = options.connectorRestore;
@@ -113,31 +126,76 @@ export class FrontendShutdown {
   /**
    * How this frontend can stop the daemon. Read from the installer's marker, never a probe. A
    * nohup daemon is stopped by its own exit (P4). Nothing records how a daemon under a none
-   * marker was started, so nothing could start it again and it is never offered.
+   * marker was started, so nothing could start it again and it is never offered. A local
+   * Windows home (P5b) is stopped through its resident supervisor.
    */
   daemonStop(): Promise<FrontendDaemonStop> {
     if (!this.supported()) return Promise.resolve('unsupported');
-    // The helper verbs and markers below are POSIX. A Windows host is never offered a stop.
-    if (this.transport.hostPlatform === 'win32') return Promise.resolve('unsupported');
-    if (this.options.lease) return Promise.resolve('attached');
     if (this.marker) return this.marker.value;
     const entry: MarkerRead = {
       generation: this.authority.generation,
-      value: this.transport.readFile(hostPaths.supervisor).then(
-        (marker) => {
-          const kind = marker?.trim() ?? '';
-          if (kind === 'systemd' || kind === 'launchd') return 'service';
-          return kind === 'nohup' ? 'detached' : 'unsupported';
-        },
-        () => {
-          // A transient SSH failure answers this read only: the next one tries again.
-          if (this.marker === entry) this.marker = null;
-          return 'unsupported' as const;
-        },
-      ),
+      value: this.readDaemonStop().then(({ stop, keep }) => {
+        // A transient failure answers this read only: the next one tries again.
+        if (!keep && this.marker === entry) this.marker = null;
+        return stop;
+      }),
     };
     this.marker = entry;
     return entry.value;
+  }
+
+  private async readDaemonStop(): Promise<StopRead> {
+    if (this.transport.hostPlatform === 'win32') return this.windowsStop();
+    // Over SSH the platform comes first: no POSIX read may reach a Windows host, which has
+    // no helper there. It is read when the connection becomes ready, outside any request.
+    const platform =
+      this.transport.kind !== 'local' && this.options.daemonPlatform
+        ? await this.options.daemonPlatform().then(
+            (value) => value ?? null,
+            () => undefined,
+          )
+        : null;
+    if (platform === 'win32') return { stop: 'unsupported', keep: true };
+    const read: StopRead = this.options.lease
+      ? { stop: 'attached', keep: true }
+      : await this.readMarker();
+    // An unanswered platform read is asked again at the next read.
+    return { stop: read.stop, keep: read.keep && platform !== undefined };
+  }
+
+  private async readMarker(): Promise<StopRead> {
+    try {
+      const kind = (await this.transport.readFile(hostPaths.supervisor))?.trim() ?? '';
+      const stop =
+        kind === 'systemd' || kind === 'launchd'
+          ? 'service'
+          : kind === 'nohup'
+            ? 'detached'
+            : 'unsupported';
+      return { stop, keep: true };
+    } catch {
+      return { stop: 'unsupported', keep: false };
+    }
+  }
+
+  /**
+   * A Windows home is offered a stop only locally, with a `task` or `detached` marker read
+   * with the Windows rules from this machine's home, and a selected release that has the
+   * Windows helper verbs. Nothing here runs a command or reads through the transport.
+   */
+  private async windowsStop(): Promise<StopRead> {
+    if (this.transport.kind !== 'local') return { stop: 'unsupported', keep: true };
+    try {
+      const host = this.options.windows ?? windowsOps(this.transport);
+      if (!host) return { stop: 'unsupported', keep: true };
+      const [marker, capable] = await Promise.all([
+        host.supervisorMarker(),
+        windowsShutdownCapable(host),
+      ]);
+      return { stop: marker !== null && capable ? 'windows' : 'unsupported', keep: true };
+    } catch {
+      return { stop: 'unsupported', keep: false };
+    }
   }
 
   /** The /frontend/status fields. A probe makes one establishment attempt, never more. */
@@ -182,6 +240,8 @@ export class FrontendShutdown {
       requireBrowser(authorised, signal);
       requireParent(parent);
       if (checked) review = refineReview(review, checked);
+      // Only the helper can say what starts a Windows home again: without it, no stop.
+      else if (daemonStop === 'windows') review = { ...review, daemon_stop: 'unsupported' };
     }
     return frontendShutdownReviewSchema.parse(review);
   }
@@ -227,7 +287,11 @@ export class FrontendShutdown {
         throw new ShutdownRouteError(409, 'shutdown_refused');
       }
       // A connector no service manager supervises was started outside Puddle and keeps running.
-      run.connector = daemonStop === 'service' && checked!.connector === 'running';
+      // On Windows only a connector the supervisor parents has a stop planned.
+      run.connector =
+        daemonStop === 'windows'
+          ? checked!.actions.some((action) => action.name === 'stop-connector')
+          : daemonStop === 'service' && checked!.connector === 'running';
       const channel = this.connect();
       connection = channel;
       // Until the daemon accepts, the browser's request and the frontend's own authority
