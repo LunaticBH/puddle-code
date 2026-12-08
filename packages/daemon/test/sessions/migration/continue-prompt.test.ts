@@ -18,7 +18,7 @@ afterEach(() => {
  * `resumeArgs` call recorded, and an exited session ready to migrate to a
  * second logged-in account.
  */
-async function setup() {
+async function setup(platform?: NodeJS.Platform) {
   const resumes: Array<{ ref: string; opts: LaunchOpts }> = [];
   const base = fakeAdapter();
   const adapter: AgentAdapter = {
@@ -30,7 +30,11 @@ async function setup() {
     },
   };
   const launch = vi.fn<RuntimeLauncher['launch']>(async () => {});
-  const f = fixture({ adapter, runtimeLauncher: { launch } as unknown as RuntimeLauncher });
+  const f = fixture({
+    adapter,
+    runtimeLauncher: { launch } as unknown as RuntimeLauncher,
+    ...(platform ? { platform } : {}),
+  });
   fixtures.push(f);
   const dir = f.paths.accountConfigDir(f.ids.profile, 'fake', 'other');
   mkdirSync(dir, { recursive: true });
@@ -100,6 +104,26 @@ describe('the continue prompt on migration', () => {
       expect(f.service.get(session.id).account_id).toBe(f.ids.account);
     },
   );
+
+  // On Windows the prompt goes on the resumed agent's command line, which
+  // CreateProcess caps. Refuse one that cannot fit before anything stops.
+  it('refuses a prompt too long for a Windows command line before stopping anything', async () => {
+    const { f, session, target, resumes, launch } = await setup('win32');
+    const kill = vi.spyOn(f.service, 'kill');
+    await expect(
+      f.service.migrate(session.id, target.id, () => true, { prompt: 'x'.repeat(30_000) }),
+    ).rejects.toMatchObject({ status: 400, code: 'prompt_too_long' });
+    expect(kill).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+    expect(resumes).toHaveLength(0);
+    expect(f.service.get(session.id).account_id).toBe(f.ids.account);
+  });
+
+  it('allows the same long prompt on a POSIX host', async () => {
+    const { f, session, target, resumes } = await setup('linux');
+    await f.service.migrate(session.id, target.id, () => true, { prompt: 'x'.repeat(30_000) });
+    expect(resumes[0]!.opts.prompt).toHaveLength(30_000);
+  });
 
   it('accepts a prompt with a dash after its first character', async () => {
     const { f, session, target, resumes } = await setup();

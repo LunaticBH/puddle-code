@@ -11,6 +11,7 @@ import { assertBinaryAvailable } from '../../agents/binary.js';
 import { ApiError } from '../../http/errors.js';
 import type { RuntimeLaunchGuard } from '../../runtime/lifecycle/launcher.js';
 import type { SessionServiceDeps } from '../service.js';
+import { assertWindowsPromptFits } from '../windows-prompt.js';
 import type { CarryOutcome } from './carry.js';
 
 type Dependencies = Pick<
@@ -25,6 +26,7 @@ type Dependencies = Pick<
   | 'share'
   | 'events'
   | 'onboarding'
+  | 'platform'
 >;
 interface Operations {
   checkLoggedIn(account: Account, adapter: AgentAdapter): Promise<void>;
@@ -137,6 +139,10 @@ export async function migrateSessionAccount(
   // command-line option, so refuse it here, before anything is stopped.
   const refusal = prompt === undefined ? null : continuePromptRefusal(prompt);
   if (refusal) throw ApiError.badRequest('invalid_continue_prompt', refusal);
+  // Windows: the prompt goes on the resumed agent's command line, which
+  // CreateProcess caps. Refuse one that cannot fit before anything is stopped.
+  if (prompt !== undefined)
+    assertWindowsPromptFits(() => [prompt], deps.platform ?? process.platform);
   const session = deps.sessions.get(id);
   if (session.kind !== 'agent' || session.account_id === null || session.agent_type === null)
     throw ApiError.badRequest('not_migratable', 'only agent sessions can migrate accounts');
