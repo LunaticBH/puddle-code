@@ -1086,11 +1086,14 @@ whose protection failed refuses before anything is recorded or stopped. An expor
 definition above 16 KiB is refused at review, so its base64 form always fits the one
 environment variable that carries it to the later steps. Restoration re-registers the
 recorded XML without `-Force`, so an existing task of the name refuses it, and
-`puddle install daemon` then starts the selected daemon once through `--start-daemon`.
+`puddle install daemon` then starts the selected daemon once through `--start-daemon`;
+a later `puddle install daemon` on a home whose restoration already handed off asks the
+helper again, so a lost start is made once after the authority probe, as on POSIX.
 The supervisor refuses to start a daemon while a removal fence exists. `--purge` is
 refused on Windows before anything is asked or run, the legacy deletion script is
-never reached there, and release collection is not scheduled on Windows hosts: the
-daemon logs how many release trees it keeps instead.
+never reached there (a Windows home without persistent markers is refused before any
+probe, question, worktree sweep or frontend stop), and release collection is not
+scheduled on Windows hosts: the daemon logs how many release trees it keeps instead.
 The internal collection review under `host/installation/collection/` reads bounded
 release/reference inventories while retaining installer/update/controller exclusion
 and the update-writer claim. It pins selectors, retained runtime bindings and helper/

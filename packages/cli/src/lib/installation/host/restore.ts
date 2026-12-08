@@ -38,6 +38,27 @@ async function supportsRestoration(transport: Transport): Promise<boolean> {
   return false;
 }
 
+/**
+ * Whether a Windows home holds removal records, so that `puddle install
+ * daemon` asks its helper (stage 4 plan, S4-11): an active removal
+ * (`services.json`) or a restoration already handed off (`restore.json`
+ * beside `restored-services.json`), whose daemon start may have been lost
+ * and is then made once by restoreInstalledDaemon, as on POSIX. A home cut
+ * short mid-install has neither, and may have no usable helper yet. Any
+ * answer but absence counts as recorded, so the helper decides.
+ */
+export function windowsRemovalRecorded(home: string): boolean {
+  for (const name of ['services.json', 'restore.json']) {
+    try {
+      lstatSync(join(home, 'installation', 'removal', name));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true;
+    }
+  }
+  return false;
+}
+
 /** Explicit install resumes configuration restoration only; startup uses existing readiness. */
 export async function restoreInstalledDaemon(transport: Transport): Promise<boolean> {
   if (!(await supportsRestoration(transport))) return false;

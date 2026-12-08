@@ -36,7 +36,10 @@ import { openHostTransport } from '../lib/transport/open.js';
 import { CliError, type Logger } from '../lib/types.js';
 import { upgradeDaemon } from '../lib/installation/upgrade.js';
 import { upgradeHostComponent } from '../lib/installation/host/upgrade.js';
-import { restoreInstalledDaemon } from '../lib/installation/host/restore.js';
+import {
+  restoreInstalledDaemon,
+  windowsRemovalRecorded,
+} from '../lib/installation/host/restore.js';
 import { cliVersion, pinnedDaemonVersion } from '../lib/version.js';
 import type { Command, Component } from './args.js';
 import { terminateFrontend } from './detach.js';
@@ -146,11 +149,11 @@ async function runWindowsInstall(
       'installing the runtime alone is not available on Windows hosts',
       'puddle install daemon installs the runtime with it',
     );
-  // Only a home holding a removal record asks its helper: one cut short
+  // Only a home holding removal records asks its helper, including one whose
+  // restoration handed off before its daemon start was lost: one cut short
   // mid-install may have no usable helper yet, and is finished below.
   const restored =
-    existsSync(join(windows.home, 'installation', 'removal', 'services.json')) &&
-    (await restoreInstalledDaemon(transport));
+    windowsRemovalRecorded(windows.home) && (await restoreInstalledDaemon(transport));
   const installed = await windows.installedVersion('daemon');
   if (installed !== null && (cmd.version === undefined || installed === cmd.version)) {
     if (restored || (await windows.installationComplete())) {
@@ -556,6 +559,16 @@ async function removeDaemonCmd(
       );
       return 0;
     }
+    // A Windows home is removed only by coordinated removal (stage 4 plan,
+    // S4-11). One without its persistent markers is refused here, before any
+    // probe, question, worktree sweep or frontend stop; removeDaemon refuses
+    // too, as a backstop.
+    if (transport.hostPlatform === 'win32')
+      throw new CliError(
+        'unsupported_platform',
+        `${transport.label} runs Windows, whose installations are removed only by coordinated removal`,
+        'a Windows home without its installed release cannot be removed by this command',
+      );
 
     // Best-effort inventory: what this removal interrupts and whose data
     // stays behind. A daemon that is down simply lists as unknown.
