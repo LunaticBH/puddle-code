@@ -373,7 +373,7 @@ function writeMetadata() {
   if (JSON.parse(runtimeCapabilities).version !== version)
     fail('runtime capability version mismatch');
   writeFileSync(join(stage, 'RUNTIME_CAPABILITIES.json'), runtimeCapabilities);
-  const agentCapabilities = execFileSync(join(stage, 'puddler'), ['--agent-capabilities'], {
+  const agentCapabilities = execFileSync(...start('puddler', ['--agent-capabilities']), {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 5000,
