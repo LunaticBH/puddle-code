@@ -101,7 +101,12 @@ and the daemon's profile filter drops them for remote leases. A client checks
 `HOST_SHUTDOWN_FEATURE` (28.57) with `supportsApplicationFeature` before any of it.
 `HostControlClient.hostShutdown` refuses an older host, a profile channel and an
 update-only channel before sending. An older client ignores the new optional fields and
-WS types. No runtime, database or remote-framing version changes.
+WS types. Shut down P4 adds, inside the unreleased 28.57, `detached` to
+`frontendDaemonStopSchema` for a daemon started by an installer `nohup` marker, and the strict
+command `exit-daemon` (`attempt_id`). The daemon accepts it once, on the attempt's own
+channel after `services-stopping`, only when the marker is `nohup` and `puddled.pid` and
+`runtime.json` both name its own pid. It replies before running the SIGTERM close. No
+runtime, database or remote-framing version changes.
 
 Application **28.56** makes `GET /api/accounts/:id/usage` answer at once (roadmap
 responsiveness L2). The reply comes from what the daemon last read, and gains three optional

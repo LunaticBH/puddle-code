@@ -12,6 +12,7 @@ import { readSupervisorMarker } from '../supervision/marker.js';
 import { prepareServiceReplacement } from '../supervision/replacement.js';
 import { serviceIsStopped } from '../supervision/stopped.js';
 import type { ServiceTarget } from '../supervision/target.js';
+import { readDetachedDaemonPid } from './detached.js';
 
 type Component = 'daemon' | 'connector';
 type Manager = Pick<ServiceTarget, 'kind' | 'domain'>;
@@ -125,8 +126,26 @@ export async function reviewShutdownDaemon(
   });
 }
 
+/**
+ * P4: the daemon no service manager supervises. Both install records must name the same
+ * pid, and that daemon must still hold its controller claim. The pid is never signalled.
+ */
+export async function reviewDetachedDaemon(home: string): Promise<number | null> {
+  const pid = await readDetachedDaemonPid(home);
+  if (pid === null || readRuntime(resolvePaths(home))?.pid !== pid) return null;
+  return controllerReleased(home) ? null : pid;
+}
+
+/** A connector no service manager supervises is reported by its socket and left as it is. */
+export async function detachedConnector(
+  home: string,
+  options: ShutdownTargetOptions,
+): Promise<'running' | 'absent'> {
+  return (await (options.connectorManager ?? inspectConnectorManager)(home)) ? 'running' : 'absent';
+}
+
 /** A process that still holds the daemon-controller claim has not finished closing. */
-function controllerReleased(home: string): boolean {
+export function controllerReleased(home: string): boolean {
   try {
     acquireHostClaim(home, 'daemon-controller').release();
     return true;
@@ -153,8 +172,10 @@ export async function connectorStopped(
  */
 export async function daemonStopped(
   home: string,
-  service: HostServiceReplacement,
+  service: HostServiceReplacement | null,
   run: CompilationCommandRunner,
 ): Promise<boolean> {
+  // A detached daemon has no service: its released claim is the proof.
+  if (!service) return controllerReleased(home);
   return (await serviceIsStopped(home, service, run, true)) && controllerReleased(home);
 }

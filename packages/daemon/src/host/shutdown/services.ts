@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import {
-  hostShutdownServicesResultSchema,
   type HostServiceReplacement,
   type HostShutdownServiceAction,
   type HostShutdownServicesResult,
@@ -20,10 +19,14 @@ import {
   type ShutdownJournal,
 } from './journal.js';
 import { connectorRestorable, dispatchConnectorRestore } from './restore.js';
+import { proveDetachedExit, recordDetachedExit } from './detached-services.js';
+import { journalActions as actions, servicesResult as result } from './result.js';
 import {
   connectorStopped,
   daemonStopped,
+  detachedConnector,
   readShutdownSupervisor,
+  reviewDetachedDaemon,
   reviewShutdownConnector,
   reviewShutdownDaemon,
   shutdownManager,
@@ -44,25 +47,9 @@ type Result = HostShutdownServicesResult;
 /** As long as the reviewed runtime stop waits for an owner to exit. */
 const STOP_CONFIRMATION_MS = 15_000;
 
-function result(
-  attempt: string,
-  supervisor: Result['supervisor'],
-  fields: Partial<Result>,
-): Result {
-  return hostShutdownServicesResultSchema.parse({
-    attempt_id: attempt,
-    refusal: null,
-    supervisor,
-    journal: 'absent',
-    actions: [],
-    connector: 'unknown',
-    daemon: 'unknown',
-    ...fields,
-  });
-}
-
-const actions = (journal: ShutdownJournal) =>
-  journal.actions.map(({ action, state }) => ({ name: action, state }));
+/** A detached daemon's exit recorded as started and not yet proven. */
+const unproven = (journal: ShutdownJournal) =>
+  journal.actions.some((item) => item.action === 'stop-daemon' && item.state === 'started');
 
 /** Read-only observation of a recorded attempt: never another stop. */
 async function observe(
@@ -108,6 +95,10 @@ async function observe(
   });
 }
 
+type Reviewed =
+  | { kind: 'service'; connector: ConnectorReview; daemon: HostServiceReplacement }
+  | { kind: 'detached'; pid: number; connector: 'running' | 'absent' };
+
 /** Everything step 0 checks, before anything is stopped or written. */
 async function review(
   home: string,
@@ -116,16 +107,23 @@ async function review(
   supervisor: Result['supervisor'],
   options: ShutdownServiceOptions,
   run: CompilationCommandRunner,
-): Promise<Result | { connector: ConnectorReview; daemon: HostServiceReplacement }> {
+): Promise<Result | Reviewed> {
   const refusal = shutdownHostRefusal(home);
   if (refusal) return result(attempt, supervisor, { refusal });
   if (realpathSync(join(home, 'bin/current')) !== release)
     throw new Error('Host management must use its own selected release');
+  // P4: no service manager supervises a nohup daemon. It is identified by its records.
+  if (supervisor === 'nohup') {
+    const pid = await reviewDetachedDaemon(home);
+    if (pid === null) return result(attempt, supervisor, { refusal: 'service_unknown' });
+    return { kind: 'detached', pid, connector: await detachedConnector(home, options) };
+  }
   const manager = await shutdownManager(home, supervisor, options, run);
   if (!manager) return result(attempt, supervisor, { refusal: 'unsupported_supervision' });
   try {
     const connector = await reviewShutdownConnector(home, manager, options, run);
-    return { connector, daemon: await reviewShutdownDaemon(home, manager, options, run) };
+    const daemon = await reviewShutdownDaemon(home, manager, options, run);
+    return { kind: 'service', connector, daemon };
   } catch {
     return result(attempt, supervisor, { refusal: 'service_unknown' });
   }
@@ -155,7 +153,8 @@ export async function inspectShutdownServices(
     if (!exclusive) return result(attempt, supervisor, { refusal: exclusion });
     const reviewed = await review(home, release, attempt, supervisor, options, run);
     if ('attempt_id' in reviewed) return reviewed;
-    return result(attempt, supervisor, { connector: reviewed.connector.state, daemon: 'running' });
+    const connector = reviewed.kind === 'detached' ? reviewed.connector : reviewed.connector.state;
+    return result(attempt, supervisor, { connector, daemon: 'running' });
   } finally {
     if (exclusive) exclusion.release();
   }
@@ -213,19 +212,25 @@ export async function stopShutdownServices(
   if (typeof exclusion === 'string') return result(attempt, supervisor, { refusal: exclusion });
   try {
     const run = exclusion.commands(options.run);
-    const existing = readShutdownJournal(home, attempt);
-    if (existing) return await observe(home, existing, supervisor, options, run, true);
-    const reviewed = await review(home, release, attempt, supervisor, options, run);
-    if ('attempt_id' in reviewed) return reviewed;
-    const { connector, daemon } = reviewed;
-    const boot = await (
-      options.bootIdentity ?? (() => readHostBootIdentity({ platform: options.platform }))
-    )();
     const requireCurrent = () => {
       requireAuthorised();
       requireShutdownHost(home, release);
     };
+    const detached = { requireCurrent, authorised, now: options.now, sleep: options.sleep };
+    const existing = readShutdownJournal(home, attempt);
+    // P4: the engine has sent the detached daemon's exit since the first call. Prove it.
+    if (existing?.daemon === null && unproven(existing))
+      return await proveDetachedExit(home, existing, supervisor, { ...detached, boot: null });
+    if (existing) return await observe(home, existing, supervisor, options, run, true);
+    const reviewed = await review(home, release, attempt, supervisor, options, run);
+    if ('attempt_id' in reviewed) return reviewed;
+    const boot = await (
+      options.bootIdentity ?? (() => readHostBootIdentity({ platform: options.platform }))
+    )();
     requireCurrent();
+    if (reviewed.kind === 'detached')
+      return recordDetachedExit(home, attempt, supervisor, reviewed, { ...detached, boot });
+    const { connector, daemon } = reviewed;
     // A connector an earlier attempt stopped and never restored keeps its restore duty here.
     const carried = connector.state === 'stopped' ? readUnrestoredConnector(home, boot) : null;
     const recorded = connector.service ?? carried;

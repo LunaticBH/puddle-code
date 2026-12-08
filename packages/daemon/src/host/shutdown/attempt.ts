@@ -47,6 +47,12 @@ export interface HostShutdownDependencies {
   /** Null where no independent launcher exists, as in legacy fixtures. */
   fence(): RuntimeLaunchFence | null;
   notify: { stopping(attemptId: string): void; cancelled(attemptId: string): void };
+  /**
+   * A daemon no service manager supervises (P4). `permitted` checks the installer's marker
+   * and both pid records. `request` runs the daemon's ordinary graceful close, as SIGTERM
+   * does, then exits. Absent where nothing may end this process, as in tests and fixtures.
+   */
+  exit?: { permitted(): Promise<boolean>; request(): void };
 }
 
 interface Planned {
@@ -67,6 +73,8 @@ interface Attempt {
   servicesStopping: boolean;
   /** host-stopping-cancelled was sent. It is sent at most once. */
   cancelled: boolean;
+  /** exit-daemon was accepted. It is accepted at most once and never withdrawn. */
+  exitRequested: boolean;
   fence: RuntimeLaunchFence | null;
   loop: Promise<void>;
 }
@@ -108,7 +116,7 @@ export class HostShutdown {
       attempt.channelLost = true;
       this.lift(attempt);
       // A daemon that is closing is the services step succeeding: nothing to withdraw.
-      if (attempt.servicesStopping && !this.closing) this.cancel(attempt);
+      if (attempt.servicesStopping && !this.closing && !attempt.exitRequested) this.cancel(attempt);
     }
   }
 
@@ -160,14 +168,58 @@ export class HostShutdown {
         if (!attempt) return { kind: 'error', code: 'rejected' };
         // Once its services step began, only the engine's own channel may withdraw it.
         // Its loss already lifted the fence, so a later abandon from elsewhere is harmless.
-        if (attempt.servicesStopping && attempt.channel !== channel && !attempt.channelLost)
+        // An accepted exit is never withdrawn: the daemon is closing.
+        if (
+          attempt.exitRequested ||
+          (attempt.servicesStopping && attempt.channel !== channel && !attempt.channelLost)
+        )
           return { kind: 'error', code: 'rejected' };
         attempt.abandoned = true;
         this.lift(attempt);
         this.cancel(attempt);
         return this.reply(attempt);
       }
+      case 'exit-daemon':
+        return this.exit(command.attempt_id, channel);
     }
+  }
+
+  /**
+   * P4: the engine asks a daemon no service manager supervises to exit, on the attempt's own
+   * channel and only after services-stopping. The reply goes out first, then the ordinary
+   * graceful close begins. The helper proves the exit by the released controller claim.
+   */
+  private async exit(attemptId: string, channel: object): Promise<HostShutdownReply> {
+    const attempt = this.attempts.get(attemptId);
+    const current = () =>
+      !!attempt &&
+      attempt.channel === channel &&
+      !attempt.channelLost &&
+      !attempt.abandoned &&
+      !attempt.exitRequested &&
+      attempt.servicesStopping &&
+      attempt.phase === 'sessions_stopped' &&
+      !!attempt.fence &&
+      !this.closing;
+    const exit = this.deps.exit;
+    if (!attempt || !exit || !current()) return { kind: 'error', code: 'rejected' };
+    let permitted = false;
+    try {
+      permitted = await exit.permitted();
+    } catch {
+      // An unreadable record is no permission.
+    }
+    // The checks repeat after the read: the channel may have closed meanwhile.
+    if (!permitted || !current()) return { kind: 'error', code: 'rejected' };
+    attempt.exitRequested = true;
+    setImmediate(() => {
+      try {
+        exit.request();
+      } catch {
+        // The helper's proof reports a daemon that did not exit. Nothing is sent again.
+      }
+    });
+    return this.reply(attempt);
   }
 
   private async review(authorised: Authorised): Promise<HostShutdownReply> {
@@ -245,6 +297,7 @@ export class HostShutdown {
       channelLost: false,
       servicesStopping: false,
       cancelled: false,
+      exitRequested: false,
       fence: null,
       loop: Promise.resolve(),
     };

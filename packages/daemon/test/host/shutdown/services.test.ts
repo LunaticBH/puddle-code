@@ -120,7 +120,8 @@ it.each([
   ['installer', 'busy'],
   ['removal', 'removal_in_progress'],
   ['purge', 'removal_in_progress'],
-  ['nohup', 'unsupported_supervision'],
+  ['nohup-without-pid', 'service_unknown'],
+  ['none', 'unsupported_supervision'],
   ['no-manager', 'unsupported_supervision'],
   ['no-daemon-record', 'service_unknown'],
   ['unknown-connector', 'service_unknown'],
@@ -163,7 +164,8 @@ it.each([
         '{',
         { mode: 0o600 },
       );
-    } else if (failure === 'nohup') writeFileSync(join(f.home, 'supervisor'), 'nohup');
+    } else if (failure === 'nohup-without-pid') writeFileSync(join(f.home, 'supervisor'), 'nohup');
+    else if (failure === 'none') writeFileSync(join(f.home, 'supervisor'), 'none');
     else if (failure === 'no-manager') f.options.platform = 'freebsd';
     else if (failure === 'no-daemon-record') rmSync(join(f.home, 'runtime.json'));
     else {

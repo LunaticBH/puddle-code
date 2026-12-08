@@ -15,25 +15,40 @@ const MAX_JOURNAL_BYTES = 16 * 1024;
 export const SHUTDOWN_JOURNALS_KEPT = 8;
 
 /** Private host state: the reviewed services and the serial intent of one attempt. */
-export const shutdownJournalSchema = z.strictObject({
-  format: z.literal(1),
-  attempt_id: z.uuid(),
-  /** Kernel boot identity when the services were stopped. Null when it was unknown. */
-  boot_id: z.string().max(128).nullable(),
-  /** The connector before this attempt. Only a running one is stopped and restored. */
-  connector_initial: z.enum(['absent', 'stopped', 'running']),
-  connector: hostServiceReplacementSchema.nullable(),
-  daemon: hostServiceReplacementSchema,
-  actions: z
-    .array(
-      z.strictObject({
-        action: hostShutdownServiceActionSchema,
-        state: z.enum(['planned', 'started', 'finished', 'skipped']),
-      }),
-    )
-    .min(1)
-    .max(3),
-});
+export const shutdownJournalSchema = z
+  .strictObject({
+    format: z.literal(1),
+    attempt_id: z.uuid(),
+    /** Kernel boot identity when the services were stopped. Null when it was unknown. */
+    boot_id: z.string().max(128).nullable(),
+    /** The connector before this attempt. Only a running one is stopped and restored. */
+    connector_initial: z.enum(['absent', 'stopped', 'running']),
+    connector: hostServiceReplacementSchema.nullable(),
+    /** The daemon's service, or null for a daemon no service manager supervises (P4). */
+    daemon: hostServiceReplacementSchema.nullable(),
+    /**
+     * P4: the pid both install records named for a detached daemon. Its stop is the daemon's
+     * own exit, sent by the engine on the attempt's channel, so `stop-daemon` is recorded as
+     * started before that one send. Never signalled.
+     */
+    detached_pid: z.number().int().positive().safe().optional(),
+    actions: z
+      .array(
+        z.strictObject({
+          action: hostShutdownServiceActionSchema,
+          state: z.enum(['planned', 'started', 'finished', 'skipped']),
+        }),
+      )
+      .min(1)
+      .max(3),
+  })
+  .refine(
+    (journal) =>
+      journal.daemon === null
+        ? journal.detached_pid !== undefined && journal.connector === null
+        : journal.detached_pid === undefined,
+    'A shut down journal names either a daemon service or a detached daemon',
+  );
 export type ShutdownJournal = z.infer<typeof shutdownJournalSchema>;
 
 const latestSchema = z.strictObject({

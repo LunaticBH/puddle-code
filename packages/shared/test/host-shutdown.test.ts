@@ -149,6 +149,24 @@ describe('host shut down wire shapes (28.57)', () => {
     expect(() => frontendStatusSchema.parse({ ...old, daemon_stop: 'nohup' })).toThrow();
   });
 
+  it('names a detached daemon and its exit command (P4)', () => {
+    const old = { instance: randomUUID(), refreshId: null, upstream: 'ready' };
+    const status = { ...old, daemon_stop: 'detached' };
+    expect(frontendStatusSchema.parse(status)).toEqual(status);
+    const attempt_id = randomUUID();
+    const request = {
+      t: 'host-shutdown',
+      request_id: randomUUID(),
+      command: { action: 'exit-daemon', attempt_id },
+    };
+    expect(controlRequestSchema.parse(request)).toEqual(request);
+    expect(() =>
+      hostShutdownCommandSchema.parse({ action: 'exit-daemon', attempt_id, pid: 1 }),
+    ).toThrow();
+    expect(hostMaintenanceCommandSchema.safeParse(request.command).success).toBe(false);
+    expect(onlineHostUpdateRequestSchema.safeParse(request.command).success).toBe(false);
+  });
+
   it('names a connector restore that is pending, or that the launching start attempted', () => {
     const old = { instance: randomUUID(), refreshId: null, upstream: 'ready' };
     for (const connector_restore of ['restored', 'failed']) {

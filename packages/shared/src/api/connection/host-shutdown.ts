@@ -74,6 +74,11 @@ export const hostShutdownCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('status'), attempt_id: z.uuid() }),
   z.strictObject({ action: z.literal('services-stopping'), attempt_id: z.uuid() }),
   z.strictObject({ action: z.literal('abandon'), attempt_id: z.uuid() }),
+  /**
+   * A daemon no service manager supervises runs its ordinary graceful close and exits. Only
+   * on the attempt's own channel, after services-stopping, and sent at most once.
+   */
+  z.strictObject({ action: z.literal('exit-daemon'), attempt_id: z.uuid() }),
 ]);
 
 export const hostShutdownOwnerReasonSchema = z.enum([
@@ -121,8 +126,12 @@ export const hostShutdownControlResponseSchema = z.strictObject({
   result: hostShutdownReplySchema,
 });
 
-/** How this frontend can stop the daemon after its sessions. */
-export const frontendDaemonStopSchema = z.enum(['service', 'attached', 'unsupported']);
+/**
+ * How this frontend can stop the daemon after its sessions. `detached` is a daemon that no
+ * service manager supervises (an installer `nohup` marker): it is asked to exit on the
+ * attempt's own channel and started again by the next explicit start.
+ */
+export const frontendDaemonStopSchema = z.enum(['service', 'attached', 'detached', 'unsupported']);
 
 export const frontendShutdownReviewSchema = z.strictObject({
   ...hostShutdownReviewSchema.shape,

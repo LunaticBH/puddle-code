@@ -15,6 +15,7 @@ import { readUpdateWorker } from '../../updates/worker/supervisor.js';
 import { requireEndedUpdateRecoveryWorkers } from '../../updates/recovery/worker/records.js';
 import { supervisorCommand } from '../services.js';
 import { inspectStartupHuddles } from './huddles.js';
+import { startDetachedDaemon, type DetachedDaemonSpawner } from './detached.js';
 import { restoreShutdownConnector } from '../shutdown/restore.js';
 import {
   requireSelectedDaemonExecutable,
@@ -43,6 +44,8 @@ export async function startSelectedDaemon(
     run?: CompilationCommandRunner;
     userHome?: string;
     bootIdentity?: () => Promise<string | null>;
+    /** P4: how a daemon no service manager supervises is started. Tests inject it. */
+    spawnDetached?: DetachedDaemonSpawner;
   } = {},
 ): Promise<HostShutdownRestoreResult> {
   const claims: Array<{ release(): void }> = [];
@@ -71,9 +74,21 @@ export async function startSelectedDaemon(
       }
     };
     check();
+    const marker = await readSupervisorMarker(home, options.uid ?? process.getuid!());
+    if (marker === 'nohup') {
+      // No service manager: started detached as install.sh does, under the same exclusion.
+      await startDetachedDaemon(home, {
+        requireCurrent: async () => {
+          await inspectStartupHuddles(home, paths.release_path);
+          check();
+        },
+        releaseController: () => controller.release(),
+        spawn: options.spawnDetached,
+      });
+      return { connector_restore: await restoreAfterStart(home, options, run, check) };
+    }
     const manager = await inspectHostServiceManager(home, { ...options, run });
-    if ((await readSupervisorMarker(home, options.uid ?? process.getuid!())) !== manager.kind)
-      throw new Error('Unknown installed daemon supervision');
+    if (marker !== manager.kind) throw new Error('Unknown installed daemon supervision');
     const target = {
       ...manager,
       name: manager.kind === 'systemd' ? 'puddled.service' : 'dev.puddle.puddled',
@@ -103,26 +118,39 @@ export async function startSelectedDaemon(
     const execute = supervisorCommand(home, run);
     if (target.kind === 'systemd') await execute('systemctl', ['--user', 'start', target.name]);
     else await execute('/bin/launchctl', ['bootstrap', target.domain!, definitionPath!]);
-    let connector_restore: HostShutdownRestoreResult['connector_restore'];
-    try {
-      connector_restore = await restoreShutdownConnector(home, {
-        platform: options.platform,
-        uid: options.uid,
-        userHome: options.userHome,
-        bootIdentity: options.bootIdentity,
-        run,
-        requireCurrent: check,
-      });
-    } catch {
-      // Reported, never retried: a started restore is consumed in its journal.
-      connector_restore = 'failed';
-    }
-    return { connector_restore };
+    return { connector_restore: await restoreAfterStart(home, options, run, check) };
   } finally {
     try {
       installation?.release();
     } finally {
       for (const claim of claims.reverse()) claim.release();
     }
+  }
+}
+
+/** The connector the latest shut down stopped, started once. It never fails the start. */
+async function restoreAfterStart(
+  home: string,
+  options: {
+    platform?: NodeJS.Platform;
+    uid?: number;
+    userHome?: string;
+    bootIdentity?: () => Promise<string | null>;
+  },
+  run: CompilationCommandRunner,
+  check: () => void,
+): Promise<HostShutdownRestoreResult['connector_restore']> {
+  try {
+    return await restoreShutdownConnector(home, {
+      platform: options.platform,
+      uid: options.uid,
+      userHome: options.userHome,
+      bootIdentity: options.bootIdentity,
+      run,
+      requireCurrent: check,
+    });
+  } catch {
+    // Reported, never retried: a started restore is consumed in its journal.
+    return 'failed';
   }
 }

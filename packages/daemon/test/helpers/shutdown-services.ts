@@ -208,6 +208,12 @@ export function shutdownServicesFixture(kind: 'systemd' | 'launchd' = 'systemd')
     );
     controller = acquireHostClaim(home, 'daemon-controller');
   };
+  /** A detached daemon runs its own close (P4): its controller claim is released. */
+  const exitDaemon = () => {
+    state.running.daemon = false;
+    controller?.release();
+    controller = null;
+  };
   const journal = (attempt: string) =>
     JSON.parse(readFileSync(join(home, 'shutdown/attempts', `${attempt}.json`), 'utf8')) as {
       actions: Array<{ action: string; state: string }>;
@@ -227,6 +233,7 @@ export function shutdownServicesFixture(kind: 'systemd' | 'launchd' = 'systemd')
     starts,
     mutations,
     relaunch,
+    exitDaemon,
     journal,
     journalExists: (attempt: string) =>
       existsSync(join(home, 'shutdown/attempts', `${attempt}.json`)),

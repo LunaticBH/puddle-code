@@ -55,11 +55,24 @@ if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535))
   process.exit(1);
 }
 
+const started: { daemon?: Awaited<ReturnType<typeof startDaemon>> } = {};
+let exitRequested = false;
+/** A Shut down of a daemon no service manager supervises runs the same close as SIGTERM. */
+const exitOnRequest = () => {
+  exitRequested = true;
+  if (!started.daemon) return;
+  console.log('Shut down requested — shutting down (independent runtimes remain running)');
+  void started.daemon.stop().then(() => process.exit(0));
+};
+
 const daemon = await startDaemon({
   version,
   ...(port !== undefined ? { port } : {}),
+  exit: exitOnRequest,
 });
+started.daemon = daemon;
 console.log(`puddled ${version} listening on http://127.0.0.1:${daemon.port}`);
+if (exitRequested) exitOnRequest();
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {

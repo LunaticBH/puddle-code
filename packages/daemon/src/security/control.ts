@@ -147,7 +147,9 @@ export async function startHostControl(
               }),
               stands: (result) =>
                 result.kind === 'attempt' &&
-                ['stop-sessions', 'services-stopping', 'abandon'].includes(command.action),
+                ['stop-sessions', 'services-stopping', 'abandon', 'exit-daemon'].includes(
+                  command.action,
+                ),
             });
           } else if (message.t === 'host-update') {
             const authorised = () => participating() && authority?.profile === undefined;

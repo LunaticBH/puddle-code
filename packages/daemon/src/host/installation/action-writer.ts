@@ -58,6 +58,20 @@ export class HostActionWriter<Action extends string, Journal extends Actions<Act
     this.finish(journal, action);
   }
 
+  /**
+   * Record the next planned action as started when another process makes its one dispatch
+   * after this returns. It is never dispatched here, and `observe` later records its proof.
+   */
+  begin(action: Action): void {
+    this.options.requireCurrent(action);
+    const journal = this.read();
+    const next = journal.actions.find((item) => !settled(item.state));
+    if (next?.action !== action || next.state !== 'planned')
+      throw new Error('Host action was already attempted or is out of order');
+    next.state = 'started';
+    this.save(journal);
+  }
+
   /** Recovery supplies fresh proof; inspection cannot execute an unstarted action. */
   async observe(action: Action, verify: () => Promise<void>): Promise<void> {
     this.options.requireCurrent(action);

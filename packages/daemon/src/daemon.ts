@@ -140,6 +140,7 @@ import { HostUpdateAdoptionWriter } from './updates/checkpoints/adoption.js';
 import { pendingDaemonUpdateShutdown } from './updates/worker/shutdown.js';
 import { HostShutdown } from './host/shutdown/attempt.js';
 import { HostShutdownReviewer, hostShutdownFacts } from './host/shutdown/review.js';
+import { detachedDaemonExitPermitted } from './host/shutdown/detached.js';
 
 export interface DaemonOptions {
   /** Overrides PUDDLE_HOME / ~/.puddle (tests). */
@@ -153,6 +154,11 @@ export interface DaemonOptions {
   statusQuietMs?: number;
   /** Override launch dependencies in tests; false isolates legacy migration fixtures only. */
   runtime?: RuntimeLaunchConfiguration | false;
+  /**
+   * How this process closes and exits on request, the same path SIGTERM takes. Shut down
+   * uses it only for a daemon no service manager supervises (an installer nohup marker).
+   */
+  exit?: () => void;
 }
 
 export interface RunningDaemon {
@@ -962,6 +968,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         stopping: (id) => gateway.hostStopping(id),
         cancelled: (id) => gateway.hostStoppingCancelled(id),
       },
+      ...(opts.exit
+        ? {
+            exit: {
+              permitted: () =>
+                detachedDaemonExitPermitted(paths.home, process.pid, process.getuid?.() ?? -1),
+              request: opts.exit,
+            },
+          }
+        : {}),
     });
     const shutdownAttempts = hostShutdown;
     failedStartup.push(() => shutdownAttempts.close());

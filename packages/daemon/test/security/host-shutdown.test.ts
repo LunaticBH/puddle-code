@@ -104,6 +104,7 @@ it('denies a profile-scoped channel, as a connector or remote lease would hold',
       consented: [],
     },
     { action: 'abandon', attempt_id: randomUUID() },
+    { action: 'exit-daemon', attempt_id: randomUUID() },
   ]) {
     const request_id = randomUUID();
     expect(await exchange(socket, { t: 'host-shutdown', request_id, command })).toEqual({
