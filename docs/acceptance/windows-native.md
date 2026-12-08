@@ -3074,3 +3074,51 @@ Manual steps left: on a real Windows install, register the logon task, log off a
 supervisor start the daemon. Run the opt-in WMI case with the window watcher on. Run
 `--start-daemon` from an installed archive's helper with the task marker. S4-9 installs and
 registers this for real, and S4-11 brings the removal actions.
+
+#### S4-8 review fixes
+
+An independent review of `a22bef63..3c207816` reported four findings. All four held and are fixed
+with tests that fail on the code before them. There is no wire change.
+
+- A task start whose outcome was unknown was read as not run, so WMI and then a detached child could
+  start a second supervisor beside the task's. The task scripts in `windows-tasks.ts` now report
+  `invoked` (set just before `Start-ScheduledTask`) and `runRefused` (a new `LastRunTime` whose
+  result is 0x800710E0 or 0x800704DD). `startWindowsSupervisor` moves on to WMI only when the task
+  was never started (absent, disabled, another account's or another programme's, or a read before
+  the start failed) or its run was refused. A started task still Ready, Queued or Running at the
+  deadline, or a read after the start that threw, raises `uncertain` with no other start. The mark
+  is `runRefused` rather than `refused`, which `SupervisorTaskRegistration` already uses for its
+  own refusal reasons.
+- An exception from the WMI call was read as a refusal. `createWindowsProcess` now throws
+  `WindowsProcessCreateError`, whose `refused` is true only for a positive `Win32_Process.Create`
+  return value with no exception reported. Only that moves on to a detached child. An exception
+  (code -1 with its message), a bare error, or PowerShell reporting nothing raises `uncertain`. The
+  test seam's WMI refusal now answers like Win32_Process.Create's own refusal.
+- The host pipe probe had no bound, so `--start-daemon` could wait forever on a pipe whose
+  instances are all busy while it held every claim and the install lock. `hostPipeServed` now
+  gives up after 3 s and counts that as served, so startup refuses. A timeout is never read as
+  absence, and only ENOENT is.
+- A supervisor that came up between the observation and the start (its logon task or a user) was
+  reported as a completed start without its daemon being checked. `startSelectedWindowsDaemon` now
+  refuses with "A supervisor appeared during startup; inspect and retry" and sends it no
+  `start-daemon`.
+
+Tests: `shared/test/platform/windows-supervisor-start.test.ts` adds the definite and uncertain task
+outcomes and the thrown and unmarked WMI failures (22 cases). `shared/test/platform/windows-tasks.test.ts`
+adds the `WindowsProcessCreateError` marking, the start marks and their order in both scripts, and
+checks `invoked` and `runRefused` in the real PowerShell runs of the scripts against fake cmdlets.
+`daemon/test/host/startup/windows.test.ts` adds the appearing supervisor and the probe's ENOENT
+reading and timeout with an injected socket and fake timers (9 cases). `SPEC.md` and
+`docs/windows.md` now state the definite non-run rule, the bounded probe and the appearing-supervisor
+refusal.
+
+Gates run on Windows: typecheck and lint pass. The shared tests pass (61 files, 547 passed, 16
+skipped). The daemon gate passed in three parts at the first run: 115 files and 866 passed, 115
+files and 1012 passed, 115 files and 831 passed. `pty/windows-pty-teardown` and
+`host/startup/start-daemon-windows` passed together (26 passed, the opt-in WMI case skipped). The
+CLI list passed in two parts (25 files and 225 tests, 24 files and 211 tests) and the connector list
+passed (10 files, 52 tests). No build was needed. No test process was left running, and the window
+watcher logged no window during this work.
+
+Not verified: nothing was run on Linux or macOS. No real task, WMI start or busy host pipe was
+exercised: the task start marks were checked only through the scripts' runs against fake cmdlets.
