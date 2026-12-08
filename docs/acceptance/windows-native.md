@@ -2868,3 +2868,68 @@ been started by a real scheduled task or by WMI. No Windows archive with the pin
 was built, because that needs a download and a matching native prebuild. On a Windows host the
 huddle worker answers but does not exit, which stays with the huddle follow-up. The CLI e2e project
 has not run on Windows. Nothing was run on macOS.
+
+### S4-7 The resident supervisor parents the daemon and the connector (private contract v2)
+
+Built on `0d92bfa0` as one code commit, `37541c4a`. The private supervisor pipe gained contract
+version 2. There is no application or runtime protocol change, and version 1 requests are still
+answered in the version 1 shape. The restart, give-up, exit 75 and log rules and the shape of a
+supervised child were carried from the fork's `supervision/windows-supervisor.ts` (`838bb872`) and
+rebuilt into the stage 2 supervisor.
+
+- Shared: `api/connection/supervisor-control.ts` adds the v2 request and response schemas, with
+  `daemon`, `start-daemon`, `stop-daemon`, `start-connector` and `stop-connector` and a strict
+  service view (state, pid, creation time, restarts, given up). `node/windows-supervision.ts` adds
+  `supervisorServiceRequest`, the connector-supervised marker path and `windowsHomeProblem`.
+  `PROTOCOL.md` describes version 2.
+- Daemon: `supervision/windows/service.ts` is the restart state machine with an injected clock. A
+  crash restarts after 1 s, doubling to 60 s. Ten failures in ten minutes give up until an
+  explicit start. Exit 0 and exit 75 are never restarted. A stop asks first, waits 20 s and then
+  ends the process by its handle. A failed stop request never counts as an exit.
+- `supervision/windows/daemon.ts` starts the release `bin\current` selects. Both executables must
+  lie inside `bin\versions`. The daemon starts hidden, not detached, with an absolute
+  `PUDDLE_HOME`, and its output goes to the rotated `logs\puddled.out.log`. Its pid and creation
+  time go to `daemon-process.json`, which is removed when it exits. A stop sends host control
+  `shutdown` and repeats it every 500 ms while the daemon's pipe is not yet answering.
+- `supervision/windows/connector.ts` runs the connector only while `remote\supervised` exists. It
+  waits and looks again every 30 s while another connector manager answers the `remote` pipe.
+- The supervisor starts both once it is ready. It stays resident when its daemon exits. Its own
+  `shutdown` stops the connector and the daemon, and the runtime owners run on.
+- On Windows, `ensureHome` refuses a `PUDDLE_HOME` that is not an absolute drive path before it
+  creates anything. POSIX behaviour is unchanged.
+
+Tests:
+
+- `shared/test/windows-supervision-v2.test.ts`, every OS: the schemas, the version split between
+  the two clients, the marker and the home rule.
+- `daemon/test/supervision/windows/service.test.ts`, every OS (13 cases): the backoff from 1000 to
+  60000 ms, the give-up and its window, exits 0 and 75, the grace and the handle, a failed stop
+  request, a cancelled restart, transient and permanent refusals, the marker and another manager.
+- `supervisor-v2.test.ts`, every OS (6 cases), with stand-in services over the real pipe.
+- `daemon.test.ts`: the home refusal and an unchanged POSIX layout and an absent connector
+  manager on every OS. Release resolution, the spawn environment and record, and repeated
+  shutdown asks run on Windows only, because they need junctions.
+- `supervised-daemon-windows.test.ts`, Windows only (2 cases): a real daemon from a release tree
+  in a temporary home, started by the supervisor under the breakaway job. The first case proves
+  its pipe and stops it gracefully. The second ends it with `taskkill`, sees it restarted and its
+  runtime owner adopted, restarts the supervisor and shows that the supervisor's shutdown leaves
+  the owner running.
+- The four daemon files joined the daemon gate and its mirror (342 files).
+
+Gates run on Windows: typecheck and lint pass. The shared tests pass (59 files, 521 passed, 16
+skipped). The daemon gate passed in three parts: 114 files and 852 passed, 114 files and 999
+passed, 114 files and 825 passed. The third part first failed twice in `storage/paths-config`,
+because the home check then sat in `resolvePaths`. It moved to `ensureHome` and the part passed.
+The first two parts ran before that move, with the stricter check. The related supervision and
+lifecycle files passed together (12 files, 107 passed, 1 skipped). `pty/windows-pty-teardown`
+passed alone (24 tests). The CLI list passed in two parts (25 files and 225 tests, 24 files and
+211 tests). The connector list passed (10 files, 52 tests). No build was needed, since no CLI,
+connector or build script changed. No test process was left running. The window watcher's log
+still holds only its first line, so no window appeared.
+
+Not verified: nothing was run on Linux or macOS. No supervisor was started by a real logon task or
+by WMI, and the integration test's release tree copies `node.exe` beside a wrapper rather than
+coming from a built archive. `stop-connector` ends the connector by its handle after the grace,
+since the connector does not yet stop when its IPC channel closes. That belongs to S4-13.
+
+Manual steps left: S4-8 and S4-9 install and start this supervisor for real.
