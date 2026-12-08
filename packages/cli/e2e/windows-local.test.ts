@@ -19,6 +19,7 @@ import {
   stopWindowsSupervisor,
   supervisorRequest,
   supervisorServiceRequest,
+  supervisorTaskName,
 } from '@puddle/shared/node/platform';
 import { findFreePort } from '../src/lib/transport/net.js';
 // The stage 2 test job host (packages/daemon/test/helpers/job-host.cs), compiled here.
@@ -236,6 +237,24 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
     }
     await supervisorServiceRequest(home, 'stop-daemon', { timeoutMs: 60_000 }).catch(() => {});
     await stopWindowsSupervisor(home).catch(() => {});
+    // The session seam must never have registered this home's logon task.
+    // Read-only: Get-ScheduledTask lists, it never creates or changes one.
+    const taskName = supervisorTaskName(home);
+    const system = process.env.SystemRoot ?? 'C:\\Windows';
+    const { stdout: tasks } = await promisify(execFile)(
+      join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '@(Get-ScheduledTask -TaskName $env:PUDDLE_TASK_NAME -ErrorAction SilentlyContinue).Count',
+      ],
+      {
+        windowsHide: true,
+        env: { ...environment(), PUDDLE_TASK_NAME: taskName },
+      },
+    );
     // Anything that still names this run's directory (a frontend, owner or helper).
     const needle = scratch.toLowerCase();
     const left = (await listWindowsProcesses({ fresh: true })).filter(
@@ -249,6 +268,7 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
       }
     }
     expect(left.map((entry) => `${entry.name} ${entry.pid}`)).toEqual([]);
+    expect(tasks.trim(), `a scheduled task named ${taskName}`).toBe('0');
   }
 
   it('installs, serves, backgrounds, lists, refreshes, logs and kills', async () => {
@@ -375,6 +395,46 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
       90_000,
     );
     expect(isPidAlive(owner!.pid!, 'win32')).toBe(true);
+
+    // ... and its daemon being killed: no drain, checkpoint or controller
+    // release. The supervisor records the crash, restarts the daemon after
+    // its first backoff, and the new daemon adopts the owner whose
+    // controller vanished.
+    const graceful = await daemonService();
+    expect(graceful.daemon.state).toBe('running');
+    const crashed = graceful.daemon.pid!;
+    process.kill(crashed); // TerminateProcess: the daemon gets no say.
+    const restarted = await until(
+      daemonService,
+      (reply) =>
+        reply.daemon.state === 'running' &&
+        reply.daemon.pid !== null &&
+        reply.daemon.pid !== crashed,
+      `the daemon restart after a crash (${log('supervisor.log')})`,
+      90_000,
+    );
+    expect(isPidAlive(crashed, 'win32')).toBe(false);
+    expect(log('supervisor.log')).toMatch(/restarting puddled in 1 s/);
+    expect(isPidAlive(owner!.pid!, 'win32')).toBe(true);
+    await until(
+      async () => {
+        const response = await api(`/api/sessions/${session.id!}`).catch(() => null);
+        return response?.ok ? ((await response.json()) as { status: string }).status : null;
+      },
+      (value) => value === 'running',
+      `the session after the daemon crash (${log('puddled.out.log')})`,
+      90_000,
+    );
+    // Still the same owner, now reporting to the restarted daemon.
+    expect((await daemonService()).daemon.pid).toBe(restarted.daemon.pid);
+    const adopted = await supervisorRequest(home, 'runtimes', { timeoutMs: 10_000 });
+    expect(adopted.kind === 'proven' && adopted.reply.t === 'supervisor').toBe(true);
+    if (adopted.kind === 'proven' && adopted.reply.t === 'supervisor')
+      expect(
+        adopted.reply.runtimes?.find((runtime) => runtime.runtime_id === owner!.runtime_id),
+      ).toMatchObject({ state: 'running', pid: owner!.pid });
+    expect(isPidAlive(owner!.pid!, 'win32')).toBe(true);
+
     await post(`/api/sessions/${session.id!}/kill`, {});
     await until(
       () => isPidAlive(owner!.pid!, 'win32'),
