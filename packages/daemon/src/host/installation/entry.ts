@@ -104,7 +104,7 @@ export async function runHostInstallationEntry(
       if (interrupted) throw new Error('Host management was interrupted');
       return runCompilationCommand({ ...command, detached: false });
     };
-    const shutdown = { run, authorised: () => !interrupted };
+    const shutdown = { run, authorised: () => !interrupted, platform };
     if (action === '--inspect-shutdown')
       console.log(
         JSON.stringify(await inspectShutdownServices(home, paths.release_path, args[4]!, shutdown)),

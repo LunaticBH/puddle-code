@@ -21,6 +21,12 @@ import {
 import { connectorRestorable, dispatchConnectorRestore } from './restore.js';
 import { proveDetachedExit, recordDetachedExit } from './detached-services.js';
 import { journalActions as actions, servicesResult as result } from './result.js';
+import type { WindowsShutdownSeams } from './windows/seams.js';
+import {
+  inspectWindowsShutdown,
+  stopWindowsShutdownServices,
+  withdrawWindowsShutdownExit,
+} from './windows/services.js';
 import {
   connectorStopped,
   daemonStopped,
@@ -41,7 +47,16 @@ export interface ShutdownServiceOptions extends ShutdownTargetOptions {
   bootIdentity?: () => Promise<string | null>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** A native Windows home (28.64): what its Shut down reaches. Tests replace each. */
+  windows?: WindowsShutdownSeams;
 }
+
+const onWindows = (options: ShutdownServiceOptions) =>
+  (options.platform ?? process.platform) === 'win32';
+const windowsOptions = (options: ShutdownServiceOptions) => ({
+  ...options.windows,
+  authorised: options.authorised,
+});
 
 type Result = HostShutdownServicesResult;
 /** As long as the reviewed runtime stop waits for an owner to exit. */
@@ -139,6 +154,8 @@ export async function inspectShutdownServices(
   attemptInput: string,
   options: ShutdownServiceOptions = {},
 ): Promise<Result> {
+  if (onWindows(options))
+    return inspectWindowsShutdown(home, release, attemptInput, windowsOptions(options));
   const attempt = z.uuid().parse(attemptInput);
   const supervisor = await readShutdownSupervisor(home, options);
   const exclusion = acquireShutdownExclusion(home);
@@ -173,6 +190,8 @@ export async function withdrawShutdownExit(
   attemptInput: string,
   options: ShutdownServiceOptions = {},
 ): Promise<Result> {
+  if (onWindows(options))
+    return withdrawWindowsShutdownExit(home, release, attemptInput, windowsOptions(options));
   const attempt = z.uuid().parse(attemptInput);
   const supervisor = await readShutdownSupervisor(home, options);
   const exclusion = acquireShutdownExclusion(home);
@@ -233,6 +252,8 @@ export async function stopShutdownServices(
   attemptInput: string,
   options: ShutdownServiceOptions = {},
 ): Promise<Result> {
+  if (onWindows(options))
+    return stopWindowsShutdownServices(home, release, attemptInput, windowsOptions(options));
   const attempt = z.uuid().parse(attemptInput);
   const authorised = options.authorised ?? (() => true);
   const requireAuthorised = () => {

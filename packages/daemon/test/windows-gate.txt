@@ -74,6 +74,12 @@ packages/daemon/test/host/removal/startup.test.ts
 packages/daemon/test/host/removal/windows/guard-windows.test.ts
 packages/daemon/test/host/removal/windows/service.test.ts
 packages/daemon/test/host/services.test.ts
+packages/daemon/test/host/shutdown/attempt.test.ts
+packages/daemon/test/host/shutdown/journal.test.ts
+packages/daemon/test/host/shutdown/real-controls.test.ts
+packages/daemon/test/host/shutdown/windows-entry.test.ts
+packages/daemon/test/host/shutdown/windows-reads.test.ts
+packages/daemon/test/host/shutdown/windows-services.test.ts
 packages/daemon/test/host/startup/posix-invariance.test.ts
 packages/daemon/test/host/startup/posix-supervision-invariance.test.ts
 packages/daemon/test/host/startup/start-daemon-windows.test.ts
@@ -275,6 +281,7 @@ packages/daemon/test/runtime/transport/framing.test.ts
 packages/daemon/test/runtime/transport/launch-authority.test.ts
 packages/daemon/test/runtime/transport/launch-connections.test.ts
 packages/daemon/test/runtime/transport/requests.test.ts
+packages/daemon/test/runtime/transport/stop-discovery.test.ts
 packages/daemon/test/runtime/windows-command-terminal.test.ts
 packages/daemon/test/runtime/windows-daemon.test.ts
 packages/daemon/test/security/claims-reparse.test.ts
