@@ -389,6 +389,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       sessions,
       ptys,
       background: upkeep,
+      // A login that keeps the flag true is handled as a changed login (28.56):
+      // the kept usage belonged to the old one. Bound late, set below.
+      loginRenewed: (account) => accounts.onLoggedInChanged?.(account),
     });
     failedStartup.push(() => accountObservations.close());
     const share = new ConversationShare({

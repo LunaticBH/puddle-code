@@ -104,14 +104,17 @@ export class AccountStore {
     return toAccount(row);
   }
 
-  setLoggedIn(id: number, loggedIn: boolean): void {
+  /** Returns whether the stored flag changed (and the change was announced). */
+  setLoggedIn(id: number, loggedIn: boolean): boolean {
     // The WHERE clause makes change detection atomic: a no-op write (same
     // flag, or an account deleted meanwhile) notifies nobody.
     const flag = loggedIn ? 1 : 0;
     const info = this.db
       .prepare(`UPDATE accounts SET logged_in = ? WHERE id = ? AND logged_in != ?`)
       .run(flag, id, flag);
-    if (info.changes > 0) this.onLoggedInChanged?.(this.get(id));
+    if (info.changes === 0) return false;
+    this.onLoggedInChanged?.(this.get(id));
+    return true;
   }
 
   setSkipPermissionsDefault(id: number, skip: boolean): Account {

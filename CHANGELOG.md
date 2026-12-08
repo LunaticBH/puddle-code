@@ -96,7 +96,7 @@ Past releases: see docs/changelogs/.
 
 #### Changed
 
-- Answer an account's usage at once on hosts with application 28.56 or later, from the windows and token totals the daemon last read, each with the time it was read. A stale value starts one background read per account, never on a timer, and the account change event tells the browser when it ends. A failed `claude -p /usage` is kept for five minutes instead of one. Before, the reply waited for `claude -p /usage` (up to 30 seconds) and then the history scan.
+- Answer an account's usage at once on hosts with application 28.56 or later, from the windows and token totals the daemon last read, each with the time it was read. A stale value starts one background read per account, never on a timer, and the account change event tells the browser when it ends. A failed `claude -p /usage` is kept for five minutes instead of one. A login, even one that leaves the account logged in, drops the windows the old login read. Before, the reply waited for `claude -p /usage` (up to 30 seconds) and then the history scan.
 - Check a continue target's login with `claude auth status` in the usage probe's scrubbed environment, so an API key in the daemon's environment no longer makes an account without a subscription login look like a target.
 
 #### Fixed

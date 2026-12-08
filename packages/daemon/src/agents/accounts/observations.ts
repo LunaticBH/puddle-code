@@ -30,6 +30,12 @@ export class AccountObservations {
       sessions?: Pick<SessionStore, 'get'>;
       ptys: PtyManager;
       background: HostBackgroundTasks;
+      /**
+       * A login PTY exited and the account is logged in, as it already was:
+       * no flag change announces it, yet it may be another login (another
+       * subscription), so what was kept for the old one is wrong.
+       */
+      loginRenewed?: (account: Account) => void;
     },
   ) {
     deps.ptys.on('exit', this.exited);
@@ -120,7 +126,13 @@ export class AccountObservations {
         // Deleted accounts, unsupported adapters or failed probes leave the flag alone.
         return;
       }
-      this.deps.accounts.setLoggedIn(id, loggedIn);
+      const changed = this.deps.accounts.setLoggedIn(id, loggedIn);
+      if (startup || !loggedIn || changed) return;
+      try {
+        this.deps.loginRenewed?.(this.deps.accounts.get(id));
+      } catch {
+        // Deleted meanwhile: nothing is kept for it.
+      }
     });
   }
 

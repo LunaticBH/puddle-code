@@ -54,9 +54,13 @@ function fixture(
     ...(options.reconcile ? { reconcileConfigDir: options.reconcile } : {}),
     ...(options.floor ? { applyTranscriptRetention: options.floor } : {}),
   };
+  // As AccountStore.setLoggedIn: whether the stored flag changed.
   const save = vi.fn((_id: number, value: boolean) => {
+    const changed = account.logged_in !== value;
     account.logged_in = value;
+    return changed;
   });
+  const renewed = vi.fn((_account: Account) => {});
   const accounts = { get: () => account, list: () => [account], setLoggedIn: save };
   const ptys = new EventEmitter();
   const background = new HostBackgroundTasks();
@@ -80,11 +84,13 @@ function fixture(
     },
     ptys: ptys as PtyManager,
     background,
+    loginRenewed: renewed,
   });
   return {
     account,
     check,
     save,
+    renewed,
     background,
     observer,
     exit: (exitCode = 0) => ptys.emit('exit', { stream: 'login-1', term: 'agent', exitCode }),
@@ -96,6 +102,45 @@ function fixture(
 }
 
 describe('account authentication observations', () => {
+  it('reports a login that keeps the account logged in, which no flag change announces', async () => {
+    const f = fixture();
+    f.account.logged_in = true;
+    try {
+      f.exit();
+      await vi.waitFor(() => expect(f.renewed).toHaveBeenCalledOnce());
+      expect(f.renewed.mock.calls[0]?.[0]).toMatchObject({ id: 1, logged_in: true });
+      expect(f.save).toHaveBeenCalledWith(1, true);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('leaves a login that changed the flag to the flag change alone', async () => {
+    const f = fixture();
+    try {
+      f.exit();
+      await vi.waitFor(() => expect(f.save).toHaveBeenCalledOnce());
+      await f.background.close();
+      expect(f.account.logged_in).toBe(true);
+      expect(f.renewed).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('reports no renewal for a failed login or a startup check', async () => {
+    const f = fixture();
+    f.account.logged_in = true;
+    try {
+      f.exit(1);
+      f.observer.refresh();
+      await f.background.close();
+      expect(f.renewed).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
   it('drains an admitted login probe and stops accepting exit observations on closure', async () => {
     const f = fixture();
     let release!: (loggedIn: boolean) => void;
