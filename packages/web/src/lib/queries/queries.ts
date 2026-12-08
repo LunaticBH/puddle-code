@@ -403,8 +403,8 @@ export function useCreateAccount() {
 
 export function useLoginAccount() {
   return useMutation({
-    mutationFn: (accountId: number) =>
-      api<LoginResponse>('POST', `/api/accounts/${accountId}/login`),
+    mutationFn: ({ accountId, signal }: { accountId: number; signal?: AbortSignal }) =>
+      api<LoginResponse>('POST', `/api/accounts/${accountId}/login`, undefined, signal),
   });
 }
 

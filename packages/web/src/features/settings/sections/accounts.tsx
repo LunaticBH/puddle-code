@@ -22,12 +22,12 @@ import {
   useDaemonVersion,
   useDeleteAccount,
   useDirSuggestions,
-  useLoginAccount,
   usePatchAccount,
   useProfileSettings,
 } from '../../../lib/queries/queries';
 import { useDebouncedValue } from '../../../lib/hooks/use-debounced-value';
 import { LoginDialog } from '../../accounts/LoginDialog';
+import { useLoginFlow } from '../../accounts/login-flow';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { SectionTitle, SettingRow } from '../parts';
 import { ParityPanel } from './parity/ParityPanel';
@@ -137,10 +137,9 @@ function AccountRow({
   /** False when the agent's CLI is missing: logging in cannot possibly work. */
   installed: boolean;
 }) {
-  const login = useLoginAccount();
+  const login = useLoginFlow();
   const patch = usePatchAccount();
   const remove = useDeleteAccount();
-  const [loginStream, setLoginStream] = useState<{ stream: string; hint?: string } | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   // Editable label: local while typing, saved on blur/Enter, reverted on Escape.
   const [label, setLabel] = useState(account.label);
@@ -220,13 +219,8 @@ function AccountRow({
       <Button
         size="sm"
         variant="secondary"
-        disabled={login.isPending || !installed}
-        onClick={() =>
-          login.mutate(account.id, {
-            onSuccess: (res) => setLoginStream({ stream: res.stream, hint: res.hint }),
-            onError: (e) => toastError(e),
-          })
-        }
+        disabled={login.state.phase === 'pending' || !installed}
+        onClick={() => login.start(account)}
       >
         <KeyRound />
         {account.logged_in ? 'Re-login' : 'Login'}
@@ -240,14 +234,7 @@ function AccountRow({
         <Trash2 />
         <span className="sr-only">Delete account</span>
       </Button>
-      {loginStream && (
-        <LoginDialog
-          stream={loginStream.stream}
-          hint={loginStream.hint}
-          label={`${account.agent_type}/${account.label}`}
-          onClose={() => setLoginStream(null)}
-        />
-      )}
+      {login.state.phase !== 'idle' && <LoginDialog flow={login.state} onClose={login.close} />}
       <Dialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
         <DialogContent>
           <DialogHeader>
@@ -292,12 +279,7 @@ export function AccountsSection() {
   const settings = useProfileSettings(profileId ?? undefined);
   const version = useDaemonVersion();
   const parity = supportsProfileParity(version.data?.protocol);
-  const login = useLoginAccount();
-  const [loginStream, setLoginStream] = useState<{
-    stream: string;
-    label: string;
-    hint?: string;
-  } | null>(null);
+  const login = useLoginFlow();
   const [addingTo, setAddingTo] = useState<AgentType | null>(null);
 
   const gateOpen = settings.data?.allowSkipPermissions === true;
@@ -312,15 +294,7 @@ export function AccountsSection() {
         toast.info('Imported without credentials — press Login to authenticate.');
       return;
     }
-    login.mutate(account.id, {
-      onSuccess: (res) =>
-        setLoginStream({
-          stream: res.stream,
-          label: `${account.agent_type}/${account.label}`,
-          hint: res.hint,
-        }),
-      onError: (e) => toastError(e),
-    });
+    login.start(account);
   };
 
   return (
@@ -371,14 +345,7 @@ export function AccountsSection() {
           </div>
         );
       })}
-      {loginStream && (
-        <LoginDialog
-          stream={loginStream.stream}
-          label={loginStream.label}
-          hint={loginStream.hint}
-          onClose={() => setLoginStream(null)}
-        />
-      )}
+      {login.state.phase !== 'idle' && <LoginDialog flow={login.state} onClose={login.close} />}
       {addingTo !== null && profileId !== null && (
         <AddAccountDialog
           agent={addingTo}

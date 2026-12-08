@@ -9,7 +9,8 @@ import { chromium } from '@playwright/test';
 // dialog's height does not change when the read is let go. For the New agent dialog it also
 // counts renders of the workspace body (WorkspaceInner) through a React devtools hook installed before the
 // page loads, so no counter ships in the app, and fails if opening the dialog renders it. It runs
-// in light and dark. Set SCREENSHOT_DIR to keep each dialog pending and loaded, and
+// in light and dark, and covers New agent, Continue on and Sign in. Set SCREENSHOT_DIR to keep
+// each dialog pending and loaded, and
 // TRACE_RENDERS to print the components that rendered while the New agent dialog opened.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
@@ -263,10 +264,95 @@ async function continueOn(scheme) {
   await context.close();
 }
 
+/**
+ * The Sign in dialog from the profile popover's logged-out account, with POST /login held. It
+ * opens pending and refuses to close until the host answers, then attaches the terminal. A
+ * second login that the host refuses shows the refusal in the dialog. Both keep one height.
+ */
+async function signIn(scheme) {
+  const context = await browser.newContext({
+    viewport: { width: 1200, height: 800 },
+    colorScheme: scheme,
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(new URL('/test/dev/profile-usage-fixture.html', base).href);
+  await page.evaluate((value) => (document.documentElement.dataset.theme = value), scheme);
+  await page.evaluate(() => window.profileUsageFixture.releaseUsage());
+  const row = page.locator('[data-radix-popper-content-wrapper] [data-account-row]').nth(1);
+  const title = 'claude-code/personal — login';
+  const dialog = page.getByRole('dialog', { name: title, exact: true });
+  const phase = () => dialog.getAttribute('data-login-phase');
+  const canvas = () =>
+    dialog.locator('[data-login-canvas]').evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return `${Math.round(box.top)}+${Math.round(box.height)}`;
+    });
+  const heights = [];
+  for (const outcome of ['ready', 'failed']) {
+    // Closing the dialog also closes the popover beneath it, so each login opens it afresh.
+    if (!(await row.isVisible())) await page.locator('.profile-trigger').click();
+    await row.waitFor();
+    await page.evaluate(() => (window.__releaseLogin = window.profileUsageFixture.holdLogin()));
+    await arm(page, title);
+    await row.click();
+    await dialog.waitFor();
+    const mount = await page.evaluate(() => window.__dialog.mount);
+    await page.waitForTimeout(300);
+    const pending = {
+      phase: await phase(),
+      height: await height(dialog),
+      canvas: await canvas(),
+      close: await dialog.getByRole('button', { name: 'Close' }).count(),
+    };
+    // Escape does not close it: the login the host is starting would run unseen.
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    const kept = await dialog.count();
+    if (shots && outcome === 'ready')
+      await page.screenshot({ path: join(shots, `dialog-sign-in-pending-${scheme}.png`) });
+    await page.evaluate((ok) => window.__releaseLogin(ok), outcome === 'ready');
+    await page.locator(`[role="dialog"][data-login-phase="${outcome}"]`).waitFor();
+    if (outcome === 'ready') await dialog.locator('.xterm').waitFor();
+    await page.waitForTimeout(400);
+    const settled = {
+      height: await height(dialog),
+      canvas: await canvas(),
+      text: await dialog.textContent(),
+    };
+    if (shots)
+      await page.screenshot({ path: join(shots, `dialog-sign-in-${outcome}-${scheme}.png`) });
+    console.log(
+      `${scheme} Sign in, ${outcome}: mount ${Math.round(mount)} ms with its login held, ` +
+        `${pending.phase}, height ${pending.height} then ${settled.height} px, terminal box ` +
+        `${pending.canvas} then ${settled.canvas}, close offered ` +
+        `${pending.close > 0}, kept after Escape ${kept > 0}`,
+    );
+    assert.ok(mount !== null && mount <= MOUNT_BUDGET, `Sign in mounted in ${mount} ms`);
+    assert.equal(pending.phase, 'pending');
+    assert.equal(pending.close, 0, 'the pending login offered Close');
+    assert.equal(kept, 1, 'Escape closed the pending login');
+    assert.equal(settled.height, pending.height, 'the Sign in dialog changed height');
+    assert.equal(settled.canvas, pending.canvas, 'the terminal box moved when the login answered');
+    if (outcome === 'failed')
+      assert.ok(settled.text.includes('claude is not on the host PATH'), settled.text);
+    heights.push(pending.height, settled.height);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+  assert.equal(new Set(heights).size, 1, `the logins differ in height: ${heights.join(' ')}`);
+  assert.deepEqual(await page.evaluate(() => [...window.profileUsageFixture.logins]), [2, 2]);
+  assert.deepEqual(errors, []);
+  await context.close();
+}
+
 try {
   for (const scheme of ['light', 'dark']) {
     await newAgent(scheme);
     await continueOn(scheme);
+    await signIn(scheme);
   }
   console.log('Dialogs: each opened with its read held, kept its height, and rendered alone.');
 } finally {

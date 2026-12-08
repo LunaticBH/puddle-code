@@ -14,7 +14,7 @@ import { ApiError } from './api';
  * stacking two identical ones.
  */
 export function toastError(error: unknown): void {
-  toast.error(message(error), { id: `err:${message(error)}` });
+  toast.error(errorMessage(error), { id: `err:${errorMessage(error)}` });
 }
 
 /** Structured 409 from a duplicate native-conversation resume. */
@@ -29,7 +29,7 @@ export function liveConversationTarget(
     : null;
 }
 
-function message(error: unknown): string {
+export function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim() !== '') return error.message;
   if (typeof error === 'string' && error.trim() !== '') return error;
   return 'Something went wrong';

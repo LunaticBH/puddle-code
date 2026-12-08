@@ -5,7 +5,10 @@ import { TooltipProvider } from '../../src/components/ui/tooltip';
 import { ProfilePanel } from '../../src/features/profile/ProfilePanel';
 import { selectProfile } from '../../src/features/profile/profile-store';
 import { applyAccountEvent } from '../../src/lib/queries/account-events';
-import { installBrowserTransport } from '../../src/lib/transport/browser-transport';
+import {
+  installBrowserTransport,
+  type FrontendSocket,
+} from '../../src/lib/transport/browser-transport';
 import { tokenStore } from '../../src/lib/transport/auth';
 import { profile, version } from '../../src/dev/preview/data';
 import '../../src/styles/app.css';
@@ -16,6 +19,10 @@ import '../../src/styles/app.css';
  * `releaseUsage()`, then answer as a host that is still reading the windows
  * (`subscription_state: 'refreshing'`). `deliver()` switches the replies to read windows and
  * sends the account change event, as the host does when its background read ends.
+ *
+ * Sign in (responsiveness L5): POST /login is answered at once unless `holdLogin()` holds it.
+ * Its release function answers with a login stream, or with the host's refusal when passed
+ * `false`. The socket opens and stays silent, so the login terminal attaches to nothing.
  */
 const accounts = ['work', 'personal'].map((label, index) =>
   accountSchema.parse({
@@ -38,6 +45,33 @@ const agents = [
     available: true,
   },
 ];
+/** An open socket that never speaks: the login terminal attaches, and nothing runs. */
+class SilentSocket implements FrontendSocket {
+  private events = new EventTarget();
+  readyState: number = WebSocket.CONNECTING;
+  constructor() {
+    queueMicrotask(() => {
+      this.readyState = WebSocket.OPEN;
+      this.events.dispatchEvent(new Event('open'));
+      this.events.dispatchEvent(
+        new MessageEvent('message', { data: JSON.stringify({ t: 'authenticated' }) }),
+      );
+    });
+  }
+  addEventListener<K extends 'open' | 'message' | 'close'>(
+    type: K,
+    listener: (event: WebSocketEventMap[K]) => void,
+  ) {
+    this.events.addEventListener(type, listener as EventListener);
+  }
+  send() {
+    /* No login runs in the fixture. */
+  }
+  close() {
+    this.readyState = WebSocket.CLOSED;
+  }
+}
+
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 function usageFor(id: number, read: boolean): AccountUsage {
@@ -87,9 +121,24 @@ export function mountProfileUsageFixture() {
   const state = { read: false };
   let held: Array<() => void> = [];
   let holding = true;
+  const logins: number[] = [];
+  let loginHeld: Promise<boolean> | null = null;
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path) => {
+      const login = /^\/api\/accounts\/(\d+)\/login$/.exec(path);
+      if (method === 'POST' && login) {
+        const id = Number(login[1]);
+        logins.push(id);
+        const ok = loginHeld ? await loginHeld : true;
+        loginHeld = null;
+        if (!ok)
+          return Response.json(
+            { error: { code: 'binary_unavailable', message: 'claude is not on the host PATH' } },
+            { status: 409 },
+          );
+        return Response.json({ stream: `login-${id}`, term: 'xterm-256color' });
+      }
       if (method !== 'GET') throw new Error(`Profile usage fixture sends no ${method} ${path}`);
       if (path === '/api/version') return Response.json(version);
       if (path === '/api/agents') return Response.json(agents);
@@ -104,9 +153,7 @@ export function mountProfileUsageFixture() {
       }
       throw new Error(`Profile usage fixture has no GET ${path}`);
     },
-    socket: () => {
-      throw new Error('Profile usage fixture has no socket');
-    },
+    socket: () => new SilentSocket(),
     input: async () => undefined,
   });
   tokenStore.set('synthetic-only');
@@ -123,6 +170,13 @@ export function mountProfileUsageFixture() {
   );
   return {
     usageReads,
+    logins,
+    /** Holds the next login request; the returned function answers it, refused on `false`. */
+    holdLogin: () => {
+      let release: (ok: boolean) => void = () => undefined;
+      loginHeld = new Promise<boolean>((resolve) => (release = resolve));
+      return (ok = true) => release(ok);
+    },
     releaseUsage: () => {
       holding = false;
       for (const resolve of held) resolve();
