@@ -123,6 +123,21 @@ P1d review fixes (2026-12-08), after an independent review of P1d:
 
 Runs (WSL, 2026-12-08): `web test/host-shutdown/` 3 files and 31 tests passed. `shutdown.mjs` passed: medians from pointer event to mount and from mount to the end of the appear animation, Settings 13 and 92 ms (runs 18/92 10/102 16/89 8/101 13/92), palette 34 and 96 ms, host menu 18 and 99 ms, height 658 px before and after the review. `perf-popups.mjs` passed (Settings 57 and 104, New agent 60 and 102, Layouts 13 and 100, host menu 24 and 100 ms) and `chat-settings.mjs` passed. `S typecheck` and `S lint` exit 0. Screenshots were written again but the changed views (the stopped-window dialog, the no-connector Incomplete line) are not among the captured states and were not looked at.
 
+Whole run at `597f7fae` (2026-12-08), after P1c, P1d and their review fixes, in the Linux clone inside WSL:
+
+- Typecheck, lint and build exit 0.
+- The whole suite in four shards: 7,000 tests passed and 9 failed, in 6 files of 901. End to end after the build: 25 passed and 1 failed.
+- One failure was new and real. `web test/dev/preview.test.ts` failed all three of its cases with `ReferenceError: window is not defined`: the preview request counter and the Shut down fixtures read `window` and `sessionStorage` directly, and these unit tests import the same modules under node. P1d ran only the files beside what it touched, so it did not see this. Fixed in `d7c17c5a`: the counter lives on the global object and a missing `sessionStorage` means the plain preview.
+- The other failing files fail on unmodified upstream or are recorded timing failures, and each error text was read: `web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` (both cases), `daemon test/host/removal/coordinator-process.test.ts` (`SqliteError: database is locked` from `runtime/resources/host/ledger.ts`, the second whole run in a row), `daemon test/runtime/lifecycle/agent-launch.test.ts` (`waitFor timed out`) and `cli e2e/updates/frontend-inspection.test.ts`. The last one fails with the same text as before P1c, `expected "exec" to be called 2 times, but got 3 times`, so the new marker read did not cause it.
+- `coordinator-process.test.ts` and `agent-launch.test.ts` then passed when run alone, 2 of 2.
+
+After the fix at `d7c17c5a`, not the whole suite again:
+
+- `web test/dev/preview.test.ts` and `web test/host-shutdown/`: 4 files and 34 tests passed. Typecheck and lint exit 0.
+- `perf-popups.mjs`, `shutdown.mjs` and `chat-settings.mjs` passed in headless Chromium against the UI preview. Shut down medians from pointer event to mount and from mount to the end of the appear animation: Settings 15 and 95 ms, palette 36 and 105 ms, host menu 18 and 102 ms, against a budget of 100 and 115. The dialog was 658 px tall before and after the review from every entry.
+- Screenshots read: the review in light and dark, Stopping, Stopped, the strip, both Incomplete variants and the update refusal. The wording matches the plan and nothing overlaps or jumps. In the strip screenshot the sidebar still lists the sessions with the glyphs they had before the stop, because reads are held while the window is stopped.
+- No node process was left in WSL afterwards.
+
 ## Manual acceptance
 
 Not yet run. Run these on a test host or a test home, with test sessions, never with sessions you are working in. Each run starts from a fresh `puddle launch` (or the desktop app) on that host, opened in a browser or the desktop window. Each step says what to look for. Write the date, host and result of each run under the step.
