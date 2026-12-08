@@ -10,7 +10,13 @@ import {
   treeFiles,
 } from './layout.mjs';
 import { assertWindowsTreeArch } from './windows-arch.mjs';
-import { archiveTool, NODE_RUNTIME_VERSION, windowsNodeSource } from '../node-runtime.mjs';
+import {
+  archiveTool,
+  developmentNodeArgument,
+  NODE_RUNTIME_VERSION,
+  windowsNodeSource,
+  windowsRuntimeNotice,
+} from '../node-runtime.mjs';
 
 // The host archive layout planner (stage 4 plan, S4-6), on every OS with an
 // injected platform. The POSIX lists are pinned: a change to them changes
@@ -284,6 +290,53 @@ describe('the Windows Node runtime', () => {
       () => windowsNodeSource({ ...base, developmentNode: 'C:\\dev\\node.exe', exists: at() }),
       /does not exist/,
     );
+  });
+
+  it('marks an archive from the build machine or a named runtime as development only', () => {
+    const distName = `node-v${NODE_RUNTIME_VERSION}-win-x64`;
+    const pinned = `v${NODE_RUNTIME_VERSION}`;
+    const machine = windowsRuntimeNotice(
+      { kind: 'build-machine', path: 'C:\\node\\node.exe', distName },
+      pinned,
+      '80',
+    );
+    assert.equal(
+      machine,
+      `DEVELOPMENT ARCHIVE: bin\\node.exe is Node ${pinned} from the build machine's ` +
+        'node.exe at C:\\node\\node.exe, not checked against SHASUMS256.txt; never publish it',
+    );
+    const named = windowsRuntimeNotice(
+      { kind: 'development', path: 'C:\\dev\\node.exe', distName },
+      'v24.14.1',
+      '80',
+    );
+    assert.equal(
+      named,
+      'DEVELOPMENT ARCHIVE: bin\\node.exe is Node v24.14.1 from C:\\dev\\node.exe, ' +
+        `not the pinned ${pinned}; never publish it`,
+    );
+    // Only the checksum-verified pinned download, fresh or cached, is release grade.
+    for (const kind of ['cache', 'download']) {
+      assert.equal(
+        windowsRuntimeNotice({ kind, path: 'C:\\cache\\node.exe', distName }, pinned, '80'),
+        `staged node ${pinned} (${distName}, 80 MB)`,
+      );
+    }
+  });
+
+  it('refuses --development-node without a path instead of downloading', () => {
+    assert.equal(developmentNodeArgument(['--stage-only']), undefined);
+    assert.equal(
+      developmentNodeArgument(['--development-node', 'C:\\dev\\node.exe']),
+      'C:\\dev\\node.exe',
+    );
+    for (const args of [
+      ['--development-node'],
+      ['--development-node', '--stage-only'],
+      ['--development-node', ''],
+    ]) {
+      assert.throws(() => developmentNodeArgument(args), /needs a path to node\.exe/);
+    }
   });
 
   it("uses System32's tar on Windows and tar elsewhere", () => {

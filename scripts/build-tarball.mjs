@@ -63,7 +63,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
-import { archiveTool, stageNodeRuntime } from './lib/node-runtime.mjs';
+import { archiveTool, developmentNodeArgument, stageNodeRuntime } from './lib/node-runtime.mjs';
 import {
   archiveListingProblems,
   hostArchiveLayout,
@@ -119,7 +119,12 @@ const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
 const target = `${platform}-${arch}`;
 const name = `puddled-v${version}-${target}`;
 const stage = join(outDir, 'stage', `puddled-v${version}`);
-const developmentNode = flag('--development-node');
+let developmentNode;
+try {
+  developmentNode = developmentNodeArgument(args);
+} catch (error) {
+  fail(error.message);
+}
 if (developmentNode !== undefined && !windows) fail('--development-node is for Windows builds');
 const layout = hostArchiveLayout({ platform, arch, version, notes: notes !== null });
 /** The staged runtime, which Windows starts directly (it has no launcher). */

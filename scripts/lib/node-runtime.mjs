@@ -77,6 +77,9 @@ export function archiveTool(platform = process.platform, env = process.env) {
  *   in the build's output. Never chosen implicitly.
  * - The cached pinned download, when an earlier build left one.
  * - The build machine's own `node.exe` when its version is the pinned one.
+ *   Its bytes are not checked against nodejs.org's SHASUMS256.txt (it may be
+ *   a local or patched build), so like `developmentNode` it makes a
+ *   development archive, stated as such in the output.
  * - Otherwise the pinned download from nodejs.org, checked against its
  *   SHASUMS256.txt.
  */
@@ -103,6 +106,43 @@ export function windowsNodeSource({
     return { kind: 'build-machine', path: execPath, distName };
   }
   return { kind: 'download', path: cached, distName };
+}
+
+/**
+ * The value of `--development-node` in the build's arguments, or undefined
+ * when the flag is absent. A flag without a path (the last argument, or
+ * followed by another flag) is refused rather than read as absent: that would
+ * silently fall through to a download the flag exists to avoid.
+ */
+export function developmentNodeArgument(args) {
+  const i = args.indexOf('--development-node');
+  if (i === -1) return undefined;
+  const value = args[i + 1];
+  if (value === undefined || value === '' || value.startsWith('--')) {
+    fail('--development-node needs a path to node.exe');
+  }
+  return value;
+}
+
+/**
+ * The build's line about the staged Windows runtime. Only a checksum-verified
+ * pinned download (fresh or cached) makes a release-grade archive; a named
+ * development runtime or the build machine's own node.exe makes a development
+ * archive, said so with its source path.
+ */
+export function windowsRuntimeNotice(source, version, megabytes) {
+  if (source.kind === 'development' || source.kind === 'build-machine') {
+    const origin = source.kind === 'build-machine' ? "the build machine's node.exe at " : '';
+    const why =
+      source.kind === 'development'
+        ? `not the pinned v${NODE_RUNTIME_VERSION}`
+        : 'not checked against SHASUMS256.txt';
+    return (
+      `DEVELOPMENT ARCHIVE: bin\\node.exe is Node ${version} from ${origin}${source.path}, ` +
+      `${why}; never publish it`
+    );
+  }
+  return `staged node ${version} (${source.distName}, ${megabytes} MB)`;
 }
 
 /**
@@ -156,19 +196,9 @@ async function stageWindowsNodeRuntime(cacheDir, stage, target, log, options) {
     windowsHide: true,
     timeout: 60_000,
   }).trim();
-  if (source.kind === 'development') {
-    log(
-      `DEVELOPMENT ARCHIVE: bin\\node.exe is Node ${version} from ${source.path}, ` +
-        `not the pinned v${NODE_RUNTIME_VERSION}; never publish it`,
-    );
-  } else {
-    if (version !== `v${NODE_RUNTIME_VERSION}`) {
-      fail(`${source.path} is Node ${version}, not the pinned v${NODE_RUNTIME_VERSION}`);
-    }
-    log(
-      `staged node ${version} (${source.kind === 'build-machine' ? "the build machine's node.exe" : source.distName}, ` +
-        `${(statSync(staged).size / 1e6).toFixed(0)} MB)`,
-    );
+  if (source.kind !== 'development' && version !== `v${NODE_RUNTIME_VERSION}`) {
+    fail(`${source.path} is Node ${version}, not the pinned v${NODE_RUNTIME_VERSION}`);
   }
+  log(windowsRuntimeNotice(source, version, (statSync(staged).size / 1e6).toFixed(0)));
   return { kind: source.kind, path: source.path, version, abi };
 }
