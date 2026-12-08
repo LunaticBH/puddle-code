@@ -31,21 +31,24 @@ Headless Chromium in WSL, software painting, development build, the UI preview w
 
 ## Focus opt-ins
 
-One line per query that refetches on window focus, with the reason no event covers it. `packages/web/test/lib/queries/focus-opt-ins.test.ts` fails when an opt-in is added to or removed from the code and not here. The query client's default is off (`lib/queries/client.ts`). File references are to `packages/web/src/`.
+One line per query that refetches on window focus, with the reason no event covers it. Each line names one opt-in and the one file that holds it. `packages/web/test/lib/queries/focus-opt-ins.test.ts` reads these lines and the code, and fails when the two differ. The query client's default is off (`lib/queries/client.ts`). File references are to `packages/web/src/`.
 
 Opted in:
 
 - The local sync store, `['local-sync']` (`lib/settings/local-sync.ts`). Other windows on the machine write it and no event says so. Its read is how settings changed in another window reach this one.
 - An explorer folder, `['wt-tree', …]` (`lib/queries/worktree-queries.ts`). Files appear on disk with no event.
-- An open file, `['wt-file', …]` (`worktree-queries.ts`). The editor notices a file changed on disk, which no event reports. A live preview also polls it every 3 s.
-- The Git index copy of a file, `['git-index-file', …]` (`worktree-queries.ts`). Staging outside Puddle changes it with no event.
-- The commit history, `['wt-log', …]` (`worktree-queries.ts`). An agent's commits reach it with no event.
+- An open file, `['wt-file', …]` (`lib/queries/worktree-queries.ts`). The editor notices a file changed on disk, which no event reports. A live preview also polls it every 3 s.
+- The Git index copy of a file, `['git-index-file', …]` (`lib/queries/worktree-queries.ts`). Staging outside Puddle changes it with no event.
+- The commit history, `['wt-log', …]` (`lib/queries/worktree-queries.ts`). An agent's commits reach it with no event.
 - A huddle definition's captured source, `['huddle-source', …]` (`features/editor/buffers/use-buffer-transport.ts`). Its files change on disk with no event.
 - A huddle's local component contracts, `['wt-file', …]` (`features/huddle/documents/local-components.ts`). Same reason.
-- A worktree's huddle definitions and one huddle's document, `['huddle-definitions', …]` and `['huddle-document', …]` (`features/huddle/documents/queries.ts`). Same reason.
+- A worktree's huddle definitions, `['huddle-definitions', …]` (`features/huddle/documents/queries.ts`). Same reason.
+- One huddle's document, `['huddle-document', …]` (`features/huddle/documents/queries.ts`). Same reason.
 - Live huddle history while its dialog is open (`features/huddle/execution/HistoryDialog.tsx`). It polls every 3 s and stops after a failed read, so a return to the window is its retry. Retained history does not opt in.
 - Remote access status while its settings section is open, unless an action is running (`features/settings/remote-access/RemoteAccessSection.tsx`). It comes from a host helper with no event. L5 changes its poll.
-- The project list, `['projects', …]`, the repositories, `['repos']`, and a profile's accounts, `['accounts', …]` (`lib/queries/queries.ts`). Another frontend or the CLI may add, remove or rename one, and no event says so. The account event changes only the login of an account the list already holds.
+- A profile's accounts, `['accounts', …]` (`lib/queries/queries.ts`). Another frontend or the CLI may add, remove or rename one, and no event says so. The account event changes only the login of an account the list already holds.
+- The repositories, `['repos']` (`lib/queries/queries.ts`). Another frontend or the CLI may add or change one, and no event says so.
+- The project list, `['projects', …]` (`lib/queries/queries.ts`). Another frontend or the CLI may add, rename or archive one, and no event says so.
 
 Two views read on focus through their own listener rather than the query client, and only while open: the desktop's saved layouts catalogue captures the window's layout again (`features/windows/arrangements/use-catalogue-layouts.ts`), and Settings → Notifications reads the notification permission again (`features/settings/sections/notifications.tsx`).
 
