@@ -15,7 +15,7 @@ The plan is `docs/roadmap/responsiveness.md`. This file records what was built, 
 | L7 the frontend server | not started | |
 | L8 idle daemon and owners | not started | |
 | L9 navigation and typing | not started | |
-| S1 to S4 shutdown on close | waiting for the owner's answers | roadmap section 7 |
+| Shut down | planned apart, not started | `docs/roadmap/shutdown.md` |
 
 ## Baseline (2026-12-08, `9c1343c2`)
 

@@ -104,7 +104,7 @@ A package is done when its budget holds and a kept check proves it.
 | Return of focus to the window, nothing open | no request unless its query asked for it by name | about a dozen |
 | Daemon with accounts, no session, no client, one hour | no process started, no request paused | several starts, one pause |
 | Each idle session, no viewer | no process on a fixed clock faster than once a minute | `ps` every 3 s |
-| Shutting down | section 7, being rewritten: closing changes nothing, and one Shut down action stops everything it lists | none |
+| Shutting down | closing changes nothing, and one Shut down action stops everything it lists (`docs/roadmap/shutdown.md`) | none |
 
 The preview numbers come from `packages/web/test/dev/perf-popups.mjs`, which L1 adds. It runs in headless Chromium, so it measures a slow graphics path on a development build. It guards against regressions. It does not prove what the owner sees, which needs his own machine.
 
@@ -149,32 +149,17 @@ The service clean-up timer does not re-arm when nothing is queued. The storage c
 **L9. Navigation and typing.** Web. Browser: yes. No wire change.
 Navigation fades in the incoming view and no longer clones the outgoing one when it holds more than a few hundred nodes. In the chat, the draft subscription moves into the composer and the message list, turn list and items are memoised on stable identities, so a keystroke re-renders only the composer. Test: a preview script counts renders of a message item while typing.
 
-**S1 to S4. Shutdown on close.** See section 7. These start after the owner has answered its questions.
+**Shut down.** A separate plan, `docs/roadmap/shutdown.md`, with its own packages P1 to P5.
 
-## 7. Shutdown on close
+## 7. Shutting down
 
-### What has to be true
+This section first held a design that asked a question on every close path, waited two minutes after the last browser tab and added a keep-running setting. The owner replaced it on 2026-12-08:
 
-- Every way of closing Puddle either stops the daemon, its runtime owners and the connector, or asks. The default answer stops them.
-- "Keep running" is a choice the owner made, and Puddle says so where he can see it.
-- A stop is the existing reviewed stop. It never kills blindly, it never loses a transcript, and a session it stops can be resumed later.
-- Nothing prompts when nothing is running.
+> on close, everything should continue running in the background like normal but there should be a button where we can shut everything down with the options and info you gave
 
-### Proposed design
+Closing therefore changes nothing. One Shut down action stops the sessions, the daemon and remote access after showing what is running and what stopping costs. Its design, packages and open questions are in `docs/roadmap/shutdown.md`.
 
-- **S1. A stop command and the terminal.** `puddle stop [user@host]` stops the host's sessions through the reviewed runtime stop, then the daemon and the connector, and reports what it stopped and anything it could not. In a foreground launch the first Ctrl+C asks "Stop Puddle and its N running sessions?" with stop as the default, and a second Ctrl+C keeps the old behaviour of leaving at once. `puddle kill` gains the same question for a backgrounded frontend.
-- **S2. The browser.** A tab cannot ask on close. So the app gets a Quit action that runs the same stop, and the frontend watches for clients. When the last browser has been gone for two minutes and "keep running" is off, the frontend runs the stop and exits. Two minutes covers a reload and a brief disconnect.
-- **S3. The desktop app.** Closing the last window asks the same question in a native dialog. Quit from the menu does too.
-- **S4. Keep running.** One host setting, off by default: "Keep Puddle running in the background". Turning remote access on asks whether to turn it on too, since remote access is useless without it. While it is on, the top bar says that Puddle stays running after close.
-
-### Questions for the owner
-
-Work on S1 to S4 waits for these. The defaults are what gets built if he does not answer.
-
-1. When he closes Puddle while an agent is in the middle of a turn, should the default still be to stop it? Default: yes, after one question that names the working sessions. The conversation resumes later from its transcript, and the unfinished turn is lost.
-2. Is two minutes the right wait after the last browser tab closes? Default: two minutes.
-3. Should "keep running" be one setting for the host, or a choice at each close? Default: both. The setting decides what happens when nobody can be asked, and the question at close can override it once.
-4. On a host with a system service (systemd or launchd), stopping the daemon means stopping the service, which will start again at next login unless it is disabled. Should a stop also disable start at login? Default: no. Stop leaves the service installed and stopped until the next launch.
+Since everything keeps running after a close, L8 carries more weight than when this plan was written.
 
 ## 8. Risks
 
