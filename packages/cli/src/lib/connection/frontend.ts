@@ -1,12 +1,12 @@
 import type { ConfirmHostUpdateInterruption } from '../installation/host/apply.js';
 import { waitForStartedDaemon } from '../auth/readiness.js';
-import type { VersionResponse } from '@puddle/shared';
+import { PROTOCOL_VERSION, type HostInspection, type VersionResponse } from '@puddle/shared';
 import {
   installDaemon,
   installedVersion,
   type BootstrapOptions,
 } from '../installation/bootstrap.js';
-import { runHandshake, type ConfirmDaemonUpgrade } from './handshake.js';
+import { decideHandshake, runHandshake, type ConfirmDaemonUpgrade } from './handshake.js';
 import { acquireAuthority, type HostConnection } from '../auth/connection-authority.js';
 import { inspectHost } from '../auth/control-channel.js';
 import { hostPaths } from '../paths.js';
@@ -15,6 +15,7 @@ import { CliError, type CliEvent, type Logger, silentLogger } from '../types.js'
 import { hasPersistentHostInstallation } from '../installation/host/presence.js';
 import { startInstalledDaemonForInspection } from '../installation/host/start.js';
 import { upgradeDaemon } from '../installation/upgrade.js';
+import { windowsOps, type WindowsHostOps } from '../host/windows/ops.js';
 
 /**
  * A running frontend: the UI server (and tunnel, in SSH mode) behind one
@@ -83,6 +84,12 @@ export async function ensureDaemon(
   } catch (err) {
     if (err instanceof CliError && err.code === 'protocol_mismatch') mismatch = err;
   }
+  // A Windows host pipe that answers without the home's proof is not the
+  // home's daemon: the home's pipes are renamed away from it under the
+  // install lock, and a silent holder refuses (stage 4 plan, S4-10). The
+  // daemon is then started as from any stopped installation below.
+  const windows = windowsOps(transport);
+  if (windows !== null && mismatch === undefined) await renameForeignHostPipe(windows, logger);
   let inspection = await inspectHost(transport).catch((err: unknown) => {
     // A known, live mismatch must never become a blind bootstrap when inspection fails.
     if (err instanceof CliError || mismatch) throw err;
@@ -99,6 +106,10 @@ export async function ensureDaemon(
     await installDaemon(transport, opts);
     return waitAfterInstall(transport, opts, logger, true, startTimeoutMs);
   };
+  // Upgrading a Windows host's daemon is S4-12's. Until then a host whose
+  // daemon needs one is refused here, before the approval prompt and before
+  // anything is installed (stage 4 plan, S4-10).
+  if (inspection && windows !== null) refuseWindowsDaemonUpgrade(transport, inspection);
   if (inspection) {
     let replacement: DaemonEndpoint | undefined;
     try {
@@ -135,6 +146,33 @@ export async function ensureDaemon(
     logger.info(`restarting puddled on ${transport.label}`);
   }
   return install();
+}
+
+/**
+ * Renames a Windows home's pipes away from a host pipe holder that answers
+ * without the home's proof, under the install lock. A holder that stays
+ * silent is never grounds to rotate (exported for tests).
+ */
+export async function renameForeignHostPipe(
+  windows: Pick<WindowsHostOps, 'hostPipe' | 'renameSquattedPipes'>,
+  logger: Logger,
+): Promise<boolean> {
+  if ((await windows.hostPipe()) !== 'foreign') return false;
+  logger.warn(`a programme that is not this home's daemon answers on its host pipe`);
+  return windows.renameSquattedPipes(logger);
+}
+
+/** A Windows host whose daemon this client could use only after an upgrade (exported for tests). */
+export function refuseWindowsDaemonUpgrade(transport: Transport, inspection: HostInspection): void {
+  const daemon = inspection.version;
+  if (decideHandshake(PROTOCOL_VERSION, daemon.protocol).kind !== 'upgrade-daemon') return;
+  throw new CliError(
+    'unsupported_platform',
+    `${transport.label} runs puddled ${daemon.version} (protocol ${daemon.protocol.major}.` +
+      `${daemon.protocol.minor}); this client needs protocol ${PROTOCOL_VERSION.major}, and ` +
+      'upgrading a Windows daemon is not available yet',
+    `use a Puddle CLI that speaks protocol ${daemon.protocol.major} with this daemon`,
+  );
 }
 
 async function waitAfterInstall(

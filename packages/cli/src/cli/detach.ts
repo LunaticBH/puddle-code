@@ -1,6 +1,6 @@
 import { relayDaemonUpgradePrompt } from './daemon-upgrade-prompt.js';
-import { requestInvitation } from '../lib/auth/launcher.js';
-import { clientHome } from '../lib/paths.js';
+import { requestFrontendShutdown, requestInvitation } from '../lib/auth/launcher.js';
+import { clientHome, prepareClientHome } from '../lib/paths.js';
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -10,11 +10,12 @@ import {
   checkFrontend,
   frontendLogPath,
   isPidAlive,
+  isRecordedProcess,
   readFrontendRecord,
   removeFrontendRecord,
   type FrontendRecord,
 } from '../lib/registry.js';
-import { SshTransport } from '../lib/transport/ssh.js';
+import { requirePromptlessSsh, SshTransport } from '../lib/transport/ssh.js';
 import { CliError, type Logger } from '../lib/types.js';
 
 /**
@@ -83,9 +84,16 @@ export async function launchDetached(opts: {
 
   // Auth prompts need this terminal: open the ssh control master before
   // detaching, so the TTY-less child only ever attaches to a live master.
-  if (target !== 'local') await new SshTransport(target).open();
+  // Windows OpenSSH has no master, so there the background child must
+  // authenticate every connection itself, without prompting: refuse now,
+  // while the user can still read why (stage 4 plan, S4-10).
+  if (target !== 'local') {
+    if (process.platform === 'win32') (await requirePromptlessSsh(target)).dispose();
+    else await new SshTransport(target).open();
+  }
 
   const logFile = frontendLogPath(target);
+  prepareClientHome();
   mkdirSync(dirname(logFile), { recursive: true });
   const fd = openSync(logFile, 'w');
   const argv = opts.argv ?? process.argv.slice(2);
@@ -182,6 +190,7 @@ async function followStartup(
  */
 export function spawnDetachedRefresh(target: string, argv: string[], refreshId: string): void {
   const logFile = frontendLogPath(target);
+  prepareClientHome();
   mkdirSync(dirname(logFile), { recursive: true });
   const fd = openSync(logFile, 'a');
   const env: NodeJS.ProcessEnv = {
@@ -201,8 +210,18 @@ export function spawnDetachedRefresh(target: string, argv: string[], refreshId: 
   child.unref();
 }
 
-/** SIGTERM (the frontend's clean-shutdown path), escalate to SIGKILL after 10s. */
-export async function terminateFrontend(record: FrontendRecord): Promise<void> {
+/**
+ * SIGTERM (the frontend's clean-shutdown path), escalate to SIGKILL after 10s.
+ * Windows cannot deliver SIGTERM (process.kill is TerminateProcess there), so
+ * it asks over the launcher pipe instead, and forces only a process that is
+ * provably the recorded frontend: pids are recycled quickly there.
+ */
+export async function terminateFrontend(
+  record: FrontendRecord,
+  options: TerminateOptions = {},
+): Promise<void> {
+  if ((options.platform ?? process.platform) === 'win32')
+    return terminateWindowsFrontend(record, options);
   try {
     process.kill(record.pid, 'SIGTERM');
   } catch {
@@ -220,9 +239,91 @@ export async function terminateFrontend(record: FrontendRecord): Promise<void> {
       // Gone between the check and the kill.
     }
   }
-  // Remove only the record we acted on: a new frontend for the same target
-  // may have registered while we waited (the old one's shutdown already
-  // removed its own record) — its entry is not ours to delete.
+  removeRecordWeActedOn(record);
+}
+
+/** Test seams for terminateFrontend; production passes none. */
+export interface TerminateOptions {
+  platform?: NodeJS.Platform;
+  /** How long the graceful stop may take before a proven frontend is forced (10 s). */
+  graceMs?: number;
+  /** Whether the record's pid is still the frontend that wrote it (registry.ts). */
+  identity?: (record: FrontendRecord) => Promise<boolean | null>;
+  /** Whether the recorded origin still echoes the recorded nonce (registry.ts). */
+  verified?: (record: FrontendRecord) => Promise<boolean>;
+  /** The launcher `shutdown` request. */
+  requestShutdown?: (record: FrontendRecord & { launcherPath: string }) => Promise<void>;
+  alive?: (pid: number) => boolean;
+  /** TerminateProcess; its ssh.exe children share libuv's kill-on-close job. */
+  force?: (pid: number) => void;
+}
+
+/**
+ * The Windows stop. A pid that names another process now, or no process,
+ * leaves only the record to remove. A frontend is asked over its proven
+ * launcher pipe (`requestFrontendShutdown`, S4-4) and given the POSIX
+ * path's grace; only then, and only when the process table still shows the
+ * recorded process (or the origin still echoes its nonce when the table
+ * cannot be read), is it ended. Without that proof nothing is forced.
+ */
+async function terminateWindowsFrontend(
+  record: FrontendRecord,
+  options: TerminateOptions,
+): Promise<void> {
+  const alive = options.alive ?? ((pid: number) => isPidAlive(pid, 'win32'));
+  const identity = options.identity ?? ((r: FrontendRecord) => isRecordedProcess(r, 'win32'));
+  const verified =
+    options.verified ??
+    (async (r: FrontendRecord) => (await checkFrontend(r, 'win32')) === 'running');
+  const proven = async (): Promise<boolean | 'gone'> => {
+    if (!alive(record.pid)) return 'gone';
+    const same = await identity(record);
+    if (same === false) return 'gone';
+    return same === true || (await verified(record));
+  };
+  const first = await proven();
+  if (first === 'gone') return removeRecordWeActedOn(record);
+  if (!first)
+    throw new CliError(
+      'frontend_launch_failed',
+      `cannot confirm that pid ${record.pid} is the frontend for ${record.target}`,
+      'stop it in Task Manager if it is, then run: puddle list',
+    );
+  if (record.launcherPath !== undefined) {
+    const request =
+      options.requestShutdown ??
+      ((r: FrontendRecord & { launcherPath: string }) =>
+        requestFrontendShutdown(clientHome(), r.launcherPath));
+    // A refused or unanswered request is followed by the proven force below.
+    await request({ ...record, launcherPath: record.launcherPath }).catch(() => undefined);
+  }
+  // The same headroom as the POSIX path, for an attached daemon's drain.
+  const deadline = Date.now() + (options.graceMs ?? 10_000);
+  while (Date.now() < deadline && alive(record.pid)) await sleep(100);
+  // Checked again: the pid may have been released and reused while we waited.
+  const last = await proven();
+  if (last === false)
+    throw new CliError(
+      'frontend_launch_failed',
+      `pid ${record.pid} did not stop and can no longer be confirmed as the frontend for ${record.target}`,
+      'stop it in Task Manager if it is, then run: puddle list',
+    );
+  if (last === true) {
+    try {
+      (options.force ?? ((pid: number) => process.kill(pid)))(record.pid);
+    } catch {
+      // Gone between the check and the kill.
+    }
+  }
+  removeRecordWeActedOn(record);
+}
+
+/**
+ * Remove only the record we acted on: a new frontend for the same target
+ * may have registered while we waited (the old one's shutdown already
+ * removed its own record) — its entry is not ours to delete.
+ */
+function removeRecordWeActedOn(record: FrontendRecord): void {
   const current = readFrontendRecord(record.target);
   if (current === null || current.pid === record.pid) removeFrontendRecord(record.target);
 }

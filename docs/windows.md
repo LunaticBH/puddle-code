@@ -159,7 +159,10 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    `puddled.mjs`. Removal disables the connector, unregisters the task, stops and deletes. After a
    reboot the logon task, or the next launch, starts the installed `bin\current`; the launcher's
    own release is installed only when that tree cannot run. Background cockpits stop over their
-   launcher pipe (`shutdown`).
+   launcher pipe (`shutdown`). `puddle kill` and `refresh` force a frontend only once the process table proves its
+   pid is the recorded one, and never stop the daemon. `puddle logs` reads `logs\supervisor.log` and
+   `logs\puddled.out.log` in process, continuing from their `.1` copies, and `--follow` polls them.
+   A launch that finds an older daemon is refused, since upgrading a Windows daemon is not available yet.
 7. **Shells.** PowerShell is the only session shell: `SHELL` counts only when it names an existing
    absolute `pwsh.exe` or `powershell.exe`, then `pwsh.exe` on `PATH`, then the Microsoft Store
    PowerShell's App Execution Alias (`%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`; no other

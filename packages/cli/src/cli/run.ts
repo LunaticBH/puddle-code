@@ -114,6 +114,17 @@ function runUntilInterrupted(
     process.on('SIGTERM', () => {
       void stop().then(resolve);
     });
+    if (process.platform === 'win32') {
+      // Closing a Windows console sends SIGHUP (Ctrl-Break SIGBREAK) with a
+      // few seconds' grace: stop as SIGTERM does.
+      const quietStop = () => {
+        if (stopping) return;
+        stopping = true;
+        void stop().then(resolve);
+      };
+      process.on('SIGHUP', quietStop);
+      process.on('SIGBREAK', quietStop);
+    }
   });
 }
 
@@ -326,6 +337,11 @@ export async function run(command: Command): Promise<number> {
             stdout: process.stdout,
             stderr: process.stderr,
             onResize: (cb) => {
+              // Windows consoles raise no SIGWINCH; the TTY stream reports resizes.
+              if (process.platform === 'win32') {
+                process.stdout.on('resize', cb);
+                return () => process.stdout.off('resize', cb);
+              }
               process.on('SIGWINCH', cb);
               return () => process.off('SIGWINCH', cb);
             },

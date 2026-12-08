@@ -9,18 +9,35 @@ import {
 } from '@puddle/shared';
 import { hostPaths } from '../paths.js';
 import type { Transport } from '../transport/transport.js';
+import type { WindowsHostOps } from './windows/ops.js';
 
 const binary = `${hostPaths.current}/bin/node ${hostPaths.current}/daemon/connector.mjs`;
 
 /** Fixed host commands only; browser values travel exclusively through JSON stdin. */
 export class RemoteAccessControl {
-  constructor(private readonly transport: Transport) {}
+  /**
+   * `windows` is the host's Windows operations (host/windows/ops.ts), null
+   * for a POSIX host. Remote access on a Windows host arrives with the
+   * connector's Windows support (stage 4 plan, S4-13); until then its status
+   * reads as not installed and every change is refused before any host
+   * command, since nothing POSIX may run there.
+   */
+  constructor(
+    private readonly transport: Transport,
+    private readonly windows: WindowsHostOps | null = null,
+  ) {}
 
   private async capabilities(): Promise<{
     availability: FrontendRemoteStatus['availability'];
     canDeleteRegistration: boolean;
     canManageMaintenance: boolean;
   }> {
+    if (this.windows !== null)
+      return {
+        availability: 'not_installed',
+        canDeleteRegistration: false,
+        canManageMaintenance: false,
+      };
     const result = await this.transport.exec(
       `if test -f ${hostPaths.current}/daemon/connector.mjs; then ${binary} --version; else exit 44; fi`,
       { timeoutMs: 10_000, purpose: 'inspect the remote access connector' },
@@ -70,6 +87,8 @@ export class RemoteAccessControl {
   ): Promise<RemoteAdminResponse> {
     const request = frontendRemoteRequestSchema.parse(value);
     profileId.parse(profile);
+    if (this.windows !== null)
+      throw new Error('Remote access cannot be managed on Windows hosts yet.');
     const capabilities = await this.capabilities();
     if (capabilities.availability !== 'ready')
       throw new Error('Upgrade the daemon on this host to manage remote access here.');

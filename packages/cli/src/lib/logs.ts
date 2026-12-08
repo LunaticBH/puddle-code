@@ -1,3 +1,4 @@
+import { windowsOps } from './host/windows/ops.js';
 import { hostPaths } from './paths.js';
 import type { Transport } from './transport/transport.js';
 import { CliError } from './types.js';
@@ -10,14 +11,20 @@ export interface LogsOptions {
   follow?: boolean;
   /** Where output lines go (the bin passes process.stdout.write). */
   write: (chunk: string) => void;
+  /** Ends a Windows `follow` (embedders and tests; the bin follows until Ctrl-C). */
+  signal?: AbortSignal;
 }
 
 /**
  * Log access reads files over the Transport — deliberately NOT a gateway
  * attach, which would resize the live PTY out from under the agent
- * (ws/gateway.ts delivers every attach's dimensions).
+ * (ws/gateway.ts delivers every attach's dimensions). A Windows host has no
+ * `tail` or journald: its operations read the files in process
+ * (windows-logs.ts).
  */
 export async function showLogs(transport: Transport, opts: LogsOptions): Promise<void> {
+  const windows = windowsOps(transport);
+  if (windows) return windows.logs(opts);
   if (opts.session !== undefined) {
     const file = `${hostPaths.logs}/${opts.session}/${opts.term ?? 'agent'}.log`;
     const command = opts.follow ? `tail -f -c 262144 ${file}` : `tail -c 262144 ${file}`;

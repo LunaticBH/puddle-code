@@ -8,6 +8,7 @@ import { hasPersistentHostInstallation } from './host/presence.js';
 import { startInstalledDaemonForInspection } from './host/start.js';
 import { upgradeHostComponent } from './host/upgrade.js';
 import type { ConfirmHostUpdateInterruption } from './host/apply.js';
+import { refuseWindowsUpgrade } from '../host/windows/ops.js';
 
 export interface UpgradeResult {
   from: string | null;
@@ -26,6 +27,10 @@ export async function upgradeDaemon(
     confirmInterruption?: ConfirmHostUpdateInterruption;
   } = {},
 ): Promise<UpgradeResult> {
+  // A Windows host is refused before anything is read or written: its
+  // upgrades are S4-12's, and a plain install of another release must never
+  // run in their place.
+  refuseWindowsUpgrade(transport);
   const logger = opts.logger ?? silentLogger;
   const from = await installedVersion(transport);
 

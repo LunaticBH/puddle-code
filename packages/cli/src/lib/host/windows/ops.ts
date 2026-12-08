@@ -11,11 +11,18 @@ import {
 } from '@puddle/shared/node/platform';
 import { parseHostReleaseVersion } from '@puddle/shared';
 import type { HostComponent } from '../../installation/bootstrap.js';
-import { installWindowsDaemon, startSelectedDaemon } from '../../installation/windows/install.js';
+import {
+  installWindowsDaemon,
+  renameSquattedPipes,
+  startSelectedDaemon,
+} from '../../installation/windows/install.js';
+import { probeHostPipe, type HostPipeState } from '../../installation/windows/pipes.js';
 import { clientHome } from '../../paths.js';
 import type { ExecResult, Transport } from '../../transport/transport.js';
 import { CliError, type Logger } from '../../types.js';
 import { repoSlug } from '../../version.js';
+import type { LogsOptions } from '../../logs.js';
+import { showWindowsLogs } from '../../windows-logs.js';
 import { releaseRepositorySchema } from '@puddle/shared';
 
 /**
@@ -49,6 +56,16 @@ export interface WindowsHostOps {
   runSelectedHelper(args: readonly string[], timeoutMs: number): Promise<ExecResult>;
   /** A file at the root of the selected daemon release, or null when absent. */
   readSelectedFile(name: string, maxBytes: number): Promise<string | null>;
+  /** `puddle logs`: a session's log, or the supervisor's and daemon's (windows-logs.ts). */
+  logs(opts: LogsOptions): Promise<void>;
+  /** Who holds the home's host pipe, by its answer to a challenge (pipes.ts). */
+  hostPipe(): Promise<HostPipeState>;
+  /**
+   * Under the install lock, rename the home's pipes away from a holder that
+   * answered with a wrong proof; refuse a silent one. Whether a daemon of the
+   * home serves it afterwards.
+   */
+  renameSquattedPipes(logger?: Logger): Promise<boolean>;
 }
 
 export interface WindowsDaemonInstall {
@@ -115,6 +132,10 @@ export function localWindowsOps(home: string): WindowsHostOps {
         throw new CliError('upgrade_failed', `${name} of the selected release is not usable`);
       return readFileSync(file, 'utf8');
     },
+    logs: (opts) => showWindowsLogs(layout.home, opts),
+    hostPipe: () => probeHostPipe(layout.home),
+    renameSquattedPipes: (logger) =>
+      renameSquattedPipes(layout.home, logger === undefined ? {} : { logger }),
   };
 }
 

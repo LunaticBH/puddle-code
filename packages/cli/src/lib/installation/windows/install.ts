@@ -505,6 +505,27 @@ function refuseUnsafeMarker(layout: WindowsInstallLayout): void {
 }
 
 /**
+ * `puddle launch` met a host pipe that answered without the home's proof
+ * (stage 4 plan, S4-10). Under the install lock, as the installer does it,
+ * the home's pipes are renamed away from a holder that answers with a wrong
+ * proof (rotateIpcNonce), and a silent holder, or one beside the home's own
+ * daemon or supervisor, is refused. Resolves with whether a daemon of the
+ * home serves it afterwards; nothing is started here.
+ */
+export async function renameSquattedPipes(
+  home: string,
+  options: { logger?: Logger; seams?: WindowsInstallSeams } = {},
+): Promise<boolean> {
+  const seams = options.seams ?? {};
+  const lock = acquireLock(home, seams.lockAttempts);
+  try {
+    return await inspectRunning(home, seams, options.logger ?? silentLogger, { rotate: true });
+  } finally {
+    lock.release();
+  }
+}
+
+/**
  * Whether a daemon serves the home now. A home pipe that answers with a
  * wrong proof is renamed away from, once, and only when `rotate` says the
  * caller holds the install lock (rotateIpcNonce's contract); otherwise it is

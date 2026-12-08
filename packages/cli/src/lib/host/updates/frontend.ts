@@ -15,6 +15,7 @@ import { HostConnection } from '../../auth/connection-authority.js';
 import { inspectHostUpdate, continueHostUpdate } from '../../auth/control-channel.js';
 import { presentHostUpdate } from '@puddle/shared';
 import { offersOfflineContinuation } from './continuation.js';
+import type { WindowsHostOps } from '../windows/ops.js';
 
 type Authority = Pick<
   HostControlClient,
@@ -23,9 +24,17 @@ type Authority = Pick<
 
 /** Selected transport and browser authority; live mutations also retain a child daemon lease. */
 export class FrontendHostUpdates {
+  /**
+   * `windows` is the host's Windows operations, null for a POSIX host.
+   * Managed host updates do not exist on Windows hosts (stage 4 plan,
+   * "Operations on a Windows host"): status still reads the coordinator,
+   * whose every mutation answers `unsupported`, and each browser mutation is
+   * answered the same way here, before staging or any host command.
+   */
   constructor(
     private readonly transport: Transport,
     private readonly authority: Authority,
+    private readonly windows: WindowsHostOps | null = null,
   ) {}
 
   private supports(minor: number): boolean {
@@ -108,6 +117,7 @@ export class FrontendHostUpdates {
       capabilities: {
         ...capabilities,
         ...(availability === 'unavailable' &&
+        this.windows === null &&
         this.authority.state !== 'protocol_mismatch' &&
         reply?.ok &&
         offersOfflineContinuation(reply.operation)
@@ -125,6 +135,10 @@ export class FrontendHostUpdates {
     signal: AbortSignal,
   ): Promise<FrontendHostUpdateReply> {
     const request = frontendHostUpdateRequestSchema.parse(input);
+    if (this.windows !== null) {
+      if (!authorised() || signal.aborted) throw new Error('Browser authorisation expired');
+      return presentHostUpdate({ ok: false, code: 'unsupported', operation: null });
+    }
     if (request.action === 'continue-offline')
       return this.continueOffline(request.reference, authorised, signal);
     if (!this.supports(7)) throw new Error('Host update controls require a newer daemon');

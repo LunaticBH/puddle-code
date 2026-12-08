@@ -260,6 +260,17 @@ export async function startUiServer(opts: UiServerOptions): Promise<UiServer> {
   };
 }
 
+/**
+ * Windows has no privileged ports: EACCES there means a port inside a range
+ * that Hyper-V, WSL or Docker reserved, which is as taken as EADDRINUSE.
+ */
+export function portTaken(
+  code: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return code === 'EADDRINUSE' || (platform === 'win32' && code === 'EACCES');
+}
+
 async function listen(
   server: Server,
   startPort: number,
@@ -272,7 +283,7 @@ async function listen(
     const ok = await new Promise<boolean>((resolve, rejectListen) => {
       const onError = (err: NodeJS.ErrnoException) => {
         server.off('listening', onListening);
-        if (err.code === 'EADDRINUSE') resolve(false);
+        if (portTaken(err.code)) resolve(false);
         else rejectListen(err);
       };
       const onListening = () => {
