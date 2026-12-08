@@ -73,7 +73,7 @@ it('clears every legacy repository default once while preserving settings and pl
     oldRepos.map((repo) => ({ ...repo, default_base_branch: '' })),
   );
   expect(db.prepare('SELECT * FROM projects ORDER BY id').all()).toEqual(
-    oldProjects.map((row) => ({ ...row, colour: null })),
+    oldProjects.map((row) => ({ ...row, colour: null, kind: 'code' })),
   );
   expect(db.prepare('SELECT * FROM sessions ORDER BY id').all()).toEqual(
     oldSessions.map((row) => ({

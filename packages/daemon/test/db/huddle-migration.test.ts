@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,6 @@ import { digest } from '@puddle/shared/node';
 import { openDatabase } from '../../src/db/db.js';
 import { MIGRATIONS } from '../../src/db/migrations/index.js';
 import { ProfileStore } from '../../src/db/stores/profiles.js';
-import { ProjectStore } from '../../src/db/stores/projects.js';
 import { RepoStore } from '../../src/db/stores/repos.js';
 import { AccountStore } from '../../src/db/stores/accounts.js';
 import { RuntimeStore } from '../../src/db/stores/runtimes.js';
@@ -34,11 +33,12 @@ it('migrates schema 42 without changing ordinary owner identities, fingerprints 
     onboarding_notes: null,
     fetch_enabled: false,
   });
-  const project = new ProjectStore(db).create({
-    profile_id: profile.id,
-    repo_id: repo.id,
-    name: 'test',
-  });
+  // Seed the historical schema directly; the current store writes later columns (056 kind).
+  const project = { id: randomBytes(5).toString('hex') };
+  const created = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO projects (id, profile_id, repo_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(project.id, profile.id, repo.id, 'test', created, created);
   const account = new AccountStore(db).create({
     profile_id: profile.id,
     agent_type: 'codex',
