@@ -160,7 +160,17 @@ try {
     // slot back and forth as their documents change the layout.
     const settled = async (where) => {
       await page.waitForTimeout(400);
-      const first = await states();
+      // A jump scroll hands slots over once, and under load that can take longer than the wait
+      // above (it did once, 2026-12-07). So first wait for two equal samples, at most three
+      // seconds, and only then require the set to stay put.
+      let first = await states();
+      for (let attempt = 0; attempt < 15; attempt += 1) {
+        await page.waitForTimeout(200);
+        const next = await states();
+        const same = next.join() === first.join();
+        first = next;
+        if (same) break;
+      }
       for (let sample = 0; sample < 5; sample += 1) {
         await page.waitForTimeout(100);
         assert.deepEqual(await states(), first, `${label} ${where}: the live frames stay put`);
