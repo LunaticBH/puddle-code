@@ -52,7 +52,7 @@ The entries are shown only when all of these hold:
 
 - browserTransport() is null, as RevealInFileManagerItem does (packages/web/src/features/explorer/RevealInFileManagerItem.tsx:10-19). The remote and mobile app never shows it.
 - The cached /api/version protocol supports application 28.56 through supportsApplicationFeature (packages/shared/src/protocol.ts:413-423).
-- The frontend's status reports daemon_stop as service or attached. On nohup and none hosts the entries are hidden until package 4 (open question 2). /frontend/status gains this field so the entries need no extra read.
+- The frontend's status reports daemon_stop as service or attached. On nohup and none hosts the entries are hidden until P4 (open question 2). /frontend/status gains this field so the entries need no extra read.
 
 ### 2.3 The dialog, top to bottom
 
@@ -237,7 +237,7 @@ The same engine applies. The Windows port must supply:
 - --inspect-shutdown and --stop-services through the Windows helper with the same per-attempt journal.
 - Connector restore through start-connector after --start-daemon, under the same boot-identity rule.
 - Supervision reported as 'windows' in the review enum, a minor addition when it lands.
-- The discovery backoff fix of package 1 must land there too, because sequential stops end in runtime_stop_unconfirmed (on `windows-native`: docs/acceptance/windows-native.md:856-861). The logic is shared (packages/daemon/src/runtime/transport/connections.ts:86-103,175-183).
+- The discovery backoff fix of P1 must land there too, because sequential stops end in runtime_stop_unconfirmed (on `windows-native`: docs/acceptance/windows-native.md:856-861). The logic is shared (packages/daemon/src/runtime/transport/connections.ts:86-103,175-183).
 - Removal stays refused on win32 and is unrelated.
 
 ## 3. Work packages
@@ -349,7 +349,7 @@ The sixteen findings and what the design did with each.
 
 13. Accepted: stopped windows never came back. ws.ts:557-577 is the only reconnect path. Start now probes first and resumes without a refresh when the daemon is up, and a visible stopped window probes at most once per 30 s. The paused client resumes only on cancellation or the probe.
 
-14. Accepted: nohup and none hosts. inspection.ts:22-24 throws there. The entries are hidden on those hosts until package 4.
+14. Accepted: nohup and none hosts. inspection.ts:22-24 throws there. The entries are hidden on those hosts until P4.
 
 15. Accepted: the login option. It is reworded per supervisor (boot on systemd because of linger, login on launchd), moved out of the build unless he asks for it, and the re-enable journal is left until he answers.
 
@@ -361,7 +361,7 @@ The defaults are what gets built if he does not answer.
 
 1. After a shut down, should his stopped sessions come back by themselves at the next explicit launch (puddle launch, the desktop app or Start Puddle, never at boot or login), or stay stopped until he resumes each one? Default built: they stay stopped and resumable from the sidebar, and the dialog says so.
 
-2. On hosts installed with nohup or no supervisor, should the action be hidden until the daemon can be stopped and started there, or offered as "Stop all sessions" with no claim about the daemon? Default built: hidden until package 4.
+2. On hosts installed with nohup or no supervisor, should the action be hidden until the daemon can be stopped and started there, or offered as "Stop all sessions" with no claim about the daemon? Default built: hidden until P4.
 
 3. Does he want an option to stop Puddle starting automatically at boot (Linux) or login (macOS), and if so should the next explicit launch turn it back on? Default built: no option. Package 2 is built only if he asks.
 
