@@ -3460,3 +3460,38 @@ daemon`, check that the task is gone in Task Scheduler and the owners keep runni
 install daemon` and check that the task is back with its recorded settings and the daemon adopts
 the owners. Repeat with `--stop-runtimes`. Interrupt a removal between its shutdown and its
 deletion and confirm a second `puddle remove daemon` only observes.
+
+#### S4-11 review fixes
+
+An independent review of `cc6da4b1..63ef3e86` reported four findings. All four held and are fixed:
+
+- `98a6e028`: the removal guard checked the record directory only when `installation` existed. A
+  Windows install never creates it, so a first removal wrote its records and stopped the daemon
+  without the check, and every later step then refused. With no `installation`, the guard now
+  checks the home's own owner and DACL (not its contents), which the records will inherit. A home
+  whose protection failed refuses before anything is recorded or stopped. The new case in
+  `guard-windows.test.ts` fails before the fix.
+- `98a6e028`: the exported task bound is now 16 KiB, so its base64 form (21,848 characters) always
+  fits the one environment variable, at most 32,767 characters, that carries it to the unregister
+  and register scripts. A larger task is refused at review, before any record is written. The new
+  case in `service.test.ts` fails before the fix.
+- `6213adb3`: `puddle install daemon` on Windows asked the helper only while `services.json`
+  existed, and restoration renames that file on hand-off, so a daemon start lost after restoration
+  was never retried. It now also asks while `restore.json` exists, which reaches the authority
+  probe and single start, as on POSIX. A home cut short mid-install has neither record.
+- `6213adb3`: on a Windows home without persistent markers, `puddle remove daemon` probed
+  authority, asked for consent, could sweep worktrees and stopped the frontend before it refused.
+  It now refuses at the top of `removeDaemonCmd`, before any of those steps. `removeDaemon` still
+  refuses as a backstop. New `test/installation/host/remove-daemon-windows.test.ts` (added to the
+  CLI list) covers both CLI fixes, and its refusal cases fail before the fix. The Windows worktree
+  sweep now runs on no Windows path, because coordinated removal refuses `--purge` there. It is
+  kept and tested for Windows purge, which is a later decision with no package. A dated note
+  under the plan's Deviations records this.
+
+Run on this Windows 11 machine after the fixes: `pnpm typecheck`, `pnpm lint` and `pnpm build`
+pass. The shared project passed (547 tests, 16 skipped). The daemon list passed in three parts
+(883 tests with 40 skipped, 1018 with 14 skipped, 843 with 48 skipped). The CLI list, now 58
+files, passed in two parts (263 tests with 2 skipped, and 263). The connector list passed (52
+tests). Both e2e files, `windows-local.test.ts` and `windows-removal.test.ts`, passed. No process
+naming a scratch directory was left after any run, and the window watcher log still holds only
+its first line. Nothing ran on Linux or macOS. No real task was exported, deleted or registered.
