@@ -1,7 +1,5 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,15 +13,13 @@ import {
 import { createServer as createHttpServer } from 'node:http';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ipcPath } from '@puddle/shared/node';
+import { ipcPath, ipcProof } from '@puddle/shared/node';
 import {
   acquireWindowsInstallLock,
   FORK_ERA_TASK_MESSAGE,
   readSelector,
-  system32Path,
 } from '@puddle/shared/node/platform';
 import {
   hasPersistentWindowsInstallation,
@@ -35,8 +31,15 @@ import {
   type WindowsInstallOptions,
   type WindowsInstallSeams,
 } from '../../src/lib/installation/windows/install.js';
-import type { SmokeRunner } from '../../src/lib/installation/windows/smoke.js';
+import { probeHostPipe } from '../../src/lib/installation/windows/pipes.js';
 import { CliError, silentLogger } from '../../src/lib/types.js';
+import {
+  fakeWindowsSmoke,
+  loopbackReleases,
+  noWindowsTasks,
+  windowsArchive,
+  type WindowsArchiveFixture,
+} from '../helpers/windows-archive.js';
 
 /**
  * The local Windows installer in temporary homes (stage 4 plan, S4-9), with
@@ -50,7 +53,6 @@ import { CliError, silentLogger } from '../../src/lib/types.js';
  */
 
 const VERSION = '1.2.3';
-const exec = promisify(execFile);
 const dirs: string[] = [];
 const servers: Server[] = [];
 afterEach(async () => {
@@ -66,69 +68,18 @@ function temp(prefix = 'puddle-win-install-'): string {
   return dir;
 }
 
-interface Fixture {
-  zip: string;
-  bytes: Buffer;
-}
+type Fixture = WindowsArchiveFixture;
 
 /** A host archive laid out as scripts/lib/host-archive/layout.mjs lays a Windows one. */
-async function archive(
+function archive(
   version = VERSION,
   options: { node?: string; manifestRuntime?: string } = {},
 ): Promise<Fixture> {
-  const dir = temp('puddle-win-archive-');
-  const root = join(dir, `puddled-v${version}`);
-  mkdirSync(join(root, 'bin'), { recursive: true });
-  mkdirSync(join(root, 'daemon'), { recursive: true });
-  writeFileSync(join(root, 'VERSION'), `${version}\n`);
-  writeFileSync(join(root, 'PROTOCOL'), '28.41\n');
-  writeFileSync(join(root, 'RUNTIME_PROTOCOL'), '1.3\n');
-  writeFileSync(join(root, 'HOST_CAPABILITIES.json'), '{}\n');
-  writeFileSync(
-    join(root, 'release-manifest-v2.json'),
-    JSON.stringify({
-      format: 2,
-      version,
-      components: { daemon: version, runtime: options.manifestRuntime ?? version },
-    }),
-  );
-  if (options.node !== undefined) copyFileSync(options.node, join(root, 'bin', 'node.exe'));
-  else writeFileSync(join(root, 'bin', 'node.exe'), 'placeholder');
-  for (const [name, line] of [
-    ['puddled', `puddled ${version} (protocol 28.41)`],
-    ['puddler', `puddler ${version} (runtime protocol 1.3)`],
-  ] as const)
-    writeFileSync(
-      join(root, 'daemon', `${name}.mjs`),
-      `if (process.argv.includes('--version')) console.log(${JSON.stringify(line)});\n`,
-    );
-  writeFileSync(join(root, 'daemon', 'host-update.mjs'), 'process.exit(9);\n');
-  const zip = join(dir, `puddled-v${version}-win32-x64.zip`);
-  await exec(system32Path('tar.exe'), ['-a', '-cf', zip, '-C', dir, `puddled-v${version}`], {
-    windowsHide: true,
-    timeout: 120_000,
-  });
-  return { zip, bytes: readFileSync(zip) };
+  return windowsArchive(temp('puddle-win-archive-'), version, options);
 }
 
-const fakeSmoke: SmokeRunner = async (_node, args) => {
-  const executable = /puddler\.mjs$/.test(args[0]!) ? 'puddler' : 'puddled';
-  const version = /versions\\([^~\\]+)~/.exec(args[0]!)?.[1] ?? '';
-  return {
-    error: null,
-    stdout:
-      executable === 'puddler'
-        ? `puddler ${version} (runtime protocol 1.3)\n`
-        : `puddled ${version} (protocol 28.41)\n`,
-    stderr: '',
-  };
-};
-
-const noTasks = {
-  powershell: () => {
-    throw new Error('Task Scheduler must not be asked in tests');
-  },
-};
+const fakeSmoke = fakeWindowsSmoke;
+const noTasks = noWindowsTasks;
 
 function home(): string {
   return join(temp('puddle-win-home-'), 'home');
@@ -518,13 +469,145 @@ describe.runIf(process.platform === 'win32')('the local Windows installer', () =
     expect(staging(at)).toEqual([]);
   });
 
-  it('refuses a daemon release whose manifest names another runtime', async () => {
+  it('refuses a local daemon zip whose manifest names another runtime, keeping no generation', async () => {
     const fixture = await archive(VERSION, { manifestRuntime: '1.2.2' });
     const at = home();
     const error = await refused(installWindowsDaemon(options(at, fixture)));
-    expect(error.message).toMatch(/^Install runtime 1\.2\.2 before bootstrapping this daemon/);
+    expect(error.message).toBe(
+      'puddled 1.2.3 runs new sessions on runtime 1.2.2, which a local archive of 1.2.3 does not contain',
+    );
+    expect(error.hint).toBe('install without --tarball so runtime 1.2.2 is downloaded with it');
     expect(selected(at, 'runtime-current')).toBeNull();
     expect(selected(at, 'current')).toBeNull();
+    expect(generations(at)).toEqual([]);
+    expect(staging(at)).toEqual([]);
+  });
+
+  it('installs the older runtime a downloaded daemon release names into its own generation first', async () => {
+    const daemon = await archive(VERSION, { manifestRuntime: '1.2.2' });
+    const runtime = await archive('1.2.2');
+    const sums = (fixture: Fixture) =>
+      `${createHash('sha256').update(fixture.bytes).digest('hex')}  ${basename(fixture.zip)}\n`;
+    const releases = await loopbackReleases({
+      [VERSION]: { name: basename(daemon.zip), bytes: daemon.bytes, sums: sums(daemon) },
+      '1.2.2': { name: basename(runtime.zip), bytes: runtime.bytes, sums: sums(runtime) },
+    });
+    servers.push(releases.server as unknown as Server);
+    const at = home();
+    const result = await installWindowsDaemon(
+      options(
+        at,
+        daemon,
+        { tarball: undefined, version: VERSION, repository: 'owner/repo' },
+        { fetch: releases.fetch },
+      ),
+    );
+    const runtimeGeneration = selected(at, 'runtime-current')!;
+    expect(runtimeGeneration).toMatch(/^1\.2\.2~/);
+    expect(selected(at, 'current')).toBe(result.generation);
+    expect(generations(at)).toEqual([result.generation, runtimeGeneration].sort());
+    expect(receipt(at, runtimeGeneration)).toMatchObject({
+      component: 'runtime',
+      version: '1.2.2',
+      protocol: { major: 1, minor: 3 },
+      checksum_verified: true,
+    });
+    expect(receipt(at, result.generation)).toMatchObject({ component: 'daemon', version: VERSION });
+    expect(releases.urls.map((url) => url.replace(/^http:\/\/[^/]+/, ''))).toEqual([
+      `/owner/repo/releases/download/v${VERSION}/puddled-v${VERSION}-win32-x64.zip`,
+      `/owner/repo/releases/download/v${VERSION}/SHA256SUMS`,
+      '/owner/repo/releases/download/v1.2.2/puddled-v1.2.2-win32-x64.zip',
+      '/owner/repo/releases/download/v1.2.2/SHA256SUMS',
+    ]);
+    expect(staging(at)).toEqual([]);
+  });
+
+  it('installs a local zip whose file name is not ASCII when the version is named', async () => {
+    const fixture = await archive();
+    const renamed = join(temp('puddle-win-archive-'), 'puddled-é.zip');
+    writeFileSync(renamed, fixture.bytes);
+    const at = home();
+    const result = await installWindowsDaemon(
+      options(at, { zip: renamed, bytes: fixture.bytes }, { version: VERSION }),
+    );
+    expect(result.outcome).toBe('installed');
+    expect(selected(at, 'current')).toBe(result.generation);
+  });
+
+  it('finishes an install cut short after current with no release source', async () => {
+    const fixture = await archive();
+    const at = home();
+    const stop = (step: InstallStep) => {
+      if (step === 'current') throw new Error('interrupted after current');
+    };
+    await expect(
+      installWindowsDaemon(options(at, fixture, {}, { checkpoint: stop })),
+    ).rejects.toThrow('interrupted after current');
+    expect(existsSync(join(at, 'supervisor'))).toBe(false);
+    const next = await installWindowsDaemon(
+      options(at, fixture, { tarball: undefined, version: VERSION }),
+    );
+    expect(next.outcome).toBe('reused');
+    expect(readFileSync(join(at, 'supervisor'), 'utf8')).toBe('detached\n');
+  });
+
+  it('takes a reply with the home’s proof as its daemon, whatever its other fields', async () => {
+    const at = home();
+    mkdirSync(at, { recursive: true });
+    const pipe = ipcPath(at, 'host');
+    const daemon = createServer((socket) => {
+      let line = '';
+      socket.on('data', (chunk) => {
+        line += String(chunk);
+        if (!line.includes('\n')) return;
+        const { challenge } = JSON.parse(line) as { challenge: string };
+        socket.write(
+          JSON.stringify({
+            t: 'opened',
+            from_a_later_build: true,
+            proof: ipcProof(at, 'host', challenge),
+          }) + '\n',
+        );
+      });
+    });
+    servers.push(daemon);
+    await new Promise<void>((done) => daemon.listen(pipe, () => done()));
+    expect(await probeHostPipe(at)).toBe('proven');
+  });
+
+  it('never rotates the pipe names after the lock is released, refusing a squatter instead', async () => {
+    const fixture = await archive();
+    const at = home();
+    let probes = 0;
+    let rotated = false;
+    let started = false;
+    const error = await refused(
+      installWindowsDaemon(
+        options(
+          at,
+          fixture,
+          { noStart: false },
+          {
+            // Absent under the lock; a squatter appears before the start.
+            probeHost: async () => (probes++ === 0 ? 'absent' : 'foreign'),
+            rotateNonce: async () => {
+              rotated = true;
+            },
+            startDaemon: async () => {
+              started = true;
+            },
+          },
+        ),
+      ),
+    );
+    expect(error.code).toBe('already_running');
+    expect(error.message).toBe(
+      "a programme that is not this home's daemon or supervisor holds one of its pipes",
+    );
+    expect(rotated).toBe(false);
+    expect(started).toBe(false);
+    // The installation itself stands.
+    expect(selected(at, 'current')).not.toBeNull();
   });
 
   it(

@@ -34,6 +34,13 @@ export interface WindowsHostOps {
   installedVersion(component: HostComponent): Promise<string | null>;
   /** Positive evidence of a persistent installation (presence.ts's markers). */
   hasPersistentInstallation(): Promise<boolean>;
+  /**
+   * Whether the selected daemon's installation finished: its supervision
+   * marker, written after the selectors and the logon task, is a regular
+   * file naming `task` or `detached`. A missing one means an install was
+   * cut short after `current` and the next install must finish it.
+   */
+  installationComplete(): Promise<boolean>;
   /** Install the daemon component (installation/windows/install.ts). */
   installDaemon(opts: WindowsDaemonInstall): Promise<void>;
   /** One `--start-daemon` run of the selected release's helper; never repeated. */
@@ -73,6 +80,7 @@ export function localWindowsOps(home: string): WindowsHostOps {
     installedVersion: async (component) =>
       installedWindowsVersion(layout.home, component === 'runtime' ? 'runtime-current' : 'current'),
     hasPersistentInstallation: async () => hasPersistentWindowsInstallation(layout.home),
+    installationComplete: async () => windowsInstallationComplete(layout.home),
     installDaemon: async (opts) => {
       const repository =
         opts.tarball !== undefined
@@ -147,6 +155,17 @@ function selected(home: string, selector: WindowsSelector): SelectedGeneration {
   if (root === null)
     throw new CliError('not_installed', `no puddled release is selected under ${home}`);
   return root;
+}
+
+/** The installer's last write, the supervision marker, holds a value it writes. */
+export function windowsInstallationComplete(home: string): boolean {
+  const marker = windowsInstallLayout(home).marker;
+  try {
+    if (!lstatSync(marker).isFile()) return false;
+    return ['task', 'detached'].includes(readFileSync(marker, 'utf8').trim());
+  } catch {
+    return false;
+  }
 }
 
 /** presence.ts's markers, read natively. Any of them forbids a blind bootstrap. */

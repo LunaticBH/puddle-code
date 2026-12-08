@@ -85,9 +85,16 @@ import { runSmoke, smokeWindowsTree, type SmokeExecutable, type SmokeRunner } fr
  *   smoke-tested and gets its stage receipt. A failed new generation that
  *   neither selector names is removed; published trees are never touched.
  * - `runtime-current` is published first, only when it does not exist, then
- *   `current`. The supervision marker follows (`task` or `detached`).
- * - A home pipe that answers with a wrong or unparsable proof is renamed
- *   away from (rotateIpcNonce). A holder that does not answer is refused.
+ *   `current`. When the daemon release's manifest names an older runtime
+ *   (a format 2 release that skipped it), that release's own archive is
+ *   staged into its own generation and becomes `runtime-current`, as
+ *   bootstrap.ts installs it first on POSIX. The supervision marker follows
+ *   (`task` or `detached`).
+ * - A selected generation is reused before anything is downloaded, so the
+ *   next install finishes an interrupted one with no source.
+ * - A home pipe that answers with a missing or wrong proof is renamed away
+ *   from (rotateIpcNonce), only while the lock is held. A holder that does
+ *   not answer is refused.
  * - A running daemon is never replaced here: installing another release
  *   beside one that runs is refused (`puddle upgrade daemon` owns that), and
  *   one that already runs the requested release is left alone.
@@ -177,14 +184,11 @@ export async function installWindowsDaemon(
     throw new CliError('bad_arguments', `invalid release version: ${version}`);
   if (opts.tarball !== undefined && !existsSync(opts.tarball))
     throw new CliError('not_installed', `tarball not found: ${opts.tarball}`);
-  if (opts.tarball === undefined && opts.repository === undefined)
-    throw new CliError(
-      'not_installed',
-      'no release source is configured for this build',
-      'pass --tarball <path> (a puddled-v<version>-win32-<arch>.zip) or set PUDDLE_REPO=owner/repo',
-    );
 
   // Refusals that need no lock come before anything is written.
+  // A selected generation of the release can be reused (or its interrupted
+  // installation finished) with no source; anything else needs one.
+  if (opts.force || !selectsRelease(layout, version)) requireSource(opts);
   refuseRemovalFence(layout);
   refuseForkEra(layout);
   refuseUnsafeMarker(layout);
@@ -201,7 +205,7 @@ export async function installWindowsDaemon(
     refuseRemovalFence(layout);
     refuseForkEra(layout);
     refuseUnsafeMarker(layout);
-    const running = await inspectRunning(home, seams, logger);
+    const running = await inspectRunning(home, seams, logger, { rotate: true });
     if (running) {
       const selected = selectedRelease(layout, 'current');
       if (selected !== null && selected.version === version) {
@@ -230,8 +234,10 @@ export async function installWindowsDaemon(
     logger.info(`installed puddled ${version} under ${home} (supervisor: ${result.supervision})`);
     return result;
   }
-  // Another launcher may have started it since the lock was released.
-  if (await inspectRunning(home, seams, logger)) {
+  // Another launcher may have started it since the lock was released. The
+  // nonce rotates only under the lock: a launcher may hold it now and be
+  // starting a daemon on the current pipe names.
+  if (await inspectRunning(home, seams, logger, { rotate: false })) {
     logger.info('puddled was started meanwhile — leaving it running');
     return result;
   }
@@ -261,66 +267,47 @@ async function installUnderLock(
   privateDirectory(layout.logs);
   const work = join(layout.cacheInstall, `stage-${randomBytes(8).toString('hex')}`);
   mkdirSync(work, { mode: 0o700 });
-  let created: string | undefined;
+  // New generations not yet selected: removed on failure unless a selector names them.
+  const created: string[] = [];
+  const stage = (component: 'daemon' | 'runtime', release: string, archive: StagedArchive) =>
+    stageGeneration(layout, work, component, release, arch, archive, seams, created, checkpoint);
   try {
-    const archive: StagedArchive =
-      opts.tarball !== undefined
-        ? await stageLocalArchive(opts.tarball, work, logger, (from, to) => copyFile(from, to))
-        : await downloadWindowsArchive({
-            slug: opts.repository!,
-            version,
-            arch,
-            work,
-            fetch: seams.fetch ?? fetch,
-            logger,
-            ...(opts.env ? { env: opts.env } : {}),
-          });
-    checkpoint('staged');
-
-    let destination = opts.force ? null : await reusableGeneration(layout, version, smoke);
+    // install.sh's reuse, checked before any download, so finishing an
+    // interrupted installation of a selected release needs no source.
+    let destination = opts.force
+      ? null
+      : await reusableGeneration(layout, version, 'puddled', smoke);
     const reused = destination !== null;
     if (destination !== null) {
       logger.info(`version ${version} already installed`);
     } else {
-      const tree = join(work, 'tree');
-      mkdirSync(tree, { mode: 0o700 });
-      await extractWindowsArchive(layout.home, archive.path, tree, seams.tar ?? systemTar);
-      checkArchiveMachine(tree, arch, archive.name, seams.pe ?? readPeMachine);
-      const name = freshGeneration(layout, version);
-      created = generationPath(layout, name);
-      renameWithRetrySync(tree, created, 'win32');
-      checkpoint('generation');
-      if (releaseVersion(created) !== version)
-        throw new CliError('not_installed', 'archive version metadata mismatch');
-      await requireSmoke(layout, created, 'puddled', version, smoke);
-      await createStageReceipt(
-        created,
-        {
-          component: 'daemon',
-          version,
-          archive: archive.path,
-          checksumVerified: archive.checksumVerified,
-        },
-        { platform: 'win32' },
-      );
-      checkpoint('receipt');
-      destination = { name, path: created };
+      requireSource(opts);
+      const archive = await stageArchive(opts, version, arch, work, logger);
+      checkpoint('staged');
+      destination = await stage('daemon', version, archive);
     }
     requirePublished(destination.path, 'daemon', version);
 
     if (needsInitialRuntime(layout, destination.path)) {
-      await requireSmoke(layout, destination.path, 'puddler', version, smoke);
       const runtime = manifest(destination.path)?.components?.runtime;
-      if (runtime !== undefined && runtime !== version)
-        throw new CliError(
-          'not_installed',
-          `Install runtime ${String(runtime)} before bootstrapping this daemon (use an updated frontend)`,
+      let initial: { name: string; path: string } = destination;
+      if (runtime !== undefined && runtime !== version) {
+        // A format 2 release that skipped its runtime keeps an older one, as
+        // bootstrap.ts installs first on POSIX hosts: that release's own
+        // archive becomes the runtime default, in its own generation.
+        initial = await initialRuntime(layout, String(runtime), version, opts, smoke, (release) =>
+          stageArchive(opts, release, arch, join(work, 'runtime'), logger).then((archive) =>
+            stage('runtime', release, archive),
+          ),
         );
-      publishSelector(lock, 'runtime-current', destination.name);
+      } else {
+        await requireSmoke(layout, destination.path, 'puddler', version, smoke);
+      }
+      publishSelector(lock, 'runtime-current', initial.name);
       checkpoint('runtime-current');
     }
     publishSelector(lock, 'current', destination.name);
-    created = undefined; // Published generations are retained until reference-aware collection.
+    created.length = 0; // Published generations are retained until reference-aware collection.
     checkpoint('current');
 
     const supervision = await registerSupervision(layout.home, mode, opts, logger);
@@ -334,9 +321,120 @@ async function installUnderLock(
       started: false,
     };
   } finally {
-    if (created !== undefined && !selectedBy(layout, created)) removeTree(created);
+    for (const path of created) if (!selectedBy(layout, path)) removeTree(path);
     removeTree(work);
   }
+}
+
+function requireSource(opts: WindowsInstallOptions): void {
+  if (opts.tarball === undefined && opts.repository === undefined)
+    throw new CliError(
+      'not_installed',
+      'no release source is configured for this build',
+      'pass --tarball <path> (a puddled-v<version>-win32-<arch>.zip) or set PUDDLE_REPO=owner/repo',
+    );
+}
+
+/** Whether a selector already names a generation of `version` (a reuse candidate). */
+function selectsRelease(layout: WindowsInstallLayout, version: string): boolean {
+  return (['current', 'runtime-current'] as const).some(
+    (selector) => selectedRelease(layout, selector)?.version === version,
+  );
+}
+
+/** The release's archive, from the local `--tarball` or the release repository, into `work`. */
+async function stageArchive(
+  opts: WindowsInstallOptions,
+  version: string,
+  arch: string,
+  work: string,
+  logger: Logger,
+): Promise<StagedArchive> {
+  mkdirSync(work, { recursive: true, mode: 0o700 });
+  if (opts.tarball !== undefined)
+    return stageLocalArchive(opts.tarball, work, logger, (from, to) => copyFile(from, to));
+  return downloadWindowsArchive({
+    slug: opts.repository!,
+    version,
+    arch,
+    work,
+    fetch: opts.seams?.fetch ?? fetch,
+    logger,
+    ...(opts.env ? { env: opts.env } : {}),
+  });
+}
+
+/**
+ * Unpack a staged archive, check it is this machine's build, move it to a
+ * fresh `bin\versions\<release>~<generation>`, check its release metadata,
+ * smoke-test the component's executable and write its stage receipt.
+ */
+async function stageGeneration(
+  layout: WindowsInstallLayout,
+  work: string,
+  component: 'daemon' | 'runtime',
+  version: string,
+  arch: string,
+  archive: StagedArchive,
+  seams: WindowsInstallSeams,
+  created: string[],
+  checkpoint: (step: InstallStep) => void,
+): Promise<{ name: string; path: string }> {
+  const daemon = component === 'daemon';
+  const tree = join(work, daemon ? 'tree' : 'runtime-tree');
+  mkdirSync(tree, { mode: 0o700 });
+  await extractWindowsArchive(layout.home, archive.path, tree, seams.tar ?? systemTar);
+  checkArchiveMachine(tree, arch, archive.name, seams.pe ?? readPeMachine);
+  const name = freshGeneration(layout, version);
+  const path = generationPath(layout, name);
+  renameWithRetrySync(tree, path, 'win32');
+  created.push(path);
+  if (daemon) checkpoint('generation');
+  if (releaseVersion(path) !== version)
+    throw new CliError('not_installed', 'archive version metadata mismatch');
+  if (!daemon) requirePublished(path, 'runtime', version);
+  await requireSmoke(
+    layout,
+    path,
+    daemon ? 'puddled' : 'puddler',
+    version,
+    seams.smoke ?? runSmoke,
+  );
+  await createStageReceipt(
+    path,
+    { component, version, archive: archive.path, checksumVerified: archive.checksumVerified },
+    { platform: 'win32' },
+  );
+  if (daemon) checkpoint('receipt');
+  return { name, path };
+}
+
+/**
+ * The runtime default of a daemon release whose manifest names another
+ * runtime release: a selected generation of that release that passes its
+ * puddler smoke test, or that release's own archive staged under the same
+ * lock. A local `--tarball` holds only its own release, so it is refused.
+ */
+async function initialRuntime(
+  layout: WindowsInstallLayout,
+  runtime: string,
+  version: string,
+  opts: WindowsInstallOptions,
+  smoke: SmokeRunner,
+  stageRelease: (release: string) => Promise<{ name: string; path: string }>,
+): Promise<{ name: string; path: string }> {
+  if (runtime.length > 128 || !VALID_VERSION.test(runtime))
+    throw new CliError('not_installed', `Invalid runtime release in the manifest: ${runtime}`);
+  const reusable = await reusableGeneration(layout, runtime, 'puddler', smoke);
+  if (reusable !== null) return reusable;
+  if (opts.tarball !== undefined)
+    throw new CliError(
+      'not_installed',
+      `puddled ${version} runs new sessions on runtime ${runtime}, which a local archive of ` +
+        `${version} does not contain`,
+      `install without --tarball so runtime ${runtime} is downloaded with it`,
+    );
+  return stageRelease(runtime);
 }
 
 function acquireLock(home: string, attempts: number | undefined): WindowsInstallLock {
@@ -408,13 +506,16 @@ function refuseUnsafeMarker(layout: WindowsInstallLayout): void {
 
 /**
  * Whether a daemon serves the home now. A home pipe that answers with a
- * wrong proof is renamed away from, once, under the lock; one that does not
- * answer is refused, since a hung daemon cannot be told from a squatter.
+ * wrong proof is renamed away from, once, and only when `rotate` says the
+ * caller holds the install lock (rotateIpcNonce's contract); otherwise it is
+ * refused. One that does not answer is refused, since a hung daemon cannot
+ * be told from a squatter.
  */
 async function inspectRunning(
   home: string,
   seams: WindowsInstallSeams,
   logger: Logger,
+  options: { rotate: boolean },
 ): Promise<boolean> {
   const probe = seams.probeHost ?? ((at: string) => probeHostPipe(at));
   const supervisor = seams.supervisor ?? ((at: string) => supervisorRequest(at, 'status'));
@@ -427,6 +528,12 @@ async function inspectRunning(
         "a programme that cannot read this Puddle home holds one of its pipes, beside the home's own " +
           (host === 'proven' ? 'daemon' : 'supervisor'),
         'stop the supervisor first, then install again',
+      );
+    if (!options.rotate)
+      throw new CliError(
+        'already_running',
+        "a programme that is not this home's daemon or supervisor holds one of its pipes",
+        'stop it, then install again: the installation itself is complete',
       );
     logger.warn(
       "a programme that is not this home's daemon or supervisor holds one of its pipes — renaming them",
@@ -507,12 +614,13 @@ function releaseVersion(root: string): string | null {
 async function reusableGeneration(
   layout: WindowsInstallLayout,
   version: string,
+  executable: SmokeExecutable,
   smoke: SmokeRunner,
 ): Promise<SelectedGeneration | null> {
   for (const selector of ['current', 'runtime-current'] as const) {
     const selected = selectedRelease(layout, selector);
     if (selected === null || selected.version !== version) continue;
-    const result = await smokeWindowsTree(selected.generation.path, 'puddled', version, smoke);
+    const result = await smokeWindowsTree(selected.generation.path, executable, version, smoke);
     if (result.ok) return selected.generation;
     writeSmokeLog(layout, result.detail);
   }
@@ -579,7 +687,7 @@ function manifest(root: string): ReleaseManifest | null {
 }
 
 /** Only advertised components may be selected; archives without a manifest keep their meaning. */
-function requirePublished(root: string, component: 'daemon', version: string): void {
+function requirePublished(root: string, component: 'daemon' | 'runtime', version: string): void {
   const found = manifest(root);
   if (found === null) return;
   if (

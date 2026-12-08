@@ -100,13 +100,23 @@ What has not been verified or released yet is listed in
    `bin\versions\<V>~<generation>`. It smoke-tests `puddled --version` (and `puddler` when the home
    has no runtime yet) with that tree's own `node.exe`, writes the stage receipt, selects
    `bin\runtime-current` (only when absent) and then `bin\current` through junctions, registers
-   the logon task and writes the marker last. A generation no selector names is removed when the
-   install fails. A selected generation of the same release whose smoke passes is reused. A
+   the logon task and writes the marker last. When the release's manifest keeps an older runtime
+   (a format 2 release that skipped it), that runtime release's own zip and `SHA256SUMS` are
+   downloaded under the same lock into their own generation, which becomes `bin\runtime-current`,
+   as `bootstrap.ts` installs that runtime first on POSIX hosts. A local `--tarball` of such a
+   release is refused, since it holds only its own release. A generation no selector names is
+   removed when the install fails. A selected generation of the same release whose smoke passes is
+   reused before anything is downloaded, and `puddle install daemon` finishes an installation
+   whose marker is missing (cut short after `bin\current`) instead of calling it installed.
+   Downloads are bounded (30 minutes in all, 60 s without data). A `--tarball` is copied to a fixed
+   ASCII name for tar.exe, so its own name may be any. A
    running daemon of the requested release is left running, and one of another release refuses the
    install, since upgrading a Windows daemon is not built yet (`puddle upgrade daemon` and
    `runtime` refuse on a Windows machine before reading the home). A server on the home's host pipe
-   that fails the proof gets the nonce rotated away from it, and a pipe that stays silent refuses
-   the install. After the lock is released the daemon is started once through the selected
+   whose reply carries no proof or a wrong one gets the nonce rotated away from it, only while the
+   install lock is held (a reply with the right proof is the home's daemon whatever its other
+   fields), and a pipe that stays silent refuses the install. A foreign holder found after the
+   lock is released refuses the start rather than rotating. After the lock is released the daemon is started once through the selected
    release's `--start-daemon`, and its proof is awaited without a retry. Installing a runtime alone,
    a URL archive and staged updates are refused on Windows hosts. Release names come from
    `installation/releases.ts`.

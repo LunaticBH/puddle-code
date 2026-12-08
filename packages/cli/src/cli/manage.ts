@@ -148,7 +148,18 @@ async function runWindowsInstall(
     );
   const installed = await windows.installedVersion('daemon');
   if (installed !== null && (cmd.version === undefined || installed === cmd.version)) {
-    logger.info(`puddled v${installed} is already installed on ${transport.label}`);
+    if (await windows.installationComplete()) {
+      logger.info(`puddled v${installed} is already installed on ${transport.label}`);
+      return 0;
+    }
+    // Cut short after `current`: the installer reuses the selected
+    // generation, registers the logon task, writes the marker and starts it.
+    logger.info(`finishing the interrupted installation of puddled v${installed}`);
+    await windows.installDaemon({
+      version: installed,
+      ...(cmd.tarball !== undefined ? { tarball: cmd.tarball } : {}),
+      logger,
+    });
     return 0;
   }
   if (installed !== null)

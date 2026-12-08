@@ -1,13 +1,14 @@
 import { connect } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { controlResponseSchema } from '@puddle/shared';
 import { checkIpcProof, ipcChallenge, ipcPath, jsonLines } from '@puddle/shared/node';
 
 /**
  * What holds a Windows home's host control pipe (stage 4 plan, S4-9):
  * - `proven`: the home's daemon, which answered with the home's proof.
- * - `foreign`: something answered without that proof, or with an answer that
- *   does not parse. It cannot read the home, so it is not the home's daemon.
+ * - `foreign`: something answered without that proof (or with a line that is
+ *   not JSON). It cannot read the home, so it is not the home's daemon. A
+ *   reply carrying the right proof is `proven` even when its other fields
+ *   are not this build's.
  * - `silent`: something holds the name and does not answer within the bound.
  *   A hung daemon and a squatter cannot be told apart.
  * - `absent`: no pipe of that name.
@@ -51,10 +52,15 @@ export function probeHostPipe(
     const stop = jsonLines(
       socket,
       (value) => {
-        const reply = controlResponseSchema.safeParse(value);
+        // The proof is read from the raw object, whatever the reply's schema
+        // says: a daemon of this home from another build may add or change
+        // reply fields, and only a missing or wrong proof makes a holder
+        // foreign. A proven reply is the home's daemon, never grounds to rotate.
         const proof =
-          reply.success && 'proof' in reply.data
-            ? (reply.data as { proof?: string }).proof
+          typeof value === 'object' &&
+          value !== null &&
+          typeof (value as { proof?: unknown }).proof === 'string'
+            ? (value as { proof: string }).proof
             : undefined;
         settle(checkIpcProof(home, 'host', challenge, proof) ? 'proven' : 'foreign');
       },

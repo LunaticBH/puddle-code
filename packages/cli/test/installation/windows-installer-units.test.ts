@@ -268,6 +268,74 @@ describe('archive staging and verification', () => {
     expect((error as CliError).hint).toContain('puddled-v<version>-win32-arm64.zip');
   });
 
+  it('stages a local archive of any file name under a fixed ASCII name for tar.exe', async () => {
+    const source = temp();
+    const archive = join(source, 'puddled-é.zip');
+    writeFileSync(archive, zip);
+    writeFileSync(`${archive}.sha256`, sumsLine(zip, 'puddled-é.zip'));
+    const work = temp();
+    const staged = await stageLocalArchive(archive, work, silentLogger, async (from, to) => {
+      const { copyFile } = await import('node:fs/promises');
+      await copyFile(from, to);
+    });
+    expect(staged).toEqual({
+      path: join(work, 'archive.zip'),
+      name: 'puddled-é.zip',
+      checksumVerified: true,
+    });
+    expect(asciiInside('cache\\install\\stage-ab\\archive.zip')).toBe(true);
+  });
+
+  /** A fetch whose archive body sends `first` and then nothing, honouring the abort signal. */
+  function stalling(first: Buffer | null): typeof fetch {
+    return (async (_input: string | URL | Request, init?: RequestInit) => {
+      const signal = init?.signal ?? undefined;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            if (first !== null) controller.enqueue(new Uint8Array(first));
+            signal?.addEventListener('abort', () => controller.error(signal.reason));
+          },
+        }),
+      );
+    }) as typeof fetch;
+  }
+
+  it('abandons a download whose connection stops sending, through the idle bound', async () => {
+    const error = await downloadWindowsArchive({
+      slug: 'o/r',
+      version: '1.2.3',
+      arch: 'x64',
+      work: temp(),
+      fetch: stalling(zip),
+      logger: silentLogger,
+      env: {},
+      idleMs: 50,
+    }).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(CliError);
+    expect((error as CliError).code).toBe('not_installed');
+    expect((error as CliError).message).toBe('download abandoned: nothing was received for 1 s');
+  });
+
+  it('abandons a download that never answers, through the overall bound', async () => {
+    const never = (async (_input: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+      })) as typeof fetch;
+    const error = await downloadWindowsArchive({
+      slug: 'o/r',
+      version: '1.2.3',
+      arch: 'x64',
+      work: temp(),
+      fetch: never,
+      logger: silentLogger,
+      env: {},
+      timeoutMs: 50,
+    }).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(CliError);
+    expect((error as CliError).message).toBe('download abandoned: it did not complete within 1 s');
+  });
+
   it('never writes the archive outside its staging directory', async () => {
     const work = temp();
     mkdirSync(join(work, 'sub'));
