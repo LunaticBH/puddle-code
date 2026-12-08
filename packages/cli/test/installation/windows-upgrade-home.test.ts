@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,11 +15,13 @@ import type { HostInspection } from '@puddle/shared';
 import {
   acquireWindowsInstallLock,
   readSelector,
+  windowsInstallLayout,
   type SupervisorServiceAnswer,
 } from '@puddle/shared/node/platform';
-import { installWindowsDaemon } from '../../src/lib/installation/windows/install.js';
+import { installWindowsDaemon, selectedBy } from '../../src/lib/installation/windows/install.js';
 import {
   upgradeWindowsDaemon,
+  windowsUpgradeSteps,
   type WindowsUpgradeOptions,
   type WindowsUpgradeSeams,
 } from '../../src/lib/installation/windows/upgrade-steps.js';
@@ -324,5 +335,44 @@ describe.runIf(process.platform === 'win32')('a quiescent Windows daemon upgrade
     const b = await candidate();
     const error = await refused(upgrade(home, world, b.zip));
     expect(error.message).toContain('did not finish');
+  });
+
+  it('releases the install lock when its fence recheck refuses', async () => {
+    const { home, world } = await installed();
+    const steps = windowsUpgradeSteps({ home, version: '2.0.0', env, seams: seams(world) });
+    mkdirSync(join(home, 'updates'), { recursive: true });
+    writeFileSync(join(home, 'updates', 'operations.json'), '{}');
+    expect(() => steps.lock()).toThrow(/host update record/);
+    // Free again at once: a long-lived caller must not keep it.
+    acquireWindowsInstallLock(home, { attempts: 1 }).release();
+  });
+
+  it('rejects the start, rather than throwing, when the daemon selector cannot be read', async () => {
+    const { home, world } = await installed();
+    const steps = windowsUpgradeSteps({ home, version: '2.0.0', env, seams: seams(world) });
+    rmdirSync(windowsInstallLayout(home).current);
+    let started: Promise<void> | undefined;
+    expect(() => {
+      started = steps.start();
+    }).not.toThrow();
+    await expect(started).rejects.toThrow(/selects no release/);
+    expect(world.starts).toBe(0);
+  });
+
+  it('keeps a generation when a selector cannot be read as absent or invalid', async () => {
+    const { home, before } = await installed();
+    const layout = windowsInstallLayout(home);
+    // A fixed-version tree, as an earlier Windows port selected it: the
+    // selector reads as legacy, not as naming nothing.
+    const legacy = join(layout.versions, '0.9.0');
+    mkdirSync(legacy);
+    rmdirSync(layout.runtimeCurrent);
+    rmdirSync(layout.current);
+    symlinkSync(legacy, layout.current, 'junction');
+    const other = join(layout.versions, before.current);
+    expect(selectedBy(layout, other)).toBe(true);
+    // Settled absent selectors name nothing, so an unnamed tree may go.
+    rmdirSync(layout.current);
+    expect(selectedBy(layout, other)).toBe(false);
   });
 });

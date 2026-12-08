@@ -31,9 +31,12 @@ import type { HostPipeState } from './pipes.js';
  *    the new release. An uncertain start is observed, never repeated.
  *
  * There is no automatic rollback: the previous generation is retained under
- * `bin\versions` and selecting it again is a manual step (docs/windows.md).
+ * `bin\versions`, and the way back is an upgrade to the earlier version, which
+ * stages it afresh (docs/windows.md); junctions are never moved by hand.
  * A refusal after the stop and before any selection starts the unchanged
  * selected daemon once again, which only puts back what the upgrade stopped.
+ * A selection that fails part way leaves the daemon stopped and keeps every
+ * generation: which release the junctions name is then not known.
  *
  * The orchestration is platform-neutral so its decisions are tested on every
  * OS with injected steps; the real steps (upgrade-steps.ts) exist only on a
@@ -150,11 +153,15 @@ export async function quiescentWindowsUpgrade(
   requireQuiescent(await steps.inspect(), await steps.supervisor('runtimes'));
   requireSupervisedDaemon(await steps.supervisor('daemon'));
 
-  steps.lock();
   let stopped = false;
+  let selecting = false;
   let selected = false;
   let candidate: UpgradeCandidate | undefined;
   try {
+    // Inside the try: a fence recheck that refuses after the lock was taken
+    // must still release it (the catch's unlock), or a long-lived process
+    // (a launch, the desktop shell) would hold the permanent lock.
+    steps.lock();
     logger.info(`staging puddled ${request.version}`);
     candidate = await steps.stage();
     // While the daemon runs its log may not be checkpointed: the selected
@@ -181,9 +188,18 @@ export async function quiescentWindowsUpgrade(
     requireNoOwners(await steps.supervisor('runtimes'));
     requireCeiling(candidate, steps.schema('stopped'));
 
+    selecting = true;
     steps.select(candidate);
     selected = true;
   } catch (error) {
+    if (selecting && !selected && candidate !== undefined) {
+      // A selection that failed part way may have moved either junction, or
+      // left one dangling: neither the old nor the new release is known to
+      // be selected. Its generations are kept for a later collection and
+      // nothing is started on a selection nobody knows.
+      steps.unlock();
+      throw uncertainSelection(error, installed, candidate);
+    }
     if (candidate !== undefined && !selected) steps.discard(candidate);
     steps.unlock();
     if (stopped && !selected) throw await restartUnchanged(steps, error, request, installed);
@@ -237,6 +253,28 @@ async function restartUnchanged(
       error.hint === undefined ? note : `${error.hint}; ${note}`,
     );
   return new CliError('upgrade_failed', (error as Error).message, note);
+}
+
+/** The selection's outcome is unknown: the daemon stays stopped and every generation is kept. */
+function uncertainSelection(
+  error: unknown,
+  installed: { version: string; generation: string },
+  candidate: UpgradeCandidate,
+): CliError {
+  const generations = [
+    installed.generation,
+    candidate.daemon.name,
+    ...(candidate.runtime !== null && candidate.runtime.name !== candidate.daemon.name
+      ? [candidate.runtime.name]
+      : []),
+  ];
+  return new CliError(
+    'upgrade_failed',
+    `the selection of puddled ${candidate.version} did not finish ` +
+      `(${(error as Error).message}), so which release is selected is uncertain`,
+    `puddled stays stopped and bin\\versions keeps ${generations.join(', ')}: inspect ` +
+      'bin\\current and bin\\runtime-current, then run puddle launch or upgrade again',
+  );
 }
 
 function uncertain(message: string): CliError {

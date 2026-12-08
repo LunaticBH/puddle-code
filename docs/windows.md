@@ -178,13 +178,19 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    It sends one `stop-daemon`. An answer of `refused` or no proven answer ends the upgrade with
    nothing selected and the stop never repeated. With the daemon positively stopped it reads the
    owners, records, selection and schema again, then selects the release's runtime default and the
-   daemon. A refusal after the stop starts the unchanged daemon once. After the lock is released the
-   new release's `--start-daemon` runs once, and authenticated inspection must answer the new
-   release. There is no automatic rollback: the previous generation stays under `bin\versions`.
-   To return to it by hand, stop the daemon with the supervisor's `stop-daemon` (or sign out),
-   point `bin\current` and, when it changed, `bin\runtime-current` back at the retained generation
-   with `mklink /J` after removing the junction with `rmdir`, and launch again. A database that the
-   newer release migrated is never rolled back, so this works only while the schema did not change.
+   daemon. A refusal after the stop starts the unchanged daemon once. A selection that fails part
+   way starts nothing and removes no generation: which release `bin\current` and
+   `bin\runtime-current` name is then uncertain, so the error lists the generations and asks for
+   them to be inspected before a launch or another upgrade. After the lock is released the new
+   release's `--start-daemon` runs once, and authenticated inspection must answer the new release.
+   There is no automatic rollback: the previous generation stays under `bin\versions`. To return
+   to the earlier release, run `puddle upgrade daemon@<earlier version>` (with `--tarball` for a
+   local archive) on the quiescent host: it takes the same stop, select and start under the install
+   lock, staging that release into a fresh generation rather than reselecting the retained one. A
+   database that the newer release migrated is never rolled back, so it refuses once the schema
+   is beyond that release's `database_schema_version`. Do not move the junctions by hand: no
+   command stops the supervised daemon for that, and a selector changed outside the install lock
+   can be read half written by a starting supervisor or logon task.
 7. **Shells.** PowerShell is the only session shell: `SHELL` counts only when it names an existing
    absolute `pwsh.exe` or `powershell.exe`, then `pwsh.exe` on `PATH`, then the Microsoft Store
    PowerShell's App Execution Alias (`%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`; no other

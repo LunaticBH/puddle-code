@@ -83,6 +83,10 @@ interface Script {
   generationAfterStop?: string;
   stageFails?: boolean;
   startFails?: boolean;
+  /** The selection throws part way, after the runtime junction moved. */
+  selectFails?: boolean;
+  /** The lock is taken, then a fence recheck under it refuses. */
+  lockFails?: boolean;
 }
 
 function fake(script: Script = {}) {
@@ -123,6 +127,7 @@ function fake(script: Script = {}) {
     lock: () => {
       taken.push('lock');
       locked = true;
+      if (script.lockFails) throw new CliError('upgrade_failed', 'a host update record appeared');
     },
     unlock: () => {
       if (locked) taken.push('unlock');
@@ -142,6 +147,7 @@ function fake(script: Script = {}) {
     select: () => {
       if (!locked) throw new Error('selected without the lock');
       taken.push('select');
+      if (script.selectFails) throw new Error('EPERM: rename bin\\current.new');
     },
     start: async () => {
       taken.push('start');
@@ -365,6 +371,28 @@ describe('the quiescent Windows daemon upgrade', () => {
     const { steps } = fake({ inspect: [inspection('1.0.0'), inspection('1.0.0')] });
     const error = await refusal(quiescentWindowsUpgrade(steps, request));
     expect(error.message).toContain('the host answers puddled 1.0.0');
+  });
+
+  it('releases the lock when a fence recheck under it refuses', async () => {
+    const { steps, taken } = fake({ lockFails: true });
+    const error = await refusal(quiescentWindowsUpgrade(steps, request));
+    expect(error.message).toContain('a host update record appeared');
+    expect(taken.slice(-2)).toEqual(['lock', 'unlock']);
+    expect(taken).not.toContain('stage');
+  });
+
+  it('keeps every generation and starts nothing when the selection fails part way', async () => {
+    const { steps, taken } = fake({ selectFails: true });
+    const error = await refusal(quiescentWindowsUpgrade(steps, request));
+    expect(error.code).toBe('upgrade_failed');
+    expect(error.message).toContain('which release is selected is uncertain');
+    expect(error.hint).toContain('1.0.0~a, 2.0.0~b');
+    expect(error.hint).toContain('bin\\current and bin\\runtime-current');
+    expect(error.hint).not.toContain('started again');
+    expect(taken).not.toContain('discard');
+    expect(taken).not.toContain('start');
+    expect(taken.filter((step) => step === 'select')).toHaveLength(1);
+    expect(taken.at(-1)).toBe('unlock');
   });
 
   it('discards nothing it did not stage when staging fails', async () => {

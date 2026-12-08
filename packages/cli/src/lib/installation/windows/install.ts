@@ -786,12 +786,21 @@ function writeMarker(layout: WindowsInstallLayout, value: 'task' | 'detached'): 
   }
 }
 
+/**
+ * Whether a selector names `path`, or might: a selector that cannot be read
+ * (unavailable, legacy, or any error that is not a settled `absent` or
+ * `invalid`) keeps the tree, since removing a generation a selector names
+ * would leave it dangling. Kept trees wait for reference-aware collection.
+ */
 export function selectedBy(layout: WindowsInstallLayout, path: string): boolean {
   return (['current', 'runtime-current'] as const).some((selector) => {
     try {
       return readSelector(layout.home, selector, { retries: 0 }).path === realPath(path);
-    } catch {
-      return false;
+    } catch (error) {
+      return !(
+        error instanceof WindowsSelectorError &&
+        (error.code === 'absent' || error.code === 'invalid')
+      );
     }
   });
 }

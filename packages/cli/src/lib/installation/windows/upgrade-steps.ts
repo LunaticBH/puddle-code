@@ -163,10 +163,18 @@ export function windowsUpgradeSteps(
     supervisor: (t) =>
       seams.supervisorV2 ? seams.supervisorV2(home, t) : supervisorServiceRequest(home, t),
     lock() {
-      lock = acquireLock(home, seams.lockAttempts);
-      // The fences again, now that no other installation can write.
-      refuseRemovalFence(layout);
-      refuseRecords(home);
+      const held = acquireLock(home, seams.lockAttempts);
+      try {
+        // The fences again, now that no other installation can write.
+        refuseRemovalFence(layout);
+        refuseRecords(home);
+      } catch (error) {
+        // A refusal here must not leave the permanent lock held by a
+        // long-lived caller (a launch, the desktop shell).
+        held.release();
+        throw error;
+      }
+      lock = held;
     },
     unlock() {
       lock?.release();
@@ -259,7 +267,10 @@ export function windowsUpgradeSteps(
       // Published generations are retained until reference-aware collection.
       created.length = 0;
     },
-    start: () => (seams.startDaemon ?? startSelectedDaemon)(home, readSelector(home, 'current')),
+    // Async, so that a selector that cannot be read rejects the one start
+    // rather than throwing past the caller's handling of it.
+    start: async () =>
+      (seams.startDaemon ?? startSelectedDaemon)(home, readSelector(home, 'current')),
     waitProven: (ms) => until((state) => state === 'proven', ms),
     waitAbsent: (ms) => until((state) => state === 'absent', ms),
   };
