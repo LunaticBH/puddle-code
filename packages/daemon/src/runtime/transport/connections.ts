@@ -102,6 +102,22 @@ export class RuntimeConnections extends EventEmitter {
     this.retryTimer.unref();
   }
 
+  /**
+   * A disconnect that follows a recorded stop request is most likely the owner's
+   * clean exit, which a stop waits up to 15 s to see. Restart the backoff so its
+   * retirement is observed on the first 1 s retry, however many stops came before.
+   */
+  private retryAfterStop(id: string): void {
+    try {
+      if (!this.store.stopRequested(id)) return;
+    } catch {
+      return; // Storage errors keep the ordinary backoff.
+    }
+    this.retryMs = 0;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
   /** A new launch must not wait for unrelated owners' discovery/recovery probes. */
   connectOwner(id: string): Promise<void> {
     if (this.closed) return Promise.reject(new Error('Runtime connections are closed'));
@@ -143,6 +159,7 @@ export class RuntimeConnections extends EventEmitter {
           this.emit('disconnected', id);
           if (!this.closed) {
             this.unavailable.add(id);
+            this.retryAfterStop(id);
             this.schedule();
           }
         });
@@ -178,6 +195,7 @@ export class RuntimeConnections extends EventEmitter {
         this.emit('disconnected', id);
         if (!this.closed) {
           this.unavailable.add(id);
+          this.retryAfterStop(id);
           this.schedule();
         }
       });

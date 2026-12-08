@@ -116,6 +116,7 @@ Past releases: see docs/changelogs/.
 - Create the empty shared `agents/`, `output-styles/` and `skills/` folders on the next apply for a profile that turned shared agent config on before they existed.
 - Keep terminal input, resizing and attachment available during scheduled release cleanup.
 - Say in a transcript tool result whether text was left out between its head and tail (`gap`, protocol 28.48), since its size counts Windows line endings that its head and tail show as `\n`, and whether a command's output or a compaction summary was cut to its head (`output_cut`, `detail_cut`).
+- Confirm sequential session stops within their 15 seconds. Each owner that disconnected after a recorded stop doubled runtime discovery's retry delay, so from about the fifth stop in a row the owner's clean exit was seen too late and the stop reported `runtime_stop_unconfirmed`. A stop request now restarts that delay at 1 second.
 
 ### Runtime
 
