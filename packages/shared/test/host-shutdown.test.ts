@@ -11,7 +11,9 @@ import {
   hostMaintenanceCommandSchema,
   hostShutdownCommandSchema,
   hostShutdownReplySchema,
+  hostShutdownRestoreResultSchema,
   hostShutdownReviewSchema,
+  hostShutdownServicesResultSchema,
   onlineHostUpdateRequestSchema,
   wsServerMessageSchema,
   type HostShutdownReview,
@@ -189,5 +191,49 @@ describe('HostControlClient.hostShutdown', () => {
     profile.version = { version: '0.4.0', protocol: { major: 28, minor: 57 } };
     await expect(profile.hostShutdown({ action: 'review' })).rejects.toThrow('unavailable');
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('host helper output', () => {
+  it('is strict, bounded and carries no service evidence', () => {
+    const result = {
+      attempt_id: randomUUID(),
+      refusal: null,
+      supervisor: 'systemd',
+      journal: 'present',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'started' },
+        { name: 'restore-connector', state: 'skipped' },
+      ],
+      connector: 'stopped',
+      daemon: 'unconfirmed',
+    };
+    expect(hostShutdownServicesResultSchema.parse(result)).toEqual(result);
+    for (const refusal of ['service_unknown', 'attempt_exists', 'busy'])
+      expect(hostShutdownServicesResultSchema.parse({ ...result, refusal }).refusal).toBe(refusal);
+    expect(() => hostShutdownServicesResultSchema.parse({ ...result, pid: 1 })).toThrow();
+    expect(() =>
+      hostShutdownServicesResultSchema.parse({
+        ...result,
+        actions: [...result.actions, result.actions[0]],
+      }),
+    ).toThrow();
+    expect(() =>
+      hostShutdownServicesResultSchema.parse({
+        ...result,
+        actions: [{ name: 'disable-daemon', state: 'planned' }],
+      }),
+    ).toThrow();
+    for (const connector_restore of ['none', 'restored', 'not_needed', 'failed'])
+      expect(hostShutdownRestoreResultSchema.parse({ connector_restore })).toEqual({
+        connector_restore,
+      });
+    expect(() =>
+      hostShutdownRestoreResultSchema.parse({
+        connector_restore: 'none',
+        attempt_id: randomUUID(),
+      }),
+    ).toThrow();
   });
 });

@@ -182,6 +182,14 @@ const helperRefusal = z.enum([
   'removal_in_progress',
   'unsupported_supervision',
   'attempt_exists',
+  /** The daemon or connector service could not be identified exactly, so nothing was stopped. */
+  'service_unknown',
+]);
+
+export const hostShutdownServiceActionSchema = z.enum([
+  'stop-connector',
+  'stop-daemon',
+  'restore-connector',
 ]);
 
 /**
@@ -194,16 +202,25 @@ export const hostShutdownServicesResultSchema = z.strictObject({
   supervisor: z.enum(['systemd', 'launchd', 'nohup', 'none', 'unknown']),
   /** Whether this attempt's journal exists. A lost reply is observed through it. */
   journal: z.enum(['absent', 'present']),
+  /** The journal's states: `skipped` was recorded as unnecessary and never dispatched. */
   actions: z
     .array(
       z.strictObject({
-        name: z.enum(['stop-connector', 'stop-daemon', 'restore-connector']),
-        state: z.enum(['planned', 'started', 'finished', 'failed', 'not_needed']),
+        name: hostShutdownServiceActionSchema,
+        state: z.enum(['planned', 'started', 'finished', 'skipped']),
       }),
     )
     .max(3),
   connector: z.enum(['absent', 'running', 'stopped', 'unconfirmed', 'unknown']),
   daemon: z.enum(['running', 'stopped', 'unconfirmed', 'unknown']),
+});
+
+/**
+ * Private output of `--start-daemon`: what became of the connector the latest shut down
+ * stopped. A failed restore never fails the start and is never retried.
+ */
+export const hostShutdownRestoreResultSchema = z.strictObject({
+  connector_restore: z.enum(['none', 'restored', 'not_needed', 'failed']),
 });
 
 export type HostShutdownOwner = z.infer<typeof hostShutdownOwnerSchema>;
@@ -217,3 +234,5 @@ export type FrontendShutdownReview = z.infer<typeof frontendShutdownReviewSchema
 export type FrontendShutdownRequest = z.infer<typeof frontendShutdownRequestSchema>;
 export type FrontendShutdownProgress = z.infer<typeof frontendShutdownProgressSchema>;
 export type HostShutdownServicesResult = z.infer<typeof hostShutdownServicesResultSchema>;
+export type HostShutdownServiceAction = z.infer<typeof hostShutdownServiceActionSchema>;
+export type HostShutdownRestoreResult = z.infer<typeof hostShutdownRestoreResultSchema>;

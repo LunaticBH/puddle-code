@@ -3207,7 +3207,7 @@ The daemon WebSocket first receives `{t:'auth', token, resource}` and acknowledg
 
 ### Host Shut down (protocol 28.57)
 
-Shut down stops every session, the daemon and remote access on a host after showing what is running. The design is `docs/roadmap/shutdown.md`. Closing a tab or window, Ctrl+C, `puddle kill` and `puddle refresh` do not change. The daemon half is built. The helper, the frontend route and the dialog are not yet, so nothing offers the action.
+Shut down stops every session, the daemon and remote access on a host after showing what is running. The design is `docs/roadmap/shutdown.md`. Closing a tab or window, Ctrl+C, `puddle kill` and `puddle refresh` do not change. The daemon half and the host helper are built. The frontend route and the dialog are not yet, so nothing offers the action.
 
 The daemon serves it only over private host control, as `{t:'host-shutdown'}`, on a host-wide local/SSH channel. A profile-scoped or remote maintenance channel is answered `rejected`. There is no `/api` route, and the connector has none either.
 
@@ -3217,6 +3217,14 @@ The daemon serves it only over private host control, as `{t:'host-shutdown'}`, o
 - `services-stopping`, only on the attempt's own channel, sends WS `host-stopping` to host-wide viewers. `abandon`, from any host-wide channel, lifts the fence and sends `host-stopping-cancelled`. Remote leases receive neither.
 
 Stopped sessions stay exited and are never resumed automatically. A stop request also restarts runtime discovery's backoff, so a clean owner exit is seen on the first 1 s retry and sequential stops each confirm within their 15 s window.
+
+The services step runs outside the daemon, through the selected host helper (`host-update.mjs`), as `--start-daemon` does. It is offered only for systemd and launchd hosts.
+
+- `--inspect-shutdown --attempt <id>` is read-only. It takes the update coordinator and execution claims and the installation lock without waiting and releases them. It refuses with `busy` (a held coordinator claim or installer), `update_in_progress` (a held execution claim, a dispatched update that is not finished, or an update or recovery worker that has not ended), `removal_in_progress` (a removal or purge record), `unsupported_supervision` (a `nohup` or `none` marker, or no matching service manager), `service_unknown` (the daemon's service, matched to the PID in `runtime.json`, or the connector cannot be identified exactly) and `attempt_exists`. A staged or approved update that was never dispatched does not refuse. This is startup's criterion, not removal's stricter one. When the attempt's journal exists it reports the journal and probes the services instead, and never sends a stop.
+- `--stop-services --attempt <id>` holds the same exclusion, repeats every check and records the attempt in `~/.puddle/shutdown/attempts/<id>.json` (mode 0600, at most 16 KiB) before anything is stopped: the kernel boot identity, the exact connector and daemon services and the actions `stop-connector`, `stop-daemon` and `restore-connector`. The connector actions are left out when no connector runs. It then names the attempt in `latest.json` and keeps the eight newest journals. Each stop is marked started in the journal before its one `systemctl --user stop` or `launchctl bootout`, and is never sent again, even after a lost reply. The connector counts as stopped when its service is stopped and its socket no longer answers. The daemon counts as stopped when its service is stopped and its daemon-controller claim can be taken, which proves it drained and exited. Each proof is awaited for up to 15 s. If the connector is not proven stopped, the daemon is not stopped. Nothing is disabled: both services stay installed and enabled.
+- The output is a private JSON line for the CLI, with the action states and the connector and daemon states. It never carries paths, PIDs or service definitions, and errors print one fixed line.
+
+The next explicit start (`--start-daemon`) starts the connector the latest shut down stopped, once, after the daemon's start command and inside the same exclusion. It skips the restore and records it as `skipped` when the kernel boot identity changed or is unknown (boot or login started the enabled connector), when the connector already runs, or when its definition changed. A restore whose reply was lost is not tried again. A failed restore never fails the start. `--start-daemon` now prints `{connector_restore}`: `none`, `restored`, `not_needed` or `failed`.
 
 ### Self-hosted remote surface (remote protocol 5)
 

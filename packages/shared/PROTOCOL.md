@@ -92,8 +92,9 @@ withheld as for updates. The review never carries paths, PIDs or service definit
 frontend route `/frontend/shutdown` uses `frontendShutdownReviewSchema`,
 `frontendShutdownQuerySchema`, `frontendShutdownRequestSchema`,
 `frontendShutdownAcceptedSchema` and `frontendShutdownProgressSchema`.
-`hostShutdownServicesResultSchema` is the host helper's private output and never reaches a
-browser. Two WS server messages, `{t:'host-stopping', attempt_id}` and
+`hostShutdownServicesResultSchema` (from `--inspect-shutdown` and `--stop-services`) and
+`hostShutdownRestoreResultSchema` (from `--start-daemon`) are the host helper's private
+output and never reach a browser. Two WS server messages, `{t:'host-stopping', attempt_id}` and
 `{t:'host-stopping-cancelled', attempt_id}`, are host-wide like `host-updates-changed`,
 and the daemon's profile filter drops them for remote leases. A client checks
 `HOST_SHUTDOWN_FEATURE` (28.57) with `supportsApplicationFeature` before any of it.

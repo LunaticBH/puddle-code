@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { hostUpdateTerminal } from '@puddle/shared';
+import { hostUpdateTerminal, type HostShutdownRestoreResult } from '@puddle/shared';
 import {
   readHostUpdateLedger,
   updateWorkerExecutables,
@@ -15,6 +15,7 @@ import { readUpdateWorker } from '../../updates/worker/supervisor.js';
 import { requireEndedUpdateRecoveryWorkers } from '../../updates/recovery/worker/records.js';
 import { supervisorCommand } from '../services.js';
 import { inspectStartupHuddles } from './huddles.js';
+import { restoreShutdownConnector } from '../shutdown/restore.js';
 import {
   requireSelectedDaemonExecutable,
   serviceDefinitionDigest,
@@ -27,7 +28,11 @@ import {
   unloadIdleLaunchdService,
 } from '../supervision/stopped.js';
 
-/** Start the selected service once. Installation, update recovery and owner restart are separate. */
+/**
+ * Start the selected service once. Installation, update recovery and owner restart are
+ * separate. Afterwards, inside the same exclusion, the connector the latest shut down
+ * stopped is started once. That restore never fails the start.
+ */
 export async function startSelectedDaemon(
   home: string,
   releasePath: string,
@@ -36,8 +41,10 @@ export async function startSelectedDaemon(
     uid?: number;
     definitionPath?: string;
     run?: CompilationCommandRunner;
+    userHome?: string;
+    bootIdentity?: () => Promise<string | null>;
   } = {},
-): Promise<void> {
+): Promise<HostShutdownRestoreResult> {
   const claims: Array<{ release(): void }> = [];
   let installation: ReturnType<typeof acquireInstallationLock> | undefined;
   try {
@@ -96,6 +103,21 @@ export async function startSelectedDaemon(
     const execute = supervisorCommand(home, run);
     if (target.kind === 'systemd') await execute('systemctl', ['--user', 'start', target.name]);
     else await execute('/bin/launchctl', ['bootstrap', target.domain!, definitionPath!]);
+    let connector_restore: HostShutdownRestoreResult['connector_restore'];
+    try {
+      connector_restore = await restoreShutdownConnector(home, {
+        platform: options.platform,
+        uid: options.uid,
+        userHome: options.userHome,
+        bootIdentity: options.bootIdentity,
+        run,
+        requireCurrent: check,
+      });
+    } catch {
+      // Reported, never retried: a started restore is consumed in its journal.
+      connector_restore = 'failed';
+    }
+    return { connector_restore };
   } finally {
     try {
       installation?.release();

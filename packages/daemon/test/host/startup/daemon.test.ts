@@ -17,6 +17,10 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { atomicPrivateJson, digest } from '@puddle/shared/node';
 import { startSelectedDaemon } from '../../../src/host/startup/daemon.js';
+import {
+  publishLatestShutdown,
+  ShutdownJournalWriter,
+} from '../../../src/host/shutdown/journal.js';
 import { acquireHostClaim } from '../../../src/security/claims.js';
 import { HostUpdateOperations } from '../../../src/updates/operations/store.js';
 import { acceptedCheckpointUpdate, checkpointWorker } from '../../helpers/update-checkpoint.js';
@@ -66,6 +70,7 @@ function fixture(kind: 'systemd' | 'launchd' = 'systemd', existingHome?: string)
     lost: false,
     wrongExecutable: false,
     probe: () => {},
+    connectorRunning: false,
   };
   const commands: CompilationCommand[] = [];
   const run: CompilationCommandRunner = async (command) => {
@@ -82,6 +87,8 @@ function fixture(kind: 'systemd' | 'launchd' = 'systemd', existingHome?: string)
     else if (command.args.includes('--property=ExecStart')) {
       const wrapper = state.wrongExecutable ? '/other/puddled' : join(home, 'bin/current/puddled');
       stdout = `{ path=${wrapper} ; argv[]=${wrapper} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n`;
+    } else if (action === 'show' && command.args.at(-1) === 'puddle-connector.service') {
+      stdout = `Id=puddle-connector.service\nLoadState=loaded\nActiveState=${state.connectorRunning ? 'active' : 'inactive'}\nSubState=dead\nMainPID=0\nNeedDaemonReload=no\n`;
     } else if (action === 'show' && command.args.at(-1) === 'puddled.service') {
       state.probe();
       stdout = `Id=puddled.service\nLoadState=loaded\nActiveState=${state.stopped ? (state.failed ? 'failed' : 'inactive') : 'active'}\nSubState=${state.failed ? 'failed' : 'dead'}\nMainPID=${state.stopped ? 0 : process.pid}\nNeedDaemonReload=no\n`;
@@ -105,24 +112,101 @@ function fixture(kind: 'systemd' | 'launchd' = 'systemd', existingHome?: string)
       controller.release();
       expect(() => acquireHostClaim(home, 'host-update-execution')).toThrow();
       expect(() => acquireInstallationLock(home)).toThrow('Another installer');
+      if (command.args.at(-1) === 'puddle-connector.service') {
+        state.connectorRunning = true;
+        return { exitCode: 0, stdout, stderr: '' };
+      }
       state.stopped = false;
       if (state.lost) throw new Error('Supervisor reply lost');
     }
     return { exitCode: 0, stdout, stderr: '' };
   };
+  const boot = { current: randomUUID() as string | null };
   const options = {
     run,
     platform: kind === 'systemd' ? ('linux' as const) : ('darwin' as const),
     uid: process.getuid!(),
     definitionPath,
+    bootIdentity: async () => boot.current,
   };
   const start = () => startSelectedDaemon(home, root, options);
   const mutations = () =>
     commands.filter(({ args }) =>
       ['start', 'bootstrap'].includes(args[kind === 'systemd' ? 1 : 0]!),
     );
-  return { home, root, controller, definitionPath, commands, state, start, mutations };
+  return { home, root, controller, definitionPath, commands, state, start, mutations, boot };
 }
+
+/** A shut down whose connector and daemon stops finished, as the helper records it. */
+async function recordShutdown(home: string, boot: string | null) {
+  const attempt = randomUUID();
+  const writer = ShutdownJournalWriter.create(
+    home,
+    {
+      format: 1,
+      attempt_id: attempt,
+      boot_id: boot,
+      connector_initial: 'running',
+      connector: {
+        kind: 'systemd',
+        component: 'connector',
+        name: 'puddle-connector.service',
+        domain: null,
+        pid: 535_353,
+        invocation: 'a'.repeat(32),
+        controlGroup: '/user.slice/app.slice/puddle-connector.service',
+        definition_path: null,
+        definition_digest: digest('[Service]\nExisting=yes'),
+      },
+      daemon: {
+        kind: 'systemd',
+        component: 'daemon',
+        name: 'puddled.service',
+        domain: null,
+        pid: 424_242,
+        invocation: 'b'.repeat(32),
+        controlGroup: '/user.slice/app.slice/puddled.service',
+        definition_path: null,
+        definition_digest: digest('[Service]\nExisting=yes'),
+      },
+      actions: ['stop-connector', 'stop-daemon', 'restore-connector'].map((action) => ({
+        action: action as 'stop-connector',
+        state: 'planned' as const,
+      })),
+    },
+    () => {},
+  );
+  await writer.run('stop-connector', async () => {});
+  await writer.run('stop-daemon', async () => {});
+  publishLatestShutdown(home, attempt);
+  return { attempt, writer };
+}
+
+it('reports no connector restore when no shut down was recorded', async () => {
+  const f = fixture();
+  expect(await f.start()).toEqual({ connector_restore: 'none' });
+  expect(existsSync(join(f.home, 'shutdown'))).toBe(false);
+});
+
+it('starts the connector the latest shut down stopped, after the daemon and inside exclusion', async () => {
+  const f = fixture();
+  const { writer } = await recordShutdown(f.home, f.boot.current);
+  expect(await f.start()).toEqual({ connector_restore: 'restored' });
+  expect(f.mutations().map(({ args }) => args)).toEqual([
+    ['--user', 'start', 'puddled.service'],
+    ['--user', 'start', 'puddle-connector.service'],
+  ]);
+  expect(writer.read().actions.at(-1)).toEqual({ action: 'restore-connector', state: 'finished' });
+});
+
+it('never fails the daemon start because of the connector restore', async () => {
+  const f = fixture();
+  await recordShutdown(f.home, f.boot.current);
+  writeFileSync(join(f.home, 'shutdown/latest.json'), '{', { mode: 0o600 });
+  expect(await f.start()).toEqual({ connector_restore: 'failed' });
+  expect(f.mutations()).toHaveLength(1);
+  acquireInstallationLock(f.home).release();
+});
 
 it.each(['systemd', 'launchd'] as const)(
   'starts the selected %s service once without changing selectors, configuration or controller identity',

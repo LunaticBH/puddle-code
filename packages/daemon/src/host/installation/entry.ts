@@ -12,6 +12,7 @@ import {
 import { hostRemovalFinishSchema, hostPurgeApplySchema } from '@puddle/shared';
 import { prepareHostPurge, applyHostPurge } from '../removal/purge/coordinator.js';
 import { inspectHostPurge } from '../removal/purge/records.js';
+import { inspectShutdownServices, stopShutdownServices } from '../shutdown/services.js';
 
 /** Commands reachable only through trusted host OS/SSH execution of the selected helper. */
 export async function runHostInstallationEntry(args: string[], entry: string): Promise<boolean> {
@@ -30,7 +31,10 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
     (action === '--prepare-removal' && (args.length === 3 || args.length === 4)) ||
     (action === '--finish-removal' && args.length === 7) ||
     (action === '--restore-services' &&
-      (args.length === 4 || (args.length === 5 && args[4] === '--resume')))
+      (args.length === 4 || (args.length === 5 && args[4] === '--resume'))) ||
+    (['--inspect-shutdown', '--stop-services'].includes(action!) &&
+      args.length === 5 &&
+      args[3] === '--attempt')
   ))
     return false;
   const home = args[1]!;
@@ -54,7 +58,16 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
       if (interrupted) throw new Error('Host management was interrupted');
       return runCompilationCommand({ ...command, detached: false });
     };
-    if (action === '--inspect-removal') console.log(JSON.stringify(inspectHostRemoval(home)));
+    const shutdown = { run, authorised: () => !interrupted };
+    if (action === '--inspect-shutdown')
+      console.log(
+        JSON.stringify(await inspectShutdownServices(home, paths.release_path, args[4]!, shutdown)),
+      );
+    else if (action === '--stop-services')
+      console.log(
+        JSON.stringify(await stopShutdownServices(home, paths.release_path, args[4]!, shutdown)),
+      );
+    else if (action === '--inspect-removal') console.log(JSON.stringify(inspectHostRemoval(home)));
     else if (action === '--inspect-purge') console.log(JSON.stringify(inspectHostPurge(home)));
     else if (action === '--prepare-purge')
       console.log(
@@ -101,14 +114,16 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
         authorised: () => !interrupted,
         resume: args[4] === '--resume',
       });
-    else await startSelectedDaemon(home, paths.release_path, { run });
+    else console.log(JSON.stringify(await startSelectedDaemon(home, paths.release_path, { run })));
     if (interrupted) throw new Error('Host management was interrupted');
   } catch {
     // Saved service configuration may contain secrets; never forward raw diagnostics.
     console.error(
       action === '--start-daemon'
         ? 'The selected daemon could not be started'
-        : 'The recorded host removal could not be inspected or restored',
+        : action === '--inspect-shutdown' || action === '--stop-services'
+          ? 'The host shut down could not be inspected or completed'
+          : 'The recorded host removal could not be inspected or restored',
     );
     process.exitCode = 1;
   } finally {

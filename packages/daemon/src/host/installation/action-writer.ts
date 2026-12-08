@@ -1,8 +1,12 @@
 import { atomicPrivateJson, readPrivateJson } from '@puddle/shared/node';
 
+/** `skipped` records an action proven unnecessary. It was never dispatched. */
+type State = 'planned' | 'started' | 'finished' | 'skipped';
 type Actions<Action extends string> = {
-  actions: Array<{ action: Action; state: 'planned' | 'started' | 'finished' }>;
+  actions: Array<{ action: Action; state: State }>;
 };
+
+const settled = (state: State) => state === 'finished' || state === 'skipped';
 
 /** Durable serial intent shared by update and removal; callers retain host exclusion. */
 export class HostActionWriter<Action extends string, Journal extends Actions<Action>> {
@@ -45,7 +49,7 @@ export class HostActionWriter<Action extends string, Journal extends Actions<Act
   async run(action: Action, execute: () => Promise<void>): Promise<void> {
     this.options.requireCurrent(action);
     const journal = this.read();
-    const next = journal.actions.find((item) => item.state !== 'finished');
+    const next = journal.actions.find((item) => !settled(item.state));
     if (next?.action !== action || next.state !== 'planned')
       throw new Error('Host action was already attempted or is out of order');
     next.state = 'started';
@@ -59,10 +63,25 @@ export class HostActionWriter<Action extends string, Journal extends Actions<Act
     this.options.requireCurrent(action);
     const journal = this.read();
     const entry = journal.actions.find((item) => item.action === action);
-    if (!entry || entry.state === 'planned')
+    if (!entry || entry.state === 'planned' || entry.state === 'skipped')
       throw new Error('Host action has no recorded attempt to observe');
     await verify();
     this.finish(journal, action);
+  }
+
+  /** Record a planned action as unnecessary without dispatching it. It can never run later. */
+  skip(action: Action): void {
+    this.options.requireCurrent(action);
+    const journal = this.read();
+    const index = journal.actions.findIndex((item) => item.action === action);
+    if (
+      index < 0 ||
+      journal.actions[index]!.state !== 'planned' ||
+      journal.actions.slice(0, index).some((item) => item.state === 'planned')
+    )
+      throw new Error('Host action cannot be skipped');
+    journal.actions[index]!.state = 'skipped';
+    this.save(journal);
   }
 
   private finish(journal: Journal, action: Action): void {
