@@ -167,6 +167,15 @@ export function useAllSessions(enabled = true) {
 }
 
 /**
+ * One value derived from the same list and cache entry: the component renders again only when
+ * that value changes, not on every status patch to any session (roadmap responsiveness L5).
+ * Pass a stable `select`.
+ */
+export function useAllSessionsSelect<T>(select: (sessions: Session[]) => T, enabled = true) {
+  return useQuery({ ...allSessionsQuery, enabled, select });
+}
+
+/**
  * Imperative fetch of the same list, through the same cache entry — for code
  * outside the hook tree (the waiting-input notifier, whose session may not be
  * in any mounted query's cache).
