@@ -304,6 +304,9 @@ try {
         assert.ok(text.includes(expected), `nohup review lacks "${expected}"`);
       for (const absent of ['Remote access stops until', 'next boot', 'next login'])
         assert.ok(!text.includes(absent), `nohup review says "${absent}"`);
+      // The dialog's description names only what this host stops: remote access keeps running.
+      const description = await dialog(page).getByText('Stops every session').textContent();
+      assert.equal(description, 'Stops every session and the daemon on this host.');
       await shoot(page, `nohup-review-${scheme}`);
       await page.locator('[data-shutdown-confirm]').click();
       await page.locator('[data-shutdown-progress="stopping"]').waitFor();
@@ -317,6 +320,18 @@ try {
       assert.ok(stopped.includes('Stopped 6 sessions and the daemon.'));
       assert.ok(!stopped.includes('next boot'));
       await shoot(page, `nohup-stopped-${scheme}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    // 2c. The Settings entry on that host says the same, and never names remote access.
+    {
+      const { context, page, errors } = await open('nohup', { colorScheme: scheme }, 0);
+      await ENTRIES[0].prepare(page);
+      const setting = page.locator('[data-shutdown-setting]');
+      const entry = await setting.innerText();
+      assert.ok(entry.includes('Stops every session and the daemon on this host.'), entry);
+      assert.ok(!/remote access/i.test(entry), `nohup setting names remote access: ${entry}`);
+      await shoot(page, `nohup-setting-${scheme}`);
       assert.deepEqual(errors, []);
       await context.close();
     }

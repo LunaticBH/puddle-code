@@ -29,6 +29,16 @@ export const COPY = {
   lost: 'The connection to Puddle was lost during shut down. What stopped is unknown. Reconnect to see it.',
 } as const;
 
+/**
+ * What Shut down stops, for its entry and the dialog's description. Remote access is named
+ * only where a service manager runs it and the services step stops it.
+ */
+export function shutdownDescription(daemonStop: FrontendDaemonStop | undefined): string {
+  return daemonStop === 'service'
+    ? 'Stops every session, the daemon and remote access on this host.'
+    : 'Stops every session and the daemon on this host.';
+}
+
 /** Writes made while Puddle was stopped that were dropped, never sent to the new daemon. */
 export function writesNotSent(count: number): string {
   return count === 1

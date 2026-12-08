@@ -12,7 +12,14 @@ import {
 import { ApiError } from '../../lib/transport/api';
 import { hostLabel, useHostInfo } from '../../lib/queries/queries';
 import { hostUpdateScope } from '../host-updates/transport';
-import { COPY, alsoStopsLines, connectorStep, refusalLine, supervisionLine } from './copy';
+import {
+  COPY,
+  alsoStopsLines,
+  connectorStep,
+  refusalLine,
+  shutdownDescription,
+  supervisionLine,
+} from './copy';
 import {
   closeShutdown,
   followAttempt,
@@ -86,7 +93,7 @@ function ShutdownContent({ attempt }: { attempt: FollowedAttempt | null }) {
   const title = <DialogTitle>Shut down Puddle on {host}</DialogTitle>;
   const description = (
     <DialogDescription className="sr-only">
-      Stops every session, the daemon and remote access on this host.
+      {shutdownDescription(data?.daemon_stop ?? daemonStop)}
     </DialogDescription>
   );
 

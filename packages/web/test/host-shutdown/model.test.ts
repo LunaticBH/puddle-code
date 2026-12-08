@@ -20,6 +20,7 @@ import {
   daemonWorkLine,
   refusalLine,
   serviceLine,
+  shutdownDescription,
   supervisionLine,
   survivorLine,
 } from '../../src/features/host-shutdown/copy';
@@ -249,6 +250,19 @@ describe('wording', () => {
     expect(connectorStep({ connector: 'running', daemon_stop: 'attached' })).toBe(true);
     expect(connectorStep({ connector: 'running', daemon_stop: 'detached' })).toBe(false);
     expect(connectorStep({ connector: 'absent', daemon_stop: 'service' })).toBe(false);
+  });
+
+  it('names remote access in the description only where Shut down stops it', () => {
+    expect(shutdownDescription('service')).toBe(
+      'Stops every session, the daemon and remote access on this host.',
+    );
+    // A host with no service manager leaves remote access running (P4).
+    expect(shutdownDescription('detached')).toBe(
+      'Stops every session and the daemon on this host.',
+    );
+    expect(shutdownDescription('detached')).not.toMatch(/remote access/i);
+    // Before the status is read, nothing is promised about remote access.
+    expect(shutdownDescription(undefined)).not.toMatch(/remote access/i);
   });
 });
 
