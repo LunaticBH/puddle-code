@@ -1,16 +1,14 @@
-import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   connectorsCheckResponseSchema,
   sharedConfigApplyResponseSchema,
-  type ProfileParity,
-  type SharedConfigApplyResponse,
   type SharedConfigCategory,
   type SharedConfigItemRequest,
 } from '@puddle/shared';
 import { parityQueryKey } from '../../../../lib/queries/parity-queries';
 import { api } from '../../../../lib/transport/api';
-import { mergeParityConfig } from './merge';
 import type { ParityItemAction } from './parity';
+import { foldIntoParityReport, settleConfigReply } from './settle';
 
 /** An owner action on one item, with the digests the owner reviewed. */
 export interface ParityItemRequest {
@@ -20,24 +18,6 @@ export interface ParityItemRequest {
   name: string;
   accountSha256: string | null;
   sharedSha256: string | null;
-}
-
-/**
- * Folds a shared config reply into the cached report (L3), or marks the report for a read
- * when the reply cannot be placed. A refusal or a lost reply also reads it again, so a
- * changed side shows what is there now.
- */
-function settleConfigReply(
-  client: QueryClient,
-  key: ReturnType<typeof parityQueryKey>,
-  reply: SharedConfigApplyResponse | undefined,
-  only?: 'items',
-): Promise<void> {
-  const report = client.getQueryData<ProfileParity>(key);
-  const merged = reply && report ? mergeParityConfig(report, reply.accounts, { only }) : null;
-  if (!merged) return client.invalidateQueries({ queryKey: key });
-  client.setQueryData<ProfileParity>(key, merged);
-  return Promise.resolve();
 }
 
 /**
@@ -99,19 +79,15 @@ export function useCheckConnectors(profileId: string, agent: string) {
           `/api/profiles/${profileId}/parity/connectors?agent=${encodeURIComponent(agent)}`,
         ),
       ),
-    onSuccess: (checked) => {
+    onSuccess: async (checked) => {
       const byAccount = new Map(checked.accounts.map((entry) => [entry.account_id, entry]));
-      client.setQueryData<ProfileParity>(parityQueryKey(profileId, agent), (report) =>
-        report
-          ? {
-              ...report,
-              accounts: report.accounts.map((account) => ({
-                ...account,
-                connectors: byAccount.get(account.account_id)?.connectors ?? account.connectors,
-              })),
-            }
-          : report,
-      );
+      await foldIntoParityReport(client, parityQueryKey(profileId, agent), (report) => ({
+        ...report,
+        accounts: report.accounts.map((account) => ({
+          ...account,
+          connectors: byAccount.get(account.account_id)?.connectors ?? account.connectors,
+        })),
+      }));
     },
   });
 }
