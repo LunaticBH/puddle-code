@@ -18,6 +18,8 @@ import { profile, project, repo } from './data';
  * - `review`: a working agent, an idle agent, a terminal with an agent hint, an armed huddle
  *   and another profile's session. A shut down runs through its steps to Stopped.
  * - `stopping`: as `review`, and the attempt stays at its Remote access step.
+ * - `changed`: as `review`, and the first Shut down is answered 409 `shutdown_changed`. The
+ *   review read after it finds Draft the release notes working too.
  * - `incomplete`: two sessions are left running and the daemon is not stopped.
  * - `incomplete-services`: the daemon stop is sent but not confirmed, remote access stays off.
  * - `refused-<reason>`: the frontend refuses the attempt, read back from its progress.
@@ -25,6 +27,9 @@ import { profile, project, repo } from './data';
  * - `old-host` and `nohup`: a daemon below 28.57, and a frontend that cannot stop its daemon.
  *
  * `sessionStorage['puddle-preview-shutdown-delay']` sets how long the review takes (ms).
+ *
+ * Each review id served and each stop POSTed are kept on `window.__previewShutdown`, so a browser
+ * check can compare what was sent with what the dialog showed.
  */
 const KEY = 'puddle-preview-shutdown';
 const scenario = () => sessionStorage.getItem(KEY) ?? '';
@@ -91,6 +96,20 @@ export function shutdownProfiles() {
   return sampled() ? [otherProfile] : [];
 }
 
+/** What the preview served and received, for the browser check. */
+interface ShutdownRecord {
+  reviews: string[];
+  posts: unknown[];
+}
+function record(): ShutdownRecord {
+  const holder = window as unknown as { __previewShutdown?: ShutdownRecord };
+  holder.__previewShutdown ??= { reviews: [], posts: [] };
+  return holder.__previewShutdown;
+}
+
+/** Set once the `changed` scenario answered its first stop with 409. */
+let changedServed = false;
+
 function owners(): HostShutdownOwner[] {
   return shutdownSessions().map((session) => ({
     session_id: session.id,
@@ -101,7 +120,7 @@ function owners(): HostShutdownOwner[] {
     status: session.status,
     working:
       session.kind === 'agent'
-        ? session.status === 'running'
+        ? session.status === 'running' || (changedServed && session.id === SAMPLE[1]!.id)
         : session.kind === 'terminal' && !!session.detected_agent_type,
     agent_hint: session.detected_agent_type ?? null,
     huddle_lifecycle: session.kind === 'huddle' ? 'armed' : null,
@@ -120,13 +139,15 @@ const error = (status: number, code: string) =>
 
 function review() {
   const refusal = scenario().startsWith('refusal-') && !abandoned ? scenario().slice(8) : null;
+  const reviewId = crypto.randomUUID();
+  record().reviews.push(reviewId);
   return frontendShutdownReviewSchema.parse({
     availability: refusal ? 'refused' : 'ready',
     refusal,
     pending_attempt_id:
       refusal === 'shutdown_in_progress' ? '00000000-0000-4000-8000-000000000599' : null,
-    review_id: crypto.randomUUID(),
-    fingerprint: refusal ? '' : 'preview',
+    review_id: reviewId,
+    fingerprint: refusal ? '' : changedServed ? 'preview-changed' : 'preview',
     owners: refusal ? [] : owners(),
     daemon_work: sampled()
       ? { kernels: 1, programmes: 0, compilations: 2, terminals: 0 }
@@ -230,6 +251,11 @@ export async function previewShutdown(
   if ('abandon' in post) {
     abandoned = true;
     return Response.json({ attempt_id: post.abandon });
+  }
+  record().posts.push(post);
+  if (scenario() === 'changed' && !changedServed) {
+    changedServed = true;
+    return error(409, 'shutdown_changed');
   }
   attempts.set(post.attempt_id, { reads: 0, scenario: scenario() });
   if (scenario().startsWith('refused-')) return error(409, 'shutdown_refused');

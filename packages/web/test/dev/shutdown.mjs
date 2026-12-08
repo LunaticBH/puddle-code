@@ -11,10 +11,12 @@ import { chromium } from '@playwright/test';
 // the page within 100 ms and its appear animation ended within 115 ms after that, while the review
 // is still pending (the preview answers it after 1.5 s), and the dialog must keep its height
 // when the review lands. It then runs a shut down through Stopping to Stopped, shows the calm
-// strip, checks that a stopped window makes no request at all, and Start Puddle. Incomplete,
-// every refusal and Cancel the earlier shut down follow, and the entries are hidden on an older
-// host and a nohup host. Reduced motion animates nothing. Set SCREENSHOT_DIR to keep each state
-// in light and dark.
+// strip, checks that a stopped window makes no request at all, and Start Puddle. It checks that
+// the consent POSTed is exactly what Working now shows, from the review on screen, and that a
+// stop answered "changed" is never resent. Incomplete, every refusal and Cancel the earlier shut
+// down follow, and the entries are hidden in a stopped window, on an older host and on a nohup
+// host. Reduced motion animates nothing. Set SCREENSHOT_DIR to keep each state in light and dark.
+// Each timed open waits for the surface it opens from to finish animating first.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
 const RUNS = 5;
@@ -142,6 +144,36 @@ async function shoot(page, name) {
 
 const dialog = (page) => page.locator(DIALOG);
 
+/**
+ * Waits until no overlay animation runs and then a quiet 300 ms, as perf-popups.mjs leaves between
+ * runs, so a timed open measures the Shut down dialog alone and not the surface it opens from.
+ */
+async function quiet(page) {
+  await page.waitForFunction(
+    () =>
+      !document
+        .getAnimations()
+        .some(
+          (a) =>
+            a.playState === 'running' &&
+            a instanceof CSSAnimation &&
+            a.animationName.startsWith('overlay-'),
+        ),
+  );
+  await page.waitForTimeout(300);
+}
+
+/** The ids under Working now, as the dialog shows them. */
+const workingIds = (page) =>
+  page
+    .locator('[data-shutdown-working] [data-shutdown-session]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-shutdown-session')).sort());
+
+/** What the preview served and received (src/dev/preview/shutdown.ts). */
+const sent = (page) => page.evaluate(() => window.__previewShutdown ?? { reviews: [], posts: [] });
+
+const DRAFT = '00000000-0000-4000-8000-000000000502';
+
 try {
   const failures = [];
   // 1. Each entry opens the dialog within the popup budget, before the review resolves.
@@ -151,6 +183,7 @@ try {
       const runs = [];
       for (let i = 0; i < RUNS; i++) {
         await entry.prepare(page);
+        await quiet(page);
         await arm(page);
         await entry.open(page);
         await dialog(page).waitFor({ timeout: 3000 });
@@ -215,8 +248,18 @@ try {
       await page.locator('[data-shutdown-others] summary').click();
       await page.getByText('Tidy the website copy').waitFor();
       await shoot(page, `review-${scheme}`);
+      // The consent sent is what Working now shows, from the review the owner saw.
+      const working = await workingIds(page);
+      assert.equal(working.length, 2, 'Working now lists the agent and the terminal');
       await page.locator('[data-shutdown-confirm]').click();
       await page.locator('[data-shutdown-progress="stopping"]').waitFor();
+      {
+        const { reviews, posts } = await sent(page);
+        assert.equal(posts.length, 1, 'one stop sent');
+        assert.deepEqual([...posts[0].consented].sort(), working);
+        assert.equal(posts[0].review_id, reviews.at(-1));
+        assert.equal(posts[0].fingerprint, 'preview');
+      }
       await shoot(page, `stopping-${scheme}`);
       await page.locator('[data-shutdown-progress="stopped"]').waitFor({ timeout: 10000 });
       const stopped = await dialog(page).innerText();
@@ -290,7 +333,61 @@ try {
     }
   }
 
-  // 5. Hidden on an older host and where the frontend cannot stop the daemon.
+  // 5. A stop answered "changed" sends nothing again: the review is read afresh in place, and the
+  // next Shut down consents to what that new review shows.
+  {
+    const { context, page, errors } = await open('changed', {}, 0);
+    await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
+    await page.locator('[data-shutdown-state="review"]').waitFor();
+    const first = await workingIds(page);
+    assert.ok(!first.includes(DRAFT), 'the first review has Draft the release notes idle');
+    await page.locator('[data-shutdown-confirm]').click();
+    await page.getByText('What is running changed.', { exact: false }).waitFor();
+    await page.locator(`[data-shutdown-working] [data-shutdown-session="${DRAFT}"]`).waitFor();
+    await page.waitForTimeout(1500);
+    let record = await sent(page);
+    assert.equal(record.posts.length, 1, 'a changed answer was resent');
+    assert.equal(await page.locator('[data-shutdown-progress]').count(), 0, 'followed a refusal');
+    const second = await workingIds(page);
+    assert.ok(second.includes(DRAFT), 'the new review shows Draft the release notes working');
+    await page.locator('[data-shutdown-confirm]').click();
+    await page.locator('[data-shutdown-progress]').first().waitFor();
+    record = await sent(page);
+    assert.equal(record.posts.length, 2, 'one stop per press');
+    assert.deepEqual([...record.posts[1].consented].sort(), second);
+    assert.equal(record.posts[1].review_id, record.reviews.at(-1));
+    assert.notEqual(record.posts[1].review_id, record.posts[0].review_id);
+    assert.equal(record.posts[1].fingerprint, 'preview-changed');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 6. A window already showing Puddle stopped offers Start Puddle, not another review: the
+  // palette and the host menu no longer offer Shut down.
+  {
+    const { context, page, errors } = await open('review', {}, 0);
+    await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
+    await page.locator('[data-shutdown-state="review"]').waitFor();
+    await page.locator('[data-shutdown-confirm]').click();
+    await page.locator('[data-shutdown-progress="stopped"]').waitFor({ timeout: 10000 });
+    await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
+    await page.locator('[data-stopped-strip]').waitFor();
+    await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Host updates', exact: true }).waitFor();
+    assert.equal(await page.getByRole('menuitem', { name: 'Shut down Puddle…' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await palette(page);
+    await page.getByPlaceholder('Type a command or search…').fill('Shut down');
+    await page.waitForTimeout(300);
+    assert.equal(await page.getByRole('option', { name: 'Shut down Puddle…' }).count(), 0);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 7. Hidden on an older host and where the frontend cannot stop the daemon.
   for (const scenario of ['old-host', 'nohup']) {
     const { context, page, errors } = await open(scenario, {}, 0);
     await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
@@ -311,7 +408,7 @@ try {
     await context.close();
   }
 
-  // 6. Reduced motion: the dialog opens with no animation running.
+  // 8. Reduced motion: the dialog opens with no animation running.
   {
     const { context, page, errors } = await open('review', { reducedMotion: 'reduce' }, 0);
     await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
@@ -334,7 +431,9 @@ try {
   console.log(
     'Shut down: each entry opens the dialog within the popup budget before the review resolves, ' +
       'its height holds, Stopping reaches Stopped and the strip, a stopped window makes no request, ' +
-      'Start Puddle resumes, Incomplete and every refusal are worded, and the entries are hidden ' +
+      'Start Puddle resumes, Incomplete and every refusal are worded, the consent sent is what ' +
+      'Working now shows, a changed answer is never resent, and the entries are hidden in a ' +
+      'stopped window, ' +
       'on an older host and a nohup host.',
   );
 } finally {
