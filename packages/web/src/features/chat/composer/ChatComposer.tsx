@@ -88,7 +88,7 @@ export function ChatComposer({
           aria-label="Message Claude"
           rows={1}
           value={draft.draft}
-          placeholder={dragging ? 'Drop to attach' : 'Message Claude'}
+          placeholder="Message Claude"
           data-chat-dragging={dragging || undefined}
           onChange={(event) => draft.save(event.target.value)}
           onPaste={(event) => {
@@ -120,7 +120,8 @@ export function ChatComposer({
           className={cn(
             fieldSurface,
             'max-h-[40vh] min-h-[var(--ui-control-height)] flex-1 resize-none px-3 py-1.5 text-[0.9375rem] leading-6 [field-sizing:content]',
-            // A drag over the pane fills the field as hover does, with no border.
+            // A drag over the pane fills the field as hover does, with no border. The
+            // line under it says what a drop does, so the placeholder stays (HUMANS.md).
             dragging && 'bg-border/80 host-accent:bg-explorer-selection/50',
           )}
         />

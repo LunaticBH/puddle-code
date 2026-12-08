@@ -7,6 +7,7 @@ import {
   attachmentFailure,
   attachmentText,
   insertableAttachment,
+  interruptionText,
   planAttachments,
   refusalText,
 } from './attachments';
@@ -45,8 +46,9 @@ export function droppedFiles(data: DataTransfer): ChosenFile[] {
  * are inserted into the draft at the caret, never submitted. Only one batch
  * runs at a time. A connection change while it runs aborts it and inserts
  * nothing, since the paths may name another host's files. Cancel does the
- * same. Files the daemon already saved stay in `uploads/` then, which the
- * note says when it cannot be sure.
+ * same. Files the daemon already saved stay in `uploads/` then, and the note
+ * says so: certainly when the reply arrived, possibly when it did not. Files
+ * added while a batch runs are not attached, and the status says so.
  */
 export function useChatAttachments({
   session,
@@ -59,13 +61,27 @@ export function useChatAttachments({
 }) {
   const [attaching, setAttaching] = useState(0);
   const [note, setNote] = useState<string | null>(null);
+  const [turnedAway, setTurnedAway] = useState(false);
   const run = useRef<AbortController | null>(null);
+  const busyRefused = useRef(false);
 
   const attach = useCallback(
     async (chosen: readonly ChosenFile[]) => {
-      if (!enabled || run.current !== null || chosen.length === 0) return;
+      if (!enabled || chosen.length === 0) return;
+      if (run.current !== null) {
+        // One batch at a time. A paste has no drop effect to show the refusal,
+        // so the running batch says it, and its final note repeats it.
+        busyRefused.current = true;
+        setTurnedAway(true);
+        return;
+      }
       const plan = planAttachments(
-        chosen.map(({ file, directory }) => ({ name: file.name, size: file.size, directory })),
+        chosen.map(({ file, directory }) => ({
+          name: file.name,
+          size: file.size,
+          type: file.type,
+          directory,
+        })),
       );
       const refused = refusalText(
         plan.refused.map(({ index, reason }) => ({ name: chosen[index]!.file.name, reason })),
@@ -74,7 +90,7 @@ export function useChatAttachments({
       setNote(refused);
       if (plan.send.length === 0) return;
       if (!wsManager.isConnected()) {
-        setNote(ATTACHMENT_TEXT.connection);
+        setNote(ATTACHMENT_TEXT.offline);
         return;
       }
       const controller = new AbortController();
@@ -99,8 +115,9 @@ export function useChatAttachments({
           plan.send.map((index) => chosen[index]!.file),
           controller.signal,
         );
-        if (connectionChanged()) notes.push(ATTACHMENT_TEXT.connection);
-        else if (controller.signal.aborted) notes.push(ATTACHMENT_TEXT.cancelled);
+        // The reply arrived, so the files are in uploads/ even when it is set aside.
+        if (connectionChanged()) notes.push(interruptionText('connection', true));
+        else if (controller.signal.aborted) notes.push(interruptionText('cancelled', true));
         else {
           const paths = reply.files.map((file) => insertableAttachment(file.path));
           const safe = paths.filter((path): path is string => path !== null);
@@ -112,12 +129,15 @@ export function useChatAttachments({
           }
         }
       } catch (error) {
-        if (connectionChanged()) notes.push(ATTACHMENT_TEXT.connection);
-        else if (controller.signal.aborted) notes.push(ATTACHMENT_TEXT.cancelled);
+        if (connectionChanged()) notes.push(interruptionText('connection', false));
+        else if (controller.signal.aborted) notes.push(interruptionText('cancelled', false));
         else notes.push(attachmentFailure(error));
       } finally {
         off();
         run.current = null;
+        if (busyRefused.current) notes.push(ATTACHMENT_TEXT.busy);
+        busyRefused.current = false;
+        setTurnedAway(false);
         setAttaching(0);
         setNote(notes.length > 0 ? notes.join(' ') : null);
       }
@@ -129,6 +149,8 @@ export function useChatAttachments({
     enabled,
     /** How many files the running batch sends, or 0. */
     attaching,
+    /** Files were added while the running batch went, and were not attached. */
+    turnedAway,
     note,
     attach,
     cancel: useCallback(() => run.current?.abort(), []),

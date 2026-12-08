@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { Paperclip } from 'lucide-react';
 import { cn } from '../../../lib/utils';
 import { compactAction, textAction } from '../../../components/ui/recipes';
+import { ATTACHMENT_TEXT } from './attachments';
 import type { ChatAttachments, ChosenFile } from './use-attachments';
 
 /**
@@ -82,6 +83,7 @@ export function AttachmentStatus({
         >
           Cancel
         </button>
+        {attachments.turnedAway ? <span data-chat-attach-busy>{ATTACHMENT_TEXT.busy}</span> : null}
       </p>
     );
   }

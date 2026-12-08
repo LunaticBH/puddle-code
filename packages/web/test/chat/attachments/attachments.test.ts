@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { ATTACHMENT_LIMITS } from '@puddle/shared';
 import {
   ATTACHMENT_TEXT,
+  attachmentBodyBytes,
   attachmentFailure,
   attachmentText,
   chatAttachments,
   insertableAttachment,
+  interruptionText,
   planAttachments,
   refusalText,
 } from '../../../src/features/chat/attachments/attachments';
@@ -61,11 +63,42 @@ describe('chat attachments', () => {
       { name: 'c.bin', size: 1 },
     ];
     expect(planAttachments(big)).toMatchObject({ batch: 'too-large', send: [] });
-    expect(planAttachments(big.slice(0, 2)).send).toEqual([0, 1]);
     // Refused files do not count toward the batch.
     expect(
       planAttachments([...many.slice(1), { name: 'x', size: 0, directory: true }]).batch,
     ).toBeNull();
+  });
+
+  it('counts the form framing toward the request limit, as the daemon reads Content-Length', () => {
+    // Two files of exactly the per-file limit fill the request with content alone, so
+    // the boundaries and part headers would take it over and the daemon would answer 413.
+    const two = [
+      { name: 'a.bin', size: ATTACHMENT_LIMITS.fileBytes },
+      { name: 'b.bin', size: ATTACHMENT_LIMITS.fileBytes },
+    ];
+    expect(attachmentBodyBytes(two)).toBeGreaterThan(ATTACHMENT_LIMITS.requestBytes);
+    expect(planAttachments(two)).toMatchObject({ batch: 'too-large', send: [] });
+    // Leaving room for the framing passes.
+    const fits = [
+      { name: 'a.bin', size: ATTACHMENT_LIMITS.fileBytes },
+      { name: 'b.bin', size: ATTACHMENT_LIMITS.fileBytes - 64 * 1024 },
+    ];
+    expect(attachmentBodyBytes(fits)).toBeLessThanOrEqual(ATTACHMENT_LIMITS.requestBytes);
+    expect(planAttachments(fits).send).toEqual([0, 1]);
+  });
+
+  it('reserves at least what a browser writes around each part', () => {
+    // A browser boundary is at most 70 characters, a name may grow three times when its
+    // quotes and line breaks are escaped, and the type is written as given.
+    const name = '"'.repeat(40) + 'é';
+    const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const part = 2 + 70 + 2 + 'Content-Disposition: form-data; name="files"; filename=""'.length;
+    const bytes = (text: string) => new TextEncoder().encode(text).length;
+    const framing = part + 3 * bytes(name) + 2 + 'Content-Type: '.length + bytes(type) + 4 + 2;
+    const closing = 2 + 70 + 2 + 2;
+    expect(attachmentBodyBytes([{ name, size: 5, type }])).toBeGreaterThanOrEqual(
+      5 + framing + closing,
+    );
   });
 
   it('does nothing for an empty drop', () => {
@@ -141,5 +174,23 @@ describe('chat attachments', () => {
     for (const error of [refused(502, 'x'), refused(500, 'y'), new TypeError('fetch'), 'odd'])
       expect(attachmentFailure(error)).toBe(ATTACHMENT_TEXT.uncertain);
     expect(Object.values(ATTACHMENT_TEXT).join(' ')).not.toContain('secret detail');
+  });
+
+  it('says files may already be in uploads/ after a connection change or Cancel', () => {
+    // The daemon may have written them before the abort, or it answered and the
+    // reply was set aside, so the note points at uploads/ either way.
+    for (const reason of ['connection', 'cancelled'] as const) {
+      expect(interruptionText(reason, false)).toContain('No paths were inserted.');
+      expect(interruptionText(reason, false)).toContain('Check uploads/ before attaching again.');
+      expect(interruptionText(reason, true)).toContain('saved in uploads/');
+      expect(interruptionText(reason, true)).toContain('No paths were inserted.');
+    }
+    // Nothing was sent while the connection was already down.
+    expect(ATTACHMENT_TEXT.offline).toContain('Nothing was attached.');
+    expect(ATTACHMENT_TEXT.offline).not.toContain('uploads/');
+  });
+
+  it('says that files added while a batch runs were not attached', () => {
+    expect(ATTACHMENT_TEXT.busy).toBe('Files added while attaching were not attached.');
   });
 });

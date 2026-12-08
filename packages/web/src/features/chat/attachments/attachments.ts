@@ -29,17 +29,65 @@ export const ATTACHMENT_TEXT = {
   notAFolder: 'uploads is not a folder in this worktree. Nothing was attached.',
   refused: 'The host refused the attachment. Nothing was attached.',
   uncertain: 'Attaching failed. Check uploads/ before attaching again.',
-  connection: 'The connection changed. No paths were inserted.',
-  cancelled: 'Cancelled. No paths were inserted.',
+  offline: 'The connection is down. Nothing was attached.',
+  connection:
+    'The connection changed. No paths were inserted. Check uploads/ before attaching again.',
+  connectionSaved:
+    'The connection changed after the files were saved in uploads/. No paths were inserted.',
+  cancelled: 'Cancelled. No paths were inserted. Check uploads/ before attaching again.',
+  cancelledSaved: 'Cancelled after the files were saved in uploads/. No paths were inserted.',
+  busy: 'Files added while attaching were not attached.',
   unsafePath: 'A saved attachment could not be inserted. Check uploads/.',
   tracked: 'uploads/ is tracked in this worktree, so new files there may not show in git status.',
 } as const;
 
+/**
+ * What a batch that ended without inserting paths says. The daemon may have
+ * written the files before the abort reached it, so the note points at
+ * `uploads/`. With `saved` the reply arrived and the files are certainly there.
+ */
+export function interruptionText(reason: 'connection' | 'cancelled', saved: boolean): string {
+  if (reason === 'connection')
+    return saved ? ATTACHMENT_TEXT.connectionSaved : ATTACHMENT_TEXT.connection;
+  return saved ? ATTACHMENT_TEXT.cancelledSaved : ATTACHMENT_TEXT.cancelled;
+}
+
 export interface AttachmentCandidate {
   name: string;
   size: number;
+  /** The file's type, which the browser writes into its part's header. */
+  type?: string;
   /** A dropped folder, which the upload cannot carry. */
   directory?: boolean;
+}
+
+/**
+ * Room for the framing a browser writes around each part: two dashes, a
+ * boundary of at most 70 characters and a line break, the disposition line
+ * with the escaped name, the type line, the blank line and the closing break.
+ * The fixed part is generous, and the name counts three times since escaping
+ * turns a quote or a line break into three bytes.
+ */
+const PART_FRAMING_BYTES = 512;
+const REQUEST_FRAMING_BYTES = 512;
+
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+
+/**
+ * The most bytes the multipart request for these files can take. The daemon
+ * compares the request's Content-Length with `ATTACHMENT_LIMITS.requestBytes`,
+ * and that length holds the framing as well as the files.
+ */
+export function attachmentBodyBytes(candidates: readonly AttachmentCandidate[]): number {
+  return candidates.reduce(
+    (total, candidate) =>
+      total +
+      candidate.size +
+      PART_FRAMING_BYTES +
+      3 * utf8Bytes(candidate.name) +
+      utf8Bytes(candidate.type ?? ''),
+    REQUEST_FRAMING_BYTES,
+  );
 }
 export type AttachmentRefusal = 'folder' | 'too-large';
 export type AttachmentBatchRefusal = 'too-many' | 'too-large';
@@ -58,17 +106,15 @@ export function planAttachments(candidates: readonly AttachmentCandidate[]): {
 } {
   const send: number[] = [];
   const refused: { index: number; reason: AttachmentRefusal }[] = [];
-  let bytes = 0;
   candidates.forEach((candidate, index) => {
     if (candidate.directory) refused.push({ index, reason: 'folder' });
     else if (candidate.size > ATTACHMENT_LIMITS.fileBytes)
       refused.push({ index, reason: 'too-large' });
-    else {
-      send.push(index);
-      bytes += candidate.size;
-    }
+    else send.push(index);
   });
   if (send.length > ATTACHMENT_LIMITS.files) return { send: [], refused, batch: 'too-many' };
+  // The request's framing counts too, so the daemon never answers 413 to a batch shown as fine.
+  const bytes = attachmentBodyBytes(send.map((index) => candidates[index]!));
   if (bytes > ATTACHMENT_LIMITS.requestBytes) return { send: [], refused, batch: 'too-large' };
   return { send, refused, batch: null };
 }

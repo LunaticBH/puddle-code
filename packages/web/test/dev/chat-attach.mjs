@@ -6,7 +6,8 @@ import { chromium } from '@playwright/test';
 
 // Attachments in the chat's composer (chat-mode C27) in the real Workspace: a PDF and an image
 // dropped on the pane go to `uploads/` in one request and their paths land in the draft, nothing
-// is submitted, a name with a space is quoted, a connection change and Cancel insert nothing,
+// is submitted, a name with a space is quoted, a file pasted during a batch is refused with a
+// note, a connection change and Cancel insert nothing and point at uploads/,
 // over-limit batches never reach the host, a too-large file is refused alone, the tracked note
 // shows once, and a pasted image attaches while a paste with text stays text. The fixture's
 // transport answers the upload, so the daemon side is C26's tests.
@@ -87,7 +88,8 @@ try {
   await field.fill('Read these:');
   await dragFiles(page, agent, [{ name: 'report.pdf', size: 10, type: 'application/pdf' }], false);
   await page.locator('[data-chat-dragging]').waitFor();
-  assert.equal(await field.getAttribute('placeholder'), 'Drop to attach');
+  // One indicator for the drag: the line under the field, not the placeholder as well.
+  assert.equal(await field.getAttribute('placeholder'), 'Message Claude');
   await composer.locator('[data-chat-attach-drop]').waitFor();
   for (const theme of ['light', 'dark']) {
     await call('theme', theme);
@@ -151,8 +153,37 @@ try {
     await call('theme', theme);
     await shot(page, `chat-attach-progress-desktop-${theme}`);
   }
+  // A file pasted while the batch runs is not attached, and the status says so.
+  const uploadsBefore = (await call('uploads')).length;
+  const pasteTaken = await page.evaluate((id) => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(8)], 'during.png', { type: 'image/png' }));
+    const target = document.querySelector(
+      `[data-chat-composer="${id}"] [data-chat-composer-field]`,
+    );
+    return !target.dispatchEvent(
+      new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }),
+    );
+  }, agent);
+  assert.equal(pasteTaken, true, 'The pasted file is taken from the field');
+  await composer.locator('[data-chat-attach-busy]').waitFor();
+  assert.equal(
+    await composer.locator('[data-chat-attach-busy]').textContent(),
+    'Files added while attaching were not attached.',
+  );
+  for (const theme of ['light', 'dark']) {
+    await call('theme', theme);
+    await shot(page, `chat-attach-busy-desktop-${theme}`);
+  }
   await call('drop');
-  await note.filter({ hasText: 'The connection changed. No paths were inserted.' }).waitFor();
+  await note
+    .filter({
+      hasText:
+        'The connection changed. No paths were inserted. Check uploads/ before attaching again.',
+    })
+    .waitFor();
+  assert.match(await note.textContent(), /Files added while attaching were not attached\.$/);
+  assert.equal((await call('uploads')).length, uploadsBefore, 'The paste sent no request');
   assert.equal(await field.inputValue(), 'Keep me', 'No path after a connection change');
   // Wait for the re-attach, so the next steps run on a connected socket.
   await page.waitForFunction(
@@ -164,7 +195,12 @@ try {
   await dragFiles(page, agent, [{ name: 'cancel.pdf', size: 10, type: 'application/pdf' }]);
   await attaching.waitFor();
   await composer.locator('[data-chat-attach-cancel]').click();
-  await note.filter({ hasText: 'Cancelled. No paths were inserted.' }).waitFor();
+  await note
+    .filter({
+      hasText: 'Cancelled. No paths were inserted. Check uploads/ before attaching again.',
+    })
+    .waitFor();
+  assert.doesNotMatch(await note.textContent(), /Files added/, 'The busy note does not linger');
   assert.equal(await field.inputValue(), 'Keep me', 'No path after Cancel');
   await call('holdUploads', false);
   await call('releaseUploads');
