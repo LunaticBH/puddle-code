@@ -348,11 +348,105 @@ async function signIn(scheme) {
   await context.close();
 }
 
+/**
+ * Settings → Remote & Sync in its fixture. Opened again with its status read held, it shows the
+ * last status and its actions at once. A failed background poll leaves the status and every
+ * action as they were, and the section reads no more often than every 30 seconds.
+ */
+async function remoteSync(scheme) {
+  const context = await browser.newContext({
+    viewport: { width: 900, height: 700 },
+    colorScheme: scheme,
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(new URL('/test/dev/remote-access-fixture.html', base).href);
+  await page.evaluate((value) => (document.documentElement.dataset.theme = value), scheme);
+  const section = page.locator('[data-remote-section]');
+  const label = section.locator('span[role="status"]');
+  const connected = label.filter({ hasText: 'Connected to relay' });
+  const actions = () =>
+    section
+      .locator('button')
+      .evaluateAll((list) =>
+        list.map((button) => `${button.textContent.trim()}:${button.disabled ? 'off' : 'on'}`),
+      );
+  const reads = () => page.evaluate(() => window.remoteAccessFixture.reads.length);
+  await connected.waitFor();
+  const first = await actions();
+
+  // Hidden and shown again, as reopening Settings does, with the status read held.
+  const toggle = page.getByRole('button', { name: 'Remote & Sync', exact: true });
+  await toggle.click();
+  await label.waitFor({ state: 'detached' });
+  await page.evaluate(() => (window.__releaseRemote = window.remoteAccessFixture.hold()));
+  const before = await reads();
+  await page.evaluate(() => {
+    const m = { t0: null, shown: null };
+    window.__remote = m;
+    const observer = new MutationObserver(() => {
+      const text = document.querySelector('[data-remote-section] span[role="status"]');
+      if (m.t0 !== null && m.shown === null && text?.textContent === 'Connected to relay') {
+        m.shown = performance.now() - m.t0;
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    document.addEventListener('pointerdown', () => (m.t0 = performance.now()), {
+      capture: true,
+      once: true,
+    });
+  });
+  await toggle.click();
+  await connected.waitFor();
+  const shown = await page.evaluate(() => window.__remote.shown);
+  await page.waitForTimeout(300);
+  const pending = { actions: await actions(), height: await height(section), reads: await reads() };
+  if (shots) await page.screenshot({ path: join(shots, `remote-reopen-pending-${scheme}.png`) });
+  await page.evaluate(() => window.__releaseRemote());
+  await page.waitForTimeout(400);
+  const loaded = { actions: await actions(), height: await height(section) };
+  if (shots) await page.screenshot({ path: join(shots, `remote-reopen-loaded-${scheme}.png`) });
+
+  // A background poll that fails keeps the status and every action as they were.
+  await page.evaluate(() => {
+    window.remoteAccessFixture.failNext();
+    void window.remoteAccessFixture.poll();
+  });
+  await section.getByRole('alert').filter({ hasText: 'last one read' }).waitFor();
+  const failed = { actions: await actions(), label: await label.textContent() };
+  if (shots) await page.screenshot({ path: join(shots, `remote-poll-failed-${scheme}.png`) });
+
+  // No poll within six seconds, where the section used to read every five.
+  const idleFrom = await reads();
+  await page.waitForTimeout(6000);
+  const idle = (await reads()) - idleFrom;
+  console.log(
+    `${scheme} Remote & Sync: last status shown ${Math.round(shown)} ms after reopening with ` +
+      `its read held (${pending.reads - before} read in flight), height ${pending.height} then ` +
+      `${loaded.height} px, actions ${pending.actions.filter((a) => a.endsWith(':on')).length}` +
+      `/${pending.actions.length} enabled, after a failed poll "${failed.label}", reads in 6 s ${idle}`,
+  );
+  assert.ok(shown !== null && shown <= MOUNT_BUDGET, `the last status showed in ${shown} ms`);
+  assert.equal(pending.reads - before, 1, 'reopening did not read the status again');
+  assert.deepEqual(pending.actions, first, 'the actions changed while the status was read');
+  assert.deepEqual(loaded.actions, first, 'the actions changed when the status arrived');
+  assert.equal(loaded.height, pending.height, 'the section changed height when the status arrived');
+  assert.deepEqual(failed.actions, first, 'a failed poll disabled or relabelled an action');
+  assert.equal(failed.label, 'Connected to relay', 'a failed poll replaced the last status');
+  assert.equal(idle, 0, `the section polled ${idle} times in six seconds`);
+  assert.deepEqual(errors, []);
+  await context.close();
+}
+
 try {
   for (const scheme of ['light', 'dark']) {
     await newAgent(scheme);
     await continueOn(scheme);
     await signIn(scheme);
+    await remoteSync(scheme);
   }
   console.log('Dialogs: each opened with its read held, kept its height, and rendered alone.');
 } finally {
