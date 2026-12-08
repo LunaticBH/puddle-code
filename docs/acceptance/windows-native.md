@@ -2762,3 +2762,32 @@ fd 3 pipe never runs, so it does not exit by itself. Huddles stay refused on Win
 
 Manual steps left: a release build with the pinned runtime, signing and arm64 stay with stage 6.
 S4-8 and S4-9 use `bin\puddle-hidden.exe` and the zip for real starts and installs.
+
+#### Review fixes for S4-6
+
+An independent review of `28b0270c..da093172` raised two findings, both real and both fixed:
+
+- The build machine's own `node.exe` (taken when it is the pinned version and no cached download
+  exists) was logged as an ordinary staged runtime, although its bytes are never checked against
+  `SHASUMS256.txt` and the plan allows it for development only. `windowsRuntimeNotice` in
+  `scripts/lib/node-runtime.mjs` now gives it the same `DEVELOPMENT ARCHIVE: ... never publish it`
+  line as `--development-node`, naming its path and that it was not checked. Only a cached or
+  fresh checksum-verified download keeps the plain `staged node` line. No marker file was added
+  to the tree: the layout is unchanged.
+- `--development-node` as the last argument, or followed by another flag or an empty value, was
+  read as absent, so the build fell through to the network download the flag exists to avoid.
+  `developmentNodeArgument` now refuses it with `--development-node needs a path to node.exe`
+  before any staging. Run by hand: both `build-tarball.mjs --development-node` and
+  `--development-node --stage-only` exit 1 with that message and write nothing.
+
+Tests: `scripts/lib/host-archive/layout.test.mjs` gained two cases (13 in all), which fail before
+the fix (the helpers did not exist and the build-machine line was not marked).
+
+Gates run on Windows with the fix: `node --test` on CI's four script test files (29 passed),
+typecheck, lint and build pass. The shared tests pass (58 files, 511 passed, 16 skipped). The
+daemon gate passed in three parts at the first run: 113 files and 847 tests, 113 files and 987
+tests, 112 files and 815 tests. The CLI list passed in two parts (25 files and 225 tests, 24 files
+and 211 tests) and the connector list passed (10 files, 52 tests). No gate list changed. No test
+process was left running, and the window watcher's log still holds only its first line, so no
+window appeared during these runs. Not verified: nothing was run on Linux or macOS, and no
+archive was built with the build machine's own pinned Node (this machine has no Node 22.21.1).
