@@ -955,6 +955,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimes,
       controls: runtimeControls,
       session: shutdownSession,
+      spawned: (id) => runtimes.huddleSpawnedSessions(id),
       killed: (id) => events.record(id, 'killed'),
       fence: () => runtimeLauncher?.fence() ?? null,
       notify: {

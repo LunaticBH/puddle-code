@@ -24,6 +24,7 @@ function fixture(kinds: Kind[]) {
     runtimes: f.runtimes,
     controls: { stop: f.stop, huddles: { stop: f.huddleStop } },
     session: (id) => f.sessions.get(id) ?? null,
+    spawned: (id) => f.spawned.get(id) ?? [],
     killed,
     fence: () => {
       const fence = { lifted: false, drain: vi.fn(() => drain()) };
@@ -215,6 +216,60 @@ it('records an owner that exited after an earlier stop as stopped without stoppi
   expect(attempt.phase).toBe('sessions_stopped');
 });
 
+it('leaves a huddle running when an agent it spawned started working after the review', async () => {
+  const f = fixture(['huddle', 'agent', 'terminal']);
+  const [huddle, spawned, terminal] = f.rows;
+  f.spawned.set(huddle!.runtime_id, [spawned!.active_session_id]);
+  const reviewed = await f.review();
+  // A trigger asks the idle spawned agent: the huddle's stop-owned cleanup would end that turn.
+  f.sessions.get(spawned!.active_session_id)!.status = 'running';
+  const attempt = await f.settle(await f.start(reviewed));
+  const outcome = (id: string) => attempt.owners.find((owner) => owner.session_id === id);
+  expect(outcome(huddle!.active_session_id)).toEqual({
+    session_id: huddle!.active_session_id,
+    outcome: 'not_stopped',
+    reason: 'unconsented_work',
+  });
+  expect(outcome(spawned!.active_session_id)).toMatchObject({ reason: 'unconsented_work' });
+  expect(outcome(terminal!.active_session_id)).toMatchObject({ outcome: 'stopped' });
+  expect(f.requested.has(huddle!.runtime_id)).toBe(false);
+  expect(f.requested.has(spawned!.runtime_id)).toBe(false);
+  expect(attempt.phase).toBe('incomplete');
+});
+
+it('stops a huddle whose spawned agents are idle or consented', async () => {
+  const f = fixture(['huddle', 'agent', 'agent']);
+  const [huddle, idle, working] = f.rows;
+  f.spawned.set(huddle!.runtime_id, [idle!.active_session_id, working!.active_session_id]);
+  f.sessions.get(working!.active_session_id)!.status = 'running';
+  const attempt = await f.settle(await f.start(await f.review()));
+  expect(attempt.owners.map((owner) => owner.outcome)).toEqual(['stopped', 'stopped', 'stopped']);
+});
+
+it('reports an owner that exited by itself after the review as changed, not stopped', async () => {
+  const f = fixture(['agent', 'terminal']);
+  const reviewed = await f.review();
+  const gate = deferred();
+  const stop = f.stop.getMockImplementation()!;
+  f.stop.mockImplementationOnce(async (...args) => {
+    await gate.promise;
+    return stop(...args);
+  });
+  // The agent is stopped first. The terminal exits by itself meanwhile, with no stop request.
+  const reply = await f.start(reviewed);
+  await vi.waitFor(() => expect(f.stop).toHaveBeenCalledOnce());
+  f.exit(f.rows[1]!.runtime_id);
+  gate.release();
+  const attempt = await f.settle(reply);
+  expect(attempt.owners[1]).toEqual({
+    session_id: f.rows[1]!.active_session_id,
+    outcome: 'not_stopped',
+    reason: 'changed',
+  });
+  expect(f.killed).toHaveBeenCalledOnce();
+  expect(attempt.phase).toBe('incomplete');
+});
+
 it('finishes every owner after the requesting channel closes, then lifts its fence', async () => {
   const f = fixture(['agent', 'agent', 'terminal']);
   const gate = deferred();
@@ -264,7 +319,7 @@ it('lifts the fence when the engine channel closes before services-stopping', as
   expect(f.notices).toEqual([]);
 });
 
-it('announces host-stopping only on services-stopping and keeps the fence through channel loss', async () => {
+it('announces host-stopping only on services-stopping, and abandon from any channel lifts it', async () => {
   const f = fixture(['agent']);
   const attempt = await f.settle(await f.start(await f.review()));
   const id = attempt.attempt_id;
@@ -279,13 +334,41 @@ it('announces host-stopping only on services-stopping and keeps the fence throug
   });
   await f.run({ action: 'services-stopping', attempt_id: id });
   expect(f.notices).toEqual([`stopping ${id}`]);
-  f.shutdown.release(f.channel);
   expect(f.fences[0]!.lifted).toBe(false);
   // Abandon may come from another channel, for example after the services step failed.
   expect(await f.run({ action: 'abandon', attempt_id: id }, {})).toMatchObject({ kind: 'attempt' });
   expect(f.fences[0]!.lifted).toBe(true);
   await f.run({ action: 'abandon', attempt_id: id }, {});
+  f.shutdown.release(f.channel);
   expect(f.notices).toEqual([`stopping ${id}`, `cancelled ${id}`]);
+});
+
+it('lifts the fence and withdraws host-stopping when the engine channel closes after it', async () => {
+  const f = fixture(['agent']);
+  const attempt = await f.settle(await f.start(await f.review()));
+  const id = attempt.attempt_id;
+  await f.run({ action: 'services-stopping', attempt_id: id });
+  // The engine died, or its abandon reply was lost, while the daemon is still running.
+  f.shutdown.release(f.channel);
+  expect(f.fences[0]!.lifted).toBe(true);
+  expect(f.notices).toEqual([`stopping ${id}`, `cancelled ${id}`]);
+  // The host can review and launch again. A later abandon announces nothing more.
+  expect((await f.review()).availability).toBe('ready');
+  expect(await f.run({ action: 'abandon', attempt_id: id }, {})).toMatchObject({ kind: 'attempt' });
+  expect(f.notices).toEqual([`stopping ${id}`, `cancelled ${id}`]);
+  expect(await f.run({ action: 'services-stopping', attempt_id: id })).toMatchObject({
+    kind: 'error',
+    code: 'rejected',
+  });
+});
+
+it('withdraws nothing when the channel closes because the daemon itself is stopping', async () => {
+  const f = fixture(['agent']);
+  const attempt = await f.settle(await f.start(await f.review()));
+  await f.run({ action: 'services-stopping', attempt_id: attempt.attempt_id });
+  await f.shutdown.close();
+  f.shutdown.release(f.channel);
+  expect(f.notices).toEqual([`stopping ${attempt.attempt_id}`]);
 });
 
 it('lifts the fence on abandon before services-stopping', async () => {

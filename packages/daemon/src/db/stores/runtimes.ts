@@ -154,6 +154,20 @@ export class RuntimeStore {
     );
   }
 
+  /** Live agent placements a huddle owner spawned, at most its owner spawn retention. */
+  huddleSpawnedSessions(ownerRuntimeId: string): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT r.active_session_id FROM huddle_runtime_spawns s
+      JOIN runtime_bindings r ON r.runtime_id = s.runtime_id
+      WHERE s.owner_runtime_id = ? AND r.state IN ('prepared', 'running')
+      ORDER BY r.runtime_id LIMIT 1024`,
+        )
+        .all(ownerRuntimeId) as Array<{ active_session_id: string }>
+    ).map((row) => row.active_session_id);
+  }
+
   /** Protect exact placement/conversation ownership independently of saved session status. */
   ownerOf(sessionId: string): RuntimeBinding | null {
     return (

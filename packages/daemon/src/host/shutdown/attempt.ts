@@ -40,6 +40,8 @@ export interface HostShutdownDependencies {
   runtimes: Pick<RuntimeStore, 'live' | 'get' | 'stopRequested'>;
   controls: Pick<RuntimeControls, 'stop'> & { huddles?: Pick<HuddleRuntimeControls, 'stop'> };
   session(id: string): Session | null;
+  /** Live agent sessions a huddle owner spawned. Its Stop may ask the host to stop them. */
+  spawned(huddleRuntimeId: string): string[];
   /** Records the killed event as SessionService.kill does. */
   killed(sessionId: string): void;
   /** Null where no independent launcher exists, as in legacy fixtures. */
@@ -63,6 +65,8 @@ interface Attempt {
   abandoned: boolean;
   channelLost: boolean;
   servicesStopping: boolean;
+  /** host-stopping-cancelled was sent. It is sent at most once. */
+  cancelled: boolean;
   fence: RuntimeLaunchFence | null;
   loop: Promise<void>;
 }
@@ -91,12 +95,20 @@ export class HostShutdown {
     return hostShutdownReplySchema.parse(reply);
   }
 
-  /** The private control channel that carried a command has closed. */
+  /**
+   * The private control channel that carried a command has closed. The fence
+   * goes with it, even after services-stopping: a daemon that is still running
+   * then has no engine left to stop it or to send abandon, and a fence kept
+   * here would refuse every launch until the daemon restarts. A launch in the
+   * remaining gap is detached and adopted at the next start, like any daemon stop.
+   */
   release(channel: object): void {
     for (const attempt of this.attempts.values()) {
       if (attempt.channel !== channel) continue;
       attempt.channelLost = true;
-      if (!attempt.servicesStopping) this.lift(attempt);
+      this.lift(attempt);
+      // A daemon that is closing is the services step succeeding: nothing to withdraw.
+      if (attempt.servicesStopping && !this.closing) this.cancel(attempt);
     }
   }
 
@@ -146,11 +158,9 @@ export class HostShutdown {
       case 'abandon': {
         const attempt = this.attempts.get(command.attempt_id);
         if (!attempt) return { kind: 'error', code: 'rejected' };
-        if (!attempt.abandoned) {
-          attempt.abandoned = true;
-          this.lift(attempt);
-          this.announce(() => this.deps.notify.cancelled(attempt.id));
-        }
+        attempt.abandoned = true;
+        this.lift(attempt);
+        this.cancel(attempt);
         return this.reply(attempt);
       }
     }
@@ -230,6 +240,7 @@ export class HostShutdown {
       abandoned: false,
       channelLost: false,
       servicesStopping: false,
+      cancelled: false,
       fence: null,
       loop: Promise.resolve(),
     };
@@ -262,9 +273,12 @@ export class HostShutdown {
       }
       const row = this.deps.runtimes.get(expected.id);
       if (!row || !['prepared', 'running'].includes(row.state)) {
-        // Gone already, for example through a huddle's stop-owned cleanup.
-        if (row?.state === 'exited') this.settle(owner, 'stopped');
-        else this.settle(owner, 'not_stopped', 'unavailable');
+        // Gone already. A clean exit after a stop request, for example through a
+        // huddle's stop-owned cleanup, is stopped. An exit nobody asked for is a change
+        // the person should see, never credited to Shut down.
+        if (row?.state === 'exited' && this.deps.runtimes.stopRequested(row.runtime_id))
+          this.settle(owner, 'stopped');
+        else this.settle(owner, 'not_stopped', row?.state === 'exited' ? 'changed' : 'unavailable');
         continue;
       }
       if (row.active_session_id !== expected.session) {
@@ -286,6 +300,14 @@ export class HostShutdown {
             );
             if (JSON.stringify(observed) !== JSON.stringify(expected))
               throw new ShutdownRefusal('changed');
+            // Stopping a huddle may stop the agents it spawned through its cleanup, which
+            // checks no consent. A spawned agent working without consent keeps it running.
+            for (const spawned of this.deps.spawned(current.runtime_id)) {
+              const session = this.deps.session(spawned);
+              if (!session) throw new ShutdownRefusal('unavailable');
+              if (shutdownWorking(session) && !attempt.consented.has(spawned))
+                throw new ShutdownRefusal('unconsented_work');
+            }
           });
         } else {
           await this.deps.controls.stop(expected.session, authorised, (state) => {
@@ -366,6 +388,12 @@ export class HostShutdown {
     // The channel may have closed, or abandon arrived, during the drain. Both lift
     // the fence as they happen. This repeats it for a daemon that began closing.
     if (this.closing) this.lift(attempt);
+  }
+
+  private cancel(attempt: Attempt): void {
+    if (attempt.cancelled) return;
+    attempt.cancelled = true;
+    this.announce(() => this.deps.notify.cancelled(attempt.id));
   }
 
   private lift(attempt: Attempt): void {

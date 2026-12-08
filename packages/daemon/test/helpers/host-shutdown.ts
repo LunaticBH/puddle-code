@@ -97,6 +97,8 @@ export function shutdownFixture(kinds: Kind[]) {
     } as unknown as RuntimeState);
   }
   const requested = new Set<string>();
+  /** Live agent sessions each huddle owner spawned, by the huddle's runtime id. */
+  const spawned = new Map<string, string[]>();
   let live = [...rows];
   const runtimes = {
     live: vi.fn((limit?: number) => live.slice(0, limit)),
@@ -156,6 +158,7 @@ export function shutdownFixture(kinds: Kind[]) {
     states,
     huddles,
     requested,
+    spawned,
     runtimes,
     inspect,
     huddleInspect,
