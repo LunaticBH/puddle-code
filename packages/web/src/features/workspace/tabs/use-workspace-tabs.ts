@@ -6,7 +6,7 @@ import { huddleSourcePaths } from '@puddle/shared';
 import { tabKind } from '../../editor/tabs/editor-tabs';
 import { wsManager } from '../../../lib/transport/ws';
 import { rememberClosedTab, takeClosedTab } from './closed-tabs';
-import { pendingOpenOptions, type PendingOpen } from './pending-open';
+import { pendingOpenOptions, takePendingOpen, type PendingOpen } from './pending-open';
 import {
   allLeaves,
   findLeaf,
@@ -197,13 +197,18 @@ export function useWorkspaceTabs({
     justClosedActive.current = null;
     // A gesture that had to cross projects to reach its layout (see
     // `pendingOpen`) says how the tab lands; any other navigation is a plain
-    // single click. One navigation consumes the intent whether it matched or not,
-    // so a stale one cannot pin a later open.
-    const intent = pendingOpen.current;
-    pendingOpen.current = null;
+    // single click. An intent for this session waits until the session is in the
+    // list (a new chat navigates before the refetch lands); any other navigation
+    // drops it, so a stale one cannot pin a later open.
     // Single-click navigation opens the session as an ephemeral preview tab
     // (VSCode-style); double-clicking its tab promotes it to permanent.
     const selected = tabSessions.find((session) => session.id === activeSessionId);
+    const { use: intent, keep } = takePendingOpen(
+      pendingOpen.current,
+      activeSessionId,
+      selected !== undefined,
+    );
+    pendingOpen.current = keep;
     if (!selected || (selected.kind === 'huddle' && !huddleShellSupported())) return;
     // A native switch into another project's layout lands here with its view.
     layoutRef.current.ensureSession(selected, pendingOpenOptions(intent, activeSessionId));

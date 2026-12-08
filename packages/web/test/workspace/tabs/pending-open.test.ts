@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { pendingOpenOptions } from '../../../src/features/workspace/tabs/pending-open';
+import {
+  pendingOpenOptions,
+  takePendingOpen,
+} from '../../../src/features/workspace/tabs/pending-open';
+
+describe('takePendingOpen', () => {
+  const created = { session: 's1', pin: false, view: { stored: 'chat' as const } };
+
+  it('holds the intent while its own session has not reached the list yet', () => {
+    // A new chat navigates before the refetched session list contains it.
+    expect(takePendingOpen(created, 's1', false)).toEqual({ use: null, keep: created });
+  });
+
+  it('uses the intent once its session is present', () => {
+    expect(takePendingOpen(created, 's1', true)).toEqual({ use: created, keep: null });
+  });
+
+  it('drops an intent on a navigation to any other session', () => {
+    expect(takePendingOpen(created, 's2', true)).toEqual({ use: created, keep: null });
+    expect(takePendingOpen(created, 's2', false)).toEqual({ use: created, keep: null });
+    expect(pendingOpenOptions(takePendingOpen(created, 's2', true).use, 's2')).toEqual({
+      preview: true,
+    });
+  });
+
+  it('passes an empty intent through', () => {
+    expect(takePendingOpen(null, 's1', false)).toEqual({ use: null, keep: null });
+  });
+});
 
 describe('pendingOpenOptions', () => {
   it('opens a plain navigation as a preview without touching the view', () => {
