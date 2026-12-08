@@ -120,9 +120,13 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    whose pipe is held by a server it cannot reach (typically an elevated supervisor) leaves the home
    to it. It restarts the connector with the same backoff, and after giving up waits until remote
    access is enabled again. Starts go task → WMI `Win32_Process.Create` (which escapes the caller's
-   job object) → a detached child (local only); a task run Task Scheduler refuses (no desktop
-   session) counts as not run, so WMI follows at once. A start whose outcome is uncertain (the task
-   ran or WMI answered, but no supervisor came up) stops there and is never retried.
+   job object) → a detached child (local only). Only a definite non-run moves on: a task that was
+   never started (absent, disabled or another account's, or a read before `Start-ScheduledTask`
+   failed), or a run Task Scheduler refused (no desktop session, a new `LastRunTime` with result
+   0x800710E0 or 0x800704DD); for WMI only a non-zero `Win32_Process.Create` return value with no
+   exception. A start whose outcome is uncertain (the task ran, was started but still Ready or
+   Queued at the deadline, or a read after the start threw; an exception from the WMI call; or no
+   supervisor came up) stops there and is never retried.
    `host-update.mjs --start-daemon` needs one of the two markers below and takes the POSIX helper's
    claims, the install lock and its fences. It sends one `start-daemon` to a supervisor that reports
    its daemon stopped, or makes one start in this order when no supervisor runs. Managed host

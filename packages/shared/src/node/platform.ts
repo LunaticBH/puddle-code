@@ -67,6 +67,7 @@ export {
 } from './windows-process-table.js';
 export {
   createWindowsProcess,
+  WindowsProcessCreateError,
   registerWindowsTask,
   runWindowsPowerShell,
   startWindowsTask,

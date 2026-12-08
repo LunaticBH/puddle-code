@@ -31,6 +31,7 @@ import {
 import type { SupervisorAnswer } from '../../src/node/windows-supervision.js';
 import {
   runWindowsPowerShell,
+  WindowsProcessCreateError,
   windowsTaskXml,
   type PowerShellRunner,
 } from '../../src/node/windows-tasks.js';
@@ -320,8 +321,11 @@ describe('the start order', () => {
     upAfter?: 'task' | 'process' | 'detached' | 'never';
     /** The task script's report; null: PowerShell reports nothing. */
     task?: object | null;
-    /** WMI: refused (Win32_Process.Create failed) or lost (PowerShell reported nothing). */
-    wmi?: 'refused' | 'lost';
+    /**
+     * WMI: refused (Win32_Process.Create returned a failure), lost (PowerShell
+     * reported nothing) or thrown (PowerShell reported an exception from the call).
+     */
+    wmi?: 'refused' | 'lost' | 'thrown';
     spawnError?: boolean;
   }
 
@@ -342,7 +346,8 @@ describe('the start order', () => {
       if ('PUDDLE_PROCESS_COMMAND' in env) throw new Error('WMI goes through createProcess here');
       events.push(`task ${env.PUDDLE_TASK_NAME}`);
       if (scenario.task === null) return { code: 1, stdout: '', stderr: 'timed out' };
-      const reply = scenario.task ?? { ran: false, state: 'ready', error: '' };
+      // By default a task that is not registered: Start-ScheduledTask is never called.
+      const reply = scenario.task ?? { ran: false, state: 'absent', error: '' };
       if ((reply as { ran?: boolean }).ran) started = 'task';
       return { code: 0, stdout: JSON.stringify(reply), stderr: '' };
     };
@@ -350,7 +355,15 @@ describe('the start order', () => {
       events.push(`wmi ${commandLine} in ${directory}`);
       if (scenario.wmi === 'lost') throw new Error('Windows PowerShell could not run (timeout)');
       if (scenario.wmi === 'refused')
-        throw new Error('WMI could not create the process (Win32_Process.Create returned 2)');
+        throw new WindowsProcessCreateError(
+          'WMI could not create the process (Win32_Process.Create returned 2)',
+          true,
+        );
+      if (scenario.wmi === 'thrown')
+        throw new WindowsProcessCreateError(
+          'WMI could not create the process (The WS-Management service cannot process the request)',
+          false,
+        );
       started = 'process';
       return 77;
     };
@@ -403,7 +416,14 @@ describe('the start order', () => {
     expect(task.events).toEqual([`task ${supervisorTaskName(task.home)}`]);
     // A run refused for lack of a desktop session counts as not run.
     const wmi = run({
-      task: { ran: false, state: 'ready', lastResult: 0x800710e0, error: '' },
+      task: {
+        ran: false,
+        invoked: true,
+        runRefused: true,
+        state: 'ready',
+        lastResult: 0x800710e0,
+        error: '',
+      },
       upAfter: 'process',
     });
     expect(await wmi.outcome).toBe('process');
@@ -413,6 +433,35 @@ describe('the start order', () => {
     ]);
     // WMI always starts the windowless launcher, never node.exe.
     expect(wmi.events[1]).toMatch(/^wmi "[^"]*\\bin\\current\\bin\\puddle-hidden\.exe" /);
+  });
+
+  it('falls through to WMI only after a start that definitely did not run the task', async () => {
+    // Start-ScheduledTask never called: not registered, disabled, another account's.
+    for (const task of [
+      { ran: false, state: 'absent', error: '' },
+      { ran: false, state: 'Disabled', error: '' },
+      {
+        ran: false,
+        state: 'Ready',
+        error: 'a scheduled task of this name runs as another account',
+      },
+    ]) {
+      const wmi = run({ task, upAfter: 'process' });
+      expect(await wmi.outcome).toBe('process');
+      expect(wmi.events).toHaveLength(2);
+    }
+    // Started, but no run and no refusal by the deadline, or a read after the start threw.
+    for (const task of [
+      { ran: false, invoked: true, state: 'Ready', error: '' },
+      { ran: false, invoked: true, state: 'Queued', error: '' },
+      { ran: false, invoked: true, state: 'Running', error: '' },
+      { ran: false, invoked: true, state: 'Ready', lastResult: 0, error: '' },
+      { ran: false, invoked: true, state: 'Ready', error: 'The RPC server is unavailable.' },
+    ]) {
+      const uncertain = run({ task, upAfter: 'process' }, { detached: true });
+      await expect(uncertain.outcome).rejects.toMatchObject({ reason: 'uncertain' });
+      expect(uncertain.events).toHaveLength(1);
+    }
   });
 
   it('skips the task for a detached marker and for a home Task Scheduler cannot start', async () => {
@@ -434,6 +483,23 @@ describe('the start order', () => {
     const wmiLost = run({ wmi: 'lost', upAfter: 'detached' }, { detached: true });
     await expect(wmiLost.outcome).rejects.toMatchObject({ reason: 'uncertain' });
     expect(wmiLost.events).toHaveLength(2);
+    // An exception from the call, or a bare failure without the refusal mark, may
+    // have created the process: no detached child is started beside it.
+    const wmiThrown = run({ wmi: 'thrown', upAfter: 'detached' }, { detached: true });
+    await expect(wmiThrown.outcome).rejects.toMatchObject({ reason: 'uncertain' });
+    expect(wmiThrown.events).toHaveLength(2);
+    expect(wmiThrown.events[1]).toMatch(/^wmi /);
+    const wmiUnmarked = run(
+      { upAfter: 'detached' },
+      {
+        detached: true,
+        createProcess: async () => {
+          throw new Error('WMI could not create the process (Win32_Process.Create returned 2)');
+        },
+      },
+    );
+    await expect(wmiUnmarked.outcome).rejects.toMatchObject({ reason: 'uncertain' });
+    expect(wmiUnmarked.events).toHaveLength(1);
     const wmiSilent = run({ upAfter: 'never' }, { detached: true });
     await expect(wmiSilent.outcome).rejects.toMatchObject({ reason: 'uncertain' });
     expect(wmiSilent.events).toHaveLength(2);

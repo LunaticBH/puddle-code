@@ -186,6 +186,12 @@ const OWNERSHIP = [
  * ERROR_NOT_LOGGED_ON, compared as the unsigned values they are) never
  * counts as one. A run that is just ending (its program exited a moment
  * ago) is waited out first, since IgnoreNew would drop the start.
+ *
+ * `invoked` is set just before Start-ScheduledTask is called, so a failure
+ * from it or after it is told from one before it, and `runRefused` only when
+ * the new run's result is one of the two refusals. Anything else that
+ * reports no run (still Ready or Queued at the deadline, a later read that
+ * threw) may yet have started the task.
  */
 const START = [
   'try {',
@@ -194,6 +200,7 @@ const START = [
   '    Start-Sleep -Milliseconds 200',
   '  }',
   "  $before = (Get-ScheduledTaskInfo -TaskName $name -TaskPath '\\').LastRunTime",
+  '  $out.invoked = $true',
   "  Start-ScheduledTask -TaskName $name -TaskPath '\\'",
   '  $deadline = (Get-Date).AddMilliseconds([int]$env:PUDDLE_TASK_WAIT_MS)',
   '  do {',
@@ -202,6 +209,7 @@ const START = [
   "    if ([string]$task.State -eq 'Running') { $out.ran = $true; break }",
   '    if ($info.LastRunTime -ne $before) {',
   '      $out.ran = @(2147946720, 2147943645) -notcontains [int64]$info.LastTaskResult',
+  '      $out.runRefused = -not $out.ran',
   '      break',
   '    }',
   '    Start-Sleep -Milliseconds 200',
@@ -224,7 +232,7 @@ const START = [
 const REGISTER_SCRIPT = [
   ...PRELUDE,
   ...OWNERSHIP,
-  "$out = @{ registered = $false; disabled = $false; ran = $false; state = 'absent'; error = ''; replaced = 0 }",
+  "$out = @{ registered = $false; disabled = $false; ran = $false; invoked = $false; runRefused = $false; state = 'absent'; error = ''; replaced = 0 }",
   "$existing = Get-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction SilentlyContinue",
   'if ($existing -and -not (Test-OwnTask $existing)) {',
   "  $out.state = [string]$existing.State; $out.error = 'a scheduled task of this name runs as another account'",
@@ -264,7 +272,7 @@ const REGISTER_SCRIPT = [
 const START_SCRIPT = [
   ...PRELUDE,
   ...OWNERSHIP,
-  "$out = @{ ran = $false; state = 'absent'; error = '' }",
+  "$out = @{ ran = $false; invoked = $false; runRefused = $false; state = 'absent'; error = '' }",
   "$existing = Get-ScheduledTask -TaskName $name -TaskPath '\\' -ErrorAction SilentlyContinue",
   'if ($existing -and -not (Test-OwnTask $existing)) {',
   "  $out.state = [string]$existing.State; $out.error = 'a scheduled task of this name runs as another account'",
@@ -385,6 +393,14 @@ export interface WindowsTaskStart {
   state: WindowsTaskState;
   /** Task Scheduler's last result code, when it has one. */
   lastResult?: number;
+  /**
+   * Present once Start-ScheduledTask was called: without it the task was
+   * definitely not started. With it and no `ran`, only `runRefused` makes that
+   * definite.
+   */
+  invoked?: true;
+  /** Present when the run the start made was refused (no desktop session). */
+  runRefused?: true;
   error?: string;
 }
 
@@ -397,6 +413,12 @@ export interface WindowsTaskRegistration extends Partial<WindowsTaskStart> {
 
 /** The one program a task runs, as its definition gives it. */
 export type WindowsTaskAction = Pick<WindowsTaskDefinition, 'command' | 'arguments'>;
+
+/** A start's `invoked` and `runRefused` marks, present only when set. */
+const startMarks = (report: Record<string, unknown>) => ({
+  ...(report.invoked === true ? { invoked: true as const } : {}),
+  ...(report.runRefused === true ? { runRefused: true as const } : {}),
+});
 
 /** The action a script checks a task of the name against, in its environment. */
 const actionEnv = (action: WindowsTaskAction | undefined): Record<string, string> =>
@@ -434,7 +456,7 @@ export async function registerWindowsTask(
     registered: report.registered === true,
     disabled: report.disabled === true,
     ...(opts.start && report.registered === true && report.disabled !== true
-      ? { ran: report.ran === true, state: taskState(report.state) }
+      ? { ran: report.ran === true, state: taskState(report.state), ...startMarks(report) }
       : {}),
     ...(typeof report.lastResult === 'number' ? { lastResult: report.lastResult } : {}),
     ...(error !== undefined ? { error } : {}),
@@ -463,6 +485,7 @@ export async function startWindowsTask(
     ran: report.ran === true,
     state: taskState(report.state),
     ...(typeof report.lastResult === 'number' ? { lastResult: report.lastResult } : {}),
+    ...startMarks(report),
     ...(error !== undefined ? { error } : {}),
   };
 }
@@ -492,9 +515,27 @@ export async function unregisterWindowsTask(
 }
 
 /**
+ * createWindowsProcess's failure when PowerShell reported. `refused` only
+ * when Win32_Process.Create itself returned a failure code and nothing
+ * threw, so no process was created. An exception (a CIM timeout, an RPC or
+ * DCOM disconnect after the call was sent) leaves that unknown.
+ */
+export class WindowsProcessCreateError extends Error {
+  constructor(
+    message: string,
+    readonly refused: boolean,
+  ) {
+    super(message);
+    this.name = 'WindowsProcessCreateError';
+  }
+}
+
+/**
  * Create a process through WMI (see CREATE_PROCESS_SCRIPT); resolves with
- * its pid. `commandLine` is passed to CreateProcess unchanged, so its
- * program path must be absolute and quoted.
+ * its pid. Throws WindowsProcessCreateError when PowerShell reported, and a
+ * plain Error when it could not run or report (a process may exist then).
+ * `commandLine` is passed to CreateProcess unchanged, so its program path
+ * must be absolute and quoted.
  */
 export async function createWindowsProcess(
   commandLine: string,
@@ -508,8 +549,10 @@ export async function createWindowsProcess(
   );
   const error = reportedError(report);
   if (report.code !== 0 || typeof report.pid !== 'number' || report.pid <= 0) {
-    throw new Error(
-      `WMI could not create the process (${error ?? `Win32_Process.Create returned ${String(report.code)}`})`,
+    const code = report.code;
+    throw new WindowsProcessCreateError(
+      `WMI could not create the process (${error ?? `Win32_Process.Create returned ${String(code)}`})`,
+      error === undefined && typeof code === 'number' && Number.isInteger(code) && code > 0,
     );
   }
   return report.pid;

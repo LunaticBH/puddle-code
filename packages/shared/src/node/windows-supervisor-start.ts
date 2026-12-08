@@ -23,6 +23,7 @@ import {
   createWindowsProcess,
   runWindowsPowerShell,
   startWindowsTask,
+  WindowsProcessCreateError,
   type PowerShellRunner,
   type WindowsTaskOptions,
   type WindowsTaskStart,
@@ -92,7 +93,8 @@ function testPowerShell(mode: SupervisionTestMode): PowerShellRunner {
     }
     const reply =
       'PUDDLE_PROCESS_COMMAND' in env
-        ? { code: 2, pid: 0, error: 'WMI is refused in tests' }
+        ? // Win32_Process.Create's own refusal (2, access denied), which creates nothing.
+          { code: 2, pid: 0, error: '' }
         : { ran: false, state: 'absent', error: 'Task Scheduler is refused in tests' };
     return { code: 0, stdout: JSON.stringify(reply), stderr: '' };
   };
@@ -189,11 +191,14 @@ function notRun(started: WindowsTaskStart): string {
 }
 
 /**
- * createWindowsProcess's refusal when WMI answered (Win32_Process.Create
- * returned a failure, so nothing was created), as against PowerShell that
- * could not run or report, after which a process may exist.
+ * Whether a start of the task definitely did not run it: Start-ScheduledTask
+ * was never called (an absent, disabled or foreign task, or a read before
+ * it failed), or the run it made was refused for lack of a desktop session.
+ * Anything else that reports no run (Ready or Queued at the deadline, a read
+ * after the start that threw) may yet start the supervisor.
  */
-const WMI_REFUSED = 'WMI could not create the process';
+const definitelyNotRun = (started: WindowsTaskStart) =>
+  !started.ran && (started.invoked !== true || started.runRefused === true);
 
 /**
  * Start the home's supervisor unless one answers: through its logon task
@@ -248,6 +253,11 @@ export async function startWindowsSupervisor(
         'the scheduled task ran, but its supervisor did not answer in time',
       );
     }
+    if (!definitelyNotRun(started))
+      throw new SupervisorStartError(
+        'uncertain',
+        `the scheduled task was started and may still run (${notRun(started)})`,
+      );
     log(`the scheduled task did not run (${notRun(started)}); starting the supervisor through WMI`);
   }
   const directory = opts.workingDirectory ?? homedir();
@@ -259,7 +269,9 @@ export async function startWindowsSupervisor(
     );
   } catch (err) {
     const message = (err as Error).message;
-    if (!message.startsWith(WMI_REFUSED))
+    // Only Win32_Process.Create's own failure code, with nothing thrown,
+    // proves that no process was created.
+    if (!(err instanceof WindowsProcessCreateError && err.refused))
       throw new SupervisorStartError(
         'uncertain',
         `WMI may have started the supervisor (${message})`,

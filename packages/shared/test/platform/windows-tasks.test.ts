@@ -7,6 +7,7 @@ import {
   startWindowsTask,
   unregisterWindowsTask,
   WINDOWS_TASK_SCRIPTS,
+  WindowsProcessCreateError,
   windowsTaskState,
   windowsTaskXml,
   type PowerShellRunner,
@@ -202,6 +203,82 @@ describe('Task Scheduler through PowerShell', () => {
       'Win32_Process.Create returned 2',
     );
   });
+
+  it('marks as refused only a failure code Win32_Process.Create returned without an exception', async () => {
+    const failure = async (reply: object) => {
+      const { runner } = fakePowerShell(() => reply);
+      return createWindowsProcess('"C:\\a.exe"', 'C:\\', { powershell: runner }).then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+    };
+    expect(await failure({ code: 2, pid: 0, error: '' })).toMatchObject({
+      name: 'WindowsProcessCreateError',
+      refused: true,
+    });
+    // The call threw after it may have been sent (a CIM timeout, an RPC disconnect).
+    const thrown = await failure({
+      code: -1,
+      pid: 0,
+      error: 'The WS-Management service cannot process the request',
+    });
+    expect(thrown).toBeInstanceOf(WindowsProcessCreateError);
+    expect(thrown).toMatchObject({ refused: false });
+    expect((thrown as Error).message).toBe(
+      'WMI could not create the process (The WS-Management service cannot process the request)',
+    );
+    expect(await failure({ code: 0, pid: 0, error: '' })).toMatchObject({ refused: false });
+    // PowerShell reported nothing: not a WindowsProcessCreateError at all.
+    const { runner: silent } = fakePowerShell(() => 'not json');
+    const lost = await createWindowsProcess('"C:\\a.exe"', 'C:\\', { powershell: silent }).catch(
+      (err: unknown) => err,
+    );
+    expect(lost).toBeInstanceOf(Error);
+    expect(lost).not.toBeInstanceOf(WindowsProcessCreateError);
+  });
+
+  it('reports whether a start called Start-ScheduledTask and whether its run was refused', async () => {
+    const start = async (reply: object) => {
+      const { runner } = fakePowerShell(() => reply);
+      return startWindowsTask('t', { powershell: runner });
+    };
+    expect(await start({ ran: false, invoked: false, runRefused: false, state: 'Ready' })).toEqual({
+      ran: false,
+      state: 'ready',
+    });
+    expect(
+      await start({ ran: false, invoked: true, runRefused: true, state: 'Ready', lastResult: 1 }),
+    ).toEqual({ ran: false, state: 'ready', lastResult: 1, invoked: true, runRefused: true });
+    expect(await start({ ran: false, invoked: true, runRefused: false, state: 'Queued' })).toEqual({
+      ran: false,
+      state: 'queued',
+      invoked: true,
+    });
+    const { runner } = fakePowerShell(() => ({
+      registered: true,
+      disabled: false,
+      ran: false,
+      invoked: true,
+      runRefused: true,
+      state: 'Ready',
+      error: '',
+    }));
+    expect(await registerWindowsTask('t', '<Task/>', { powershell: runner, start: true })).toEqual({
+      registered: true,
+      disabled: false,
+      ran: false,
+      state: 'ready',
+      invoked: true,
+      runRefused: true,
+    });
+    for (const script of [WINDOWS_TASK_SCRIPTS.start, WINDOWS_TASK_SCRIPTS.register]) {
+      // Marked before the call, so a failure from it is never read as not started.
+      const marked = script.indexOf('$out.invoked = $true');
+      expect(marked).toBeGreaterThan(-1);
+      expect(marked).toBeLessThan(script.indexOf('Start-ScheduledTask -TaskName'));
+      expect(script).toContain('$out.runRefused = -not $out.ran');
+    }
+  });
 });
 
 /**
@@ -393,7 +470,12 @@ describe.runIf(process.platform === 'win32')(
       expect(me).toMatch(/^S-1-5-/);
       const ran = await run(WINDOWS_TASK_SCRIPTS.start, { tasks: [task()], runs: true });
       expect(ran.calls).toEqual(['start Puddle 0123456789abcdef']);
-      expect(ran.report).toMatchObject({ ran: true, state: 'Running' });
+      expect(ran.report).toMatchObject({
+        ran: true,
+        invoked: true,
+        runRefused: false,
+        state: 'Running',
+      });
       // Without a desktop session the run is refused, yet LastRunTime moves on.
       for (const refusal of [0x800710e0, 0x800704dd]) {
         const refused = await run(WINDOWS_TASK_SCRIPTS.start, {
@@ -401,11 +483,17 @@ describe.runIf(process.platform === 'win32')(
           result: refusal,
         });
         expect(refused.calls).toEqual(['start Puddle 0123456789abcdef']);
-        expect(refused.report).toMatchObject({ ran: false, state: 'Ready', lastResult: refusal });
+        expect(refused.report).toMatchObject({
+          ran: false,
+          invoked: true,
+          runRefused: true,
+          state: 'Ready',
+          lastResult: refusal,
+        });
       }
       // A run that launched and has already ended still ran.
       const ended = await run(WINDOWS_TASK_SCRIPTS.start, { tasks: [task()], result: 1 });
-      expect(ended.report).toMatchObject({ ran: true, lastResult: 1 });
+      expect(ended.report).toMatchObject({ ran: true, runRefused: false, lastResult: 1 });
     }, 240_000);
 
     it('never starts or adopts a task of the name another account owns or that runs another programme', async () => {
@@ -416,6 +504,7 @@ describe.runIf(process.platform === 'win32')(
       expect(foreign.calls).toEqual([]);
       expect(foreign.report).toMatchObject({
         ran: false,
+        invoked: false,
         error: expect.stringMatching(/another account/),
       });
       const other = await run(WINDOWS_TASK_SCRIPTS.start, {
@@ -425,6 +514,7 @@ describe.runIf(process.platform === 'win32')(
       expect(other.calls).toEqual([]);
       expect(other.report).toMatchObject({
         ran: false,
+        invoked: false,
         error: expect.stringMatching(/another programme/),
       });
 
