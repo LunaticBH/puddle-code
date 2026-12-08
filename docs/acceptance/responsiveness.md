@@ -8,7 +8,7 @@ The plan is `docs/roadmap/responsiveness.md`. This file records what was built, 
 | --- | --- | --- |
 | L1 overlay paint and motion | built, review fixes in, checked in the preview | not timed in a real browser or a release build |
 | L2 account usage answers at once | built, checked in tests and the preview, review fixes applied | protocol 28.56. Continue target selection still waits on the probe (see the roadmap's Deviations) |
-| L3 one login check per account | not started | |
+| L3 one login check per account | built, checked in tests and the preview | no wire change. Continue target selection still checks live (see the roadmap's Deviations) |
 | L4 focus and the shell | not started | |
 | L5 dialogs that open at once | not started | |
 | L6 no pause and no blocked loop | not started | |
@@ -126,11 +126,37 @@ Four findings from an independent review, all fixed with a test that failed firs
 
 The kept budget case after the fixes: 31 12 12 12 12 12 12 12 12 11 ms for the ten reads, one probe. `profile-usage.mjs` measured the popover at 378, 378 and 378 px in light and in dark. Screenshots read: "Reading usage" in the reserved lines before, the token totals, context bar and three window bars after, "Add account" at the same height. Rerun and passing: daemon `background-refresh`, `usage-refresh`, `account-usage-route`, `accounts-routes`, `observations`, `db.test`, `agent-not-installed`, `claude-parity` and `usage-access`. Shared `account-usage`. Web `usage-row`. `S typecheck` and `S lint` exit 0.
 
+### L3 (2026-12-08)
+
+The kept check is the case "answers a second read within the minute at once, with a slow login check" in `packages/daemon/test/http/parity-routes.test.ts`. It reads the parity report twice for two Claude accounts, 30 s apart on the injected clock, with a fake `claude` on a PATH without the real one whose `auth status` sleeps 2 s. It asserts the second read under 200 ms, one `auth status` and one `claude -p /usage` per account, and prints the times. Milliseconds:
+
+| build | first read | second read |
+| --- | --- | --- |
+| before (`parity.ts` at 743b42e6, same test) | 2054 | 2008, and the case failed |
+| after, first run | 2021 | 1 |
+| after, second run | 2020 | 2 |
+
+The first read stays about 2 s: it asks each account once, both at the same time, as before.
+
+Where the answer is cleared, each with a test that failed before the clear existed:
+
+- A login terminal exit, with code 0 or not: `AccountObservations.exited` (`agents/accounts/observations.ts`). Test: `observations.test.ts`, "clears the kept login answer on every login terminal exit for that account".
+- A change to or removal of the account: `PATCH` and `DELETE /api/accounts/:id` (`http/routes/accounts.ts`). Test: `accounts-routes.test.ts`, "clears the answer when the account is changed or removed".
+- A stored login flag that turns false: the `onLoggedInChanged` handler in `daemon.ts` calls `LoginAnswers.flagChanged`. The method has a unit test. The wiring in `daemon.ts` has none.
+- A launch that fails: `SessionService.spawnAgent` (`sessions/service.ts`), which every create, resume, move and hand-off launch goes through. Test: `login-guard.test.ts`, "clears the answer when a launch fails, so the next launch checks again", with the launch refused by its storage admission.
+
+Other cases. `login-answers.test.ts` (11 cases, injected clock): a positive answer kept for 60 s and asked again at 60 s, negative and failed checks never kept, one run per account and kind, a clear dropping a result in flight and the next run waiting for it, a reused row id never answered, the bound of 128. `parity-routes.test.ts`: two reads within a minute start one `auth status` per account and a third past the minute starts one more, a negative answer is asked again, a cleared account is asked again, the connectors check shares the parity answer, the usage read starts while the login check runs for an account stored as logged in (the fake's `auth status` waits for the usage read to start), and fresh live windows start no usage read. `login-guard.test.ts` (5 cases, fake `claude` run by its absolute path, counted through a file): a create, a second create and a resume within the minute start one `auth status`, a fresh subscription answer starts none, a cleared answer is asked again and a logged-out account is refused with 409 before any session row or worktree exists, and a negative answer is asked again.
+
+`packages/web/test/settings/parity-merge.test.ts` covers folding an Apply, adopt or reset reply into the report and the replies that fall back to a read. `profile-parity.mjs` (in `test:preview`) now asserts that "Use shared", "Make this the shared version" and "Apply shared config" read the report no more: one read on open, one after the refused adopt and one on Refresh, three in all, where the old code read six times. Against the old mutation code the script fails at its first new step, as the item stays in the list after "Use shared". It passes with the change.
+
+Neighbours rerun and passing: daemon `claude-parity`, `agent-not-installed`, `account-usage-route`, `sessions/migration/service`, `sessions/runtime/service`, `auto-continue-owner` and `integration/e2e.test.ts`. Web `parity` and `parity-queries`. `S typecheck` and `S lint` exit 0.
+
 ## Not tested
 
 - Nothing has been timed against a real daemon, in the owner's browser, in the desktop app or on a release build.
 - L1: the remote app was not looked at. The whole `test:preview` chain was not run: it stops at `browser.mjs`, its first script after `perf-popups.mjs`, as it did before L1 (see the roadmap's Deviations). The cause of the Settings dialog's occasional dropped frame was not found. The host accent in the chat screenshots was applied with the app's own palette function in the fixtures, not through the host settings.
 - L2: no real `claude` was run, so the probe's output and timing against a real account were not seen. The account change event was sent by the fixture, not by a daemon over a socket. The Settings accounts rows were not changed: they show the parity report (L3), not the usage query, which only the profile popover reads. The remote app does not read account usage, as the route stays denied to remote leases.
 - L2 review fixes: the `loginRenewed` wiring in `daemon.ts` is not covered by a test, only the observation that reports it and the handler it reuses. A same-subscription re-login was not run with a real `claude`. The drained probe was checked with the provider-neutral cache, not with a real `claude` process.
+- L3: no real `claude` was run. The time a create, resume or move saves was not measured: the guard tests count `auth status` starts, not milliseconds. The `onLoggedInChanged` wiring in `daemon.ts` is not covered by a test, only `flagChanged` and the handler it sits beside. A move between accounts was not run through the guard test, only create and resume. It reaches the same `assertLoggedIn` and `spawnAgent`. No screenshots were taken: the panel's look did not change, and `profile-parity.mjs` checks its contrast in both themes as before.
 - The owner's report came from a machine with about 88 percent of its memory committed. That state was not reproduced for the baseline, which ran on a quiet machine.
 - Whether the lag the owner saw came mostly from the dialog paint, from the reads that wait on `claude`, or from the machine is not known. The baseline shows the first two are real. It does not rank them on his machine.
