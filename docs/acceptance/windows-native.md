@@ -3495,3 +3495,57 @@ files, passed in two parts (263 tests with 2 skipped, and 263). The connector li
 tests). Both e2e files, `windows-local.test.ts` and `windows-removal.test.ts`, passed. No process
 naming a scratch directory was left after any run, and the window watcher log still holds only
 its first line. Nothing ran on Linux or macOS. No real task was exported, deleted or registered.
+
+### S4-12 Updates on Windows hosts: refusals and a quiescent stopped-host upgrade
+
+Built at `89dfe3d9` and `be53296a`. `puddle upgrade daemon[@version]` on a local Windows home now
+takes `windowsOps.quiescentUpgrade`. The host platform chooses it before any coordinator call, never
+as a fallback. An installed daemon that is not running is started once and must prove its pipe. The
+upgrade then requires a proven host pipe, authenticated inspection with no live session, a
+supervisor whose `runtimes` lists no owner starting, running or stopping, a supervised daemon and
+no removal fence, `updates\operations.json` or `installation\removal\restore.json`. Under the
+install lock it stages the new generation with its receipt and smoke test. It checks the release's
+`database_schema_version` against the home's schema, read from the SQLite header and WAL without
+opening the database. It sends `stop-daemon` once and waits for the pipe to close. It rechecks the
+generation, the owners and the exact schema, then selects the runtime and the daemon. It releases
+the lock and starts the daemon once through the pinned `--start-daemon`, which must answer the new
+release. An uncertain stop or start is not repeated. A refusal after the stop starts the unchanged
+daemon once. The old generation is kept, and `docs/windows.md` describes the manual return to it.
+`puddle upgrade runtime`, `puddle install runtime`, managed host component updates and `puddle
+updates --continue`, `--recover` and `--cancel` refuse a Windows host before any contact. `puddle
+updates` says managed updates are unavailable. An approved launch upgrade now takes the same path,
+and a bare `puddle upgrade` reads the local Windows home. No wire change.
+
+Run on this Windows 11 machine (x64, Node 24.14.1):
+
+- `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. The shared project passed (547 tests, 16
+  skipped).
+- The daemon list passed in three parts: 883 tests with 40 skipped, 1018 with 14 skipped, and 843
+  with 48 skipped.
+- The CLI list, now 62 files, passed in two parts: 284 tests with 2 skipped, and 300. Its new files
+  are `windows-upgrade.test.ts` (the decision table on every OS: live sessions and owners, records,
+  refused and uncertain stops, an uncertain start not retried, the schema ceiling before and after
+  the stop), `windows-upgrade-routing.test.ts` (every OS: the Windows choice comes before any
+  inspection, a POSIX coordinator failure never reaches bootstrap, and every managed entry point
+  refuses), `sqlite-schema.test.ts` (every OS, on databases built by the daemon's `openDatabase`)
+  and `windows-upgrade-home.test.ts` (Windows only: the real lock and junctions in temporary homes
+  with a fake supervisor and pipe). S4-1's upgrade snapshot is unchanged.
+- The connector list passed (52 tests).
+- The e2e list, now with `windows-upgrade.test.ts`, passed. The new e2e installs development zip
+  0.5.11 in a temporary home and starts a terminal owner. The upgrade to development zip 0.5.12 is
+  refused and nothing changes. After the owner ends, the upgrade selects 0.5.12 and keeps 0.5.11,
+  `/api/version` answers 0.5.12 and a new owner runs from the new runtime generation. It passed three
+  times, in about 75 s each. No process naming a scratch directory was left, and the window watcher
+  log still holds only its first line.
+
+Not verified: nothing ran on Linux or macOS for this entry. No real scheduled task was involved,
+since the e2e home is `detached`. No release was downloaded: both zips are local development builds,
+and an `http` archive is refused. `packages/cli/test/installation/upgrade.test.ts` still fails five
+cases on Windows with a real `LocalTransport`. They failed before S4-12 and the file is not in the
+Windows list. The manual return to a retained generation was not exercised.
+
+Manual steps left: on a real installed home with a logon task and the watcher on, run `puddle
+upgrade daemon@<newer>` with a session open and check the refusal, then with no sessions and check
+that the task still starts the new daemon at the next logon. Approve an upgrade from `puddle launch`
+against an older daemon. Follow `docs/windows.md` to return to the kept generation and check that
+the old daemon starts.
