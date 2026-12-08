@@ -423,7 +423,9 @@
 // `shutdown`, answered with an optional `proof`; Windows daemons stop on `shutdown`
 // (`shutting_down`), POSIX daemons answer it `invalid_control`.
 // 28.63: local/SSH view=list on the repo worktrees route, the lean list without git status.
-export const PROTOCOL_VERSION = { major: 28, minor: 63 } as const;
+// 28.64: Shut down on a native Windows host: the frontend's `windows` stop kind and optional
+// `windows_start`, and the selected helper's Windows supervisor values and `stop-supervisor`.
+export const PROTOCOL_VERSION = { major: 28, minor: 64 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

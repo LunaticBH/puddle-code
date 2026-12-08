@@ -74,6 +74,20 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.64** adds the shapes for Shut down on a native Windows host (shut down
+P5). `frontendDaemonStopSchema` gains `windows`, and `frontendShutdownReviewSchema` gains an
+optional `windows_start`, `sign_in` or `launch`: what starts Puddle again once the home's
+resident supervisor has exited. Both travel only between a CLI and the web assets that CLI
+serves, so no older peer parses them. The selected helper's private output gains the
+supervisor values `windows_task` and `windows_detached`, the action `stop-supervisor` and a
+bound of four actions. Only the CLI parses it, and a CLI older than 28.64 never runs the
+helper's shut down verbs on a Windows host, while a POSIX helper never sends the new values.
+The daemon's own review (`hostShutdownReviewSchema`, sent over host control) does not change:
+a CLI from 28.57 parses it with a strict enum, so a Windows daemon still reports its
+supervisor as `unknown` there. The supervisor's pipe contract does not change either. A
+client checks `WINDOWS_SHUTDOWN_FEATURE` (28.64) against the selected release before it runs
+the Windows verbs. No runtime, database or remote-framing version changes.
+
 The entry 28.63 carried the number 28.58 on the chat-mode branch before the two lines of
 work were joined, and no release was published with it.
 

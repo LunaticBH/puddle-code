@@ -6,6 +6,13 @@ import { HOST_REMOVAL_RUNTIME_LIMIT } from '../../installation/removal/runtime.j
 /** Application 28.57 introduced the reviewed host Shut down action. */
 export const HOST_SHUTDOWN_FEATURE = { major: 28, minor: 57 } as const;
 
+/**
+ * Application 28.64 introduced Shut down on a native Windows host: the frontend's
+ * `windows` stop kind and the selected helper's Windows verbs. The daemon's own review
+ * is unchanged, so a Windows daemon still reports its supervisor as `unknown` there.
+ */
+export const WINDOWS_SHUTDOWN_FEATURE = { major: 28, minor: 64 } as const;
+
 /** Why a live owner cannot be stopped as reviewed. It is retained, never killed. */
 export const hostShutdownBlockerSchema = z.enum([
   'unavailable',
@@ -129,13 +136,27 @@ export const hostShutdownControlResponseSchema = z.strictObject({
 /**
  * How this frontend can stop the daemon after its sessions. `detached` is a daemon that no
  * service manager supervises (an installer `nohup` marker): it is asked to exit on the
- * attempt's own channel and started again by the next explicit start.
+ * attempt's own channel and started again by the next explicit start. `windows` (28.64) is
+ * a local Windows home's resident supervisor, which stops its connector and daemon and then
+ * exits itself. It travels only between a CLI and the web assets that CLI serves.
  */
-export const frontendDaemonStopSchema = z.enum(['service', 'attached', 'detached', 'unsupported']);
+export const frontendDaemonStopSchema = z.enum([
+  'service',
+  'attached',
+  'detached',
+  'windows',
+  'unsupported',
+]);
 
 export const frontendShutdownReviewSchema = z.strictObject({
   ...hostShutdownReviewSchema.shape,
   daemon_stop: frontendDaemonStopSchema,
+  /**
+   * 28.64, with `windows` only: what starts Puddle again after the supervisor exits. The
+   * home's logon task at the next Windows sign-in (`sign_in`), or nothing until Puddle is
+   * opened (`launch`). It comes from the selected helper, never from the daemon's review.
+   */
+  windows_start: z.enum(['sign_in', 'launch']).optional(),
 });
 
 export const frontendShutdownQuerySchema = z.strictObject({ attempt: z.uuid().optional() });
@@ -213,10 +234,12 @@ const helperRefusal = z.enum([
   'service_unknown',
 ]);
 
+/** `stop-supervisor` (28.64) is a Windows home's resident supervisor's own `shutdown`. */
 export const hostShutdownServiceActionSchema = z.enum([
   'stop-connector',
   'stop-daemon',
   'restore-connector',
+  'stop-supervisor',
 ]);
 
 /**
@@ -226,7 +249,16 @@ export const hostShutdownServiceActionSchema = z.enum([
 export const hostShutdownServicesResultSchema = z.strictObject({
   attempt_id: z.uuid(),
   refusal: helperRefusal.nullable(),
-  supervisor: z.enum(['systemd', 'launchd', 'nohup', 'none', 'unknown']),
+  /** `windows_task` and `windows_detached` (28.64): a Windows home's installer marker. */
+  supervisor: z.enum([
+    'systemd',
+    'launchd',
+    'nohup',
+    'none',
+    'windows_task',
+    'windows_detached',
+    'unknown',
+  ]),
   /** Whether this attempt's journal exists. A lost reply is observed through it. */
   journal: z.enum(['absent', 'present']),
   /** The journal's states: `skipped` was recorded as unnecessary and never dispatched. */
@@ -237,7 +269,7 @@ export const hostShutdownServicesResultSchema = z.strictObject({
         state: z.enum(['planned', 'started', 'finished', 'skipped']),
       }),
     )
-    .max(3),
+    .max(4),
   connector: z.enum(['absent', 'running', 'stopped', 'unconfirmed', 'unknown']),
   daemon: z.enum(['running', 'stopped', 'unconfirmed', 'unknown']),
 });

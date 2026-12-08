@@ -8,8 +8,9 @@ import {
 } from '../src/index.js';
 
 describe('the lean worktree list (28.63)', () => {
-  it('declares protocol 28.63 and the feature floor', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 63 });
+  it('declares the feature floor at 28.63, which the current protocol supports', () => {
+    // The current number itself is pinned once, in api.test.ts, and moves with each bump.
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, REPO_WORKTREE_LIST_FEATURE)).toBe(true);
     expect(REPO_WORKTREE_LIST_FEATURE).toEqual({ major: 28, minor: 63 });
     expect(supportsApplicationFeature({ major: 28, minor: 57 }, REPO_WORKTREE_LIST_FEATURE)).toBe(
       false,

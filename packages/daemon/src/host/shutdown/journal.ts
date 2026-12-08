@@ -35,7 +35,8 @@ export const shutdownJournalSchema = z
     actions: z
       .array(
         z.strictObject({
-          action: hostShutdownServiceActionSchema,
+          // `stop-supervisor` (28.64) belongs to Windows journals only.
+          action: hostShutdownServiceActionSchema.exclude(['stop-supervisor']),
           state: z.enum(['planned', 'started', 'finished', 'skipped']),
         }),
       )

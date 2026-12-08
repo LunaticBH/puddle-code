@@ -9,6 +9,7 @@ import {
   frontendShutdownRequestSchema,
   frontendShutdownReviewSchema,
   frontendStatusSchema,
+  HOST_SHUTDOWN_FEATURE,
   hostMaintenanceCommandSchema,
   hostShutdownCommandSchema,
   hostShutdownReplySchema,
@@ -16,6 +17,9 @@ import {
   hostShutdownReviewSchema,
   hostShutdownServicesResultSchema,
   onlineHostUpdateRequestSchema,
+  PROTOCOL_VERSION,
+  supportsApplicationFeature,
+  WINDOWS_SHUTDOWN_FEATURE,
   wsServerMessageSchema,
   type HostShutdownReview,
 } from '../src/index.js';
@@ -296,10 +300,11 @@ describe('host helper output', () => {
     for (const refusal of ['service_unknown', 'attempt_exists', 'busy'])
       expect(hostShutdownServicesResultSchema.parse({ ...result, refusal }).refusal).toBe(refusal);
     expect(() => hostShutdownServicesResultSchema.parse({ ...result, pid: 1 })).toThrow();
+    // 28.64 raised the bound to four actions for Windows' stop-supervisor: a fifth is refused.
     expect(() =>
       hostShutdownServicesResultSchema.parse({
         ...result,
-        actions: [...result.actions, result.actions[0]],
+        actions: [...result.actions, result.actions[0], result.actions[1]],
       }),
     ).toThrow();
     expect(() =>
@@ -318,5 +323,75 @@ describe('host helper output', () => {
         attempt_id: randomUUID(),
       }),
     ).toThrow();
+  });
+});
+
+describe('Shut down on a native Windows host (28.64)', () => {
+  it('is a feature of 28.64, after the reviewed Shut down itself', () => {
+    expect(WINDOWS_SHUTDOWN_FEATURE).toEqual({ major: 28, minor: 64 });
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, WINDOWS_SHUTDOWN_FEATURE)).toBe(true);
+    expect(supportsApplicationFeature(HOST_SHUTDOWN_FEATURE, WINDOWS_SHUTDOWN_FEATURE)).toBe(false);
+  });
+
+  it('names a Windows daemon stop and how Puddle starts again, on the frontend only', () => {
+    const old = { instance: randomUUID(), refreshId: null, upstream: 'ready' };
+    const status = { ...old, daemon_stop: 'windows' };
+    expect(frontendStatusSchema.parse(status)).toEqual(status);
+    for (const windows_start of ['sign_in', 'launch'] as const) {
+      const reviewed = { ...review(), daemon_stop: 'windows', windows_start };
+      expect(frontendShutdownReviewSchema.parse(reviewed)).toEqual(reviewed);
+    }
+    // Optional, so a review without it still parses.
+    expect(
+      frontendShutdownReviewSchema.parse({ ...review(), daemon_stop: 'service' }),
+    ).toBeTruthy();
+    expect(() =>
+      frontendShutdownReviewSchema.parse({
+        ...review(),
+        daemon_stop: 'windows',
+        windows_start: 'boot',
+      }),
+    ).toThrow();
+  });
+
+  it("leaves the daemon's own review unchanged, which older CLIs parse strictly", () => {
+    // A CLI from 28.57 parses the daemon's review with this schema: no new supervisor value.
+    for (const supervisor of ['windows', 'windows_task', 'windows_detached', 'task'])
+      expect(() => hostShutdownReviewSchema.parse({ ...review(), supervisor })).toThrow();
+    expect(() =>
+      hostShutdownReviewSchema.parse({ ...review(), windows_start: 'sign_in' }),
+    ).toThrow();
+  });
+
+  it('carries the Windows supervisor and its own stop in the helper output, at most four actions', () => {
+    const result = {
+      attempt_id: randomUUID(),
+      refusal: null,
+      supervisor: 'windows_task',
+      journal: 'present',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'finished' },
+        { name: 'stop-supervisor', state: 'started' },
+      ],
+      connector: 'stopped',
+      daemon: 'stopped',
+    };
+    expect(hostShutdownServicesResultSchema.parse(result)).toEqual(result);
+    const detached = { ...result, supervisor: 'windows_detached' };
+    expect(hostShutdownServicesResultSchema.parse(detached)).toEqual(detached);
+    const four = {
+      ...result,
+      actions: [...result.actions, { name: 'restore-connector', state: 'planned' }],
+    };
+    expect(hostShutdownServicesResultSchema.parse(four).actions).toHaveLength(4);
+    expect(() =>
+      hostShutdownServicesResultSchema.parse({
+        ...four,
+        actions: [...four.actions, { name: 'stop-daemon', state: 'planned' }],
+      }),
+    ).toThrow();
+    for (const supervisor of ['windows', 'task', 'detached'])
+      expect(() => hostShutdownServicesResultSchema.parse({ ...result, supervisor })).toThrow();
   });
 });
