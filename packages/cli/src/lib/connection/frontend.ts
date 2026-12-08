@@ -1,12 +1,12 @@
 import type { ConfirmHostUpdateInterruption } from '../installation/host/apply.js';
 import { waitForStartedDaemon } from '../auth/readiness.js';
-import { PROTOCOL_VERSION, type HostInspection, type VersionResponse } from '@puddle/shared';
+import type { VersionResponse } from '@puddle/shared';
 import {
   installDaemon,
   installedVersion,
   type BootstrapOptions,
 } from '../installation/bootstrap.js';
-import { decideHandshake, runHandshake, type ConfirmDaemonUpgrade } from './handshake.js';
+import { runHandshake, type ConfirmDaemonUpgrade } from './handshake.js';
 import { acquireAuthority, type HostConnection } from '../auth/connection-authority.js';
 import { inspectHost } from '../auth/control-channel.js';
 import { hostPaths } from '../paths.js';
@@ -106,10 +106,8 @@ export async function ensureDaemon(
     await installDaemon(transport, opts);
     return waitAfterInstall(transport, opts, logger, true, startTimeoutMs);
   };
-  // Upgrading a Windows host's daemon is S4-12's. Until then a host whose
-  // daemon needs one is refused here, before the approval prompt and before
-  // anything is installed (stage 4 plan, S4-10).
-  if (inspection && windows !== null) refuseWindowsDaemonUpgrade(transport, inspection);
+  // A Windows host's daemon is upgraded through the same approval: upgradeDaemon
+  // takes its quiescent path there (stage 4 plan, S4-12), which refuses live work.
   if (inspection) {
     let replacement: DaemonEndpoint | undefined;
     try {
@@ -160,19 +158,6 @@ export async function renameForeignHostPipe(
   if ((await windows.hostPipe()) !== 'foreign') return false;
   logger.warn(`a programme that is not this home's daemon answers on its host pipe`);
   return windows.renameSquattedPipes(logger);
-}
-
-/** A Windows host whose daemon this client could use only after an upgrade (exported for tests). */
-export function refuseWindowsDaemonUpgrade(transport: Transport, inspection: HostInspection): void {
-  const daemon = inspection.version;
-  if (decideHandshake(PROTOCOL_VERSION, daemon.protocol).kind !== 'upgrade-daemon') return;
-  throw new CliError(
-    'unsupported_platform',
-    `${transport.label} runs puddled ${daemon.version} (protocol ${daemon.protocol.major}.` +
-      `${daemon.protocol.minor}); this client needs protocol ${PROTOCOL_VERSION.major}, and ` +
-      'upgrading a Windows daemon is not available yet',
-    `use a Puddle CLI that speaks protocol ${daemon.protocol.major} with this daemon`,
-  );
 }
 
 async function waitAfterInstall(

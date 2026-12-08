@@ -1,0 +1,402 @@
+import type { HostInspection, SupervisorRuntime } from '@puddle/shared';
+import type { SupervisorServiceAnswer } from '@puddle/shared/node/platform';
+import { CliError, type Logger, silentLogger } from '../../types.js';
+import type { HostPipeState } from './pipes.js';
+
+/**
+ * `puddle upgrade daemon` on a Windows host (stage 4 plan, S4-12). Windows
+ * hosts have no managed host updates: the coordinator answers `unsupported`
+ * to every mutation, since no Windows update worker lifetime exists (roadmap
+ * open question 6). In its place a host with no live work is upgraded by
+ * stopping, selecting and starting:
+ *
+ * 1. Refusals before anything else: no selected release, an unfinished
+ *    installation, a removal or update record, a fork-era home.
+ * 2. Proven authority: the home's host pipe answers with its proof (a
+ *    stopped daemon is started once, as upstream's upgrade starts the
+ *    selected service for inspection), and its inspection reports no live
+ *    session. The supervisor's `runtimes` lists no owner in use, and it
+ *    parents the daemon (contract version 2).
+ * 3. Under the install lock: the candidate is staged into a fresh generation
+ *    with its receipt (and its runtime default, when the release keeps an
+ *    older one), and its database ceiling is checked against the schema.
+ * 4. One `stop-daemon`. An answer of `refused` (it still runs after being
+ *    ended) or no proven answer is not quiescence: the upgrade ends there,
+ *    nothing selected, and the stop is not repeated.
+ * 5. Still under the lock, with the daemon positively stopped: owners,
+ *    records, the selection and the schema are read again. Then the release's
+ *    runtime default and the daemon are selected.
+ * 6. The lock is released and the selected release's helper runs
+ *    `--start-daemon` once. Readiness is authenticated inspection answering
+ *    the new release. An uncertain start is observed, never repeated.
+ *
+ * There is no automatic rollback: the previous generation is retained under
+ * `bin\versions` and selecting it again is a manual step (docs/windows.md).
+ * A refusal after the stop and before any selection starts the unchanged
+ * selected daemon once again, which only puts back what the upgrade stopped.
+ *
+ * The orchestration is platform-neutral so its decisions are tested on every
+ * OS with injected steps; the real steps (upgrade-steps.ts) exist only on a
+ * Windows host.
+ */
+
+/** A staged candidate, not yet selected. */
+export interface UpgradeCandidate {
+  version: string;
+  /** The daemon's fresh generation under `bin\versions`. */
+  daemon: { name: string };
+  /** The release's runtime default to select, or null when `runtime-current` already names it. */
+  runtime: { name: string; release: string } | null;
+  /** The candidate's SQLite migration ceiling; null when its metadata names none. */
+  ceiling: number | null;
+}
+
+/** The database schema as the steps read it, or why it is unknown. */
+export type SchemaReading = { known: true; version: number } | { known: false; reason: string };
+
+/** The steps of a Windows upgrade; real ones in upgrade-steps.ts, injected in tests. */
+export interface WindowsUpgradeSteps {
+  /**
+   * The selected daemon release, after the passive refusals (no release, an
+   * unfinished installation, removal or update records, a fork-era home).
+   * Called again under the lock after the stop.
+   */
+  installed(): { version: string; generation: string };
+  hostPipe(): Promise<HostPipeState>;
+  /** Authenticated inspection over the proven host pipe; null when it cannot be had. */
+  inspect(): Promise<HostInspection | null>;
+  /** One version 2 supervisor request. */
+  supervisor(t: 'runtimes' | 'daemon' | 'stop-daemon'): Promise<SupervisorServiceAnswer>;
+  /** Acquire the install lock; refuses when another installation holds it. */
+  lock(): void;
+  /** Release the install lock (idempotent). */
+  unlock(): void;
+  /** Stage the candidate under the lock. */
+  stage(): Promise<UpgradeCandidate>;
+  /** Remove the candidate's generations that no selector names. */
+  discard(candidate: UpgradeCandidate): void;
+  /** The database schema. `stopped`: no daemon has it open, so its log must be checkpointed. */
+  schema(state: 'running' | 'stopped'): SchemaReading;
+  /** The selected release's own migration ceiling, null when unknown. */
+  runningCeiling(): number | null;
+  /** Under the lock: publish the runtime default (when any), then the daemon. */
+  select(candidate: UpgradeCandidate): void;
+  /** One `--start-daemon` run of the selected release's helper. */
+  start(): Promise<void>;
+  /** Whether the host pipe answers with the home's proof within `ms`. */
+  waitProven(ms: number): Promise<boolean>;
+  /** Whether nothing serves the host pipe within `ms`. */
+  waitAbsent(ms: number): Promise<boolean>;
+}
+
+export interface WindowsUpgradeRequest {
+  version: string;
+  logger?: Logger;
+  /** How long the started daemon may take to answer; 60 s by default. */
+  readyMs?: number;
+  /** How long the stopped daemon's pipe may take to close; 30 s by default. */
+  stopMs?: number;
+}
+
+export interface WindowsUpgradeResult {
+  outcome: 'upgraded' | 'current';
+  from: string;
+  to: string;
+  /** The selected daemon generation afterwards. */
+  generation: string;
+}
+
+const READY_MS = 60_000;
+const STOP_MS = 30_000;
+
+/** States in which an owner holds work: anything but `exited`. */
+const OWNER_IN_USE: ReadonlySet<SupervisorRuntime['state']> = new Set([
+  'starting',
+  'running',
+  'stopping',
+]);
+
+export async function quiescentWindowsUpgrade(
+  steps: WindowsUpgradeSteps,
+  request: WindowsUpgradeRequest,
+): Promise<WindowsUpgradeResult> {
+  const logger = request.logger ?? silentLogger;
+  const installed = steps.installed();
+  if (installed.version === request.version) {
+    logger.info(`puddled ${request.version} is already the selected release`);
+    return {
+      outcome: 'current',
+      from: installed.version,
+      to: request.version,
+      generation: installed.generation,
+    };
+  }
+
+  // Proven authority and quiescence, before anything is written.
+  let pipe = await steps.hostPipe();
+  if (pipe === 'absent') {
+    logger.info(`starting the selected puddled ${installed.version} to inspect it`);
+    // Once, observed through the proven pipe; never repeated.
+    await steps.start().catch(() => {});
+    if (!(await steps.waitProven(request.readyMs ?? READY_MS)))
+      throw new CliError(
+        'daemon_start_timeout',
+        `the selected puddled ${installed.version} did not come up to be inspected`,
+        'inspect puddle logs; the start is not retried and nothing was changed',
+      );
+    pipe = 'proven';
+  }
+  requireProvenPipe(pipe);
+  requireQuiescent(await steps.inspect(), await steps.supervisor('runtimes'));
+  requireSupervisedDaemon(await steps.supervisor('daemon'));
+
+  steps.lock();
+  let stopped = false;
+  let selected = false;
+  let candidate: UpgradeCandidate | undefined;
+  try {
+    logger.info(`staging puddled ${request.version}`);
+    candidate = await steps.stage();
+    // While the daemon runs its log may not be checkpointed: the selected
+    // release's own ceiling (to which it migrated the database) and the file
+    // header bound the schema from below. Read exactly once it has stopped.
+    requireCeiling(candidate, lowerBound(steps.schema('running'), steps.runningCeiling()));
+
+    logger.info(`stopping puddled ${installed.version}`);
+    requireStopped(await steps.supervisor('stop-daemon'));
+    stopped = true;
+    if (!(await steps.waitAbsent(request.stopMs ?? STOP_MS)))
+      throw uncertain('puddled reported stopped, but its host pipe is still served');
+    requireStoppedState(await steps.supervisor('daemon'));
+
+    // Everything again, now that nothing can start an owner or a daemon:
+    // the daemon is stopped and the install lock is held.
+    const now = steps.installed();
+    if (now.generation !== installed.generation)
+      throw new CliError(
+        'upgrade_failed',
+        'the selected puddled release changed during the upgrade',
+        'inspect it, then upgrade again',
+      );
+    requireNoOwners(await steps.supervisor('runtimes'));
+    requireCeiling(candidate, steps.schema('stopped'));
+
+    steps.select(candidate);
+    selected = true;
+  } catch (error) {
+    if (candidate !== undefined && !selected) steps.discard(candidate);
+    steps.unlock();
+    if (stopped && !selected) throw await restartUnchanged(steps, error, request, installed);
+    throw error;
+  } finally {
+    steps.unlock();
+  }
+
+  logger.info(`starting puddled ${request.version}`);
+  await steps.start().catch(() => {});
+  const previous = `the previous release stays in bin\\versions\\${installed.generation}`;
+  if (!(await steps.waitProven(request.readyMs ?? READY_MS)))
+    throw new CliError(
+      'daemon_start_timeout',
+      `puddled ${request.version} is selected but did not come up`,
+      `inspect puddle logs; the start is not retried, and ${previous} (docs/windows.md)`,
+    );
+  const after = await steps.inspect();
+  if (after === null || after.version.version !== request.version)
+    throw new CliError(
+      'upgrade_failed',
+      `puddled ${request.version} is selected, but the host answers ` +
+        `${after === null ? 'no inspection' : `puddled ${after.version.version}`}`,
+      `inspect puddle logs; ${previous} (docs/windows.md)`,
+    );
+  logger.info(`puddled ${installed.version} → ${request.version}; ${previous}`);
+  return {
+    outcome: 'upgraded',
+    from: installed.version,
+    to: request.version,
+    generation: candidate.daemon.name,
+  };
+}
+
+/** Starts the unchanged selected daemon once, then returns the original refusal. */
+async function restartUnchanged(
+  steps: WindowsUpgradeSteps,
+  error: unknown,
+  request: WindowsUpgradeRequest,
+  installed: { version: string },
+): Promise<unknown> {
+  await steps.start().catch(() => {});
+  const back = await steps.waitProven(request.readyMs ?? READY_MS).catch(() => false);
+  const note = back
+    ? `puddled ${installed.version} was started again, unchanged`
+    : `puddled ${installed.version} was started again once, but did not answer: inspect puddle logs`;
+  if (error instanceof CliError)
+    return new CliError(
+      error.code,
+      error.message,
+      error.hint === undefined ? note : `${error.hint}; ${note}`,
+    );
+  return new CliError('upgrade_failed', (error as Error).message, note);
+}
+
+function uncertain(message: string): CliError {
+  return new CliError(
+    'upgrade_failed',
+    message,
+    'the stop is not repeated: inspect puddle logs, then upgrade again',
+  );
+}
+
+/** Only the home's own daemon, proven over its host pipe, is authority for an upgrade. */
+export function requireProvenPipe(pipe: HostPipeState): void {
+  switch (pipe) {
+    case 'proven':
+      return;
+    case 'foreign':
+      throw new CliError(
+        'daemon_unreachable',
+        "a programme that is not this home's daemon answers on its host pipe",
+        'run puddle launch, which renames the pipes away from it, then upgrade again',
+      );
+    case 'silent':
+      throw new CliError(
+        'already_running',
+        'a programme holds the host pipe of this Puddle home and does not answer',
+        'it may be a daemon that is busy or hung: wait, or stop it, then upgrade again',
+      );
+    case 'absent':
+      throw new CliError('daemon_unreachable', 'puddled does not serve this Puddle home');
+  }
+}
+
+/**
+ * The upgrade replaces the daemon only while nothing depends on it: its
+ * inspection reports no live session and the supervisor no owner in use.
+ * Nothing proves that owners would be adopted across an unmanaged
+ * replacement, so live work refuses, naming the counts.
+ */
+export function requireQuiescent(
+  inspection: HostInspection | null,
+  runtimes: SupervisorServiceAnswer,
+): void {
+  if (inspection === null)
+    throw new CliError(
+      'daemon_unreachable',
+      'the running puddled could not be inspected',
+      'inspect puddle logs, then upgrade again',
+    );
+  const owners = ownersInUse(runtimes);
+  if (inspection.liveSessions > 0 || owners > 0)
+    throw new CliError(
+      'upgrade_failed',
+      `this Windows host has ${inspection.liveSessions} live session(s) and ${owners} ` +
+        'running runtime(s); upgrading its daemon needs a host with no live work',
+      'stop or archive them, then upgrade again: managed updates that keep them running are ' +
+        'not available on Windows hosts',
+    );
+}
+
+export function requireNoOwners(runtimes: SupervisorServiceAnswer): void {
+  const owners = ownersInUse(runtimes);
+  if (owners > 0)
+    throw new CliError(
+      'upgrade_failed',
+      `${owners} runtime(s) started on this Windows host during the upgrade`,
+      'stop them, then upgrade again',
+    );
+}
+
+/** Owners the supervisor reports in use; refuses any answer that is not proven. */
+export function ownersInUse(answer: SupervisorServiceAnswer): number {
+  const reply = provenV2(answer, "the home's supervisor could not list its runtimes");
+  return (reply.runtimes ?? []).filter((runtime) => OWNER_IN_USE.has(runtime.state)).length;
+}
+
+/** The daemon must be the supervisor's running child, so that `stop-daemon` stops it. */
+export function requireSupervisedDaemon(answer: SupervisorServiceAnswer): void {
+  const reply = provenV2(answer, "the home's supervisor could not report its daemon");
+  if (reply.stopping)
+    throw new CliError('upgrade_failed', "the home's supervisor is shutting down");
+  if (reply.daemon.state !== 'running')
+    throw new CliError(
+      'upgrade_failed',
+      `puddled is ${reply.daemon.state} under its supervisor, not running`,
+      'a daemon this supervisor does not run cannot be stopped for an upgrade: inspect puddle logs',
+    );
+}
+
+/**
+ * The single `stop-daemon`. `accepted` is answered only once the daemon has
+ * exited, `already` when it was not running. `refused` means it still runs
+ * after being ended, which is never quiescence, and anything unproven is
+ * uncertain. Neither is retried.
+ */
+export function requireStopped(answer: SupervisorServiceAnswer): void {
+  if (answer.kind !== 'proven')
+    throw uncertain(`the daemon stop got no proven answer (${answer.kind})`);
+  const reply = answer.reply;
+  if (reply.t !== 'supervisor') throw uncertain('the supervisor did not accept the daemon stop');
+  if (reply.outcome === 'accepted' || reply.outcome === 'already') return;
+  throw uncertain(
+    reply.outcome === 'refused'
+      ? `puddled still runs after being stopped${reply.message ? ` (${reply.message})` : ''}`
+      : 'the daemon stop was not answered with an outcome',
+  );
+}
+
+export function requireStoppedState(answer: SupervisorServiceAnswer): void {
+  const reply = provenV2(answer, "the home's supervisor could not report its stopped daemon");
+  if (reply.daemon.state !== 'stopped')
+    throw uncertain(`puddled is ${reply.daemon.state} after its stop, not stopped`);
+}
+
+function provenV2(answer: SupervisorServiceAnswer, what: string) {
+  if (answer.kind !== 'proven')
+    throw new CliError(
+      'daemon_unreachable',
+      `${what} (${answer.kind})`,
+      'nothing was changed; inspect puddle logs, then upgrade again',
+    );
+  if (answer.reply.t !== 'supervisor')
+    throw new CliError(
+      'upgrade_failed',
+      `${what}: it does not support daemon supervision`,
+      'reinstall the selected release (puddle install daemon) to update the supervisor',
+    );
+  return answer.reply;
+}
+
+/** The larger of what the database header shows and what the running release migrated to. */
+export function lowerBound(reading: SchemaReading, ceiling: number | null): SchemaReading {
+  const known = reading.known ? reading.version : null;
+  if (known === null && ceiling === null)
+    return { known: false, reason: reading.known ? 'unknown' : reading.reason };
+  return { known: true, version: Math.max(known ?? 0, ceiling ?? 0) };
+}
+
+/**
+ * A daemon refuses a database newer than its own migrations, and a schema
+ * migration is never rolled back. A candidate whose ceiling is below the
+ * schema, or unknown, or a schema that cannot be read, refuses.
+ */
+export function requireCeiling(candidate: UpgradeCandidate, schema: SchemaReading): void {
+  if (!schema.known)
+    throw new CliError(
+      'upgrade_failed',
+      `the database schema of this host could not be read (${schema.reason})`,
+      'inspect puddle logs, then upgrade again',
+    );
+  if (candidate.ceiling === null)
+    throw new CliError(
+      'upgrade_failed',
+      `puddled ${candidate.version} does not state which database schema it supports`,
+      'choose a release with HOST_CAPABILITIES.json database metadata',
+    );
+  if (candidate.ceiling < schema.version)
+    throw new CliError(
+      'upgrade_failed',
+      `puddled ${candidate.version} supports database schema ${candidate.ceiling}, but this ` +
+        `host's database is at schema ${schema.version}`,
+      'a newer schema is never rolled back: choose a release at least as new',
+    );
+}

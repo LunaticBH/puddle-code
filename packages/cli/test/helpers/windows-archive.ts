@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { hostReleaseCapabilities } from '@puddle/shared';
 import { system32Path } from '@puddle/shared/node/platform';
 import type { SmokeRunner } from '../../src/lib/installation/windows/smoke.js';
 
@@ -23,7 +24,7 @@ export interface WindowsArchiveFixture {
 export async function windowsArchive(
   dir: string,
   version: string,
-  options: { node?: string; manifestRuntime?: string } = {},
+  options: { node?: string; manifestRuntime?: string; databaseSchema?: number } = {},
 ): Promise<WindowsArchiveFixture> {
   const root = join(dir, `puddled-v${version}`);
   mkdirSync(join(root, 'bin'), { recursive: true });
@@ -31,7 +32,13 @@ export async function windowsArchive(
   writeFileSync(join(root, 'VERSION'), `${version}\n`);
   writeFileSync(join(root, 'PROTOCOL'), '28.41\n');
   writeFileSync(join(root, 'RUNTIME_PROTOCOL'), '1.3\n');
-  writeFileSync(join(root, 'HOST_CAPABILITIES.json'), '{}\n');
+  // Valid release metadata only when a test names its database ceiling (S4-12).
+  writeFileSync(
+    join(root, 'HOST_CAPABILITIES.json'),
+    options.databaseSchema === undefined
+      ? '{}\n'
+      : `${JSON.stringify(hostReleaseCapabilities(version, options.databaseSchema))}\n`,
+  );
   writeFileSync(
     join(root, 'release-manifest-v2.json'),
     JSON.stringify({

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,19 +8,15 @@ import { PROTOCOL_VERSION } from '@puddle/shared';
 import { initialisePrivateHome, ipcPath } from '@puddle/shared/node';
 import { startHostControl } from '../../../daemon/src/security/control.js';
 import { LeaseRegistry } from '../../../daemon/src/security/leases.js';
-import {
-  ensureDaemon,
-  refuseWindowsDaemonUpgrade,
-  renameForeignHostPipe,
-} from '../../src/lib/connection/frontend.js';
+import { ensureDaemon, renameForeignHostPipe } from '../../src/lib/connection/frontend.js';
 import { windowsOps } from '../../src/lib/host/windows/ops.js';
 import type { Transport } from '../../src/lib/transport/transport.js';
-import { CliError, silentLogger } from '../../src/lib/types.js';
+import { silentLogger } from '../../src/lib/types.js';
 
 /**
  * `puddle launch` reaching a Windows host's daemon (stage 4 plan, S4-10).
- * A daemon this client could use only after an upgrade is refused before
- * the approval prompt, since upgrading a Windows daemon is S4-12's. A host
+ * A daemon this client could use only after an upgrade goes through the
+ * ordinary approval, then the quiescent Windows upgrade (S4-12). A host
  * pipe that answers without the home's proof is renamed away from under the
  * install lock, as the installer does, and a silent one is not. The Windows
  * cases use a temporary home with the real host control and pipes; no
@@ -35,40 +31,6 @@ afterEach(async () => {
 });
 
 const older = { version: '0.4.37', protocol: { major: PROTOCOL_VERSION.major - 1, minor: 3 } };
-const inspection = (version: typeof older) => ({
-  t: 'inspection' as const,
-  port: 7434,
-  version,
-  liveSessions: 0,
-});
-const named = { kind: 'local', label: 'this machine' } as Transport;
-
-describe('a Windows daemon this client could use only after an upgrade', () => {
-  it('is refused with an explicit message naming its protocol', () => {
-    let error: unknown;
-    try {
-      refuseWindowsDaemonUpgrade(named, inspection(older));
-    } catch (err) {
-      error = err;
-    }
-    expect(error).toBeInstanceOf(CliError);
-    expect(error).toMatchObject({
-      code: 'unsupported_platform',
-      message: expect.stringContaining('upgrading a Windows daemon is not available yet'),
-    });
-    expect((error as Error).message).toContain(`protocol ${older.protocol.major}.3`);
-  });
-
-  it('is not refused when the daemon speaks this client’s protocol major', () => {
-    expect(() =>
-      refuseWindowsDaemonUpgrade(
-        named,
-        inspection({ version: '9.9.9', protocol: { ...PROTOCOL_VERSION } }),
-      ),
-    ).not.toThrow();
-  });
-});
-
 describe.runIf(process.platform === 'win32')('ensureDaemon on a Windows home', () => {
   function home(): string {
     const dir = mkdtempSync(join(tmpdir(), 'puddle-win-launch-'));
@@ -102,7 +64,7 @@ describe.runIf(process.platform === 'win32')('ensureDaemon on a Windows home', (
     return server;
   }
 
-  it('refuses an older daemon before asking to upgrade it', async () => {
+  it('asks to upgrade an older daemon, then takes the quiescent Windows upgrade', async () => {
     const at = home();
     const registry = new LeaseRegistry();
     cleanups.push(() => registry.dispose());
@@ -112,10 +74,28 @@ describe.runIf(process.platform === 'win32')('ensureDaemon on a Windows home', (
     const port = (http.address() as { port: number }).port;
     cleanups.push(await startHostControl(at, registry, () => ({ port, version: older })));
     const confirmDaemonUpgrade = vi.fn(async () => true);
-    await expect(ensureDaemon(local(), { confirmDaemonUpgrade })).rejects.toMatchObject({
-      code: 'unsupported_platform',
-    });
-    expect(confirmDaemonUpgrade).not.toHaveBeenCalled();
+    // The home has no selected release, so the quiescent upgrade (S4-12)
+    // refuses at its first step, before anything is staged or stopped.
+    await expect(
+      ensureDaemon(local(), { confirmDaemonUpgrade, version: '9.9.9' }),
+    ).rejects.toMatchObject({ code: 'not_installed' });
+    expect(confirmDaemonUpgrade).toHaveBeenCalledOnce();
+    expect(existsSync(join(at, 'bin'))).toBe(false);
+  });
+
+  it('is not upgraded when the update is not approved', async () => {
+    const at = home();
+    const registry = new LeaseRegistry();
+    cleanups.push(() => registry.dispose());
+    const http = createHttpServer((_req, res) => res.end('[]'));
+    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
+    cleanups.push(() => new Promise<void>((done) => http.close(() => done())));
+    const port = (http.address() as { port: number }).port;
+    cleanups.push(await startHostControl(at, registry, () => ({ port, version: older })));
+    await expect(
+      ensureDaemon(local(), { confirmDaemonUpgrade: async () => false }),
+    ).rejects.toMatchObject({ code: 'upgrade_failed' });
+    expect(existsSync(join(at, 'bin'))).toBe(false);
   });
 
   it('renames the home’s pipes away from a host pipe that answers with a wrong proof', async () => {

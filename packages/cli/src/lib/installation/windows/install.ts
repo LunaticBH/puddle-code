@@ -157,7 +157,7 @@ export interface WindowsInstallResult {
   started: boolean;
 }
 
-const VALID_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$/;
+export const VALID_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$/;
 const READY_MS = 60_000;
 
 export async function installWindowsDaemon(
@@ -222,7 +222,7 @@ export async function installWindowsDaemon(
         'already_running',
         `puddled ${selected?.version ?? '(unknown release)'} is running on this machine; ` +
           `installing puddled ${version} beside it is refused`,
-        'stop it first: upgrading a Windows daemon in place is not available yet',
+        `puddle upgrade daemon@${version} replaces it on a host with no live work`,
       );
     }
     result = await installUnderLock(lock, layout, version, arch, mode, opts, logger);
@@ -326,7 +326,7 @@ async function installUnderLock(
   }
 }
 
-function requireSource(opts: WindowsInstallOptions): void {
+export function requireSource(opts: WindowsInstallOptions): void {
   if (opts.tarball === undefined && opts.repository === undefined)
     throw new CliError(
       'not_installed',
@@ -343,7 +343,7 @@ function selectsRelease(layout: WindowsInstallLayout, version: string): boolean 
 }
 
 /** The release's archive, from the local `--tarball` or the release repository, into `work`. */
-async function stageArchive(
+export async function stageArchive(
   opts: WindowsInstallOptions,
   version: string,
   arch: string,
@@ -369,7 +369,7 @@ async function stageArchive(
  * fresh `bin\versions\<release>~<generation>`, check its release metadata,
  * smoke-test the component's executable and write its stage receipt.
  */
-async function stageGeneration(
+export async function stageGeneration(
   layout: WindowsInstallLayout,
   work: string,
   component: 'daemon' | 'runtime',
@@ -415,7 +415,7 @@ async function stageGeneration(
  * puddler smoke test, or that release's own archive staged under the same
  * lock. A local `--tarball` holds only its own release, so it is refused.
  */
-async function initialRuntime(
+export async function initialRuntime(
   layout: WindowsInstallLayout,
   runtime: string,
   version: string,
@@ -437,7 +437,7 @@ async function initialRuntime(
   return stageRelease(runtime);
 }
 
-function acquireLock(home: string, attempts: number | undefined): WindowsInstallLock {
+export function acquireLock(home: string, attempts: number | undefined): WindowsInstallLock {
   try {
     return acquireWindowsInstallLock(home, attempts === undefined ? {} : { attempts });
   } catch (err) {
@@ -452,7 +452,7 @@ function acquireLock(home: string, attempts: number | undefined): WindowsInstall
 }
 
 /** install.sh's passive removal fence: any record, even a malformed one, refuses. */
-function refuseRemovalFence(layout: WindowsInstallLayout): void {
+export function refuseRemovalFence(layout: WindowsInstallLayout): void {
   for (const record of layout.removalFence)
     if (present(record))
       throw new CliError(
@@ -467,7 +467,7 @@ function refuseRemovalFence(layout: WindowsInstallLayout): void {
  * a `bin\current` naming one, or its `bin\puddled.cmd` launcher. Recognised
  * and never rewritten.
  */
-function refuseForkEra(layout: WindowsInstallLayout): void {
+export function refuseForkEra(layout: WindowsInstallLayout): void {
   let entries: string[] = [];
   try {
     entries = readdirSync(layout.versions);
@@ -493,7 +493,7 @@ async function refuseForkEraTask(home: string, tasks: WindowsTaskOptions | undef
     throw new CliError('not_installed', FORK_ERA_TASK_MESSAGE);
 }
 
-function refuseUnsafeMarker(layout: WindowsInstallLayout): void {
+export function refuseUnsafeMarker(layout: WindowsInstallLayout): void {
   let entry;
   try {
     entry = lstatSync(layout.marker);
@@ -590,12 +590,12 @@ async function inspectRunning(
   return answer.reply.daemon.state !== 'stopped';
 }
 
-interface SelectedRelease {
+export interface SelectedRelease {
   generation: SelectedGeneration;
   version: string | null;
 }
 
-function selectedRelease(
+export function selectedRelease(
   layout: WindowsInstallLayout,
   selector: WindowsSelector,
 ): SelectedRelease | null {
@@ -618,7 +618,7 @@ function selectorFailure(home: string, selector: WindowsSelector): string | unde
 }
 
 /** A generation's `VERSION`, as install.sh's `$(head -c 130 VERSION)` reads it. */
-function releaseVersion(root: string): string | null {
+export function releaseVersion(root: string): string | null {
   const file = join(root, 'VERSION');
   try {
     if (!lstatSync(file).isFile()) return null;
@@ -656,7 +656,7 @@ function freshGeneration(layout: WindowsInstallLayout, version: string): string 
   }
 }
 
-async function requireSmoke(
+export async function requireSmoke(
   layout: WindowsInstallLayout,
   root: string,
   executable: SmokeExecutable,
@@ -686,13 +686,13 @@ function writeSmokeLog(layout: WindowsInstallLayout, detail: string): void {
   }
 }
 
-interface ReleaseManifest {
+export interface ReleaseManifest {
   format?: unknown;
   version?: unknown;
   components?: Record<string, unknown>;
 }
 
-function manifest(root: string): ReleaseManifest | null {
+export function manifest(root: string): ReleaseManifest | null {
   for (const name of ['release-manifest-v2.json', 'release-manifest.json']) {
     const file = join(root, name);
     if (!present(file)) continue;
@@ -708,7 +708,11 @@ function manifest(root: string): ReleaseManifest | null {
 }
 
 /** Only advertised components may be selected; archives without a manifest keep their meaning. */
-function requirePublished(root: string, component: 'daemon' | 'runtime', version: string): void {
+export function requirePublished(
+  root: string,
+  component: 'daemon' | 'runtime',
+  version: string,
+): void {
   const found = manifest(root);
   if (found === null) return;
   if (
@@ -721,6 +725,11 @@ function requirePublished(root: string, component: 'daemon' | 'runtime', version
 
 function needsInitialRuntime(layout: WindowsInstallLayout, root: string): boolean {
   if (present(layout.runtimeCurrent)) return false;
+  return hasRuntimeSupport(root);
+}
+
+/** Whether a daemon release tree carries runtime support (install.sh's test). */
+export function hasRuntimeSupport(root: string): boolean {
   return ['HOST_CAPABILITIES.json', 'RUNTIME_PROTOCOL', join('daemon', 'puddler.mjs')].some(
     (name) => present(join(root, name)),
   );
@@ -777,7 +786,7 @@ function writeMarker(layout: WindowsInstallLayout, value: 'task' | 'detached'): 
   }
 }
 
-function selectedBy(layout: WindowsInstallLayout, path: string): boolean {
+export function selectedBy(layout: WindowsInstallLayout, path: string): boolean {
   return (['current', 'runtime-current'] as const).some((selector) => {
     try {
       return readSelector(layout.home, selector, { retries: 0 }).path === realPath(path);
@@ -796,7 +805,7 @@ function realPath(path: string): string {
   }
 }
 
-function present(path: string): boolean {
+export function present(path: string): boolean {
   try {
     lstatSync(path);
     return true;
@@ -805,7 +814,7 @@ function present(path: string): boolean {
   }
 }
 
-function removeTree(path: string): void {
+export function removeTree(path: string): void {
   try {
     rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   } catch {

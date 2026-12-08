@@ -17,6 +17,8 @@ import {
   startSelectedDaemon,
 } from '../../installation/windows/install.js';
 import { probeHostPipe, type HostPipeState } from '../../installation/windows/pipes.js';
+import { upgradeWindowsDaemon } from '../../installation/windows/upgrade-steps.js';
+import type { WindowsUpgradeResult } from '../../installation/windows/upgrade.js';
 import { clientHome } from '../../paths.js';
 import type { ExecResult, Transport } from '../../transport/transport.js';
 import { CliError, type Logger } from '../../types.js';
@@ -50,6 +52,12 @@ export interface WindowsHostOps {
   installationComplete(): Promise<boolean>;
   /** Install the daemon component (installation/windows/install.ts). */
   installDaemon(opts: WindowsDaemonInstall): Promise<void>;
+  /**
+   * `puddle upgrade daemon` (S4-12): stop, select and start on a host with
+   * no live session, owner, update or removal record (installation/windows/
+   * upgrade.ts). Chosen by host platform, never as a fallback.
+   */
+  quiescentUpgrade(opts: WindowsDaemonUpgrade): Promise<WindowsUpgradeResult>;
   /** One `--start-daemon` run of the selected release's helper; never repeated. */
   startSelectedDaemon(): Promise<void>;
   /** The selected release's helper with `args`: argv to its `node.exe`, no shell, hidden. */
@@ -74,6 +82,14 @@ export interface WindowsDaemonInstall {
   tarball?: string;
   repository?: string;
   noStart?: boolean;
+  logger?: Logger;
+}
+
+export interface WindowsDaemonUpgrade {
+  /** Derived from a local zip's name when absent. */
+  version?: string;
+  tarball?: string;
+  repository?: string;
   logger?: Logger;
 }
 
@@ -111,6 +127,23 @@ export function localWindowsOps(home: string): WindowsHostOps {
         ...(opts.tarball !== undefined ? { tarball: opts.tarball } : {}),
         ...(repository !== undefined ? { repository } : {}),
         ...(opts.noStart ? { noStart: true } : {}),
+        ...(opts.logger ? { logger: opts.logger } : {}),
+      });
+    },
+    quiescentUpgrade: async (opts) => {
+      if (opts.tarball !== undefined && /^https?:\/\//.test(opts.tarball))
+        throw new CliError('bad_arguments', '--tarball must be a local file path');
+      const repository =
+        opts.tarball !== undefined
+          ? undefined
+          : opts.repository === undefined
+            ? repoSlug()
+            : releaseRepositorySchema.parse(opts.repository);
+      return upgradeWindowsDaemon({
+        home: layout.home,
+        ...(opts.version !== undefined ? { version: opts.version } : {}),
+        ...(opts.tarball !== undefined ? { tarball: opts.tarball } : {}),
+        ...(repository !== undefined ? { repository } : {}),
         ...(opts.logger ? { logger: opts.logger } : {}),
       });
     },
@@ -239,15 +272,36 @@ function runHelper(
 }
 
 /**
- * Upgrading a Windows host is S4-12's. Until then every upgrade entry point
- * refuses a Windows host before it reads the home or writes anything, rather
- * than running a plain install of another release in its place.
+ * Managed host updates do not exist on Windows hosts (stage 4 plan, S4-12):
+ * the runtime alone, staged or coordinated updates and their continuation,
+ * recovery and cancellation all need the update coordinator's live-owner
+ * review and an update worker, neither of which a Windows host has. Each
+ * entry point refuses before it reads the home or contacts the coordinator.
+ * `puddle upgrade daemon` upgrades a host with no live work instead.
  */
-export function refuseWindowsUpgrade(transport: Transport): void {
-  if (transport.hostPlatform === 'win32')
-    throw new CliError(
-      'unsupported_platform',
-      `upgrading the host components of ${transport.label} is not available on Windows yet`,
-      'upgrading a Windows daemon is not available yet',
-    );
+export function refuseManagedWindowsUpdate(
+  transport: Transport,
+  what: 'runtime' | 'update' | 'update-action',
+): void {
+  if (transport.hostPlatform !== 'win32') return;
+  switch (what) {
+    case 'runtime':
+      throw new CliError(
+        'unsupported_platform',
+        `upgrading the runtime alone is not available on Windows hosts such as ${transport.label}`,
+        "puddle upgrade daemon selects its release's runtime on a host with no live work",
+      );
+    case 'update':
+      throw new CliError(
+        'unsupported_platform',
+        `managed host updates are not available on Windows hosts such as ${transport.label}`,
+        'puddle upgrade daemon upgrades a Windows host that has no live work',
+      );
+    case 'update-action':
+      throw new CliError(
+        'unsupported_platform',
+        `continuing, recovering or cancelling a host update is not available on Windows hosts ` +
+          `such as ${transport.label}: no update can exist there`,
+      );
+  }
 }

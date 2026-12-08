@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const spawn = vi.hoisted(() => vi.fn());
 const upgradeCli = vi.hoisted(() => vi.fn(async () => 0));
@@ -34,35 +37,55 @@ function recordingLogger(): Logger & { lines: string[] } {
   return { lines, info: log, warn: log };
 }
 
+// A Windows machine's home is read natively since S4-12: an empty temporary one.
+let scratch: string;
 beforeEach(() => {
   spawn.mockReset();
   upgradeCli.mockClear();
+  scratch = mkdtempSync(join(tmpdir(), 'puddle-win-upgrade-'));
+  vi.stubEnv('PUDDLE_HOME', join(scratch, 'home'));
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 10 });
 });
 
 describe('bare puddle upgrade on a Windows client', () => {
-  it('skips the unreadable host components and still upgrades the CLI', async () => {
+  it('reads the home natively, skips an absent daemon and still upgrades the CLI', async () => {
     const logger = recordingLogger();
     await expect(runUpgrade({ cmd: 'upgrade' }, logger)).resolves.toBe(0);
     expect(upgradeCli).toHaveBeenCalledExactlyOnceWith(undefined, logger);
     expect(logger.lines).toContain(
-      "this Windows machine's host components cannot be checked yet — skipping them",
+      'no daemon installed on this machine — skipping (puddle install daemon)',
     );
-    expect(logger.lines.join('\n')).not.toContain('no daemon installed');
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it.each(['daemon', 'runtime'] as const)(
-    'refuses `upgrade %s` before reading the home (S4-12 brings it)',
-    async (what) => {
-      const error = await runUpgrade(
-        { cmd: 'upgrade', what, version: '9.9.9' },
-        recordingLogger(),
-      ).catch((err: unknown) => err);
-      expect((error as { code?: string }).code).toBe('unsupported_platform');
-      expect((error as Error).message).toContain('not available on Windows yet');
-      expect(spawn).not.toHaveBeenCalled();
-    },
-  );
+  it('refuses `upgrade runtime` before reading the home: it needs managed updates', async () => {
+    const error = await runUpgrade(
+      { cmd: 'upgrade', what: 'runtime', version: '9.9.9' },
+      recordingLogger(),
+    ).catch((err: unknown) => err);
+    expect((error as { code?: string }).code).toBe('unsupported_platform');
+    expect((error as Error).message).toContain(
+      'upgrading the runtime alone is not available on Windows hosts',
+    );
+    expect(spawn).not.toHaveBeenCalled();
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  it('takes the quiescent upgrade for `upgrade daemon`, which refuses an empty home', async () => {
+    const error = await runUpgrade(
+      { cmd: 'upgrade', what: 'daemon', version: '9.9.9' },
+      recordingLogger(),
+    ).catch((err: unknown) => err);
+    // A POSIX temporary path is not a Windows home, which the upgrade refuses first.
+    expect((error as { code?: string }).code).toBe(
+      process.platform === 'win32' ? 'not_installed' : 'bad_arguments',
+    );
+    expect(spawn).not.toHaveBeenCalled();
+    expect(readdirSync(scratch)).toEqual([]);
+  });
 
   it('passes an explicit version to the CLI step', async () => {
     const logger = recordingLogger();

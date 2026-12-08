@@ -111,8 +111,7 @@ What has not been verified or released yet is listed in
    Downloads are bounded (30 minutes in all, 60 s without data). A `--tarball` is copied to a fixed
    ASCII name for tar.exe, so its own name may be any. A
    running daemon of the requested release is left running, and one of another release refuses the
-   install, since upgrading a Windows daemon is not built yet (`puddle upgrade daemon` and
-   `runtime` refuse on a Windows machine before reading the home). A server on the home's host pipe
+   install: `puddle upgrade daemon` moves it (see Upgrades below). A server on the home's host pipe
    whose reply carries no proof or a wrong one gets the nonce rotated away from it, only while the
    install lock is held (a reply with the right proof is the home's daemon whatever its other
    fields), and a pipe that stays silent refuses the install. A foreign holder found after the
@@ -162,7 +161,30 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    launcher pipe (`shutdown`). `puddle kill` and `refresh` force a frontend only once the process table proves its
    pid is the recorded one, and never stop the daemon. `puddle logs` reads `logs\supervisor.log` and
    `logs\puddled.out.log` in process, continuing from their `.1` copies, and `--follow` polls them.
-   A launch that finds an older daemon is refused, since upgrading a Windows daemon is not available yet.
+   A launch that finds an older daemon asks the usual approval, then takes the quiescent upgrade
+   below, which refuses a host with live work.
+   **Upgrades.** Windows hosts have no managed host updates: the coordinator answers
+   `unsupported` to every mutation, and `puddle upgrade runtime`, runtime-only installs and
+   `puddle updates --continue`, `--recover` and `--cancel` refuse before contacting the host.
+   `puddle updates` says managed updates are unavailable. `puddle upgrade daemon[@version]` (and a
+   bare `puddle upgrade`, and a launch's approved upgrade) takes a quiescent upgrade instead, chosen
+   by host platform before any coordinator call. It requires a finished installation, no removal,
+   restoration or update record, the home's proven host pipe (a stopped daemon is started once to
+   be inspected), no live session, no owner the supervisor lists as starting, running or stopping,
+   and a contract version 2 supervisor running the daemon. Under the install lock it stages the
+   release into a fresh generation with its receipt (and the runtime its manifest names, as install
+   does), and checks the candidate's `database_schema_version` against the database's
+   `user_version`, read from the file header and committed write-ahead log frames without SQLite.
+   It sends one `stop-daemon`. An answer of `refused` or no proven answer ends the upgrade with
+   nothing selected and the stop never repeated. With the daemon positively stopped it reads the
+   owners, records, selection and schema again, then selects the release's runtime default and the
+   daemon. A refusal after the stop starts the unchanged daemon once. After the lock is released the
+   new release's `--start-daemon` runs once, and authenticated inspection must answer the new
+   release. There is no automatic rollback: the previous generation stays under `bin\versions`.
+   To return to it by hand, stop the daemon with the supervisor's `stop-daemon` (or sign out),
+   point `bin\current` and, when it changed, `bin\runtime-current` back at the retained generation
+   with `mklink /J` after removing the junction with `rmdir`, and launch again. A database that the
+   newer release migrated is never rolled back, so this works only while the schema did not change.
 7. **Shells.** PowerShell is the only session shell: `SHELL` counts only when it names an existing
    absolute `pwsh.exe` or `powershell.exe`, then `pwsh.exe` on `PATH`, then the Microsoft Store
    PowerShell's App Execution Alias (`%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe`; no other

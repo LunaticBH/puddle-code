@@ -4,6 +4,7 @@ import { continueHostUpdate, inspectHostUpdate } from '../../lib/auth/control-ch
 import { hostUpdateBlockerMessage, type HostUpdateReply } from '@puddle/shared';
 import { openHostTransport } from '../../lib/transport/open.js';
 import { CliError, type Logger } from '../../lib/types.js';
+import { refuseManagedWindowsUpdate } from '../../lib/host/windows/ops.js';
 
 function reportBlockers(result: HostUpdateReply, logger: Logger): void {
   if (!result.ok || !result.review) return;
@@ -20,6 +21,17 @@ export async function runUpdates(
 ): Promise<number> {
   const transport = await openHostTransport(command.host);
   try {
+    // Windows hosts have no managed updates (S4-12): no operation can exist
+    // there, so actions refuse and status says so, before any host contact.
+    if (transport.hostPlatform === 'win32') {
+      if (command.cancel || command.recover || command.continue)
+        refuseManagedWindowsUpdate(transport, 'update-action');
+      logger.info(
+        `managed host updates are not available on Windows hosts such as ${transport.label}; ` +
+          '`puddle upgrade daemon` upgrades one that has no live work',
+      );
+      return 0;
+    }
     let authority: Awaited<ReturnType<typeof acquireAuthority>> | undefined;
     let recorded: HostUpdateReply | undefined;
     try {

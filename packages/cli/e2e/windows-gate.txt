@@ -1,2 +1,3 @@
 packages/cli/e2e/windows-local.test.ts
 packages/cli/e2e/windows-removal.test.ts
+packages/cli/e2e/windows-upgrade.test.ts

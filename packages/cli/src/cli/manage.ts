@@ -46,7 +46,11 @@ import { terminateFrontend } from './detach.js';
 import { ask, confirm } from './prompt.js';
 import { hasPersistentHostInstallation } from '../lib/installation/host/presence.js';
 import { removePersistentDaemonCmd } from './manage-host-removal.js';
-import { refuseWindowsUpgrade, windowsOps, type WindowsHostOps } from '../lib/host/windows/ops.js';
+import {
+  refuseManagedWindowsUpdate,
+  windowsOps,
+  type WindowsHostOps,
+} from '../lib/host/windows/ops.js';
 
 /**
  * `puddle install / upgrade / remove` — component management (SPEC §10).
@@ -176,7 +180,7 @@ async function runWindowsInstall(
     throw new CliError(
       'unsupported_platform',
       `puddled v${installed} is installed on ${transport.label}; moving it to v${cmd.version} is an upgrade`,
-      'upgrading a Windows daemon is not available yet',
+      `puddle upgrade daemon@${cmd.version} upgrades a Windows host that has no live work`,
     );
   const version =
     cmd.version ?? (cmd.tarball !== undefined ? undefined : await resolveHostVersion());
@@ -197,7 +201,6 @@ async function installDaemonAt(
   logger: Logger,
   explicitPin = true,
 ): Promise<number> {
-  refuseWindowsUpgrade(transport);
   // A tarball names its own version (install.sh derives it from the file name).
   const version = explicit ?? (tarball !== undefined ? undefined : await resolveHostVersion());
   if (explicit !== undefined && explicitPin) pinWarning(logger, explicit);
@@ -225,7 +228,8 @@ async function installRuntimeAt(
   tarball: string | undefined,
   logger: Logger,
 ): Promise<number> {
-  refuseWindowsUpgrade(transport);
+  // The runtime alone needs the coordinator's live-owner review (S4-12).
+  refuseManagedWindowsUpdate(transport, 'runtime');
   if (tarball !== undefined && explicit === undefined)
     throw new CliError('bad_arguments', 'A runtime --tarball requires an explicit @version');
   const version = explicit ?? (await resolveHostVersion('runtime'));
@@ -292,8 +296,12 @@ export async function runUpgrade(
   const daemonVersion = await localInstalledVersion(transport, 'daemon');
   const hostUnchecked = daemonVersion === undefined;
   const daemonInstalled = typeof daemonVersion === 'string';
+  // A Windows daemon upgrade selects its release's runtime with it (S4-12),
+  // and the runtime alone is refused there.
   const runtimeInstalled =
-    !hostUnchecked && typeof (await localInstalledVersion(transport, 'runtime')) === 'string';
+    !hostUnchecked &&
+    transport.hostPlatform !== 'win32' &&
+    typeof (await localInstalledVersion(transport, 'runtime')) === 'string';
   if (runtimeInstalled && cmd.tarball !== undefined && cmd.version === undefined)
     throw new CliError('bad_arguments', 'A runtime --tarball requires an explicit @version');
   const desktopInstalled =
@@ -319,18 +327,14 @@ export async function runUpgrade(
 
 /**
  * The local host component's version for a bare upgrade, or undefined when
- * it cannot be checked: a Windows client cannot read a host installation
- * through POSIX commands yet. The bare upgrade then skips the host components,
- * as it did before the local transport refused those commands, and still
- * reaches the CLI step.
+ * it cannot be checked. A Windows machine's home is read natively through
+ * its operations (S4-12); an `unsupported_platform` refusal skips the host
+ * components, and the bare upgrade still reaches the CLI step.
  */
 async function localInstalledVersion(
   transport: Transport,
   component: 'daemon' | 'runtime',
 ): Promise<string | null | undefined> {
-  // A Windows machine's host components can be installed but not yet
-  // upgraded (S4-12), so a bare upgrade skips them without reading the home.
-  if (transport.hostPlatform === 'win32') return undefined;
   try {
     return await installedVersion(transport, component);
   } catch (error) {
