@@ -2985,3 +2985,92 @@ appeared.
 
 Not verified: nothing was run on Linux or macOS. The new every-OS cases were written for POSIX (a
 file used as a home makes `mkdir` fail there as well), but they have not been run there.
+
+### S4-8 Starting the supervisor and the daemon, and refusing host updates, on Windows
+
+Built on `a22bef63` as two code commits. `80866b4a` adds the shared supervisor helpers and
+`48cafb7a` the daemon side. There is no wire change. The application protocol stays 28.41 and the
+runtime protocol 1.3. The task naming, definition, registration and start order come from the
+fork's `windows-supervision.ts`, and the stop and identity rules from its `windows-daemon.ts`
+(`7909f69a`, `05fae860`, `3a4438f5`, `bcfe1083`, `fc7edbd1`, `7900d146`). They were rebuilt on the
+stage 4 supervisor contract and on `startSelectedDaemon`.
+
+- Shared: `node/windows-supervisor-task.ts` names the per-home logon task from the home's proof,
+  builds its definition (logon trigger, this user's SID, interactive token, least privilege,
+  IgnoreNew, no time limit, battery, priority 4) and registers it. A task of that name is trusted
+  only with this user's SID and this home's exact action. A fork-era action that ran
+  `daemon\supervisor.mjs` or `daemon\puddled.mjs` is refused, and so is a home holding `%`, `"` or a
+  control character. `windows-tasks.ts` is unchanged.
+- `node/windows-supervisor-start.ts` starts the supervisor in a fixed order. A proven running one is
+  kept. Then comes the task (only for marker `task`), then `puddle-hidden.exe` through WMI, then a
+  detached child, which is never started inside an SSH session. A task refused for lack of a
+  desktop session counts as not run. A task run or a WMI answer with no supervisor after it is
+  uncertain, and the order stops there without another attempt. A stop sends `shutdown` and then
+  ends only `node.exe` processes whose command line is this home's `windows-supervisor.mjs`.
+- The seam `PUDDLE_TEST_WINDOWS_SUPERVISION=session|wmi` counts only for a home inside the temporary
+  directory, compared in on-disk spelling. `session` refuses the task and WMI without asking them.
+  `wmi` refuses only the task.
+- `installation/workers.ts` adds `windowsHostExecutables`. It checks the helper's `bin\node.exe` and
+  `daemon\host-update.mjs` in one generation under `bin\versions`, in canonical spelling.
+- Daemon: `host/startup/windows.ts` is the win32 branch of `startSelectedDaemon`. It takes the same
+  claims and then the Windows install lock. It checks the removal fence, the selector, the ledger
+  and ended workers, and the marker must be `task` or `detached`. A supervisor that proves it is
+  running and reports its daemon `stopped` gets one `start-daemon`. When no supervisor answers and
+  nothing serves the home's host pipe, one supervisor start is made. Anything else refuses, and
+  nothing is retried.
+- `inspectHostSupervision` reports kind `windows` on win32 and never runs `systemctl`. The
+  installation entry allows only `--start-daemon` there and refuses every removal and purge action
+  with one fixed message. The update worker and offline continuation refuse with fixed messages.
+  The coordinator answers `unsupported` to every mutation before any claim or ledger write, and
+  status still reads.
+- `requireOwnedDatabase` checks only for a regular file on Windows. Windows reports uid 0 and a
+  writable mode for every file, and the home's ACL holds its privacy. POSIX is unchanged.
+
+Tests:
+
+- `shared/test/platform/windows-supervisor-start.test.ts`, every OS with an injected
+  `PowerShellRunner` and never a real task (21 cases): the name, the definition, foreign, fork-era
+  and other actions, unschedulable homes, the start order, uncertain outcomes, the SSH refusal, the
+  seam and the stop. A PowerShell parse of the inspect script runs on Windows only.
+- `shared/test/installation/windows-host-executables.test.ts`, Windows only (2 cases), because the
+  canonical spelling is NTFS's.
+- `daemon/test/host/startup/windows.test.ts`, every OS with fakes (6 cases): one `start-daemon`, one
+  supervisor start, the refusals, an uncertain start that is not repeated, the fences and checks
+  before asking, and the selector read again afterwards.
+- `daemon/test/updates/coordinator-windows.test.ts`, every OS (5 cases): no operations file written,
+  the entry and worker refusals, inspection without a command, and the database check.
+- `daemon/test/host/startup/start-daemon-windows.test.ts`, Windows only (2 cases and 1 opt-in). A
+  fixture release in a temporary home holds this run's `node.exe` as `bin\node.exe` and the real
+  `host-update.mjs` built for Windows. With the `session` seam, `--start-daemon` starts a detached
+  supervisor, which starts the daemon. A second start while it runs is refused. After `stop-daemon`,
+  one start restarts it under the same supervisor. The opt-in case (`PUDDLE_TEST_WINDOWS_WMI=1`)
+  compiles `puddle-hidden.exe` into the release and starts the supervisor through real WMI.
+- The POSIX invariance snapshots are unchanged. Their test and the coordinator fixtures in the
+  daemon and CLI tests now name their platform, since the coordinator refuses on win32.
+- The three daemon files joined the daemon gate and its mirror (345 files).
+
+Gates run on Windows: typecheck and lint pass. The shared tests pass (61 files, 544 passed, 16
+skipped). The daemon gate passed in three parts: 115 files and 866 passed, then 115 files and 1007
+passed, then 115 files and 831 passed. The second part first failed twice in `pty/conpty-helper`,
+where the process table query timed out after 8000 ms under load. That file then passed alone (24
+tests). `pty/windows-pty-teardown` passed alone (24 tests). The CLI list's first part passed (25
+files, 225 tests). The second part first failed in `host/updates/frontend`,
+`installation/host/upgrade` and `serve/host-updates`, because their coordinators met the new
+win32 refusal. With their platform named, the part passed (24 files, 211 tests). The connector list
+passed (10 files, 52 tests). No build was needed, since no CLI, connector or build script changed.
+No test process was left running.
+
+The window watcher logged two windows during this work. At 01:11 a Windows Terminal window opened
+for another session's `wsl.exe` command, as its process chain shows. At 00:59:43 one opened with no
+process chain, just after the daemon gate's second part ended. Nothing in it names this package's
+temporary directories, and the same tests ran in the gate with no window logged.
+
+Not verified: nothing was run on Linux or macOS. No supervisor was started by a real logon task or
+by WMI. The opt-in WMI case was written but not run. No task was registered. The fixture release
+copies `node.exe` and wraps the runtime fixture's supervisor and daemon, rather than coming from a
+built archive.
+
+Manual steps left: on a real Windows install, register the logon task, log off and on, and see the
+supervisor start the daemon. Run the opt-in WMI case with the window watcher on. Run
+`--start-daemon` from an installed archive's helper with the task marker. S4-9 installs and
+registers this for real, and S4-11 brings the removal actions.
