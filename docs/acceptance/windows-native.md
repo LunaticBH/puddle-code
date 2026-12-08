@@ -2933,3 +2933,55 @@ coming from a built archive. `stop-connector` ends the connector by its handle a
 since the connector does not yet stop when its IPC channel closes. That belongs to S4-13.
 
 Manual steps left: S4-8 and S4-9 install and start this supervisor for real.
+
+#### S4-7 review fixes
+
+An independent review of `0d92bfa0..f77d428a` reported six findings. All six were checked against
+the code and fixed in `1033b93f`, with tests that fail before the fix.
+
+- The orphaned daemon finding rested partly on a wrong premise: the daemon is not detached, so
+  libuv puts it in its own kill-on-close job and it ends with its supervisor however the supervisor
+  ends (docs/windows.md, decision 20). The new integration case ends a supervisor with `taskkill /F`
+  and sees its daemon exit. A daemon can still outlive its tracking, so the defence was built: before
+  every start, and after an exit 75, the supervisor looks for a daemon of the home that already runs
+  (the one `daemon-process.json` names while its pid and creation time match the process table, or
+  else the one `node.exe` running `daemon\puddled.mjs` directly under the home's `bin\versions`) and
+  parents it instead of starting a second one. An adopted daemon is followed in the process table
+  every second, stopped over host control and then by its pid while the table still shows its
+  creation time. Its exit status cannot be read, so its exit counts as a crash. Several candidates,
+  or a table that cannot be read, refuse the start. The record is removed only while it still names
+  the process that exited. A stop whose process still runs 5 s after being ended by its handle now
+  answers `refused` and the service stays `running`, where it used to report `stopped`. The comment
+  in `daemon.ts` now says this.
+- Record removal is wrapped and logged. Every fire-and-forget chain in `service.ts` and the
+  supervisor's start chain catches and logs, and `connectorManagerPresent` takes a pipe name that
+  cannot be made as another manager.
+- After `spawn`, only `exit` ends a daemon or connector child. A permanent `error` listener logs
+  later errors.
+- `supervisorServiceRequest` waits 60 s by default for `start-*`, `stop-*` and `shutdown`
+  (`supervisorServiceTimeoutMs`), and 5 s for the other verbs.
+- A selector found `absent` or `invalid` on an automatic restart is retried with the backoff
+  (`ServiceRefusal.restartable`). An explicit start still refuses it.
+- An explicit `start-connector` that must wait for another manager is answered `accepted` with a
+  `waiting: …` message, and that wait is not counted as a restart.
+
+Tests: `service.test.ts` went from 13 to 21 cases, adding adoption, adoption after exit 75, no
+adoption after a stop, a process that survives its kill, the restartable selector, the accepted
+wait, a failing probe and the default timeouts. `daemon.test.ts` went from 6 to 14 cases, adding
+the unnamed pipe and the selector mapping on every OS, plus command-line recognition, errors after
+spawn, record ownership and a failed removal, adoption by record and by command line, and an
+unreadable table on Windows. `supervised-daemon-windows.test.ts` gained a third Windows case, in
+which a killed supervisor ends its daemon, and a daemon started by no supervisor is adopted by the
+next one (same pid, no exit 75) and stopped gracefully through it. No gate list changed.
+
+Gates on Windows: typecheck, lint and build pass. The shared tests pass (59 files, 521 passed, 16
+skipped). The daemon gate passed in three parts: 114 files and 861 passed, 114 files and 1007
+passed, 114 files and 825 passed. Its process guard reported only the known fake agent and conhost
+from `agents/agent-notifications.test.ts`. The supervision files pass together (8 files, 85 tests),
+and `pty/windows-pty-teardown` passes alone (24 tests). The CLI list passed in two parts (25 files
+and 225 tests, 24 files and 211 tests), and the connector list passed (10 files, 52 tests). No test
+process was left running. The window watcher's log still holds only its first line, so no window
+appeared.
+
+Not verified: nothing was run on Linux or macOS. The new every-OS cases were written for POSIX (a
+file used as a home makes `mkdir` fail there as well), but they have not been run there.
