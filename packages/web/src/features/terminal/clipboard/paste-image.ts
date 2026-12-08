@@ -4,6 +4,7 @@ import { api } from '../../../lib/transport/api';
 import { browserTransport } from '../../../lib/transport/browser-transport';
 import { wsManager } from '../../../lib/transport/ws';
 import { prepareImage } from './prepare-image';
+import { TERMINAL_NOT_READY } from '../input/input';
 import { uploadRemoteImage } from '../../remote/image-upload';
 
 export type ImagePasteProgress =
@@ -103,7 +104,8 @@ export async function pasteImage(
   options.onProgress?.({ stage: 'inserting' });
   if (options.insert) options.insert(`${res.path} `);
   else if (transport) await transport.input(stream, term, `${res.path} `);
-  else wsManager.write(stream, term, `${res.path} `);
+  // A terminal that is re-attaching drops the write: say so rather than lose the path (C16a).
+  else if (!wsManager.write(stream, term, `${res.path} `)) throw new Error(TERMINAL_NOT_READY);
   return { resized };
 }
 

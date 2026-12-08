@@ -10,7 +10,7 @@ import { prepareImage } from '../../../src/features/terminal/clipboard/prepare-i
 
 vi.mock('../../../src/lib/transport/api', () => ({ api: vi.fn() }));
 vi.mock('../../../src/lib/transport/ws', () => ({
-  wsManager: { isConnected: vi.fn(() => true), write: vi.fn() },
+  wsManager: { isConnected: vi.fn(() => true), write: vi.fn(() => true) },
 }));
 
 const file = new File(['image'], 'image.png', { type: 'image/png' });
@@ -78,6 +78,13 @@ describe('shared image paste', () => {
     expect(original.input).not.toHaveBeenCalled();
     expect(replacement.input).not.toHaveBeenCalled();
     expect(wsManager.write).not.toHaveBeenCalled();
+  });
+  it('says so when the terminal was not ready to take the path (C16a duty, C27)', async () => {
+    vi.mocked(wsManager.write).mockReturnValueOnce(false);
+    await expect(pasteImage(file, session, 'agent')).rejects.toThrow(
+      'The terminal is reconnecting. Nothing was sent.',
+    );
+    expect(wsManager.write).toHaveBeenCalledTimes(1);
   });
   it('never inserts or retries a failed upload', async () => {
     vi.mocked(api).mockRejectedValueOnce(new Error('Connection interrupted'));
