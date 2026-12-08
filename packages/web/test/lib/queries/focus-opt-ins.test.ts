@@ -31,6 +31,7 @@ it('matches the focus opt-ins listed in the acceptance record', () => {
     'features/huddle/documents/queries.ts': 2,
     'features/huddle/execution/HistoryDialog.tsx': 1,
     'features/settings/remote-access/RemoteAccessSection.tsx': 1,
+    'lib/queries/queries.ts': 3,
     'lib/queries/worktree-queries.ts': 4,
     'lib/settings/local-sync.ts': 1,
   });

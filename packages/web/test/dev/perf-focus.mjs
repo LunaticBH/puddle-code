@@ -1,4 +1,4 @@
-/* global window, Event */
+/* global window, Event, BroadcastChannel */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -29,6 +29,8 @@ const ALLOWED = [
   // D5 opt-ins: the explorer's open folders and an open file notice changes on disk, which no
   // event reports.
   /^GET \/api\/worktrees\/[^/]+\/(tree|file)$/,
+  // D5 opt-ins: lists another frontend or client may change, with no event to say so.
+  /^GET \/api\/(projects|repos|accounts)$/,
   // Polled queries whose focused interval ran out while the window was away (poll-focus.ts).
   /^GET \/api\/sessions\/[^/]+\/(ports|env)$/,
   /^GET \/api\/worktrees\/[^/]+\/(git-status|git-repositories|git-original|diff)$/,
@@ -139,6 +141,25 @@ async function measure(scheme) {
     if (unexpected.length) failures.push(`${scheme} focus ${i}: ${unexpected.join(', ')}`);
     if (shell > 0) failures.push(`${scheme} focus ${i}: the shell rendered ${shell} times`);
   }
+
+  // Another window on this origin changed a shared list (lib/queries/window-invalidation.ts). A
+  // channel opened by the script is not the app's own, so the page hears it as from another window.
+  // A key outside the shared lists, or a malformed one, reads nothing.
+  const shared = await page.evaluate(async () => {
+    const from = window.__previewRequestLog.length;
+    const channel = new BroadcastChannel('puddle-queries');
+    channel.postMessage(['sessions']);
+    channel.postMessage(['projects', { all: true }]);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const ignored = window.__previewRequestLog.slice(from);
+    channel.postMessage(['projects']);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    channel.close();
+    return { ignored, read: window.__previewRequestLog.slice(from + ignored.length) };
+  });
+  console.log(`${scheme} another window changed the projects: ${shared.read.join(', ')}`);
+  assert.deepEqual(shared.ignored, [], 'a message outside the shared lists caused a read');
+  assert.deepEqual(shared.read, ['GET /api/projects'], 'the projects were not read again');
 
   const received = await page.evaluate(() => window.__focusEvents);
   assert.equal(received, FOCUSES, 'the focus events did not reach the window');

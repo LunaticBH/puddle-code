@@ -11,6 +11,7 @@ import {
   updateCompilationSettings,
   useCompilationSettings,
 } from '../../../lib/queries/compilation-queries';
+import { setEverywhere } from '../../../lib/queries/window-invalidation';
 import { basename } from '../../explorer/explorer-paths';
 import { CompilationCommandForm } from './CompilationCommandForm';
 
@@ -48,7 +49,7 @@ export function CompilationSettingsDialog({
             onSave={async (changes) => {
               for (const change of changes) {
                 const latest = await updateCompilationSettings({ ...request, ...change });
-                queryClient.setQueryData(['compilation-settings', request], latest);
+                setEverywhere(queryClient, ['compilation-settings', request], latest);
               }
               onOpenChange(false);
             }}

@@ -15,6 +15,7 @@ import {
 } from '../../../lib/queries/compilation-queries';
 import { compilationDefaultsSupported } from '../../../lib/transport/protocol-support';
 import { useDaemonVersion } from '../../../lib/queries/queries';
+import { invalidateEverywhere, setEverywhere } from '../../../lib/queries/window-invalidation';
 import { CompilationCommandForm } from '../../editor/compilation/CompilationCommandForm';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { SectionTitle, SettingRow } from '../parts';
@@ -96,9 +97,9 @@ function LanguageCommands({ request }: { request: CompilationDefaultsRequest }) 
       onSave={async (changes) => {
         for (const change of changes) {
           const latest = await updateCompilationDefaults({ ...request, ...change });
-          queryClient.setQueryData(['compilation-defaults', request], latest);
+          setEverywhere(queryClient, ['compilation-defaults', request], latest);
           // Open file settings must immediately reflect their new inherited default.
-          await queryClient.invalidateQueries({ queryKey: ['compilation-settings'] });
+          await invalidateEverywhere(queryClient, ['compilation-settings']);
         }
       }}
     />

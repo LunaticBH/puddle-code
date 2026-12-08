@@ -3150,10 +3150,15 @@ and expiry are unchanged.
 A return to the window reads only what asks for it by name. The query client's
 default is `refetchOnWindowFocus: false`. WebSocket events and the client's own
 invalidations keep most queries current, and the first connection after an outage
-reads sessions, project details, the project catalogue and accounts again. A query
+reads sessions, project details, the project catalogue and accounts again. Lists
+that only Puddle's own actions change (profiles, settings, accounts, repositories,
+projects, scratchpad, layouts, config and compilation settings) are invalidated
+through `lib/queries/window-invalidation.ts`, which also tells every other window
+on the same origin over a BroadcastChannel, so they read the change at once. A query
 opts in to a focus read only when nothing tells it of a change, such as an open
 file or folder, the Git index and commit history, the machine-shared local sync
-store and huddle definitions on disk. `docs/acceptance/responsiveness.md` lists every opt-in with its
+store, huddle definitions on disk, and the projects, repositories and accounts
+another frontend or the CLI may change. `docs/acceptance/responsiveness.md` lists every opt-in with its
 reason, and a unit test keeps that list and the code in step. Polled queries stretch
 twelvefold (or stop, for the storage banner) as soon as the window loses focus. On
 focus, or when a hidden tab becomes visible, each polled query whose focused interval

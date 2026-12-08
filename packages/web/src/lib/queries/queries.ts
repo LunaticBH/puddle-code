@@ -38,6 +38,7 @@ import { markProfileParityStale } from './parity-queries';
 import { focusAwareInterval } from './poll-focus';
 import { projectListCache } from './project-cache';
 import { projectCacheScope } from './project-scope';
+import { invalidateEverywhere, setEverywhere } from './window-invalidation';
 
 /** TanStack Query hooks per daemon resource. Types come from @puddle/shared. */
 
@@ -63,6 +64,9 @@ export function useAccounts(profileId: string | undefined) {
     queryFn: ({ signal }) =>
       api<Account[]>('GET', `/api/accounts?profile=${profileId}`, undefined, signal),
     enabled: profileId !== undefined,
+    // D5 opt-in: another frontend or client may change this list, and no event says so. Other
+    // windows on this origin hear of this window's own changes at once (window-invalidation.ts).
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -81,6 +85,9 @@ export function useRepos(enabled = true) {
     queryKey: ['repos'],
     queryFn: ({ signal }) => api<RepoWithOrphans[]>('GET', '/api/repos', undefined, signal),
     enabled,
+    // D5 opt-in: another frontend or client may change this list, and no event says so. Other
+    // windows on this origin hear of this window's own changes at once (window-invalidation.ts).
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -103,6 +110,9 @@ export function useProjects(profileId: string | undefined, enabled = true) {
       return projects;
     },
     enabled,
+    // D5 opt-in: another frontend or client may change this list, and no event says so. Other
+    // windows on this origin hear of this window's own changes at once (window-invalidation.ts).
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -297,7 +307,7 @@ export function useCreateProfile() {
   return useMutation({
     mutationFn: (body: { name: string; branch_prefix?: string }) =>
       api<Profile>('POST', '/api/profiles', body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['profiles'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['profiles']),
   });
 }
 
@@ -307,7 +317,7 @@ export function usePatchProfileSettings(profileId: string) {
     mutationFn: (patch: Record<string, unknown>) =>
       api<ProfileSettings>('PATCH', `/api/profiles/${profileId}/settings`, patch),
     onSuccess: (settings) => {
-      qc.setQueryData(['profile-settings', profileId], settings);
+      setEverywhere(qc, ['profile-settings', profileId], settings);
       // Shared config and transcript retention show in the parity report.
       void markProfileParityStale(qc, profileId);
     },
@@ -328,7 +338,7 @@ export function usePatchProfile() {
       icon?: string | null;
       icon_colour?: string | null;
     }) => api<Profile>('PATCH', `/api/profiles/${id}`, patch),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['profiles'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['profiles']),
   });
 }
 
@@ -344,7 +354,7 @@ export function usePatchAccount() {
       skip_permissions_default?: boolean;
     }) => api<Account>('PATCH', `/api/accounts/${id}`, patch),
     onSuccess: (account) => {
-      void qc.invalidateQueries({ queryKey: ['accounts', account.profile_id] });
+      void invalidateEverywhere(qc, ['accounts', account.profile_id]);
       void qc.invalidateQueries({ queryKey: ['account-usage', account.id] });
       void markProfileParityStale(qc, account.profile_id);
     },
@@ -355,7 +365,10 @@ export function useDeleteProfile() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<void>('DELETE', `/api/profiles/${id}`),
-    onSuccess: () => qc.clear(), // everything under the profile is gone
+    onSuccess: () => {
+      qc.clear(); // everything under the profile is gone
+      void invalidateEverywhere(qc, ['profiles']);
+    },
   });
 }
 
@@ -364,7 +377,7 @@ export function useDeleteAccount() {
   return useMutation({
     mutationFn: (id: number) => api<void>('DELETE', `/api/accounts/${id}`),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void invalidateEverywhere(qc, ['accounts']);
       // Only the account id is known here, so every profile's report is marked.
       void markProfileParityStale(qc);
     },
@@ -382,7 +395,7 @@ export function useCreateAccount() {
       import_dir?: string;
     }) => api<Account>('POST', '/api/accounts', body),
     onSuccess: (account) => {
-      void qc.invalidateQueries({ queryKey: ['accounts', account.profile_id] });
+      void invalidateEverywhere(qc, ['accounts', account.profile_id]);
       void markProfileParityStale(qc, account.profile_id);
     },
   });
@@ -400,7 +413,7 @@ export function useCreateRepo() {
   return useMutation({
     mutationFn: (body: { path: string; default_base_branch?: string; onboarding_notes?: string }) =>
       api<RepoWithOrphans>('POST', '/api/repos', body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repos'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['repos']),
   });
 }
 
@@ -409,7 +422,7 @@ export function usePatchRepo() {
   return useMutation({
     mutationFn: ({ id, ...patch }: { id: number } & Record<string, unknown>) =>
       api<RepoWithOrphans>('PATCH', `/api/repos/${id}`, patch),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repos'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['repos']),
   });
 }
 
@@ -417,7 +430,7 @@ export function useFetchRepo() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (repoId: number) => api<RepoWithOrphans>('POST', `/api/repos/${repoId}/fetch`),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['repos'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['repos']),
   });
 }
 
@@ -426,8 +439,8 @@ export function useCreateProject() {
   return useMutation({
     mutationFn: (body: CreateProjectRequest) => api<Project>('POST', '/api/projects', body),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['projects'] });
-      void qc.invalidateQueries({ queryKey: ['project-catalogue'] });
+      void invalidateEverywhere(qc, ['projects']);
+      void invalidateEverywhere(qc, ['project-catalogue']);
     },
   });
 }
@@ -444,9 +457,9 @@ export function useCreateChatProject() {
     mutationFn: (body: CreateChatProjectRequest) =>
       api<Project>('POST', '/api/projects/chat', body),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['projects'] });
-      void qc.invalidateQueries({ queryKey: ['project-catalogue'] });
-      void qc.invalidateQueries({ queryKey: ['repos'] });
+      void invalidateEverywhere(qc, ['projects']);
+      void invalidateEverywhere(qc, ['project-catalogue']);
+      void invalidateEverywhere(qc, ['repos']);
     },
   });
 }
@@ -458,11 +471,11 @@ export function usePatchProject() {
     mutationFn: ({ id, ...patch }: PatchProjectRequest & { id: string }) =>
       api<Project>('PATCH', `/api/projects/${id}`, patch),
     onSuccess: (project) => {
-      qc.setQueryData<ProjectDetail>(['project', project.id], (detail) =>
+      setEverywhere<ProjectDetail>(qc, ['project', project.id], (detail) =>
         detail ? { ...detail, project } : detail,
       );
-      void qc.invalidateQueries({ queryKey: ['projects'] });
-      void qc.invalidateQueries({ queryKey: ['project-catalogue'] });
+      void invalidateEverywhere(qc, ['projects']);
+      void invalidateEverywhere(qc, ['project-catalogue']);
     },
   });
 }
@@ -491,7 +504,7 @@ export function useCreateScratchpad() {
   return useMutation({
     mutationFn: (body: CreateScratchpadRequest) =>
       api<ScratchpadEntry>('POST', '/api/scratchpad', body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['scratchpad'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['scratchpad']),
   });
 }
 
@@ -500,7 +513,7 @@ export function usePatchScratchpad() {
   return useMutation({
     mutationFn: ({ id, ...patch }: { id: number } & PatchScratchpadRequest) =>
       api<ScratchpadEntry>('PATCH', `/api/scratchpad/${id}`, patch),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['scratchpad'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['scratchpad']),
   });
 }
 
@@ -508,7 +521,7 @@ export function useDeleteScratchpad() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api<void>('DELETE', `/api/scratchpad/${id}`),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['scratchpad'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['scratchpad']),
   });
 }
 
@@ -535,7 +548,7 @@ export function useCreateLayout() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateLayoutRequest) => api<SavedLayout>('POST', '/api/layouts', body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['layouts'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['layouts']),
   });
 }
 
@@ -544,7 +557,7 @@ export function usePatchLayout() {
   return useMutation({
     mutationFn: ({ id, ...patch }: { id: number } & PatchLayoutRequest) =>
       api<SavedLayout>('PATCH', `/api/layouts/${id}`, patch),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['layouts'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['layouts']),
   });
 }
 
@@ -552,7 +565,7 @@ export function useDeleteLayout() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api<void>('DELETE', `/api/layouts/${id}`),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['layouts'] }),
+    onSuccess: () => void invalidateEverywhere(qc, ['layouts']),
   });
 }
 
@@ -666,7 +679,7 @@ export function usePatchConfig() {
   return useMutation({
     mutationFn: (patch: DaemonConfigPatch) => api<DaemonConfig>('PATCH', '/api/config', patch),
     onSuccess: (config, patch) => {
-      qc.setQueryData(['config'], config);
+      setEverywhere(qc, ['config'], config);
       // The host label mirrors config.displayName; refetch so it updates live.
       if ('displayName' in patch) void qc.invalidateQueries({ queryKey: ['host'] });
     },
