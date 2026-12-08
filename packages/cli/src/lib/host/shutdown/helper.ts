@@ -1,12 +1,15 @@
 import {
   HOST_SHUTDOWN_FEATURE,
+  WINDOWS_SHUTDOWN_FEATURE,
   frontendShutdownAcceptedSchema,
+  hostReleaseCapabilitiesSchema,
   hostShutdownServicesResultSchema,
   supportsApplicationFeature,
   type HostShutdownServicesResult,
 } from '@puddle/shared';
-import type { Transport } from '../../transport/transport.js';
+import type { ExecResult, Transport } from '../../transport/transport.js';
 import { selectedHostCapabilities, selectedHostHelper } from '../../installation/host/helper.js';
+import { windowsOps, type WindowsHostOps } from '../windows/ops.js';
 
 /** The selected host helper's shut down verbs (P1b). Its output never reaches a browser. */
 export interface ShutdownHelper {
@@ -24,6 +27,12 @@ export interface ShutdownHelper {
   withdraw(attemptId: string): Promise<HostShutdownServicesResult>;
 }
 
+/** What Shut down needs of a local Windows home's operations (P5b). */
+export type WindowsShutdownHost = Pick<
+  WindowsHostOps,
+  'supervisorMarker' | 'readSelectedFile' | 'runSelectedHelper'
+>;
+
 /** The selected release predates the helper verbs. Nothing was run. */
 export class UnsupportedShutdownHelper extends Error {
   constructor() {
@@ -35,20 +44,40 @@ export class UnsupportedShutdownHelper extends Error {
 /**
  * Each supervisor command the helper runs is bounded at 15 s and each stop waits up to 15 s
  * more for its proof. Its review, two stops and a restore stay within about twenty commands.
- * Over SSH this timeout ends only the local client, so the engine observes afterwards.
+ * On Windows the supervisor's own exit is observed for up to 60 s more. Over SSH this
+ * timeout ends only the local client, so the engine observes afterwards. On Windows it ends
+ * the helper by handle, and the engine observes its journal the same way.
  */
 const STOP_TIMEOUT_MS = 360_000;
 const INSPECT_TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 4096;
 
-export function selectedShutdownHelper(transport: Transport): ShutdownHelper {
-  const run = async (
-    verb: '--inspect-shutdown' | '--stop-services' | '--withdraw-exit',
-    input: string,
-  ) => {
-    const attempt = frontendShutdownAcceptedSchema.shape.attempt_id.parse(input);
-    // These verbs run a POSIX command line. A Windows host has no such helper yet.
-    if (transport.hostPlatform === 'win32') throw new UnsupportedShutdownHelper();
+/**
+ * Whether the local Windows home's selected release has the Windows helper verbs (28.64).
+ * Read each time: an update can change the selected release under a running frontend.
+ */
+export async function windowsShutdownCapable(
+  host: Pick<WindowsShutdownHost, 'readSelectedFile'>,
+): Promise<boolean> {
+  const text = await host.readSelectedFile('HOST_CAPABILITIES.json', 32768);
+  if (text === null) return false;
+  const capabilities = hostReleaseCapabilitiesSchema.parse(JSON.parse(text));
+  return supportsApplicationFeature(capabilities.application, WINDOWS_SHUTDOWN_FEATURE);
+}
+
+type Verb = '--inspect-shutdown' | '--stop-services' | '--withdraw-exit';
+
+/**
+ * `windows` stands in for the home's operations on a local Windows host. Absent, they are
+ * this machine's own (`windowsOps`).
+ */
+export function selectedShutdownHelper(
+  transport: Transport,
+  windows?: WindowsShutdownHost,
+): ShutdownHelper {
+  const timeout = (verb: Verb) =>
+    verb === '--stop-services' ? STOP_TIMEOUT_MS : INSPECT_TIMEOUT_MS;
+  const runPosix = async (verb: Verb, attempt: string): Promise<ExecResult> => {
     // An older selected release must never receive a management flag it does not know.
     // Read each time: an update can change the selected release under a running frontend.
     const capabilities = await selectedHostCapabilities(transport).catch(() => null);
@@ -57,9 +86,30 @@ export function selectedShutdownHelper(transport: Transport): ShutdownHelper {
       !supportsApplicationFeature(capabilities.application, HOST_SHUTDOWN_FEATURE)
     )
       throw new UnsupportedShutdownHelper();
-    const result = await transport.exec(`${selectedHostHelper} ${verb} --attempt ${attempt}`, {
-      timeoutMs: verb === '--stop-services' ? STOP_TIMEOUT_MS : INSPECT_TIMEOUT_MS,
+    return transport.exec(`${selectedHostHelper} ${verb} --attempt ${attempt}`, {
+      timeoutMs: timeout(verb),
     });
+  };
+  // A local Windows home: argv to the selected release's node.exe, no shell, hidden. Its
+  // helper over SSH does not exist, so such a host never reaches a command.
+  const runWindows = async (verb: Verb, attempt: string): Promise<ExecResult> => {
+    if (transport.kind !== 'local') throw new UnsupportedShutdownHelper();
+    let host: WindowsShutdownHost | null;
+    try {
+      host = windows ?? windowsOps(transport);
+    } catch {
+      throw new UnsupportedShutdownHelper();
+    }
+    if (!host || !(await windowsShutdownCapable(host).catch(() => false)))
+      throw new UnsupportedShutdownHelper();
+    return host.runSelectedHelper([verb, '--attempt', attempt], timeout(verb));
+  };
+  const run = async (verb: Verb, input: string) => {
+    const attempt = frontendShutdownAcceptedSchema.shape.attempt_id.parse(input);
+    const result =
+      transport.hostPlatform === 'win32'
+        ? await runWindows(verb, attempt)
+        : await runPosix(verb, attempt);
     // Diagnostics may name private paths. Only the bounded, strict result is read.
     if (result.code !== 0 || Buffer.byteLength(result.stdout) > OUTPUT_LIMIT)
       throw new Error('The host shut down helper did not answer');
