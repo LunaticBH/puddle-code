@@ -321,6 +321,19 @@ describe('chat project seed (roadmap chat-mode C31)', () => {
       [''],
       ['nul\u0000.md'],
       ['notes/a.md', 'notes/a.md/b.md'],
+      // Names Windows would not create as written: a device, or a trailing
+      // dot or space that it strips (so `a.` would land on `a`).
+      ['notes/nul'],
+      ['notes/NUL.txt'],
+      ['notes/nul .txt'],
+      ['com1/a.md'],
+      ['notes/LPT9.log'],
+      ['notes/com¹'],
+      ['notes/CONIN$'],
+      ['notes/report.'],
+      ['notes/report '],
+      ['notes./a.md'],
+      ['a', 'a.'],
     ];
     for (const [index, paths] of cases.entries()) {
       const response = await createWith(seeded(seeding('bad', paths)), `Bad ${index}`);

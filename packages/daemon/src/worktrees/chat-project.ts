@@ -28,7 +28,19 @@ export function chatProjectInstructions(name: string): string {
   );
 }
 
-const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
+/** Windows device names, lowercased. A slug never holds `$` or superscripts, a seed path may. */
+const DEVICE_NAME = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/;
+
+/**
+ * Whether Windows would create a path segment under another name or not as
+ * a file: a trailing dot or space is stripped, and a device name (before the
+ * first dot, trailing spaces ignored) opens the device.
+ */
+function windowsUnsafeSegment(part: string): boolean {
+  if (/[. ]$/.test(part)) return true;
+  const stem = part.toLowerCase().split('.')[0]!.replace(/ +$/, '');
+  return DEVICE_NAME.test(stem);
+}
 
 /**
  * The folder name for a project name: letters and digits of any script,
@@ -126,8 +138,9 @@ const SEED_FILE_BYTES = 64 * 1024;
 /**
  * Collects every adapter's chat project seed (roadmap chat-mode C31) and
  * checks it before anything is created: each path is relative, uses `/`,
- * has no empty, `.` or `..` segment, no `.git` segment in any case, no `:`,
- * backslash or control character, and no two paths (folded for case) are the
+ * has no empty, `.` or `..` segment, no `.git` segment in any case, no
+ * segment Windows would rename or open as a device (`windowsUnsafeSegment`),
+ * no `:`, backslash or control character, and no two paths (folded for case) are the
  * same or sit one inside the other. A bad seed is an adapter bug, so the error
  * is fixed wording and the request fails before the folder exists.
  */
@@ -145,7 +158,7 @@ export function chatSeedFiles(
       file.path.length <= 255 &&
       !/[\\:\p{Cc}]/u.test(file.path) &&
       parts.every((part) => part !== '' && part !== '.' && part !== '..') &&
-      parts.every((part) => part.toLowerCase() !== '.git');
+      parts.every((part) => part.toLowerCase() !== '.git' && !windowsUnsafeSegment(part));
     if (!valid) throw new Error('chat project seed holds a path outside the folder');
     const key = file.path.normalize('NFC').toLowerCase();
     if (folded.has(key) || dirs.has(key)) throw new Error('chat project seed paths overlap');
