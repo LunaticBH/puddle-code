@@ -28,6 +28,7 @@ import {
 import { chatPositionOf, itemCursors, readChatView, saveChatView } from './view-state';
 import { useChatComposer } from './composer/use-chat-composer';
 import { ChatComposer } from './composer/ChatComposer';
+import { useAttachmentDrop } from './attachments/use-attachment-drop';
 import { PendingMessages } from './composer/PendingMessages';
 import {
   chatActivity,
@@ -84,6 +85,7 @@ export function ChatPane({
   hints = null,
   subagents = false,
   promptAnswers = false,
+  attachments = false,
   onShowTerminal,
 }: {
   session: Session;
@@ -93,6 +95,8 @@ export function ChatPane({
   subagents?: boolean;
   /** The host answers a known permission prompt from the chat (28.51, C25). */
   promptAnswers?: boolean;
+  /** The composer attaches files into `uploads/` (28.52, local transport, C27). */
+  attachments?: boolean;
   /** Switches the tab to its terminal, where the pane can (Show in terminal). */
   onShowTerminal?: () => void;
 }) {
@@ -435,6 +439,7 @@ export function ChatPane({
     tail: snapshot.tail,
     onSent: goLatest,
     waitingInTerminal: launchWaits(activityInput),
+    attachments,
   });
   const withGuard = { ...activityInput, guard: composer.guard?.state ?? null };
   const activity = chatActivity(withGuard);
@@ -450,6 +455,8 @@ export function ChatPane({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const hasComposer = composer.gate.composer !== 'hidden';
+  // Files dropped anywhere on the pane attach through the composer (C27).
+  const drop = useAttachmentDrop(composer.attachments, hasComposer);
   const hasFooter =
     hasComposer || activity.line !== null || activity.attention !== null || activity.limit !== null;
   useLayoutEffect(() => {
@@ -475,6 +482,7 @@ export function ChatPane({
       // session (notification focus).
       data-notification-session={session.id}
       className="absolute inset-0"
+      {...drop.props}
     >
       <div
         ref={scrollerRef}
@@ -612,6 +620,7 @@ export function ChatPane({
                 composer={composer}
                 onShowTerminal={onShowTerminal}
                 reasonShown={reasonShown}
+                dragging={drop.dragging}
               />
             ) : null}
           </div>

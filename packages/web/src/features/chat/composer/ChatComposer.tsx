@@ -3,6 +3,7 @@ import { cn } from '../../../lib/utils';
 import { compactAction, fieldSurface, textAction } from '../../../components/ui/recipes';
 import { CHAT_SEND_TEXT, type ChatSendAction } from './send-gate';
 import type { ChatComposerState } from './use-chat-composer';
+import { AttachButton, AttachmentStatus, pastedFiles } from '../attachments/AttachControls';
 
 const ACTION_TEXT: Record<ChatSendAction, string> = {
   'show-terminal': 'Show terminal',
@@ -21,22 +22,27 @@ const touchFirst = () =>
  * interrupts: Stop does, and only while Claude runs. Send stays disabled, and
  * says why, whenever the gate (`send-gate.ts`) does not open, unless the
  * activity above it already says so (C17). Stopped sessions show Resume in
- * its place, and nothing is sent after the resume by itself.
+ * its place, and nothing is sent after the resume by itself. Attach, a drop
+ * on the pane and a pasted file put files into `uploads/` and their paths
+ * into the draft, never sending (C27, `chat/attachments/`).
  */
 export function ChatComposer({
   composer,
   onShowTerminal,
   reasonShown = true,
+  dragging = false,
 }: {
   composer: ChatComposerState;
   onShowTerminal?: () => void;
+  /** Files are being dragged over the pane, which attaches them on drop (C27). */
+  dragging?: boolean;
   /**
    * False when the activity above already says why Send is blocked (C17), so
    * the same state is not shown twice (HUMANS.md).
    */
   reasonShown?: boolean;
 }) {
-  const { gate, draft } = composer;
+  const { gate, draft, attachments } = composer;
   const reason = reasonShown ? composer.reason : null;
   if (gate.composer === 'hidden') return null;
   const actions = (reason?.actions ?? []).filter(
@@ -71,17 +77,28 @@ export function ChatComposer({
         className="flex items-end gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
+          attachments.clearNote();
           void composer.send();
         }}
       >
+        {attachments.enabled ? <AttachButton attachments={attachments} /> : null}
         <textarea
           ref={draft.field}
           data-chat-composer-field
           aria-label="Message Claude"
           rows={1}
           value={draft.draft}
-          placeholder="Message Claude"
+          placeholder={dragging ? 'Drop to attach' : 'Message Claude'}
+          data-chat-dragging={dragging || undefined}
           onChange={(event) => draft.save(event.target.value)}
+          onPaste={(event) => {
+            // A pasted image or file attaches, a paste with text stays text.
+            if (!attachments.enabled) return;
+            const files = pastedFiles(event.clipboardData);
+            if (files.length === 0) return;
+            event.preventDefault();
+            void attachments.attach(files);
+          }}
           onFocus={() => {
             composer.setFocused(true);
             composer.refresh();
@@ -103,6 +120,8 @@ export function ChatComposer({
           className={cn(
             fieldSurface,
             'max-h-[40vh] min-h-[var(--ui-control-height)] flex-1 resize-none px-3 py-1.5 text-[0.9375rem] leading-6 [field-sizing:content]',
+            // A drag over the pane fills the field as hover does, with no border.
+            dragging && 'bg-border/80 host-accent:bg-explorer-selection/50',
           )}
         />
         {gate.stop ? (
@@ -141,6 +160,7 @@ export function ChatComposer({
           </button>
         )}
       </form>
+      <AttachmentStatus attachments={attachments} dragging={dragging} />
       {composer.message !== null || composer.problem !== null || slash ? (
         <p
           data-chat-composer-note

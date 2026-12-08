@@ -11,6 +11,7 @@ import { chatSendGate, messageProblem, pasteAfterDraft, CHAT_SEND_TEXT } from '.
 import { useComposerDraft } from './use-composer-draft';
 import { useDraftGuard } from './use-draft-guard';
 import { usePendingMessages } from './use-pending';
+import { useChatAttachments } from '../attachments/use-attachments';
 
 /** The agent's main terminal, the one Claude's TUI runs in. */
 const TERM = 'agent';
@@ -42,6 +43,7 @@ export function useChatComposer({
   tail,
   onSent,
   waitingInTerminal = false,
+  attachments = false,
 }: {
   session: Session;
   readOnly: boolean;
@@ -53,9 +55,17 @@ export function useChatComposer({
   onSent?: () => void;
   /** The current launch waits in the terminal (C17, `activity.ts`). */
   waitingInTerminal?: boolean;
+  /** The host writes attachments into `uploads/` (28.52) and the transport is local (C27). */
+  attachments?: boolean;
 }) {
   const ready = useTerminalInputReady(session.id, TERM);
   const draft = useComposerDraft(session.id, TERM);
+  // Attaching only edits the draft, so it needs no ready terminal.
+  const attach = useChatAttachments({
+    session: session.id,
+    enabled: attachments && !readOnly,
+    insert: draft.insert,
+  });
   const pending = usePendingMessages(session.id, TERM, entries, session.status);
   const [focused, setFocused] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -166,6 +176,7 @@ export function useChatComposer({
     session,
     draft,
     pending,
+    attachments: attach,
     gate,
     /** The draft guard's latest reading, for the activity's waiting row (C17). */
     guard,

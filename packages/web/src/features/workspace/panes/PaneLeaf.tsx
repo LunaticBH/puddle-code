@@ -426,6 +426,7 @@ export function PaneLeaf({
                 hints={terminalViews.liveTranscripts ? wsManager : null}
                 subagents={terminalViews.subagentTranscripts}
                 promptAnswers={terminalViews.promptAnswers}
+                attachments={terminalViews.attachments}
                 onShowTerminal={() => {
                   if (activeRef?.type !== 'terminal') return;
                   requestViewFocus(leaf.id);

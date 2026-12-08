@@ -25,11 +25,18 @@ import type {
   TransferEntryRequest,
   UploadResponse,
 } from '@puddle/shared';
-import { api, apiFetchRaw } from '../transport/api';
+import { api, apiFetchRaw, ApiError } from '../transport/api';
+import { browserTransport } from '../transport/browser-transport';
 import { focusAwareInterval } from './poll-focus';
 import { downloadBlob } from '../download-blob';
 import { optionalHuddleLayout } from './optional-huddle-layout';
-import { supportsApplicationFeature, type VersionResponse } from '@puddle/shared';
+import {
+  errorResponseSchema,
+  supportsApplicationFeature,
+  UPLOADS_DIR,
+  uploadResponseSchema,
+  type VersionResponse,
+} from '@puddle/shared';
 
 /**
  * TanStack Query hooks for a session's worktree: file browsing/editing (the
@@ -480,6 +487,39 @@ export async function uploadFiles(
     uploaded.push(...((await res.json()) as UploadResponse).files);
   }
   return { files: uploaded };
+}
+
+/**
+ * Chat attachments (28.52, chat-mode C27): one request, flat into the session
+ * worktree's `uploads/` under names the daemon cleans and never reuses. The
+ * caller checks the host's version and `ATTACHMENT_LIMITS` first, since an
+ * older daemon ignores `destination` and writes into the worktree root.
+ * Remote transports carry no multipart body and may not name a destination
+ * before C33, so `apiFetchRaw` refuses them. Only the daemon-free UI preview
+ * answers through its installed transport, for its browser checks.
+ */
+export async function uploadAttachments(
+  sid: string,
+  files: readonly File[],
+  signal?: AbortSignal,
+): Promise<UploadResponse> {
+  const form = new FormData();
+  for (const file of files) form.append('files', file, file.name);
+  const path = `/api/worktrees/${sid}/upload?destination=${UPLOADS_DIR}`;
+  const transport = browserTransport();
+  const res =
+    transport && import.meta.env.MODE === 'ui-preview'
+      ? await transport.request('POST', path, form, signal)
+      : await apiFetchRaw('POST', path, { body: form, signal });
+  if (!res.ok) {
+    const parsed = errorResponseSchema.safeParse(await res.json().catch(() => null));
+    throw new ApiError(
+      res.status,
+      parsed.success ? parsed.data.error.code : 'unknown',
+      'The upload was refused',
+    );
+  }
+  return uploadResponseSchema.parse(await res.json());
 }
 
 /**

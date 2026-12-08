@@ -71,10 +71,37 @@ export function mountChatToggleFixture() {
 
   const sent: WsClientMessage[] = [];
   const sockets: EventTarget[] = [];
+  // Chat attachments (C27): every upload request, a switch that holds replies until released,
+  // and whether the next reply says `uploads/` is tracked.
+  const uploads: { search: string; files: { name: string; size: number }[] }[] = [];
+  let holding = false;
+  let held: (() => void)[] = [];
+  let tracked = false;
   installBrowserTransport({
     scope: 'ui-preview',
-    request: async (method, path, body) => {
+    request: async (method, path, body, signal) => {
       const route = new URL(path, 'http://preview').pathname;
+      if (method === 'POST' && route === `/api/worktrees/${agent.id}/upload`) {
+        const files = (body as FormData).getAll('files') as File[];
+        uploads.push({
+          search: new URL(path, 'http://preview').search,
+          files: files.map((file) => ({ name: file.name, size: file.size })),
+        });
+        // A held reply ends early on abort, as `fetch` does.
+        if (holding)
+          await new Promise<void>((resolve, reject) => {
+            held.push(resolve);
+            signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        signal?.throwIfAborted();
+        return Response.json(
+          {
+            files: files.map((file) => ({ path: `uploads/${file.name}`, size: file.size })),
+            uploads_tracked: tracked,
+          },
+          { status: 201 },
+        );
+      }
       if (method === 'GET' && route === `/api/projects/${project.id}`)
         return Response.json({ project, sessions: allSessions });
       if (method === 'GET' && route === '/api/sessions') return Response.json(allSessions);
@@ -188,6 +215,21 @@ export function mountChatToggleFixture() {
       sent.flatMap((message) =>
         message.t === 'stdin' && message.session === agent.id ? [message.data] : [],
       ),
+    /** Every attachment upload so far (C27): its query and the files it carried. */
+    uploads: () => uploads.map((upload) => ({ ...upload, files: [...upload.files] })),
+    /** Holds upload replies until `releaseUploads`. */
+    holdUploads: (on: boolean) => {
+      holding = on;
+    },
+    releaseUploads: () => {
+      const waiting = held;
+      held = [];
+      for (const resolve of waiting) resolve();
+    },
+    /** Whether the next upload reply says `uploads/` is tracked in the worktree. */
+    trackUploads: (on: boolean) => {
+      tracked = on;
+    },
     /** A status broadcast for the agent session, as the daemon sends one. */
     status: (status: 'starting' | 'running' | 'waiting_input' | 'exited') => {
       allSessions[0] = sessionSchema.parse({ ...allSessions[0], status });

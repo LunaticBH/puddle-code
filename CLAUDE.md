@@ -62,7 +62,8 @@ packages/
 │   │                      # MessageList/AssistantText (turn rendering), Markers/marker-view.ts (switch, account,
 │   │                      # resume and compaction markers), presentation.ts (the chat's fixed wording) and
 │   │                      # composer/ (shared draft, fail-closed send gate, pending messages, ChatComposer),
-│   │                      # prompts/ (permission prompt card: answers sent once, never retried)
+│   │                      # prompts/ (permission prompt card: answers sent once, never retried),
+│   │                      # attachments/ (files into uploads/, paths into the draft, never sent)
 │   ├── src/features/guide/ # public deployed-app /guide; edit guide.md for setup/upgrade instructions
 │   └── src/features/remote/ + mobile/ # remote account/pairing/settings + host-grouped project cards,
 │                                     # Files/Terminals workspace, session rail and touch terminal keys
