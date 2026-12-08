@@ -1,6 +1,6 @@
 # Responsiveness, idle cost and shutdown
 
-Status: plan written 2026-12-08. Nothing in it is built yet. The acceptance record is `docs/acceptance/responsiveness.md`.
+Status: plan written 2026-12-08. L1 to L4 and Shut down are built. The acceptance record is `docs/acceptance/responsiveness.md`.
 
 ## 1. Why
 
@@ -210,3 +210,12 @@ Since everything keeps running after a close, L8 carries more weight than when t
 - The usage read starts with the login check only when the stored flag says logged in, so a logged-out account starts no probe. Otherwise it waits for a positive answer, as before. The config comparison now runs beside them too.
 - Section 4 has no row for L3. Its kept check is the second parity read within a minute: under 200 ms with a 2 s `auth status`, against about 2 s before.
 - The L2 notes passed the height of the Settings accounts rows to L3. L3 did not change them. Those rows show the parity report, which arrives whole in one reply, so no value lands on its own after the row is drawn. Whether a row still changes height between the loading state and the report was not checked.
+
+**2026-12-08, L4.**
+
+- L4 said to stop feeding the window `focus` event to the query client. It still reaches the focusManager. With the default off, only the queries that opted in read on it, and an open file must notice a change made in another application, which is a window focus and not a hidden tab. A return reads nothing else.
+- D5 says a query opts in when no WebSocket event keeps it current. It was read as no event and no invalidation of the window's own: lists that change only through Puddle's own actions do not opt in. A change made to them in another window or client therefore shows when a view that reads them mounts again or after a reload, where before the next focus read it. Settings and the profile's scratchpad still cross windows through the local sync store, which opts in. Opting in every such list would have kept most of the dozen reads.
+- The four polled Git queries no longer opt in. A return reads them only when their focused interval has run out, through the catch-up in `poll-focus.ts`, which covers every polled query, not only those using `focusAwareInterval`. Polling also stretches as the window goes, where before the old rate ran one more tick.
+- The engine's `isFetching` was not moved into a ref. A pass skipped while a read runs must run when it ends, and with no state change after an unchanged read only the busy flag would run it. It stays an input of the effect, read in `ShellSync`, which draws nothing, so the shell renders no more.
+- Without the focus read, an event lost while the socket was down was no longer caught on the next return. The first connection after an outage now also reads the project catalogue and accounts, beside the sessions and project details it already read.
+- The explorer tree, the Git index copy, the commit history and huddle definitions on disk opt in. They read on focus before through the default and nothing else tells them of a change.

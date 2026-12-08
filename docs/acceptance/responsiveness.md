@@ -9,7 +9,7 @@ The plan is `docs/roadmap/responsiveness.md`. This file records what was built, 
 | L1 overlay paint and motion | built, review fixes in, checked in the preview | not timed in a real browser or a release build |
 | L2 account usage answers at once | built, checked in tests and the preview, review fixes applied | protocol 28.56. Continue target selection still waits on the probe (see the roadmap's Deviations) |
 | L3 one login check per account | built, checked in tests and the preview | no wire change. Continue target selection still checks live (see the roadmap's Deviations) |
-| L4 focus and the shell | not started | |
+| L4 focus and the shell | built, checked in tests and the preview | no wire change. A change made in another window to a list kept only by this window's own invalidations shows when a view mounts it again (see Focus opt-ins) |
 | L5 dialogs that open at once | not started | |
 | L6 no pause and no blocked loop | not started | |
 | L7 the frontend server | not started | |
@@ -31,7 +31,34 @@ Headless Chromium in WSL, software painting, development build, the UI preview w
 
 ## Focus opt-ins
 
-Empty until L4. One line per query that refetches on window focus, with the reason no event covers it.
+One line per query that refetches on window focus, with the reason no event covers it. `packages/web/test/lib/queries/focus-opt-ins.test.ts` fails when an opt-in is added to or removed from the code and not here. The query client's default is off (`lib/queries/client.ts`). File references are to `packages/web/src/`.
+
+Opted in:
+
+- The local sync store, `['local-sync']` (`lib/settings/local-sync.ts`). Other windows on the machine write it and no event says so. Its read is how settings changed in another window reach this one.
+- An explorer folder, `['wt-tree', …]` (`lib/queries/worktree-queries.ts`). Files appear on disk with no event.
+- An open file, `['wt-file', …]` (`worktree-queries.ts`). The editor notices a file changed on disk, which no event reports. A live preview also polls it every 3 s.
+- The Git index copy of a file, `['git-index-file', …]` (`worktree-queries.ts`). Staging outside Puddle changes it with no event.
+- The commit history, `['wt-log', …]` (`worktree-queries.ts`). An agent's commits reach it with no event.
+- A huddle definition's captured source, `['huddle-source', …]` (`features/editor/buffers/use-buffer-transport.ts`). Its files change on disk with no event.
+- A huddle's local component contracts, `['wt-file', …]` (`features/huddle/documents/local-components.ts`). Same reason.
+- A worktree's huddle definitions and one huddle's document, `['huddle-definitions', …]` and `['huddle-document', …]` (`features/huddle/documents/queries.ts`). Same reason.
+- Live huddle history while its dialog is open (`features/huddle/execution/HistoryDialog.tsx`). It polls every 3 s and stops after a failed read, so a return to the window is its retry. Retained history does not opt in.
+- Remote access status while its settings section is open, unless an action is running (`features/settings/remote-access/RemoteAccessSection.tsx`). It comes from a host helper with no event. L5 changes its poll.
+
+Two views read on focus through their own listener rather than the query client, and only while open: the desktop's saved layouts catalogue captures the window's layout again (`features/windows/arrangements/use-catalogue-layouts.ts`), and Settings → Notifications reads the notification permission again (`features/settings/sections/notifications.tsx`).
+
+No longer read on focus, and what keeps each current:
+
+- Kept by events. Session lists and project details (status, renamed, agent-prompt, sessions-changed and session-switched patch or invalidate them, and the first connection after an outage reads them again). The project catalogue (a status change invalidates it, and it reads again after an outage). Accounts (the account event patches the login, and they read again after an outage). Account usage (the account event marks it stale). The parity report (the account event marks it stale, and it was already off). Host update status (host-updates-changed and each reconnection).
+- Polled, and caught up on focus when the focused interval has run out (`lib/queries/poll-focus.ts`). Ports and environment (5 s), the diff, Git repositories, the Git original and Git status (10 s), compilation status (750 ms), a notebook kernel (1.5 s) and notebook observation, live huddle runtime, triggers and history, and the storage banner (30 s, focused only). The four Git queries were opted in before and now rely on this catch-up.
+- Changed only through Puddle's own actions, which invalidate them. Profiles, profile settings and the profile's scratchpad (another window's change also arrives through the local sync store), layouts, daemon config, projects, repositories, a session's agent settings (also invalidated when the session row's values change), compilation settings and defaults. A change made in another window or client shows when a view that reads it mounts again, or after a reload.
+- Host facts read again when a view mounts them once they are 30 s old: the agents list (as the plan says), compilation capabilities (which opted in before, for the same reason as the agents), notebook kernels and environments, huddle availability and the puddlang context.
+- Read when a dialog opens, and explicitly off: the Continue on preflight, the runtime dialog, revision and retained history reviews, and the shut down queries.
+- Never stale: the daemon version and host (`staleTime: Infinity`), a file at a commit and a commit's contents, untitled files.
+- Search results, read for the typed query and again when it changes (`wt-search`). Directory suggestions while typing (`fs-dirs`).
+
+The remote app's own query client (`features/remote/ConnectedHost.tsx`) is unchanged: it keeps React Query's focus default and reads every query again when its connection becomes ready.
 
 ## Recurring timers
 
@@ -173,6 +200,31 @@ One run in the WSL clone after L1 review fixes, L2 and L3, steps one after anoth
 - Browser checks, one after another against one headless preview: `perf-popups.mjs` (settle 96 to 103 ms, 17 frames in 300 ms, longest frame 17 ms, event to node 56 and 61 ms for the dialogs, 12 and 17 ms for the popover and menu), `profile-usage.mjs` (378 px at all three points in both themes), `profile-parity.mjs`, `host-peek.mjs`, `chat-settings.mjs` and `chat-scroll.mjs`. All pass.
 - Afterwards no preview server, browser or test helper was left running in WSL.
 
+### L4 (2026-12-08)
+
+The kept check is `packages/web/test/dev/perf-focus.mjs`, now second in `test:preview` after `perf-popups.mjs`. It opens the workspace in the UI preview, waits until requests are quiet, then blurs the window, waits 6.5 s so a 5 s stale time has run out, and focuses it again, five times in light and five in dark. It names every request in the second after each focus from the preview's own log (`src/dev/preview/requests.ts` now keeps the last 500 by method and path, development only) and fails on any not in its allow list: the opted-in local sync store, explorer folders and open files, and polled queries catching up. It counts renders of `ShellBody` through a React devtools hook it installs before the page loads, so nothing ships in the app, and fails if a focus renders the shell. It fails if the focus events did not reach the window or if the local sync store was not read on every focus.
+
+| build | requests per focus | shell renders per focus |
+| --- | --- | --- |
+| before (907fd5a8 with the script, light) | 14 14 14 16 14 | 2 2 2 2 2 |
+| after, light | 2 3 2 3 2 | 0 0 0 0 0 |
+| after, dark | 2 3 2 3 2 | 0 0 0 0 0 |
+
+Before, each focus read the profiles, profile settings, scratchpad twice, the project, sessions twice, projects, layouts, accounts, repositories, the local sync store, an explorer folder and Git status, and every fifth also the agents and compilation capabilities. The script failed on that build. After, each focus reads the local sync store and the open explorer folder, and every second focus Git status, whose 10 s interval had run out.
+
+Unit tests, each run first against the old code or before its module existed:
+
+- `test/lib/queries/poll-focus.test.ts` (10 cases, fake timers, intervals turned on under Node through `environmentManager`): the client's default is off, an overdue polled query reads at once and a query that is not polled or is disabled does not, a stretched timer restarts at the focused rate (this case failed with the restart removed), polling stretches or stops as the window goes and a stopped poll reads at once on return, and a client held offline is left alone. 7 of its first 7 cases failed against the old module.
+- `test/lib/queries/focus-opt-ins.test.ts`: the opt-ins in the code equal the list above.
+- `test/lib/queries/missed-events.test.ts`: the catalogue and accounts read again only after an outage. It failed before the module existed.
+- `test/shell/local-sync-pass.test.ts` (3 cases): the sync engine's pass, now a pure decision, waits while not ready, disabled or busy, imports before exporting and exports only on drift. It failed before the module existed.
+
+The engine and the status cache sync now run in `features/shell/ShellSync.tsx`, which draws nothing. The engine's effect has a dependency list. Its busy flag stays an input of the effect, read in that component, since a pass skipped while busy must run when the work ends (see the roadmap's Deviations). `settings-sync-manifest.test.ts` passes unchanged.
+
+Neighbours run after the change and passing: web `test/lib/queries` (all files), `test/shell` (all files, `storage-banner` and `waiting-notifications` among them), `test/host-shutdown`, `test/host-updates/queries.test.ts`, `test/dev/preview.test.ts`, `test/windows/navigation/notification.test.ts` and `test/lib/settings/settings-sync-manifest.test.ts`: 21 files, 119 tests. Browser: `perf-focus.mjs`, `shutdown.mjs` (a stopped window still makes no request in five seconds), `chat-settings.mjs`, then `perf-popups.mjs` last, with medians event to node and node to end of appear of 60 and 101 ms for the Settings dialog, 62 and 99 for the New agent dialog, 12 and 98 for the Layouts popover and 19 and 95 for the host menu, 17 frames in 300 ms and a longest frame of 17 ms for each. `S typecheck` and `S lint` exit 0.
+
+Screenshots read: the workspace after the fifth focus in light and in dark. Both show the explorer with its folders and the modified `packages` folder marked, the session rail with its two terminals and no banner, as before.
+
 ## Not tested
 
 - Nothing has been timed against a real daemon, in the owner's browser, in the desktop app or on a release build.
@@ -181,5 +233,6 @@ One run in the WSL clone after L1 review fixes, L2 and L3, steps one after anoth
 - L2 review fixes: the `loginRenewed` wiring in `daemon.ts` is not covered by a test, only the observation that reports it and the handler it reuses. A same-subscription re-login was not run with a real `claude`. The drained probe was checked with the provider-neutral cache, not with a real `claude` process.
 - L3: no real `claude` was run. The time a create, resume or move saves was not measured: the guard tests count `auth status` starts, not milliseconds. The `onLoggedInChanged` wiring in `daemon.ts` is not covered by a test, only `flagChanged` and the handler it sits beside. A move between accounts was not run through the guard test, only create and resume. It reaches the same `assertLoggedIn` and `spawnAgent`. No screenshots were taken: the panel's look did not change, and `profile-parity.mjs` checks its contrast in both themes as before.
 - L3 review fixes: the kept age after a fold was checked against the query cache, not in the rendered panel or move dialog. The panel does not mark a capacity read from the status line only.
+- L4: real window focus was not tested. Headless Chromium keeps `document.hasFocus()` true, so the check dispatches the window's blur and focus events, and the desktop shell was not run. A hidden tab becoming visible was not tested in a browser, only the decision it shares with focus. The storage banner's 30 s poll was not seen in the preview, which serves no storage answer. The reconnect reads were tested on their handler, not over a dropped socket. Changes made in another window to profiles, projects, repositories, layouts, config or a project-scoped scratchpad now show only when a view that reads them mounts again or after a reload. This was not tried in two windows. The remote app was not looked at.
 - The owner's report came from a machine with about 88 percent of its memory committed. That state was not reproduced for the baseline, which ran on a quiet machine.
 - Whether the lag the owner saw came mostly from the dialog paint, from the reads that wait on `claude`, or from the machine is not known. The baseline shows the first two are real. It does not rank them on his machine.

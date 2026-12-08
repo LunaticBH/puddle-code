@@ -283,9 +283,10 @@ export function useAgents() {
     queryFn: ({ signal }) => api<AgentType[]>('GET', '/api/agents', undefined, signal),
     // The adapter set changes only with a daemon upgrade, but `available`
     // tracks whether each agent's CLI is on PATH — so installing one mid-session
-    // must show up without a daemon restart or a reload.
+    // must show up without a daemon restart or a reload. A view that mounts it
+    // (the New agent dialog) reads it again once it is 30 s old. A return to the
+    // window reads nothing (D5).
     staleTime: 30_000,
-    refetchOnWindowFocus: true,
   });
 }
 

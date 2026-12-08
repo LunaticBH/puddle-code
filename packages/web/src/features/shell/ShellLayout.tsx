@@ -14,15 +14,7 @@ import './shell-header.css';
 import { StorageBanner } from './StorageBanner';
 import { useEffect } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router';
-import { useQueryClient } from '@tanstack/react-query';
 import { Settings } from 'lucide-react';
-import {
-  applySessionPrompt,
-  applySessionStatus,
-  applySessionRename,
-  sessionPromptsOnConnection,
-} from '../../lib/queries/session-events';
-import { applyAccountEvent } from '../../lib/queries/account-events';
 import { ErrorBoundary } from '../../components/error-boundary';
 import { InlineLabelEdit, editOnDoubleClick } from '../../components/inline-label-edit';
 import { ControlTray } from '../../components/ui/control-tray';
@@ -57,7 +49,7 @@ import { UpdateToast } from './UpdateToast';
 import { HostUpdateToast } from '../host-updates/HostUpdateToast';
 import { HostReleaseNotes } from '../release-notes/HostReleaseNotes';
 import { ReleaseNotesHost } from '../release-notes/ReleaseNotesHost';
-import { useLocalSyncEngine } from './use-local-sync-engine';
+import { ShellSync } from './ShellSync';
 import { useWaitingNotifications } from './use-waiting-notifications';
 import { ScratchpadPopover } from '../scratchpad/ScratchpadPopover';
 import { LayoutsPopover } from '../layouts/LayoutsPopover';
@@ -80,57 +72,6 @@ const shellTitleBar = desktopBridge() !== undefined && /Mac/.test(navigator.plat
 const SettingsDialog = lazy(() =>
   import('../settings/SettingsDialog').then((m) => ({ default: m.SettingsDialog })),
 );
-
-/** Patches live status and rename broadcasts into every cached session list. */
-function useStatusCacheSync() {
-  const qc = useQueryClient();
-  useEffect(() => {
-    let catalogueTimer: ReturnType<typeof setTimeout> | undefined;
-    const statuses = new Map<string, string>();
-    const refreshCatalogue = () => {
-      if (catalogueTimer) return;
-      catalogueTimer = setTimeout(() => {
-        catalogueTimer = undefined;
-        void qc.invalidateQueries({ queryKey: ['project-catalogue'] }, { cancelRefetch: false });
-      }, 250);
-    };
-    const offStatus = wsManager.onStatus((event) => {
-      applySessionStatus(qc, event);
-      if (statuses.get(event.session) === event.status) return;
-      statuses.set(event.session, event.status);
-      if (statuses.size > 2048) statuses.delete(statuses.keys().next().value!);
-      refreshCatalogue();
-    });
-    const offRenamed = wsManager.onRenamed((event) => applySessionRename(qc, event));
-    const offPrompt = wsManager.onPrompt((event) => applySessionPrompt(qc, event));
-    const offPromptConnection = wsManager.onConnectionChange(sessionPromptsOnConnection(qc));
-    // A verified login (15.1) or an ended background usage read (28.56).
-    const offAccount = wsManager.onAccount((event) => void applyAccountEvent(qc, event));
-    const invalidateSessions = (projectIds: string[]) => {
-      refreshCatalogue();
-      void qc.invalidateQueries({ queryKey: ['sessions'] });
-      for (const projectId of projectIds) {
-        void qc.invalidateQueries({ queryKey: ['project', projectId] });
-      }
-    };
-    const offSessionsChanged = wsManager.onSessionsChanged((event) =>
-      invalidateSessions(event.project_ids),
-    );
-    const offSwitched = wsManager.onSessionSwitched((event) =>
-      invalidateSessions([event.target_project]),
-    );
-    return () => {
-      clearTimeout(catalogueTimer);
-      offStatus();
-      offRenamed();
-      offPrompt();
-      offPromptConnection();
-      offAccount();
-      offSessionsChanged();
-      offSwitched();
-    };
-  }, [qc]);
-}
 
 /**
  * The way home: the chosen host glyph and the daemon's host name, as one
@@ -350,8 +291,6 @@ function TopBar() {
 
 function ShellBody() {
   const projectDrop = useProjectWindowDrop();
-  useStatusCacheSync();
-  useLocalSyncEngine();
   useWaitingNotifications();
   const { handler } = useNewSession();
   const profileId = useCurrentProfileId();
@@ -394,6 +333,7 @@ function ShellBody() {
           </span>
         </div>
       )}
+      <ShellSync />
       <HostAppearanceTheme />
       <DesktopHostIdentity />
       <HostPeekOverlay />

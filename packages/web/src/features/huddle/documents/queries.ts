@@ -59,6 +59,8 @@ export function useHuddleDefinitions(
       ),
     enabled: enabled && supported && !!profile && !!worktree,
     retry: false,
+    // Opted in to focus (D5): definitions appear on disk with no event.
+    refetchOnWindowFocus: true,
   });
 }
 export function useHuddleDocument(profile: string | undefined, session: Session) {
@@ -82,6 +84,8 @@ export function useHuddleDocument(profile: string | undefined, session: Session)
       ),
     enabled: supported && !!profile && !!session.huddle_id,
     retry: false,
+    // Opted in to focus (D5): the definition changes on disk with no event.
+    refetchOnWindowFocus: true,
   });
 }
 export function useHuddleOpen(profile: string | undefined) {

@@ -87,6 +87,8 @@ export function useWorktreeTree(sid: string | undefined, path: string, root?: st
         signal,
       ),
     enabled,
+    // Opted in to focus (D5): files appear on disk with no event to say so.
+    refetchOnWindowFocus: true,
     ...keepPrevious<TreeResponse>(enabled),
   });
 }
@@ -111,15 +113,16 @@ export function useWorktreeFile(
           : Promise.reject(error),
       ),
     enabled: sid !== undefined && (opts?.enabled ?? true),
+    // Opted in to focus (D5): an open file notices it changed on disk, which no
+    // event reports.
+    refetchOnWindowFocus: true,
     // `live`: keep re-reading the file so a view that only READS it (a rendered
     // preview) tracks what an agent writes, instead of waiting for a window
     // refocus. The daemon has no file-watch to subscribe to, so this is the same
     // focus-aware poll the diff and git-status queries use — and the same reason
     // it stays opt-in: an editor tab has a caret and does not need it, and a poll
     // per open file would be paid for in battery (docs/reports).
-    ...(opts?.live === true
-      ? { refetchInterval: focusAwareInterval(3_000), refetchOnWindowFocus: true }
-      : {}),
+    ...(opts?.live === true ? { refetchInterval: focusAwareInterval(3_000) } : {}),
   });
 }
 
@@ -175,7 +178,6 @@ export function useWorktreeDiff(
     },
     enabled,
     refetchInterval: focusAwareInterval(10_000),
-    refetchOnWindowFocus: true,
     ...keepPrevious<DiffResponse>(enabled),
   });
 }
@@ -198,7 +200,6 @@ export function useGitRepositories(
       ),
     enabled,
     refetchInterval: focusAwareInterval(10_000),
-    refetchOnWindowFocus: true,
     ...keepPrevious<GitRepositoriesResponse>(enabled),
   });
 }
@@ -222,7 +223,6 @@ export function useGitOriginal(
       ),
     enabled,
     refetchInterval: focusAwareInterval(10_000),
-    refetchOnWindowFocus: true,
   });
 }
 
@@ -243,6 +243,8 @@ export function useIndexFile(
         signal,
       ),
     enabled: sid !== undefined && (opts?.enabled ?? true),
+    // Opted in to focus (D5): staging outside Puddle changes the index with no event.
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -298,7 +300,6 @@ export function useWorktreeGitStatus(
       ),
     enabled,
     refetchInterval: focusAwareInterval(10_000),
-    refetchOnWindowFocus: true,
     ...keepPrevious<GitStatusResponse>(enabled),
   });
 }
@@ -420,6 +421,8 @@ export function useWorktreeLog(
     getNextPageParam: (lastPage, pages) =>
       lastPage.has_more ? pages.length * LOG_PAGE_SIZE : undefined,
     enabled,
+    // Opted in to focus (D5): an agent's commits reach the history with no event.
+    refetchOnWindowFocus: true,
     // The graph keeps the commits it is showing while the next worktree's land
     // (see `keepPrevious`); pages carried over are replaced wholesale by the
     // first page of the new query, never appended to.

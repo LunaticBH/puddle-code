@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useMemo, useReducer, useRef } from 'react';
 import {
   updateClientSettings,
   useClientSettings,
@@ -26,6 +26,7 @@ import {
   type ThemePreference,
 } from '../../lib/appearance/theme';
 import { useCurrentProfileId } from '../profile/profile-store';
+import { localSyncPass } from './local-sync-pass';
 
 /**
  * The "Sync locally" engine (SPEC §11), mounted once per window. While the
@@ -66,15 +67,25 @@ export function useLocalSyncEngine(): void {
   }, [profile?.name]);
 
   const store = sync.data?.available === true ? sync.data.file : undefined;
+  const settingsData = settings.data;
+  const scratchpadData = scratchpad.data;
   const ready =
     profile !== undefined &&
     profileId !== null &&
-    settings.data !== undefined &&
-    scratchpad.data !== undefined &&
+    settingsData !== undefined &&
+    scratchpadData !== undefined &&
     store !== undefined;
   // Default-enabled when the store has no entry yet (sync locally is on by
-  // default): the first export pass persists the entry.
-  const entry = profile && store ? effectiveSyncEntry(store, profile.name) : undefined;
+  // default): the first export pass persists the entry. Kept while the store
+  // and profile are, so a render with nothing new runs no pass.
+  const profileName = profile?.name;
+  const entry = useMemo(
+    () => (profileName !== undefined && store ? effectiveSyncEntry(store, profileName) : undefined),
+    [store, profileName],
+  );
+  // A pass skipped while busy must run when the work ends, so this stays an
+  // input of the effect. Its changes render only the component that draws
+  // nothing (ShellSync), never the shell.
   const busy =
     patchSettings.isPending ||
     patchProfile.isPending ||
@@ -82,27 +93,40 @@ export function useLocalSyncEngine(): void {
     put.isPending ||
     settings.isFetching ||
     scratchpad.isFetching;
+  // The mutations' functions keep their identity, their result objects do not.
+  const writes = useRef({
+    patchSettings: patchSettings.mutate,
+    patchProfile: patchProfile.mutate,
+    createScratchpad: createScratchpad.mutate,
+    put: put.mutate,
+  });
+  writes.current = {
+    patchSettings: patchSettings.mutate,
+    patchProfile: patchProfile.mutate,
+    createScratchpad: createScratchpad.mutate,
+    put: put.mutate,
+  };
 
   useEffect(() => {
     void themeTick; // re-runs the passes after a theme change (module store, no react state)
-    if (!ready || !entry?.enabled || busy) return;
+    if (!ready || !entry) return;
     const sources: SyncSources = {
       client: client as unknown as Record<string, unknown>,
       theme: storedPreference(),
-      profileSettings: settings.data as Record<string, unknown>,
+      profileSettings: settingsData as Record<string, unknown>,
       profile: profile as unknown as Record<string, unknown>,
-      scratchpad: scratchpad.data,
+      scratchpad: scratchpadData,
     };
     const sinks: SyncSinks = {
       setClient: (p) => updateClientSettings(p as Partial<ClientSettings>),
       setTheme: (v) => {
         if (typeof v === 'string') applyTheme(v as ThemePreference);
       },
-      patchProfileSettings: (p) => patchSettings.mutate(p),
-      patchProfileColumns: (p) => patchProfile.mutate({ id: profileId, ...p }),
+      patchProfileSettings: (p) => writes.current.patchSettings(p),
+      patchProfileColumns: (p) => writes.current.patchProfile({ id: profileId, ...p }),
       createScratchpad: (entries) => {
         for (const e of entries) {
-          createScratchpad.mutate({
+          writes.current.createScratchpad({
             profile_id: profileId,
             scope: 'profile',
             title: e.title ?? undefined,
@@ -114,23 +138,28 @@ export function useLocalSyncEngine(): void {
       },
     };
 
-    // Import pass: the store holds something this window hasn't applied yet.
     const incoming = JSON.stringify(entry.doc);
-    if (lastAppliedRef.current !== incoming) {
+    let doc: ReturnType<typeof collectExport> | undefined;
+    const pass = localSyncPass(
+      { ready, enabled: entry.enabled, busy, incoming, lastApplied: lastAppliedRef.current },
+      () => {
+        doc = collectExport(entry.groups, sources);
+        return JSON.stringify(doc);
+      },
+    );
+    if (pass === 'import') {
+      // The store holds something this window hasn't applied yet.
       lastAppliedRef.current = incoming;
       applyImport(entry.doc, sinks, sources, entry.groups);
       return; // the patches' refetch re-runs this effect with fresh sources
     }
-
-    // Export pass: local state drifted from the store — mirror it out.
-    const doc = collectExport(entry.groups, sources);
-    const current = JSON.stringify(doc);
-    if (current !== incoming) {
-      lastAppliedRef.current = current;
-      put.mutate({
+    if (pass === 'export' && doc !== undefined) {
+      // Local state drifted from the store — mirror it out.
+      lastAppliedRef.current = JSON.stringify(doc);
+      writes.current.put({
         profile: profile.name,
         entry: { ...entry, doc, updatedAt: new Date().toISOString() },
       });
     }
-  });
+  }, [themeTick, ready, entry, busy, client, settingsData, profile, profileId, scratchpadData]);
 }

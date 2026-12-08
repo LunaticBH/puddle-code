@@ -129,7 +129,10 @@ an inode limit omit that metric. Admission rechecks the actual destination paths
 an unavailable probe refuses admission rather than assuming space is available.
 Checks are advisory: the write error remains authoritative for quotas and races.
 
-Local/SSH frontends poll GET `/api/storage` (25.5) and show a persistent, borderless
+Local/SSH frontends poll GET `/api/storage` (25.5) every 30 seconds while the window
+has focus, the interval at which the daemon checks, and not at all while it does
+not. A return to the window reads at once when 30 seconds have passed. They show a
+persistent, borderless
 warning until recovery, including affected paths and available space/inodes. The
 endpoint requires existing browser/host authority and remains denied to remote
 profile leases and the connector because it includes host-wide paths. Configuration
@@ -3143,6 +3146,19 @@ waits for the previous read to finish. Encrypted relay terminal framing remains
 unchanged; connector-to-daemon loopback traffic disables compression because the
 connector would decompress it before encryption. Authority participation cadence
 and expiry are unchanged.
+
+A return to the window reads only what asks for it by name. The query client's
+default is `refetchOnWindowFocus: false`. WebSocket events and the client's own
+invalidations keep most queries current, and the first connection after an outage
+reads sessions, project details, the project catalogue and accounts again. A query
+opts in to a focus read only when nothing tells it of a change, such as an open
+file or folder, the Git index and commit history, the machine-shared local sync
+store and huddle definitions on disk. `docs/acceptance/responsiveness.md` lists every opt-in with its
+reason, and a unit test keeps that list and the code in step. Polled queries stretch
+twelvefold (or stop, for the storage banner) as soon as the window loses focus. On
+focus, or when a hidden tab becomes visible, each polled query whose focused interval
+has run out reads at once and every other restarts its timer at the focused rate. A
+window held offline because Puddle is stopped is left alone.
 
 Project lists retain a validated browser-local presentation cache: at most 16
 lists/1 MiB in total, 256 KiB/2,000 projects per list, expiring after seven days.

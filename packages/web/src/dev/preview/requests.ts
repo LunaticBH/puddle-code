@@ -38,10 +38,17 @@ export async function previewRequest(
 ): Promise<Response> {
   // Counted for browser checks that prove a window makes no requests, such as a stopped one.
   // On the global object, which is the window in a browser: unit tests run without one.
-  const counter = globalThis as unknown as { __previewRequests?: number };
+  const counter = globalThis as unknown as {
+    __previewRequests?: number;
+    __previewRequestLog?: string[];
+  };
   counter.__previewRequests = (counter.__previewRequests ?? 0) + 1;
   const url = new URL(path, 'http://preview');
   const route = url.pathname;
+  // The last requests by method and path, so a check can name what a request was for.
+  const log = (counter.__previewRequestLog ??= []);
+  log.push(`${method} ${route}`);
+  if (log.length > 500) log.splice(0, log.length - 500);
   const patch = typeof body === 'object' && body !== null ? body : {};
   const shutdown = await previewShutdown(method, url, body);
   if (shutdown) return shutdown;
