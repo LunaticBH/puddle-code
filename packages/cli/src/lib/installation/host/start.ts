@@ -1,12 +1,16 @@
-import { hostShutdownRestoreResultSchema } from '@puddle/shared';
+import { hostShutdownRestoreResultSchema, type HostShutdownRestoreResult } from '@puddle/shared';
 import { hostPaths } from '../../paths.js';
 import type { Transport } from '../../transport/transport.js';
 import { waitForStartedDaemon, waitForInspectedDaemon } from '../../auth/readiness.js';
 import { CliError, type Logger } from '../../types.js';
 
+type ConnectorRestore = HostShutdownRestoreResult['connector_restore'];
+/** Receives the start's connector restore result, when its helper printed one. */
+export type OnConnectorRestore = (restore: ConnectorRestore) => void;
+
 /** Trusted OS/SSH request only; readiness, not an exit code, establishes a usable daemon. */
-export function startInstalledDaemon(transport: Transport, timeoutMs = 20_000) {
-  return startSelectedDaemon(transport, () => waitForStartedDaemon(transport, timeoutMs));
+export function startInstalledDaemon(transport: Transport, timeoutMs = 20_000, logger?: Logger) {
+  return startSelectedDaemon(transport, () => waitForStartedDaemon(transport, timeoutMs), logger);
 }
 
 /** Starting an older selected service is separate from approving its replacement. */
@@ -14,14 +18,21 @@ export function startInstalledDaemonForInspection(
   transport: Transport,
   timeoutMs = 20_000,
   logger?: Logger,
+  onConnectorRestore?: OnConnectorRestore,
 ) {
-  return startSelectedDaemon(transport, () => waitForInspectedDaemon(transport, timeoutMs), logger);
+  return startSelectedDaemon(
+    transport,
+    () => waitForInspectedDaemon(transport, timeoutMs),
+    logger,
+    onConnectorRestore,
+  );
 }
 
 async function startSelectedDaemon<T>(
   transport: Transport,
   observe: () => Promise<T>,
   logger?: Logger,
+  onConnectorRestore?: OnConnectorRestore,
 ): Promise<T> {
   try {
     const started = await transport.exec(
@@ -29,7 +40,11 @@ async function startSelectedDaemon<T>(
         `--home ${hostPaths.home} --start-daemon`,
       { timeoutMs: 120_000 },
     );
-    if (started.code === 0 && logger) reportConnectorRestore(transport, started.stdout, logger);
+    const restore = started.code === 0 ? readConnectorRestore(started.stdout) : null;
+    if (restore) {
+      if (logger) reportConnectorRestore(transport, restore, logger);
+      onConnectorRestore?.(restore);
+    }
   } catch {
     // A failed channel may have lost a successful supervisor reply. Observe once
     // through authenticated readiness; never retry startup or fall back to install.
@@ -50,14 +65,20 @@ async function startSelectedDaemon<T>(
  * Since 28.57 the start also restores the connector a Shut down stopped. Older helpers
  * print nothing. Only the strict, bounded result is read, and it never fails the start.
  */
-function reportConnectorRestore(transport: Transport, stdout: string, logger: Logger): void {
-  if (Buffer.byteLength(stdout) > 1024) return;
-  let restore;
+function readConnectorRestore(stdout: string): ConnectorRestore | null {
+  if (Buffer.byteLength(stdout) > 1024) return null;
   try {
-    restore = hostShutdownRestoreResultSchema.parse(JSON.parse(stdout)).connector_restore;
+    return hostShutdownRestoreResultSchema.parse(JSON.parse(stdout)).connector_restore;
   } catch {
-    return;
+    return null;
   }
+}
+
+function reportConnectorRestore(
+  transport: Transport,
+  restore: ConnectorRestore,
+  logger: Logger,
+): void {
   if (restore === 'restored')
     logger.info(`started remote access again on ${transport.label}, which Shut down had stopped`);
   else if (restore === 'failed')

@@ -14,7 +14,9 @@ function fakeSsh() {
 it('never restarts a daemon that Shut down stopped', async () => {
   const ssh = fakeSsh();
   const attached = new AttachedDaemon(ssh as unknown as SshTransport);
+  expect(attached.suspended).toBe(false);
   attached.suspend();
+  expect(attached.suspended).toBe(true);
   await expect(attached.ensureRunning()).rejects.toMatchObject({ code: 'daemon_unreachable' });
   // Only Start Puddle, through a fresh launch, starts it again.
   await expect(attached.ensureRunning()).rejects.toMatchObject({ code: 'daemon_unreachable' });

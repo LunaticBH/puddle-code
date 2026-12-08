@@ -116,9 +116,18 @@ export function servicesProgress(
   // A daemon stop never sent: the connector's own reason above says why, or it was withdrawn.
   else if (!notStopped.some((item) => item.what === 'connector'))
     notStopped.push({ what: 'daemon', reason: 'changed' });
+  const phase = result.daemon === 'stopped' ? 'stopped' : 'incomplete';
+  // The daemon kept running, or may have: no start follows to restore this connector.
+  const pending =
+    phase === 'incomplete' &&
+    stopped.some((item) => item.what === 'connector') &&
+    result.actions.some(
+      (action) => action.name === 'restore-connector' && action.state === 'planned',
+    );
   return done({
-    phase: result.daemon === 'stopped' ? 'stopped' : 'incomplete',
+    phase,
     stopped,
     not_stopped: notStopped,
+    ...(pending ? { connector_restore: 'pending' as const } : {}),
   });
 }

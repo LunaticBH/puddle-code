@@ -34,6 +34,11 @@ export interface AttemptDependencies {
 
 /** Status is read once a second, then more slowly, within one channel's request budget. */
 const POLL = { fastMs: 1000, fast: 300, slowMs: 30_000 } as const;
+/**
+ * After a lost helper reply the helper may still be running on the host, holding its
+ * exclusion. Its journal is read again, a bounded number of times, until it has settled.
+ */
+const OBSERVE = { reads: 6, intervalMs: 10_000 } as const;
 
 /**
  * After the daemon accepted: wait for its sessions step, then stop the services. The
@@ -72,7 +77,8 @@ export async function continueAttempt(
       attempt_id: run.id,
     });
     // The attempt is over, for example abandoned: never run the services step anyway.
-    if (notice.kind !== 'attempt') {
+    // A channel lost with the reply also withdrew it: the daemon lifted its fence.
+    if (notice.kind !== 'attempt' || lost()) {
       run.progress = servicesNotStarted(base, 'changed');
       return;
     }
@@ -96,16 +102,36 @@ async function stopServices(
   base: FrontendShutdownProgress,
   deps: AttemptDependencies,
 ): Promise<FrontendShutdownProgress> {
-  let result: HostShutdownServicesResult | null;
+  let result: HostShutdownServicesResult | null = null;
   let lost = false;
   try {
     result = await deps.helper.stop(run.id);
   } catch {
     // Observed through its journal, never followed by another stop.
     lost = true;
-    result = await deps.helper.inspect(run.id).catch(() => null);
+    for (let reads = 0; reads < OBSERVE.reads; reads++) {
+      if (reads > 0) await deps.sleep(OBSERVE.intervalMs);
+      result = await deps.helper.inspect(run.id).catch(() => null);
+      if (result && settled(result)) break;
+    }
   }
   return servicesProgress(base, result, lost);
+}
+
+/**
+ * The daemon is proven stopped, or no recorded stop is still waiting for its outcome. A busy
+ * answer with no journal yet is a helper still reviewing under its exclusion.
+ */
+function settled(result: HostShutdownServicesResult): boolean {
+  if (result.journal === 'absent') return result.refusal !== 'busy';
+  return (
+    result.daemon === 'stopped' ||
+    !result.actions.some(
+      (action) =>
+        action.name !== 'restore-connector' &&
+        (action.state === 'planned' || action.state === 'started'),
+    )
+  );
 }
 
 /** The SSH-attached daemon: suspended first, so this frontend never starts it again itself. */

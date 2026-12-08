@@ -35,7 +35,8 @@ it('reads only a strict, bounded result for the same attempt', async () => {
   expect(await selectedShutdownHelper(ok.transport).stop(attempt)).toEqual(servicesResult(attempt));
   expect(ok.exec).toHaveBeenLastCalledWith(
     expect.stringMatching(new RegExp(`--stop-services --attempt ${attempt}$`)),
-    { timeoutMs: 120_000 },
+    // Above the helper's own bounded commands and proofs, so it is never cut short locally.
+    { timeoutMs: 360_000 },
   );
   for (const stdout of [
     JSON.stringify(servicesResult(randomUUID())),

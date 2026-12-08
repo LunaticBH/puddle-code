@@ -87,11 +87,12 @@ is answered `rejected`, and the action is not part of `hostMaintenanceCommandSch
 accepted `stop-sessions`, `services-stopping` or `abandon` keeps its reply when the
 channel's lease lapses after acceptance, since the attempt exists by then. Reads are
 withheld as for updates. The review never carries paths, PIDs or service definitions.
-`frontendStatusSchema` gains optional `stopped_on_request` and `daemon_stop` (`service`,
-`attached` or `unsupported`), and `frontendStatusQuerySchema` allows `probe=1`. The
+`frontendStatusSchema` gains optional `stopped_on_request`, `daemon_stop` (`service`,
+`attached` or `unsupported`) and `connector_restore` (`restored` or `failed`, what the start that
+launched the frontend did with a connector a shut down stopped), and `frontendStatusQuerySchema` allows `probe=1`. The
 frontend route `/frontend/shutdown` uses `frontendShutdownReviewSchema`,
 `frontendShutdownQuerySchema`, `frontendShutdownRequestSchema`,
-`frontendShutdownAcceptedSchema` and `frontendShutdownProgressSchema`. `POST /frontend/shutdown` takes `frontendShutdownPostSchema`, either the request or the strict `frontendShutdownAbandonSchema` (`{abandon: attempt_id}`). After `services-stopping`, the daemon accepts `abandon` only on the attempt's own channel and answers `rejected` elsewhere.
+`frontendShutdownAcceptedSchema` and `frontendShutdownProgressSchema`. `POST /frontend/shutdown` takes `frontendShutdownPostSchema`, either the request or the strict `frontendShutdownAbandonSchema` (`{abandon: attempt_id}`). After `services-stopping`, the daemon accepts `abandon` only on the attempt's own channel and answers `rejected` elsewhere. The progress has optional `connector_restore: 'pending'` when the daemon was not proven stopped and the connector the attempt stopped is still stopped.
 `hostShutdownServicesResultSchema` (from `--inspect-shutdown` and `--stop-services`) and
 `hostShutdownRestoreResultSchema` (from `--start-daemon`) are the host helper's private
 output and never reach a browser. Two WS server messages, `{t:'host-stopping', attempt_id}` and

@@ -2,7 +2,7 @@ import { supportsApplicationFeature } from '@puddle/shared';
 import { acquireAuthority } from '../../auth/connection-authority.js';
 import { hostPaths } from '../../paths.js';
 import type { Transport } from '../../transport/transport.js';
-import { CliError } from '../../types.js';
+import { CliError, type Logger } from '../../types.js';
 import { startInstalledDaemon } from './start.js';
 import {
   inspectHostRemoval as inspect,
@@ -26,7 +26,10 @@ async function supportsRestoration(transport: Transport): Promise<boolean> {
 }
 
 /** Explicit install resumes configuration restoration only; startup uses existing readiness. */
-export async function restoreInstalledDaemon(transport: Transport): Promise<boolean> {
+export async function restoreInstalledDaemon(
+  transport: Transport,
+  logger?: Logger,
+): Promise<boolean> {
   if (!(await supportsRestoration(transport))) return false;
   const status = await inspect(transport);
   if (status.state === 'none') return false;
@@ -53,7 +56,7 @@ export async function restoreInstalledDaemon(transport: Transport): Promise<bool
   } catch (error) {
     if (error instanceof CliError && error.code === 'protocol_mismatch') throw error;
   }
-  const endpoint = await startInstalledDaemon(transport);
+  const endpoint = await startInstalledDaemon(transport, undefined, logger);
   endpoint.authority.close();
   return true;
 }

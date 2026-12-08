@@ -5,6 +5,7 @@ import {
   frontendShutdownRequestSchema,
   frontendShutdownReviewSchema,
   supportsApplicationFeature,
+  type FrontendConnectorRestore,
   type FrontendDaemonStop,
   type FrontendShutdownProgress,
   type FrontendShutdownRequest,
@@ -48,7 +49,11 @@ export interface FrontendShutdownOptions {
   /** Each attempt and each read opens its own channel. */
   connect?: () => AttemptConnection;
   sleep?: (ms: number) => Promise<void>;
+  /** What the start that launched this frontend did with a stopped connector. */
+  connectorRestore?: 'none' | 'restored' | 'not_needed' | 'failed';
 }
+
+type MarkerRead = { generation: string | null; value: Promise<FrontendDaemonStop> };
 
 /** Results kept for GET ?attempt, newest last. */
 const RUN_LIMIT = 8;
@@ -64,10 +69,12 @@ export class FrontendShutdown {
   private readonly sleep: (ms: number) => Promise<void>;
   private active: AttemptRun | null = null;
   private continuation: Promise<void> | null = null;
-  private stoppedOnRequest = false;
+  private stopped = false;
   private probing: Promise<void> | null = null;
-  /** The supervisor marker read for one control generation. */
-  private marker: { generation: string | null; value: Promise<FrontendDaemonStop> } | null = null;
+  /** The supervisor marker read for one control generation. A failed read is not kept. */
+  private marker: MarkerRead | null = null;
+  /** Reported until this frontend's next accepted shut down makes it stale. */
+  private connectorRestore: FrontendConnectorRestore | null;
 
   constructor(
     private readonly transport: Transport,
@@ -77,15 +84,26 @@ export class FrontendShutdown {
     this.helper = options.helper ?? selectedShutdownHelper(transport);
     this.connect = options.connect ?? (() => new HostConnection(transport));
     this.sleep = options.sleep ?? ((ms) => delay(ms));
+    const restore = options.connectorRestore;
+    this.connectorRestore = restore === 'restored' || restore === 'failed' ? restore : null;
     authority.onChange(() => {
-      if (authority.generation !== null && this.marker?.generation !== authority.generation)
+      if (authority.generation !== null && this.marker?.generation !== authority.generation) {
         this.marker = null;
+        // Read once per generation, outside any status request.
+        if (authority.state === 'ready') void this.daemonStop();
+      }
       // The daemon answers again, after a probe or a start elsewhere: forget the stop.
-      if (authority.state === 'ready' && this.stoppedOnRequest) {
-        this.stoppedOnRequest = false;
+      if (authority.state === 'ready' && this.stopped) {
+        this.stopped = false;
         authority.resume();
       }
     });
+    if (authority.state === 'ready') void this.daemonStop();
+  }
+
+  /** True after this frontend's own Shut down proved the daemon stopped. */
+  get stoppedOnRequest(): boolean {
+    return this.stopped;
   }
 
   private supported(): boolean {
@@ -96,20 +114,26 @@ export class FrontendShutdown {
   daemonStop(): Promise<FrontendDaemonStop> {
     if (!this.supported()) return Promise.resolve('unsupported');
     if (this.options.lease) return Promise.resolve('attached');
-    this.marker ??= {
+    if (this.marker) return this.marker.value;
+    const entry: MarkerRead = {
       generation: this.authority.generation,
       value: this.transport.readFile(hostPaths.supervisor).then(
         (marker) =>
           ['systemd', 'launchd'].includes(marker?.trim() ?? '') ? 'service' : 'unsupported',
-        () => 'unsupported' as const,
+        () => {
+          // A transient SSH failure answers this read only: the next one tries again.
+          if (this.marker === entry) this.marker = null;
+          return 'unsupported' as const;
+        },
       ),
     };
-    return this.marker.value;
+    this.marker = entry;
+    return entry.value;
   }
 
   /** The /frontend/status fields. A probe makes one establishment attempt, never more. */
   async status(probe: boolean) {
-    if (probe && this.stoppedOnRequest) {
+    if (probe && this.stopped) {
       this.probing ??= this.authority
         .establish()
         .catch(() => {})
@@ -118,7 +142,11 @@ export class FrontendShutdown {
         });
       await this.probing;
     }
-    return { stopped_on_request: this.stoppedOnRequest, daemon_stop: await this.daemonStop() };
+    return {
+      stopped_on_request: this.stopped,
+      daemon_stop: await this.daemonStop(),
+      ...(this.connectorRestore ? { connector_restore: this.connectorRestore } : {}),
+    };
   }
 
   progress(attemptId: string): FrontendShutdownProgress | null | undefined {
@@ -132,8 +160,9 @@ export class FrontendShutdown {
 
   async review(authorised: () => boolean, signal: AbortSignal): Promise<FrontendShutdownReview> {
     this.requireSupported();
+    const parent = this.parent();
     const daemonStop = await this.daemonStop();
-    const reply = await this.withChannel(authorised, signal, (channel) =>
+    const reply = await this.withChannel(authorised, signal, parent, (channel) =>
       channel.hostShutdown({ action: 'review' }),
     );
     if (reply.kind !== 'review') throw replyError(reply);
@@ -142,6 +171,7 @@ export class FrontendShutdown {
       // A fresh id that is never used: the helper only reads.
       const checked = await this.helper.inspect(randomUUID()).catch(() => null);
       requireBrowser(authorised, signal);
+      requireParent(parent);
       if (checked) review = refineReview(review, checked);
     }
     return frontendShutdownReviewSchema.parse(review);
@@ -164,11 +194,15 @@ export class FrontendShutdown {
     if (this.runs.has(run.id)) throw new ShutdownRouteError(409, 'shutdown_busy');
     this.active = run;
     this.remember(run);
+    // The frontend's own authority, as it was when the browser asked. Any change ends this.
+    const parent = this.parent();
     let connection: AttemptConnection | null = null;
     let sent = false;
     try {
+      requireParent(parent);
       const daemonStop = await this.daemonStop();
       requireBrowser(authorised, signal);
+      requireParent(parent);
       const checked =
         daemonStop === 'unsupported'
           ? null
@@ -177,6 +211,7 @@ export class FrontendShutdown {
               throw new ShutdownRouteError(503, 'shutdown_unavailable');
             });
       requireBrowser(authorised, signal);
+      requireParent(parent);
       const refusal = checked ? preflightRefusal(checked, daemonStop) : 'unsupported_supervision';
       if (refusal) {
         run.progress = refusedProgress(run.id, refusal);
@@ -185,29 +220,37 @@ export class FrontendShutdown {
       run.connector = checked!.connector === 'running';
       const channel = this.connect();
       connection = channel;
-      // Until the daemon accepts, the browser's request is the attempt's lifetime.
+      // Until the daemon accepts, the browser's request and the frontend's own authority
+      // are the attempt's lifetime. Closing the channel before acceptance withdraws it.
       const close = () => channel.close();
       signal.addEventListener('abort', close, { once: true });
+      const unwatch = this.authority.onChange(() => {
+        if (!parent()) close();
+      });
       let reply: HostShutdownReply;
       try {
         await channel.establish();
         requireBrowser(authorised, signal);
+        requireParent(parent);
         sent = true;
         reply = await channel.hostShutdown({ action: 'stop-sessions', ...request });
       } finally {
         signal.removeEventListener('abort', close);
+        unwatch();
       }
       if (reply.kind !== 'attempt') {
         sent = false;
         throw replyError(reply);
       }
       run.progress = sessionsProgress(reply.attempt);
+      // The start that launched this frontend no longer describes the connector.
+      this.connectorRestore = null;
       this.continuation = continueAttempt(run, channel, reply.attempt, {
         helper: this.helper,
         ...(this.options.lease ? { lease: this.options.lease } : {}),
         sleep: this.sleep,
         stopped: () => {
-          this.stoppedOnRequest = true;
+          this.stopped = true;
           this.authority.pause();
         },
       }).finally(() => {
@@ -236,13 +279,24 @@ export class FrontendShutdown {
     this.requireSupported();
     if (this.active?.id === attemptId && this.active.services)
       throw new ShutdownRouteError(409, 'shutdown_services_started');
-    const reply = await this.withChannel(authorised, signal, (channel) =>
+    const reply = await this.withChannel(authorised, signal, this.parent(), (channel) =>
       channel.hostShutdown({ action: 'abandon', attempt_id: attemptId }),
     );
+    // The daemon also answers rejected for an attempt it no longer knows. Only an attempt
+    // this frontend saw reach its services step is reported as having begun it.
     if (reply.kind === 'error' && reply.code === 'rejected')
-      throw new ShutdownRouteError(409, 'shutdown_services_started');
+      throw this.runs.get(attemptId)?.services
+        ? new ShutdownRouteError(409, 'shutdown_services_started')
+        : new ShutdownRouteError(409, 'shutdown_changed');
     if (reply.kind !== 'attempt') throw replyError(reply);
     return { attempt_id: attemptId };
+  }
+
+  /** A check of the frontend's own authority as it is now: ready, and the same generation. */
+  private parent(): () => boolean {
+    const generation = this.authority.generation;
+    return () =>
+      !!generation && this.authority.state === 'ready' && this.authority.generation === generation;
   }
 
   private requireSupported(): void {
@@ -261,15 +315,21 @@ export class FrontendShutdown {
   private async withChannel<T>(
     authorised: () => boolean,
     signal: AbortSignal,
+    parent: () => boolean,
     action: (channel: AttemptConnection) => Promise<T>,
   ): Promise<T> {
     requireBrowser(authorised, signal);
+    requireParent(parent);
     const channel = this.connect();
     const close = () => channel.close();
     signal.addEventListener('abort', close, { once: true });
+    const unwatch = this.authority.onChange(() => {
+      if (!parent()) close();
+    });
     try {
       await channel.establish();
       requireBrowser(authorised, signal);
+      requireParent(parent);
       const result = await action(channel);
       requireBrowser(authorised, signal);
       return result;
@@ -279,6 +339,7 @@ export class FrontendShutdown {
         : new ShutdownRouteError(503, 'shutdown_unavailable');
     } finally {
       signal.removeEventListener('abort', close);
+      unwatch();
       close();
     }
   }
@@ -286,6 +347,11 @@ export class FrontendShutdown {
 
 function requireBrowser(authorised: () => boolean, signal: AbortSignal): void {
   if (signal.aborted || !authorised()) throw new ShutdownRouteError(401, 'browser_rejected');
+}
+
+/** The frontend's own connection changed or is down: answered without detail. */
+function requireParent(parent: () => boolean): void {
+  if (!parent()) throw new ShutdownRouteError(503, 'shutdown_unavailable');
 }
 
 function replyError(reply: HostShutdownReply): ShutdownRouteError {

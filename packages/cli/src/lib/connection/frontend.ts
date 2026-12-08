@@ -1,6 +1,6 @@
 import type { ConfirmHostUpdateInterruption } from '../installation/host/apply.js';
 import { waitForStartedDaemon } from '../auth/readiness.js';
-import type { VersionResponse } from '@puddle/shared';
+import type { HostShutdownRestoreResult, VersionResponse } from '@puddle/shared';
 import {
   installDaemon,
   installedVersion,
@@ -42,6 +42,8 @@ export interface DaemonLease {
   stop(): Promise<boolean>;
   /** Shut down on request: ensureRunning refuses from now on (28.57). */
   suspend(): void;
+  /** True once suspended: nothing behind the forward is expected to answer. */
+  readonly suspended: boolean;
 }
 
 export interface DaemonEndpoint {
@@ -54,6 +56,8 @@ export interface DaemonEndpoint {
   daemonLifetime: 'persistent' | 'frontend';
   /** Present only when daemonLifetime is `frontend`. */
   lease?: DaemonLease;
+  /** What this call's selected start did with a connector a Shut down stopped (28.57). */
+  connectorRestore?: HostShutdownRestoreResult['connector_restore'];
 }
 
 /**
@@ -92,9 +96,18 @@ export async function ensureDaemon(
   });
   if (!inspection && mismatch) throw mismatch;
   let selectedStarted = false;
+  // A property, not a bare let: TS narrows a closure-assigned local to undefined.
+  const restored: Pick<DaemonEndpoint, 'connectorRestore'> = {};
   if (!inspection && (await hasPersistentHostInstallation(transport))) {
     logger.info(`starting the selected puddled service on ${transport.label}`);
-    inspection = await startInstalledDaemonForInspection(transport, startTimeoutMs, logger);
+    inspection = await startInstalledDaemonForInspection(
+      transport,
+      startTimeoutMs,
+      logger,
+      (connectorRestore) => {
+        restored.connectorRestore = connectorRestore;
+      },
+    );
     selectedStarted = true;
   }
   const install = async () => {
@@ -117,7 +130,7 @@ export async function ensureDaemon(
           return replacement.authority.version!;
         },
       });
-      if (replacement) return replacement;
+      if (replacement) return { ...replacement, ...restored };
       // Inspection found a compatible host. Retry its authority, without reinstalling it.
       const authority = await acquireAuthority(transport);
       return {
@@ -125,6 +138,7 @@ export async function ensureDaemon(
         authority,
         bootstrapped: selectedStarted,
         daemonLifetime: 'persistent',
+        ...restored,
       };
     } catch (err) {
       replacement?.authority.close();

@@ -221,6 +221,8 @@ it.each([
     const endpoint = await ensureDaemon(f.transport, { logger });
     cleanups.push(() => endpoint.authority.close());
     expect(logger[level]).toHaveBeenCalledWith(expect.stringContaining(text));
+    // The frontend this start launches reports it on /frontend/status.
+    expect(endpoint.connectorRestore).toBe(restore);
     // A failed restore never fails the start, and nothing is started twice.
     expect(endpoint.authority.version?.version).toBe('0.4.37');
     expect(f.starts()).toBe(1);
@@ -238,6 +240,7 @@ it.each([
   const endpoint = await ensureDaemon(f.transport, { logger });
   cleanups.push(() => endpoint.authority.close());
   expect(logger.warn).not.toHaveBeenCalled();
+  expect(['none', 'not_needed', undefined]).toContain(endpoint.connectorRestore);
   for (const [message] of logger.info.mock.calls)
     expect(message).not.toMatch(/remote access|private/);
   expect(f.starts()).toBe(1);

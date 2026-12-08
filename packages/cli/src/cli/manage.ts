@@ -99,7 +99,7 @@ export async function runInstall(
 
   const transport = await openHostTransport(cmd.host);
   try {
-    const restored = cmd.what === 'daemon' && (await restoreInstalledDaemon(transport));
+    const restored = cmd.what === 'daemon' && (await restoreInstalledDaemon(transport, logger));
     const installed = await installedVersion(transport, cmd.what);
     // install = ensure present: an installed daemon with no version named is
     // exactly what was asked for.

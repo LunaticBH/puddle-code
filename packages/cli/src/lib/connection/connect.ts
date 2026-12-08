@@ -11,6 +11,7 @@ import { RemoteAccessControl } from '../host/remote-access.js';
 import { FrontendHostUpdates } from '../host/updates/frontend.js';
 import { FrontendShutdown } from '../host/shutdown/engine.js';
 import { openCallbackForward, openTunnel } from '../transport/tunnel.js';
+import { tunnelReadiness } from './tunnel-readiness.js';
 import { LocalTransport } from '../transport/local.js';
 import { SshTransport } from '../transport/ssh.js';
 import type { CliEvent, Logger } from '../types.js';
@@ -101,15 +102,20 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
     let remotePort = opts.remotePort ?? endpoint.port;
     const eventCbs = new Set<(e: CliEvent) => void>();
 
+    const shutdown = new FrontendShutdown(ssh, endpoint.authority, {
+      ...(endpoint.lease ? { lease: endpoint.lease } : {}),
+      ...(endpoint.connectorRestore ? { connectorRestore: endpoint.connectorRestore } : {}),
+    });
     // Readiness is the daemon answering /api/version through the forward — any
     // HTTP status proves the byte path (the authenticated handshake follows).
     const tunnel = await openTunnel(ssh, remotePort, {
       sshBinary: opts.sshBinary,
       logger,
-      ready: async (localPort) => {
-        await endpoint.lease?.ensureRunning();
-        return waitForHttp(`http://127.0.0.1:${localPort}/api/version`, 8000);
-      },
+      ready: tunnelReadiness({
+        ...(endpoint.lease ? { lease: endpoint.lease } : {}),
+        stoppedOnRequest: () => shutdown.stoppedOnRequest,
+        probe: (localPort) => waitForHttp(`http://127.0.0.1:${localPort}/api/version`, 8000),
+      }),
     });
     tunnelResource = tunnel;
     const client = new DaemonClient(tunnel.localPort, endpoint.authority);
@@ -191,11 +197,7 @@ export async function connectRemote(opts: ConnectOptions): Promise<RunningFronte
       localSync: { file: join(clientHome(), 'local-sync.json') },
       remoteAccess: new RemoteAccessControl(ssh),
       hostUpdates: new FrontendHostUpdates(ssh, endpoint.authority),
-      shutdown: new FrontendShutdown(
-        ssh,
-        endpoint.authority,
-        endpoint.lease ? { lease: endpoint.lease } : {},
-      ),
+      shutdown,
     });
     uiResource = ui;
 

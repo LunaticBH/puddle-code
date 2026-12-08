@@ -183,7 +183,16 @@ export const frontendShutdownProgressSchema = z.strictObject({
       }),
     )
     .max(HOST_REMOVAL_RUNTIME_LIMIT * 2 + 2),
+  /**
+   * Set when the daemon was not proven stopped but the connector this attempt stopped is
+   * still stopped. Remote access stays off until Puddle is next started after a shut down,
+   * or the host restarts. Nothing restores it while the daemon keeps running.
+   */
+  connector_restore: z.literal('pending').optional(),
 });
+
+/** What the start that launched this frontend did with a connector a Shut down stopped. */
+export const frontendConnectorRestoreSchema = z.enum(['restored', 'failed']);
 
 const helperRefusal = z.enum([
   'update_in_progress',
@@ -243,6 +252,7 @@ export type FrontendShutdownReview = z.infer<typeof frontendShutdownReviewSchema
 export type FrontendShutdownRequest = z.infer<typeof frontendShutdownRequestSchema>;
 export type FrontendShutdownPost = z.infer<typeof frontendShutdownPostSchema>;
 export type FrontendShutdownProgress = z.infer<typeof frontendShutdownProgressSchema>;
+export type FrontendConnectorRestore = z.infer<typeof frontendConnectorRestoreSchema>;
 export type HostShutdownServicesResult = z.infer<typeof hostShutdownServicesResultSchema>;
 export type HostShutdownServiceAction = z.infer<typeof hostShutdownServiceActionSchema>;
 export type HostShutdownRestoreResult = z.infer<typeof hostShutdownRestoreResultSchema>;

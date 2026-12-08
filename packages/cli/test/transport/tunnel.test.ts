@@ -100,6 +100,20 @@ describe('tunnel outage announcements', () => {
     ).rejects.toThrow(/could not open a tunnel/);
   }, 20_000);
 
+  // A reconnect runs as `void reconnect()`: a probe that throws there would be an
+  // unhandled rejection that ends the frontend. It is a forward that is not ready.
+  it('treats a readiness probe that throws as a forward that is not ready', async () => {
+    const ssh = new SshTransport('alice@devbox', { platform: 'darwin', sshBinary: FAKE_SSH });
+    await expect(
+      openTunnel(ssh, upstreamPort, {
+        sshBinary: FAKE_SSH,
+        ready: async () => {
+          throw new Error('puddled was shut down');
+        },
+      }),
+    ).rejects.toThrow(/could not open a tunnel/);
+  }, 20_000);
+
   it('checks an idle loopback listener without sending connections through it', async () => {
     let connections = 0;
     const listener = createServer((socket) => {

@@ -200,17 +200,163 @@ it('observes a lost services reply without a second stop, and keeps the daemon r
   const body = request(review);
   await f.engine.start(body, allowed, live());
   await f.engine.settled();
-  expect(f.helperCalls.map((call) => call.verb)).toEqual(['inspect', 'inspect', 'stop', 'inspect']);
+  // The journal is read a bounded number of times while the stop stays unsettled.
+  expect(f.helperCalls.map((call) => call.verb)).toEqual([
+    'inspect',
+    'inspect',
+    'stop',
+    ...Array<string>(6).fill('inspect'),
+  ]);
   expect(f.engine.progress(body.attempt_id)).toMatchObject({
     phase: 'incomplete',
     stopped: expect.arrayContaining([{ what: 'connector' }]),
     not_stopped: [{ what: 'daemon', reason: 'service_reply_lost' }],
+    connector_restore: 'pending',
   });
   // The fence is withdrawn on the attempt's own channel, once.
   const [stop] = f.daemon.sent('stop-sessions');
   expect(f.daemon.sent('abandon').map((entry) => entry.channel)).toEqual([stop!.channel]);
   expect(pause).not.toHaveBeenCalled();
   expect((await f.engine.status(false)).stopped_on_request).toBe(false);
+});
+
+it('reads a lost services reply again until the helper settled, never stopping twice', async () => {
+  const f = await frontendShutdownFixture();
+  const pause = vi.spyOn(f.authority, 'pause');
+  const review = await f.engine.review(allowed, live());
+  const body = request(review);
+  f.helper.stop = () => 'lost';
+  let reads = 0;
+  f.helper.inspect = (attempt) => {
+    if (attempt !== body.attempt_id || !f.helperCalls.some((call) => call.verb === 'stop'))
+      return servicesResult(attempt, { journal: 'absent', actions: [], daemon: 'running' });
+    reads++;
+    // Over SSH only the local client timed out: the host helper is still stopping the daemon.
+    return reads === 1
+      ? servicesResult(attempt, {
+          refusal: 'attempt_exists',
+          actions: [
+            { name: 'stop-connector', state: 'finished' },
+            { name: 'stop-daemon', state: 'started' },
+            { name: 'restore-connector', state: 'planned' },
+          ],
+          daemon: 'unconfirmed',
+        })
+      : servicesResult(attempt, { refusal: 'attempt_exists' });
+  };
+  await f.engine.start(body, allowed, live());
+  await f.engine.settled();
+  expect(f.helperCalls.map((call) => call.verb)).toEqual([
+    'inspect',
+    'inspect',
+    'stop',
+    'inspect',
+    'inspect',
+  ]);
+  expect(f.engine.progress(body.attempt_id)).toMatchObject({ phase: 'stopped' });
+  expect(f.daemon.sent('abandon')).toEqual([]);
+  expect(pause).toHaveBeenCalledOnce();
+});
+
+it('never runs the services step once its channel was lost with the services reply', async () => {
+  const f = await frontendShutdownFixture();
+  const review = await f.engine.review(allowed, live());
+  f.daemon.stoppingPolls = Number.POSITIVE_INFINITY;
+  const body = request(review);
+  await f.engine.start(body, allowed, live());
+  const channel = f.connections.at(-1)!;
+  const send = channel.hostShutdown.bind(channel);
+  vi.spyOn(channel, 'hostShutdown').mockImplementation(async (command) => {
+    const reply = await send(command);
+    // The reply arrived, and the channel dropped with it: the daemon lifted its fence.
+    if (command.action === 'services-stopping') channel.close();
+    return reply;
+  });
+  f.daemon.stoppingPolls = 0;
+  await f.engine.settled();
+  expect(f.daemon.sent('services-stopping')).toHaveLength(1);
+  expect(f.helperCalls.filter((call) => call.verb === 'stop')).toEqual([]);
+  expect(f.engine.progress(body.attempt_id)).toMatchObject({
+    phase: 'incomplete',
+    not_stopped: [{ what: 'daemon', reason: 'changed' }],
+  });
+});
+
+it("sends nothing when the frontend's own connection is lost before the stop", async () => {
+  const f = await frontendShutdownFixture();
+  const review = await f.engine.review(allowed, live());
+  const inspect = f.helper.inspect;
+  f.helper.inspect = (attempt) => {
+    f.authority.setTransportAvailable(false);
+    return inspect(attempt);
+  };
+  const body = request(review);
+  await expect(f.engine.start(body, allowed, live())).rejects.toMatchObject({
+    status: 503,
+    code: 'shutdown_unavailable',
+  });
+  expect(f.daemon.sent('stop-sessions')).toEqual([]);
+  expect(f.connections).toHaveLength(1);
+  expect(f.engine.progress(body.attempt_id)).toBeUndefined();
+});
+
+it("withdraws an unaccepted stop when the frontend's own connection changes", async () => {
+  const f = await frontendShutdownFixture();
+  const review = await f.engine.review(allowed, live());
+  let release!: () => void;
+  f.daemon.acceptance = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const body = request(review);
+  const pending = f.engine.start(body, allowed, live());
+  await vi.waitFor(() => expect(f.daemon.sent('stop-sessions')).toHaveLength(1));
+  f.authority.setTransportAvailable(false);
+  await expect(pending).rejects.toMatchObject({ status: 503 });
+  const [stop] = f.daemon.sent('stop-sessions');
+  await vi.waitFor(() => expect(f.daemon.released).toContain(stop!.channel));
+  release();
+  await f.engine.settled();
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(f.daemon.attempt).toBeNull();
+  expect(f.engine.progress(body.attempt_id)).toBeNull();
+  expect(f.helperCalls.filter((call) => call.verb === 'stop')).toEqual([]);
+});
+
+it('answers changed when the daemon rejects an abandon for an attempt it does not know', async () => {
+  const f = await frontendShutdownFixture();
+  await expect(f.engine.abandon(randomUUID(), allowed, live())).rejects.toMatchObject({
+    status: 409,
+    code: 'shutdown_changed',
+  });
+  expect(f.daemon.sent('abandon')).toHaveLength(1);
+});
+
+it('reads the supervisor marker again after a failed read, outside the status request', async () => {
+  const f = await frontendShutdownFixture();
+  const readFile = vi.mocked(f.transport.readFile);
+  await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+  readFile.mockRejectedValueOnce(new Error('ssh dropped'));
+  // A new control generation reads it once more, without a browser waiting.
+  f.authority.setTransportAvailable(false);
+  f.authority.setTransportAvailable(true);
+  await vi.waitFor(() => expect(f.authority.state).toBe('ready'));
+  await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(2));
+  // The failure answered that read only: the next status reads the marker again.
+  expect(await f.engine.status(false)).toMatchObject({ daemon_stop: 'service' });
+  expect(readFile).toHaveBeenCalledTimes(3);
+  expect(await f.engine.status(false)).toMatchObject({ daemon_stop: 'service' });
+  expect(readFile).toHaveBeenCalledTimes(3);
+});
+
+it("reports the launching start's connector restore until a new shut down is accepted", async () => {
+  const quiet = await frontendShutdownFixture({ engine: { connectorRestore: 'not_needed' } });
+  expect(await quiet.engine.status(false)).not.toHaveProperty('connector_restore');
+  const f = await frontendShutdownFixture({ engine: { connectorRestore: 'failed' } });
+  expect(await f.engine.status(false)).toMatchObject({ connector_restore: 'failed' });
+  const review = await f.engine.review(allowed, live());
+  await f.engine.start(request(review), allowed, live());
+  expect(await f.engine.status(false)).not.toHaveProperty('connector_restore');
+  await f.engine.settled();
 });
 
 it('treats a rejected services step as the end of the attempt, never running the helper', async () => {
@@ -265,6 +411,7 @@ it('stops an SSH-attached daemon through its lease after suspending it', async (
   const lease = {
     ensureRunning: vi.fn(async () => {}),
     suspend: vi.fn(),
+    suspended: false,
     stop: vi.fn(async () => true),
   };
   const f = await frontendShutdownFixture({ marker: 'nohup\n', engine: { lease } });

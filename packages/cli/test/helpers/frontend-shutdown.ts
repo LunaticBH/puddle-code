@@ -294,6 +294,7 @@ export async function frontendShutdownFixture(
     registry,
     helper,
     helperCalls,
+    connections,
     exec,
     /** Channels that reached the daemon's open, answered or refused. */
     opens: () => create.mock.calls.length + refused,

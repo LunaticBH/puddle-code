@@ -8,6 +8,7 @@ import {
   hostMaintenanceControlResponseSchema,
 } from './host-maintenance.js';
 import {
+  frontendConnectorRestoreSchema,
   frontendDaemonStopSchema,
   hostShutdownControlRequestSchema,
   hostShutdownControlResponseSchema,
@@ -100,6 +101,8 @@ export const frontendStatusSchema = z.object({
   stopped_on_request: z.boolean().optional(),
   /** How this frontend can stop the daemon, so Shut down needs no extra read (28.57). */
   daemon_stop: frontendDaemonStopSchema.optional(),
+  /** The start that launched this frontend restored, or failed to restore, the connector. */
+  connector_restore: frontendConnectorRestoreSchema.optional(),
 });
 export const frontendStatusQuerySchema = z.strictObject({ probe: z.literal('1').optional() });
 

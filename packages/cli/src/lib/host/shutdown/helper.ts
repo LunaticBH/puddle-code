@@ -24,8 +24,12 @@ export class UnsupportedShutdownHelper extends Error {
   }
 }
 
-/** Each stop waits up to 15 s for its proof, plus the supervisor commands around it. */
-const STOP_TIMEOUT_MS = 120_000;
+/**
+ * Each supervisor command the helper runs is bounded at 15 s and each stop waits up to 15 s
+ * more for its proof. Its review, two stops and a restore stay within about twenty commands.
+ * Over SSH this timeout ends only the local client, so the engine observes afterwards.
+ */
+const STOP_TIMEOUT_MS = 360_000;
 const INSPECT_TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 4096;
 

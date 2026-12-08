@@ -125,6 +125,7 @@ describe('SSH daemon lifetime fallback', () => {
               return true;
             },
             suspend() {},
+            suspended: false,
           },
         };
       },

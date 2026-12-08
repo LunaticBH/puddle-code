@@ -20,7 +20,7 @@ export class AttachedDaemon implements DaemonLease {
   private pid: number | null = null;
   private port: number | undefined;
   private leasePidPath: string | null = null;
-  private suspended = false;
+  private suspendedOnRequest = false;
 
   constructor(
     private readonly ssh: SshTransport,
@@ -42,7 +42,11 @@ export class AttachedDaemon implements DaemonLease {
    * Start Puddle relaunches the frontend, which makes a fresh lease.
    */
   suspend(): void {
-    this.suspended = true;
+    this.suspendedOnRequest = true;
+  }
+
+  get suspended(): boolean {
+    return this.suspendedOnRequest;
   }
 
   async ensureRunning(): Promise<void> {

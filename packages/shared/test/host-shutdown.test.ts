@@ -149,6 +149,27 @@ describe('host shut down wire shapes (28.57)', () => {
     expect(() => frontendStatusSchema.parse({ ...old, daemon_stop: 'nohup' })).toThrow();
   });
 
+  it('names a connector restore that is pending, or that the launching start attempted', () => {
+    const old = { instance: randomUUID(), refreshId: null, upstream: 'ready' };
+    for (const connector_restore of ['restored', 'failed']) {
+      const status = { ...old, connector_restore };
+      expect(frontendStatusSchema.parse(status)).toEqual(status);
+    }
+    for (const connector_restore of ['none', 'not_needed', 'pending'])
+      expect(() => frontendStatusSchema.parse({ ...old, connector_restore })).toThrow();
+    const progress = {
+      attempt_id: randomUUID(),
+      phase: 'incomplete',
+      stopped: [{ what: 'connector' }],
+      not_stopped: [{ what: 'daemon', reason: 'service_unconfirmed' }],
+      connector_restore: 'pending',
+    };
+    expect(frontendShutdownProgressSchema.parse(progress)).toEqual(progress);
+    expect(() =>
+      frontendShutdownProgressSchema.parse({ ...progress, connector_restore: 'restored' }),
+    ).toThrow();
+  });
+
   it('defines the frontend route shapes', () => {
     expect(
       frontendShutdownReviewSchema.parse({ ...review(), daemon_stop: 'service' }),

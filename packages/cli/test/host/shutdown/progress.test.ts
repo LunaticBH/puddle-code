@@ -59,6 +59,33 @@ describe('services progress', () => {
     ]);
   });
 
+  it('marks the restore of a connector stopped beside a running daemon as pending', () => {
+    const unconfirmed = servicesResult(id, {
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'started' },
+        { name: 'restore-connector', state: 'planned' },
+      ],
+      daemon: 'unconfirmed',
+    });
+    // No start follows while the daemon runs: remote access stays off, and the result says so.
+    expect(servicesProgress(base, unconfirmed, true).connector_restore).toBe('pending');
+    // A daemon proven stopped is restored by the next start, as the dialog already promises.
+    expect(servicesProgress(base, servicesResult(id), false)).not.toHaveProperty(
+      'connector_restore',
+    );
+    // A restore the helper already attempted is not pending again.
+    const attempted = servicesResult(id, {
+      ...unconfirmed,
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'started' },
+        { name: 'restore-connector', state: 'started' },
+      ],
+    });
+    expect(servicesProgress(base, attempted, true)).not.toHaveProperty('connector_restore');
+  });
+
   it('keeps the daemon running when the connector did not confirm, and says why once', () => {
     const result = servicesResult(id, {
       actions: [

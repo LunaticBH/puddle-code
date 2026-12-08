@@ -78,7 +78,11 @@ export async function startLocal(opts: StartOptions): Promise<RunningFrontend> {
       fileManager: localFileManager(),
       remoteAccess: new RemoteAccessControl(transport),
       hostUpdates: new FrontendHostUpdates(transport, authority),
-      shutdown: new FrontendShutdown(transport, authority),
+      shutdown: new FrontendShutdown(
+        transport,
+        authority,
+        endpoint.connectorRestore ? { connectorRestore: endpoint.connectorRestore } : {},
+      ),
     });
     currentUi = ui;
 

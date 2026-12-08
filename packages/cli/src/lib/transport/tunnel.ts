@@ -142,7 +142,9 @@ export async function openTunnel(
     // daemon answers through it. We deliberately do not require this ssh child
     // to still be running — under a mux master it may have already handed the
     // forward off and exited (see the header comment).
-    const ready = (await waitForTcp(port, 5000)) && (await isReady(port));
+    // A probe that throws is a forward that is not ready. It must never escape a
+    // reconnect started with `void`, where it would end the whole frontend.
+    const ready = (await waitForTcp(port, 5000)) && (await isReady(port).catch(() => false));
     if (!ready) discard(child, port);
     return ready;
   };
