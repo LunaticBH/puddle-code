@@ -27,6 +27,8 @@ export interface AttemptRun {
 export interface AttemptDependencies {
   helper: ShutdownHelper;
   lease?: DaemonLease;
+  /** A daemon no service manager supervises: stopped by its own exit on this channel (P4). */
+  detached?: boolean;
   sleep(ms: number): Promise<void>;
   /** The daemon is proven stopped and the attempt's channel is closed. */
   stopped(): void;
@@ -84,7 +86,9 @@ export async function continueAttempt(
     }
     run.progress = deps.lease
       ? await stopAttached(base, deps.lease)
-      : await stopServices(run, base, deps);
+      : deps.detached
+        ? await stopDetached(run, base, connection, deps)
+        : await stopServices(run, base, deps);
     proven = run.progress.phase === 'stopped';
     // The daemon may still run: withdraw the fence once, on this channel. A lost reply is left.
     if (!proven)
@@ -102,20 +106,63 @@ async function stopServices(
   base: FrontendShutdownProgress,
   deps: AttemptDependencies,
 ): Promise<FrontendShutdownProgress> {
-  let result: HostShutdownServicesResult | null = null;
-  let lost = false;
   try {
-    result = await deps.helper.stop(run.id);
+    return servicesProgress(base, await deps.helper.stop(run.id), false);
   } catch {
     // Observed through its journal, never followed by another stop.
-    lost = true;
-    for (let reads = 0; reads < OBSERVE.reads; reads++) {
-      if (reads > 0) await deps.sleep(OBSERVE.intervalMs);
-      result = await deps.helper.inspect(run.id).catch(() => null);
-      if (result && settled(result)) break;
-    }
+    return servicesProgress(base, await observe(run, deps), true);
   }
-  return servicesProgress(base, result, lost);
+}
+
+/** A lost helper reply: its journal is read a bounded number of times until it settled. */
+async function observe(
+  run: AttemptRun,
+  deps: AttemptDependencies,
+): Promise<HostShutdownServicesResult | null> {
+  let result: HostShutdownServicesResult | null = null;
+  for (let reads = 0; reads < OBSERVE.reads; reads++) {
+    if (reads > 0) await deps.sleep(OBSERVE.intervalMs);
+    result = await deps.helper.inspect(run.id).catch(() => null);
+    if (result && settled(result)) break;
+  }
+  return result;
+}
+
+/**
+ * P4: the helper records the stop before anything is sent, the daemon's exit is asked once on
+ * the attempt's own channel, and the helper's second call only proves it by the released
+ * controller claim. A lost first reply sends no exit. A refused exit is not proved or resent.
+ */
+async function stopDetached(
+  run: AttemptRun,
+  base: FrontendShutdownProgress,
+  connection: AttemptConnection,
+  deps: AttemptDependencies,
+): Promise<FrontendShutdownProgress> {
+  let recorded: HostShutdownServicesResult;
+  try {
+    recorded = await deps.helper.stop(run.id);
+  } catch {
+    return servicesProgress(base, await observe(run, deps), true);
+  }
+  const intent =
+    recorded.refusal === null &&
+    recorded.daemon === 'running' &&
+    recorded.actions.some((action) => action.name === 'stop-daemon' && action.state === 'started');
+  if (!intent) return servicesProgress(base, recorded, false);
+  let lost = false;
+  try {
+    const reply = await connection.hostShutdown({ action: 'exit-daemon', attempt_id: run.id });
+    if (reply.kind !== 'attempt') return servicesNotStarted(base, 'changed');
+  } catch {
+    // The daemon may have accepted and closed before its reply: only proof can tell.
+    lost = true;
+  }
+  try {
+    return servicesProgress(base, await deps.helper.stop(run.id), lost);
+  } catch {
+    return servicesProgress(base, await observe(run, deps), true);
+  }
 }
 
 /**

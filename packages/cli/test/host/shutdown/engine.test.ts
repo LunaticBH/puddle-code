@@ -456,8 +456,9 @@ it('offers nothing on an older daemon, an older helper or a host it cannot stop'
   expect(older.daemon.commands).toEqual([]);
   expect(older.exec).not.toHaveBeenCalled();
 
-  const nohup = await frontendShutdownFixture({ marker: 'nohup\n' });
-  expect((await nohup.engine.status(false)).daemon_stop).toBe('unsupported');
+  // Nothing records how a daemon under a none marker was started, so nothing could start it.
+  const none = await frontendShutdownFixture({ marker: 'none\n' });
+  expect((await none.engine.status(false)).daemon_stop).toBe('unsupported');
 
   const helper = await frontendShutdownFixture({ application: { major: 28, minor: 56 } });
   const review = await helper.engine.review(allowed, live());

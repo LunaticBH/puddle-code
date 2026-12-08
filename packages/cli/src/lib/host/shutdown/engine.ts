@@ -110,7 +110,11 @@ export class FrontendShutdown {
     return supportsApplicationFeature(this.authority.version?.protocol, HOST_SHUTDOWN_FEATURE);
   }
 
-  /** How this frontend can stop the daemon. Read from the installer's marker, never a probe. */
+  /**
+   * How this frontend can stop the daemon. Read from the installer's marker, never a probe. A
+   * nohup daemon is stopped by its own exit (P4). Nothing records how a daemon under a none
+   * marker was started, so nothing could start it again and it is never offered.
+   */
   daemonStop(): Promise<FrontendDaemonStop> {
     if (!this.supported()) return Promise.resolve('unsupported');
     if (this.options.lease) return Promise.resolve('attached');
@@ -118,8 +122,11 @@ export class FrontendShutdown {
     const entry: MarkerRead = {
       generation: this.authority.generation,
       value: this.transport.readFile(hostPaths.supervisor).then(
-        (marker) =>
-          ['systemd', 'launchd'].includes(marker?.trim() ?? '') ? 'service' : 'unsupported',
+        (marker) => {
+          const kind = marker?.trim() ?? '';
+          if (kind === 'systemd' || kind === 'launchd') return 'service';
+          return kind === 'nohup' ? 'detached' : 'unsupported';
+        },
         () => {
           // A transient SSH failure answers this read only: the next one tries again.
           if (this.marker === entry) this.marker = null;
@@ -217,7 +224,8 @@ export class FrontendShutdown {
         run.progress = refusedProgress(run.id, refusal);
         throw new ShutdownRouteError(409, 'shutdown_refused');
       }
-      run.connector = checked!.connector === 'running';
+      // A connector no service manager supervises was started outside Puddle and keeps running.
+      run.connector = daemonStop === 'service' && checked!.connector === 'running';
       const channel = this.connect();
       connection = channel;
       // Until the daemon accepts, the browser's request and the frontend's own authority
@@ -248,6 +256,7 @@ export class FrontendShutdown {
       this.continuation = continueAttempt(run, channel, reply.attempt, {
         helper: this.helper,
         ...(this.options.lease ? { lease: this.options.lease } : {}),
+        detached: daemonStop === 'detached',
         sleep: this.sleep,
         stopped: () => {
           this.stopped = true;

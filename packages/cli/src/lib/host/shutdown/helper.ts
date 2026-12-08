@@ -12,7 +12,10 @@ import { selectedHostCapabilities, selectedHostHelper } from '../../installation
 export interface ShutdownHelper {
   /** Read-only step 0. A recorded attempt is observed through its journal. */
   inspect(attemptId: string): Promise<HostShutdownServicesResult>;
-  /** One journalled stop per service. Never called twice for one daemon attempt. */
+  /**
+   * One journalled stop per service, never called twice for one attempt. A detached daemon's
+   * (P4) second call sends nothing: it only proves the exit the engine asked for.
+   */
   stop(attemptId: string): Promise<HostShutdownServicesResult>;
 }
 

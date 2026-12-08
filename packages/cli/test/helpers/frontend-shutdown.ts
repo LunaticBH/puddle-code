@@ -46,6 +46,10 @@ export class FakeShutdownDaemon implements HostShutdownControl {
   /** Withheld before the daemon decides on stop-sessions, to test a browser that leaves. */
   acceptance: Promise<void> = Promise.resolve();
   servicesStopping: HostShutdownReply | null = null;
+  /** Answers exit-daemon in place of the daemon's own checks, when set. */
+  exitDaemon: HostShutdownReply | null = null;
+  /** Called when an exit is accepted, as the daemon would begin its close. */
+  onExit: (() => void) | null = null;
   onStatus: (() => void) | null = null;
 
   review(): HostShutdownReply {
@@ -129,6 +133,18 @@ export class FakeShutdownDaemon implements HostShutdownControl {
         )
           return { kind: 'error', code: 'rejected' };
         this.attempt.servicesStopping = true;
+        return this.reply();
+      case 'exit-daemon':
+        if (this.exitDaemon) return this.exitDaemon;
+        if (
+          this.attempt?.attempt_id !== command.attempt_id ||
+          this.attempt.channel !== channel ||
+          !this.attempt.servicesStopping ||
+          this.released.includes(channel) ||
+          this.sent('exit-daemon').length > 1
+        )
+          return { kind: 'error', code: 'rejected' };
+        this.onExit?.();
         return this.reply();
       case 'abandon':
         if (this.attempt?.attempt_id !== command.attempt_id)
