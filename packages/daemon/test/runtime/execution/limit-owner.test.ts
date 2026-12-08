@@ -8,7 +8,7 @@ import { readRuntimeJson } from '../../../src/runtime/ownership/storage.js';
 import type { RuntimeLimit } from '../../../src/runtime/state/limit.js';
 import type { RuntimeClient } from '../../../src/runtime/transport/client.js';
 import { placement } from '../../helpers/runtime-placement.js';
-import { setup, terminal } from '../../helpers/runtime-fixture.js';
+import { fixtureLine, setup, terminal } from '../../helpers/runtime-fixture.js';
 
 /** The provider-owner fixture records host.limitCondition() after every change. */
 function recorded(home: string): RuntimeLimit | null | undefined {
@@ -56,7 +56,10 @@ async function printLimit(client: RuntimeClient) {
     term: 'agent',
     generation: terminal(client.state).generation,
     source: 'human',
-    data: "printf 'RUNTIME_LIMIT_%s\\n' REACHED\n",
+    data: fixtureLine(
+      "printf 'RUNTIME_LIMIT_%s\\n' REACHED\n",
+      "console.log('RUNTIME_LIMIT_' + 'REACHED')",
+    ),
   });
 }
 
@@ -147,7 +150,7 @@ describe('runtime owner limit condition', () => {
       term: 'agent',
       generation: terminal(client.state).generation,
       source: 'human',
-      data: 'exit\n',
+      data: fixtureLine('exit\n', 'process.exit(0)'),
     });
     await exited;
     expect(recorded(home)).toMatchObject({

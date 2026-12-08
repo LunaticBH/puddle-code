@@ -220,6 +220,7 @@ packages/daemon/test/runtime/execution/assets.test.ts
 packages/daemon/test/runtime/execution/codex-native-turns.test.ts
 packages/daemon/test/runtime/execution/codex.test.ts
 packages/daemon/test/runtime/execution/headless-native-turns.test.ts
+packages/daemon/test/runtime/execution/limit-owner.test.ts
 packages/daemon/test/runtime/execution/native-turns.test.ts
 packages/daemon/test/runtime/execution/provider-status.test.ts
 packages/daemon/test/runtime/execution/shell-hooks.test.ts

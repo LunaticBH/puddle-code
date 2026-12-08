@@ -13,7 +13,7 @@ import {
 import { RuntimeClient } from '../../../src/runtime/transport/client.js';
 import { readRuntimeJson } from '../../../src/runtime/ownership/storage.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
-import { clients, launchOwner, waitForOwner } from '../../helpers/runtime-fixture.js';
+import { clients, fixtureLine, launchOwner, waitForOwner } from '../../helpers/runtime-fixture.js';
 import { placement } from '../../helpers/runtime-placement.js';
 
 const terminal = (): RuntimeTerminal => ({
@@ -620,7 +620,10 @@ it('observes a limit the real owner sees on its screen into the session placemen
       term: 'agent',
       generation: main.generation,
       source: 'human',
-      data: "printf 'RUNTIME_LIMIT_%s\\n' REACHED\n",
+      data: fixtureLine(
+        "printf 'RUNTIME_LIMIT_%s\\n' REACHED\n",
+        "console.log('RUNTIME_LIMIT_' + 'REACHED')",
+      ),
     });
     await vi.waitFor(
       () =>
@@ -669,7 +672,10 @@ it.each(['stop', 'exit', 'lost-after-stop'] as const)(
         term: 'agent',
         generation: main.generation,
         source: 'human',
-        data: "printf 'RUNTIME_LIMIT_%s\\n' REACHED\n",
+        data: fixtureLine(
+          "printf 'RUNTIME_LIMIT_%s\\n' REACHED\n",
+          "console.log('RUNTIME_LIMIT_' + 'REACHED')",
+        ),
       });
       await vi.waitFor(
         () =>
@@ -693,7 +699,7 @@ it.each(['stop', 'exit', 'lost-after-stop'] as const)(
           term: 'agent',
           generation: main.generation,
           source: 'human',
-          data: 'exit\n',
+          data: fixtureLine('exit\n', 'process.exit(0)'),
         });
       } else {
         f.runtimes.requestStop(f.binding.runtime_id, f.session.id, f.binding.runtime_id);
