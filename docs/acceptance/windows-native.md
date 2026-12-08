@@ -3374,3 +3374,33 @@ Manual steps left: run `puddle launch` from a plain console on a real installed 
 watcher on, then `puddle list`, `kill`, `refresh` and `logs --follow`. Close the console of a
 foreground launch and confirm the frontend stops cleanly. Start an older Windows daemon and confirm
 the launch refuses it without a prompt.
+
+#### S4-10 review fixes
+
+An independent review of `641f77f7..5f993312` reported four findings. All four held and are fixed:
+
+- `2e02974a`: `puddle logs` on a Windows host decoded each 64 KiB chunk of its backwards tail
+  separately, so a multibyte character across a chunk boundary printed as U+FFFD. The chunks are
+  now joined as bytes and decoded once. `--follow` lost the bytes a log gained between its last
+  poll and the supervisor's rename to `<file>.1`, and missed a rotation whose new file was already
+  as long as the old offset. It now tells a rotation by the file's identity (`dev:ino`) as well as
+  by shrinking, prints the rest of the matching `<file>.1` first, and starts the new file with a
+  fresh decoder. Both new cases in `test/logs/windows-logs.test.ts` fail before the fix.
+- `957fcb19`: `puddle kill --all` stopped at the first Windows frontend it could not prove and left
+  the rest running. `killFrontends` in `cli/detach.ts` now warns each refusal with its hint, stops
+  the others and fails at the end naming the refused targets. A single refusal keeps its own
+  message. `manage.ts` and `manage-host-removal.ts` stop one record each and were unchanged. Two
+  cases in `test/cli/terminate.test.ts` cover it.
+- `405bc73e`: the e2e now also kills the daemon with `process.kill` (TerminateProcess) after the
+  graceful stop and start. It waits for the supervisor to log `restarting puddled in 1 s` and
+  report a new running daemon pid, then checks that the terminal owner's pid is still alive, the supervisor
+  still lists that runtime running with the same pid and the session returns to `running` through
+  the restarted daemon. Teardown now asks Task Scheduler, read only through `Get-ScheduledTask`
+  under a hidden `powershell.exe`, for the home's `supervisorTaskName` and requires none.
+
+Run on this Windows 11 machine after the fixes: `pnpm typecheck`, `pnpm lint` and `pnpm build`
+pass. The shared project passed (547 tests, 16 skipped). The daemon list passed in three parts (883
+tests with 40 skipped, 1015 with 14 skipped, 831 with 48 skipped). The CLI list passed in two parts
+(258 tests with 2 skipped, and 258), the connector list passed (52 tests), and the e2e passed three
+times of three, about 53 seconds each. No process naming a scratch directory was left after any
+run, and the window watcher log still holds only its first line. Nothing ran on Linux or macOS.
