@@ -9,9 +9,10 @@ import {
 /**
  * Whether Settings, the palette and the host menu offer Shut down (2.2): only a local or SSH
  * frontend, never remote or mobile, on a daemon at the feature floor, whose own frontend says
- * it can stop the daemon (a supervised service or the SSH-attached daemon). nohup and none
- * hosts report `unsupported` and are not offered it. A window already showing Puddle stopped
- * offers Start Puddle instead: a review there could only wait for a daemon that is not running.
+ * it can stop the daemon (a supervised service, the SSH-attached daemon or, from P4, a nohup
+ * daemon that exits on request). A none host reports `unsupported` and is not offered it. A
+ * window already showing Puddle stopped offers Start Puddle instead: a review there could
+ * only wait for a daemon that is not running.
  */
 export function shutdownOffered(input: {
   remote: boolean;
@@ -22,7 +23,7 @@ export function shutdownOffered(input: {
   if (input.remote || input.stopped) return false;
   if (!supportsApplicationFeature(input.protocol, HOST_SHUTDOWN_FEATURE)) return false;
   const stop = input.status?.daemon_stop;
-  return stop === 'service' || stop === 'attached';
+  return stop === 'service' || stop === 'attached' || stop === 'detached';
 }
 
 /**

@@ -12,7 +12,7 @@ import {
 import { ApiError } from '../../lib/transport/api';
 import { hostLabel, useHostInfo } from '../../lib/queries/queries';
 import { hostUpdateScope } from '../host-updates/transport';
-import { COPY, daemonWorkLine, refusalLine, supervisionLine } from './copy';
+import { COPY, alsoStopsLines, connectorStep, refusalLine, supervisionLine } from './copy';
 import {
   closeShutdown,
   followAttempt,
@@ -183,15 +183,13 @@ function ShutdownContent({ attempt }: { attempt: FollowedAttempt | null }) {
       </DialogContent>
     );
 
-  const also = data
-    ? [daemonWorkLine(data.daemon_work), data.connector === 'running' ? COPY.connector : null]
-    : [];
+  const also = data ? alsoStopsLines(data) : [];
   const confirm = () => {
     if (!data || !ready || review.isFetching) return;
     const id = crypto.randomUUID();
     const followed: FollowedAttempt = {
       id,
-      connector: data.connector === 'running',
+      connector: connectorStep(data),
       supervision,
       ended: false,
     };
@@ -227,7 +225,7 @@ function ShutdownContent({ attempt }: { attempt: FollowedAttempt | null }) {
       {title}
       {description}
       <InventoryView inventory={inventory} />
-      <AlsoStops pending={review.isPending} lines={also.filter((line): line is string => !!line)} />
+      <AlsoStops pending={review.isPending} lines={also} />
       <Afterwards supervision={supervision} />
       {notice && (
         <p role="status" className="text-sm text-fg-secondary">

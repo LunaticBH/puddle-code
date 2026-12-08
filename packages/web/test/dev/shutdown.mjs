@@ -14,8 +14,9 @@ import { chromium } from '@playwright/test';
 // strip, checks that a stopped window makes no request at all, and Start Puddle. It checks that
 // the consent POSTed is exactly what Working now shows, from the review on screen, and that a
 // stop answered "changed" is never resent. Incomplete, every refusal and Cancel the earlier shut
-// down follow, and the entries are hidden in a stopped window, on an older host and on a nohup
-// host. Reduced motion animates nothing. Set SCREENSHOT_DIR to keep each state in light and dark.
+// down follow. A nohup host (P4) is offered it with no boot promise and no Remote access step,
+// and the entries are hidden in a stopped window, on an older host and on a none host. Reduced
+// motion animates nothing. Set SCREENSHOT_DIR to keep each state in light and dark.
 // Each timed open waits for the surface it opens from to finish animating first.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
@@ -287,6 +288,38 @@ try {
       assert.deepEqual(errors, []);
       await context.close();
     }
+    // 2b. A host with no service manager (P4): offered, with no boot promise, its remote access
+    // left running and no Remote access step.
+    {
+      const { context, page, errors } = await open('nohup', { colorScheme: scheme }, 0);
+      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
+      await page.locator('[data-shutdown-state="review"]').waitFor();
+      const text = await dialog(page).innerText();
+      for (const expected of [
+        'Remote access was started outside Puddle and keeps running.',
+        'The daemon stays stopped until the next launch, or Start Puddle.',
+        'Nothing starts it with the host.',
+      ])
+        assert.ok(text.includes(expected), `nohup review lacks "${expected}"`);
+      for (const absent of ['Remote access stops until', 'next boot', 'next login'])
+        assert.ok(!text.includes(absent), `nohup review says "${absent}"`);
+      await shoot(page, `nohup-review-${scheme}`);
+      await page.locator('[data-shutdown-confirm]').click();
+      await page.locator('[data-shutdown-progress="stopping"]').waitFor();
+      assert.equal(
+        await page.locator('li', { hasText: 'Remote access' }).count(),
+        0,
+        'a nohup host shows a Remote access step',
+      );
+      await page.locator('[data-shutdown-progress="stopped"]').waitFor({ timeout: 10000 });
+      const stopped = await dialog(page).innerText();
+      assert.ok(stopped.includes('Stopped 6 sessions and the daemon.'));
+      assert.ok(!stopped.includes('next boot'));
+      await shoot(page, `nohup-stopped-${scheme}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
     // 3. Stopping held at its Remote access step.
     {
       const { context, page, errors } = await open('stopping', { colorScheme: scheme }, 0);
@@ -388,7 +421,7 @@ try {
   }
 
   // 7. Hidden on an older host and where the frontend cannot stop the daemon.
-  for (const scenario of ['old-host', 'nohup']) {
+  for (const scenario of ['old-host', 'none']) {
     const { context, page, errors } = await open(scenario, {}, 0);
     await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Host updates', exact: true }).waitFor();
@@ -434,7 +467,7 @@ try {
       'Start Puddle resumes, Incomplete and every refusal are worded, the consent sent is what ' +
       'Working now shows, a changed answer is never resent, and the entries are hidden in a ' +
       'stopped window, ' +
-      'on an older host and a nohup host.',
+      'on an older host and a none host. A nohup host is offered it with no boot promise.',
   );
 } finally {
   await browser.close();

@@ -15,6 +15,8 @@ import {
 } from '../../src/features/host-shutdown/inventory';
 import {
   COPY,
+  alsoStopsLines,
+  connectorStep,
   daemonWorkLine,
   refusalLine,
   serviceLine,
@@ -215,6 +217,39 @@ describe('wording', () => {
     expect(supervisionLine('service', 'launchd')).toMatch(/next login or launch/);
     expect(supervisionLine('service', undefined)).toBeNull();
   });
+
+  it('never promises a start at boot for a daemon no service manager supervises (P4)', () => {
+    const line = supervisionLine('detached', 'nohup')!;
+    expect(line).toMatch(/next launch/);
+    expect(line).not.toMatch(/boot or|at the next boot|login or/);
+    // The review's supervisor is not needed to say it.
+    expect(supervisionLine('detached', undefined)).toBe(line);
+  });
+
+  it('says a connector no service manager supervises keeps running, and gives it no step', () => {
+    const work = { kernels: 0, programmes: 0, compilations: 0, terminals: 0 };
+    expect(
+      alsoStopsLines({ daemon_work: work, connector: 'running', daemon_stop: 'service' }),
+    ).toEqual([COPY.connector]);
+    expect(
+      alsoStopsLines({ daemon_work: work, connector: 'running', daemon_stop: 'detached' }),
+    ).toEqual([COPY.connectorKept]);
+    expect(COPY.connectorKept).toBe('Remote access was started outside Puddle and keeps running.');
+    expect(
+      alsoStopsLines({ daemon_work: work, connector: 'absent', daemon_stop: 'detached' }),
+    ).toEqual([]);
+    expect(
+      alsoStopsLines({
+        daemon_work: { ...work, kernels: 1 },
+        connector: 'stopped',
+        daemon_stop: 'service',
+      }),
+    ).toEqual(['1 notebook kernel is interrupted and not replayed.']);
+    expect(connectorStep({ connector: 'running', daemon_stop: 'service' })).toBe(true);
+    expect(connectorStep({ connector: 'running', daemon_stop: 'attached' })).toBe(true);
+    expect(connectorStep({ connector: 'running', daemon_stop: 'detached' })).toBe(false);
+    expect(connectorStep({ connector: 'absent', daemon_stop: 'service' })).toBe(false);
+  });
 });
 
 const progress = (fields: Partial<FrontendShutdownProgress>): FrontendShutdownProgress => ({
@@ -367,10 +402,12 @@ describe('where it is offered', () => {
     // A window already showing Puddle stopped offers Start Puddle, not another review.
     expect(offered({ stopped: true })).toBe(false);
     expect(offered({ status: { daemon_stop: 'attached' } })).toBe(true);
+    // A nohup host's daemon is stopped by its own exit (P4).
+    expect(offered({ status: { daemon_stop: 'detached' } })).toBe(true);
     expect(offered({ remote: true })).toBe(false);
     expect(offered({ protocol: { major: 28, minor: 56 } })).toBe(false);
     expect(offered({ protocol: undefined })).toBe(false);
-    // nohup and none hosts, and a frontend older than the capability.
+    // none hosts, and a frontend older than the capability.
     expect(offered({ status: { daemon_stop: 'unsupported' } })).toBe(false);
     expect(offered({ status: {} })).toBe(false);
     expect(offered({ status: undefined })).toBe(false);

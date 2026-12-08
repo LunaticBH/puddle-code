@@ -24,7 +24,10 @@ import { profile, project, repo } from './data';
  * - `incomplete-services`: the daemon stop is sent but not confirmed, remote access stays off.
  * - `refused-<reason>`: the frontend refuses the attempt, read back from its progress.
  * - `refusal-<refusal>`: the review itself refuses, as for an update or an earlier shut down.
- * - `old-host` and `nohup`: a daemon below 28.57, and a frontend that cannot stop its daemon.
+ * - `nohup`: as `review` on a host with no service manager (P4). The daemon is stopped by its
+ *   own exit, remote access was started outside Puddle and keeps running, and there is no
+ *   Remote access step.
+ * - `old-host` and `none`: a daemon below 28.57, and a frontend that cannot stop its daemon.
  *
  * `sessionStorage['puddle-preview-shutdown-delay']` sets how long the review takes (ms).
  *
@@ -155,11 +158,14 @@ function review() {
     daemon_work: sampled()
       ? { kernels: 1, programmes: 0, compilations: 2, terminals: 0 }
       : { kernels: 0, programmes: 0, compilations: 0, terminals: 0 },
-    supervisor: 'systemd',
+    supervisor: detached() ? 'nohup' : 'systemd',
     connector: sampled() ? 'running' : 'absent',
-    daemon_stop: 'service',
+    daemon_stop: detached() ? 'detached' : 'service',
   });
 }
+
+/** A nohup host (P4): its connector is neither stopped nor restored. */
+const detached = () => scenario() === 'nohup';
 
 const PHASES: FrontendShutdownProgress['phase'][] = [
   'stopping_sessions',
@@ -187,8 +193,9 @@ function progress(id: string): FrontendShutdownProgress {
       phase: 'stopping_connector',
       stopped: sessions,
     });
-  if (reads < PHASES.length)
-    return frontendShutdownProgressSchema.parse({ ...base, phase: PHASES[reads] });
+  const phases = detached() ? PHASES.filter((phase) => phase !== 'stopping_connector') : PHASES;
+  if (reads < phases.length)
+    return frontendShutdownProgressSchema.parse({ ...base, phase: phases[reads] });
   if (attempt.scenario === 'incomplete')
     return frontendShutdownProgressSchema.parse({
       ...base,
@@ -213,7 +220,7 @@ function progress(id: string): FrontendShutdownProgress {
     phase: 'stopped',
     stopped: [
       ...sessions,
-      ...(sampled() ? [{ what: 'connector' as const }] : []),
+      ...(sampled() && !detached() ? [{ what: 'connector' as const }] : []),
       { what: 'daemon' as const },
     ],
   });
@@ -225,7 +232,7 @@ export async function previewShutdown(
   url: URL,
   body: unknown,
 ): Promise<Response | null> {
-  // An older host and a nohup host: Shut down is offered on neither.
+  // An older host and a none host: Shut down is offered on neither.
   if (url.pathname === '/api/version' && scenario() === 'old-host')
     return Response.json({ version: '0.4.0', protocol: { major: 28, minor: 56 } });
   if (url.pathname === '/frontend/status' && method === 'GET') {
@@ -236,7 +243,7 @@ export async function previewShutdown(
       refreshId: null,
       upstream: stoppedOnRequest ? 'upstream_unavailable' : 'ready',
       stopped_on_request: stoppedOnRequest,
-      daemon_stop: scenario() === 'nohup' ? 'unsupported' : 'service',
+      daemon_stop: scenario() === 'none' ? 'unsupported' : detached() ? 'detached' : 'service',
     });
   }
   if (url.pathname !== '/frontend/shutdown') return null;

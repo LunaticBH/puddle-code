@@ -17,6 +17,8 @@ export const COPY = {
     'The agent running in this terminal is stopped. Resuming the terminal opens a fresh shell, not that agent’s conversation.',
   terminals: 'Commands running in terminals are ended and not restarted.',
   connector: 'Remote access stops until Puddle next starts.',
+  /** A connector no service manager supervises (P4): Puddle neither stops nor restarts it. */
+  connectorKept: 'Remote access was started outside Puddle and keeps running.',
   afterwards:
     'Stopped sessions stay stopped. Resume any of them from the sidebar when you want it back. Agent conversations resume where they were saved. Huddles stay stopped until you start them.',
   neverKilled: 'Nothing was killed. Sessions that did not stop were left running.',
@@ -102,11 +104,36 @@ export function supervisionLine(
 ): string | null {
   if (daemonStop === 'attached')
     return 'The daemon stops with this connection and starts at the next launch.';
+  // No service manager starts it, so nothing is promised at boot or login.
+  if (daemonStop === 'detached')
+    return 'The daemon stays stopped until the next launch, or Start Puddle. Nothing starts it with the host.';
   if (supervisor === 'systemd')
     return 'The system service stays installed and stopped. It starts again at the next boot or launch.';
   if (supervisor === 'launchd')
     return 'The launch agent stays installed and stopped. It starts again at the next login or launch.';
   return null;
+}
+
+type ReviewedServices = Pick<HostShutdownReview, 'connector'> & {
+  daemon_stop: FrontendDaemonStop;
+};
+
+/** Whether the attempt shows a Remote access step: only a connector Puddle stops. */
+export function connectorStep(review: ReviewedServices): boolean {
+  return review.connector === 'running' && review.daemon_stop !== 'detached';
+}
+
+/** The lines under the inventory: daemon-owned work, then what happens to remote access. */
+export function alsoStopsLines(
+  review: ReviewedServices & Pick<HostShutdownReview, 'daemon_work'>,
+): string[] {
+  const connector =
+    review.connector !== 'running'
+      ? null
+      : connectorStep(review)
+        ? COPY.connector
+        : COPY.connectorKept;
+  return [daemonWorkLine(review.daemon_work), connector].filter((line): line is string => !!line);
 }
 
 type Reason = FrontendShutdownProgress['not_stopped'][number]['reason'];
