@@ -1,5 +1,5 @@
 import { hostShutdownServicesResultSchema, type HostShutdownServicesResult } from '@puddle/shared';
-import type { ShutdownJournal } from './journal.js';
+import type { ShutdownJournal, WindowsShutdownJournal } from './journal.js';
 
 type Result = HostShutdownServicesResult;
 
@@ -21,5 +21,5 @@ export function servicesResult(
   });
 }
 
-export const journalActions = (journal: ShutdownJournal) =>
+export const journalActions = (journal: ShutdownJournal | WindowsShutdownJournal) =>
   journal.actions.map(({ action, state }) => ({ name: action, state }));

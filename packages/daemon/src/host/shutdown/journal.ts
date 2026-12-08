@@ -9,13 +9,14 @@ import {
 } from '@puddle/shared';
 import { atomicPrivateJson, privateDirectory, readPrivateJson } from '@puddle/shared/node';
 import { HostActionWriter } from '../installation/action-writer.js';
+import { WINDOWS_SUPERVISOR_MARKERS } from '../supervision/marker.js';
 
 const MAX_JOURNAL_BYTES = 16 * 1024;
 /** Journals kept for observation. Only the latest attempt's restore is ever read. */
 export const SHUTDOWN_JOURNALS_KEPT = 8;
 
 /** Private host state: the reviewed services and the serial intent of one attempt. */
-export const shutdownJournalSchema = z
+const posixJournalSchema = z
   .strictObject({
     format: z.literal(1),
     attempt_id: z.uuid(),
@@ -50,7 +51,61 @@ export const shutdownJournalSchema = z
         : journal.detached_pid === undefined,
     'A shut down journal names either a daemon service or a detached daemon',
   );
-export type ShutdownJournal = z.infer<typeof shutdownJournalSchema>;
+
+const actionState = z.enum(['planned', 'started', 'finished', 'skipped']);
+const windowsProcess = z.strictObject({
+  pid: z.number().int().positive().max(0xffffffff),
+  created_at_ms: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+});
+
+/**
+ * Format 2 (28.64): a native Windows home. Its services are the resident supervisor's
+ * children, so no service definition is recorded and the connector has no restore: the
+ * supervisor brings it back from its marker when it starts. The block holds what the
+ * review proved, by pid and creation time, and nothing in it is ever signalled.
+ */
+const windowsJournalSchema = z.strictObject({
+  format: z.literal(2),
+  attempt_id: z.uuid(),
+  boot_id: z.string().max(128).nullable(),
+  connector_initial: z.enum(['absent', 'stopped', 'running']),
+  connector: z.null(),
+  daemon: z.null(),
+  windows: z.strictObject({
+    marker: z.enum(WINDOWS_SUPERVISOR_MARKERS),
+    supervisor: windowsProcess,
+    daemon: windowsProcess,
+    /** Whether the supervisor parents the connector this attempt reviewed as running. */
+    connector_supervised: z.boolean(),
+  }),
+  actions: z
+    .array(
+      z.strictObject({
+        action: z.enum(['stop-connector', 'stop-daemon', 'stop-supervisor']),
+        state: actionState,
+      }),
+    )
+    .min(1)
+    .max(4),
+});
+
+/** Either format. A journal that mixes their fields matches neither and is refused. */
+export const shutdownJournalSchema = z.union([posixJournalSchema, windowsJournalSchema]);
+export type ShutdownJournal = z.infer<typeof posixJournalSchema>;
+export type WindowsShutdownJournal = z.infer<typeof windowsJournalSchema>;
+export type WindowsShutdownAction = WindowsShutdownJournal['actions'][number]['action'];
+
+function posixJournal(value: unknown): ShutdownJournal {
+  const journal = shutdownJournalSchema.parse(value);
+  if (journal.format !== 1) throw new Error('Shut down journal names a Windows attempt');
+  return journal;
+}
+
+function windowsJournal(value: unknown): WindowsShutdownJournal {
+  const journal = shutdownJournalSchema.parse(value);
+  if (journal.format !== 2) throw new Error('Shut down journal is not a Windows attempt');
+  return journal;
+}
 
 const latestSchema = z.strictObject({
   format: z.literal(1),
@@ -82,7 +137,7 @@ export class ShutdownJournalWriter extends HostActionWriter<
       initial,
       requireCurrent,
       resume,
-      parse: shutdownJournalSchema.parse,
+      parse: posixJournal,
       maxBytes: MAX_JOURNAL_BYTES,
     });
   }
@@ -96,7 +151,7 @@ export class ShutdownJournalWriter extends HostActionWriter<
     privateDirectory(attempts(home));
     return new ShutdownJournalWriter(
       shutdownJournalPath(home, journal.attempt_id),
-      shutdownJournalSchema.parse(journal),
+      posixJournal(journal),
       requireCurrent,
       false,
     );
@@ -119,17 +174,84 @@ export class ShutdownJournalWriter extends HostActionWriter<
   }
 }
 
-/** Null only when the journal does not exist. A malformed journal is an error. */
-export function readShutdownJournal(home: string, attempt: string): ShutdownJournal | null {
+function readJournal<T extends { attempt_id: string }>(
+  home: string,
+  attempt: string,
+  parse: (value: unknown) => T,
+): T | null {
   try {
-    const journal = shutdownJournalSchema.parse(
-      readPrivateJson(shutdownJournalPath(home, attempt), MAX_JOURNAL_BYTES),
-    );
+    const journal = parse(readPrivateJson(shutdownJournalPath(home, attempt), MAX_JOURNAL_BYTES));
     if (journal.attempt_id !== attempt) throw new Error('Shut down journal names another attempt');
     return journal;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
+  }
+}
+
+/** Null only when the journal does not exist. A malformed or Windows journal is an error. */
+export function readShutdownJournal(home: string, attempt: string): ShutdownJournal | null {
+  return readJournal(home, attempt, posixJournal);
+}
+
+/** A native Windows attempt (format 2). A format 1 journal is an error here. */
+export function readWindowsShutdownJournal(
+  home: string,
+  attempt: string,
+): WindowsShutdownJournal | null {
+  return readJournal(home, attempt, windowsJournal);
+}
+
+/** One writer per Windows attempt: the constructor refuses an existing journal. */
+export class WindowsShutdownJournalWriter extends HostActionWriter<
+  WindowsShutdownAction,
+  WindowsShutdownJournal
+> {
+  private constructor(
+    path: string,
+    initial: WindowsShutdownJournal,
+    requireCurrent: (action: WindowsShutdownAction) => void,
+    resume: boolean,
+  ) {
+    super({
+      path,
+      initial,
+      requireCurrent,
+      resume,
+      parse: windowsJournal,
+      maxBytes: MAX_JOURNAL_BYTES,
+    });
+  }
+
+  static create(
+    home: string,
+    journal: WindowsShutdownJournal,
+    requireCurrent: (action: WindowsShutdownAction) => void,
+  ): WindowsShutdownJournalWriter {
+    privateDirectory(directory(home));
+    privateDirectory(attempts(home));
+    return new WindowsShutdownJournalWriter(
+      shutdownJournalPath(home, journal.attempt_id),
+      windowsJournal(journal),
+      requireCurrent,
+      false,
+    );
+  }
+
+  /** Observe a recorded attempt. A started action is never dispatched again. */
+  static open(
+    home: string,
+    attempt: string,
+    requireCurrent: (action: WindowsShutdownAction) => void,
+  ): WindowsShutdownJournalWriter {
+    const journal = readWindowsShutdownJournal(home, attempt);
+    if (!journal) throw new Error('Shut down journal is missing');
+    return new WindowsShutdownJournalWriter(
+      shutdownJournalPath(home, attempt),
+      journal,
+      requireCurrent,
+      true,
+    );
   }
 }
 
