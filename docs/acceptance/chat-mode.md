@@ -294,6 +294,33 @@ All runs in the WSL (Linux) clone of `chat-mode`.
   - Below the banner the preview also shows "Reconnecting. Your draft stays here." That line is true of the preview, which has no terminal connection, and it is a different fact from the banner, so it is not hidden. With a connected terminal it does not appear.
 - Not covered by this batch: a real Claude Code session, a real daemon, the Electron shell, Windows, the remote app, a real phone and a screen reader. Facts R8 to R12 are unconfirmed: which hook events Claude sends for a permission dialog, what they carry, when the dialog closes and from which version. A real socket outage was not tried in a browser, only the cache logic in a unit test. The prompt hook helper never runs on win32 while hooks need `/bin/sh`.
 
+### C24 to C26 (2026-12-07, same clone)
+
+- Forty-one commits from `fb204926` to `ae928699`. C24 moves the protocol to 28.51 with `POST /api/sessions/:id/prompt/answer`. C26 moves it to 28.52 with the `uploads` destination. There is no migration.
+- C24 lets the runtime owner type the answer to an open permission prompt after it has checked the dialog on the agent's screen. C25 shows a known prompt as a card in the chat with Approve, Deny and Answer in terminal. C26 writes chat attachments into the worktree's own `uploads/` folder.
+- Prompt answers are inert in real use. No launch installs the prompt hooks until fact R12 is checked in a real signed-in session, so no real host reports a prompt the card could answer.
+- Each package was built test-first and reviewed by a second reader. All nine review findings were real and are fixed.
+- The answer path was then attacked nine times by readers told to make the owner type a digit into the wrong dialog. Every confirmed finding is fixed, and each fix only makes the chat refuse more.
+  - Rounds one to four found gaps in the screen check: a command that draws its own rule and title, a scrolled top, invisible whitespace, stray borders and a shared title.
+  - Round five showed that the screen alone can never prove which call a dialog belongs to. The owner now keeps a prompt answerable only while its own record is unambiguous. A second open, every subagent open and anything typed into the agent terminal end that.
+  - Rounds six to eight each found one more class of character that the card and the terminal draw differently: a carriage return, then bidi and format characters, then right-to-left letters.
+  - The list of bad characters was then replaced by a list of good ones. Round nine found that blank lines before a command hid it in the card, and that a forged open could pad the card until its title left the pane. Both are fixed. The last pass over the code found wording only.
+- What the chat answers after all that is deliberately narrow.
+  - Only Bash, PowerShell, Read, WebFetch and WebSearch, under an exact dialog title.
+  - Only when the command, path, URL or query is one line of printable ASCII under 120 characters, and the dialog shows exactly that line.
+  - Only when nothing else was open, nothing was typed into the terminal since, and no output arrived after the screen was read.
+  - Everything else is answered in the terminal: Write, Edit, MultiEdit and NotebookEdit, a command of several lines, a shell call with a sandbox or background flag, any accent, emoji or non-Latin letter, and a subagent's request.
+- A forged signal is narrowed, not stopped. Every process the agent starts holds the signal secret, so one can close a real prompt and open another. The answer still reaches only a dialog whose one line equals the line the card shows. Closing this fully needs a secret that tool processes do not inherit, which is a change to how Puddle hands that secret to agents.
+- The card keeps Answer in terminal at the far end of its action row in every view, so Approve never appears under a pointer resting on it.
+- Every command ran inside WSL. Nothing ran on the Windows side, and the browser checks used headless Chromium only.
+- At `ae928699`: `pnpm typecheck`, `pnpm lint` and `pnpm build` exit 0.
+- All six shards: 827 test files passed, 5 failed and 16 skipped. 6585 tests passed, 6 failed and 45 skipped. This run was at `d3d96e9a`. The one later commit changes only a wait in a browser script.
+- Three failing files are the recorded baseline: `web test/ports/forward-link.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` and `daemon test/huddle/authoring/executable.test.ts`. Two are recorded timing classes: `daemon test/huddle/controller/adoption.test.ts` failed with `database is locked`, and `daemon test/huddle/operations/spawns/feedback.test.ts` saw a spawn end as failed. Both passed alone straight after. `transcript-io` passed in this run.
+- `pnpm test:e2e`: 7 files passed, 1 failed and 1 skipped. The failure is the recorded upstream one in `e2e/updates/frontend-inspection.test.ts`.
+- All sixteen chat browser scripts pass at `ae928699` in one run. `chat-prompt` is new in this batch. In the run before it, `chat-frames` failed once: it sampled the live frames 400 ms after a jump scroll, before one slot had moved. It passed three of three alone. The script now waits for two equal samples first, and still requires the set to stay put after that.
+- The prompt card screenshots were read in light and dark at desktop and phone widths. The card is a small outlined island above the composer with a shield glyph, "Claude asks to use Bash", the command in monospace, Approve as the filled button, Deny beside it and Answer in terminal at the far right. On the phone Answer in terminal wraps to its own row at the right. After a refusal the card reads "The chat could not answer this prompt, so nothing was typed." with Answer in terminal in the same place.
+- Not covered by this batch: a real Claude Code session, a real daemon, the Electron shell, Windows, the remote app, a real phone and a screen reader. Every dialog layout the screen check reads is a guess until facts R8 to R12 run: the titles, the option lines, the question, the borders and the composer box. Fact R32 asks whether a background subagent can show a dialog and whether one can outlive the main turn. How often real commands fall outside the narrow answerable set was not measured. Attachments were written on a Linux filesystem only, and the upload test that needs win32 has never run.
+
 ## Not tested
 
 - The script has not been run on a real Claude Code session. R1 to R7 need the owner and one signed-in account.
