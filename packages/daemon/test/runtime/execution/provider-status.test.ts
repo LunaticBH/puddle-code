@@ -142,9 +142,15 @@ describe('supervised Claude launch settings', () => {
     const config = join(home, 'account');
     mkdirSync(bin, { mode: 0o700 });
     mkdirSync(config, { mode: 0o700 });
-    writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '2.1.300\n'\n`, { mode: 0o700 });
+    // Windows runs no shell script by name, as in the status test above.
+    const launchPath = windows
+      ? [bin, dirname(process.execPath), dirname(system32Path('cmd.exe'))].join(pathListDelimiter())
+      : bin;
+    if (windows) writeFakeExecutable(bin, 'claude', "process.stdout.write('2.1.300\\n');\n");
+    else writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '2.1.300\n'\n`, { mode: 0o700 });
+    assertFakeExecutable('claude', launchPath, bin);
     await claudeCode.prepareConfigDir?.(config);
-    vi.stubEnv('PATH', '/usr/bin:/bin');
+    vi.stubEnv('PATH', windows ? dirname(system32Path('cmd.exe')) : '/usr/bin:/bin');
     const sessionId = randomUUID();
     const file = join(config, 'puddle-launch', `${sessionId}.json`);
     mkdirSync(join(config, 'puddle-launch'), { mode: 0o700 });
@@ -161,7 +167,7 @@ describe('supervised Claude launch settings', () => {
         canonical_worktree_path: home,
       },
       secret: 'a'.repeat(64),
-      main: { file: 'claude', args: [], cwd: home, env: { PATH: bin }, cols: 80, rows: 24 },
+      main: { file: 'claude', args: [], cwd: home, env: { PATH: launchPath }, cols: 80, rows: 24 },
       provider: {
         id: 'claude-code',
         config_dir: config,
