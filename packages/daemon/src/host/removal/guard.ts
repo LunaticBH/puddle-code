@@ -85,20 +85,27 @@ export class HostRemovalGuard {
    * Windows: the removal records are trusted only while the current user (or
    * SYSTEM or Administrators) owns them and no other principal is granted
    * access, the stage 1 rule for the home applied to `installation`. Checked
-   * once per guard, before any record is read or written; a directory not
-   * yet created inherits the home's checked ACL.
+   * once per guard, before any record is read or written. A Windows install
+   * never creates `installation`, so on a first removal it does not exist
+   * yet: its records will inherit the home's DACL, so the home's own owner
+   * and DACL are checked instead (not its contents, which hold worktrees),
+   * and a home whose protection failed refuses before anything is recorded
+   * or stopped.
    */
   private requirePrivateWindowsRecords(): void {
     if (!this.windows) return;
     const directory = join(this.home, 'installation');
+    let present = true;
     try {
       realpathSync(directory);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      present = false;
     }
     const user = this.windows.userSid();
-    const inspection = this.windows.acl(directory, trustedOwners(user));
+    const inspection = present
+      ? this.windows.acl(directory, trustedOwners(user))
+      : this.windows.acl(this.home);
     if (windowsAclProblem(inspection.acl, user) !== null || inspection.untrusted)
       throw new Error('Host removal records must be private and owned by the current user');
   }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -30,12 +30,12 @@ describe.runIf(process.platform === 'win32')('Windows removal guard records', ()
    * other local accounts (it does on the machine this was calibrated on), so
    * only the home's own DACL makes the records private.
    */
-  function home(): string {
+  function home(records = true): string {
     const parent = mkdtempSync(join(tmpdir(), 'puddle-remove-guard-'));
     homes.push(parent);
     const at = join(parent, 'home');
     initialisePrivateHome(at);
-    privateDirectory(join(at, 'installation'));
+    if (records) privateDirectory(join(at, 'installation'));
     return at;
   }
 
@@ -70,5 +70,45 @@ describe.runIf(process.platform === 'win32')('Windows removal guard records', ()
       // The refusal released every claim: a fresh guard can be taken.
       HostRemovalGuard.acquire(at, { platform: 'win32' }).release();
     }
+  });
+
+  /**
+   * A Windows install never creates `installation`, so a first removal
+   * finds none: the records it is about to write inherit the home's DACL,
+   * so the home itself is checked, without walking its contents.
+   */
+  it('checks the home itself when no record directory exists yet', () => {
+    const user = currentWindowsUserSid();
+    const asked: Array<{ path: string; owners: readonly string[] | undefined }> = [];
+    const at = home(false);
+    const guard = HostRemovalGuard.acquire(at, {
+      platform: 'win32',
+      windows: {
+        userSid: () => user,
+        acl: (path, owners) => {
+          asked.push({ path, owners });
+          return inspectWindowsDirectory(path, owners);
+        },
+      },
+    });
+    guard.release();
+    expect(asked).toEqual([{ path: at, owners: undefined }]);
+
+    const shared = home(false);
+    expect(() =>
+      HostRemovalGuard.acquire(shared, {
+        platform: 'win32',
+        windows: {
+          userSid: () => user,
+          acl: (path, owners) => {
+            const real = inspectWindowsDirectory(path, owners);
+            return { ...real, acl: { ...real.acl, allowed: [...real.acl.allowed, 'S-1-1-0'] } };
+          },
+        },
+      }),
+    ).toThrow('Host removal records must be private and owned by the current user');
+    // Refused before any record directory was created.
+    expect(existsSync(join(shared, 'installation'))).toBe(false);
+    HostRemovalGuard.acquire(shared, { platform: 'win32' }).release();
   });
 });

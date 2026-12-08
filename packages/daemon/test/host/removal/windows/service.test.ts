@@ -21,7 +21,11 @@ import {
   reviewWindowsRemoval,
   verifyWindowsRemovalUnregistered,
 } from '../../../../src/host/removal/windows/service.js';
-import { REMOVAL_TASK_SCRIPTS } from '../../../../src/host/removal/windows/task.js';
+import {
+  REMOVAL_TASK_SCRIPTS,
+  REMOVAL_TASK_XML_BYTES,
+  WINDOWS_ENVIRONMENT_VALUE_CHARS,
+} from '../../../../src/host/removal/windows/task.js';
 import { logHeldReleaseCollection } from '../../../../src/host/installation/collection/held.js';
 
 /**
@@ -253,6 +257,27 @@ describe('Windows host removal review', () => {
     missing.tasks.clear();
     await expect(reviewWindowsRemoval(missing.guard)).rejects.toThrow(/no scheduled task/);
     for (const f of [owner, programme, missing]) expect(existsSync(f.record)).toBe(false);
+  });
+
+  it('refuses a definition too large for the environment variable that carries it', async () => {
+    // At the bound, the base64 the later steps receive fits one variable.
+    const largest = '<Task>'.padEnd(REMOVAL_TASK_XML_BYTES - '</Task>'.length, 'x') + '</Task>';
+    expect(Buffer.byteLength(largest)).toBe(REMOVAL_TASK_XML_BYTES);
+    expect(Buffer.from(largest).toString('base64').length).toBeLessThanOrEqual(
+      WINDOWS_ENVIRONMENT_VALUE_CHARS,
+    );
+    const fits = fixture();
+    fits.tasks.get(fits.name)!.xml = largest;
+    await expect(reviewWindowsRemoval(fits.guard)).resolves.toMatchObject({ component: 'daemon' });
+
+    // One byte more is refused at review, before any record is written. A
+    // 24 KiB task (whose base64 would no longer fit) is refused the same way.
+    for (const size of [REMOVAL_TASK_XML_BYTES + 1, 24 * 1024 + 1]) {
+      const large = fixture();
+      large.tasks.get(large.name)!.xml = '<Task>'.padEnd(size - '</Task>'.length, 'x') + '</Task>';
+      await expect(reviewWindowsRemoval(large.guard)).rejects.toThrow(/could not be read/);
+      expect(existsSync(large.record)).toBe(false);
+    }
   });
 
   it('reads a detached home from its marker without asking Task Scheduler', async () => {

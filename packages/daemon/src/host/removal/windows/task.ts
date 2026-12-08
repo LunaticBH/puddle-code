@@ -107,8 +107,17 @@ export const REMOVAL_TASK_SCRIPTS = {
   register: REGISTER_SCRIPT,
 } as const;
 
-/** Bound on an exported definition: the home's task is about 2 KB. */
-export const REMOVAL_TASK_XML_BYTES = 32 * 1024;
+/**
+ * Bound on an exported definition: the home's task is about 2 KB. The
+ * unregister and register scripts receive it base64-encoded in one
+ * environment variable, whose value Windows limits to 32,767 characters, so
+ * the bound keeps its base64 form (21,848 characters at 16 KiB) well inside
+ * that, and a larger task is refused at review, before anything is recorded.
+ */
+export const REMOVAL_TASK_XML_BYTES = 16 * 1024;
+
+/** The longest value one Windows environment variable holds. */
+export const WINDOWS_ENVIRONMENT_VALUE_CHARS = 32_767;
 
 export type RemovalTask =
   | { state: 'absent'; me: string }

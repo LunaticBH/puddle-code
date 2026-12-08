@@ -1080,7 +1080,11 @@ the task through `Unregister-ScheduledTask` only while its owner, action and exp
 XML are unchanged, and requires Task Scheduler to report it absent; an unreadable Task
 Scheduler is never absence, and a `detached` home's step is a verified no-op that keeps
 its marker. The record directory must be owned by the user (or SYSTEM or
-Administrators) with no other principal granted access. Restoration re-registers the
+Administrators) with no other principal granted access; before a first removal creates
+it, the home's own owner and DACL, which it will inherit, are checked instead, so a home
+whose protection failed refuses before anything is recorded or stopped. An exported task
+definition above 16 KiB is refused at review, so its base64 form always fits the one
+environment variable that carries it to the later steps. Restoration re-registers the
 recorded XML without `-Force`, so an existing task of the name refuses it, and
 `puddle install daemon` then starts the selected daemon once through `--start-daemon`.
 The supervisor refuses to start a daemon while a removal fence exists. `--purge` is

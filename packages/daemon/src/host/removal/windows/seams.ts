@@ -33,8 +33,8 @@ export interface WindowsRemovalSeams {
   alive?: (pid: number) => boolean;
   /** This user's SID. */
   userSid?: () => string;
-  /** The owner and DACL of a directory, and the first entry inside outside `owners`. */
-  acl?: (path: string, owners: readonly string[]) => WindowsDirectoryInspection;
+  /** The owner and DACL of a directory and, with `owners`, the first entry inside outside them. */
+  acl?: (path: string, owners?: readonly string[]) => WindowsDirectoryInspection;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
