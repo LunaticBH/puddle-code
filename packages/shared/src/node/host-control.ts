@@ -18,7 +18,7 @@ export {
   type ReleaseAsset,
 } from './releases/github.js';
 export { releaseRepository } from './releases/source.js';
-export { updateWorkerExecutables } from './installation/workers.js';
+export { updateWorkerExecutables, windowsHostExecutables } from './installation/workers.js';
 export { requireNoHostRemoval } from './installation/removal.js';
 export {
   inspectHostRemoval,
