@@ -171,7 +171,44 @@ export function mountProfileParityFixture() {
     .split('.')
     .map(Number);
   const protocol = major && minor !== undefined ? { major, minor } : version.protocol;
-  const report = { accounts: [] };
+  // Apply compares every account again: here personal's missing agent is now in sync.
+  const applied = {
+    accounts: parity.accounts.map((account) => ({
+      account_id: account.account_id,
+      agent_type: 'claude-code',
+      error: null,
+      items: Object.entries(account.config.categories).flatMap(([category, { items }]) =>
+        items.map((entry) => ({
+          category,
+          changed: false,
+          ...entry,
+          ...(account.account_id === 2 && entry.name === 'agents/review.md'
+            ? { state: 'in_sync', account_sha256: digest('a') }
+            : {}),
+        })),
+      ),
+    })),
+  };
+  // Use shared replies with the one item it changed.
+  const reset = {
+    accounts: [
+      {
+        account_id: 2,
+        agent_type: 'claude-code',
+        error: null,
+        items: [
+          {
+            category: 'claude_md',
+            name: 'CLAUDE.md',
+            state: 'in_sync',
+            changed: true,
+            account_sha256: digest('a'),
+            shared_sha256: digest('a'),
+          },
+        ],
+      },
+    ],
+  };
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
@@ -196,8 +233,9 @@ export function mountProfileParityFixture() {
         }
         return Response.json(connectors);
       }
-      if (method === 'POST' && path === `${base}/shared-config/apply`) return Response.json(report);
-      if (method === 'POST' && path === `${base}/shared-config/reset`) return Response.json(report);
+      if (method === 'POST' && path === `${base}/shared-config/apply`)
+        return Response.json(applied);
+      if (method === 'POST' && path === `${base}/shared-config/reset`) return Response.json(reset);
       if (method === 'POST' && path === `${base}/shared-config/adopt`) {
         if (state.adoptChanged) {
           state.adoptChanged = false;
@@ -211,7 +249,7 @@ export function mountProfileParityFixture() {
             { status: 409 },
           );
         }
-        return Response.json(report);
+        return Response.json(applied);
       }
       throw new Error(`Profile parity fixture sends no ${method} ${path}`);
     },

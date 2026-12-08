@@ -21,7 +21,8 @@ export function markProfileParityStale(client: QueryClient, profileId?: string):
 
 /**
  * The parity report of one (profile, agent) (28.44). Each read starts the agent's login
- * check, and its usage probe at most every five minutes, for every account. So it is read
+ * check at most once a minute, and its usage probe at most every five minutes, for every
+ * account. Owner actions fold their reply into this report rather than reading it. So it is read
  * only while `enabled` (the panel is open, or the move dialog is showing) and on an explicit
  * refetch: no polling, no read on focus or reconnect, no retry. A minute of staleness lets
  * the panel and repeated move dialogs share one read.

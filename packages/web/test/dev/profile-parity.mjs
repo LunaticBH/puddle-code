@@ -195,7 +195,16 @@ try {
       },
     },
   ]);
-  await page.waitForFunction(() => window.profileParityFixture.parityReads.length === 2);
+  // The reply is folded into the report (L3): the item is in sync, and nothing is read.
+  await page.waitForFunction(
+    () =>
+      ![...document.querySelectorAll('[data-parity-item]')].some((row) =>
+        row.textContent?.includes('CLAUDE.md'),
+      ),
+  );
+  assert.equal(await personal.locator('[data-parity-item]').count(), 6);
+  await page.waitForTimeout(300);
+  assert.equal(await reads(), 1, 'Use shared folds its reply without a read');
 
   // A side that changed since the owner looked: refused, read again, never sent again.
   await page.evaluate(() => {
@@ -210,7 +219,7 @@ try {
   assert.doesNotMatch(await dialog.innerText(), /replaces/);
   await dialog.getByRole('button', { name: 'Make this the shared version' }).click();
   await page.getByText(/changed since you looked/).waitFor();
-  await page.waitForFunction(() => window.profileParityFixture.parityReads.length === 3);
+  await page.waitForFunction(() => window.profileParityFixture.parityReads.length === 2);
   const adopts = (await requests()).filter((request) => request.path.endsWith('/adopt'));
   assert.deepEqual(adopts, [
     {
@@ -228,17 +237,23 @@ try {
   await page.waitForTimeout(500);
   assert.equal((await requests()).filter((r) => r.path.endsWith('/adopt')).length, 1);
 
-  // The panel tray: Refresh reads again, Apply applies and reads again.
+  // The panel tray: Refresh reads again. Apply applies and folds its reply in, with no read.
   const tray = panel.getByRole('group', { name: 'Profile accounts actions' });
   await tray.getByRole('button', { name: 'Refresh' }).click();
-  await page.waitForFunction(() => window.profileParityFixture.parityReads.length === 4);
+  await page.waitForFunction(() => window.profileParityFixture.parityReads.length === 3);
+  // The read brought the changed CLAUDE.md back.
+  await row('CLAUDE.md').waitFor();
+  assert.equal(await personal.locator('[data-parity-item]').count(), 7);
   await tray.getByRole('button', { name: 'Apply shared config' }).click();
-  await page.waitForFunction(() => window.profileParityFixture.parityReads.length === 5);
+  await row('agents/review.md').waitFor({ state: 'detached' });
+  assert.equal(await personal.locator('[data-parity-item]').count(), 6);
   assert.deepEqual((await requests()).at(-1), {
     method: 'POST',
     path: `${sharedConfig}/apply`,
     body: undefined,
   });
+  await page.waitForTimeout(300);
+  assert.equal(await reads(), 3, 'Apply folds its reply without a read');
 
   // Connectors only on request, with the place to manage them.
   assert.equal(await panel.locator('[data-parity-connectors]').count(), 0);
@@ -272,7 +287,12 @@ try {
   dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Make this the shared version' }).click();
   await dialog.waitFor({ state: 'detached' });
-  await page.waitForFunction(() => window.profileParityFixture.parityReads.length === 6);
+  await page.waitForFunction(() =>
+    window.profileParityFixture.requests.at(-1)?.path.endsWith('/adopt'),
+  );
+  // Its reply lists every account and is folded in: still no read.
+  await page.waitForTimeout(300);
+  assert.equal(await reads(), 3, 'Make this the shared version folds its reply without a read');
   assert.deepEqual((await requests()).at(-1), {
     method: 'POST',
     path: `${sharedConfig}/adopt`,
