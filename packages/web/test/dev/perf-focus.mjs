@@ -13,8 +13,9 @@ import { chromium } from '@playwright/test';
 // body per focus through a React devtools hook installed before the page loads, so no counter
 // ships in the app, and fails if a focus renders the shell. Synthetic focus events do not change
 // document.hasFocus() in headless Chromium, so the script proves the events reached the page by a
-// window listener and by the opted-in local sync store being read again on every focus. It runs
-// in light and then dark. Set SCREENSHOT_DIR to keep the workspace after the last focus in each.
+// window listener and by the opted-in local sync store being read again on every focus. Last it
+// posts on the query channel as another window would, and checks that the project list reads
+// again and a key outside the shared lists reads nothing. It runs in light and then dark. Set SCREENSHOT_DIR to keep the workspace after the last focus in each.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
 const FOCUSES = 5;
@@ -41,10 +42,12 @@ const browser = await chromium.launch({ headless: true });
 /**
  * A minimal React devtools hook: React calls onCommitFiberRoot after each commit in a development
  * build. Each commit's tree is searched for the component named ShellBody, and a commit in which
- * it performed work (the PerformedWork flag, 1) counts as one render of it.
+ * it performed work (the PerformedWork flag, 1) on a fiber other than the last commit's counts as
+ * one render of it.
  */
 function installRenderCounter() {
   const counts = { shell: 0 };
+  let last = null;
   window.__shellRenders = counts;
   const find = (fiber) => {
     const stack = [fiber];
@@ -69,8 +72,13 @@ function installRenderCounter() {
     onCommitFiberUnmount() {},
     onPostCommitFiberRoot() {},
     onCommitFiberRoot(_id, root) {
+      // A fiber React rendered is the alternate of the one before, so a new object. One it
+      // reused untouched, when a commit bailed out above it, keeps its identity and the flag of
+      // its last render, and must not count again. A commit of another root has no shell.
       const shell = find(root.current);
-      if (shell && (shell.flags & 1) === 1) counts.shell++;
+      if (!shell) return;
+      if (shell !== last && (shell.flags & 1) === 1) counts.shell++;
+      last = shell;
     },
   };
 }
