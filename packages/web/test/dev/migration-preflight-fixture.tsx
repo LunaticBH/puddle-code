@@ -13,6 +13,7 @@ import { Toaster } from '../../src/components/ui/sonner';
 import { SessionRow } from '../../src/features/workspace/sessions/sidebar/SessionRow';
 import { selectProfile } from '../../src/features/profile/profile-store';
 import { installBrowserTransport } from '../../src/lib/transport/browser-transport';
+import { markProfileParityStale } from '../../src/lib/queries/parity-queries';
 import { tokenStore } from '../../src/lib/transport/auth';
 import { previewRequest } from '../../src/dev/preview/requests';
 import { profile, project, repo, version } from '../../src/dev/preview/data';
@@ -162,7 +163,29 @@ export function mountMigrationPreflightFixture() {
     .map(Number);
   const protocol = major && minor !== undefined ? { major, minor } : version.protocol;
   // `?version=fail` answers /api/version with 500 until a script clears `versionFails`.
-  const state = { versionFails: new URLSearchParams(location.search).get('version') === 'fail' };
+  // `hold()` keeps the next preflight answers back until the returned function is called.
+  const state = {
+    versionFails: new URLSearchParams(location.search).get('version') === 'fail',
+    held: null as Promise<void> | null,
+  };
+  const hold = () => {
+    let release = () => undefined as void;
+    state.held = new Promise<void>((resolve) => {
+      release = () => {
+        state.held = null;
+        resolve();
+      };
+    });
+    return release;
+  };
+  // What another view, such as Settings, leaves in the cache: the dialog only reads it.
+  const warmParity = () =>
+    client.setQueryData(['profile-parity', profile.id, 'claude-code'], parity);
+  // What a login or an account change does to that report: marked stale, still held.
+  const staleParity = () => markProfileParityStale(client, profile.id);
+  // The session's next preflight answer, as if a background command started since.
+  const advance = (id: string) =>
+    current.set(id, Math.min(current.get(id)! + 1, preflights.get(id)!.length - 1));
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
@@ -184,6 +207,7 @@ export function mountMigrationPreflightFixture() {
       const preflight = /^\/api\/sessions\/([^/]+)\/migrate\/preflight$/.exec(path);
       if (method === 'GET' && preflight) {
         preflightReads.push(preflight[1]!);
+        if (state.held) await state.held;
         return Response.json(preflightOf(preflight[1]!));
       }
       const migrate = /^\/api\/sessions\/([^/]+)\/migrate$/.exec(path);
@@ -253,6 +277,10 @@ export function mountMigrationPreflightFixture() {
     parityReads,
     parityReadTimes,
     state,
+    hold,
+    warmParity,
+    staleParity,
+    advance,
   };
 }
 

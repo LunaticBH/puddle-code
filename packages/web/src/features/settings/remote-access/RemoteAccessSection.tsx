@@ -23,6 +23,12 @@ import { RegistrationForm } from './RegistrationForm';
 import { PairingInvitation } from './PairingInvitation';
 import { DeviceList } from './DeviceList';
 import { DeleteRegistrationDialog } from './DeleteRegistrationDialog';
+import {
+  REMOTE_STATUS_KEEP_MS,
+  remoteControlsDisabled,
+  remoteStatusInterval,
+  remoteStatusRechecking,
+} from './status-policy';
 
 export function RemoteAccessSection() {
   const queryClient = useQueryClient();
@@ -38,15 +44,17 @@ export function RemoteAccessSection() {
   const [reset, setReset] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [invitation, setInvitation] = useState<{ url: string; expires: number } | null>(null);
+  const [openedAt] = useState(() => Date.now());
   const dismiss = useCallback(() => setInvitation(null), []);
+  // The last status shows at once when the section opens again, and reads again behind it.
   const status = useQuery({
     queryKey: ['frontend-remote', profile],
     queryFn: async () => frontendRemoteStatusSchema.parse(await api('GET', path)),
-    refetchInterval: busy ? false : 5000,
+    refetchInterval: remoteStatusInterval({ busy, pairing: invitation !== null }),
     refetchOnWindowFocus: !busy,
     refetchOnReconnect: !busy,
     retry: false,
-    gcTime: 0,
+    gcTime: REMOTE_STATUS_KEEP_MS,
     enabled: !!profile,
   });
   const act = async (request: FrontendRemoteRequest): Promise<boolean> => {
@@ -108,7 +116,19 @@ export function RemoteAccessSection() {
   };
   const data = status.data;
   const unavailable = status.error instanceof ApiError && status.error.status === 404;
-  const disabled = busy || status.isError;
+  // A kept status read again says so beside the label, and changes no label or control.
+  const rechecking = remoteStatusRechecking({
+    fetching: status.isFetching,
+    hasStatus: data !== undefined,
+    updatedAt: status.dataUpdatedAt,
+    openedAt,
+    now: Date.now(),
+  });
+  const disabled = remoteControlsDisabled({
+    busy,
+    hasStatus: data !== undefined,
+    failed: status.isError,
+  });
   return (
     <div>
       <SectionTitle
@@ -117,21 +137,33 @@ export function RemoteAccessSection() {
         Remote access
       </SectionTitle>
       <div className="mt-5 flex items-center justify-between gap-3">
-        <span role="status" className="text-sm font-medium">
-          {status.isError
-            ? 'Status unavailable'
-            : !data
-              ? 'Checking remote access…'
-              : data.availability !== 'ready'
-                ? 'Daemon upgrade required'
-                : !data.configured
-                  ? 'Not configured'
-                  : !data.enabled
-                    ? 'Disabled'
-                    : data.connected
-                      ? 'Connected to relay'
-                      : 'Enabled · relay disconnected'}
-        </span>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span role="status" className="text-sm font-medium">
+            {/* A failed read keeps the last status here, and says so in the alert below. */}
+            {status.isError && !data
+              ? 'Status unavailable'
+              : !data
+                ? 'Checking remote access…'
+                : data.availability !== 'ready'
+                  ? 'Daemon upgrade required'
+                  : !data.configured
+                    ? 'Not configured'
+                    : !data.enabled
+                      ? 'Disabled'
+                      : data.connected
+                        ? 'Connected to relay'
+                        : 'Enabled · relay disconnected'}
+          </span>
+          {rechecking && (
+            <span className="truncate text-xs text-fg-muted" data-remote-rechecking>
+              Checking again · last read{' '}
+              {new Date(status.dataUpdatedAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
+        </div>
         <Button
           variant="ghost"
           size="sm"
@@ -146,7 +178,9 @@ export function RemoteAccessSection() {
         <p role="alert" className="mt-3 text-sm text-danger">
           {unavailable
             ? 'This frontend does not provide remote controls. Update Puddle and reopen this window.'
-            : status.error.message}
+            : data
+              ? `Could not check the status again: ${status.error.message} The status shown is the last one read.`
+              : status.error.message}
         </p>
       )}
       {error && !deleting && (

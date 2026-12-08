@@ -24,8 +24,8 @@ export function useCompilationCapabilities(enabled: boolean) {
     queryKey: ['compilation-capabilities'],
     queryFn: () => api<CompilationCapabilitiesResponse>('GET', '/api/compilation/capabilities'),
     enabled,
+    // Like the agents list: a view that mounts it reads it again once it is 30 s old.
     staleTime: 30_000,
-    refetchOnWindowFocus: true,
   });
 }
 

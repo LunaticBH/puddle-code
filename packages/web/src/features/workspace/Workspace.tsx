@@ -84,7 +84,11 @@ import {
   normalizeSidebarMode,
   type SidebarMode,
 } from './sidebar/NavigatorSidebar';
-import { NewSessionDialog } from './sessions/NewSessionDialog';
+import {
+  CreateSessionHost,
+  type CreateSessionOpener,
+  type CreateTarget,
+} from './sessions/CreateSessionHost';
 import { SessionSidebar } from './sessions/SessionSidebar';
 import { CollapsedSessionsRail } from './sessions/sidebar/CollapsedSessionsRail';
 import type { SessionGroup } from './sessions/sidebar/types';
@@ -326,23 +330,14 @@ function WorkspaceInner() {
   isNarrowRef.current = isNarrow;
   const [narrowNav, setNarrowNav] = useState(false);
   const [narrowSessions, setNarrowSessions] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [createKind, setCreateKind] = useState<AgentTerminalKind>('agent');
-  const [seedAccountId, setSeedAccountId] = useState<number | undefined>(undefined);
-  // Where the create dialogue lands its session: null = the current project;
-  // a project-header context menu retargets it (SPEC §12) via `openCreateIn`.
-  const [createTarget, setCreateTarget] = useState<{ projectId: string; repoId: number } | null>(
-    null,
-  );
-  const openCreate = useCallback(
-    (kind: AgentTerminalKind = 'agent', target?: { projectId: string; repoId: number }) => {
-      setSeedAccountId(undefined);
-      setCreateTarget(target ?? null);
-      setCreateKind(kind);
-      setCreating(true);
-    },
-    [],
-  );
+  // The create dialogue's open state lives in CreateSessionHost, so opening it renders
+  // only the dialogue (roadmap responsiveness L5). Where it lands its session defaults to
+  // the current project; a project-header context menu retargets it (SPEC §12) via
+  // `openCreateIn`.
+  const createOpener = useRef<CreateSessionOpener>(null);
+  const openCreate = useCallback((kind: AgentTerminalKind = 'agent', target?: CreateTarget) => {
+    createOpener.current?.open(kind, target);
+  }, []);
   // "New agent/terminal in this project" from a project header's right-click:
   // the SAME create dialogue, seeded with that project instead of the current.
   const openCreateIn = useCallback(
@@ -428,9 +423,7 @@ function WorkspaceInner() {
   // id seeds the picker (profile panel → session on a chosen account).
   useEffect(() => {
     setHandler((opts) => {
-      setSeedAccountId(opts?.accountId);
-      setCreateKind(opts?.kind ?? 'agent');
-      setCreating(true);
+      createOpener.current?.open(opts?.kind ?? 'agent', 'keep', opts?.accountId);
     });
     return () => setHandler(null);
   }, [setHandler]);
@@ -1246,15 +1239,10 @@ function WorkspaceInner() {
               }}
             />
           )}
-          <NewSessionDialog
-            projectId={createTarget?.projectId ?? projectId}
-            repoId={createTarget?.repoId ?? project.repo_id}
-            open={creating}
-            kind={createKind}
-            seedAccountId={seedAccountId}
-            onOpenChange={setCreating}
-            // Navigate to the session's OWN project — a header context menu can
-            // create it in a project other than the one the URL names.
+          <CreateSessionHost
+            opener={createOpener}
+            projectId={projectId}
+            repoId={project.repo_id}
             onCreated={onSessionCreated}
           />
           {drafts.dialogs}

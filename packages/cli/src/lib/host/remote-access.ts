@@ -13,6 +13,15 @@ import type { WindowsHostOps } from './windows/ops.js';
 
 const binary = `${hostPaths.current}/bin/node ${hostPaths.current}/daemon/connector.mjs`;
 
+/** A selection the probe may quote back to the host shell: a relative or absolute tree path. */
+const SAFE_SELECTION = /^[A-Za-z0-9._~/+-]{1,200}$/;
+
+interface Capabilities {
+  availability: FrontendRemoteStatus['availability'];
+  canDeleteRegistration: boolean;
+  canManageMaintenance: boolean;
+}
+
 /** Fixed host commands only; browser values travel exclusively through JSON stdin. */
 export class RemoteAccessControl {
   /**
@@ -27,37 +36,55 @@ export class RemoteAccessControl {
     private readonly windows: WindowsHostOps | null = null,
   ) {}
 
-  private async capabilities(): Promise<{
-    availability: FrontendRemoteStatus['availability'];
-    canDeleteRegistration: boolean;
-    canManageMaintenance: boolean;
-  }> {
+  /**
+   * The selected connector's answer, kept for this frontend process and keyed on the tree that
+   * `bin/current` selects (roadmap responsiveness L5). Published trees are never overwritten,
+   * so the answer holds until the selection changes, which the probe checks on every call.
+   */
+  private cached: { selected: string; capabilities: Capabilities } | null = null;
+
+  private async capabilities(): Promise<Capabilities> {
     if (this.windows !== null)
       return {
         availability: 'not_installed',
         canDeleteRegistration: false,
         canManageMaintenance: false,
       };
+    const cached = this.cached;
+    // Starting the connector costs a node start on the host. The probe always reads the
+    // selection, and skips --version when it is the one the cached answer came from.
+    const version = cached
+      ? `if test -n "$s" && test "$s" = '${cached.selected}'; then echo unchanged; else ${binary} --version; fi`
+      : `${binary} --version`;
     const result = await this.transport.exec(
-      `if test -f ${hostPaths.current}/daemon/connector.mjs; then ${binary} --version; else exit 44; fi`,
+      `if test -f ${hostPaths.current}/daemon/connector.mjs; then s=$(readlink ${hostPaths.current} 2>/dev/null); printf 'selected %s\\n' "$s"; ${version}; else exit 44; fi`,
       { timeoutMs: 10_000, purpose: 'inspect the remote access connector' },
     );
-    if (result.code === 44)
+    if (result.code === 44) {
+      this.cached = null;
       return {
         availability: 'not_installed',
         canDeleteRegistration: false,
         canManageMaintenance: false,
       };
-    if (result.code !== 0)
+    }
+    if (result.code !== 0) {
+      this.cached = null;
       throw new Error('Host control is unavailable. Check the host connection.');
-    return {
+    }
+    const [first = '', ...rest] = result.stdout.split('\n');
+    const selected = first.startsWith('selected ') ? first.slice('selected '.length).trim() : '';
+    const answer = first.startsWith('selected ') ? rest.join('\n') : result.stdout;
+    if (cached && answer.trim() === 'unchanged' && selected === cached.selected)
+      return cached.capabilities;
+    const capabilities: Capabilities = {
       // Existing hosts advertise the original capability marker.
-      availability: /(?:frontend|cockpit) controls 2/.test(result.stdout)
-        ? 'ready'
-        : 'upgrade_required',
-      canDeleteRegistration: result.stdout.includes('delete registration 1'),
-      canManageMaintenance: result.stdout.includes('maintenance grants 1'),
+      availability: /(?:frontend|cockpit) controls 2/.test(answer) ? 'ready' : 'upgrade_required',
+      canDeleteRegistration: answer.includes('delete registration 1'),
+      canManageMaintenance: answer.includes('maintenance grants 1'),
     };
+    this.cached = SAFE_SELECTION.test(selected) ? { selected, capabilities } : null;
+    return capabilities;
   }
 
   async status(profile: string): Promise<FrontendRemoteStatus> {

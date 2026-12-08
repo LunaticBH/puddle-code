@@ -422,7 +422,8 @@
 // 28.62: proven host control on Windows: an optional `challenge` on `open` and the new
 // `shutdown`, answered with an optional `proof`; Windows daemons stop on `shutdown`
 // (`shutting_down`), POSIX daemons answer it `invalid_control`.
-export const PROTOCOL_VERSION = { major: 28, minor: 62 } as const;
+// 28.63: local/SSH view=list on the repo worktrees route, the lean list without git status.
+export const PROTOCOL_VERSION = { major: 28, minor: 63 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

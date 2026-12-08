@@ -51,8 +51,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.62 for proven host control and the Windows shutdown request', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 62 });
+  it('declares protocol 28.63 for the lean worktree list', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 63 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

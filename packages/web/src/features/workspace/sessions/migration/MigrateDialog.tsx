@@ -5,7 +5,7 @@ import { migrationPreflightSchema, type Account, type Session } from '@puddle/sh
 import { api, ApiError } from '../../../../lib/transport/api';
 import { toastError } from '../../../../lib/transport/errors';
 import { useDaemonVersion, useMigrateSession } from '../../../../lib/queries/queries';
-import { useProfileParity } from '../../../../lib/queries/parity-queries';
+import { useCachedProfileParity } from '../../../../lib/queries/parity-queries';
 import {
   parityTargetCapacity,
   supportsProfileParity,
@@ -25,14 +25,17 @@ import {
   preflightReview,
   preflightTerminalLabel,
 } from './preflight';
+import { MIGRATION_REVIEW_KEEP_MS, migrationReviewState } from './review-state';
 
 /**
  * Confirms a move to another account of the same agent (SPEC §5). Mounted only while open.
  * On a host with the migration preflight (28.42) it first shows what the switch would
  * interrupt, then sends the reviewed fingerprint. Wait closes without a request, and a
- * review the daemon finds changed is shown again rather than retried. From 28.44 it also
- * shows the target's remaining capacity from the profile parity report, which never gates
- * the move.
+ * review the daemon finds changed is shown again rather than retried. An opening shows the
+ * last review at once, marked as being checked again, and enables the move only on the review
+ * it reads itself. From 28.44 it also shows the target's remaining capacity when the profile
+ * parity report is already cached, read under a minute ago and not marked stale since. It never
+ * reads one, and capacity never gates the move.
  */
 export function MigrateDialog({
   session,
@@ -49,9 +52,10 @@ export function MigrateDialog({
   // Until the host's version is read, nothing is sent: a send then would skip the review.
   // A failed read stays unknown rather than reading as an older host.
   const host = migrationHost(version);
-  const known = host === 'legacy' || host === 'preflight';
   const supported = host === 'preflight';
   const key = ['migration-preflight', session.id];
+  // Read afresh on every opening. The last review is kept a while, so an opening shows it at
+  // once, marked, while this read runs. Only the review read in this opening can be confirmed.
   const query = useQuery({
     queryKey: key,
     queryFn: async () =>
@@ -61,21 +65,30 @@ export function MigrateDialog({
     enabled: supported,
     retry: false,
     staleTime: 0,
-    gcTime: 0,
+    gcTime: MIGRATION_REVIEW_KEEP_MS,
+    refetchOnMount: 'always',
   });
-  // Shared with the Settings panel's cache, so repeated openings start the agent once a minute.
-  const parity = useProfileParity(
-    target.profile_id,
-    target.agent_type,
-    supportsProfileParity(version.data?.protocol),
-  );
-  const capacity = parityTargetCapacity(
-    target.label,
-    parity.data?.accounts.find((account) => account.account_id === target.id),
-  );
+  // Capacity only from a current report the cache already holds: a read starts the agent for
+  // every account, so this dialog never starts one, and a stale report could be wrong.
+  const parity = useCachedProfileParity(target.profile_id, target.agent_type);
+  const capacity = supportsProfileParity(version.data?.protocol)
+    ? parityTargetCapacity(
+        target.label,
+        parity?.accounts.find((account) => account.account_id === target.id),
+      )
+    : null;
   const [changed, setChanged] = useState(false);
+  const state = migrationReviewState(host, {
+    hasData: query.data !== undefined,
+    fetchedAfterMount: query.isFetchedAfterMount,
+    fetching: query.isFetching,
+    error: query.isError,
+  });
   const review = supported && query.data ? preflightReview(query.data) : null;
-  const ready = known && (!supported || (review !== null && !query.isFetching && !query.isError));
+  const ready = state.ready;
+  const checkedAt = query.dataUpdatedAt
+    ? new Date(query.dataUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : '';
   const close = () => {
     if (!migrate.isPending) onClose();
   };
@@ -129,18 +142,38 @@ export function MigrateDialog({
             known. Refresh before switching.
           </p>
         )}
-        {(host === 'checking' || (supported && query.isPending)) && (
-          <p role="status" className="text-sm text-fg-muted">
-            Checking what switching would interrupt…
+        {/* One line whose words change and whose height does not, so the dialog opens at its
+            final height while the check runs (roadmap responsiveness L5). */}
+        {(host === 'checking' || supported) && (
+          <p
+            role={state.phase === 'failed' ? 'alert' : 'status'}
+            className={state.phase === 'failed' ? 'text-sm text-warning' : 'text-sm text-fg-muted'}
+            data-migration-check={state.phase}
+          >
+            {state.phase === 'failed'
+              ? 'The check of what switching would interrupt is unavailable. Refresh before switching.'
+              : state.phase === 'rechecking'
+                ? `Checking again. Below is the check from ${checkedAt}.`
+                : state.phase === 'fresh'
+                  ? `Checked at ${checkedAt}.`
+                  : 'Checking what switching would interrupt…'}
           </p>
         )}
-        {supported && query.isError && (
-          <p role="alert" className="text-sm text-warning">
-            The check of what switching would interrupt is unavailable. Refresh before switching.
+        {state.review === 'reserved' && (
+          // The lines of the shortest review, kept empty until the first check answers.
+          <p aria-hidden className="invisible text-xs" data-migration-preflight-reserved>
+            Nothing else is running in this session&rsquo;s terminals.
           </p>
         )}
         {review && (
-          <div className="space-y-3 text-sm" data-migration-preflight>
+          <div
+            className={
+              state.review === 'kept'
+                ? 'space-y-3 text-sm opacity-60 transition-opacity'
+                : 'space-y-3 text-sm transition-opacity'
+            }
+            data-migration-preflight={state.review}
+          >
             {review.busy && (
               <p className="text-warning" data-preflight-busy>
                 A turn is in progress. Switching interrupts it, including any subagents.
@@ -214,7 +247,9 @@ export function MigrateDialog({
               Refresh
             </Button>
           )}
-          {known && (!supported || review) && (
+          {/* Shown from the start, so the footer does not grow when the check answers, and
+              enabled only by a review read in this opening. */}
+          {host !== 'unknown' && (
             <Button
               variant={warns ? 'danger' : 'default'}
               disabled={!ready || migrate.isPending}

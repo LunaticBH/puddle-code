@@ -160,6 +160,8 @@ describe('remote surface', () => {
     '/api/config/../accounts',
     // Account usage, with its ages and state since 28.56, stays local/SSH.
     '/api/accounts/1/usage',
+    // The lean worktree list (28.63) stays local/SSH. The full list is still allowed.
+    '/api/repos/1/worktrees?view=list',
     '/api/%73essions',
     '/api/sessions#fragment',
     '//evil.test/api/sessions',

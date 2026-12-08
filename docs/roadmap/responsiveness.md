@@ -1,6 +1,6 @@
 # Responsiveness, idle cost and shutdown
 
-Status: plan written 2026-12-08. Nothing in it is built yet. The acceptance record is `docs/acceptance/responsiveness.md`.
+Status: plan written 2026-12-08. L1 to L4 and Shut down are built. The acceptance record is `docs/acceptance/responsiveness.md`.
 
 ## 1. Why
 
@@ -210,3 +210,35 @@ Since everything keeps running after a close, L8 carries more weight than when t
 - The usage read starts with the login check only when the stored flag says logged in, so a logged-out account starts no probe. Otherwise it waits for a positive answer, as before. The config comparison now runs beside them too.
 - Section 4 has no row for L3. Its kept check is the second parity read within a minute: under 200 ms with a 2 s `auth status`, against about 2 s before.
 - The L2 notes passed the height of the Settings accounts rows to L3. L3 did not change them. Those rows show the parity report, which arrives whole in one reply, so no value lands on its own after the row is drawn. Whether a row still changes height between the loading state and the report was not checked.
+
+**2026-12-08, L4.**
+
+- L4 said to stop feeding the window `focus` event to the query client. It still reaches the focusManager. With the default off, only the queries that opted in read on it, and an open file must notice a change made in another application, which is a window focus and not a hidden tab. A return reads nothing else.
+- D5 says a query opts in when no WebSocket event keeps it current. It was read as no event and no invalidation of the window's own: lists that change only through Puddle's own actions do not opt in. A change made to them in another window or client therefore shows when a view that reads them mounts again or after a reload, where before the next focus read it. Settings and the profile's scratchpad still cross windows through the local sync store, which opts in. Opting in every such list would have kept most of the dozen reads.
+- The four polled Git queries no longer opt in. A return reads them only when their focused interval has run out, through the catch-up in `poll-focus.ts`, which covers every polled query, not only those using `focusAwareInterval`. Polling also stretches as the window goes, where before the old rate ran one more tick.
+- The engine's `isFetching` was not moved into a ref. A pass skipped while a read runs must run when it ends, and with no state change after an unchanged read only the busy flag would run it. It stays an input of the effect, read in `ShellSync`, which draws nothing, so the shell renders no more.
+- Without the focus read, an event lost while the socket was down was no longer caught on the next return. The first connection after an outage now also reads the project catalogue and accounts, beside the sessions and project details it already read.
+- The explorer tree, the Git index copy, the commit history and huddle definitions on disk opt in. They read on focus before through the default and nothing else tells them of a change.
+
+**2026-12-08, L4 review.**
+
+- The L4 note above on D5 was wrong in effect. Lists kept only by a window's own invalidations went stale in every other window for as long as it lived, where before the next focus corrected them. Each such change now goes through `lib/queries/window-invalidation.ts`, which tells the other windows on the same origin over a BroadcastChannel, and a unit test fails on a plain invalidation of one of these lists. A change from another client does not reach a window this way, so the project, repository and account lists opt in to focus as D5 asks. That costs three small reads on a return, where the dozen before L4 cost fourteen. Profiles, layouts, config and the scratchpad changed by another client still show only on a remount or reload. A daemon event for catalogue changes would close that and was not built.
+- Accounts were listed as kept by events. The account event only changes the login of an account a list already holds, so an account added, removed or renamed elsewhere was never read. Accounts now opt in.
+- After an outage only four keys read again, so a query that failed during it stayed in error until remounted, and a daemon replaced by a host update kept its old agents list, capabilities and config on screen. The first connection after an outage now also reads every open query in error and those three host facts.
+
+**2026-12-08, L5.**
+
+- The New agent dialog moved into its own host (`CreateSessionHost.tsx`), which the workspace opens through a ref, so opening it renders no workspace. The shell's opener, used by the profile popover's new agent action, keeps the dialog's last target, as it did before.
+- The lean worktree list (`view=list`, protocol 28.63) is local/SSH only. A remote lease, or a host before 28.63, reads the full list as before. A repeated or unknown `view` answers 400, and other query keys stay ignored so the change is additive.
+- The Continue on dialog shows the target's capacity only when "Compare accounts" has already read it. It no longer reads the parity report, which starts the agent for every account. A kept review that differs from the fresh one can change the dialog's height by its own lines when the fresh one lands. The check holds the same review both times, so it asserts one height for a second opening. A first opening has no kept review and reserves the lines of the shortest one only, so a busy session's dialog grows when its review answers (see the review fixes below).
+- The Sign in dialog cannot be closed while its request is pending: Close is hidden and Escape and outside clicks are refused. The daemon has no route to stop a login PTY short of deleting the account, so a dialog closed before the request answered would leave the login running with nobody to see it. To keep a silent host from holding the dialog open, the request is aborted after 30 seconds and the dialog says so. If the host had started the login, the next Login attaches to the same PTY, as before. A refused request shows its message in the dialog and in the global handler's toast as well.
+- Remote & Sync polls every 5 seconds while a pairing invitation is shown, not 30, since a browser is expected to appear for approval in that time. It polls every 30 seconds otherwise.
+- The connector capability cache is keyed on the target of `bin/current`, which names an immutable tree, rather than the release version, so a same-version repair counts as a change. The probe still runs one host command per status. It skips starting node with `--version`, not the command itself. A selection that is empty or does not match a plain path pattern is not cached.
+- The terminal selects its session's agent type or null, not one boolean, because Ripple also takes the agent type. It is a primitive, so it changes only when that session's kind or agent does.
+
+**2026-12-08, L5 review fixes.**
+
+- The first opening of Continue on for a busy session does not keep its height. With no kept review it reserves one line, the shortest review, and the busy warning and its process list then grow the dialog from 270.6 to 409.1 px in the preview. This is accepted: reserving room for the longest review would leave a quiet session's dialog mostly empty, and the process list has no fixed length. `perf-dialogs.mjs` now measures that opening, prints the growth and asserts only that the review arrived. The quiet session's openings and the busy session's second opening, with its kept review, still must keep one height.
+- The move dialog showed capacity from any cached parity report, including one a login had marked stale and one minutes old, so it could say a freshly logged-in target was not logged in. It now uses the report only when it was read under a minute ago and not marked stale since, and follows the cache entry while open.
+- A prune or a branch delete updated only the full worktree list, so New agent's lean list could offer a pruned directory for ten seconds. Both now also mark the lean list stale.
+- Remote & Sync showed a kept status with no sign that it was being read again. It now says "Checking again · last read <time>" beside the label while it is, which changes no label or control.

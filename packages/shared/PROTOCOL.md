@@ -74,6 +74,20 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+The entry 28.63 carried the number 28.58 on the chat-mode branch before the two lines of
+work were joined, and no release was published with it.
+
+Application **28.63** adds `view=list` to `GET /api/repos/:id/worktrees` (roadmap
+responsiveness L5). `repoWorktreesQuerySchema` allows only `view: 'list'`, and any other value
+or a repeated key is 400 `invalid_request`. Other query keys are still ignored. The reply is
+`repoWorktreeListResponseSchema`, `{worktrees}` with each entry's `path`, `branch` and
+`is_primary` and no `dirty` or `local_only`, read from one `git worktree list`. Without the
+parameter the reply is unchanged. A client checks `REPO_WORKTREE_LIST_FEATURE` (28.63) with
+`supportsApplicationFeature` before sending it. An older host ignores the parameter and sends
+the full reply, which the list schema also reads. The view is local/SSH only: the connector has
+no `view` key for the route and profile access refuses it, so a remote client sends no parameter.
+No runtime, database or remote-framing version changes.
+
 The five Windows entries 28.58 to 28.62 below carried the numbers 28.37 to 28.41 on
 the windows-native branch before the two lines of work were joined, and no release
 was published with them.

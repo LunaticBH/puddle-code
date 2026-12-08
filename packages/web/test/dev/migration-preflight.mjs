@@ -7,7 +7,8 @@ import { contrastRatio } from '../../scripts/contrast.mjs';
 // The migration dialog's preflight (SPEC §5, 28.42): the busy warning, the process list,
 // "Switch anyway" sending the reviewed fingerprint, "Wait" closing without a request, a
 // changed review shown again rather than sent, a host from before the preflight, and a
-// host whose version could not be read.
+// host whose version could not be read. Capacity shows only from a parity report already in
+// the cache, and the dialog never reads one (roadmap responsiveness L5).
 // Set SCREENSHOT_DIR to keep one picture per theme.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -37,8 +38,10 @@ try {
   };
 
   // A running turn with background processes: the warning, the list, Wait and Switch anyway.
+  // Settings has read the parity report before, so the dialog shows capacity from the cache.
+  await page.evaluate(() => window.migrationPreflightFixture.warmParity());
   let dialog = await openDialog(rows.nth(0));
-  await dialog.locator('[data-migration-preflight]').waitFor();
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
   // Every session's dialog reads "Continue on", whether or not it is at its usage limit.
   assert.equal((await dialog.getByRole('heading').innerText()).trim(), 'Continue on personal?');
   const busy = dialog.locator('[data-preflight-busy]');
@@ -126,8 +129,16 @@ try {
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await requests(), [], 'Wait sends nothing');
 
+  // A login or an account change marks the report stale. It is still held, but it may say
+  // the target is not logged in when it now is, so the dialog shows no capacity from it.
+  await page.evaluate(() => window.migrationPreflightFixture.staleParity());
   dialog = await openDialog(rows.nth(0));
-  await dialog.locator('[data-migration-preflight]').waitFor();
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+  assert.equal(
+    await dialog.locator('[data-migration-capacity]').count(),
+    0,
+    'The dialog showed capacity from a report marked stale',
+  );
   await dialog.getByRole('button', { name: 'Switch anyway' }).click();
   await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(await requests(), [
@@ -140,7 +151,7 @@ try {
 
   // Nothing to interrupt: a plain confirm that still sends the fingerprint.
   dialog = await openDialog(rows.nth(1));
-  await dialog.locator('[data-migration-preflight]').waitFor();
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
   assert.match(await dialog.innerText(), /Nothing else is running in this session/);
   assert.equal(await dialog.locator('[data-preflight-busy]').count(), 0);
   assert.equal(await dialog.getByRole('button', { name: 'Switch anyway' }).count(), 0);
@@ -154,7 +165,7 @@ try {
 
   // Processes that could not be listed: the reason, and the choice stays the owner's.
   dialog = await openDialog(rows.nth(2));
-  await dialog.locator('[data-migration-preflight]').waitFor();
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
   assert.match(await dialog.innerText(), /Background processes could not be listed/);
   assert.equal(await dialog.getByRole('button', { name: 'Switch anyway' }).count(), 1);
   const before = (await requests()).length;
@@ -164,7 +175,7 @@ try {
 
   // A command that starts after the review: the daemon refuses, the dialog reviews again.
   dialog = await openDialog(rows.nth(3));
-  await dialog.locator('[data-migration-preflight]').waitFor();
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
   await dialog.getByRole('button', { name: 'Move session' }).click();
   await dialog
     .getByRole('alert')
@@ -218,20 +229,24 @@ try {
   await failed.getByRole('menuitem', { name: 'personal' }).click();
   const failedDialog = failed.getByRole('dialog');
   await failedDialog.locator('[data-migration-version-failed]').waitFor();
+  // Nothing in this page has read the parity report, so the dialog shows no capacity.
+  assert.equal(await failedDialog.locator('[data-migration-capacity]').count(), 0);
   assert.equal(await failedDialog.getByRole('button', { name: 'Move session' }).count(), 0);
   assert.equal(await failedDialog.getByRole('button', { name: 'Switch anyway' }).count(), 0);
   await failed.evaluate(() => {
     window.migrationPreflightFixture.state.versionFails = false;
   });
   await failedDialog.getByRole('button', { name: 'Refresh' }).click();
-  await failedDialog.locator('[data-migration-preflight]').waitFor();
+  await failedDialog.locator('[data-migration-preflight="fresh"]').waitFor();
   assert.equal(await failedDialog.locator('[data-migration-version-failed]').count(), 0);
   await failedDialog.getByRole('button', { name: 'Move session' }).click();
   await failedDialog.waitFor({ state: 'detached' });
   const failedState = await failed.evaluate(() => ({
     requests: window.migrationPreflightFixture.requests,
     reads: window.migrationPreflightFixture.preflightReads,
+    parity: window.migrationPreflightFixture.parityReads,
   }));
+  assert.deepEqual(failedState.parity, [], 'The dialog never reads capacity');
   assert.equal(failedState.reads.length, 1, 'The preflight is read once the version is known');
   assert.deepEqual(
     failedState.requests.map((request) => request.body),
@@ -239,16 +254,13 @@ try {
   );
 
   assert.ok((await reads()).length >= 5, 'Each opening reads a fresh preflight');
-  // Openings within a minute share one capacity read, since each read starts the agent. A slow
-  // run may pass the minute, so the check is that no two reads came less than a minute apart.
-  const parityTimes = await page.evaluate(() => window.migrationPreflightFixture.parityReadTimes);
-  assert.ok(parityTimes.length >= 1, 'The dialog reads capacity');
-  for (let index = 1; index < parityTimes.length; index += 1) {
-    assert.ok(
-      parityTimes[index] - parityTimes[index - 1] >= 59_000,
-      'Openings within a minute share one capacity read',
-    );
-  }
+  // A capacity read starts the agent for every account, so the dialog never starts one: it
+  // shows what the cache already holds (roadmap responsiveness L5).
+  assert.deepEqual(
+    await page.evaluate(() => window.migrationPreflightFixture.parityReads),
+    [],
+    'The dialog never reads capacity',
+  );
   assert.deepEqual(errors, []);
   console.log('Migration preflight dialog checks out in both themes.');
 } finally {

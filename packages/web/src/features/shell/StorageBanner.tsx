@@ -5,6 +5,7 @@ import { AlertTriangle } from 'lucide-react';
 import { api } from '../../lib/transport/api';
 import { browserTransport } from '../../lib/transport/browser-transport';
 import { useDaemonVersion } from '../../lib/queries/queries';
+import { focusOnlyInterval } from '../../lib/queries/poll-focus';
 
 /** Persistent until recovery; a toast is too easy to miss during a storage outage. */
 export function StorageBanner() {
@@ -15,7 +16,9 @@ export function StorageBanner() {
     queryKey: ['storage'],
     queryFn: () => api<StorageStatus>('GET', '/api/storage'),
     enabled: supported && !browserTransport(),
-    refetchInterval: 10_000,
+    // The daemon checks storage every 30 s, so a faster poll reads the same answer. Away from
+    // the window nothing polls, and a return reads at once once 30 s have passed.
+    refetchInterval: focusOnlyInterval(30_000),
     retry: false,
   });
   if (!supported || browserTransport() || !data) return null;

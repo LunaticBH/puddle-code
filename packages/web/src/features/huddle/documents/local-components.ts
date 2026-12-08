@@ -31,6 +31,8 @@ export function useLocalHuddleComponents(session: Session, graph: HuddleDefiniti
             signal,
           ),
         retry: false,
+        // Opted in to focus (D5): a contract changes on disk with no event.
+        refetchOnWindowFocus: true,
       };
     }),
     combine: (results) => {

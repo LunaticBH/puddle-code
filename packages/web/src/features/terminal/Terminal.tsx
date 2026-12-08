@@ -1,5 +1,5 @@
 import { useReducedMotion } from '../../lib/appearance/motion';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -14,7 +14,12 @@ import {
   getHotkeyHandler,
 } from '../../lib/navigation/hotkeys';
 import { daemonAnswersColourQueries } from '../../lib/transport/protocol-support';
-import { useAllSessions, useDaemonVersion, useProfileSettings } from '../../lib/queries/queries';
+import {
+  useAllSessionsSelect,
+  useDaemonVersion,
+  useProfileSettings,
+} from '../../lib/queries/queries';
+import { terminalAgent } from './terminal-agent';
 import { useCurrentProfileId } from '../profile/profile-store';
 import { FindWidget } from '../find/FindWidget';
 import { isValidFindPattern } from '../find/find-matches';
@@ -236,10 +241,11 @@ function TerminalView({
   const settings = useClientSettings();
   const sessionTerminal =
     term === 'agent' && stream !== HOME_STREAM && !stream.startsWith('login-');
-  const sessions = useAllSessions(sessionTerminal);
-  const rippleEnabled =
-    sessionTerminal &&
-    sessions.data?.some((session) => session.id === stream && session.kind === 'agent');
+  // Only this stream's agent, never the whole list: a status patch to any session would
+  // otherwise render every mounted terminal again.
+  const selectAgent = useMemo(() => terminalAgent(stream), [stream]);
+  const agent = useAllSessionsSelect(selectAgent, sessionTerminal).data ?? null;
+  const rippleEnabled = sessionTerminal && agent !== null;
   const rippleBoundary = useRippleBoundary(stream);
   const rippleReservedRows = rippleEnabled && rippleBoundary !== 'cli' ? RIPPLE_RESERVED_ROWS : 0;
   const rippleReservedRowsRef = useRef(rippleReservedRows);
@@ -967,9 +973,7 @@ function TerminalView({
             active={!paused && visible}
             onOpenUri={openUri}
             onOpenFile={onOpenFile}
-            agentType={
-              sessions.data?.find((session) => session.id === stream)?.agent_type ?? undefined
-            }
+            agentType={agent || undefined}
           />
         </Suspense>
       )}

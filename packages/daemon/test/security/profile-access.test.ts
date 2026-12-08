@@ -224,6 +224,11 @@ describe('profile-bound host authority', () => {
       expect((await f.req(path!, method)).status).toBe(403);
     expect(f.dispatch).not.toHaveBeenCalled();
   });
+  it('denies the lean worktree list (28.63) to remote profile leases, even for an owned repo', async () => {
+    const f = fixture();
+    expect((await f.req(`/api/repos/${f.one.repo.id}/worktrees?view=list`)).status).toBe(403);
+    expect(f.dispatch).not.toHaveBeenCalled();
+  });
   it('scopes discovery even when the browser omits filters, and leaves local leases unrestricted', async () => {
     const f = fixture();
     for (const [path, id] of [

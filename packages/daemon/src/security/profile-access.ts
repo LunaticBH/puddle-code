@@ -156,6 +156,8 @@ export function profileAccessMiddleware(
       if (repo) {
         const id = Number(repo[1]);
         if (!repos.has(id)) throw denied();
+        // The lean worktree list (28.63) stays local/SSH, as the connector says.
+        if (c.req.query('view') !== undefined) throw denied();
         await next();
         if (!c.res.ok) return;
         // Git belongs to the shared repository; Puddle annotations belong to the profile.

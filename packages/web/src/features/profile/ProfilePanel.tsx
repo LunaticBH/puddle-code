@@ -13,11 +13,11 @@ import {
   useAccountUsage,
   useAccounts,
   useAgents,
-  useLoginAccount,
   usePatchProfile,
   useProfiles,
 } from '../../lib/queries/queries';
 import { LoginDialog } from '../accounts/LoginDialog';
+import { useLoginFlow } from '../accounts/login-flow';
 import { useNewSession } from '../shell/new-session-context';
 import { ProfileGlyph, profileColourClass, profileColourStyle } from './ProfileGlyph';
 import { profileStore, useCurrentProfileId } from './profile-store';
@@ -152,16 +152,8 @@ export function ProfilePanel() {
   const currentProfile = profiles.data?.find((p) => p.id === profileId);
   const accounts = useAccounts(profileId ?? undefined);
   const agents = useAgents();
-  const login = useLoginAccount();
+  const login = useLoginFlow();
   const { open: openNewSession, handler } = useNewSession();
-  const [loginStream, setLoginStream] = useState<{ stream: string; label: string } | null>(null);
-
-  const startLogin = (account: Account) =>
-    login.mutate(account.id, {
-      onSuccess: (res) =>
-        setLoginStream({ stream: res.stream, label: `${account.agent_type}/${account.label}` }),
-      onError: (e) => toastError(e),
-    });
 
   const startSession = (account: Account) => {
     setOpen(false);
@@ -251,7 +243,7 @@ export function ProfilePanel() {
                       <AccountRow
                         key={account.id}
                         account={account}
-                        onLogin={() => startLogin(account)}
+                        onLogin={() => login.start(account)}
                         // A session can only start inside a workspace, and neither
                         // action can work without the agent's CLI.
                         onStartSession={handler && installed ? () => startSession(account) : null}
@@ -306,13 +298,7 @@ export function ProfilePanel() {
           pending={patchProfile.isPending || !profileId}
         />
       </ContextMenu>
-      {loginStream && (
-        <LoginDialog
-          stream={loginStream.stream}
-          label={loginStream.label}
-          onClose={() => setLoginStream(null)}
-        />
-      )}
+      {login.state.phase !== 'idle' && <LoginDialog flow={login.state} onClose={login.close} />}
     </>
   );
 }

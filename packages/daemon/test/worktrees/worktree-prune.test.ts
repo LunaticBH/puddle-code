@@ -82,6 +82,45 @@ describe('GET /api/repos/:id/worktrees', () => {
     expect(primary?.local_only).toBe(true);
     expect(typeof primary?.dirty).toBe('boolean');
   });
+
+  it('answers view=list with the checked-out list only, starting no status read (28.63)', async () => {
+    // The status and orphan reads start one git process per worktree and branch. The
+    // new-session dialogue shows none of it, so the lean view must not call them.
+    const calls: string[] = [];
+    const worktrees = Object.create(fx.worktrees) as typeof fx.worktrees;
+    worktrees.listWorktreeStatuses = (repo) => {
+      calls.push('statuses');
+      return fx.worktrees.listWorktreeStatuses(repo);
+    };
+    worktrees.listOrphanBranches = (repo) => {
+      calls.push('orphans');
+      return fx.worktrees.listOrphanBranches(repo);
+    };
+    const lean = new Hono();
+    lean.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json({ error: { code: err.code, message: err.message } }, err.status as 400)
+        : c.json({ error: { code: 'internal', message: String(err) } }, 500),
+    );
+    lean.route(
+      '/api/repos',
+      repoRoutes({ repos: fx.stores.repos, sessions: fx.stores.sessions, worktrees }),
+    );
+    const res = await lean.request(`/api/repos/${fx.ids.repo}/worktrees?view=list`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(Object.keys(body)).toEqual(['worktrees']);
+    const primary = (body.worktrees as Record<string, unknown>[]).find((w) => w.is_primary);
+    expect(primary).toEqual({ path: fx.repoPath, branch: 'main', is_primary: true });
+    expect(calls).toEqual([]);
+    // The full view is unchanged.
+    await lean.request(`/api/repos/${fx.ids.repo}/worktrees`);
+    expect(calls).toEqual(['statuses', 'orphans']);
+    for (const query of ['view=full', 'view=', 'view=list&view=list']) {
+      const refused = await lean.request(`/api/repos/${fx.ids.repo}/worktrees?${query}`);
+      expect(refused.status).toBe(400);
+    }
+  });
 });
 
 describe('DELETE /api/repos/:id/worktrees (prune)', () => {
