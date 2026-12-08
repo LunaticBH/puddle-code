@@ -2,9 +2,9 @@ import { fork } from 'node:child_process';
 import { join } from 'node:path';
 
 /** Exercise the shipped runner and both imports without a daemon or agent. */
-export async function smokePuddlang(stage) {
+export async function smokePuddlang(stage, nodePath = join(stage, 'bin/node')) {
   const child = fork(join(stage, 'daemon/runner.js'), [], {
-    execPath: join(stage, 'bin/node'),
+    execPath: nodePath,
     cwd: stage,
     env: {},
     execArgv: [],

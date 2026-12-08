@@ -139,6 +139,8 @@ pnpm test:remote        # transport, host authority and live relay authenticatio
 pnpm test:mobile        # after build: isolated HTTPS browser/connector/daemon flow (Playwright Chromium)
 pnpm test:ssh           # after build: loopback OpenSSH integration (sshd + ssh-keygen required)
 pnpm build:tarball      # self-contained puddled tarball for this platform (dist-release/)
+                        # on Windows: an unsigned development .zip (SPEC §10); `--development-node
+                        # <node.exe>` ships a non-pinned runtime of the native modules' ABI
 pnpm build:cli-tarball  # standalone CLI archive (after build; same output directory)
 pnpm --filter @puddle-code/desktop start   # run the Electron shell (after pnpm build; NOT from
                                       # inside an agent session — see the puddled warning below)

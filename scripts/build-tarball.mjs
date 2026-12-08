@@ -28,8 +28,24 @@
  *       ├── install.sh     # the same embedded host installer used by CLI/desktop
  *       ├── host-control.mjs # private control relay and host-only legacy inspection
  *       └── node_modules/  # pruned node-pty, better-sqlite3, bindings, file-uri-to-path
+ *
+ * On Windows (stage 4 plan, S4-6) the same tree ships as
+ * puddled-v<v>-win32-<arch>.zip, written by System32's tar.exe, with no sh
+ * launcher and no install.sh: bin\node.exe, bin\puddle-conpty.exe (the ConPTY
+ * helper), bin\puddle-hidden.exe (the windowless launcher the logon task and
+ * WMI start the supervisor through), daemon\windows-supervisor.mjs (the
+ * resident supervisor) and node-pty's win32 prebuilds without debug symbols.
+ * Every PE file must be built for the architecture (shared peImage), the smoke
+ * tests start bin\node.exe directly and hidden, and the zip's listing is
+ * checked against the stage. The archive is an unsigned development build:
+ * signing, arm64 and the release matrix are stage 6's. When this machine has
+ * neither the pinned Node nor a cached download, `--development-node
+ * <node.exe>` names a runtime whose ABI matches the installed native modules,
+ * and the output says the archive must never be published.
+ *
+ *   node scripts/build-tarball.mjs [--development-node <node.exe>] [...]
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { sha256File } from './lib/file-hash.mjs';
 import {
   chmodSync,
@@ -47,7 +63,16 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
-import { stageNodeRuntime } from './lib/node-runtime.mjs';
+import { archiveTool, stageNodeRuntime } from './lib/node-runtime.mjs';
+import {
+  archiveListingProblems,
+  hostArchiveLayout,
+  stagedLayoutProblems,
+  treeFiles,
+} from './lib/host-archive/layout.mjs';
+import { assertWindowsTreeArch, loadSharedWindowsArch } from './lib/host-archive/windows-arch.mjs';
+import { compileConptyHelper } from '../packages/daemon/scripts/build-conpty-helper.mjs';
+import { compilePuddleHidden } from '../packages/daemon/scripts/build-puddle-hidden.mjs';
 import { smokePuddlang } from './lib/puddlang-smoke.mjs';
 import { smokeHuddleWorker } from './lib/huddle-smoke.mjs';
 import { puddlangEntryPoints } from './lib/puddlang-build.mjs';
@@ -85,14 +110,20 @@ const runtimeProtocol = `${runtimeMatch[1]}.${runtimeMatch[2]}`;
 const outDir = resolve(repoRoot, flag('--out-dir') ?? 'dist-release');
 const stageOnly = args.includes('--stage-only');
 
-const platform = process.platform === 'darwin' ? 'darwin' : 'linux';
-if (process.platform !== 'darwin' && process.platform !== 'linux') {
-  fail(`unsupported build platform ${process.platform}: tarballs target linux and darwin only`);
+const windows = process.platform === 'win32';
+const platform = windows ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux';
+if (process.platform !== 'darwin' && process.platform !== 'linux' && !windows) {
+  fail(`unsupported build platform ${process.platform}: archives target linux, darwin and win32`);
 }
 const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
 const target = `${platform}-${arch}`;
 const name = `puddled-v${version}-${target}`;
 const stage = join(outDir, 'stage', `puddled-v${version}`);
+const developmentNode = flag('--development-node');
+if (developmentNode !== undefined && !windows) fail('--development-node is for Windows builds');
+const layout = hostArchiveLayout({ platform, arch, version, notes: notes !== null });
+/** The staged runtime, which Windows starts directly (it has no launcher). */
+const stagedNode = join(stage, ...layout.node.split('/'));
 
 function fail(message) {
   console.error(`build-tarball: ${message}`);
@@ -111,6 +142,10 @@ async function bundleHostProcesses() {
       puddled: join(repoRoot, 'packages/daemon/src/index.ts'),
       puddler: join(repoRoot, 'packages/daemon/src/runtime/index.ts'),
       'host-update': join(repoRoot, 'packages/daemon/src/updates/worker/index.ts'),
+      // The resident supervisor the logon task starts: Windows only.
+      ...(windows
+        ? { 'windows-supervisor': join(repoRoot, 'packages/daemon/src/windows-supervisor.ts') }
+        : {}),
     },
     outdir: join(stage, 'daemon'),
     outExtension: { '.js': '.mjs' },
@@ -147,7 +182,12 @@ async function bundleHostProcesses() {
     minify: false,
     logLevel: 'warning',
   });
-  for (const name of ['puddled', 'puddler', 'host-update'])
+  for (const name of [
+    'puddled',
+    'puddler',
+    'host-update',
+    ...(windows ? ['windows-supervisor'] : []),
+  ])
     log(
       `bundled ${name} (${(statSync(join(stage, 'daemon', `${name}.mjs`)).size / 1e6).toFixed(1)} MB)`,
     );
@@ -171,7 +211,9 @@ function copyNativePackages() {
   cpSync(join(pty, 'package.json'), join(ptyDest, 'package.json'));
   const ptyBuild = join(pty, 'build', 'Release');
   const ptyPrebuild = join(pty, 'prebuilds', target);
-  if (existsSync(ptyBuild)) {
+  if (windows) {
+    copyWindowsPty(ptyPrebuild, ptyDest);
+  } else if (existsSync(ptyBuild)) {
     cpSync(ptyBuild, join(ptyDest, 'build', 'Release'), { recursive: true, dereference: true });
   } else if (existsSync(ptyPrebuild)) {
     cpSync(ptyPrebuild, join(ptyDest, 'prebuilds', target), {
@@ -211,6 +253,48 @@ function copyNativePackages() {
   log('copied pruned native packages');
 }
 
+/**
+ * node-pty 1.1's Windows binaries are N-API prebuilds, so they load in any
+ * Node. Its post-install leaves only build/Release/conpty/ behind, which
+ * proves nothing. Debug symbols (most of the size) never ship. winpty stays
+ * for Windows builds without ConPTY support.
+ */
+function copyWindowsPty(ptyPrebuild, ptyDest) {
+  if (!existsSync(join(ptyPrebuild, 'conpty.node'))) {
+    fail(`node-pty has no prebuilds/${target}/conpty.node — run pnpm install here`);
+  }
+  copyFiltered(ptyPrebuild, join(ptyDest, 'prebuilds', target), (p) => !p.endsWith('.pdb'));
+  if (!existsSync(join(ptyDest, 'prebuilds', target, 'conpty', 'conpty.dll'))) {
+    fail('node-pty is missing conpty/conpty.dll — run pnpm install here');
+  }
+}
+
+/**
+ * Windows only: the ConPTY helper and the windowless launcher, compiled into
+ * bin\ by the daemon package's own build steps (the .NET Framework compiler).
+ */
+function compileWindowsHelpers() {
+  compileConptyHelper(join(stage, 'bin', 'puddle-conpty.exe'));
+  compilePuddleHidden(join(stage, 'bin', 'puddle-hidden.exe'));
+  log('compiled bin\\puddle-conpty.exe and bin\\puddle-hidden.exe');
+}
+
+/**
+ * The staged node.exe must load the better-sqlite3 that pnpm built on this
+ * machine, for this process's Node ABI. A pinned runtime of another ABI needs
+ * a matching prebuild, which this build never downloads: build with the
+ * pinned Node, or name a development runtime of this ABI.
+ */
+function checkWindowsAbi(runtime) {
+  if (runtime.abi !== process.versions.modules) {
+    fail(
+      `better-sqlite3 was built for Node ABI ${process.versions.modules} (Node ${process.version}), ` +
+        `but bin\\node.exe (${runtime.version}) has ABI ${runtime.abi}: build with that Node, ` +
+        'or pass --development-node with a node.exe of the same ABI',
+    );
+  }
+}
+
 function copyFiltered(from, to, keep) {
   mkdirSync(to, { recursive: true });
   for (const entry of readdirSync(from, { withFileTypes: true })) {
@@ -226,11 +310,13 @@ function writeMetadata() {
   // dirname of ~/.puddle/bin/current/puddled resolves THROUGH the `current`
   // symlink, so bin/node is found without readlink -f. install.sh writes
   // ~/.puddle/bin/puddled as an exec wrapper (never a symlink) for this reason.
-  for (const [name, entry] of [
-    ['puddled', 'puddled'],
-    ['puddler', 'puddler'],
-    ['puddle-connector', 'connector'],
-  ]) {
+  for (const [name, entry] of windows
+    ? []
+    : [
+        ['puddled', 'puddled'],
+        ['puddler', 'puddler'],
+        ['puddle-connector', 'connector'],
+      ]) {
     writeFileSync(
       join(stage, name),
       `#!/bin/sh\ndir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$dir/bin/node" "$dir/daemon/${entry}.mjs" "$@"\n`,
@@ -251,10 +337,11 @@ function writeMetadata() {
   writeFileSync(join(stage, 'CONNECTOR_PROTOCOL'), `${connectorMatch[1]}\n`);
   writeFileSync(join(stage, 'RUNTIME_PROTOCOL'), `${runtimeProtocol}\n`);
   cpSync(join(repoRoot, 'LICENSE'), join(stage, 'LICENSE'));
-  cpSync(join(repoRoot, 'scripts/install.sh'), join(stage, 'daemon/install.sh'));
+  // Nothing on a Windows host runs the sh installer (stage 4 plan, S4-6).
+  if (!windows) cpSync(join(repoRoot, 'scripts/install.sh'), join(stage, 'daemon/install.sh'));
   // Ask this newly built executable, never an unknown installed daemon. Consumers
   // read the bounded file without executing a candidate during update preflight.
-  const capabilities = execFileSync(join(stage, 'puddled'), ['--host-capabilities'], {
+  const capabilities = execFileSync(...start('puddled', ['--host-capabilities']), {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 5000,
@@ -262,7 +349,7 @@ function writeMetadata() {
   });
   if (JSON.parse(capabilities).version !== version) fail('host capability version mismatch');
   writeFileSync(join(stage, 'HOST_CAPABILITIES.json'), capabilities);
-  const daemonRoles = execFileSync(join(stage, 'puddled'), ['--daemon-runtime-capabilities'], {
+  const daemonRoles = execFileSync(...start('puddled', ['--daemon-runtime-capabilities']), {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 5000,
@@ -271,7 +358,7 @@ function writeMetadata() {
   if (JSON.parse(daemonRoles).version !== version)
     fail('daemon runtime capability version mismatch');
   writeFileSync(join(stage, 'DAEMON_RUNTIME_CAPABILITIES.json'), daemonRoles);
-  const runtimeCapabilities = execFileSync(join(stage, 'puddler'), ['--runtime-capabilities'], {
+  const runtimeCapabilities = execFileSync(...start('puddler', ['--runtime-capabilities']), {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 5000,
@@ -282,37 +369,110 @@ function writeMetadata() {
   writeFileSync(join(stage, 'RUNTIME_CAPABILITIES.json'), runtimeCapabilities);
 }
 
+/**
+ * How to start one of the archive's processes: its sh launcher on POSIX, and
+ * bin\node.exe on its bundle on Windows, which has no launcher.
+ */
+function start(launcher, args) {
+  if (!windows) return [join(stage, launcher), args];
+  const bundle = launcher === 'puddle-connector' ? 'connector' : launcher;
+  return [stagedNode, [join(stage, 'daemon', `${bundle}.mjs`), ...args]];
+}
+
 /* 5 — smoke test: a broken bundle, missing banner, or wrong-ABI native dies here. */
 function smokeTest() {
-  const out = execFileSync(join(stage, 'puddled'), ['--version'], {
+  const out = execFileSync(...start('puddled', ['--version']), {
     encoding: 'utf8',
     windowsHide: true,
   });
   if (!out.startsWith(`puddled ${version} `)) {
     fail(`smoke test failed: unexpected --version output ${JSON.stringify(out)}`);
   }
-  const connector = execFileSync(join(stage, 'puddle-connector'), ['--version'], {
+  const connector = execFileSync(...start('puddle-connector', ['--version']), {
     encoding: 'utf8',
     windowsHide: true,
   });
   if (!connector.startsWith('puddle-connector ')) fail('connector smoke test failed');
-  const runtime = execFileSync(join(stage, 'puddler'), ['--version'], {
+  const runtime = execFileSync(...start('puddler', ['--version']), {
     encoding: 'utf8',
     windowsHide: true,
   });
   if (runtime.trim() !== `puddler ${version} (runtime protocol ${runtimeProtocol})`)
     fail('runtime smoke test failed');
-  const updater = execFileSync(
-    join(stage, 'bin/node'),
-    [join(stage, 'daemon/host-update.mjs'), '--version'],
-    { encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024, windowsHide: true },
-  );
+  const updater = execFileSync(stagedNode, [join(stage, 'daemon/host-update.mjs'), '--version'], {
+    encoding: 'utf8',
+    timeout: 5000,
+    maxBuffer: 64 * 1024,
+    windowsHide: true,
+  });
   if (updater.trim() !== `puddle host updater ${version}`) fail('updater smoke test failed');
   log(`smoke test passed: ${out.trim()}; ${connector.trim()}; ${runtime.trim()}`);
+  if (windows) smokeTestWindows();
+}
+
+/**
+ * Windows only: the supervisor's bundle, the windowless launcher relaying its
+ * programme's status from a hidden start, and both native modules loading
+ * from the staged tree. node-pty's binaries are only loaded, never used to
+ * start a terminal, so no console is created.
+ */
+function smokeTestWindows() {
+  const supervisor = execFileSync(
+    stagedNode,
+    [join(stage, 'daemon/windows-supervisor.mjs'), '--version'],
+    { encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024, windowsHide: true },
+  );
+  if (supervisor.trim() !== `puddle-supervisor ${version}`) fail('supervisor smoke test failed');
+  const launched = spawnSync(
+    join(stage, 'bin', 'puddle-hidden.exe'),
+    [stagedNode, '-e', 'process.exit(7)'],
+    { stdio: 'ignore', windowsHide: true, timeout: 60_000 },
+  );
+  if (launched.status !== 7) {
+    fail(
+      `puddle-hidden.exe smoke test failed: status ${launched.status} (${launched.error ?? ''})`,
+    );
+  }
+  execFileSync(
+    stagedNode,
+    [
+      '-e',
+      [
+        "const db = new (require('better-sqlite3'))(':memory:');",
+        "if (db.prepare('select 1 as one').get().one !== 1) process.exit(2);",
+        'db.close();',
+        "const { loadNativeModule } = require('node-pty/lib/utils');",
+        "for (const name of ['conpty', 'conpty_console_list', 'pty']) loadNativeModule(name);",
+      ].join('\n'),
+    ],
+    { cwd: join(stage, 'daemon'), stdio: 'pipe', timeout: 60_000, windowsHide: true },
+  );
+  log(
+    `smoke test passed: ${supervisor.trim()}; puddle-hidden.exe relays status 7; ` +
+      'sqlite and conpty load',
+  );
+}
+
+/* 5b — the stage holds exactly its platform's layout, and its PE files the architecture. */
+async function checkStage() {
+  const problems = stagedLayoutProblems(stage, layout);
+  if (problems.length > 0) fail(`staged layout is wrong:\n  ${problems.join('\n  ')}`);
+  if (windows) {
+    const { peImage } = await loadSharedWindowsArch(repoRoot);
+    try {
+      log(`${assertWindowsTreeArch(stage, arch, peImage)} PE files are ${arch} or AnyCPU`);
+    } catch (error) {
+      fail(error.message);
+    }
+  }
 }
 
 /* 6 — tar + checksum. */
 async function pack() {
+  if (windows) {
+    await packWindows();
+    return;
+  }
   const tarball = join(outDir, `${name}.tar.gz`);
   execFileSync('tar', ['-czf', tarball, '-C', join(outDir, 'stage'), `puddled-v${version}`], {
     // Prevents AppleDouble ._* entries in tarballs built on macOS.
@@ -323,6 +483,37 @@ async function pack() {
   // sha256sum -c compatible: "<hex>  <filename>".
   writeFileSync(`${tarball}.sha256`, `${digest}  ${name}.tar.gz\n`);
   log(`wrote ${tarball} (${(statSync(tarball).size / 1e6).toFixed(1)} MB)`);
+}
+
+/**
+ * System32's bsdtar writes a deflated zip from the suffix (-a). It reads its
+ * arguments in the ANSI code page, so it runs in the stage's parent with ASCII
+ * relative paths only. The listing is checked against the stage and the
+ * checksum against the written file.
+ */
+async function packWindows() {
+  const zip = join(outDir, layout.archive);
+  rmSync(zip, { force: true });
+  const tar = archiveTool('win32');
+  const cwd = join(outDir, 'stage');
+  execFileSync(tar, ['-a', '-c', '-f', `..\\${layout.archive}`, layout.root], {
+    cwd,
+    stdio: 'pipe',
+    windowsHide: true,
+  });
+  const listing = execFileSync(tar, ['-t', '-f', `..\\${layout.archive}`], {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
+  });
+  const problems = archiveListingProblems(listing, layout.root, treeFiles(stage));
+  if (problems.length > 0) fail(`the zip does not match the stage:\n  ${problems.join('\n  ')}`);
+  const digest = await sha256File(zip);
+  writeFileSync(`${zip}.sha256`, `${digest}  ${layout.archive}\n`);
+  const [recorded] = readFileSync(`${zip}.sha256`, 'utf8').split(/\s+/);
+  if (recorded !== (await sha256File(zip))) fail('the zip changed after its checksum was written');
+  log(`wrote ${zip} (${(statSync(zip).size / 1e6).toFixed(1)} MB), sha256 ${digest}`);
 }
 
 rmSync(stage, { recursive: true, force: true });
@@ -375,11 +566,24 @@ await build({
   },
 });
 copyNativePackages();
-await stageNodeRuntime(repoRoot, stage, target, log);
+const runtime = await stageNodeRuntime(repoRoot, stage, target, log, { developmentNode });
+if (windows) {
+  checkWindowsAbi(runtime);
+  compileWindowsHelpers();
+}
 writeMetadata();
+await checkStage();
 smokeTest();
-await smokePuddlang(stage);
+await smokePuddlang(stage, stagedNode);
 log('puddlang runner smoke test passed');
-await smokeHuddleWorker(stage);
-log('huddle worker smoke test passed');
+if (windows) {
+  // Huddle owners are refused on Windows hosts (stage 3). Measured during S4-6:
+  // the worker replies correctly there but its final `socket.end` callback on
+  // the fd 3 pipe never runs, so it does not exit by itself. Not checked here
+  // until huddles are ported.
+  log('huddle worker smoke test skipped: huddles are refused on Windows hosts');
+} else {
+  await smokeHuddleWorker(stage, stagedNode);
+  log('huddle worker smoke test passed');
+}
 if (!stageOnly) await pack();

@@ -108,8 +108,8 @@ HMAC-SHA256, under the home's private ipc-key, of the lower-cased canonical home
    the user's logon with an interactive token and least privilege, ignores new instances while
    running, has no time limit, runs on battery at priority 4, and is not hidden. Its action runs
    `bin\puddle-hidden.exe`, a windowless GUI-subsystem launcher compiled from
-   `packages/daemon/src/supervision/puddle-hidden.cs`, on `bin\current\bin\node.exe
-daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike `conhost
+   `packages/daemon/src/supervision/windows/puddle-hidden.cs`, on `bin\current\bin\node.exe
+daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status, unlike `conhost
 --headless`, which ignores its program's status and expands `%VAR%`. Task Scheduler expands
    `%VAR%` too, so a home containing `%`, `"` or a control character gets no task and runs
    `detached`. The resident supervisor is single-instance on its proven `supervisor` pipe. It runs
@@ -123,7 +123,7 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
    job object) → a detached child (local only); a task run Task Scheduler refuses (no desktop
    session) counts as not run, so WMI follows at once. The marker is `task`; `detached` records a home whose task could not be
    registered. Stops send the `shutdown` control request, wait for the supervisor and daemon pids,
-   and force only processes whose command line is that home's `supervisor.mjs` or versioned
+   and force only processes whose command line is that home's `windows-supervisor.mjs` or versioned
    `puddled.mjs`. Removal disables the connector, unregisters the task, stops and deletes. After a
    reboot the logon task, or the next launch, starts the installed `bin\current`; the launcher's
    own release is installed only when that tree cannot run. Background cockpits stop over their
@@ -247,7 +247,8 @@ daemon\supervisor.mjs --home <home>`; it relays the supervisor's status, unlike 
     searched. Python discovery covers `py -0p`, venvs and Conda environments.
 15. **Packaging.** Release assets use the `win32-<arch>` token (x64 and arm64, each built and
     smoke-tested natively) and `.zip` archives with the POSIX tarball's layout plus `bin\node.exe`,
-    `bin\puddle-hidden.exe`, `daemon\supervisor.mjs` and the `.cmd` launchers; every PE file must
+    `bin\puddle-conpty.exe`, `bin\puddle-hidden.exe` and `daemon\windows-supervisor.mjs`, without
+    sh launchers or `install.sh` (stage 4 builds only an unsigned development archive); every PE file must
     match the architecture. The architecture is the operating system's, never the process's:
     `windowsHostArch()` reads the machine-wide `PROCESSOR_ARCHITECTURE` with `reg.exe`, else
     through PowerShell's registry provider or .NET `OSArchitecture`; only when both fail does the

@@ -165,7 +165,10 @@ describe('the ConPTY helper build script', () => {
     const manifest = JSON.parse(
       readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8'),
     ) as { scripts: Record<string, string>; dependencies: Record<string, string> };
-    expect(manifest.scripts.build).toBe('tsc -b && node scripts/build-conpty-helper.mjs');
+    // S4-6 appended the windowless launcher's step (puddle-hidden.test.ts).
+    expect(manifest.scripts.build).toBe(
+      'tsc -b && node scripts/build-conpty-helper.mjs && node scripts/build-puddle-hidden.mjs',
+    );
     expect(manifest.dependencies['node-pty']).toBe('1.1.0');
     const installed = createRequire(import.meta.url)('node-pty/package.json') as {
       version: string;

@@ -39,7 +39,7 @@ jobs:
           path: ${{ runner.temp }}/unit-tests.json
           if-no-files-found: ignore
           retention-days: 7
-      - run: node --test scripts/lib/file-hash.test.mjs scripts/lib/windows-hide/check.test.mjs scripts/lib/windows-gates/check.test.mjs
+      - run: node --test scripts/lib/file-hash.test.mjs scripts/lib/windows-hide/check.test.mjs scripts/lib/windows-gates/check.test.mjs scripts/lib/host-archive/layout.test.mjs
       - run: pnpm test:e2e
       - name: provision loopback OpenSSH tests
         run: sudo apt-get update && sudo apt-get install -y openssh-server && sudo mkdir -p /run/sshd

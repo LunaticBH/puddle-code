@@ -8,7 +8,7 @@
     "puddler": "./dist/runtime/index.js"
   },
   "scripts": {
-    "build": "tsc -b && node scripts/build-conpty-helper.mjs",
+    "build": "tsc -b && node scripts/build-conpty-helper.mjs && node scripts/build-puddle-hidden.mjs",
     "dev": "tsc -b --watch",
     "typecheck": "tsc -b"
   },
