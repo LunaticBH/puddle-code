@@ -37,7 +37,11 @@ import { scrubbedClaudeEnv } from './env.js';
 import { applyClaudeRetentionFloor, readClaudeRetention } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
 import { installStatusLine, readLiveRateLimits, readLiveUsage } from './statusline.js';
-import { fetchSubscriptionUsage } from './usage-cli.js';
+import {
+  clearSubscriptionUsage,
+  fetchSubscriptionUsage,
+  readSubscriptionUsage,
+} from './usage-cli.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { matchesAgentProcess } from '../process-match.js';
 import { lastJsonlOutput } from '../notification-output.js';
@@ -411,6 +415,14 @@ export const claudeCode: AgentAdapter = {
 
   subscriptionUsage(account) {
     return fetchSubscriptionUsage(account);
+  },
+
+  readSubscriptionUsage(account, options) {
+    return readSubscriptionUsage(account, options);
+  },
+
+  clearAccountCaches(account) {
+    clearSubscriptionUsage(account);
   },
 
   liveRateLimits(account) {

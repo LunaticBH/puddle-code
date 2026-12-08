@@ -4,6 +4,7 @@ import type { AgentEffort, AgentLaunchOptions, AgentModel } from '@puddle/shared
 import type { SharedConfigCategory, SharedConfigItem, SharedConfigItemState } from '@puddle/shared';
 import type { RuntimeByteAllowance } from '../runtime/resources/budget.js';
 import type { TranscriptProjector } from '../sessions/transcript/pages.js';
+import type { CachedReading } from './background-refresh.js';
 
 export interface AgentUsage {
   input_tokens: number;
@@ -21,6 +22,17 @@ export interface SubscriptionUsageWindow {
   resets: string | null;
   /** ISO time the probe that read this window ran, when the adapter records it. */
   captured_at?: string;
+}
+
+/**
+ * The account's subscription windows as the daemon has them now, with how old
+ * they are, and the background read a stale reading started (roadmap
+ * responsiveness L2). `settled` resolves when the read in flight ends, and is
+ * null when none is.
+ */
+export interface SubscriptionUsageRead {
+  reading: CachedReading<SubscriptionUsageWindow[]>;
+  settled: Promise<void> | null;
 }
 
 /** An agent's own connector listing, run only on request (SPEC §5, "Profile parity"). */
@@ -599,6 +611,21 @@ export interface AgentAdapter {
    * to null (missing binary, timeout, unrecognised output).
    */
   subscriptionUsage?(account: Account): Promise<SubscriptionUsageWindow[] | null>;
+  /**
+   * The same windows without waiting (roadmap responsiveness L2): what the
+   * adapter last read, at once. With `refresh`, a stale reading starts one
+   * background read, shared with `subscriptionUsage`, so an account never has
+   * two at a time. The caller passes `refresh` only after the transcript
+   * retention floor is on disk (SPEC §5). Absent → the agent shows no windows
+   * in the usage reply.
+   */
+  readSubscriptionUsage?(account: Account, options: { refresh: boolean }): SubscriptionUsageRead;
+  /**
+   * Drops what the adapter keeps for the account (windows, reads in flight),
+   * when the account is deleted or its login changes. A read that ends later
+   * is discarded.
+   */
+  clearAccountCaches?(account: Account): void;
   /**
    * The subscription rate-limit windows from the agent's own last live report
    * (for Claude Code, the status line payload), read from disk without

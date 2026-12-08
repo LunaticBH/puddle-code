@@ -66,6 +66,13 @@ export const accountUsageSchema = z.looseObject({
       message_count: z.number().int().nonnegative(),
     })
     .nullable(),
+  /**
+   * When `agent_usage` was summed from the agent's history (28.56). The daemon
+   * answers from its last scan and rescans behind the reply. Null before the
+   * first scan has ended. Absent from older daemons and for agents that keep
+   * no history.
+   */
+  agent_usage_at: isoTimestamp.nullable().optional(),
   /** Live per-session signal (credential-free): context-window fill and cost. */
   live_usage: z
     .object({
@@ -81,6 +88,11 @@ export const accountUsageSchema = z.looseObject({
    * window carries a 0..100 percentage and the agent's own reset phrasing
    * ("Jul 20 at 4am"), shown verbatim; the whole field is null when the data
    * could not be fetched.
+   *
+   * Since 28.56 the reply never waits for the agent: it carries the windows the
+   * daemon last read, with `captured_at`, and a stale reading starts one
+   * background read per account. The account change event follows when it
+   * ends, and the next read carries the result.
    */
   subscription: z
     .object({
@@ -92,7 +104,16 @@ export const accountUsageSchema = z.looseObject({
           resets: z.string().nullable(),
         }),
       ),
+      /** When the agent was asked for these windows (28.56). */
+      captured_at: isoTimestamp.nullable().optional(),
     })
     .nullable(),
+  /**
+   * Where the windows stand (28.56): `refreshing` while the agent is being
+   * asked, `unavailable` when the last ask failed (kept five minutes) or could
+   * not be made, `current` otherwise. Present only for a logged-in account of
+   * an agent that reports windows. Absent from older daemons.
+   */
+  subscription_state: z.enum(['current', 'refreshing', 'unavailable']).optional(),
 });
 export type AccountUsage = z.infer<typeof accountUsageSchema>;

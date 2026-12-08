@@ -153,6 +153,8 @@ describe('remote surface', () => {
     '/frontend/refresh',
     '/agent-signal',
     '/api/config/../accounts',
+    // Account usage, with its ages and state since 28.56, stays local/SSH.
+    '/api/accounts/1/usage',
     '/api/%73essions',
     '/api/sessions#fragment',
     '//evil.test/api/sessions',

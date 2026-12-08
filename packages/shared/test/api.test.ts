@@ -50,8 +50,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.55 for chat projects', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 55 });
+  it('declares protocol 28.56 for account usage ages', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 56 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

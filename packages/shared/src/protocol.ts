@@ -407,7 +407,8 @@
 // 28.53: optional session model and effort, on creation and launch, and the agent catalogue.
 // 28.54: local/SSH agent settings route, to read and replace a session's model and effort.
 // 28.55: project kind, local/SSH chat project creation and the chatProjectsRoot setting.
-export const PROTOCOL_VERSION = { major: 28, minor: 55 } as const;
+// 28.56: account usage answers from the last reading, with its age and the windows' state.
+export const PROTOCOL_VERSION = { major: 28, minor: 56 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

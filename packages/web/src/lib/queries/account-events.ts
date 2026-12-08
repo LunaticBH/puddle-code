@@ -1,0 +1,31 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { Account } from '@puddle/shared';
+import type { AccountEvent } from '../transport/ws';
+import { markProfileParityStale } from './parity-queries';
+
+/**
+ * The account change event. It lands when a login is verified after its login PTY exits
+ * (15.1): the flag flips once the dialog is already closed, and the push is what turns the
+ * settings badge green without a reload. It also lands when a background usage read for the
+ * account has ended (28.56): the account's usage is marked stale, so an open view reads it
+ * again and a closed one reads nothing. A list whose login did not change keeps its identity,
+ * so nothing that shows it renders again.
+ */
+export async function applyAccountEvent(client: QueryClient, event: AccountEvent): Promise<void> {
+  for (const [key, data] of client.getQueriesData<Account[]>({ queryKey: ['accounts'] })) {
+    if (!data?.some((row) => row.id === event.account_id && row.logged_in !== event.logged_in)) {
+      continue;
+    }
+    client.setQueryData(
+      key,
+      data.map((row) =>
+        row.id === event.account_id ? { ...row, logged_in: event.logged_in } : row,
+      ),
+    );
+  }
+  await Promise.all([
+    client.invalidateQueries({ queryKey: ['account-usage', event.account_id] }),
+    // The parity report shows the login too. Marked stale only: a read starts the agent.
+    markProfileParityStale(client, event.profile_id),
+  ]);
+}

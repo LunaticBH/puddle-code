@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Account } from '@puddle/shared';
-import type { SubscriptionUsageWindow } from '../adapter.js';
+import type { SubscriptionUsageRead, SubscriptionUsageWindow } from '../adapter.js';
 import { withAccountProbe } from '../accounts/probes.js';
+import { BackgroundRefresh } from '../background-refresh.js';
 import { scrubbedClaudeEnv } from './env.js';
 
 const execFileAsync = promisify(execFile);
@@ -18,14 +19,20 @@ const execFileAsync = promisify(execFile);
  * the environment takes auth precedence over the subscription login and the
  * windows are silently omitted — so the probe runs with `scrubbedClaudeEnv`.
  *
- * Every fetch spawns a claude process, so results are cached per account:
- * successes for 5 minutes, failures for 1 minute. Any failure — missing
- * binary, timeout, logged-out account, unrecognised output — yields `null`,
- * and the UI shows nothing rather than wrong numbers.
+ * Every fetch spawns a claude process, so results are kept per account in a
+ * `BackgroundRefresh`: one probe per account at a time, a success reused for
+ * 5 minutes and a failure kept for 5 minutes (roadmap responsiveness L2), so a
+ * failing account is not asked again on every read. Any failure — missing
+ * binary, timeout, logged-out account, unrecognised output — counts as a
+ * failure, and the UI shows nothing rather than wrong numbers. Only a reader
+ * starts a probe: nothing here runs on a timer.
  */
 
 const SUCCESS_TTL_MS = 5 * 60_000;
-const FAILURE_TTL_MS = 60_000;
+const FAILURE_TTL_MS = 5 * 60_000;
+/** Accounts kept at once; a host has a handful. */
+const MAX_ACCOUNTS = 64;
+const PROBE_TIMEOUT_MS = 30_000;
 
 /** `Current session: 43% used · resets Jul 14 at 6:49am (America/Los_Angeles)` */
 const WINDOW_LINE = /^Current ([^:]+):\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets\s+(.+))?$/;
@@ -51,49 +58,89 @@ export function parseUsageOutput(stdout: string): SubscriptionUsageWindow[] | nu
   return windows.length > 0 ? windows : null;
 }
 
-interface CacheEntry {
-  expiresAt: number;
-  windows: SubscriptionUsageWindow[] | null;
+/** No window lines: the probe ran but has nothing to show. A fixed message, never the output. */
+class NoUsageWindows extends Error {
+  constructor() {
+    super('no usage windows in the output');
+    this.name = 'NoUsageWindows';
+  }
 }
 
-const cache = new Map<number, CacheEntry>();
-const inFlight = new Map<number, Promise<SubscriptionUsageWindow[] | null>>();
+/**
+ * The cache key: the row id alone could name a later account after a delete,
+ * so the creation time is part of it.
+ */
+const keyOf = (account: Pick<Account, 'id' | 'created_at'>) =>
+  `${account.id}:${account.created_at}`;
 
-export async function fetchSubscriptionUsage(
+export interface SubscriptionUsageProbe {
+  /** The fresh windows, waiting for a probe when there are none; null on failure. */
+  fetch(account: Account): Promise<SubscriptionUsageWindow[] | null>;
+  /** What there is at once; with `refresh`, a stale reading starts one background probe. */
+  read(account: Account, options: { refresh: boolean }): SubscriptionUsageRead;
+  /** Drops the account's windows and any probe in flight (logout, login, deletion). */
+  clear(account: Account): void;
+}
+
+/** Exported for tests, which inject the clock. The adapter uses one shared probe. */
+export function createSubscriptionUsageProbe(
+  options: { now?: () => number } = {},
+): SubscriptionUsageProbe {
+  const now = options.now ?? Date.now;
+  const cache = new BackgroundRefresh<SubscriptionUsageWindow[]>({
+    successTtlMs: SUCCESS_TTL_MS,
+    failureTtlMs: FAILURE_TTL_MS,
+    maxKeys: MAX_ACCOUNTS,
+    now,
+  });
+  const probe = (account: Account) => async () => {
+    // Counted as account activity (`accounts/probes.ts`).
+    const { stdout } = await withAccountProbe(account.config_dir, () =>
+      execFileAsync('claude', ['-p', '/usage'], {
+        env: scrubbedClaudeEnv(account.config_dir),
+        timeout: PROBE_TIMEOUT_MS,
+      }),
+    );
+    const windows = parseUsageOutput(stdout);
+    if (!windows) throw new NoUsageWindows();
+    // Dated when the probe ran, since the cache can answer for five minutes.
+    const capturedAt = new Date(now()).toISOString();
+    return windows.map((window) => ({ ...window, captured_at: capturedAt }));
+  };
+  return {
+    async fetch(account) {
+      const reading = await cache.current(keyOf(account), probe(account));
+      return reading.failed ? null : (reading.value ?? null);
+    },
+    read(account, { refresh }) {
+      const key = keyOf(account);
+      const settled = refresh ? cache.refresh(key, probe(account)) : null;
+      return {
+        reading: cache.read(key),
+        settled: settled ? settled.then(() => undefined) : null,
+      };
+    },
+    clear(account) {
+      cache.clear(keyOf(account));
+    },
+  };
+}
+
+const shared = createSubscriptionUsageProbe();
+
+export function fetchSubscriptionUsage(
   account: Account,
 ): Promise<SubscriptionUsageWindow[] | null> {
-  const cached = cache.get(account.id);
-  if (cached && cached.expiresAt > Date.now()) return cached.windows;
-  const pending = inFlight.get(account.id);
-  if (pending) return pending;
+  return shared.fetch(account);
+}
 
-  const fetch = (async () => {
-    let windows: SubscriptionUsageWindow[] | null;
-    try {
-      // Counted as account activity (`accounts/probes.ts`).
-      const { stdout } = await withAccountProbe(account.config_dir, () =>
-        execFileAsync('claude', ['-p', '/usage'], {
-          env: scrubbedClaudeEnv(account.config_dir),
-          timeout: 30_000,
-        }),
-      );
-      // Dated when the probe ran, since the cache can answer for five minutes.
-      const capturedAt = new Date().toISOString();
-      windows =
-        parseUsageOutput(stdout)?.map((window) => ({ ...window, captured_at: capturedAt })) ?? null;
-    } catch {
-      windows = null; // no binary / timeout / non-zero exit → unavailable
-    }
-    cache.set(account.id, {
-      expiresAt: Date.now() + (windows ? SUCCESS_TTL_MS : FAILURE_TTL_MS),
-      windows,
-    });
-    return windows;
-  })();
-  inFlight.set(account.id, fetch);
-  try {
-    return await fetch;
-  } finally {
-    inFlight.delete(account.id);
-  }
+export function readSubscriptionUsage(
+  account: Account,
+  options: { refresh: boolean },
+): SubscriptionUsageRead {
+  return shared.read(account, options);
+}
+
+export function clearSubscriptionUsage(account: Account): void {
+  shared.clear(account);
 }

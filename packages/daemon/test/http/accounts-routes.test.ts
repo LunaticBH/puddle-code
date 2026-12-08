@@ -207,6 +207,16 @@ describe('transcript retention floor before the usage probe', () => {
    * transcript sweep too. A browser can ask for usage before the startup
    * reconcile reaches an account, so the route confirms the floor first.
    */
+  /** Nothing read yet and nothing in flight. */
+  const idle = {
+    value: undefined,
+    capturedAt: null,
+    checkedAt: null,
+    failed: false,
+    fresh: false,
+    running: false,
+  };
+
   function usageApp(adapter: AgentAdapter) {
     const routes = new Hono();
     routes.route(
@@ -239,10 +249,13 @@ describe('transcript retention floor before the usage probe', () => {
       ...claudeCode,
       usageStats: () => null,
       liveUsage: () => null,
-      subscriptionUsage: async (a) => {
-        const raw = readFileSync(join(a.config_dir, 'settings.json'), 'utf8');
-        seen.push((JSON.parse(raw) as { cleanupPeriodDays?: unknown }).cleanupPeriodDays);
-        return [];
+      // The route asks for a background read (28.56); the floor must already hold then.
+      readSubscriptionUsage: (a, { refresh }) => {
+        if (refresh) {
+          const raw = readFileSync(join(a.config_dir, 'settings.json'), 'utf8');
+          seen.push((JSON.parse(raw) as { cleanupPeriodDays?: unknown }).cleanupPeriodDays);
+        }
+        return { reading: idle, settled: null };
       },
     };
     const response = await usageApp(adapter).request(`/api/accounts/${account.id}/usage`);
@@ -256,15 +269,26 @@ describe('transcript retention floor before the usage probe', () => {
       const account = loggedInClaude('usage-broken');
       writeFileSync(join(account.config_dir, 'settings.json'), '{ not json');
       const probe = vi.fn(async () => []);
+      const refreshes: boolean[] = [];
       const adapter: AgentAdapter = {
         ...claudeCode,
         usageStats: () => null,
         liveUsage: () => null,
         subscriptionUsage: probe,
+        readSubscriptionUsage: (_a, { refresh }) => {
+          refreshes.push(refresh);
+          return { reading: idle, settled: null };
+        },
       };
       const response = await usageApp(adapter).request(`/api/accounts/${account.id}/usage`);
       expect(response.status).toBe(200);
-      expect(((await response.json()) as { subscription: unknown }).subscription).toBeNull();
+      const body = (await response.json()) as {
+        subscription: unknown;
+        subscription_state: unknown;
+      };
+      expect(body.subscription).toBeNull();
+      expect(body.subscription_state).toBe('unavailable');
+      expect(refreshes).toEqual([false]);
       expect(probe).not.toHaveBeenCalled();
     } finally {
       warn.mockRestore();

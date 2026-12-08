@@ -146,7 +146,16 @@ export function buildApp(deps: AppDeps): Hono {
     if (api.storage) app.get('/api/storage', (c) => c.json(api.storage!.status()));
     app.route('/api/profiles', profileRoutes(api));
     app.route('/api/profiles', parityRoutes(api));
-    app.route('/api/accounts', accountRoutes(api));
+    const gateway = deps.ws?.gateway;
+    app.route(
+      '/api/accounts',
+      accountRoutes({
+        ...api,
+        // A background usage read that ended reaches the browser as the account
+        // change event, which makes it read the usage again (28.56).
+        ...(gateway ? { usageRefreshed: (account) => gateway.accountChanged(account) } : {}),
+      }),
+    );
     app.route('/api/agents', agentRoutes(api));
     app.route('/api/repos', repoRoutes(api));
     app.route('/api/projects', chatProjectRoutes(api));

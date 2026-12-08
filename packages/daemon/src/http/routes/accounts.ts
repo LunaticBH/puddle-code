@@ -8,8 +8,9 @@ import {
   type AccountUsage,
   type LoginResponse,
 } from '@puddle/shared';
-import { applyRetentionFloor, applyRetentionFloorLogged } from '../../agents/accounts/retention.js';
+import { applyRetentionFloor } from '../../agents/accounts/retention.js';
 import type { ProfileSharedConfig } from '../../agents/accounts/shared-config.js';
+import { accountUsageReads } from '../../agents/accounts/usage-reads.js';
 import type { AgentAdapter } from '../../agents/adapter.js';
 import { assertBinaryAvailable } from '../../agents/binary.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
@@ -39,6 +40,14 @@ export interface AccountRouteDeps {
   projects: ProjectStore;
   ptys: PtyManager;
   paths: PuddlePaths;
+  /**
+   * Called when a background usage read for the account has ended with
+   * something new; the daemon sends the account change event (roadmap
+   * responsiveness L2). Absent → nobody is told, and the next read carries it.
+   */
+  usageRefreshed?: (account: Account) => void;
+  /** The clock for usage ages and their times to live. Tests inject it. */
+  now?: () => number;
 }
 
 /**
@@ -65,13 +74,8 @@ function createFreshConfigDir(base: string, taken: ReadonlySet<string>): string 
   throw new Error(`no free account config directory beside ${base}`);
 }
 
-/** Applies the profile's retention floor; false (logged) when it cannot be confirmed. */
-function floorConfirmed(deps: AccountRouteDeps, adapter: AgentAdapter, account: Account): boolean {
-  const { transcriptRetentionDays } = deps.profiles.getSettings(account.profile_id);
-  return applyRetentionFloorLogged(deps.paths, adapter, account, transcriptRetentionDays);
-}
-
 export function accountRoutes(deps: AccountRouteDeps): Hono {
+  const usage = accountUsageReads(deps);
   return new Hono()
     .get('/', (c) => {
       const profile = c.req.query('profile');
@@ -182,8 +186,16 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
     })
     .delete('/:id', (c) => {
       const id = idParam(c);
+      const account = deps.accounts.get(id);
       // 409 while any of its sessions is non-archived; cascade otherwise.
       const removed = deps.removals.deleteAccount(id);
+      let adapter: AgentAdapter | null = null;
+      try {
+        adapter = deps.adapters.get(account.agent_type);
+      } catch {
+        // An agent type no longer registered keeps nothing to forget.
+      }
+      usage.forget(account, adapter);
       deps.ptys.killAll(`login-${id}`); // an in-flight login PTY dies with the account
       deps.ptys.forget(`login-${id}`); // …and the stream is retired: no size to keep
       removeDirWithin(deps.paths.profilesDir, removed.config_dir);
@@ -215,14 +227,7 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       const account = deps.accounts.get(idParam(c));
       const adapter = deps.adapters.get(account.agent_type);
       const counts = deps.sessions.usageForAccount(account.id);
-      // Subscription windows come from the agent's own CLI (credential-free);
-      // only a logged-in account can answer, and the adapter caches fetches.
-      // The probe is a print-mode agent run, which can start the agent's own
-      // transcript sweep, so the floor must be on disk first (SPEC §5).
-      const windows =
-        account.logged_in && adapter.subscriptionUsage && floorConfirmed(deps, adapter, account)
-          ? await adapter.subscriptionUsage(account)
-          : null;
+      const history = await usage.history(adapter, account);
       return c.json<AccountUsage>({
         account_id: account.id,
         logged_in: account.logged_in,
@@ -231,20 +236,11 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
         last_activity_at: counts.last_activity_at,
         // Best-effort token totals from the agent's own history; null if it
         // keeps none (or has never run for this account).
-        agent_usage: (await adapter.usageStats?.(account)) ?? null,
+        agent_usage: history.value,
+        ...(history.at !== undefined ? { agent_usage_at: history.at } : {}),
         // Live per-session signal captured during runs (context fill, cost).
         live_usage: adapter.liveUsage?.(account) ?? null,
-        // Only the declared window fields: the probe's capture time is the parity reply's.
-        subscription: windows
-          ? {
-              windows: windows.map(({ key, label, used_percentage, resets }) => ({
-                key,
-                label,
-                used_percentage,
-                resets,
-              })),
-            }
-          : null,
+        ...usage.subscription(adapter, account),
       });
     });
 }

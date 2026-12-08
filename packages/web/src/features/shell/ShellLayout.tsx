@@ -16,14 +16,13 @@ import { useEffect } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Settings } from 'lucide-react';
-import type { Account } from '@puddle/shared';
 import {
   applySessionPrompt,
   applySessionStatus,
   applySessionRename,
   sessionPromptsOnConnection,
 } from '../../lib/queries/session-events';
-import { markProfileParityStale } from '../../lib/queries/parity-queries';
+import { applyAccountEvent } from '../../lib/queries/account-events';
 import { ErrorBoundary } from '../../components/error-boundary';
 import { InlineLabelEdit, editOnDoubleClick } from '../../components/inline-label-edit';
 import { ControlTray } from '../../components/ui/control-tray';
@@ -102,26 +101,8 @@ function useStatusCacheSync() {
     const offRenamed = wsManager.onRenamed((event) => applySessionRename(qc, event));
     const offPrompt = wsManager.onPrompt((event) => applySessionPrompt(qc, event));
     const offPromptConnection = wsManager.onConnectionChange(sessionPromptsOnConnection(qc));
-    // An account's login verification lands AFTER its login PTY exits — the
-    // daemon asks the agent's own auth check first, so the flag flips once the
-    // dialog is already closed. The push (15.1) is what turns the settings
-    // badge green without a reload.
-    const offAccount = wsManager.onAccount((event) => {
-      for (const [key, data] of qc.getQueriesData<Account[]>({ queryKey: ['accounts'] })) {
-        if (data) {
-          qc.setQueryData(
-            key,
-            data.map((account) =>
-              account.id === event.account_id
-                ? { ...account, logged_in: event.logged_in }
-                : account,
-            ),
-          );
-        }
-      }
-      // The parity report shows the login too. Marked stale only: a read starts the agent.
-      void markProfileParityStale(qc, event.profile_id);
-    });
+    // A verified login (15.1) or an ended background usage read (28.56).
+    const offAccount = wsManager.onAccount((event) => void applyAccountEvent(qc, event));
     const invalidateSessions = (projectIds: string[]) => {
       refreshCatalogue();
       void qc.invalidateQueries({ queryKey: ['sessions'] });

@@ -1,0 +1,176 @@
+import type { Account, AccountUsage } from '@puddle/shared';
+import type { AccountStore } from '../../db/stores/accounts.js';
+import type { ProfileStore } from '../../db/stores/profiles.js';
+import type { PuddlePaths } from '../../paths.js';
+import type { AgentAdapter, AgentUsage } from '../adapter.js';
+import { BackgroundRefresh } from '../background-refresh.js';
+import type { AdapterRegistry } from '../registry.js';
+import { errorKind } from './account-checks.js';
+import { applyRetentionFloorLogged } from './retention.js';
+
+export interface UsageReadDeps {
+  accounts: Pick<AccountStore, 'get'>;
+  profiles: Pick<ProfileStore, 'getSettings'>;
+  paths: Pick<PuddlePaths, 'profilesDir'>;
+  /** Told when a background read ended with something new (the account change event). */
+  usageRefreshed?: (account: Account) => void;
+  now?: () => number;
+}
+
+/**
+ * The handler for a changed login: the adapter's kept usage described the
+ * old login, so it is dropped (and a read in flight discarded) before the
+ * change is announced. A failure to clear is logged by its name only.
+ */
+export function loginChanged(
+  adapters: Pick<AdapterRegistry, 'get'>,
+  announce: (account: Account) => void,
+): (account: Account) => void {
+  return (account) => {
+    try {
+      adapters.get(account.agent_type).clearAccountCaches?.(account);
+    } catch (error) {
+      console.warn(`account ${account.id}: usage not cleared (${errorKind(error)})`);
+    }
+    announce(account);
+  };
+}
+
+/** Token totals stay fresh this long; a later read rescans behind its answer. */
+const HISTORY_TTL_MS = 30_000;
+/** A failed scan is not repeated sooner than this. */
+const HISTORY_FAILURE_TTL_MS = 5 * 60_000;
+/** The first read of an account waits this long for its scan, then answers without it. */
+const HISTORY_FIRST_WAIT_MS = 100;
+const HISTORY_ACCOUNTS = 64;
+
+const usageKey = (account: Pick<Account, 'id' | 'created_at'>) =>
+  `${account.id}:${account.created_at}`;
+
+/**
+ * What the usage reply reads behind its answer (roadmap responsiveness L2): the
+ * agent's history totals, kept here, and its subscription windows, kept by the
+ * adapter. Neither is awaited past a short first wait. A read that finds a
+ * stale value starts one refresh per account, and when it ends the account
+ * change event tells the browser to read again. Nothing runs without a read,
+ * and nothing runs on a timer. Provider-neutral: the adapter owns its probe.
+ */
+export function accountUsageReads(deps: UsageReadDeps) {
+  const now = deps.now ?? Date.now;
+  const history = new BackgroundRefresh<AgentUsage | null>({
+    successTtlMs: HISTORY_TTL_MS,
+    failureTtlMs: HISTORY_FAILURE_TTL_MS,
+    maxKeys: HISTORY_ACCOUNTS,
+    now,
+  });
+  // One waiter per account and kind, however many reads arrive meanwhile.
+  const watching = new Set<string>();
+  const iso = (at: number | null) => (at === null ? null : new Date(at).toISOString());
+
+  /** Tells the browser to read again, unless the account went away meanwhile. */
+  const announce = (account: Account) => {
+    if (!deps.usageRefreshed) return;
+    let current: Account;
+    try {
+      current = deps.accounts.get(account.id);
+    } catch {
+      return; // deleted: the result belongs to no one
+    }
+    if (current.created_at !== account.created_at) return;
+    deps.usageRefreshed(current);
+  };
+
+  const watch = (kind: string, account: Account, settled: Promise<boolean>) => {
+    const key = `${kind}:${usageKey(account)}`;
+    if (watching.has(key)) return;
+    watching.add(key);
+    void settled.then((changed) => {
+      watching.delete(key);
+      if (changed) announce(account);
+    });
+  };
+
+  return {
+    async history(
+      adapter: AgentAdapter,
+      account: Account,
+    ): Promise<{ value: AgentUsage | null; at?: string | null }> {
+      const scan = adapter.usageStats?.bind(adapter);
+      if (!scan) return { value: null };
+      const key = usageKey(account);
+      const before = history.read(key);
+      const pending = history.refresh(key, async () => (await scan(account)) ?? null);
+      if (pending && before.value === undefined) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          pending,
+          new Promise<void>((resolve) => (timer = setTimeout(resolve, HISTORY_FIRST_WAIT_MS))),
+        ]);
+        clearTimeout(timer);
+      }
+      const reading = history.read(key);
+      const answered = JSON.stringify(reading.value ?? null);
+      if (pending && reading.running) {
+        watch(
+          'history',
+          account,
+          pending.then((after) => JSON.stringify(after.value ?? null) !== answered),
+        );
+      }
+      return { value: reading.value ?? null, at: iso(reading.capturedAt) };
+    },
+
+    /**
+     * Subscription windows come from the agent's own CLI (credential-free);
+     * only a logged-in account can answer. The probe is a print-mode agent
+     * run, which can start the agent's own transcript sweep, so a refresh
+     * starts only once the floor is on disk (SPEC §5).
+     */
+    subscription(
+      adapter: AgentAdapter,
+      account: Account,
+    ): Pick<AccountUsage, 'subscription' | 'subscription_state'> {
+      if (!account.logged_in || !adapter.readSubscriptionUsage) return { subscription: null };
+      const { transcriptRetentionDays } = deps.profiles.getSettings(account.profile_id);
+      const refresh = applyRetentionFloorLogged(
+        deps.paths,
+        adapter,
+        account,
+        transcriptRetentionDays,
+      );
+      const { reading, settled } = adapter.readSubscriptionUsage(account, { refresh });
+      if (settled)
+        watch(
+          'windows',
+          account,
+          settled.then(() => true),
+        );
+      const windows = reading.value;
+      return {
+        // Only the declared window fields, dated by the probe that read them.
+        subscription: windows
+          ? {
+              windows: windows.map(({ key, label, used_percentage, resets }) => ({
+                key,
+                label,
+                used_percentage,
+                resets,
+              })),
+              captured_at: iso(reading.capturedAt),
+            }
+          : null,
+        subscription_state: reading.running
+          ? 'refreshing'
+          : reading.failed || !windows
+            ? 'unavailable'
+            : 'current',
+      };
+    },
+
+    /** Forgets what is kept for a deleted account. */
+    forget(account: Account, adapter: AgentAdapter | null) {
+      history.clear(usageKey(account));
+      adapter?.clearAccountCaches?.(account);
+    },
+  };
+}

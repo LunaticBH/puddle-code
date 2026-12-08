@@ -14,6 +14,7 @@ import { terminalCompression } from './ws/compression.js';
 import type { AgentAdapter } from './agents/adapter.js';
 import { AccountObservations } from './agents/accounts/observations.js';
 import { ProfileSharedConfig } from './agents/accounts/shared-config.js';
+import { loginChanged } from './agents/accounts/usage-reads.js';
 import { defaultAdapters } from './agents/defaults.js';
 import { AdapterRegistry } from './agents/registry.js';
 import { loadConfig, readConfig } from './config.js';
@@ -724,7 +725,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     });
     // Login verification lands after the login PTY exits, when no request is in
     // flight to carry it — the push is what turns the accounts UI green (15.1).
-    accounts.onLoggedInChanged = (account) => gateway.accountChanged(account);
+    // A changed login also makes the agent's kept usage wrong (28.56): it is dropped first.
+    accounts.onLoggedInChanged = loginChanged(adapters, (account) =>
+      gateway.accountChanged(account),
+    );
     const app = buildApp({
       version: opts.version ?? '0.0.0',
       authority,
