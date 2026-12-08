@@ -151,6 +151,14 @@ Other cases. `login-answers.test.ts` (11 cases, injected clock): a positive answ
 
 Neighbours rerun and passing: daemon `claude-parity`, `agent-not-installed`, `account-usage-route`, `sessions/migration/service`, `sessions/runtime/service`, `auto-continue-owner` and `integration/e2e.test.ts`. Web `parity` and `parity-queries`. `S typecheck` and `S lint` exit 0.
 
+### L3 review fixes (2026-12-08)
+
+- Folding a reply reset the report's age and cleared its stale mark, so login and usage from an old read showed as current for another minute. The fold now lives in `features/settings/sections/parity/settle.ts`, keeps `dataUpdatedAt` and marks the report stale again when it was. The connectors answer uses the same fold. `packages/web/test/settings/parity-settle.test.ts` (4 cases, the age set explicitly, no clock) failed 3 of 4 before the fix and passes after.
+- SPEC said parity's capacity is what target selection would read. Without a usage read it comes from the live report and kept windows only, and can be higher. SPEC now says so.
+- CHANGELOG said one `auth status` per account. It is one per account and kind, as recorded in the roadmap's Deviations. The line now says so. The guard was not changed to wait for a parity check in flight.
+
+Rerun and passing: web `parity-settle`, `parity-merge`, `parity` and `parity-queries` (32 cases). `profile-parity.mjs` against the UI preview passes in both themes. `S typecheck` and `S lint` exit 0. No daemon code changed.
+
 ## Not tested
 
 - Nothing has been timed against a real daemon, in the owner's browser, in the desktop app or on a release build.
@@ -158,5 +166,6 @@ Neighbours rerun and passing: daemon `claude-parity`, `agent-not-installed`, `ac
 - L2: no real `claude` was run, so the probe's output and timing against a real account were not seen. The account change event was sent by the fixture, not by a daemon over a socket. The Settings accounts rows were not changed: they show the parity report (L3), not the usage query, which only the profile popover reads. The remote app does not read account usage, as the route stays denied to remote leases.
 - L2 review fixes: the `loginRenewed` wiring in `daemon.ts` is not covered by a test, only the observation that reports it and the handler it reuses. A same-subscription re-login was not run with a real `claude`. The drained probe was checked with the provider-neutral cache, not with a real `claude` process.
 - L3: no real `claude` was run. The time a create, resume or move saves was not measured: the guard tests count `auth status` starts, not milliseconds. The `onLoggedInChanged` wiring in `daemon.ts` is not covered by a test, only `flagChanged` and the handler it sits beside. A move between accounts was not run through the guard test, only create and resume. It reaches the same `assertLoggedIn` and `spawnAgent`. No screenshots were taken: the panel's look did not change, and `profile-parity.mjs` checks its contrast in both themes as before.
+- L3 review fixes: the kept age after a fold was checked against the query cache, not in the rendered panel or move dialog. The panel does not mark a capacity read from the status line only.
 - The owner's report came from a machine with about 88 percent of its memory committed. That state was not reproduced for the baseline, which ran on a quiet machine.
 - Whether the lag the owner saw came mostly from the dialog paint, from the reads that wait on `claude`, or from the machine is not known. The baseline shows the first two are real. It does not rank them on his machine.
