@@ -179,9 +179,94 @@ async function newAgent(scheme) {
   await context.close();
 }
 
+/**
+ * The Continue on dialog in its fixture, with its preflight held. A first opening reserves the
+ * review's lines, a second shows the kept review marked as being checked again, and neither
+ * enables the move before the held read answers. Nothing reads the parity report.
+ */
+async function continueOn(scheme) {
+  const context = await browser.newContext({
+    viewport: { width: 900, height: 700 },
+    colorScheme: scheme,
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(new URL('/test/dev/migration-preflight-fixture.html', base).href);
+  await page.evaluate((value) => (document.documentElement.dataset.theme = value), scheme);
+  const row = page.locator('[data-session-hover]').nth(1);
+  await row.waitFor();
+  const open = async () => {
+    await page.mouse.move(890, 690);
+    await row.hover();
+    await row.getByRole('button', { name: 'Session actions' }).click();
+    await page.getByRole('menuitem', { name: /Continue on/ }).click();
+    await arm(page, 'Continue on personal?');
+    await page.getByRole('menuitem', { name: 'personal' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Continue on personal?', exact: true });
+    await dialog.waitFor();
+    return dialog;
+  };
+  const confirm = (dialog) => dialog.getByRole('button', { name: 'Move session' });
+  const heights = [];
+  for (const [index, opening] of ['first', 'again'].entries()) {
+    await page.evaluate(
+      () => (window.__releasePreflight = window.migrationPreflightFixture.hold()),
+    );
+    const dialog = await open();
+    const mount = await page.evaluate(() => window.__dialog.mount);
+    await page.waitForTimeout(300);
+    const check = dialog.locator('[data-migration-check]');
+    const review = dialog.locator('[data-migration-preflight]');
+    const pending = {
+      height: await height(dialog),
+      check: (await check.count()) ? await check.getAttribute('data-migration-check') : null,
+      review: (await review.count()) ? await review.getAttribute('data-migration-preflight') : null,
+      enabled: (await confirm(dialog).count()) ? await confirm(dialog).isEnabled() : null,
+    };
+    if (shots)
+      await page.screenshot({
+        path: join(shots, `dialog-continue-${opening}-pending-${scheme}.png`),
+      });
+    await page.evaluate(() => window.__releasePreflight());
+    await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+    await page.waitForTimeout(300);
+    const loaded = { height: await height(dialog), enabled: await confirm(dialog).isEnabled() };
+    if (shots)
+      await page.screenshot({
+        path: join(shots, `dialog-continue-${opening}-loaded-${scheme}.png`),
+      });
+    console.log(
+      `${scheme} Continue on, ${opening} opening: mount ${Math.round(mount)} ms with its ` +
+        `preflight held, ${pending.check}, review ${pending.review ?? 'reserved'}, height ` +
+        `${pending.height} then ${loaded.height} px, move enabled ${pending.enabled} then ${loaded.enabled}`,
+    );
+    assert.ok(mount !== null && mount <= MOUNT_BUDGET, `Continue on mounted in ${mount} ms`);
+    assert.equal(pending.check, index === 0 ? 'checking' : 'rechecking');
+    // The kept review is shown on the second opening, never before a first answer.
+    assert.equal(pending.review, index === 0 ? null : 'kept');
+    assert.equal(pending.enabled, false, 'the move was enabled before its own check answered');
+    assert.equal(loaded.enabled, true, 'the move stayed disabled after its check answered');
+    assert.equal(loaded.height, pending.height, 'the Continue on dialog changed height');
+    heights.push(pending.height, loaded.height);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+  assert.equal(new Set(heights).size, 1, `the openings differ in height: ${heights.join(' ')}`);
+  const fixture = await page.evaluate(() => ({
+    parity: window.migrationPreflightFixture.parityReads.length,
+    requests: window.migrationPreflightFixture.requests.length,
+  }));
+  assert.deepEqual(fixture, { parity: 0, requests: 0 }, 'the dialog read capacity or sent');
+  assert.deepEqual(errors, []);
+  await context.close();
+}
+
 try {
   for (const scheme of ['light', 'dark']) {
     await newAgent(scheme);
+    await continueOn(scheme);
   }
   console.log('Dialogs: each opened with its read held, kept its height, and rendered alone.');
 } finally {

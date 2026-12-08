@@ -1,5 +1,5 @@
-import { useQuery, type QueryClient } from '@tanstack/react-query';
-import { profileParitySchema } from '@puddle/shared';
+import { skipToken, useQuery, type QueryClient } from '@tanstack/react-query';
+import { profileParitySchema, type ProfileParity } from '@puddle/shared';
 import { api } from '../transport/api';
 
 /** One cache entry per (profile, agent), shared by the Settings panel and the move dialog. */
@@ -16,6 +16,18 @@ export function markProfileParityStale(client: QueryClient, profileId?: string):
   return client.invalidateQueries({
     queryKey: profileId === undefined ? ['profile-parity'] : ['profile-parity', profileId],
     refetchType: 'none',
+  });
+}
+
+/**
+ * The parity report of one (profile, agent) as the cache holds it, never read: the move dialog
+ * shows the target's capacity only when the report is already there (roadmap responsiveness
+ * L5), since a read starts the agent for every account.
+ */
+export function useCachedProfileParity(profileId: string | undefined, agent: string | undefined) {
+  return useQuery<ProfileParity>({
+    queryKey: parityQueryKey(profileId ?? '', agent ?? ''),
+    queryFn: skipToken,
   });
 }
 
