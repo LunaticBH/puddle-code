@@ -48,3 +48,23 @@ it('keeps session and agent reads, and has no route to change a stored choice', 
     for (const method of ['PATCH', 'POST'] as const)
       expect(() => request(method, path, { model: 'sonnet' }), `${method} ${path}`).toThrow();
 });
+
+it('denies the agent settings route (28.54) in both directions, and the runtime inspection', () => {
+  // The remote framing carries no PUT at all, and the table has no row for
+  // reading the settings or the runtime the chat's Apply inspects (C29, C33).
+  const session = crypto.randomUUID();
+  for (const path of [
+    `/api/sessions/${session}/agent-settings`,
+    `/api/sessions/${session}/runtime`,
+  ])
+    expect(() => request('GET', path), path).toThrow();
+  expect(() =>
+    permittedRequest({
+      t: 'request',
+      id: crypto.randomUUID(),
+      method: 'PUT' as 'GET',
+      path: `/api/sessions/${session}/agent-settings`,
+      body: { model: null, effort: null },
+    }),
+  ).toThrow();
+});

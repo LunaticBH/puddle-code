@@ -30,3 +30,36 @@ export const agentLaunchOptionsSchema = z.object({
   efforts: z.array(agentEffortSchema).max(AGENT_EFFORTS.length),
 });
 export type AgentLaunchOptions = z.infer<typeof agentLaunchOptionsSchema>;
+
+/**
+ * `PUT /api/sessions/:id/agent-settings` (28.54, roadmap chat-mode C29): the
+ * session's whole choice. Both keys are required, so a body never leaves one
+ * value unchanged by omission. Null clears it to the agent's own default.
+ */
+export const agentSettingsRequestSchema = z
+  .object({ model: agentModelSchema.nullable(), effort: agentEffortSchema.nullable() })
+  .strict();
+export type AgentSettingsRequest = z.infer<typeof agentSettingsRequestSchema>;
+
+/**
+ * Whether a choice can be stored: `available`, `agent_unsupported` (a terminal,
+ * or an agent without a catalogue) or `runtime_outdated` (the selected runtime
+ * release would drop it, so only clearing is accepted).
+ */
+export const AGENT_SETTINGS_CHOICES = [
+  'available',
+  'agent_unsupported',
+  'runtime_outdated',
+] as const;
+
+/** `GET` and `PUT /api/sessions/:id/agent-settings` (28.54): the stored choice. */
+export const agentSettingsSchema = z
+  .object({
+    model: agentModelSchema.nullable(),
+    effort: agentEffortSchema.nullable(),
+    choose: z.enum(AGENT_SETTINGS_CHOICES),
+    /** The agent's catalogue for the pickers, absent for an agent without one. */
+    launch_options: agentLaunchOptionsSchema.optional(),
+  })
+  .strict();
+export type AgentSettings = z.infer<typeof agentSettingsSchema>;

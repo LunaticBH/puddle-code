@@ -84,6 +84,10 @@ function fixture() {
     return c.json({}, 201);
   });
   app.get('/api/sessions/:id', (c) => c.json(stores.sessions.get(c.req.param('id'))));
+  app.on(['GET', 'PUT'], '/api/sessions/:id/agent-settings', async (c) => {
+    reached.push({ settings: c.req.method });
+    return c.json({});
+  });
   const request = (method: string, path: string, token: string, body?: unknown) =>
     app.request(path, {
       method,
@@ -120,4 +124,23 @@ it('shows the stored model and effort on the remote session reads', async () => 
   ]);
   const one = await f.request('GET', `/api/sessions/${f.session.id}`, remote);
   expect(await one.json()).toMatchObject({ agent_model: 'sonnet', agent_effort: 'high' });
+});
+
+it('denies the agent settings route (28.54) to a remote lease of the same profile', async () => {
+  // Reading and changing a stored choice stay local/SSH until the remote review (C33).
+  const f = fixture();
+  const remote = f.authority.create(f.profile.id).token;
+  const path = `/api/sessions/${f.session.id}/agent-settings`;
+  expect((await f.request('GET', path, remote)).status).toBe(403);
+  for (const body of [
+    { model: null, effort: null },
+    { model: 'opus', effort: 'max' },
+  ])
+    expect((await f.request('PUT', path, remote, body)).status, JSON.stringify(body)).toBe(403);
+  expect(f.reached).toEqual([]);
+  // A local lease reaches both.
+  const local = f.authority.create().token;
+  expect((await f.request('GET', path, local)).status).toBe(200);
+  expect((await f.request('PUT', path, local, { model: null, effort: null })).status).toBe(200);
+  expect(f.reached).toEqual([{ settings: 'GET' }, { settings: 'PUT' }]);
 });

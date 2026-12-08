@@ -74,6 +74,21 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.54** adds the local/SSH route `GET` and `PUT
+/api/sessions/:id/agent-settings` (chat mode C29). The `GET` reply and the `PUT` reply are
+`agentSettingsSchema`, `{model, effort, choose, launch_options?}`, where `choose` is
+`available`, `agent_unsupported` or `runtime_outdated` and the catalogue is present only for
+an agent session whose adapter has one. The `PUT` body is `agentSettingsRequestSchema`,
+`{model, effort}` with both keys required and null for the agent's default, strict. It stores
+the choice and never touches the agent. Refusals: 400 `launch_options_unsupported` for a
+session without an agent or a choice on an agent without a catalogue, 409
+`launch_options_unsupported` for a choice while the selected runtime release lacks
+`launchOptions: 1`. Clearing both is always accepted for an agent session. A client must
+check for 28.54 before calling it, since an older daemon answers 404. Remote leases cannot
+reach it: the remote framing carries no `PUT`, the connector table has no row for the path,
+and profile access refuses both methods until C33. No database, runtime or remote-framing
+version changes.
+
 Application **28.53** adds a session's model and effort (chat mode C28). `sessionSchema`
 gains optional nullable `agent_model` and `agent_effort`, and `createSessionRequestSchema`
 gains optional `model` and `effort`. A model is a name or alias of at most 100 letters,

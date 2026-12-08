@@ -1,6 +1,8 @@
 import type { SessionCreationCaller, SessionLaunchCaller } from './creation/caller.js';
 import type {
   Account,
+  AgentSettings,
+  AgentSettingsRequest,
   AgentSignalRequest,
   AgentTurnSignal,
   ClearSessionEnvResponse,
@@ -54,6 +56,7 @@ import { LegacySessionOwner } from './legacy/owner.js';
 import { LaunchOptionsFallback } from './migration/launch-options.js';
 import { migrateSessionAccount } from './migration/service.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
+import { agentSettingsOf, checkAgentSettings } from './agent-settings.js';
 import { carryAccountState, type CarryOutcome } from './migration/carry.js';
 import type { PuddlePaths } from '../paths.js';
 import { MigrationPreflights, type PreflightOptions } from './migration/preflight.js';
@@ -481,6 +484,42 @@ export class SessionService extends EventEmitter {
     return session;
   }
 
+  /** Whether the selected runtime release passes a stored model and effort to the agent. */
+  private launchOptionsSupported(): boolean {
+    // The legacy backend builds the arguments in this daemon.
+    return this.launchBackend.kind === 'independent'
+      ? this.launchBackend.launcher.launchOptionsSupported()
+      : true;
+  }
+
+  private settingsAdapter(session: Session): AgentAdapter | null {
+    return session.agent_type && this.deps.adapters.has(session.agent_type)
+      ? this.deps.adapters.get(session.agent_type)
+      : null;
+  }
+
+  /** The stored model and effort, and whether a choice can be stored (28.54). */
+  agentSettings(id: string): AgentSettings {
+    const session = this.get(id);
+    return agentSettingsOf(session, this.settingsAdapter(session), () =>
+      this.launchOptionsSupported(),
+    );
+  }
+
+  /**
+   * Replaces the stored model and effort (28.54, chat-mode C29). Stored only:
+   * nothing is typed into the agent and nothing is stopped. The next launch
+   * or resume passes the choice, which the chat's Apply runs as a restart.
+   */
+  updateAgentSettings(id: string, request: AgentSettingsRequest): AgentSettings {
+    const session = this.get(id);
+    const adapter = this.settingsAdapter(session);
+    checkAgentSettings(session, adapter, request, () => this.launchOptionsSupported());
+    this.deps.sessions.setLaunchOptions(id, request);
+    this.emit('sessions-changed', { projectIds: [session.project_id] });
+    return this.agentSettings(id);
+  }
+
   async create(
     input: CreateSessionRequest,
     agentMode: NonNullable<Session['agent_mode']> = 'interactive',
@@ -540,12 +579,7 @@ export class SessionService extends EventEmitter {
         `${adapter.displayName} does not support headless mode`,
       );
     // Before anything is written, like every refusal on this path.
-    const launchChoice = checkLaunchOptions(adapter, input, () =>
-      // The legacy backend builds the arguments in this daemon.
-      this.launchBackend.kind === 'independent'
-        ? this.launchBackend.launcher.launchOptionsSupported()
-        : true,
-    );
+    const launchChoice = checkLaunchOptions(adapter, input, () => this.launchOptionsSupported());
     assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(account, adapter);
 

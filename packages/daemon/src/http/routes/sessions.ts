@@ -2,6 +2,7 @@ import { requestAuthority } from '../../security/middleware.js';
 import { existsSync } from 'node:fs';
 import { Hono } from 'hono';
 import {
+  agentSettingsRequestSchema,
   createSessionRequestSchema,
   handoffSessionRequestSchema,
   migrateSessionRequestSchema,
@@ -10,6 +11,7 @@ import {
   sessionStatusSchema,
   restartSessionRuntimeRequestSchema,
   transcriptPageQuerySchema,
+  type AgentSettings,
   type ClearSessionEnvResponse,
   type MigrationPreflight,
   type PromptAnswerResponse,
@@ -103,6 +105,16 @@ export function sessionRoutes(deps: {
         return c.json(deps.service.rename(c.req.param('id'), body.title));
       })
       .post('/:id/resume', async (c) => c.json(await deps.service.resume(c.req.param('id'))))
+      // The stored model and effort (SPEC §5 and §6, 28.54). PUT stores them and
+      // never touches the agent: the next launch or resume passes them. Local/SSH
+      // only: neither the connector nor profile access admits it.
+      .get('/:id/agent-settings', (c) =>
+        c.json<AgentSettings>(deps.service.agentSettings(c.req.param('id'))),
+      )
+      .put('/:id/agent-settings', async (c) => {
+        const body = await parseBody(c, agentSettingsRequestSchema);
+        return c.json<AgentSettings>(deps.service.updateAgentSettings(c.req.param('id'), body));
+      })
       .get('/:id/runtime', async (c) =>
         c.json(await deps.service.inspectRuntime(c.req.param('id'), requestAuthority(c))),
       )

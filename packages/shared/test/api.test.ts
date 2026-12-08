@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   agentModeSchema,
   agentModelSchema,
+  agentSettingsRequestSchema,
+  agentSettingsSchema,
   agentSignalRequestSchema,
   agentTypeSchema,
   ATTACHMENT_LIMITS,
@@ -48,8 +50,40 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.53 for session model and effort', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 53 });
+  it('declares protocol 28.54 for the agent settings route', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 54 });
+  });
+
+  it('reads and replaces a stored model and effort as a whole (28.54)', () => {
+    const request = { model: 'sonnet', effort: 'high' };
+    expect(agentSettingsRequestSchema.parse(request)).toEqual(request);
+    // Null clears either to the agent's own default. Both keys are required, so
+    // a body can never leave one unchanged by leaving it out.
+    expect(agentSettingsRequestSchema.parse({ model: null, effort: null })).toEqual({
+      model: null,
+      effort: null,
+    });
+    for (const body of [
+      {},
+      { model: 'sonnet' },
+      { effort: 'high' },
+      { model: '-p', effort: null },
+      { model: null, effort: 'auto' },
+      { model: null, effort: null, extra: 1 },
+    ])
+      expect(agentSettingsRequestSchema.safeParse(body).success, JSON.stringify(body)).toBe(false);
+    const reply = {
+      model: null,
+      effort: 'max',
+      choose: 'available',
+      launch_options: { models: [{ value: 'sonnet', label: 'Sonnet' }], efforts: ['max'] },
+    };
+    expect(agentSettingsSchema.parse(reply)).toEqual(reply);
+    for (const choose of ['agent_unsupported', 'runtime_outdated'])
+      expect(agentSettingsSchema.parse({ model: null, effort: null, choose }).choose).toBe(choose);
+    expect(
+      agentSettingsSchema.safeParse({ model: null, effort: null, choose: 'maybe' }).success,
+    ).toBe(false);
   });
 
   it('accepts a model name or alias and a known effort, and nothing that reads as an option (28.53)', () => {
