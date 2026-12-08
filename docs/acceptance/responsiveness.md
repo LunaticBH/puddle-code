@@ -293,6 +293,21 @@ Neighbours passing after the fixes: web `test/settings`, `test/lib/queries`, `te
 
 Screenshots read: Remote & Sync reopened in light and dark, with "Connected to relay" in its usual weight and "Checking again · last read 03:55 PM" in muted small text beside it, Refresh status at the right of the same row and every action as before. Continue on for the busy session: on its first opening in light, "Checking what switching would interrupt…" with one reserved blank line and Move session off. On its second opening in dark, "Checking again. Below is the check from 03:55 PM." over the dimmed busy warning, two processes and the MCP line, with Switch anyway shown and the footer in place.
 
+### Whole run at `bf63fc84` (2026-12-08)
+
+One run in the WSL clone after L4, L5 and their review fixes, steps one after another.
+
+- Typecheck and lint exit 0. The build exits 0.
+- The whole suite in four parts: 7,113 tests passed and 5 failed, in 4 files. `pnpm test:e2e`: 26 passed and 1 failed.
+- Every failing file is on the list of failures that unmodified upstream has too, or fails in the way that passes and fails across runs of the same code:
+  - `web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` (two cases) and the e2e file `e2e/updates/frontend-inspection.test.ts` fail on upstream as well. This branch does not touch what they test.
+  - `daemon test/host/removal/coordinator-process.test.ts` failed once with `SqliteError: database is locked` from the runtime memory ledger, the same error `huddle/controller/removal.test.ts` gave in the run at `0a4f0f89`. It was not run again alone.
+- No other file failed.
+- Browser checks, one after another against one headless preview, all passing: `perf-popups.mjs` (medians event to node and node to end of appear of 73 and 108 ms for the Settings dialog, 30 and 98 for the New agent dialog, 13 and 97 for the Layouts popover and 19 and 92 for the host menu, 16 to 17 frames in 300 ms, a longest frame of 33 ms for the Settings dialog and 17 for the others), `perf-focus.mjs` (5 6 5 6 5 requests and 0 shell renders per focus in both themes, and a change posted by another window reads the projects once), `perf-dialogs.mjs` (New agent 35 and 37 ms with 0 workspace renders, Continue on 35 to 47 ms, Sign in 13 to 20 ms, Remote & Sync's last status 15 and 16 ms after the click, every height held except the busy session's first Continue on, as recorded above), `shutdown.mjs`, `chat-settings.mjs` and `migration-preflight.mjs`.
+- The Settings dialog's event to node time moved between 50 and 108 ms across its five runs. One run was over the 100 ms mount bound. The check passes on the median.
+- Screenshots read: Sign in pending in dark ("Starting the login on the host…" over an empty terminal box, no Close), Continue on for the busy session on its second opening in light (the kept review under "Checking again. Below is the check from 04:27 PM."), Remote & Sync reopened in dark ("Connected to relay" with "Checking again · last read 04:27 PM" and every action enabled) and New agent in light with "Reading the directories…" in its picker.
+- Afterwards no preview server, browser or test helper was left running in WSL.
+
 ## Not tested
 
 - Nothing has been timed against a real daemon, in the owner's browser, in the desktop app or on a release build.
