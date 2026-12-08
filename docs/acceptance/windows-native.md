@@ -2645,3 +2645,55 @@ meant to run there. The unrecorded shared failure and the two git trigger failur
 not explained. No real installer uses the primitives yet.
 
 Manual steps left: none of its own. S4-9 must hold the lock and publish selectors for real.
+
+#### Review of S4-5
+
+An independent review of `0a88c607..7a65f384` reported four findings. All four were real and are
+fixed in shared `installation/windows/selector.ts`, the daemon's `installation/lock.ts`,
+`runtime/lifecycle/release.ts` and `host/installation/entry.ts`.
+
+- Fixed: case-dependent selector comparison. Node's JS `realpathSync` keeps a junction's stored
+  target text and the caller's spelling of plain directories (measured here: a junction stored
+  as `c:\users\…` resolves to `c:\users\…` while the versions directory resolves to
+  `C:\Users\…`), so a selector published with one spelling of home was refused as "its target
+  is a link" when read with another. The selector code now resolves through
+  `realpathSync.native` (GetFinalPathNameByHandle: on-disk case, long names), returns that
+  canonical path and writes junction targets from the canonical `bin\versions`. `release.ts`
+  canonicalises `versions` the same way on Windows, and `entry.ts` compares the selector with
+  the canonical `release_path`. New cases: an NTFS case that publishes under a lower-cased home
+  and reads both selectors under three spellings, an in-memory case for the published spelling,
+  and a daemon `installed-release` case resolving a junction that spells home in lower case.
+- Fixed: `readSelector` retried only ENOENT. EPERM, EACCES and EBUSY (a delete-pending junction,
+  or one a scanner holds) are now retried within the same three 50 ms retries and, when they
+  persist, refused as a `WindowsSelectorError` with the new code `unavailable` carrying the
+  errno as its cause, never the raw error. One in-memory case per code.
+- Fixed: synchronous waits on the daemon loop. `acquireInstallationLockFor` now makes one
+  attempt by default, refusing a held lock at once as flock's non-blocking lock does on POSIX;
+  an installer that may wait passes its own attempts. `readSelector` reads a selector that is
+  missing, with no `.new-` leftover between two checks of it, as `absent` at once and waits only
+  while a change is under way. New cases: the daemon lock refuses without a wait (and waits only
+  when asked), an in-memory and an NTFS case read a settled missing selector with no wait, and
+  the in-memory change-in-progress case now models a real leftover.
+- Fixed: a failed rename after the old junction was removed left no selector until a later lock.
+  `publishSelector` now runs `repairSelectors` while it still holds the lock and then rethrows
+  the rename's error; a repair that fails too is left to the next acquisition, which reports it.
+  New in-memory cases restore the selection before the throw. The existing crash-after-removal
+  cases now fail the repair's rename too, so they still model a process that died between the
+  steps.
+
+Every new case failed before the fix (twelve shared cases across both files, two daemon cases).
+PROTOCOL.md's "Private Windows installation records" describes the new behaviour. No wire change.
+
+Left to later packages (plan Deviations, 2026-12-07, S4-5 review): shared
+`installation/workers.ts` (`updateWorkerExecutables`) still compares JS real paths, so S4-8,
+which brings `--start-daemon` to Windows, must canonicalise it the same way.
+
+Run on Windows after the fix: typecheck and lint pass (build not needed: no CLI, connector or
+build script change). The shared tests pass (58 files, 511 passed, 16 skipped). The daemon gate
+passed in three parts: 113 files and 847 tests, 112 files and 983 tests, 112 files and 812
+tests, with no failure. The connector list passed (10 files, 52 tests). The CLI list's first part
+passed (25 files, 225 tests). Its second part failed at its first run in `host/updates/frontend`
+and `installation/host/upgrade` (one test each; the error lines were not kept), passed when run
+again (24 files, 211 tests), and both files passed alone three times (43 tests). Neither file
+imports the changed code. No test process was left running, and the window watcher's log still
+holds only its first line, so no window appeared during these runs.
