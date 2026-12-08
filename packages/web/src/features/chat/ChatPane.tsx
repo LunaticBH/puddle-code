@@ -625,6 +625,11 @@ export function ChatPane({
               session={session}
               entries={snapshot.entries}
               tailLastAt={snapshot.tail?.last_at ?? null}
+              input={{
+                guard: composer.guard?.state ?? null,
+                pendingMessages: composer.pending.pending.length,
+                read: composer.readGuard,
+              }}
             />
           </div>
         </div>

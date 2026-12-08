@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   sessionRuntimeInspectionSchema,
@@ -37,6 +38,13 @@ export interface RuntimeDialogPurpose {
   action: string;
   /** Why the restart is not offered now, such as a turn in progress. */
   blocked: string | null;
+  /**
+   * A fresh check immediately before the restart is sent: a refusal in fixed
+   * wording, or null. Must not throw. Nothing is sent after a refusal.
+   */
+  check?: () => Promise<string | null>;
+  /** The restart passed its check and is about to be sent, once. */
+  onSending?: () => void;
   /** The replacement was observed. */
   onRestarted: (session: Session) => void;
 }
@@ -81,6 +89,41 @@ export function RuntimeDialog({
   });
   const data = query.data;
   const ready = data?.restart.available ? data.restart.fingerprint : null;
+  // The purpose's check runs before anything is sent, and the dialog may close during it.
+  const [checking, setChecking] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const live = useRef({ mounted: true, checking: false });
+  useEffect(() => {
+    const state = live.current;
+    state.mounted = true;
+    return () => {
+      state.mounted = false;
+    };
+  }, []);
+  const send = async (fingerprint: string) => {
+    const state = live.current;
+    if (state.checking || client.isMutating({ mutationKey: key })) return;
+    setRefusal(null);
+    if (purpose?.check) {
+      state.checking = true;
+      setChecking(true);
+      let refused: string | null;
+      try {
+        refused = await purpose.check();
+      } finally {
+        state.checking = false;
+        if (state.mounted) setChecking(false);
+      }
+      if (!state.mounted) return;
+      if (refused !== null) {
+        setRefusal(refused);
+        return;
+      }
+      if (client.isMutating({ mutationKey: key })) return;
+    }
+    purpose?.onSending?.();
+    restart.mutate(fingerprint);
+  };
   return (
     <Dialog
       open
@@ -162,9 +205,9 @@ export function RuntimeDialog({
             was not repeated.
           </p>
         )}
-        {ready && purpose?.blocked && !restart.isSuccess && (
+        {ready && (purpose?.blocked ?? refusal) && !restart.isSuccess && (
           <p role="status" data-runtime-blocked className="text-sm text-fg-muted">
-            {purpose.blocked}
+            {purpose?.blocked ?? refusal}
           </p>
         )}
         {restart.isSuccess && (
@@ -178,7 +221,7 @@ export function RuntimeDialog({
           </Button>
           <Button
             variant="ghost"
-            disabled={query.isFetching || restart.isPending}
+            disabled={query.isFetching || restart.isPending || checking}
             onClick={() => void query.refetch({ cancelRefetch: false })}
           >
             Refresh
@@ -188,11 +231,13 @@ export function RuntimeDialog({
               variant="danger"
               data-runtime-restart
               disabled={
-                query.isFetching || query.isError || restart.isPending || !!purpose?.blocked
+                query.isFetching ||
+                query.isError ||
+                restart.isPending ||
+                checking ||
+                !!purpose?.blocked
               }
-              onClick={() => {
-                if (!client.isMutating({ mutationKey: key })) restart.mutate(ready);
-              }}
+              onClick={() => void send(ready)}
             >
               {restart.isPending
                 ? 'Restarting…'

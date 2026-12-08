@@ -7,8 +7,10 @@ import { chromium } from '@playwright/test';
 // is stored with one PUT and nothing is typed into the terminal, Apply shows only for a change made
 // while Claude is live, is disabled while Claude runs, and runs the runtime inspection and then the
 // restart with that inspection's fingerprint. After the Apply, a first reply from another model
-// shows the mismatch notice. On a selected runtime release without launchOptions the pickers are
-// read-only with "Update the runtime to choose a model", and Use defaults clears the stored choice.
+// shows the mismatch notice. A restart with no observed outcome is sent once and leaves Apply with
+// a note until the session is seen stopped. On a selected runtime release without launchOptions
+// the pickers are read-only with "Update the runtime to choose a model", and Use defaults clears
+// the stored choice.
 // Synthetic data only. Set SCREENSHOT_DIR to keep pictures in light and dark at desktop and phone
 // widths.
 const browser = await chromium.launch({ headless: true });
@@ -135,6 +137,41 @@ try {
   }
   await header.locator('[data-chat-mismatch-dismiss]').click();
   await mismatch.waitFor({ state: 'detached' });
+
+  // A restart with no observed outcome is never sent again. Apply stays, with a note that the
+  // choice may already be in effect, until the session is seen stopped and resumes with it.
+  await model.click();
+  await page.locator('[data-chat-model-option="opus"]').click();
+  await apply.waitFor();
+  await call('failRestart');
+  await apply.click();
+  await restart.waitFor();
+  await restart.click();
+  await page.getByRole('dialog').getByRole('alert').waitFor();
+  const restarts = (await call('requests')).filter(
+    (request) => request.method === 'POST' && request.path === `${RUNTIME}/restart`,
+  );
+  assert.equal(restarts.length, 2, 'The failed restart was sent once');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  assert.equal(await apply.count(), 1, 'Apply stays offered');
+  assert.match(
+    await header.locator('[data-chat-header-note]').textContent(),
+    /The last restart may already have applied this choice\./,
+  );
+  for (const theme of ['light', 'dark']) {
+    await call('theme', theme);
+    await shot(page, `chat-settings-uncertain-desktop-${theme}`);
+  }
+  await call('update', { status: 'exited' });
+  await apply.waitFor({ state: 'detached' });
+  assert.equal(await header.locator('[data-chat-header-note]').count(), 0, 'Settled by the stop');
+  await call('update', { status: 'waiting_input' });
+  assert.equal(
+    (await call('requests')).filter((request) => request.path === `${RUNTIME}/restart`).length,
+    2,
+    'Nothing was resent',
+  );
 
   // Another model name, typed in place and checked before it is sent.
   await model.click();

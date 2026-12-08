@@ -24,7 +24,8 @@ import '../../src/styles/app.css';
  * to the agent settings and runtime routes and every terminal write in order,
  * `reply` queues the settings route's next PUT replies, `reply` with a status
  * refuses one, `append` adds an assistant reply and `update` changes the
- * session as a status broadcast would. `?old` stands for a selected runtime
+ * session as a status broadcast would. `failRestart` makes the next restart
+ * end with no observed outcome. `?old` stands for a selected runtime
  * release without `launchOptions: 1`, with a choice already stored.
  */
 
@@ -41,6 +42,7 @@ const catalogue = {
 type Logged = { method: string; path: string; body?: unknown };
 const requests: Logged[] = [];
 const replies: Array<{ status: number; code: string }> = [];
+const restartFailures: number[] = [];
 
 const entries: TranscriptEntry[] = [
   chatEntry.user('su0', 0, 'Summarise the design notes.'),
@@ -67,6 +69,7 @@ function ChatSettingsFixture({ initial }: { initial: Session }) {
         setSession((current) => ({ ...current, last_activity_at: new Date().toISOString() }));
       },
       reply: (status: number, code: string) => replies.push({ status, code }),
+      failRestart: () => restartFailures.push(1),
       requests: () => requests.map((request) => ({ ...request })),
     },
   });
@@ -122,7 +125,15 @@ export function mountChatSettingsFixture() {
           installed: { version: '0.4.1', protocol: { major: 1, minor: 2 } },
           restart: { available: true, fingerprint: FINGERPRINT },
         });
-      if (route === `${base}/runtime/restart` && method === 'POST') return Response.json(session);
+      if (route === `${base}/runtime/restart` && method === 'POST') {
+        // A restart whose outcome the browser never learns, as after a lost reply.
+        if (restartFailures.shift())
+          return Response.json(
+            { error: { code: 'runtime_unavailable', message: 'Fixture refusal' } },
+            { status: 502 },
+          );
+        return Response.json(session);
+      }
       if (method !== 'GET') throw new Error(`Settings fixture sends no ${method} ${route}`);
       return previewRequest(method, path, body);
     },

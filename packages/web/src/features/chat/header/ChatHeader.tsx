@@ -9,20 +9,38 @@ import {
 import { RuntimeDialog } from '../../workspace/sessions/runtime/RuntimeDialog';
 import { ModelPicker } from './ModelPicker';
 import { EffortPicker } from './EffortPicker';
+import type { TuiDraft } from '../../terminal/ripple/tui-draft';
 import {
   AGENT_SETTINGS_TEXT,
   appliedCheck,
+  appliedIntent,
   applyAction,
-  applyFloor,
+  applyBlock,
+  applyHold,
+  applyNotes,
+  applyRefusal,
+  choiceStored,
   liveStatus,
   modelLabel,
   modelMatches,
   newestModel,
   pickerMode,
+  restartObserved,
+  restartSent,
   settingsFailure,
   type AppliedChoice,
 } from './agent-settings';
 import { useApplyRecord } from './use-apply-record';
+
+/** What is in Claude's input, from the chat's composer (C16a, C16b). */
+export interface ChatHeaderInput {
+  /** The draft guard's latest reading, null before one. */
+  guard: TuiDraft['state'] | null;
+  /** Messages the chat sent that the transcript does not show yet. */
+  pendingMessages: number;
+  /** A fresh reading of Claude's input, failing closed to `unknown`. */
+  read: () => Promise<TuiDraft>;
+}
 
 /**
  * The chat's model and effort (chat-mode C29, roadmap 3.12), at the top of
@@ -38,18 +56,23 @@ export function ChatHeader({
   session,
   entries,
   tailLastAt,
+  input,
 }: {
   session: Session;
   entries: readonly TranscriptEntry[];
   tailLastAt: string | null;
+  input: ChatHeaderInput;
 }) {
   const query = useAgentSettings(session, true);
   const update = useUpdateAgentSettings(session);
   const { record, update: setRecord } = useApplyRecord(session.id, session.status);
   const [message, setMessage] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
-  // What the Apply compares with: the newest record when the dialog opened.
+  // What the Apply compares with, taken when the restart is sent.
   const applyFrom = useRef<AppliedChoice | null>(null);
+  // The latest values for the dialog's check and send, which await a fresh reading.
+  const latest = useRef({ input, entries, tailLastAt, model: query.data?.model ?? null });
+  latest.current = { input, entries, tailLastAt, model: query.data?.model ?? null };
   const settings = query.data;
   const check = record.applied ? appliedCheck(record.applied, entries) : null;
   const matched = check?.state === 'match';
@@ -69,14 +92,16 @@ export function ChatHeader({
     const live = liveStatus(session.status);
     update.mutate(request, {
       onSuccess: () => {
-        if (live) setRecord((current) => ({ ...current, pending: true }));
+        if (live) setRecord(choiceStored);
         else setMessage(AGENT_SETTINGS_TEXT.onResume);
       },
       onError: (error) => setMessage(settingsFailure(error)),
     });
   };
 
-  const action = applyAction({ pending: record.pending, status: session.status });
+  const hold = applyHold(input.guard, input.pendingMessages);
+  const action = applyAction({ pending: record.pending, status: session.status, hold });
+  const blocked = applyBlock(session.status, hold);
   const observed = newestModel(entries);
   const mismatch = check?.state === 'mismatch' ? check.observed : null;
   // The model Claude answered with, beside a choice it does not match (3.12).
@@ -88,7 +113,8 @@ export function ChatHeader({
       : null;
   const notes: string[] = [];
   if (mode === 'read-only') notes.push(AGENT_SETTINGS_TEXT.outdated);
-  if (action === 'wait') notes.push(AGENT_SETTINGS_TEXT.applyWait);
+  if (action === 'wait' && blocked !== null) notes.push(blocked);
+  notes.push(...applyNotes(record));
   if (message !== null) notes.push(message);
   const stored = settings.model !== null || settings.effort !== null;
 
@@ -131,19 +157,15 @@ export function ChatHeader({
             data-chat-apply
             disabled={action === 'wait' || busy}
             title={
-              action === 'wait' ? AGENT_SETTINGS_TEXT.applyWait : AGENT_SETTINGS_TEXT.applyTitle
+              action === 'wait'
+                ? (blocked ?? AGENT_SETTINGS_TEXT.applyWait)
+                : AGENT_SETTINGS_TEXT.applyTitle
             }
             className={cn(
               textAction,
               'disabled:cursor-default disabled:opacity-50 pointer-coarse:min-h-8',
             )}
-            onClick={() => {
-              applyFrom.current = {
-                floor: applyFloor(entries, tailLastAt),
-                model: settings.model,
-              };
-              setApplying(true);
-            }}
+            onClick={() => setApplying(true)}
           >
             {AGENT_SETTINGS_TEXT.apply}
           </button>
@@ -193,11 +215,19 @@ export function ChatHeader({
             title: AGENT_SETTINGS_TEXT.applyDialogTitle,
             description: AGENT_SETTINGS_TEXT.applyDialogDescription,
             action: AGENT_SETTINGS_TEXT.applyDialogAction,
-            blocked:
-              session.status === 'running' || session.status === 'starting'
-                ? AGENT_SETTINGS_TEXT.applyWait
-                : null,
-            onRestarted: () => setRecord(() => ({ pending: false, applied: applyFrom.current })),
+            blocked,
+            // The header's reading may predate text typed since in the terminal.
+            check: async () => {
+              const fresh = await latest.current.input.read();
+              return applyRefusal(fresh, latest.current.input.pendingMessages);
+            },
+            // Recorded before the send, so a failure or a lost reply leaves a note.
+            onSending: () => {
+              const now = latest.current;
+              applyFrom.current = appliedIntent(now.entries, now.tailLastAt, now.model);
+              setRecord((current) => restartSent(current, applyFrom.current));
+            },
+            onRestarted: () => setRecord(() => restartObserved(applyFrom.current)),
           }}
         />
       ) : null}

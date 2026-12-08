@@ -4,10 +4,17 @@ import { chatEntry as e, fixtureAt } from '../../../src/dev/preview/chat';
 import { ApiError } from '../../../src/lib/transport/api';
 import {
   AGENT_SETTINGS_TEXT,
+  EMPTY_APPLY_RECORD,
   appliedCheck,
+  appliedIntent,
   applyAction,
+  applyBlock,
   applyFloor,
+  applyHold,
+  applyNotes,
+  applyRefusal,
   chatAgentSettings,
+  choiceStored,
   effortLabel,
   loadApplyRecord,
   modelLabel,
@@ -15,6 +22,8 @@ import {
   newestModel,
   observeApplyStatus,
   pickerMode,
+  restartObserved,
+  restartSent,
   resumeRefusal,
   settingsFailure,
   storeApplyRecord,
@@ -109,9 +118,13 @@ describe('Apply', () => {
   });
 
   it('forgets a pending change once the session stops, since the resume applies it', () => {
-    const record: ApplyRecord = { pending: true, applied: null };
+    const record: ApplyRecord = { pending: true, uncertain: false, applied: null };
     expect(observeApplyStatus(record, 'running')).toBe(record);
-    expect(observeApplyStatus(record, 'exited')).toEqual({ pending: false, applied: null });
+    expect(observeApplyStatus(record, 'exited')).toEqual({
+      pending: false,
+      uncertain: false,
+      applied: null,
+    });
   });
 
   it('takes the floor from the newest record known at the Apply', () => {
@@ -128,7 +141,7 @@ describe('Apply', () => {
   it('compares the first assistant record after the Apply with the chosen model', () => {
     const floor = Date.parse(fixtureAt(10));
     const older = e.assistant('a1', 5, 'Before', 'm1', { model: 'claude-opus-4-1' });
-    const applied = { floor, model: 'sonnet' as const };
+    const applied = { floor, after: older.id, model: 'sonnet' as const };
     expect(appliedCheck(applied, [older])).toEqual({ state: 'waiting' });
     const synthetic = e.assistant('a2', 11, 'Error', 'm2', { model: '<synthetic>' });
     expect(appliedCheck(applied, [older, synthetic])).toEqual({ state: 'waiting' });
@@ -141,12 +154,80 @@ describe('Apply', () => {
     const same = e.assistant('a3', 12, 'After', 'm3', { model: 'claude-sonnet-4-5' });
     expect(appliedCheck(applied, [older, same])).toEqual({ state: 'match' });
     // The default has nothing to compare with.
-    expect(appliedCheck({ floor, model: null }, [older, other])).toEqual({ state: 'match' });
-    // With no floor every assistant record is new.
-    expect(appliedCheck({ floor: null, model: 'sonnet' }, [older])).toEqual({
+    expect(appliedCheck({ floor, after: null, model: null }, [older, other])).toEqual({
+      state: 'match',
+    });
+  });
+
+  it('never compares a record already loaded at the Apply when no time is known', () => {
+    const untimed = (id: string, seconds: number, model: string) =>
+      e.assistant(id, seconds, 'Reply', `m-${id}`, { model, at: null });
+    const older = untimed('a1', 5, 'claude-opus-4-1');
+    const intent = { floor: null, after: older.id, model: 'sonnet' as const };
+    // The oldest loaded reply was written before the Apply.
+    expect(appliedCheck(intent, [older])).toEqual({ state: 'waiting' });
+    const other = untimed('a2', 6, 'claude-opus-4-1');
+    expect(appliedCheck(intent, [older, other])).toEqual({
       state: 'mismatch',
       observed: 'claude-opus-4-1',
     });
+    const same = untimed('a2', 6, 'claude-sonnet-4-5');
+    expect(appliedCheck(intent, [older, same])).toEqual({ state: 'match' });
+    // The record the Apply saw last left the window: nothing is known to be new.
+    expect(appliedCheck(intent, [other])).toEqual({ state: 'waiting' });
+    // With nothing loaded and no time known, the Apply arms no check at all.
+    expect(appliedIntent([], null, 'sonnet')).toBeNull();
+    expect(appliedIntent([older], null, 'sonnet')).toEqual(intent);
+  });
+
+  it('records the newest loaded entry and the floor as the intent', () => {
+    const older = e.assistant('a1', 5, 'Before', 'm1', { model: 'claude-opus-4-1' });
+    expect(appliedIntent([older], null, 'opus')).toEqual({
+      floor: Date.parse(fixtureAt(5)),
+      after: older.id,
+      model: 'opus',
+    });
+  });
+
+  it('waits while Claude holds unsent text or a sent message has not shown yet', () => {
+    expect(applyHold('draft', 0)).toBe('draft');
+    expect(applyHold('idle', 1)).toBe('pending');
+    expect(applyHold('idle', 0)).toBeNull();
+    // Only text the guard can see holds Apply.
+    expect(applyHold('unknown', 0)).toBeNull();
+    expect(applyHold(null, 0)).toBeNull();
+    expect(applyAction({ pending: true, status: 'waiting_input', hold: 'draft' })).toBe('wait');
+    expect(applyAction({ pending: true, status: 'waiting_input', hold: 'pending' })).toBe('wait');
+    expect(applyAction({ pending: false, status: 'waiting_input', hold: 'draft' })).toBe('hidden');
+    expect(applyBlock('waiting_input', 'draft')).toBe(AGENT_SETTINGS_TEXT.applyWaitDraft);
+    expect(applyBlock('waiting_input', 'pending')).toBe(AGENT_SETTINGS_TEXT.applyWaitPending);
+    expect(applyBlock('running', 'draft')).toBe(AGENT_SETTINGS_TEXT.applyWait);
+    expect(applyBlock('waiting_input', null)).toBeNull();
+  });
+
+  it('checks a fresh reading before the restart, refusing a draft or a pending message', () => {
+    expect(applyRefusal({ state: 'draft', text: 'half typed' }, 0)).toBe(
+      AGENT_SETTINGS_TEXT.applyWaitDraft,
+    );
+    expect(applyRefusal({ state: 'idle' }, 2)).toBe(AGENT_SETTINGS_TEXT.applyWaitPending);
+    expect(applyRefusal({ state: 'idle' }, 0)).toBeNull();
+  });
+
+  it('records a restart before it is sent, keeps Apply with a note until it is observed', () => {
+    const intent = { floor: 10, after: 'a1', model: 'sonnet' as const };
+    const record: ApplyRecord = { pending: true, uncertain: false, applied: null };
+    const failed = restartSent(record, intent);
+    expect(failed).toEqual({ pending: true, uncertain: true, applied: intent });
+    expect(applyNotes(failed)).toEqual([AGENT_SETTINGS_TEXT.applyUncertain]);
+    expect(restartObserved(intent)).toEqual({ pending: false, uncertain: false, applied: intent });
+    // A session that stops resumes with its stored choice: nothing is uncertain any more.
+    expect(observeApplyStatus(failed, 'exited')).toEqual({
+      pending: false,
+      uncertain: false,
+      applied: intent,
+    });
+    // A new change starts again.
+    expect(choiceStored(failed)).toEqual({ pending: true, uncertain: false, applied: intent });
   });
 
   it('words the mismatch with both names', () => {
@@ -164,20 +245,25 @@ describe('the record in session storage', () => {
       setItem: (key: string, value: string) => void storage.set(key, value),
       removeItem: (key: string) => void storage.delete(key),
     };
-    const record: ApplyRecord = { pending: false, applied: { floor: 12, model: 'opus' } };
+    const record: ApplyRecord = {
+      pending: true,
+      uncertain: true,
+      applied: { floor: 12, after: 'a1', model: 'opus' },
+    };
     storeApplyRecord('s1', record, backing);
     expect(loadApplyRecord('s1', backing)).toEqual(record);
     for (const raw of [
       'nope',
       '{}',
       '{"pending":"yes"}',
-      '{"pending":true,"applied":{"model":"-p","floor":1}}',
+      '{"pending":true,"uncertain":false,"applied":{"model":"-p","floor":1,"after":null}}',
+      `{"pending":true,"uncertain":false,"applied":{"model":"opus","floor":1,"after":"${'x'.repeat(201)}"}}`,
     ]) {
       storage.set('puddle.chat.agent-settings:s2', raw);
-      expect(loadApplyRecord('s2', backing), raw).toEqual({ pending: false, applied: null });
+      expect(loadApplyRecord('s2', backing), raw).toEqual(EMPTY_APPLY_RECORD);
     }
     // An empty record leaves nothing behind.
-    storeApplyRecord('s1', { pending: false, applied: null }, backing);
+    storeApplyRecord('s1', EMPTY_APPLY_RECORD, backing);
     expect(storage.has('puddle.chat.agent-settings:s1')).toBe(false);
   });
 });

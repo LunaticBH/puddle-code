@@ -186,6 +186,8 @@ export function useChatComposer({
     gate,
     /** The draft guard's latest reading, for the activity's waiting row (C17). */
     guard,
+    /** A fresh guard reading, for the chat header's restart check (C29). */
+    readGuard: read,
     reason,
     problem: problem === 'empty' ? null : problem,
     canSend,

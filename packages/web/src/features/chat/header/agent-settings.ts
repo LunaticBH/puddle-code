@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   agentModelSchema,
   supportsApplicationFeature,
+  TRANSCRIPT_LIMITS,
   type AgentEffort,
   type AgentLaunchOptions,
   type AgentModel,
@@ -11,6 +12,7 @@ import {
 } from '@puddle/shared';
 import { ApiError } from '../../../lib/transport/api';
 import { browserScope } from '../../../lib/transport/browser-transport';
+import type { TuiDraft } from '../../terminal/ripple/tui-draft';
 
 /**
  * The chat header's model and effort (chat-mode C29, roadmap 3.12). The
@@ -45,6 +47,9 @@ export const AGENT_SETTINGS_TEXT = {
   apply: 'Apply now',
   applyTitle: 'Restart Claude with this model and effort',
   applyWait: 'Apply once Claude finishes this turn.',
+  applyWaitDraft: 'Apply once the text in Claude’s input is sent or cleared.',
+  applyWaitPending: 'Apply once your last message shows in the chat.',
+  applyUncertain: 'The last restart may already have applied this choice.',
   onResume: 'Used when the session resumes.',
   pending: 'Not applied yet.',
   saveFailed: 'The choice was not saved.',
@@ -145,20 +150,51 @@ export function applyFloor(
 export interface AppliedChoice {
   /** `applyFloor` at the Apply. */
   floor: number | null;
+  /** The newest entry loaded at the Apply, for records without a time. */
+  after: string | null;
   /** The model chosen at the Apply, null for the default. */
   model: AgentModel | null;
+}
+
+/**
+ * What an Apply compares with, taken when the restart is sent. Null when
+ * nothing was loaded and no time is known, since then no record can be shown
+ * to be newer than the Apply.
+ */
+export function appliedIntent(
+  entries: readonly TranscriptEntry[],
+  tailLastAt: string | null | undefined,
+  model: AgentModel | null,
+): AppliedChoice | null {
+  const floor = applyFloor(entries, tailLastAt);
+  const after = entries.at(-1)?.id ?? null;
+  if (floor === null && after === null) return null;
+  return { floor, after, model };
 }
 
 export type AppliedCheck =
   { state: 'waiting' } | { state: 'match' } | { state: 'mismatch'; observed: string };
 
-/** The first assistant record after an Apply, compared with the model it applied. */
+/**
+ * The first assistant record after an Apply, compared with the model it
+ * applied. Without a time it looks only past the entry that was newest at the
+ * Apply, and waits while that entry is not loaded, so a record already
+ * loaded at the Apply is never taken for its first reply.
+ */
 export function appliedCheck(
   applied: AppliedChoice,
   entries: readonly TranscriptEntry[],
 ): AppliedCheck {
   if (applied.model === null) return { state: 'match' };
-  for (const entry of entries) {
+  let start = 0;
+  if (applied.floor === null) {
+    if (applied.after === null) return { state: 'waiting' };
+    const index = entries.findIndex((entry) => entry.id === applied.after);
+    if (index < 0) return { state: 'waiting' };
+    start = index + 1;
+  }
+  for (let index = start; index < entries.length; index += 1) {
+    const entry = entries[index]!;
     const model = recordModel(entry);
     if (model === null) continue;
     const time = timeOf(entry.at);
@@ -171,18 +207,52 @@ export function appliedCheck(
 }
 
 /**
+ * What in Claude's input a restart would lose: text typed into it and not
+ * sent (the draft guard, C16a), or a message the chat sent that the
+ * transcript does not show yet. An unread screen (`unknown`, which is also
+ * what a window without the warm terminal reads) does not hold Apply: the
+ * restart types nothing into the screen, and the guard can protect only text
+ * it can see.
+ */
+export type ApplyHold = 'draft' | 'pending' | null;
+
+export function applyHold(guard: TuiDraft['state'] | null, pendingMessages: number): ApplyHold {
+  if (guard === 'draft') return 'draft';
+  return pendingMessages > 0 ? 'pending' : null;
+}
+
+/**
  * Whether Apply shows. Only a change made while Claude was live is pending.
- * A turn in progress makes it wait, since the restart would end it, and a
- * stopped session takes the choice when it resumes.
+ * A turn in progress makes it wait, since the restart would end it, and so
+ * does anything in Claude's input that the restart would drop. A stopped
+ * session takes the choice when it resumes.
  */
 export function applyAction(input: {
   pending: boolean;
   status: SessionStatus;
+  hold?: ApplyHold;
 }): 'hidden' | 'ready' | 'wait' | 'on-resume' {
   if (!input.pending) return 'hidden';
-  if (input.status === 'waiting_input') return 'ready';
+  if (input.status === 'waiting_input') return input.hold ? 'wait' : 'ready';
   if (input.status === 'running' || input.status === 'starting') return 'wait';
   return 'on-resume';
+}
+
+/** Why the restart is not offered now, or null. */
+export function applyBlock(status: SessionStatus, hold: ApplyHold): string | null {
+  if (status === 'running' || status === 'starting') return AGENT_SETTINGS_TEXT.applyWait;
+  if (hold === 'draft') return AGENT_SETTINGS_TEXT.applyWaitDraft;
+  if (hold === 'pending') return AGENT_SETTINGS_TEXT.applyWaitPending;
+  return null;
+}
+
+/**
+ * The check the restart makes immediately before it is sent, on a fresh
+ * reading of Claude's input. The header's own reading may be older than text
+ * typed since in the terminal.
+ */
+export function applyRefusal(fresh: TuiDraft, pendingMessages: number): string | null {
+  return applyBlock('waiting_input', applyHold(fresh.state, pendingMessages));
 }
 
 /** Whether a stored choice change still needs Apply to reach a live Claude. */
@@ -190,25 +260,65 @@ export function liveStatus(status: SessionStatus): boolean {
   return status === 'running' || status === 'starting' || status === 'waiting_input';
 }
 
-/** The window's record per session: a change not yet applied, and the last Apply. */
+/**
+ * The window's record per session: a change not yet applied, whether a
+ * restart for it was sent with no observed outcome, and the last Apply.
+ */
 export interface ApplyRecord {
   pending: boolean;
+  uncertain: boolean;
   applied: AppliedChoice | null;
 }
 
-export const EMPTY_APPLY_RECORD: ApplyRecord = Object.freeze({ pending: false, applied: null });
+export const EMPTY_APPLY_RECORD: ApplyRecord = Object.freeze({
+  pending: false,
+  uncertain: false,
+  applied: null,
+});
 
 /** A session that stopped resumes with its stored choice, so nothing is pending any more. */
 export function observeApplyStatus(record: ApplyRecord, status: SessionStatus): ApplyRecord {
-  if (!record.pending || liveStatus(status)) return record;
-  return { ...record, pending: false };
+  if ((!record.pending && !record.uncertain) || liveStatus(status)) return record;
+  return { ...record, pending: false, uncertain: false };
+}
+
+/** A change was stored while Claude is live: it needs its own Apply. */
+export function choiceStored(record: ApplyRecord): ApplyRecord {
+  return { ...record, pending: true, uncertain: false };
+}
+
+/** The replacement was observed. */
+export function restartObserved(intent: AppliedChoice | null): ApplyRecord {
+  return { pending: false, uncertain: false, applied: intent };
+}
+
+/**
+ * The restart is about to be sent, recorded first. Until the replacement is
+ * observed its outcome is unknown: a failure or a lost reply may follow a
+ * stop or a replacement, so the choice may already be in effect. Apply then
+ * stays offered with a note, and the check is armed so a first reply from
+ * another model is still called out. A session seen stopped in between
+ * resumes with the stored choice, which `observeApplyStatus` settles.
+ */
+export function restartSent(record: ApplyRecord, intent: AppliedChoice | null): ApplyRecord {
+  return { ...record, uncertain: true, applied: intent };
+}
+
+/** Notes the record adds below the pickers. */
+export function applyNotes(record: ApplyRecord): string[] {
+  return record.pending && record.uncertain ? [AGENT_SETTINGS_TEXT.applyUncertain] : [];
 }
 
 const applyRecordSchema = z
   .object({
     pending: z.boolean(),
+    uncertain: z.boolean(),
     applied: z
-      .object({ floor: z.number().nullable(), model: agentModelSchema.nullable() })
+      .object({
+        floor: z.number().nullable(),
+        after: z.string().min(1).max(TRANSCRIPT_LIMITS.idChars).nullable(),
+        model: agentModelSchema.nullable(),
+      })
       .strict()
       .nullable(),
   })
@@ -232,7 +342,8 @@ export function loadApplyRecord(session: string, storage?: StorageLike): ApplyRe
 export function storeApplyRecord(session: string, record: ApplyRecord, storage?: StorageLike) {
   try {
     const backing = storage ?? sessionStorage;
-    if (!record.pending && record.applied === null) backing.removeItem(applyRecordKey(session));
+    if (!record.pending && !record.uncertain && record.applied === null)
+      backing.removeItem(applyRecordKey(session));
     else backing.setItem(applyRecordKey(session), JSON.stringify(record));
   } catch {
     /* The header on screen still holds it. */
