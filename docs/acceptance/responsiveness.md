@@ -7,7 +7,7 @@ The plan is `docs/roadmap/responsiveness.md`. This file records what was built, 
 | package | state | notes |
 | --- | --- | --- |
 | L1 overlay paint and motion | built, review fixes in, checked in the preview | not timed in a real browser or a release build |
-| L2 account usage answers at once | built, checked in tests and the preview | protocol 28.56. Continue target selection still waits on the probe (see the roadmap's Deviations) |
+| L2 account usage answers at once | built, checked in tests and the preview, review fixes applied | protocol 28.56. Continue target selection still waits on the probe (see the roadmap's Deviations) |
 | L3 one login check per account | not started | |
 | L4 focus and the shell | not started | |
 | L5 dialogs that open at once | not started | |
@@ -115,10 +115,22 @@ Screenshots read, light and dark: before the values arrive, the logged-in row sh
 
 Neighbours rerun and passing: daemon `accounts-routes`, `parity-routes`, `claude-parity`, `claude-usage-cli`, `terminal-agent-monitor`, `claude-code.test`, `app.test`, `agent-not-installed`, `db.test`, `auto-continue` and `integration/e2e.test.ts`. Connector `authority`. Shared `api`. Web `parity-queries`. `S typecheck` and `S lint` exit 0.
 
+### L2 review fixes (2026-12-08)
+
+Four findings from an independent review, all fixed with a test that failed first where the behaviour is testable.
+
+- Stale windows read as `current`. With the retention floor unconfirmed no refresh starts, and windows read hours before came back as `current`. The state is now `current` only within the time to live. A new route case breaks the floor, advances the injected clock 60 s and gets `unavailable` with the old windows and their `captured_at`. It read `current` before the fix. The popover's hover for kept windows now says "not read again since" in place of "the last read failed".
+- A second probe beside the first. `BackgroundRefresh.clear` dropped the running entry while the `claude` process ran on, so a read right after a login change started another. A cleared run now drains: the key's next run waits for it, and a waiting run cleared in turn never starts. Two new cases in `background-refresh.test.ts` failed before the fix (the second run started at once).
+- The budget case timed a real 100 ms wait. The first wait is now an option, set to 0 in the hand adapter cases, and two cases with fake timers check the 100 ms cap and a scan that ends inside it.
+- A login that keeps the flag true kept the old windows. `setLoggedIn` now says whether the flag changed, and a login PTY that exits zero with an unchanged, confirmed login reports `loginRenewed`, which the daemon handles as a changed login. Three new cases in `test/agents/accounts/observations.test.ts`, the first failing before the fix. Startup checks and failed logins report nothing.
+
+The kept budget case after the fixes: 31 12 12 12 12 12 12 12 12 11 ms for the ten reads, one probe. `profile-usage.mjs` measured the popover at 378, 378 and 378 px in light and in dark. Screenshots read: "Reading usage" in the reserved lines before, the token totals, context bar and three window bars after, "Add account" at the same height. Rerun and passing: daemon `background-refresh`, `usage-refresh`, `account-usage-route`, `accounts-routes`, `observations`, `db.test`, `agent-not-installed`, `claude-parity` and `usage-access`. Shared `account-usage`. Web `usage-row`. `S typecheck` and `S lint` exit 0.
+
 ## Not tested
 
 - Nothing has been timed against a real daemon, in the owner's browser, in the desktop app or on a release build.
 - L1: the remote app was not looked at. The whole `test:preview` chain was not run: it stops at `browser.mjs`, its first script after `perf-popups.mjs`, as it did before L1 (see the roadmap's Deviations). The cause of the Settings dialog's occasional dropped frame was not found. The host accent in the chat screenshots was applied with the app's own palette function in the fixtures, not through the host settings.
 - L2: no real `claude` was run, so the probe's output and timing against a real account were not seen. The account change event was sent by the fixture, not by a daemon over a socket. The Settings accounts rows were not changed: they show the parity report (L3), not the usage query, which only the profile popover reads. The remote app does not read account usage, as the route stays denied to remote leases.
+- L2 review fixes: the `loginRenewed` wiring in `daemon.ts` is not covered by a test, only the observation that reports it and the handler it reuses. A same-subscription re-login was not run with a real `claude`. The drained probe was checked with the provider-neutral cache, not with a real `claude` process.
 - The owner's report came from a machine with about 88 percent of its memory committed. That state was not reproduced for the baseline, which ran on a quiet machine.
 - Whether the lag the owner saw came mostly from the dialog paint, from the reads that wait on `claude`, or from the machine is not known. The baseline shows the first two are real. It does not rank them on his machine.

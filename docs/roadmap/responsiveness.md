@@ -193,3 +193,9 @@ Since everything keeps running after a close, L8 carries more weight than when t
 - A row reserves its lines before the reply as if the agent reports everything. An agent with no history, live signal or windows, or a host before 28.56, gives those lines back when its first reply lands, so that row shrinks once. Claude rows, the case the owner saw, keep one height.
 - The plan said the Settings accounts rows keep a fixed height too. Those rows show the parity report, not the usage query, and only the profile popover reads account usage. Their height belongs to L3.
 - `h-4` is 18 px in the preview's token scale, not 16. The browser check asserts the usage lines share one height rather than a fixed pixel count.
+
+**2026-12-08, L2 review fixes.**
+
+- `subscription_state: 'unavailable'` also covers windows past their time to live that no read could replace (the retention floor unconfirmed). The first build called those `current`. No new enum value was added: the windows still come with `captured_at`, which says how old they are.
+- Clearing a usage cache key does not stop a probe in flight. The key's next probe waits for it to exit instead, so one probe per account holds across a login change. Aborting the child was not chosen, as a killed `claude -p` mid-run is a new behaviour for the agent.
+- A login PTY that exits zero with the account still logged in is handled as a changed login. History totals are not cleared on a login: they come from the config directory's transcripts, which a login does not change.
