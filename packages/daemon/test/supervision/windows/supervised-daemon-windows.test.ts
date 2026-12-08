@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
   copyFileSync,
@@ -5,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -23,7 +25,13 @@ import {
 } from '@puddle/shared';
 import { HostControlClient, homeHostProof } from '@puddle/shared/node/host-control';
 import { ipcPath, readPrivateJson, secret } from '@puddle/shared/node';
-import { findExecutable, isPidAlive, supervisorServiceRequest } from '@puddle/shared/node/platform';
+import {
+  daemonEnvironment,
+  findExecutable,
+  isPidAlive,
+  setEnv,
+  supervisorServiceRequest,
+} from '@puddle/shared/node/platform';
 import { readRuntimeJson, runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 import { RuntimeClient } from '../../../src/runtime/transport/client.js';
 import { OWNER_PROCESS_FILE } from '../../../src/supervision/windows/owners.js';
@@ -62,7 +70,10 @@ import {
  * host pipe; `stop-daemon` stops it gracefully; a daemon ended by
  * `taskkill /F` is restarted and adopts the terminal owner; a supervisor
  * restart stops and restarts the daemon, which adopts the owner again; and
- * the supervisor's `shutdown` leaves the owner running.
+ * the supervisor's `shutdown` leaves the owner running. A supervisor ended by
+ * its pid takes its daemon with it (libuv's kill-on-close job), and a daemon
+ * that runs without a supervisor is adopted by the next one, never started
+ * beside.
  */
 describe.skipIf(process.platform !== 'win32')('the supervisor parents a real daemon', () => {
   const homes: string[] = [];
@@ -357,4 +368,73 @@ describe.skipIf(process.platform !== 'win32')('the supervisor parents a real dae
     expect(isPidAlive(third.pid)).toBe(false);
     expect(isPidAlive(ownerPid)).toBe(true);
   }, 420_000);
+
+  it('ends its daemon when it is ended, and adopts a daemon that runs without a supervisor', async () => {
+    const f = home();
+    // A supervisor ended by its pid takes its daemon with it: libuv's kill-on-close job.
+    const first = startSupervisor(f.home, 'breakaway-ok', environment());
+    await waitForSupervisor(f.home, first);
+    const ready = await daemonReady(f.home);
+    const supervisorPid = (await ask(f.home, 'status')).pid;
+    await forceKill(supervisorPid);
+    await waitForExit(supervisorPid);
+    await waitForExit(ready.pid);
+
+    // A daemon started as the supervisor starts one, but by no supervisor.
+    const generation = realpathSync.native(join(f.home, 'bin', 'versions', '0.0.0-test~s47'));
+    const env = daemonEnvironment(environment(), f.home);
+    setEnv(env, 'PUDDLE_HOME', f.home, 'win32');
+    const orphan = spawn(
+      join(generation, 'bin', 'node.exe'),
+      [join(generation, 'daemon', 'puddled.mjs')],
+      { detached: true, windowsHide: true, stdio: 'ignore', cwd: f.home, env },
+    );
+    orphan.unref();
+    const orphanPid = orphan.pid!;
+    try {
+      await waitUntil(
+        () => {
+          try {
+            return (
+              (readRuntimeJson(join(f.home, 'test-daemon-ready.json')) as Ready).pid === orphanPid
+            );
+          } catch {
+            return false;
+          }
+        },
+        90_000,
+        'the unsupervised daemon',
+      );
+      const next = startSupervisor(f.home, 'breakaway-ok', environment());
+      await waitForSupervisor(f.home, next);
+      await waitUntil(
+        async () => (await services(f.home)).daemon.state === 'running',
+        60_000,
+        'the adopted daemon',
+      );
+      expect((await services(f.home)).daemon, supervisorLog(f.home)).toMatchObject({
+        state: 'running',
+        pid: orphanPid,
+        restarts: 0,
+      });
+      expect(supervisorLog(f.home)).toMatch(
+        new RegExp(`adopted puddled \\(pid ${orphanPid}\\), which was already running`),
+      );
+      expect(supervisorLog(f.home)).not.toMatch(/exited 75/);
+      expect(
+        daemonProcessSchema.parse(readPrivateJson(join(f.home, DAEMON_PROCESS_FILE))),
+      ).toMatchObject({ pid: orphanPid, generation: '0.0.0-test~s47' });
+      // It is the supervisor's now: a stop goes through host control within the grace.
+      const stopped = await supervisorServiceRequest(f.home, 'stop-daemon');
+      expect(stopped, supervisorLog(f.home)).toMatchObject({
+        kind: 'proven',
+        reply: { outcome: 'accepted', daemon: { state: 'stopped', pid: null } },
+      });
+      expect(supervisorLog(f.home)).not.toMatch(/did not stop in time/);
+      expect(isPidAlive(orphanPid)).toBe(false);
+      expect(existsSync(join(f.home, DAEMON_PROCESS_FILE))).toBe(false);
+    } finally {
+      if (isPidAlive(orphanPid)) await forceKill(orphanPid);
+    }
+  }, 300_000);
 });

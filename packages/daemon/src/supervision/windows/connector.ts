@@ -54,11 +54,18 @@ export function connectorWanted(home: string): boolean {
 /**
  * Whether something serves the home's `remote` pipe (another connector
  * manager). Only a definite ENOENT says no: anything else, a pipe this
- * process may not open included, is taken as served.
+ * process may not open or a pipe name that cannot be made included, is
+ * taken as served.
  */
 export function connectorManagerPresent(home: string, timeoutMs = 2000): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = connect(ipcPath(home, 'remote'));
+    let socket: ReturnType<typeof connect>;
+    try {
+      socket = connect(ipcPath(home, 'remote'));
+    } catch {
+      resolve(true);
+      return;
+    }
     const settle = (present: boolean) => {
       clearTimeout(timer);
       socket.destroy();
@@ -98,13 +105,22 @@ export function windowsConnectorSpawner(
       closeSync(out);
     }
     const tree = childProcessTree(child, startedAt);
+    let started = false;
     const exited = new Promise<number | null>((resolve) => {
-      child.once('error', () => resolve(null));
       child.once('exit', (code) => resolve(code));
+      // Before 'spawn' an error means it never ran. After it, an error (a
+      // failed kill or IPC write, say) says nothing of an exit: only 'exit' does.
+      child.on('error', (error) => {
+        if (!started) resolve(null);
+        else options.log(`the connector (pid ${child.pid}): ${error.message}`);
+      });
     });
     const spawned = await new Promise<Error | null>((resolve) => {
       child.once('error', (error) => resolve(error));
-      child.once('spawn', () => resolve(null));
+      child.once('spawn', () => {
+        started = true;
+        resolve(null);
+      });
     });
     if (spawned !== null || child.pid === undefined) {
       throw new ServiceRefusal(`spawn failed: ${spawned?.message ?? 'no pid'}`, true);

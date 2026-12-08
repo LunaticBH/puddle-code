@@ -30,7 +30,9 @@ import type { ServiceOutcome, SupervisedService } from './service.js';
  * (service.ts, daemon.ts, connector.ts): it starts the daemon when it starts
  * (and the connector while remote access is supervised), restarts either
  * after an abnormal exit, and stops both on its own `shutdown`, while
- * owners still run on. It stays resident when its daemon exits. Version 1
+ * owners still run on. A daemon of the home that already runs is adopted
+ * rather than started beside (daemon.ts). It stays resident when its
+ * daemon exits. Version 1
  * requests are answered in the version 1 shape; without `services` only
  * version 1 is spoken. Nothing registers or starts it automatically yet
  * (S4-8).
@@ -120,11 +122,17 @@ export class WindowsSupervisor {
     const services = this.deps.services;
     if (services) {
       // As a unit starts its process: the daemon, and the connector while remote access is supervised.
-      void this.ready.then(async () => {
-        if (this.stopping) return;
-        await services.daemon.start();
-        if (!this.stopping && services.connectorWanted()) await services.connector.start();
-      });
+      void this.ready
+        .then(async () => {
+          if (this.stopping) return;
+          await services.daemon.start();
+          if (!this.stopping && services.connectorWanted()) await services.connector.start();
+        })
+        .catch((error: unknown) =>
+          this.deps.log(
+            `could not start the supervised services: ${error instanceof Error ? error.message : error}`,
+          ),
+        );
     }
     return this.done;
   }

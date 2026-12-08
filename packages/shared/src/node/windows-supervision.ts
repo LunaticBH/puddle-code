@@ -125,11 +125,38 @@ export type SupervisorServiceAnswer =
 const v2ReplySchema: z.ZodType<SupervisorResponseV2 | SupervisorError> =
   supervisorResponseV2Schema.or(supervisorErrorSchema);
 
+/** The default bound on a version 2 start, stop or `shutdown` (supervisorServiceTimeoutMs). */
+export const SUPERVISOR_SERVICE_MUTATION_MS = 60_000;
+
+/**
+ * How long a version 2 request waits for its answer unless told otherwise.
+ * A daemon or connector stop is answered only once the process has exited,
+ * which may take the supervisor's 20 s grace and 5 s more after it ends the
+ * process by its handle; a start queued behind such a stop waits for it as
+ * well. Those verbs, and `shutdown`, wait 60 s, still well inside the
+ * supervisor's own 120 s bound on an answer, so an answer that is merely slow
+ * is not reported `unavailable` (an uncertain reply a caller must not retry).
+ * Every other verb waits 5 s, as version 1 does.
+ */
+export function supervisorServiceTimeoutMs(t: SupervisorV2Verb): number {
+  switch (t) {
+    case 'start-daemon':
+    case 'stop-daemon':
+    case 'start-connector':
+    case 'stop-connector':
+    case 'shutdown':
+      return SUPERVISOR_SERVICE_MUTATION_MS;
+    default:
+      return 5000;
+  }
+}
+
 /**
  * One version 2 request (stage 4 plan, S4-7): the daemon and connector
  * verbs, or any version 1 verb asked in version 2 so that the answer carries
  * `daemon` and `connector`. A supervisor of contract version 1 answers it
- * with a proven `unsupported` error. `options.version` is ignored.
+ * with a proven `unsupported` error. `options.version` is ignored, and
+ * `options.timeoutMs` defaults per verb (supervisorServiceTimeoutMs).
  */
 export function supervisorServiceRequest(
   home: string,
@@ -140,7 +167,7 @@ export function supervisorServiceRequest(
     home,
     { v: SUPERVISOR_CONTRACT_V2, t, runtimeId: options.runtimeId },
     v2ReplySchema,
-    options,
+    { ...options, timeoutMs: options.timeoutMs ?? supervisorServiceTimeoutMs(t) },
   );
 }
 

@@ -2,6 +2,7 @@ import { appendFileSync, closeSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ipcPath, ipcProof, listenPrivate } from '@puddle/shared/node';
 import {
+  DAEMON_ALREADY_ACTIVE_EXIT,
   LOG_ROTATE_BYTES,
   openRotated,
   supervisorRequest,
@@ -15,7 +16,7 @@ import {
   connectorWanted,
   windowsConnectorSpawner,
 } from './connector.js';
-import { daemonExitIsClean, windowsDaemonSpawner } from './daemon.js';
+import { daemonExitIsClean, windowsDaemonAdopter, windowsDaemonSpawner } from './daemon.js';
 import { WindowsOwners } from './owners.js';
 import { SupervisedService } from './service.js';
 import { WindowsSupervisor } from './supervisor.js';
@@ -65,6 +66,9 @@ export async function runWindowsSupervisor(options: RunWindowsSupervisorOptions)
     name: 'puddled',
     log,
     spawn: windowsDaemonSpawner({ home, log }),
+    // A daemon that outlived an earlier supervisor is parented, never started beside.
+    adopt: windowsDaemonAdopter({ home, log }),
+    yielded: (code) => code === DAEMON_ALREADY_ACTIVE_EXIT,
     clean: daemonExitIsClean,
   });
   const connector = new SupervisedService({

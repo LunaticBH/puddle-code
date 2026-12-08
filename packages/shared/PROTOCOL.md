@@ -1817,7 +1817,13 @@ its backoff), `restarts` counts automatic restarts since the last explicit start
 `given_up` is set after ten failures in ten minutes and cleared by the next explicit
 start. `daemon` answers like `status`. The start and stop verbs answer `outcome`
 (`accepted`, `already` or `refused`, with a `message` for a refusal); a stop is answered
-once the process has exited, gracefully or by its handle after 20 s. A version 1 request
+once the process has exited, gracefully or by its handle after 20 s. A process that still
+runs 5 s after being ended by its handle is answered `refused` and stays `running`, never
+reported stopped. A start that must wait for another connector manager is answered
+`accepted` with a `message` saying it waits (`restarting` meanwhile), never `refused` and
+then started. `supervisorServiceRequest` waits 60 s by default for a start, a stop or
+`shutdown`, longer than a stop can take and inside the supervisor's own 120 s bound, and
+5 s for the other verbs. A version 1 request
 is still answered in the version 1 shape, without either field, and a version 1 request
 for a version 2 verb is answered `unsupported`, as before. A supervisor without daemon
 and connector supervision answers every version 2 request `unsupported`, so a client can
@@ -1829,9 +1835,20 @@ The supervisor starts the release `bin\current` selects (read with `readSelector
 starts, as a hidden child that is not detached, with `daemonEnvironment` and an absolute
 `PUDDLE_HOME`. The daemon's output goes to the rotated `logs\puddled.out.log`, and its
 pid, creation time, generation and executables to the private `daemon-process.json`
-(format 1) while it runs. A crash is restarted after 1 s, doubling to 60 s. Exit 0 (a
-requested stop) and exit 75 (the home's host pipe was already served) are never
-restarted. `stop-daemon` sends host control `shutdown` (application 28.41), asking again
+(format 1) while it runs; the record is removed only while it still names the process
+that exited. The daemon is not detached, so libuv's kill-on-close job ends it with its
+supervisor. Before every start, and after an exit 75, the supervisor looks for a daemon of
+the home that already runs: the one `daemon-process.json` names, while its pid and
+creation time still match the process table, or else the one process whose command line
+is exactly a `node.exe` running a `daemon\puddled.mjs` directly under the home's
+`bin\versions`. It parents that daemon rather than start a second, follows it in the
+process table and stops it like its own child (then by its pid while the table still shows
+its creation time); several such processes, or a table that cannot be read, refuse the
+start. An adopted daemon's exit status cannot be read, so its exit counts as a crash. A
+crash is restarted after 1 s, doubling to 60 s, and a selector met missing or invalid on
+such a restart (an installer's change met half-way) waits out the same backoff, while an
+explicit start refuses it. Exit 0 (a requested stop) and exit 75 (the home's host pipe was
+already served) are never restarted. `stop-daemon` sends host control `shutdown` (application 28.41), asking again
 while the daemon cannot take it yet, then ends the process by its handle after 20 s. The
 connector (`daemon\connector.mjs` of the same release, with an IPC channel, its output in
 `logs\connector.out.log`) runs only while `remote\supervised` exists, is never started
