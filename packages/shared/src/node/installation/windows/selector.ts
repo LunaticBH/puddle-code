@@ -38,16 +38,28 @@ import {
  * Node reports junctions and directory symbolic links alike and cannot read
  * a reparse tag, so an absolute directory symbolic link with exactly the
  * same target reads as the same selection. Puddle only ever writes junctions.
+ *
+ * Paths are compared in their canonical spelling (`fs.realpathSync.native`,
+ * GetFinalPathNameByHandle: the on-disk case, long names). Node's JS
+ * realpath keeps a junction's stored target text and the caller's spelling
+ * of plain directories, so a home spelled `c:\users\…` by the installer and
+ * `C:\Users\…` by a reader would otherwise read as a foreign link.
  */
 
-export type WindowsSelectorFailure = 'absent' | 'invalid' | 'legacy';
+/**
+ * `unavailable`: the selector stayed unreadable (EPERM, EACCES or EBUSY, as
+ * Windows reports a delete-pending junction or one a scanner holds open)
+ * through every retry.
+ */
+export type WindowsSelectorFailure = 'absent' | 'invalid' | 'legacy' | 'unavailable';
 
 export class WindowsSelectorError extends Error {
   constructor(
     readonly code: WindowsSelectorFailure,
     message: string,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
     this.name = 'WindowsSelectorError';
   }
 }
@@ -56,6 +68,7 @@ export class WindowsSelectorError extends Error {
 export interface SelectorFs {
   lstatSync(path: string): { isSymbolicLink(): boolean; isDirectory(): boolean };
   readlinkSync(path: string): string;
+  /** The canonical real path (on-disk case and long names). */
   realpathSync(path: string): string;
   readdirSync(path: string): string[];
   symlinkSync(target: string, path: string, type: 'junction'): void;
@@ -66,7 +79,7 @@ export interface SelectorFs {
 export const nodeSelectorFs: SelectorFs = {
   lstatSync: (path) => lstatSync(path),
   readlinkSync: (path) => readlinkSync(path),
-  realpathSync: (path) => realpathSync(path),
+  realpathSync: (path) => realpathSync.native(path),
   readdirSync: (path) => readdirSync(path),
   symlinkSync: (target, path, type) => symlinkSync(target, path, type),
   rmdirSync: (path) => rmdirSync(path),
@@ -76,15 +89,20 @@ export const nodeSelectorFs: SelectorFs = {
 export interface SelectedGeneration {
   /** The generation directory's name under `bin\versions`. */
   name: string;
-  /** Its real path, as `fs.realpathSync` spells it. */
+  /** Its canonical real path (`fs.realpathSync.native`), whatever spelling of home was given. */
   path: string;
 }
 
 export interface ReadSelectorOptions {
   fs?: SelectorFs;
-  /** Retries after ENOENT; 3 by default. */
+  /** Retries while a change is in progress or the selector is briefly unreadable; 3 by default. */
   retries?: number;
-  /** Synchronous wait between retries (50 ms by default). */
+  /**
+   * Synchronous wait between retries (50 ms by default). It is only reached
+   * while a change is in progress or the selector is briefly unreadable: a
+   * selector that is simply missing, with no change under way, reads as
+   * `absent` at once.
+   */
   wait?: (ms: number) => void;
 }
 
@@ -97,6 +115,12 @@ function sleep(ms: number): void {
 function code(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | undefined)?.code;
 }
+
+/**
+ * What Windows reports while a junction is delete-pending between another
+ * process's two steps, or while a scanner or indexer holds it open.
+ */
+const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
 
 /** A selector that changed while it was read; retried like ENOENT. */
 function changed(path: string): NodeJS.ErrnoException {
@@ -135,6 +159,8 @@ function linkedGeneration(
   const raw = fs.readlinkSync(path);
   const target = normaliseJunctionTarget(raw);
   if (target === null) throw invalid('its target is not an absolute drive path');
+  // Both sides canonical: the junction's stored spelling and the caller's
+  // spelling of home no longer matter.
   const versions = fs.realpathSync(layout.versions);
   const name = win32.basename(target);
   if (!same(fs.realpathSync(win32.dirname(target)), versions))
@@ -161,9 +187,12 @@ function linkedGeneration(
 }
 
 /**
- * Read a selector without the install lock. ENOENT anywhere (the selector
- * mid-change) is retried `retries` times 50 ms apart before it reads as
- * `absent`. Anything that is not a junction into `bin\versions` is refused.
+ * Read a selector without the install lock. ENOENT anywhere while a change
+ * is in progress, and EPERM, EACCES or EBUSY, are retried `retries` times
+ * 50 ms apart before the selector reads as `absent` (or `unavailable`). A
+ * selector that is missing with no change under way reads as `absent` at
+ * once, without waiting. Anything that is not a junction into
+ * `bin\versions` is refused.
  */
 export function readSelector(
   home: string,
@@ -179,15 +208,55 @@ export function readSelector(
     try {
       return linkedGeneration(fs, layout, path);
     } catch (error) {
-      if (code(error) !== 'ENOENT') throw error;
+      const failure = code(error);
+      const busy = failure !== undefined && BUSY.has(failure);
+      if (failure !== 'ENOENT' && !busy) throw error;
+      if (!busy && settledAbsent(fs, layout, selector, path))
+        throw new WindowsSelectorError('absent', `${path} selects no release`);
       if (attempt < retries) {
         wait(RETRY_MS);
         continue;
       }
-      if (exists(fs, path))
+      if (busy)
+        throw new WindowsSelectorError(
+          'unavailable',
+          `${path} could not be read (${failure}); try again`,
+          { cause: error },
+        );
+      let present: boolean;
+      try {
+        present = exists(fs, path);
+      } catch (cause) {
+        throw new WindowsSelectorError('unavailable', `${path} could not be read; try again`, {
+          cause,
+        });
+      }
+      if (present)
         throw new WindowsSelectorError('invalid', `${path} names a release that does not exist`);
       throw new WindowsSelectorError('absent', `${path} selects no release`);
     }
+  }
+}
+
+/**
+ * True when the selector is missing and no change is under way, so there is
+ * nothing to wait for. During a change the selector or its `.new-` leftover
+ * always exists (step 1 adds the leftover beside the selector, step 3
+ * renames it into place), so the selector missing before and after a
+ * listing that finds no leftover means no change was in progress, unless
+ * two whole changes ran between those reads (installers change a selector
+ * once, under the lock). Any error reads as "not settled", which waits.
+ */
+function settledAbsent(
+  fs: SelectorFs,
+  layout: WindowsInstallLayout,
+  selector: WindowsSelector,
+  path: string,
+): boolean {
+  try {
+    return !exists(fs, path) && leftovers(fs, layout, selector).length === 0 && !exists(fs, path);
+  } catch {
+    return false;
   }
 }
 
@@ -286,7 +355,9 @@ export function publishSelector(
   const layout = windowsInstallLayout(lock.home);
   if (!isGenerationName(generation))
     throw new WindowsSelectorError('invalid', `${generation} is not a release generation`);
-  const target = win32.join(layout.versions, generation);
+  // Written in the canonical spelling, so the junction's stored text does not
+  // depend on how this installer's caller spelled home.
+  const target = win32.join(fs.realpathSync(layout.versions), generation);
   const entry = fs.lstatSync(target);
   if (entry.isSymbolicLink() || !entry.isDirectory())
     throw new WindowsSelectorError('invalid', `${target} is not a release directory`);
@@ -302,7 +373,21 @@ export function publishSelector(
   const temporary = `${path}.new-${(options.random ?? (() => randomBytes(8).toString('hex')))()}`;
   fs.symlinkSync(target, temporary, 'junction');
   if (replacing) fs.rmdirSync(path);
-  fs.renameSync(temporary, path);
+  try {
+    fs.renameSync(temporary, path);
+  } catch (error) {
+    // The old selector is gone and the new one is still a leftover. Finish
+    // the change now, still under the lock, rather than leave no selection
+    // until some later installer's lock repairs it. A repair that fails too
+    // is left for that later lock, which reports it; the rename's own error
+    // is the one reported here.
+    try {
+      repairSelectors(lock.home, { fs });
+    } catch {
+      // Reported by the next acquisition's repair.
+    }
+    throw error;
+  }
   const selected = readSelector(lock.home, selector, { fs, retries: 0 });
   if (selected.name !== generation)
     throw new WindowsSelectorError(

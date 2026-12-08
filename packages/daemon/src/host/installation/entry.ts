@@ -49,8 +49,9 @@ export async function runHostInstallationEntry(args: string[], entry: string): P
       paths.entry_path !== entry ||
       paths.node_path !== realpathSync(process.execPath) ||
       (process.platform === 'win32'
-        ? readSelector(home, 'current').path
-        : realpathSync(join(home, 'bin/current'))) !== paths.release_path
+        ? // Both canonical: readSelector's path is realpathSync.native's spelling.
+          readSelector(home, 'current').path !== realpathSync.native(paths.release_path)
+        : realpathSync(join(home, 'bin/current')) !== paths.release_path)
     )
       throw new Error('Host management must use its own selected release');
     const run: typeof runCompilationCommand = (command) => {

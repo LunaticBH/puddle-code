@@ -3,7 +3,10 @@ import { closeSync, constants, fstatSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:os';
 import { initialisePrivateHome, privateDirectory } from '@puddle/shared/node';
-import { acquireWindowsInstallLock } from '@puddle/shared/node/platform';
+import {
+  acquireWindowsInstallLock,
+  type WindowsInstallLockOptions,
+} from '@puddle/shared/node/platform';
 
 /**
  * Share scripts/install.sh's permanent inode and inherited flock. Never unlink it:
@@ -82,12 +85,18 @@ export function acquireInstallationLock(home: string) {
  * the shared exclusive-share file lock on the same `bin\.install-lock`,
  * which also repairs an interrupted selector change. Unlike flock, children
  * do not inherit it.
+ *
+ * Daemon callers run on its event loop, so a contended lock is refused at
+ * once, as flock's LOCK_NB refuses on POSIX: the shared lock's bounded retry
+ * sleeps synchronously (about two seconds) and would stall every PTY and
+ * API. Installers that may wait pass their own `windows.attempts`.
  */
 export function acquireInstallationLockFor(
   home: string,
   hostPlatform: NodeJS.Platform = process.platform,
+  windows: WindowsInstallLockOptions = {},
 ): { descriptor: number; release(): void } {
   if (hostPlatform !== 'win32') return acquireInstallationLock(home);
-  const lock = acquireWindowsInstallLock(home);
+  const lock = acquireWindowsInstallLock(home, { attempts: 1, ...windows });
   return { descriptor: lock.descriptor, release: () => lock.release() };
 }

@@ -21,10 +21,15 @@ export function resolveInstalledRuntimeRelease(
   home: string,
   platform: NodeJS.Platform = process.platform,
 ) {
-  const versions = realpathSync(join(home, 'bin', 'versions'));
   // A Windows selector is a junction, read through readSelector so a change
   // in progress (two steps there) is ridden out and a foreign link refused.
-  // The real filesystem decides, not the injected platform.
+  // Both it and `versions` are then canonical (realpathSync.native), so the
+  // comparison below does not depend on how home was spelled. The real
+  // filesystem decides, not the injected platform.
+  const versions =
+    process.platform === 'win32'
+      ? realpathSync.native(join(home, 'bin', 'versions'))
+      : realpathSync(join(home, 'bin', 'versions'));
   const releasePath =
     process.platform === 'win32'
       ? readSelector(home, 'runtime-current').path

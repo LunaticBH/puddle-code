@@ -59,3 +59,23 @@ it.each(['missing', 'major', 'malformed', 'oversized', 'external-node', 'externa
     expect(() => resolveInstalledRuntimeRelease(directory)).toThrow();
   },
 );
+
+it.runIf(process.platform === 'win32')(
+  'resolves a Windows selection whose junction spells home in another case',
+  () => {
+    // The installer spelled home in lower case; the daemon reads with the
+    // real case. Both sides compare canonically (realpathSync.native).
+    const directory = home();
+    const lower = directory.toLowerCase();
+    expect(lower).not.toBe(directory);
+    const release = runtimeRelease(lower);
+    release.select();
+    const canonical = realpathSync.native(release.release);
+    for (const spelling of [directory, lower])
+      expect(resolveInstalledRuntimeRelease(spelling)).toMatchObject({
+        build: '1.2.3',
+        releasePath: canonical,
+        nodePath: join(canonical, 'bin', 'node'),
+      });
+  },
+);

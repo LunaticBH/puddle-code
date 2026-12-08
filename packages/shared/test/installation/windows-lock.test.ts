@@ -167,7 +167,7 @@ describe.runIf(windows)('the Windows install lock', () => {
     try {
       expect(readSelector(made, 'current')).toEqual({
         name: '0.5.0~aaaaaa',
-        path: realpathSync(target),
+        path: realpathSync.native(target),
       });
       expect(readdirSync(join(made, 'bin')).filter((n) => n.includes('.new-'))).toEqual([]);
     } finally {
@@ -223,6 +223,41 @@ describe.runIf(windows)('Windows release selectors on NTFS', () => {
       }
     },
   );
+
+  it('reads a selection published with a differently spelled home', () => {
+    // The installer spelled home in lower case (a typed PUDDLE_HOME or
+    // --prefix); the daemon reads it as os.homedir() spells it. Node's JS
+    // realpath keeps a junction's stored text, so the two used to differ.
+    const made = home();
+    const lower = made.toLowerCase();
+    expect(lower).not.toBe(made);
+    generation(made, '0.5.0~aaaaaa');
+    const lock = acquireWindowsInstallLock(lower);
+    try {
+      publishSelector(lock, 'current', '0.5.0~aaaaaa');
+    } finally {
+      lock.release();
+    }
+    // A junction written by an older publisher in the caller's spelling reads too.
+    symlinkSync(
+      join(lower, 'bin', 'versions', '0.5.0~aaaaaa'),
+      join(made, 'bin', 'runtime-current'),
+      'junction',
+    );
+    const canonical = realpathSync.native(join(made, 'bin', 'versions', '0.5.0~aaaaaa'));
+    for (const spelling of [made, lower, made.toUpperCase()])
+      for (const selector of ['current', 'runtime-current'] as const)
+        expect(readSelector(spelling, selector)).toEqual({ name: '0.5.0~aaaaaa', path: canonical });
+  });
+
+  it('reads a missing selector with no change under way without waiting', () => {
+    const made = home();
+    const waits: number[] = [];
+    expect(() => readSelector(made, 'current', { wait: (ms) => waits.push(ms) })).toThrow(
+      'selects no release',
+    );
+    expect(waits).toEqual([]);
+  });
 
   it('readSelector rides out changes made by another process', async () => {
     const made = home();

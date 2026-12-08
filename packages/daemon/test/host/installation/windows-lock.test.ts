@@ -28,3 +28,32 @@ it.runIf(process.platform === 'win32')(
     acquireInstallationLockFor(home, 'win32').release();
   },
 );
+
+it.runIf(process.platform === 'win32')(
+  'refuses a held lock at once rather than sleeping on the daemon event loop',
+  () => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), 'puddle-lock-for-')));
+    homes.push(parent);
+    const home = join(parent, '.puddle');
+    mkdirSync(home);
+    const lock = acquireInstallationLockFor(home, 'win32');
+    try {
+      const waits: number[] = [];
+      // One attempt by default, as flock's LOCK_NB on POSIX: no wait at all.
+      expect(() =>
+        acquireInstallationLockFor(home, 'win32', { wait: (ms) => waits.push(ms) }),
+      ).toThrow('Another installer');
+      expect(waits).toEqual([]);
+      // An installer that may wait asks for its attempts explicitly.
+      expect(() =>
+        acquireInstallationLockFor(home, 'win32', {
+          attempts: 3,
+          wait: (ms) => waits.push(ms),
+        }),
+      ).toThrow('Another installer');
+      expect(waits).toEqual([100, 100]);
+    } finally {
+      lock.release();
+    }
+  },
+);

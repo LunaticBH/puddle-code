@@ -29,10 +29,11 @@ function enoent(path: string) {
 
 class MemoryFs implements SelectorFs {
   readonly entries = new Map<string, { path: string; entry: Entry }>();
-  /** Throw once at the named operation (a crash at that step). */
+  /** Throw at the named operation (a crash at that step), `crashes` times. */
   crashAt?: 'symlinkSync' | 'rmdirSync' | 'renameSync';
-  /** lstat calls to answer with ENOENT first (a concurrent change). */
-  missing = 0;
+  crashes = 1;
+  /** Errno codes the next lstat calls throw, in order (a concurrent change, a scanner). */
+  lstatErrors: string[] = [];
   constructor() {
     for (const path of [HOME, BIN, VERSIONS, win32.join(VERSIONS, A), win32.join(VERSIONS, B)])
       this.put(path, { kind: 'dir' });
@@ -47,14 +48,15 @@ class MemoryFs implements SelectorFs {
   }
   private crash(operation: MemoryFs['crashAt']) {
     if (this.crashAt !== operation) return;
-    this.crashAt = undefined;
+    if (--this.crashes <= 0) {
+      this.crashAt = undefined;
+      this.crashes = 1;
+    }
     throw new Error(`crash at ${operation}`);
   }
   lstatSync(path: string) {
-    if (this.missing > 0) {
-      this.missing--;
-      throw enoent(path);
-    }
+    const failure = this.lstatErrors.shift();
+    if (failure) throw Object.assign(new Error(`${failure}: ${path}`), { code: failure, path });
     const { entry } = this.get(path);
     return { isSymbolicLink: () => entry.kind === 'link', isDirectory: () => entry.kind === 'dir' };
   }
@@ -140,18 +142,77 @@ describe('readSelector', () => {
   });
 
   it('rides out a change in progress and reads absent only after three retries', () => {
+    // Between the two steps: the old selector is gone, its replacement is
+    // still a leftover, and the rename lands during the third wait.
     const fs = new MemoryFs();
-    fs.put(CURRENT, { kind: 'link', target: win32.join(VERSIONS, A) });
-    fs.missing = 3;
+    const leftover = `${CURRENT}.new-x`;
+    fs.put(leftover, { kind: 'link', target: win32.join(VERSIONS, A) });
     const waits: number[] = [];
-    expect(readSelector(HOME, 'current', { fs, wait: (ms) => waits.push(ms) }).name).toBe(A);
+    const wait = (ms: number) => {
+      if (waits.push(ms) === 3) fs.renameSync(leftover, CURRENT);
+    };
+    expect(readSelector(HOME, 'current', { fs, wait }).name).toBe(A);
     expect(waits).toEqual([50, 50, 50]);
-    const empty = new MemoryFs();
+    // A change that never finishes (a crash after step 2) reads absent after the retries.
+    const stuck = new MemoryFs();
+    stuck.put(leftover, { kind: 'link', target: win32.join(VERSIONS, A) });
     waits.length = 0;
     expect(
-      code(() => readSelector(HOME, 'current', { fs: empty, wait: (ms) => waits.push(ms) })),
+      code(() => readSelector(HOME, 'current', { fs: stuck, wait: (ms) => waits.push(ms) })),
     ).toBe('absent');
     expect(waits).toEqual([50, 50, 50]);
+  });
+
+  it('reads a missing selector with no change under way as absent without waiting', () => {
+    const waits: number[] = [];
+    expect(
+      code(() =>
+        readSelector(HOME, 'current', { fs: new MemoryFs(), wait: (ms) => waits.push(ms) }),
+      ),
+    ).toBe('absent');
+    expect(waits).toEqual([]);
+    // The selector reappearing between the two checks is a change: it waits and reads it.
+    const fs = new MemoryFs();
+    fs.put(CURRENT, { kind: 'link', target: win32.join(VERSIONS, A) });
+    fs.lstatErrors = ['ENOENT', 'ENOENT'];
+    expect(readSelector(HOME, 'current', { fs, wait: (ms) => waits.push(ms) }).name).toBe(A);
+    expect(waits).toEqual([50]);
+  });
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])(
+    'rides out %s from a delete-pending or held selector, and refuses it as unavailable when it persists',
+    (failure) => {
+      const fs = new MemoryFs();
+      fs.put(CURRENT, { kind: 'link', target: win32.join(VERSIONS, A) });
+      fs.lstatErrors = [failure, failure];
+      const waits: number[] = [];
+      expect(readSelector(HOME, 'current', { fs, wait: (ms) => waits.push(ms) }).name).toBe(A);
+      expect(waits).toEqual([50, 50]);
+      fs.lstatErrors = Array(10).fill(failure);
+      waits.length = 0;
+      let thrown: unknown;
+      try {
+        readSelector(HOME, 'current', { fs, wait: (ms) => waits.push(ms) });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(WindowsSelectorError);
+      expect((thrown as WindowsSelectorError).code).toBe('unavailable');
+      expect((thrown as Error).message).toContain(failure);
+      expect((thrown as Error & { cause?: { code?: string } }).cause?.code).toBe(failure);
+      expect(waits).toEqual([50, 50, 50]);
+    },
+  );
+
+  it('reads a junction whose stored target is spelled in another case than home', () => {
+    // The installer spelled home in lower case; the reader in its real case.
+    const fs = new MemoryFs();
+    fs.put(CURRENT, { kind: 'link', target: win32.join(VERSIONS, A).toLowerCase() });
+    expect(readSelector(HOME, 'current', { fs })).toEqual({
+      name: A,
+      path: win32.join(VERSIONS, A),
+    });
+    expect(readSelector(HOME.toLowerCase(), 'current', { fs }).path).toBe(win32.join(VERSIONS, A));
   });
 
   it('retries a selector that changed between its readlink and realpath', () => {
@@ -261,7 +322,9 @@ describe('publishSelector and repairSelectors', () => {
     (replacing) => {
       const fs = new MemoryFs();
       if (replacing) publishSelector(lock, 'current', A, { fs, random });
+      // A crash: the rename fails, and so does publishSelector's own repair.
       fs.crashAt = 'renameSync';
+      fs.crashes = 2;
       expect(() => publishSelector(lock, 'current', B, { fs, random })).toThrow('crash');
       expect(code(() => readSelector(HOME, 'current', { fs, wait: () => {} }))).toBe('absent');
       expect(repairSelectors(HOME, { fs })[0]).toEqual({
@@ -272,6 +335,28 @@ describe('publishSelector and repairSelectors', () => {
       expect(fs.leftovers()).toEqual([]);
     },
   );
+
+  it.each([true, false])(
+    'restores a selection before throwing when the rename fails (replacing: %s)',
+    (replacing) => {
+      const fs = new MemoryFs();
+      if (replacing) publishSelector(lock, 'current', A, { fs, random });
+      fs.crashAt = 'renameSync';
+      expect(() => publishSelector(lock, 'current', B, { fs, random })).toThrow(
+        'crash at renameSync',
+      );
+      expect(selected(fs)).toBe(B);
+      expect(fs.leftovers()).toEqual([]);
+      expect(repairSelectors(HOME, { fs }).map((r) => r.action)).toEqual(['none', 'none']);
+    },
+  );
+
+  it('publishes the canonical spelling whatever spelling of home the lock carries', () => {
+    const fs = new MemoryFs();
+    publishSelector({ home: HOME.toLowerCase(), released: false }, 'current', A, { fs, random });
+    expect(fs.readlinkSync(CURRENT)).toBe(win32.join(VERSIONS, A));
+    expect(readSelector(HOME, 'current', { fs }).path).toBe(win32.join(VERSIONS, A));
+  });
 
   it('leaves nothing when the change stops before its new junction exists', () => {
     const fs = new MemoryFs();
@@ -286,6 +371,7 @@ describe('publishSelector and repairSelectors', () => {
     const fs = new MemoryFs();
     publishSelector(lock, 'current', A, { fs, random });
     fs.crashAt = 'renameSync';
+    fs.crashes = 2;
     expect(() => publishSelector(lock, 'runtime-current', B, { fs, random })).toThrow('crash');
     expect(repairSelectors(HOME, { fs })).toEqual([
       { selector: 'current', action: 'none' },

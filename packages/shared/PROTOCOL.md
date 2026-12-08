@@ -1816,13 +1816,18 @@ Windows hosts. None is a wire shape, so neither protocol changes. The primitives
   `<selector>.new-<random>`, removes the old junction with a non-recursive `rmdir`, then
   renames the new one into place, all under the install lock. Each lock acquisition first
   repairs an interrupted change: leftovers beside a selector are removed, one valid leftover
-  for a missing selector is completed, and anything else refuses. Readers retry a missing
-  or changing selector three times 50 ms apart and refuse a link that is not a junction
-  into `bin\versions`. A target naming a fixed-version tree without `~` reads as a
-  fork-era home.
+  for a missing selector is completed, and anything else refuses. A rename that fails after
+  the old junction is removed is completed the same way before the publisher reports it.
+  Junction targets are written, and paths compared, in their canonical spelling
+  (`realpathSync.native`), so the case in which a caller spelled home does not matter.
+  Readers retry a changing selector, or one Windows reports busy (EPERM, EACCES, EBUSY),
+  three times 50 ms apart; a selector missing with no `.new-` leftover reads as absent at
+  once. They refuse a link that is not a junction into `bin\versions`. A target naming a
+  fixed-version tree without `~` reads as a fork-era home.
 - The install lock is the permanent file `bin\.install-lock`, opened with libuv's
-  exclusive-share flag (`0x10000000`) and never unlinked. Busy opens are retried for about
-  two seconds before refusing. Children do not inherit it.
+  exclusive-share flag (`0x10000000`) and never unlinked. Installers retry busy opens for
+  about two seconds before refusing; the daemon refuses at once, as flock's non-blocking
+  lock does on POSIX. Children do not inherit it.
 - The supervision marker `supervisor` holds `task` or `detached`. It is read without an
   owner or mode check, refusing a reparse point and a file replaced between lstat and open.
 - The stage receipt `.puddle-stage.json` keeps record format 1. The Windows tree digest
