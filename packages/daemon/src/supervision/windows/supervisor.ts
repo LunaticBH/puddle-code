@@ -34,8 +34,9 @@ import type { ServiceOutcome, SupervisedService } from './service.js';
  * rather than started beside (daemon.ts). It stays resident when its
  * daemon exits. Version 1
  * requests are answered in the version 1 shape; without `services` only
- * version 1 is spoken. Nothing registers or starts it automatically yet
- * (S4-8).
+ * version 1 is spoken. The selected daemon's startup
+ * (host/startup/windows.ts) starts it when no supervisor answers, and Shut
+ * down (host/shutdown/windows/) asks it to exit through its own `shutdown`.
  *
  * Single instance: when the pipe is already served, the holder is asked for
  * its proof. A proven holder is this home's supervisor (exit 0); one that

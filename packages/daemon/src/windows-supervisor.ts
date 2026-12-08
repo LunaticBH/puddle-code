@@ -7,7 +7,7 @@ import { runWindowsSupervisor } from './supervision/windows/main.js';
 /**
  * The resident Windows supervisor (stage 2 plan, S2-8):
  * `node windows-supervisor.js --home <home>`. See supervision/windows/.
- * Nothing starts it automatically in this stage.
+ * The selected daemon's startup starts it (host/startup/windows.ts).
  */
 
 declare const __PUDDLED_VERSION__: string | undefined;
