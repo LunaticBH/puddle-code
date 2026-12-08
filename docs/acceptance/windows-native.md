@@ -2697,3 +2697,68 @@ and `installation/host/upgrade` (one test each; the error lines were not kept), 
 again (24 files, 211 tests), and both files passed alone three times (43 tests). Neither file
 imports the changed code. No test process was left running, and the window watcher's log still
 holds only its first line, so no window appeared during these runs.
+
+### S4-6 Windowless launcher and a development Windows host archive
+
+Built on top of `28b0270c` as one code commit, `f117089b`. No wire change. The fork's
+`puddle-hidden.cs` (`91f28321`) was copied with git and only its comments changed. Parts of the
+fork's `build-tarball.mjs`, `node-runtime.mjs` and `check-windows-arch.mjs` were adapted.
+
+- Daemon: `src/supervision/windows/puddle-hidden.cs` and `scripts/build-puddle-hidden.mjs`. The
+  daemon build now compiles it into `dist\bin\puddle-hidden.exe` with the ConPTY helper's `csc`
+  discovery, as a GUI-subsystem AnyCPU image. Off Windows the step does nothing.
+- `scripts/build-tarball.mjs` has a win32 branch. It writes `puddled-v<V>-win32-<arch>.zip` with
+  System32's `tar.exe`, run in the stage's parent with ASCII relative paths, and a `.sha256`. The
+  tree has no sh launchers and no `install.sh`. It has `bin\node.exe`, `bin\puddle-conpty.exe`,
+  `bin\puddle-hidden.exe`, `daemon\windows-supervisor.mjs` and node-pty's win32 prebuilds without
+  `.pdb` files. The capability files and smoke tests start `bin\node.exe` on each bundle directly
+  and hidden. The Windows smoke also checks the supervisor's `--version`, that `puddle-hidden.exe`
+  relays status 7 and that better-sqlite3 and node-pty's three binaries load. No terminal is
+  started.
+- `scripts/lib/host-archive/layout.mjs` plans each platform's layout. Every build checks its
+  stage against it. A Windows build also checks every PE file through the shared `peImage`
+  (loaded from source through esbuild), the zip's listing against the stage, and the checksum.
+- `scripts/lib/node-runtime.mjs` takes, on win32, an explicit `--development-node <node.exe>`,
+  else a cached pinned download, else the build machine's `node.exe` when it is the pinned
+  version, else the pinned download. The staged runtime's ABI must equal the one pnpm built
+  better-sqlite3 for. A development runtime is stated in the output as never to be published.
+
+Tests:
+
+- `scripts/lib/host-archive/layout.test.mjs`, `node --test`, every OS, added to CI's `node --test`
+  line (11 cases): the Linux and macOS file lists pinned, the Windows layout, refusals, stage and
+  listing comparisons, the tree architecture check with an injected reader, and the runtime
+  source order.
+- `daemon/test/supervision/windows/puddle-hidden.test.ts` (7 cases): the build script on every
+  OS, and on Windows a GUI-subsystem AnyCPU image that relays a hidden Node child's status 7,
+  passes `%PATH%`, quotes, spaces and a trailing backslash on verbatim, hands on no handle (the
+  child's writes to stdout and stderr never reach the starter's pipes) and refuses a relative
+  programme (87) or reports a missing one (2). It joined the daemon gate and its mirror (338
+  files).
+- `daemon/test/pty/conpty-helper-exe.test.ts` pins the daemon's build script string. Its
+  expectation was extended with the new step.
+
+Archive build run on Windows at the code commit, into a temporary directory, with
+`--development-node` naming this machine's Node 24.14.1 (no Node 22.21.1 exists here and nothing
+was downloaded): the layout and 11 PE files checked, all smoke tests passed and a 39 MB zip was
+written with a matching checksum. The temporary directory was removed afterwards.
+
+Gates run on Windows at `f117089b`: typecheck, lint and build pass. The shared tests pass (58
+files, 511 passed, 16 skipped). The daemon gate passed in three parts: 113 files and 847 tests,
+113 files and 986 tests, 112 files and 815 tests. The second part failed at its first run in
+`pty/conpty-helper-exe` (the build script pin, fixed) and `pty/conpty-helper`'s GUI programme
+case (a known flake), and at its second run in `huddle/triggers/git/watches` (the known 5 second
+`git init` timeout). Each file passed alone three times. `pty/windows-pty-teardown` passed alone
+(24 tests). The CLI list passed in two parts (25 files and 225 tests, 24 files and 211 tests). The
+connector list passed (10 files, 52 tests). The guard reported only the known fake agent and
+conhost from `agents/agent-notifications`. No test process was left running. The window watcher's
+log still holds only its first line, so no window appeared during these runs.
+
+Not verified: nothing was run on Linux or macOS. The layout test and an unchanged POSIX archive
+build are meant to run there. No archive with the pinned Node 22.21.1 was built, since that
+needs a download and a better-sqlite3 prebuild for its ABI. The huddle worker smoke is skipped on
+Windows: measured here, the worker replies correctly but its final `socket.end` callback on the
+fd 3 pipe never runs, so it does not exit by itself. Huddles stay refused on Windows hosts.
+
+Manual steps left: a release build with the pinned runtime, signing and arm64 stay with stage 6.
+S4-8 and S4-9 use `bin\puddle-hidden.exe` and the zip for real starts and installs.
