@@ -7,6 +7,11 @@ import {
   hostMaintenanceControlRequestSchema,
   hostMaintenanceControlResponseSchema,
 } from './host-maintenance.js';
+import {
+  frontendDaemonStopSchema,
+  hostShutdownControlRequestSchema,
+  hostShutdownControlResponseSchema,
+} from './host-shutdown.js';
 
 export const CONNECTION_POLICY = {
   participationMs: 15_000,
@@ -31,6 +36,7 @@ export type AuthErrorCode = z.infer<typeof authErrorCodeSchema>;
 export const controlRequestSchema = z.discriminatedUnion('t', [
   hostUpdateControlRequestSchema,
   hostMaintenanceControlRequestSchema,
+  hostShutdownControlRequestSchema,
   z
     .object({
       t: z.literal('open'),
@@ -50,6 +56,7 @@ export const hostInspectionSchema = z.object({
 export const controlResponseSchema = z.discriminatedUnion('t', [
   hostUpdateControlResponseSchema,
   hostMaintenanceControlResponseSchema,
+  hostShutdownControlResponseSchema,
   z
     .object({
       t: z.literal('authority'),
@@ -89,7 +96,12 @@ export const frontendStatusSchema = z.object({
   instance: z.string().uuid(),
   refreshId: z.string().uuid().nullable(),
   upstream: z.enum(['ready', 'upstream_expired', 'upstream_unavailable', 'protocol_mismatch']),
+  /** Set after this frontend's own Shut down stopped the host (28.57). */
+  stopped_on_request: z.boolean().optional(),
+  /** How this frontend can stop the daemon, so Shut down needs no extra read (28.57). */
+  daemon_stop: frontendDaemonStopSchema.optional(),
 });
+export const frontendStatusQuerySchema = z.strictObject({ probe: z.literal('1').optional() });
 
 /** Private frontend storage: verifiers only, scoped to one target and origin. */
 export const browserRecordSchema = z.object({

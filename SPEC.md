@@ -3205,6 +3205,19 @@ Shared schemas in `api/connection-auth.ts` define host control (`open`, explicit
 
 The daemon WebSocket first receives `{t:'auth', token, resource}` and acknowledges `{t:'authenticated'}`. Browser WebSockets send their frontend credential without a resource id; the bridge supplies a fresh resource and current connection token upstream. HTTP uses the connection bearer and `X-Puddle-Resource` for renewable streams. Neither browser credentials nor data tokens admit host-control requests.
 
+### Host Shut down (protocol 28.57)
+
+Shut down stops every session, the daemon and remote access on a host after showing what is running. The design is `docs/roadmap/shutdown.md`. Closing a tab or window, Ctrl+C, `puddle kill` and `puddle refresh` do not change. The daemon half is built. The helper, the frontend route and the dialog are not yet, so nothing offers the action.
+
+The daemon serves it only over private host control, as `{t:'host-shutdown'}`, on a host-wide local/SSH channel. A profile-scoped or remote maintenance channel is answered `rejected`. There is no `/api` route, and the connector has none either.
+
+- `review` lists each live runtime owner with its kind, title, status, whether it is working (an agent running or starting, or a terminal with a foreground agent hint), its huddle lifecycle and any blocker (`unavailable`, `unsaved`, `stop_pending`). It adds counts of daemon-owned work, the installer's supervisor marker and whether the connector socket answers. It inspects owners over their existing connections, at most four at once, and an owner that has not answered after 3 s is `unavailable`. It never starts a process. Its fingerprint covers the runtime inventory and each owner's stop impact, not turn status.
+- `stop-sessions` takes the review's id and fingerprint, an attempt id and the exact working sessions the owner was shown. The daemon reviews again and answers `changed` on any difference. It then accepts one attempt, held in memory, and stops owners one at a time through the ordinary reviewed stop: huddles, then agents, then terminals. Each stop persists its intent before its single send and is never repeated. At dispatch it refuses, as `unconsented_work`, an agent that is now running or starting or a terminal that now runs an agent, unless its id was consented. A stopped agent or terminal gets the `killed` event. Owners with a blocker are left running. After acceptance the attempt's own authority carries the loop, so the requesting channel closing does not stop it.
+- When every owner stopped, the daemon raises a launch fence: new launches answer 409 `host_shutting_down`. Launches already admitted settle first, and any owner they created is reported as `launched_during_shutdown` and the fence lifts. The fence has no timer. Abandon lifts it, and so does the attempt's channel closing before `services-stopping`. After `services-stopping` it holds until the daemon exits.
+- `services-stopping`, only on the attempt's own channel, sends WS `host-stopping` to host-wide viewers. `abandon`, from any host-wide channel, lifts the fence and sends `host-stopping-cancelled`. Remote leases receive neither.
+
+Stopped sessions stay exited and are never resumed automatically. A stop request also restarts runtime discovery's backoff, so a clean owner exit is seen on the first 1 s retry and sequential stops each confirm within their 15 s window.
+
 ### Self-hosted remote surface (remote protocol 5)
 
 Application protocol 26.0 and remote protocol 5 add separately host-approved device

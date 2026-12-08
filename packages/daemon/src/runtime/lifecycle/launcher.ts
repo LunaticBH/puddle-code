@@ -51,6 +51,21 @@ interface LaunchOptions {
 }
 
 export type RuntimeSelectedRelease = ReturnType<typeof resolveInstalledRuntimeRelease>;
+
+/**
+ * Shut down's launch fence. It has no timer: it holds until its attempt lifts it,
+ * and `drain` settles only the launches that were already admitted when it rose.
+ */
+export interface RuntimeLaunchFence {
+  drain(): Promise<void>;
+  lift(): void;
+}
+
+const shuttingDown = () =>
+  ApiError.conflict(
+    'host_shutting_down',
+    'Puddle is shutting down on this host. Nothing was launched.',
+  );
 export type RuntimeLaunchGuard = NonNullable<LaunchOptions['beforeLaunch']>;
 
 /** Production uses the installed selector and discovers the host's service manager. */
@@ -89,6 +104,7 @@ export class RuntimeLauncher {
   private closed = false;
   private readonly admission = new HostAdmission();
   private readonly pending = new Set<Promise<void>>();
+  private readonly fences = new Set<object>();
   constructor(
     private readonly deps: Dependencies,
     private readonly configuration: RuntimeLaunchConfiguration,
@@ -123,7 +139,27 @@ export class RuntimeLauncher {
     return resolveHuddleRuntimeRelease(this.deps.home);
   }
 
+  /** Refuse new launch intent until lifted. Launches already admitted are drained, not stopped. */
+  fence(): RuntimeLaunchFence {
+    const token = {};
+    this.fences.add(token);
+    const admitted = [...this.pending];
+    return {
+      drain: async () => {
+        await Promise.allSettled(admitted);
+      },
+      lift: () => {
+        this.fences.delete(token);
+      },
+    };
+  }
+
+  private assertUnfenced(): void {
+    if (this.fences.size) throw shuttingDown();
+  }
+
   async checkHuddleAvailable() {
+    this.assertUnfenced();
     this.admission.assertOpen();
     const lifetime = await this.lifetime();
     const selected = this.selectedHuddleRelease();
@@ -264,6 +300,7 @@ export class RuntimeLauncher {
   }
 
   async checkAvailable(): Promise<void> {
+    this.assertUnfenced();
     this.admission.assertOpen();
     await this.lifetime();
     this.selectedRelease();
@@ -291,6 +328,7 @@ export class RuntimeLauncher {
   }
 
   private admit(action: () => Promise<void>): Promise<void> {
+    if (this.fences.size) return Promise.reject(shuttingDown());
     if (this.closed)
       return Promise.reject(new ApiError(503, 'host_maintenance', 'Runtime launcher is closing'));
     if (this.pending.size >= RUNTIME_LIMITS.pendingRequests)

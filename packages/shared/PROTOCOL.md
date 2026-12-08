@@ -74,6 +74,33 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.57** adds the reviewed host Shut down (roadmap shutdown P1). All of its
+wire shapes are in `api/connection/host-shutdown.ts`. Private host control gains
+`{t:'host-shutdown', request_id, command}` and `{t:'host-shutdown-result', request_id,
+result}`. `command` is one of `review`, `stop-sessions` (`review_id`, `fingerprint`,
+`attempt_id` and `consented`, the exact working session ids the owner was shown),
+`status`, `services-stopping` and `abandon`, each strict. `result` is a review, an attempt
+(`attempt_id`, `phase` and one outcome per owner) or an error with `code` `rejected`,
+`unavailable`, `failed`, `busy` or `changed`. The daemon admits it only on a host-wide
+local/SSH channel, as it does `host-update`: a profile-scoped or remote maintenance channel
+is answered `rejected`, and the action is not part of `hostMaintenanceCommandSchema`. An
+accepted `stop-sessions`, `services-stopping` or `abandon` keeps its reply when the
+channel's lease lapses after acceptance, since the attempt exists by then. Reads are
+withheld as for updates. The review never carries paths, PIDs or service definitions.
+`frontendStatusSchema` gains optional `stopped_on_request` and `daemon_stop` (`service`,
+`attached` or `unsupported`), and `frontendStatusQuerySchema` allows `probe=1`. The
+frontend route `/frontend/shutdown` uses `frontendShutdownReviewSchema`,
+`frontendShutdownQuerySchema`, `frontendShutdownRequestSchema`,
+`frontendShutdownAcceptedSchema` and `frontendShutdownProgressSchema`.
+`hostShutdownServicesResultSchema` is the host helper's private output and never reaches a
+browser. Two WS server messages, `{t:'host-stopping', attempt_id}` and
+`{t:'host-stopping-cancelled', attempt_id}`, are host-wide like `host-updates-changed`,
+and the daemon's profile filter drops them for remote leases. A client checks
+`HOST_SHUTDOWN_FEATURE` (28.57) with `supportsApplicationFeature` before any of it.
+`HostControlClient.hostShutdown` refuses an older host, a profile channel and an
+update-only channel before sending. An older client ignores the new optional fields and
+WS types. No runtime, database or remote-framing version changes.
+
 Application **28.56** makes `GET /api/accounts/:id/usage` answer at once (roadmap
 responsiveness L2). The reply comes from what the daemon last read, and gains three optional
 fields that say how old it is. `agent_usage_at` is when the token totals were summed, null

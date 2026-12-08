@@ -115,6 +115,10 @@ export type WsClientMessage = z.infer<typeof wsClientMessageSchema>;
 export const wsServerMessageSchema = z.discriminatedUnion('t', [
   /** Host-wide invalidation only; profile-scoped remote leases never receive it. */
   z.object({ t: z.literal('host-updates-changed') }),
+  /** Host-wide (28.57): this host's Shut down is stopping the services. Never sent to profile leases. */
+  z.object({ t: z.literal('host-stopping'), attempt_id: z.uuid() }),
+  /** Host-wide (28.57): the announced Shut down was abandoned. Never sent to profile leases. */
+  z.object({ t: z.literal('host-stopping-cancelled'), attempt_id: z.uuid() }),
   agentNotificationSchema,
   z.object({ t: z.literal('authenticated') }),
   z.object({ t: z.literal('shell-spawned'), session: z.string(), term: z.string() }),

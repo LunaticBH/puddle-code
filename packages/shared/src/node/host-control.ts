@@ -54,6 +54,11 @@ import {
   type HostMaintenanceCommand,
   type HostMaintenanceReply,
   type RemoteMaintenanceClaim,
+  HOST_SHUTDOWN_FEATURE,
+  hostShutdownCommandSchema,
+  type HostShutdownCommand,
+  type HostShutdownReply,
+  supportsApplicationFeature,
 } from '../index.js';
 import { jsonLines, secret } from './security.js';
 import { HostUpdateRequests } from './control/updates.js';
@@ -101,6 +106,8 @@ export class HostControlClient implements ConnectionAuthority {
     HostMaintenanceCommand,
     HostMaintenanceReply
   > | null = null;
+  private shutdownRequests: HostControlRequests<HostShutdownCommand, HostShutdownReply> | null =
+    null;
 
   private readonly updateOnly: HostUpdateOnlyScope | null;
 
@@ -217,6 +224,18 @@ export class HostControlClient implements ConnectionAuthority {
       return Promise.reject(new Error('Host control is unavailable'));
     return this.maintenanceRequests.request(command);
   }
+  /** Host-wide Shut down (28.57) over this channel; never on a profile or update-only channel. */
+  hostShutdown(command: HostShutdownCommand): Promise<HostShutdownReply> {
+    if (
+      this.profile ||
+      this.updateOnly ||
+      !supportsApplicationFeature(this.version?.protocol, HOST_SHUTDOWN_FEATURE)
+    )
+      return Promise.reject(new Error('Host shut down is unavailable on this connection'));
+    if (this.state !== 'ready' || !this.shutdownRequests)
+      return Promise.reject(new Error('Host control is unavailable'));
+    return this.shutdownRequests.request(command);
+  }
   resource(close: () => void) {
     this.credential();
     const generation = this.generation;
@@ -265,6 +284,11 @@ export class HostControlClient implements ConnectionAuthority {
         },
       );
       this.maintenanceRequests = maintenance;
+      const shutdown = new HostControlRequests<HostShutdownCommand, HostShutdownReply>(channel, {
+        type: 'host-shutdown',
+        parse: hostShutdownCommandSchema.parse,
+      });
+      this.shutdownRequests = shutdown;
       this.until = performance.now() + CONNECTION_POLICY.leaseMs;
       await new Promise<void>((resolve, reject) => {
         let pendingAt: number | null = null;
@@ -295,6 +319,10 @@ export class HostControlClient implements ConnectionAuthority {
             }
             if (message.t === 'host-maintenance-result') {
               if (!maintenance.receive(message)) channel.destroy();
+              return;
+            }
+            if (message.t === 'host-shutdown-result') {
+              if (!shutdown.receive(message)) channel.destroy();
               return;
             }
             if (pendingAt === null) return channel.destroy();
@@ -387,6 +415,8 @@ export class HostControlClient implements ConnectionAuthority {
     this.updates = null;
     this.maintenanceRequests?.close();
     this.maintenanceRequests = null;
+    this.shutdownRequests?.close();
+    this.shutdownRequests = null;
     this.token = null;
     this.generation = null;
     if (this.status !== 'protocol_mismatch') this.status = state;

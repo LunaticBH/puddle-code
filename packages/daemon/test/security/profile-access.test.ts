@@ -166,6 +166,13 @@ describe('profile-bound host authority', () => {
     expect((await f.req('/api/storage')).status).toBe(403);
     expect(f.dispatch).not.toHaveBeenCalled();
   });
+  it('has no shut down route for remote profile leases to reach', async () => {
+    const f = fixture();
+    // Shut down (28.57) runs over private host control only, never an /api route.
+    for (const method of ['GET', 'POST'] as const)
+      expect((await f.req('/api/host/shutdown', method)).status).toBe(403);
+    expect(f.dispatch).not.toHaveBeenCalled();
+  });
   it('denies notebook kernel operations to remote profile leases', async () => {
     const f = fixture();
     for (const [path, method] of [
@@ -401,6 +408,18 @@ describe('profile-bound host authority', () => {
       JSON.stringify({ t: 'host-updates-changed' }),
     );
     expect(send).not.toHaveBeenCalled();
+    // Shut down's notices (28.57) are host-wide too: local/SSH only, never a profile lease.
+    localSend.mockClear();
+    const attempt_id = randomUUID();
+    gateway.hostStopping(attempt_id);
+    gateway.hostStoppingCancelled(attempt_id);
+    expect(localSend.mock.calls).toEqual([
+      [JSON.stringify({ t: 'host-stopping', attempt_id })],
+      [JSON.stringify({ t: 'host-stopping-cancelled', attempt_id })],
+    ]);
+    expect(send).not.toHaveBeenCalled();
+    for (const t of ['host-stopping', 'host-stopping-cancelled'] as const)
+      expect(f.access.event(f.one.profile.id, { t, attempt_id })).toBeNull();
     local.onClose({}, localWs);
     connection.onClose({}, ws);
   });

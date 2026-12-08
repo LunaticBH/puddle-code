@@ -77,6 +77,7 @@ export * from './api/ports.js';
 export * from './api/connection/frontend.js';
 export * from './api/connection/frontend-updates.js';
 export * from './api/connection/host-maintenance.js';
+export * from './api/connection/host-shutdown.js';
 export * from './installation/presentation.js';
 export * from './installation/update-messages.js';
 export * from './remote/maintenance.js';

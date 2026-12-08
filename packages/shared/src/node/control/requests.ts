@@ -24,7 +24,7 @@ export class HostControlRequests<Command, Reply> {
   constructor(
     private readonly channel: Duplex,
     private readonly options: {
-      type: 'host-update' | 'host-maintenance';
+      type: 'host-update' | 'host-maintenance' | 'host-shutdown';
       parse(value: unknown): Command;
       serialize?(command: Command): unknown;
       timeoutMs?: number;

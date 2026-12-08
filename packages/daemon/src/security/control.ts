@@ -4,7 +4,10 @@ import {
   controlRequestSchema,
   hostUpdateReplySchema,
   hostMaintenanceReplySchema,
+  hostShutdownReplySchema,
   type HostMaintenanceCommand,
+  type HostShutdownCommand,
+  type HostShutdownReply,
   type HostMaintenanceReply,
   type RemoteMaintenanceClaim,
   type HostUpdateCommand,
@@ -24,6 +27,19 @@ export interface HostMaintenanceControl {
   ): Promise<HostMaintenanceReply>;
 }
 
+/**
+ * Shut down (28.57). Host-wide local/SSH authority only. `channel` identifies the
+ * carrying socket, and `release` is called with it when that socket closes.
+ */
+export interface HostShutdownControl {
+  execute(
+    command: HostShutdownCommand,
+    authorised: () => boolean,
+    channel: object,
+  ): Promise<HostShutdownReply>;
+  release(channel: object): void;
+}
+
 /** Socket directory ownership is the bootstrap authority; HTTP tokens cannot enter here. */
 export async function startHostControl(
   home: string,
@@ -31,6 +47,7 @@ export async function startHostControl(
   info: () => { port: number; version: VersionResponse } | null,
   update?: (command: HostUpdateCommand, authorised: () => boolean) => Promise<HostUpdateReply>,
   maintenance?: HostMaintenanceControl,
+  shutdown?: HostShutdownControl,
 ) {
   const sockets = new Set<Socket>();
   const server = await listenPrivate(ipcPath(home, 'host'), (socket) => {
@@ -41,6 +58,7 @@ export async function startHostControl(
     let maintenanceClaim: RemoteMaintenanceClaim | undefined;
     let maintenanceProfile: string | undefined;
     let maintenanceRevoked = false;
+    const channel = {};
     const maintenanceValid = () => {
       if (maintenanceRevoked || !maintenanceClaim || !maintenanceProfile || !maintenance)
         return false;
@@ -69,7 +87,11 @@ export async function startHostControl(
           socket.end();
           return;
         }
-        if (message.t === 'host-update' || message.t === 'host-maintenance') {
+        if (
+          message.t === 'host-update' ||
+          message.t === 'host-maintenance' ||
+          message.t === 'host-shutdown'
+        ) {
           // Both bounded RPCs share one channel budget; maintenance never renews it.
           if (updateRequests.has(message.request_id) || updateRequests.size >= 1024) return fail();
           updateRequests.add(message.request_id);
@@ -81,6 +103,8 @@ export async function startHostControl(
             parse(value: unknown): Reply;
             failure(code: 'rejected' | 'unavailable' | 'failed'): Reply;
             response(result: Reply): ControlResponse;
+            /** A mutation's result stands once it happened, even if authority has since ended. */
+            stands?(result: Reply): boolean;
           }) => {
             const reply = (result: Reply) => {
               if (socket.destroyed) return;
@@ -98,12 +122,34 @@ export async function startHostControl(
             void Promise.resolve()
               .then(() => (options.authorised() ? options.execute!() : options.failure('rejected')))
               .then((result) =>
-                reply(options.authorised() ? options.parse(result) : options.failure('rejected')),
+                reply(
+                  options.authorised() || options.stands?.(result)
+                    ? options.parse(result)
+                    : options.failure('rejected'),
+                ),
               )
               .catch(() => reply(options.failure(options.authorised() ? 'failed' : 'rejected')))
               .finally(() => pendingUpdates--);
           };
-          if (message.t === 'host-update') {
+          if (message.t === 'host-shutdown') {
+            const command = message.command;
+            // The host-update admission: a profile-scoped or remote lease never reaches it.
+            const authorised = () => participating() && authority?.profile === undefined;
+            run<HostShutdownReply>({
+              authorised,
+              execute: shutdown ? () => shutdown.execute(command, authorised, channel) : undefined,
+              parse: hostShutdownReplySchema.parse,
+              failure: (code) => ({ kind: 'error', code }),
+              response: (result) => ({
+                t: 'host-shutdown-result',
+                request_id: message.request_id,
+                result,
+              }),
+              stands: (result) =>
+                result.kind === 'attempt' &&
+                ['stop-sessions', 'services-stopping', 'abandon'].includes(command.action),
+            });
+          } else if (message.t === 'host-update') {
             const authorised = () => participating() && authority?.profile === undefined;
             run<HostUpdateReply>({
               authorised,
@@ -193,6 +239,7 @@ export async function startHostControl(
       stop();
       sockets.delete(socket);
       if (generation) registry.revoke(generation);
+      shutdown?.release(channel);
     });
   });
   return async () => {

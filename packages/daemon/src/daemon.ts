@@ -138,6 +138,8 @@ import type { HostUpdateCheckpointReference } from '@puddle/shared';
 import { HostUpdateCheckpointWriter } from './updates/checkpoints/store.js';
 import { HostUpdateAdoptionWriter } from './updates/checkpoints/adoption.js';
 import { pendingDaemonUpdateShutdown } from './updates/worker/shutdown.js';
+import { HostShutdown } from './host/shutdown/attempt.js';
+import { HostShutdownReviewer, hostShutdownFacts } from './host/shutdown/review.js';
 
 export interface DaemonOptions {
   /** Overrides PUDDLE_HOME / ~/.puddle (tests). */
@@ -182,6 +184,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   let releaseCollection: ReleaseCollectionMaintenance | null = null;
   let observedTerminalUpdate = '';
   let announceHostUpdates = () => {};
+  let hostShutdown: HostShutdown | null = null;
   const executeHostUpdate = async (
     command: HostUpdateCommand,
     authorised: () => boolean,
@@ -217,6 +220,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           if (!remoteUpdates) throw new Error('Host maintenance is unavailable');
           return remoteUpdates.execute(command, authorised);
         },
+      },
+      {
+        execute: (command, authorised, channel) =>
+          hostShutdown
+            ? hostShutdown.execute(command, authorised, channel)
+            : Promise.resolve({ kind: 'error', code: 'unavailable' }),
+        release: (channel) => hostShutdown?.release(channel),
       },
     );
     failedStartup.push(closeControl);
@@ -922,6 +932,38 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     failedStartup.push(() => retention.dispose());
 
     announceHostUpdates = () => gateway.hostUpdatesChanged();
+    const shutdownSession = (id: string) => {
+      try {
+        return service.get(id);
+      } catch {
+        return null;
+      }
+    };
+    hostShutdown = new HostShutdown({
+      reviewer: new HostShutdownReviewer({
+        runtimes,
+        controls: runtimeControls,
+        session: shutdownSession,
+        work: () => ({
+          kernels: notebooks.interruptionInventory().length,
+          programmes: puddlang.interruptionInventory().length,
+          compilations: compilation.interruptionInventory().length,
+          terminals: ptys.interruptionInventory().length,
+        }),
+        ...hostShutdownFacts(paths.home),
+      }),
+      runtimes,
+      controls: runtimeControls,
+      session: shutdownSession,
+      killed: (id) => events.record(id, 'killed'),
+      fence: () => runtimeLauncher?.fence() ?? null,
+      notify: {
+        stopping: (id) => gateway.hostStopping(id),
+        cancelled: (id) => gateway.hostStoppingCancelled(id),
+      },
+    });
+    const shutdownAttempts = hostShutdown;
+    failedStartup.push(() => shutdownAttempts.close());
     const releaseChecks = new HostReleaseChecks({ home: paths.home, changed: announceHostUpdates });
     failedStartup.push(() => releaseChecks.close());
     const pauseParticipants = {
@@ -1053,6 +1095,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         admission.close();
         terminalIO.close();
         upkeep.beginShutdown();
+        // Ends a Shut down loop's authority; its owner in hand settles with the controls below.
+        const shutdownClosed = shutdownAttempts.close();
         accountObservations.close();
         autoContinue.close();
         clearInterval(fetchTimer);
@@ -1090,6 +1134,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           await notebooks.dispose();
           onboarding.dispose();
           await runtimeControls.close();
+          await shutdownClosed;
           await runtimeReconciler.close();
           // Disposing execution managers settles their outstanding HTTP calls.
           // Finish admitted handlers before closing terminal state or SQLite;

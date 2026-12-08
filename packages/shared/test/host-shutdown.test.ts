@@ -1,0 +1,193 @@
+import { randomUUID } from 'node:crypto';
+import { PassThrough } from 'node:stream';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  controlRequestSchema,
+  controlResponseSchema,
+  frontendShutdownProgressSchema,
+  frontendShutdownRequestSchema,
+  frontendShutdownReviewSchema,
+  frontendStatusSchema,
+  hostMaintenanceCommandSchema,
+  hostShutdownCommandSchema,
+  hostShutdownReplySchema,
+  hostShutdownReviewSchema,
+  onlineHostUpdateRequestSchema,
+  wsServerMessageSchema,
+  type HostShutdownReview,
+} from '../src/index.js';
+import { HostControlClient } from '../src/node/host-control.js';
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const close of cleanups.splice(0).reverse()) close();
+});
+
+const review = (): HostShutdownReview => ({
+  availability: 'ready',
+  refusal: null,
+  pending_attempt_id: null,
+  review_id: randomUUID(),
+  fingerprint: 'a'.repeat(64),
+  owners: [
+    {
+      session_id: randomUUID(),
+      profile_id: '0123456789',
+      project_id: 'abcdef0123',
+      kind: 'agent',
+      title: 'Fix the tests',
+      status: 'running',
+      working: true,
+      agent_hint: null,
+      huddle_lifecycle: null,
+      blocker: null,
+    },
+  ],
+  daemon_work: { kernels: 1, programmes: 0, compilations: 2, terminals: 0 },
+  supervisor: 'systemd',
+  connector: 'running',
+});
+
+describe('host shut down wire shapes (28.57)', () => {
+  it('carries each command over private host control', () => {
+    const attempt_id = randomUUID();
+    for (const command of [
+      { action: 'review' },
+      {
+        action: 'stop-sessions',
+        review_id: randomUUID(),
+        fingerprint: 'f'.repeat(64),
+        attempt_id,
+        consented: [randomUUID()],
+      },
+      { action: 'status', attempt_id },
+      { action: 'services-stopping', attempt_id },
+      { action: 'abandon', attempt_id },
+    ]) {
+      const request = { t: 'host-shutdown', request_id: randomUUID(), command };
+      expect(controlRequestSchema.parse(request)).toEqual(request);
+    }
+    const result = { kind: 'review', review: review() };
+    const response = { t: 'host-shutdown-result', request_id: randomUUID(), result };
+    expect(controlResponseSchema.parse(response)).toEqual(response);
+  });
+
+  it('rejects unknown fields and unbounded inputs', () => {
+    expect(() =>
+      hostShutdownCommandSchema.parse({ action: 'review', stop_working: true }),
+    ).toThrow();
+    expect(() =>
+      hostShutdownCommandSchema.parse({
+        action: 'stop-sessions',
+        review_id: randomUUID(),
+        fingerprint: 'f'.repeat(129),
+        attempt_id: randomUUID(),
+        consented: [],
+      }),
+    ).toThrow();
+    expect(() =>
+      hostShutdownCommandSchema.parse({
+        action: 'stop-sessions',
+        review_id: randomUUID(),
+        fingerprint: 'f',
+        attempt_id: randomUUID(),
+        consented: Array.from({ length: 1025 }, () => randomUUID()),
+      }),
+    ).toThrow();
+    const long = review();
+    long.owners[0]!.title = 'x'.repeat(257);
+    expect(() => hostShutdownReviewSchema.parse(long)).toThrow();
+    const extra = { ...review(), path: '/home/someone/.puddle' };
+    expect(() => hostShutdownReviewSchema.parse(extra)).toThrow();
+  });
+
+  it('answers attempts and bounded errors', () => {
+    const attempt = {
+      kind: 'attempt',
+      attempt: {
+        attempt_id: randomUUID(),
+        phase: 'incomplete',
+        owners: [{ session_id: randomUUID(), outcome: 'not_stopped', reason: 'unconsented_work' }],
+      },
+    };
+    expect(hostShutdownReplySchema.parse(attempt)).toEqual(attempt);
+    expect(hostShutdownReplySchema.parse({ kind: 'error', code: 'changed' })).toEqual({
+      kind: 'error',
+      code: 'changed',
+    });
+    expect(() => hostShutdownReplySchema.parse({ kind: 'error', code: 'nope' })).toThrow();
+  });
+
+  it('keeps every shut down action out of the remote maintenance bridge', () => {
+    const attempt_id = randomUUID();
+    for (const command of [
+      {
+        action: 'stop-sessions',
+        review_id: randomUUID(),
+        fingerprint: 'f',
+        attempt_id,
+        consented: [],
+      },
+      { action: 'status', attempt_id },
+      { action: 'services-stopping', attempt_id },
+      { action: 'abandon', attempt_id },
+    ]) {
+      expect(hostShutdownCommandSchema.safeParse(command).success).toBe(true);
+      expect(hostMaintenanceCommandSchema.safeParse(command).success).toBe(false);
+      expect(onlineHostUpdateRequestSchema.safeParse(command).success).toBe(false);
+    }
+  });
+
+  it('adds optional fields to the frontend status, readable by older clients', () => {
+    const old = { instance: randomUUID(), refreshId: null, upstream: 'ready' };
+    expect(frontendStatusSchema.parse(old)).toEqual(old);
+    const current = { ...old, stopped_on_request: true, daemon_stop: 'attached' };
+    expect(frontendStatusSchema.parse(current)).toEqual(current);
+    expect(() => frontendStatusSchema.parse({ ...old, daemon_stop: 'nohup' })).toThrow();
+  });
+
+  it('defines the frontend route shapes', () => {
+    expect(
+      frontendShutdownReviewSchema.parse({ ...review(), daemon_stop: 'service' }),
+    ).toBeTruthy();
+    expect(() => frontendShutdownReviewSchema.parse(review())).toThrow();
+    expect(() =>
+      frontendShutdownRequestSchema.parse({
+        review_id: randomUUID(),
+        fingerprint: 'f',
+        attempt_id: randomUUID(),
+        consented: [],
+        keep_working: true,
+      }),
+    ).toThrow();
+    const progress = {
+      attempt_id: randomUUID(),
+      phase: 'incomplete',
+      stopped: [{ what: 'session', session_id: randomUUID() }],
+      not_stopped: [{ what: 'connector', reason: 'service_reply_lost' }],
+    };
+    expect(frontendShutdownProgressSchema.parse(progress)).toEqual(progress);
+  });
+
+  it('defines the two host-wide WS notices', () => {
+    const attempt_id = randomUUID();
+    for (const t of ['host-stopping', 'host-stopping-cancelled'])
+      expect(wsServerMessageSchema.parse({ t, attempt_id })).toEqual({ t, attempt_id });
+    expect(() => wsServerMessageSchema.parse({ t: 'host-stopping' })).toThrow();
+  });
+});
+
+describe('HostControlClient.hostShutdown', () => {
+  it('refuses older hosts, profile channels and update-only channels before sending', async () => {
+    const open = vi.fn(async () => new PassThrough());
+    const host = new HostControlClient(open, false);
+    cleanups.push(() => host.close());
+    host.version = { version: '0.4.0', protocol: { major: 28, minor: 56 } };
+    await expect(host.hostShutdown({ action: 'review' })).rejects.toThrow('unavailable');
+    const profile = new HostControlClient(open, false, undefined, '0123456789');
+    cleanups.push(() => profile.close());
+    profile.version = { version: '0.4.0', protocol: { major: 28, minor: 57 } };
+    await expect(profile.hostShutdown({ action: 'review' })).rejects.toThrow('unavailable');
+    expect(open).not.toHaveBeenCalled();
+  });
+});

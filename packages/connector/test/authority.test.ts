@@ -64,6 +64,11 @@ describe('remote surface', () => {
   it('denies host-wide storage diagnostics', () => {
     expect(() => request('GET', '/api/storage')).toThrow();
   });
+  it('denies Shut down, which is local/SSH host control only (28.57)', () => {
+    for (const method of ['GET', 'POST'] as const)
+      for (const path of ['/api/host/shutdown', '/frontend/shutdown', '/frontend/status'])
+        expect(() => request(method, path)).toThrow();
+  });
   it('denies notebook environment discovery and installation', () => {
     for (const suffix of ['kernels', 'environments', 'status', 'kernel', 'widgets', 'widgets/comm'])
       for (const method of ['GET', 'POST'] as const)

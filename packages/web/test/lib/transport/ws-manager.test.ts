@@ -299,6 +299,23 @@ describe('WsManager', () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a server message type it does not know and stays connected', async () => {
+    // How a browser older than 28.57 meets host-stopping and host-stopping-cancelled.
+    const ws = await manager();
+    const changed = vi.fn();
+    ws.onHostUpdatesChanged(changed);
+    const socket = FakeWebSocket.instances[0]!;
+    socket.emit('open', {});
+    socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+    socket.emit('message', {
+      data: JSON.stringify({ t: 'future-host-notice', attempt_id: crypto.randomUUID() }),
+    });
+    expect(ws.isConnected()).toBe(true);
+    expect(changed).not.toHaveBeenCalled();
+    socket.emit('message', { data: JSON.stringify({ t: 'host-updates-changed' }) });
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
   it('authenticates first, then subscribes and attaches', async () => {
     const ws = await manager();
     const data: string[] = [];

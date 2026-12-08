@@ -100,9 +100,19 @@ interface PendingAttach {
  */
 export class WsGateway {
   hostUpdatesChanged(): void {
+    this.hostNotice({ t: 'host-updates-changed' });
+  }
+  /** Shut down's notices (28.57): host-wide, so the profile filter drops them for remote leases. */
+  hostStopping(attemptId: string): void {
+    this.hostNotice({ t: 'host-stopping', attempt_id: attemptId });
+  }
+  hostStoppingCancelled(attemptId: string): void {
+    this.hostNotice({ t: 'host-stopping-cancelled', attempt_id: attemptId });
+  }
+  private hostNotice(message: WsServerMessage): void {
     for (const ws of this.statusSubs) {
       try {
-        this.send(ws, { t: 'host-updates-changed' });
+        this.send(ws, message);
       } catch {
         /* A lost viewer must not change the result of a committed host operation. */
       }

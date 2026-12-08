@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountUsageSchema, PROTOCOL_VERSION } from '../src/index.js';
+import { accountUsageSchema, PROTOCOL_VERSION, supportsApplicationFeature } from '../src/index.js';
 
 /**
  * The account usage reply says how old each value is (protocol 28.56,
@@ -18,8 +18,8 @@ const base = {
 };
 
 describe('account usage ages (28.56)', () => {
-  it('declares protocol 28.56', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 56 });
+  it('declares at least protocol 28.56', () => {
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, { major: 28, minor: 56 })).toBe(true);
   });
 
   it('carries the capture time of the windows and of the history totals', () => {
