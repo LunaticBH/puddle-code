@@ -1,5 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
@@ -97,6 +105,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await catalogue.dispose();
+  rmSync(home, { recursive: true, force: true });
 });
 
 const digest = () => createHash('sha256').update(readFileSync(transcriptFile)).digest('hex');
