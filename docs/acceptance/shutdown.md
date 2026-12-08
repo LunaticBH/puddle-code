@@ -162,6 +162,15 @@ P4 review fixes (2026-12-08), after an independent review of P4 (`c3c52d3e..cea2
 
 Runs (WSL, 2026-12-08, after the fixes): daemon `test/host/shutdown`, `test/host/startup`, `test/host/installation`, `test/host/removal/restoration` and `test/security`: 40 files and 324 tests passed. CLI `test/host/shutdown`, `test/serve`, `test/connection` and `test/installation/host`: 31 files and 266 tests passed. `shared/test/host-shutdown.test.ts` 13 passed. Web `test/host-shutdown/` and `test/dev/preview.test.ts`: 4 files and 37 tests passed. `shutdown.mjs` passed with medians from pointer event to mount and from mount to the end of the appear animation of Settings 18 and 98 ms, palette 36 and 100 ms, host menu 18 and 92 ms. `perf-popups.mjs` (Settings 59 and 103, New agent 62 and 99, Layouts 12 and 97, host menu 17 and 96 ms) and `chat-settings.mjs` passed. After `S build`, `e2e/shutdown-detached.test.ts` passed three times alone, and `e2e/connection.test.ts`, which shares the fixture daemon, passed 5 of 5. `S typecheck` and `S lint` exit 0.
 
+Whole run at `de96eddd` (2026-12-08), after P4 and its review fixes, in the Linux clone inside WSL:
+
+- Typecheck, lint and build exit 0.
+- The whole suite in four shards: 7,045 tests passed and 6 failed, in 5 files of 905. End to end after the build: 26 passed and 1 failed. `e2e/shutdown-detached.test.ts` passed inside the whole end-to-end run, in 6.7 s.
+- No failure was new. Each error text was read. Four files fail on unmodified upstream: `web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` (both cases) and `daemon test/agents/claude-code/transcript-io.test.ts`. `cli e2e/updates/frontend-inspection.test.ts` fails with the same text as before P1c. `daemon test/huddle/operations/spawns/feedback.test.ts` is a recorded timing failure (`Matcher did not succeed in time`) and passed when run alone, 2 of 2.
+- `perf-popups.mjs`, `shutdown.mjs` and `chat-settings.mjs` passed in headless Chromium against the UI preview. Shut down medians from pointer event to mount and from mount to the end of the appear animation: Settings 12 and 99 ms, palette 35 and 94 ms, host menu 19 and 103 ms, against a budget of 100 and 115. The dialog was 658 px tall before and after the review from every entry. Other popups: Settings 53 and 108, New agent 77 and 100, Layouts 13 and 98, host menu 18 and 95 ms.
+- Screenshots read again from this run: the `nohup` review in dark, the `nohup` Stopped view in light and the Settings entry in dark. The wording matches the P4 rows above, with no boot promise and no Remote access step.
+- No node process was left in WSL afterwards.
+
 ## Manual acceptance
 
 Not yet run. Run these on a test host or a test home, with test sessions, never with sessions you are working in. Each run starts from a fresh `puddle launch` (or the desktop app) on that host, opened in a browser or the desktop window. Each step says what to look for. Write the date, host and result of each run under the step.
