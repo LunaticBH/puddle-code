@@ -14,6 +14,24 @@ const isJob = (command: string) =>
   WINDOWS ? /\bpuddle-migration-job\.js\b/.test(command) : command === 'sleep 6013';
 
 /**
+ * Windows: asks a job this test started to end through its `stop` file, waits
+ * until it says it ended (or its pid has), and always removes its folder. A
+ * failed wait is thrown only when the test itself has not already failed, so
+ * it never hides that failure.
+ */
+async function endJob(dir: string, stop: string, pid: number | undefined, failed: boolean) {
+  try {
+    writeFileSync(stop, '');
+    // The switch's stop may already have ended it.
+    if (pid !== undefined) await waitFor(() => existsSync(`${stop}.ended`) || ended(pid), 10_000);
+  } catch (error) {
+    if (!failed) throw error;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
  * A long-lived background job typed into the agent terminal: `sleep` in
  * `/bin/sh` on POSIX, as before. On Windows the terminal is Node's REPL, so
  * the job is a hidden Node child that ends by itself once its `stop` file
@@ -42,12 +60,7 @@ function backgroundJob() {
       '',
       `void require('node:child_process').spawn(process.execPath, [${JSON.stringify(script)}, ${JSON.stringify(stop)}], { stdio: 'ignore', windowsHide: true })`,
     ),
-    async stop(pid: number | undefined) {
-      writeFileSync(stop, '');
-      // The switch's stop may already have ended it.
-      if (pid) await waitFor(() => existsSync(`${stop}.ended`) || ended(pid), 10_000);
-      rmSync(dir, { recursive: true, force: true });
-    },
+    stop: (pid: number | undefined, failed: boolean) => endJob(dir, stop, pid || undefined, failed),
   };
 }
 
@@ -112,6 +125,7 @@ it('accepts the route preflight in the stop review of a live owner and refuses i
         expected_preflight: fingerprint,
       });
     let sleeper: number | undefined;
+    let failed = false;
     const background = backgroundJob();
     try {
       const reviewed = await preflight();
@@ -151,8 +165,11 @@ it('accepts the route preflight in the stop review of a live owner and refuses i
       expect(f.runtimes.get(original.runtime_id)?.state).toBe('exited');
       expect(f.runtimes.ownerOf(session.id)?.runtime_id).not.toBe(original.runtime_id);
       await request(`/api/sessions/${session.id}/kill`);
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      await background.stop(sleeper);
+      await background.stop(sleeper, failed);
     }
   });
 }, 90_000);
@@ -192,6 +209,7 @@ it.runIf(WINDOWS)(
       const line = `""${process.execPath}" "${script}" "${stop}""`;
       const started = `${stop}.started`;
       let pid: number | undefined;
+      let failed = false;
       try {
         await type(
           fixtureLine(
@@ -244,12 +262,12 @@ it.runIf(WINDOWS)(
         expect(f.runtimes.get(original.runtime_id)?.state).toBe('exited');
         expect(f.runtimes.ownerOf(session.id)?.runtime_id).not.toBe(original.runtime_id);
         await request(`/api/sessions/${session.id}/kill`);
+      } catch (error) {
+        failed = true;
+        throw error;
       } finally {
-        writeFileSync(stop, '');
         // The stop that closed its console may already have ended it.
-        if (pid !== undefined)
-          await waitFor(() => existsSync(`${stop}.ended`) || ended(pid!), 10_000);
-        rmSync(dir, { recursive: true, force: true });
+        await endJob(dir, stop, pid, failed);
       }
     });
   },
