@@ -112,29 +112,83 @@ export class ConversationShare {
    * point retrying; false when nothing is on disk yet (retry on a later flip).
    */
   async adoptIfNeeded(session: ShareSession): Promise<boolean> {
-    if (session.agent_type === null || session.account_id === null) return true; // terminal: no conversation
+    const outcome = await this.adopt(session, null);
+    return outcome !== 'busy' && outcome !== 'absent';
+  }
+
+  /**
+   * A switch's adoption (SPEC §5): adopts the conversation like `adoptIfNeeded`
+   * and links it into `target` even when the source was adopted on an earlier
+   * pass. Answers what the target's link came to: `busy` may pass on a retry,
+   * `absent` means nothing is on disk, `none` that the agent shares nothing.
+   * Nothing is ever copied.
+   */
+  adoptInto(session: ShareSession, target: Account): Promise<ShareOutcome> {
+    return this.adopt(session, target);
+  }
+
+  /**
+   * Windows, before a switch stops anything: whether the session's account and
+   * `target` can each hold a junction to the store, by creating one under a
+   * staged name (which reconcile removes after a crash) and removing it again.
+   * Where an account's store parent does not exist yet the probe runs in its
+   * config dir, which Puddle created. Off Windows links always work: `linked`.
+   */
+  async probeLinks(session: ShareSession, target: Account): Promise<ShareOutcome> {
+    if (this.platform !== 'win32') return 'linked';
+    if (session.agent_type === null || session.account_id === null) return 'none';
     const hooks = this.hooksFor(session.agent_type);
-    if (!hooks) return true; // non-shareable agent: permanent no-op
+    if (!hooks) return 'none';
+    const source = this.deps.accounts.get(session.account_id);
+    const agentType = session.agent_type;
+    return this.deps.mutex.run(`${this.key(agentType)}:${source.profile_id}`, async () => {
+      const storeRoot = this.deps.paths.profileSessionsDir(source.profile_id, agentType);
+      mkdirSync(storeRoot, { recursive: true });
+      for (const account of [source, target]) {
+        const parent = hooks.storeParent(account);
+        const dir = existsSync(parent) ? parent : account.config_dir;
+        if (!existsSync(dir)) return 'unlinkable';
+        const outcome = probeJunction(dir, storeRoot);
+        if (outcome !== 'linked') return outcome;
+      }
+      return 'linked';
+    });
+  }
+
+  private async adopt(session: ShareSession, target: Account | null): Promise<ShareOutcome> {
+    if (session.agent_type === null || session.account_id === null) return 'none'; // terminal: no conversation
+    const hooks = this.hooksFor(session.agent_type);
+    if (!hooks) return 'none'; // non-shareable agent: permanent no-op
     const ref = session.agent_session_ref;
-    if (!ref) return true; // no ref will ever appear for this row
+    if (!ref) return 'none'; // no ref will ever appear for this row
     const account = this.deps.accounts.get(session.account_id);
     const agentType = session.agent_type;
 
     return this.deps.mutex.run(`${this.key(agentType)}:${account.profile_id}`, async () => {
       const storeDir = hooks.locateStoreDir(ref, account);
-      if (!storeDir) return false; // agent has not written the conversation yet
-      if (isSymlink(storeDir)) return true; // adopted on an earlier pass
-
+      if (!storeDir) return 'absent'; // agent has not written the conversation yet
       const key = basename(storeDir);
       const canonical = join(
         this.deps.paths.profileSessionsDir(account.profile_id, agentType),
         key,
       );
+      if (isSymlink(storeDir)) {
+        // Adopted on an earlier pass. A switch still needs the target's link.
+        if (!target || target.id === account.id) return 'linked';
+        return mirrorLink(
+          hooks.storeParent(target),
+          key,
+          canonical,
+          this.context(target, hooks),
+          this.platform,
+        );
+      }
+
       mkdirSync(dirname(canonical), { recursive: true });
       if (this.platform === 'win32') {
         const outcome = junctionInPlaceOf(storeDir, canonical, this.context(account, hooks));
         // Busy: retry on a later flip. Unlinkable: sharing stays off for it.
-        if (outcome !== 'linked') return outcome === 'unlinkable';
+        if (outcome !== 'linked') return outcome;
       } else if (existsSync(canonical)) {
         // Another account adopted this key first — fold this dir's files in.
         foldIntoLink(storeDir, canonical, this.context(account, hooks));
@@ -144,18 +198,20 @@ export class ConversationShare {
       }
 
       // Mirror into every OTHER account of the profile.
+      let targetOutcome: ShareOutcome = 'linked';
       for (const sibling of this.siblings(account, agentType)) {
         if (sibling.id === account.id) continue;
-        mirrorLink(
+        const outcome = mirrorLink(
           hooks.storeParent(sibling),
           key,
           canonical,
           this.context(sibling, hooks),
           this.platform,
         );
+        if (sibling.id === target?.id) targetOutcome = outcome;
       }
       this.deps.events.record(session.id, 'conversation_adopted', { key });
-      return true;
+      return targetOutcome;
     });
   }
 
@@ -483,7 +539,7 @@ function mirrorLink(
   canonical: string,
   ctx: MergeContext,
   platform: NodeJS.Platform,
-): void {
+): JunctionOutcome {
   const link = join(parent, key);
   let stat;
   try {
@@ -491,11 +547,14 @@ function mirrorLink(
   } catch {
     stat = null;
   }
+  const relink = (): JunctionOutcome => {
+    if (platform === 'win32') return createJunction(canonical, link);
+    symlinkSync(canonical, link);
+    return 'linked';
+  };
   if (!stat) {
     mkdirSync(parent, { recursive: true });
-    if (platform === 'win32') createJunction(canonical, link);
-    else symlinkSync(canonical, link);
-    return;
+    return relink();
   }
   if (stat.isSymbolicLink()) {
     let points: string | null;
@@ -507,19 +566,14 @@ function mirrorLink(
     const correct =
       points !== null &&
       (platform === 'win32' ? sameHostPath(points, canonical, platform) : points === canonical);
-    if (!correct) {
-      rmSync(link, { force: true });
-      if (platform === 'win32') createJunction(canonical, link);
-      else symlinkSync(canonical, link);
-    }
-    return;
+    if (correct) return 'linked';
+    rmSync(link, { force: true });
+    return relink();
   }
   // A real dir of the same key (e.g. an imported account) — fold it in.
-  if (platform === 'win32') {
-    junctionInPlaceOf(link, canonical, ctx);
-    return;
-  }
+  if (platform === 'win32') return junctionInPlaceOf(link, canonical, ctx);
   foldIntoLink(link, canonical, ctx);
+  return 'linked';
 }
 
 // --- Windows -----------------------------------------------------------------
@@ -539,6 +593,24 @@ const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const reportedBusy = new Set<string>();
 
 type JunctionOutcome = 'linked' | 'busy' | 'unlinkable';
+
+/**
+ * What a switch's adoption or probe came to: a junction outcome, `absent` when
+ * the conversation is not on disk, or `none` when the session shares nothing.
+ */
+export type ShareOutcome = JunctionOutcome | 'absent' | 'none';
+
+/**
+ * Whether `dir` can hold a junction to `canonical`: one is created under a
+ * staged name and removed again at once. Never touches an existing entry.
+ */
+function probeJunction(dir: string, canonical: string): JunctionOutcome {
+  const staged = join(dir, `.puddle-probe.puddle-link-${randomBytes(4).toString('hex')}`);
+  // Busy is logged once per probed dir, so repeated probes add no log lines.
+  const outcome = createJunction(canonical, staged, dir);
+  if (outcome === 'linked') rmSync(staged, { force: true });
+  return outcome;
+}
 
 /**
  * A junction at `link` to `canonical`. A busy refusal is retried later and

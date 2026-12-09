@@ -768,6 +768,100 @@ describe('ConversationShare on Windows', () => {
     },
   );
 
+  describe('before and during an account switch', () => {
+    /** Every entry of `dir`, or none when it does not exist. */
+    const entries = (dir: string) => (existsSync(dir) ? readdirSync(dir).sort() : []);
+
+    it('proves both accounts can take a junction and leaves nothing behind', async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      const b = addAccount(f, 'work');
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const before = [entries(join(a.config_dir, 'projects')), entries(b.config_dir)];
+      expect(await manager.probeLinks(session, b)).toBe('linked');
+      // The target has no projects folder yet, so the probe ran in its config dir.
+      expect([entries(join(a.config_dir, 'projects')), entries(b.config_dir)]).toEqual(before);
+      expect(lexists(join(b.config_dir, 'projects'))).toBe(false);
+    });
+
+    it.each([
+      ['EINVAL', 'unlinkable'],
+      ['EXDEV', 'unlinkable'],
+      ['EBUSY', 'busy'],
+      ['EPERM', 'busy'],
+    ] as const)('answers a probe refused with %s as %s', async (code, outcome) => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      const b = addAccount(f, 'work');
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      junctions.refuseWith = code;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        expect(await manager.probeLinks(session, b)).toBe(outcome);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(entries(join(a.config_dir, 'projects'))).toEqual(['k1']);
+      expect(entries(b.config_dir)).toEqual([]);
+    });
+
+    it('adopts into the target and says when the target sees the conversation', async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      const b = addAccount(f, 'work');
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        junctions.refuseWith = 'EBUSY';
+        expect(await manager.adoptInto(session, b)).toBe('busy');
+        expect(isSymlink(join(a.config_dir, 'projects', 'k1'))).toBe(false);
+        junctions.refuseWith = null;
+        expect(await manager.adoptInto(session, b)).toBe('linked');
+      } finally {
+        warn.mockRestore();
+      }
+      expect(existsSync(join(b.config_dir, 'projects', 'k1', 'refA.jsonl'))).toBe(true);
+      expect(existsSync(join(storeRootOf(f), 'k1', 'refA.jsonl'))).toBe(true);
+    });
+
+    it('links the target again when the source was adopted earlier', async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      const b = addAccount(f, 'work');
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      expect(await manager.adoptIfNeeded(session)).toBe(true);
+      // The target's link went missing, as when its mirror was refused earlier.
+      rmSync(join(b.config_dir, 'projects', 'k1'), { force: true });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        junctions.refuseWith = 'EACCES';
+        expect(await manager.adoptInto(session, b)).toBe('busy');
+        junctions.refuseWith = null;
+        expect(await manager.adoptInto(session, b)).toBe('linked');
+      } finally {
+        warn.mockRestore();
+      }
+      expect(existsSync(join(b.config_dir, 'projects', 'k1', 'refA.jsonl'))).toBe(true);
+    });
+
+    it('answers absent when the conversation is not on disk', async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      const b = addAccount(f, 'work');
+      expect(await manager.adoptInto(makeSession(f, a.id, 'refA'), b)).toBe('absent');
+      expect(entries(b.config_dir)).toEqual([]);
+    });
+  });
+
   // POSIX only: a read-only parent refuses the staged link with EACCES, which is
   // retried like any access refusal. Windows ignores a directory's read-only attribute.
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
