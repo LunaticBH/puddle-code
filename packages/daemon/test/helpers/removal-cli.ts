@@ -43,7 +43,11 @@ export async function removalCliFixture(options: { nativeBootIdentity?: boolean 
     for (const path of profiles) atomicPrivateJson(path, config);
     const cli = fileURLToPath(new URL('../../../cli/dist/index.js', import.meta.url));
     const invoke = (...args: string[]) =>
-      promisify(execFile)(process.execPath, [cli, ...args], { env, timeout: 60_000 });
+      promisify(execFile)(process.execPath, [cli, ...args], {
+        windowsHide: true,
+        env,
+        timeout: 60_000,
+      });
     return { ...f, profiles, config, env, invoke, commandLog };
   } catch (error) {
     f.close();

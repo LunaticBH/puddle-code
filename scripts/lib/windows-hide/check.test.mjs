@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { checkSource } from './check.mjs';
+import { sourceFiles } from './files.mjs';
 
 const lines = (source, name = 'sample.ts') =>
   checkSource(name, source).map((problem) => problem.line);
@@ -85,6 +89,20 @@ test('recognises promisified aliases, namespaces, default imports and dynamic lo
     "await runAsync('git', ['status'], { windowsHide: true });",
   ].join('\n');
   assert.deepEqual(lines(source, 'sample.mjs'), [6, 7, 8, 10, 12, 13]);
+});
+
+test('recognises a promisified spawn function called inline', () => {
+  const source = [
+    "import { promisify } from 'node:util';",
+    "import * as cp from 'node:child_process';",
+    "import { execFile } from 'node:child_process';",
+    "await promisify(execFile)('git', ['status'], { timeout: 1 });",
+    "await promisify(cp.execFile)('git', ['status']);",
+    "await promisify(execFile)('git', ['status'], { windowsHide: true });",
+    "await (promisify(execFile))('git', [], { windowsHide: true, timeout: 1 });",
+    "await promisify(other)('git', ['status']);",
+  ].join('\n');
+  assert.deepEqual(lines(source), [4, 5]);
 });
 
 test('ignores type-only imports and calls of other modules', () => {
@@ -181,6 +199,39 @@ test('one marker exempts one call, never a later call in the same statement', ()
     "spawn('git', []);",
   ].join('\n');
   assert.deepEqual(lines(source), [2, 6, 9, 11]);
+});
+
+test('walks product sources and holds tests and end-to-end files to the baseline', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'puddle-windows-hide-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = [
+    'scripts/build.mjs',
+    'packages/one/src/a.ts',
+    'packages/one/scripts/b.mjs',
+    'packages/one/test/c.test.ts',
+    'packages/one/e2e/d.test.ts',
+    'packages/one/e2e/helpers/e.ts',
+    'packages/one/e2e/types.d.ts',
+    'packages/one/e2e/node_modules/f.js',
+    'packages/one/other/g.ts',
+    'packages/two/e2e/h.mjs',
+  ];
+  for (const file of files) {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), '');
+  }
+  const { product, tests } = sourceFiles(root);
+  assert.deepEqual(product, [
+    'packages/one/scripts/b.mjs',
+    'packages/one/src/a.ts',
+    'scripts/build.mjs',
+  ]);
+  assert.deepEqual(tests, [
+    'packages/one/e2e/d.test.ts',
+    'packages/one/e2e/helpers/e.ts',
+    'packages/one/test/c.test.ts',
+    'packages/two/e2e/h.mjs',
+  ]);
 });
 
 test('accepts Windows path names in the file name', () => {

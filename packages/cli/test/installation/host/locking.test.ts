@@ -25,6 +25,7 @@ it('serialises competing installers before either can publish a generation', asy
   );
   f.pack();
   const first = promisify(execFile)('sh', f.args, {
+    windowsHide: true,
     env: { ...f.env, INSTALL_ENTERED: entered, INSTALL_GATE: gate },
     timeout: 10_000,
   });

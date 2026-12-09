@@ -295,6 +295,7 @@ try {
       process.execPath,
       [entry, f.home, ...(owner ? [JSON.stringify(owner), String(bytes)] : [])],
       {
+        windowsHide: true,
         env: { HOME: f.home, PATH: process.env.PATH },
         timeout: 5000,
         maxBuffer: 4096,

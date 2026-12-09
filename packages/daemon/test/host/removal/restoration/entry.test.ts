@@ -30,7 +30,11 @@ it('runs pinned removal inspection, explicit restoration and ordinary startup th
     writeFileSync(join(f.home, 'supervisor'), 'systemd', { mode: 0o600 });
     const env = scriptedRemovalSupervisor(f.home, node);
     const invoke = (...args: string[]) =>
-      promisify(execFile)(node, [entry, '--home', f.home, ...args], { env, timeout: 15_000 });
+      promisify(execFile)(node, [entry, '--home', f.home, ...args], {
+        windowsHide: true,
+        env,
+        timeout: 15_000,
+      });
     expect(JSON.parse((await invoke('--inspect-removal')).stdout)).toEqual({
       state: 'removed',
       id,

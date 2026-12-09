@@ -41,7 +41,7 @@ export async function mobileFixture() {
       '-addext',
       'subjectAltName=DNS:localhost',
     ],
-    { stdio: 'ignore' },
+    { windowsHide: true, stdio: 'ignore' },
   );
   const local = await fixture({ caCert: certPath });
   // Make the actual connector entry point available to the built desktop frontend.
@@ -119,15 +119,17 @@ export async function mobileFixture() {
       'silent',
     ],
     {
+      windowsHide: true,
       cwd: join(root, 'packages/web'),
       env: { ...env(local.home), VITE_PUDDLE_REMOTE_SERVICE: serviceOrigin },
       maxBuffer: 4 * 1024 * 1024,
     },
   );
-  await promisify(execFile)(process.execPath, [
-    join(root, 'deploy/remote/externalise-theme.mjs'),
-    web,
-  ]);
+  await promisify(execFile)(
+    process.execPath,
+    [join(root, 'deploy/remote/externalise-theme.mjs'), web],
+    { windowsHide: true },
+  );
   const app = createServer(tls, (req, res) => {
     const path = resolve(web, '.' + new URL(req.url!, appOrigin).pathname);
     if (path !== web && !path.startsWith(web + '/')) {
@@ -178,6 +180,7 @@ export async function mobileFixture() {
             process.execPath,
             [join(root, 'packages/connector/dist/index.js'), '--configure'],
             {
+              windowsHide: true,
               env: { ...env(local.home), NODE_EXTRA_CA_CERTS: certPath },
               stdio: ['pipe', 'pipe', 'pipe'],
             },
@@ -205,6 +208,7 @@ export async function mobileFixture() {
         });
       }
       connector ??= spawn(process.execPath, [join(root, 'packages/connector/dist/index.js')], {
+        windowsHide: true,
         env: { ...env(local.home), NODE_EXTRA_CA_CERTS: certPath },
         stdio: ['ignore', 'pipe', 'pipe'],
       });

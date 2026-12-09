@@ -138,7 +138,7 @@ it
           component,
           ...(stage ? ['--stage-only'] : ['--no-supervisor']),
         ],
-        { env, timeout: 45_000 },
+        { windowsHide: true, env, timeout: 45_000 },
       );
     const withLog = (definition: string, name: string) =>
       definition.replace(

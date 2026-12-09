@@ -32,7 +32,7 @@ it('runs the pinned startup entry, refuses unsafe starts and cleans up a disconn
     symlinkSync(root, join(home, 'bin/current'));
     const env = { HOME: home, PUDDLE_HOME: home, PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' };
     const invoke = (args: string[]) =>
-      promisify(execFile)(node, [entry, ...args], { env, timeout: 10_000 });
+      promisify(execFile)(node, [entry, ...args], { windowsHide: true, env, timeout: 10_000 });
     expect((await invoke(['--version'])).stdout).toBe('puddle host updater 0.4.0\n');
     claim = acquireHostClaim(home, 'daemon-controller');
     const rejected = { code: 1, stdout: '', stderr: 'The selected daemon could not be started\n' };

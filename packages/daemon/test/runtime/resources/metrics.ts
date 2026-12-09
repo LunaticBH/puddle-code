@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 
 const execute = (file: string, args: string[]) =>
   promisify(execFile)(file, args, {
+    windowsHide: true,
     env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'C' },
     timeout: 15_000,
     maxBuffer: 4 * 1024 * 1024,

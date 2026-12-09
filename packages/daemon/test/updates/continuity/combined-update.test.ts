@@ -43,7 +43,12 @@ it('upgrades bundled daemon and runtime through host authority while the existin
   const env = await continuitySupervisor(f.home);
   const services = join(f.home, 'test-services');
   const run = (file: string, args: string[]) =>
-    promisify(execFile)(file, args, { env, timeout: 45_000, maxBuffer: 1024 * 1024 });
+    promisify(execFile)(file, args, {
+      windowsHide: true,
+      env,
+      timeout: 45_000,
+      maxBuffer: 1024 * 1024,
+    });
   const manager = (...args: string[]) => run(join(services, 'systemctl'), ['--user', ...args]);
   const reference = ({ id, revision }: HostUpdateOperation) => ({ id, revision });
   const authority = async () => {

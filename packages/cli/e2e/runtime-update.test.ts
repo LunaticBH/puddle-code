@@ -42,6 +42,7 @@ it.runIf(enabled)(
     if (!version) throw new Error('The packaged fixture must use a versioned host archive');
     const execute = (file: string, args: string[]) =>
       promisify(execFile)(file, args, {
+        windowsHide: true,
         cwd: temporary,
         env,
         timeout: 60_000,
@@ -81,6 +82,7 @@ it.runIf(enabled)(
       const supervisor = readFileSync(join(home, 'supervisor'), 'utf8');
       const port = await findFreePort();
       daemon = spawn(join(selected, 'puddled'), ['--port', String(port)], {
+        windowsHide: true,
         cwd: temporary,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],

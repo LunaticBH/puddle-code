@@ -17,6 +17,7 @@ it('uses the production browser boundary in Vite development mode', async () => 
       '--strictPort',
     ],
     {
+      windowsHide: true,
       cwd: resolve(root, 'packages/web'),
       env: env(f.home),
       stdio: ['ignore', 'pipe', 'pipe'],

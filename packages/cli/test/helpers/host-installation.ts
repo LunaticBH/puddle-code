@@ -89,7 +89,11 @@ export function hostInstallationFixture(homeName = 'home') {
     label: 'isolated fixture',
     async exec(command, options) {
       try {
-        const pending = promisify(execFile)('sh', ['-c', command], { env, cwd: home });
+        const pending = promisify(execFile)('sh', ['-c', command], {
+          windowsHide: true,
+          env,
+          cwd: home,
+        });
         pending.child.stdin?.end(options?.stdin);
         const result = await pending;
         return { ...result, code: 0 };

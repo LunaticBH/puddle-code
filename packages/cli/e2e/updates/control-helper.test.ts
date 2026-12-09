@@ -38,6 +38,7 @@ async function fixture() {
     );
   });
   const child = spawn(process.execPath, [join(root, 'packages/cli/dist/host-control.mjs')], {
+    windowsHide: true,
     env: env(home),
     stdio: ['pipe', 'pipe', 'pipe'],
   });

@@ -51,6 +51,7 @@ const calibrationSchema = z
 
 const execute = (file: string, args: string[], cwd: string, timeout = 5000) =>
   promisify(execFile)(file, args, {
+    windowsHide: true,
     cwd,
     env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'C', HOME: cwd, TMPDIR: cwd },
     timeout,

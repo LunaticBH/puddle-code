@@ -286,6 +286,7 @@ it.skipIf(!binary)(
       }
       // Only this isolated fixture account owns the native daemon being stopped.
       await promisify(execFile)(binary!, ['daemon', 'stop', '--any'], {
+        windowsHide: true,
         env: { ...env, CLAUDE_CONFIG_DIR: config },
         cwd: home,
         timeout: 15000,

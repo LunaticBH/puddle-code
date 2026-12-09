@@ -39,6 +39,7 @@ export async function stop(child: ChildProcess, signal: NodeJS.Signals = 'SIGTER
 }
 export async function startFixtureDaemon(home: string, extra: NodeJS.ProcessEnv = {}) {
   const daemon = fork(resolve(root, 'packages/cli/e2e/fixtures/daemon.mjs'), {
+    windowsHide: true,
     env: { ...env(home), ...extra },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
@@ -77,6 +78,7 @@ export async function fixture(
         String(uiPort),
       ],
       {
+        windowsHide: true,
         env: { ...env(home), ...(options.caCert ? { NODE_EXTRA_CA_CERTS: options.caCert } : {}) },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
@@ -162,7 +164,7 @@ export async function websocket(origin: string, credential: string) {
 export function repository(home: string): string {
   const path = join(home, 'repo');
   mkdirSync(path);
-  execFileSync('git', ['init', '-b', 'main', path], { stdio: 'ignore' });
+  execFileSync('git', ['init', '-b', 'main', path], { windowsHide: true, stdio: 'ignore' });
   execFileSync(
     'git',
     [
@@ -177,7 +179,7 @@ export function repository(home: string): string {
       '-m',
       'Initial fixture',
     ],
-    { stdio: 'ignore' },
+    { windowsHide: true, stdio: 'ignore' },
   );
   return path;
 }

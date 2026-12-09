@@ -64,6 +64,7 @@ it('inspects an actual bundled connector through its pinned Node and release met
       mode: 0o644,
     });
     const smoke = await promisify(execFile)(node, [entry, '--version'], {
+      windowsHide: true,
       env: environment,
       timeout: 10_000,
     });

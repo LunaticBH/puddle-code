@@ -42,7 +42,12 @@ it('replaces the bundled daemon and connector through encrypted maintenance whil
   };
   const services = join(f.home, 'test-services');
   const run = (file: string, args: string[]) =>
-    promisify(execFile)(file, args, { env, timeout: 60_000, maxBuffer: 1024 * 1024 });
+    promisify(execFile)(file, args, {
+      windowsHide: true,
+      env,
+      timeout: 60_000,
+      maxBuffer: 1024 * 1024,
+    });
   const manager = (...args: string[]) => run(join(services, 'systemctl'), ['--user', ...args]);
   const diagnostics = () =>
     readdirSync(services)

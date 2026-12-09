@@ -45,6 +45,7 @@ function localHost(home: string, extra: NodeJS.ProcessEnv): Transport {
     exec: (command, opts = {}) =>
       collectExecOutput(
         spawn('sh', ['-c', command], {
+          windowsHide: true,
           env: { ...env(home), ...extra },
           stdio: ['pipe', 'pipe', 'pipe'],
         }),

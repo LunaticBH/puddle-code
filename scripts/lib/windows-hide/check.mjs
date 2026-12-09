@@ -9,7 +9,8 @@
  *
  * This checker finds every call of a `node:child_process` spawn function
  * (`spawn`, `spawnSync`, `exec`, `execSync`, `execFile`, `execFileSync`,
- * `fork`, including promisified aliases and namespace calls) and fails when
+ * `fork`, including promisified aliases, inline `promisify(execFile)(…)` calls
+ * and namespace calls) and fails when
  * none of its option arguments visibly sets `windowsHide` to the literal
  * `true` (`false`, a platform test or a variable needs a marker). It follows
  * option objects through local variables, spreads, conditional branches,
@@ -225,6 +226,10 @@ export function checkSource(name, text) {
   /** The spawn function an expression names, or undefined. */
   const spawnFunctionOf = (expression) => {
     const node = unwrap(expression);
+    // `promisify(execFile)`, called inline as `promisify(execFile)(…)`.
+    if (ts.isCallExpression(node) && isPromisify(node.expression) && node.arguments[0]) {
+      return spawnFunctionOf(node.arguments[0]);
+    }
     if (ts.isIdentifier(node)) {
       const symbol = symbolAt(node);
       return symbol ? direct.get(symbol) : undefined;

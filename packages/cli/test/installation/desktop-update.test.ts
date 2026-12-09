@@ -308,7 +308,7 @@ describe.runIf(process.platform === 'darwin')('mac zip staging + swap', () => {
       await mkdir(join(src, 'Puddle.app', 'Contents'), { recursive: true });
       await writeFile(join(src, 'Puddle.app', 'Contents', 'Info.plist'), 'new-bundle');
       const zip = join(dir, 'Puddle-9.9.9-arm64-mac.zip');
-      await promisify(execFile)('/usr/bin/ditto', ['-c', '-k', src, zip]);
+      await promisify(execFile)('/usr/bin/ditto', ['-c', '-k', src, zip], { windowsHide: true });
       const bytes = await readFile(zip);
 
       const update: DesktopUpdate = {
@@ -332,12 +332,11 @@ describe.runIf(process.platform === 'darwin')('mac zip staging + swap', () => {
 
       // Worst case: the staged bundle somehow carries quarantine (translocated
       // first install, hand-downloaded zip) — the swap must strip it.
-      await promisify(execFile)('/usr/bin/xattr', [
-        '-w',
-        'com.apple.quarantine',
-        '0081;00000000;test;',
-        staged.stagedPath,
-      ]);
+      await promisify(execFile)(
+        '/usr/bin/xattr',
+        ['-w', 'com.apple.quarantine', '0081;00000000;test;', staged.stagedPath],
+        { windowsHide: true },
+      );
 
       const target = join(dir, 'Applications', 'Puddle.app');
       await mkdir(join(target, 'Contents'), { recursive: true });
@@ -347,7 +346,9 @@ describe.runIf(process.platform === 'darwin')('mac zip staging + swap', () => {
       await expect(stat(`${target}.old`)).rejects.toThrow(); // no leftovers
       await expect(stat(staged.dir)).rejects.toThrow();
       await expect(
-        promisify(execFile)('/usr/bin/xattr', ['-p', 'com.apple.quarantine', target]),
+        promisify(execFile)('/usr/bin/xattr', ['-p', 'com.apple.quarantine', target], {
+          windowsHide: true,
+        }),
       ).rejects.toThrow(); // quarantine stripped by the helper
     } finally {
       await rm(dir, { recursive: true, force: true });

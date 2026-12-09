@@ -128,10 +128,7 @@ it.runIf(!!process.env.PUDDLE_TEST_RUNTIME_RELEASE)(
           component,
           ...(force ? ['--stage-only'] : []),
         ],
-        {
-          env: { ...env, PUDDLE_HOME: f.home },
-          timeout: 90_000,
-        },
+        { windowsHide: true, env: { ...env, PUDDLE_HOME: f.home }, timeout: 90_000 },
       );
       if (force) {
         expect(realpathSync(selected)).toBe(previous);
@@ -231,7 +228,7 @@ it.runIf(!!process.env.PUDDLE_TEST_RUNTIME_RELEASE)(
             receipt.digest,
             '--no-supervisor',
           ],
-          { env: { ...env, PUDDLE_HOME: f.home }, timeout: 30_000 },
+          { windowsHide: true, env: { ...env, PUDDLE_HOME: f.home }, timeout: 30_000 },
         );
       }
       return realpathSync(selected);

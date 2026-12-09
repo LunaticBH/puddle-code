@@ -115,7 +115,9 @@ export async function continuityRelease(
     JSON.stringify(hostReleaseCapabilities(version, DATABASE_SCHEMA_VERSION)),
   );
   const archive = join(root, 'release.tar.gz');
-  await promisify(execFile)('/usr/bin/tar', ['-czf', archive, '-C', root, `puddled-v${version}`]);
+  await promisify(execFile)('/usr/bin/tar', ['-czf', archive, '-C', root, `puddled-v${version}`], {
+    windowsHide: true,
+  });
   writeFileSync(
     `${archive}.sha256`,
     `${createHash('sha256').update(readFileSync(archive)).digest('hex')}  release.tar.gz\n`,

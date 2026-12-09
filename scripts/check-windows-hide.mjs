@@ -4,63 +4,28 @@
  * scripts/lib/windows-hide/check.mjs for the rule.
  *
  * Product sources and build scripts (`packages/*\/src`, `packages/*\/scripts`,
- * `scripts/`) must be clean. Tests (`packages/*\/test`) are held to a ratchet:
+ * `scripts/`) must be clean. Tests and end-to-end files (`packages/*\/test`,
+ * `packages/*\/e2e`) are held to a ratchet:
  * scripts/lib/windows-hide/test-baseline.json records how many unhidden calls
  * each test file had when the guard arrived, a file may never exceed its
  * count, and a file not listed must be clean. `--write-baseline` rewrites the
  * baseline from the current tree, which is only right after removing calls.
  */
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkSource } from './lib/windows-hide/check.mjs';
+import { sourceFiles } from './lib/windows-hide/files.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BASELINE = fileURLToPath(new URL('./lib/windows-hide/test-baseline.json', import.meta.url));
-const EXTENSIONS = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
-const SKIP = new Set(['node_modules', 'dist', 'dist-release', 'build', 'coverage']);
-
-function walk(directory, files) {
-  let entries;
-  try {
-    entries = readdirSync(directory, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (SKIP.has(entry.name)) continue;
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) walk(path, files);
-    else if (entry.isFile() && EXTENSIONS.test(entry.name) && !entry.name.endsWith('.d.ts')) {
-      files.push(path);
-    }
-  }
-}
-
-function filesUnder(parts) {
-  const roots = parts.includes('scripts') ? [join(ROOT, 'scripts')] : [];
-  for (const name of readdirSync(join(ROOT, 'packages'))) {
-    for (const part of parts) {
-      const path = join(ROOT, 'packages', name, part);
-      try {
-        if (statSync(path).isDirectory()) roots.push(path);
-      } catch {
-        // absent
-      }
-    }
-  }
-  const files = [];
-  for (const root of roots) walk(root, files);
-  return files.sort();
-}
 
 /** Problems per file, keyed by its repository-relative name. */
-function problemsIn(files) {
+function problemsIn(names) {
   const found = new Map();
-  for (const file of files) {
-    const text = readFileSync(file, 'utf8');
+  for (const name of names) {
+    const text = readFileSync(join(ROOT, name), 'utf8');
     if (!text.includes('child_process')) continue;
-    const name = relative(ROOT, file).split(sep).join('/');
     const problems = checkSource(name, text);
     if (problems.length > 0) found.set(name, problems);
   }
@@ -68,7 +33,8 @@ function problemsIn(files) {
 }
 
 let failures = 0;
-const product = problemsIn(filesUnder(['src', 'scripts']));
+const files = sourceFiles(ROOT);
+const product = problemsIn(files.product);
 for (const [name, problems] of product) {
   for (const problem of problems) {
     failures += 1;
@@ -76,7 +42,7 @@ for (const [name, problems] of product) {
   }
 }
 
-const tests = problemsIn(filesUnder(['test']));
+const tests = problemsIn(files.tests);
 if (process.argv.includes('--write-baseline')) {
   const counts = Object.fromEntries([...tests].map(([name, problems]) => [name, problems.length]));
   writeFileSync(BASELINE, `${JSON.stringify(counts, null, 2)}\n`);

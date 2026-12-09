@@ -40,6 +40,7 @@ export function offlineUpdateFixture(protocol?: { major: number; minor: number }
   const run = (entry: string, args: string[], input = '', local = false, participating = false) =>
     new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [join(root, 'packages/cli/dist', entry), ...args], {
+        windowsHide: true,
         cwd: temporary,
         env: local ? { ...env, HOME: target, PUDDLE_HOME: home } : env,
         stdio: ['pipe', 'pipe', 'pipe'],

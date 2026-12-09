@@ -71,7 +71,11 @@ else if (args.includes('--property=ExecStart')) {
       LANG: 'en_US.UTF-8',
     };
     const invoke = (...args: string[]) =>
-      promisify(execFile)(node, [entry, '--home', home, ...args], { env, timeout: 15_000 });
+      promisify(execFile)(node, [entry, '--home', home, ...args], {
+        windowsHide: true,
+        env,
+        timeout: 15_000,
+      });
     const parse = (stdout: string) => hostShutdownServicesResultSchema.parse(JSON.parse(stdout));
     const rejected = {
       code: 1,

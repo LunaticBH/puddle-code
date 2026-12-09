@@ -53,7 +53,12 @@ it.each([true, false])(
     const env = await continuitySupervisor(home);
     const services = join(home, 'test-services');
     const run = (file: string, args: string[]) =>
-      promisify(execFile)(file, args, { env, timeout: 45_000, maxBuffer: 1024 * 1024 });
+      promisify(execFile)(file, args, {
+        windowsHide: true,
+        env,
+        timeout: 45_000,
+        maxBuffer: 1024 * 1024,
+      });
     const manager = (...args: string[]) => run(join(services, 'systemctl'), ['--user', ...args]);
     const controls: HostControlClient[] = [];
     const sidecarPids: number[] = [];
