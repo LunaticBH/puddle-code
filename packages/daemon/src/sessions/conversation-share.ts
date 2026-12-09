@@ -18,6 +18,7 @@ import {
 import { basename, dirname, extname, join, sep } from 'node:path';
 import { isInsideHostPath, type Account } from '@puddle/shared';
 import { sameHostPath } from '../host-path.js';
+import { assertNotSymlink, assertPuddleOwnedConfigDir } from '../agents/accounts/owned-dir.js';
 import type { AdapterRegistry } from '../agents/registry.js';
 import type { ConversationShareHooks } from '../agents/adapter.js';
 import type { AccountStore } from '../db/stores/accounts.js';
@@ -130,9 +131,10 @@ export class ConversationShare {
   /**
    * Windows, before a switch stops anything: whether the session's account and
    * `target` can each hold a junction to the store, by creating one under a
-   * staged name (which reconcile removes after a crash) and removing it again.
-   * Where an account's store parent does not exist yet the probe runs in its
-   * config dir, which Puddle created. Off Windows links always work: `linked`.
+   * staged name in its store parent (where reconcile removes one a crash
+   * leaves) and removing it again. An account whose config dir Puddle did not
+   * create, or whose store parent is a link, answers `unlinkable` with nothing
+   * written. Off Windows links always work: `linked`.
    */
   async probeLinks(session: ShareSession, target: Account): Promise<ShareOutcome> {
     if (this.platform !== 'win32') return 'linked';
@@ -146,9 +148,17 @@ export class ConversationShare {
       mkdirSync(storeRoot, { recursive: true });
       for (const account of [source, target]) {
         const parent = hooks.storeParent(account);
-        const dir = existsSync(parent) ? parent : account.config_dir;
-        if (!existsSync(dir)) return 'unlinkable';
-        const outcome = probeJunction(dir, storeRoot);
+        // Only into a config dir Puddle created, and never through a planted link.
+        try {
+          assertPuddleOwnedConfigDir(this.deps.paths, account.config_dir);
+          assertNotSymlink(parent);
+        } catch {
+          return 'unlinkable';
+        }
+        // The store parent, created as an account's first adoption would, so a
+        // probe link a crash leaves is one reconcile's staged-link sweep finds.
+        mkdirSync(parent, { recursive: true });
+        const outcome = probeJunction(parent, storeRoot);
         if (outcome !== 'linked') return outcome;
       }
       return 'linked';

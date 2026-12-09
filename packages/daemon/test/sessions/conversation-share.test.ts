@@ -798,9 +798,58 @@ describe('ConversationShare on Windows', () => {
       const session = makeSession(f, a.id, 'refA');
       const before = [entries(join(a.config_dir, 'projects')), entries(b.config_dir)];
       expect(await manager.probeLinks(session, b)).toBe('linked');
-      // The target has no projects folder yet, so the probe ran in its config dir.
-      expect([entries(join(a.config_dir, 'projects')), entries(b.config_dir)]).toEqual(before);
-      expect(lexists(join(b.config_dir, 'projects'))).toBe(false);
+      // The probe runs only in each store parent, where reconcile sweeps any
+      // staged link a crash leaves. The target's is created empty, as its
+      // first adoption would.
+      expect(entries(join(a.config_dir, 'projects'))).toEqual(before[0]);
+      expect(entries(b.config_dir)).toEqual([...before[1]!, 'projects'].sort());
+      expect(entries(join(b.config_dir, 'projects'))).toEqual([]);
+    });
+
+    it('refuses to probe in a config dir Puddle did not create', async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      // A hand-edited row aimed at a folder outside the profiles directory.
+      const foreign = join(f.paths.profilesDir, '..', 'foreign-config');
+      mkdirSync(foreign, { recursive: true });
+      const b = f.stores.accounts.create({
+        profile_id: f.ids.profile,
+        agent_type: 'fake',
+        label: 'foreign',
+        config_dir: foreign,
+        skip_permissions_default: false,
+      });
+      expect(await manager.probeLinks(session, b)).toBe('unlinkable');
+      expect(entries(foreign)).toEqual([]);
+    });
+
+    it('refuses to probe through a store parent that is itself a link', async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      const b = addAccount(f, 'work');
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const elsewhere = join(f.paths.profilesDir, '..', 'elsewhere');
+      mkdirSync(elsewhere, { recursive: true });
+      symlinkSync(elsewhere, join(b.config_dir, 'projects'), 'junction');
+      expect(await manager.probeLinks(session, b)).toBe('unlinkable');
+      expect(entries(elsewhere)).toEqual([]);
+    });
+
+    it('sweeps a probe link a crash left in a store parent', async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      writeConv(a.config_dir, 'k1', 'refA');
+      const leftover = join(a.config_dir, 'projects', '.puddle-probe.puddle-link-0123abcd');
+      mkdirSync(storeRootOf(f), { recursive: true });
+      symlinkSync(storeRootOf(f), leftover, 'junction');
+      await manager.reconcile();
+      expect(lexists(leftover)).toBe(false);
     });
 
     it.each([
