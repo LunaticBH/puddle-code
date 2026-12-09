@@ -1310,7 +1310,8 @@ export class SessionService extends EventEmitter {
                 throw error;
               }
             },
-            preflight: (sessionId, state) => this.preflights.review(sessionId, state),
+            preflight: (sessionId, state, stateReadAtMs) =>
+              this.preflights.review(sessionId, state, stateReadAtMs),
             carryAccountState: (ref, source, target, adapter) =>
               this.carryAccountState(id, ref, source, target, adapter),
           },

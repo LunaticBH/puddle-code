@@ -13,6 +13,7 @@ import { windowsProcessRows } from '../../../src/sessions/migration/windows-proc
 import {
   computeMigrationPreflight,
   matchesMcpServer,
+  MigrationPreflights,
   parseElapsed,
   parseProcessTable,
   redactCommand,
@@ -547,6 +548,44 @@ describe('migration preflight on a Windows host', () => {
     // Gone from the table.
     f.setList(f.list.filter(({ pid }) => pid !== 4200));
     expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+  });
+
+  it('bounds a terminal root by the time the owner was asked, not when it answered', async () => {
+    const f = windowsFixture();
+    // Pid 4200 was reused while the request was in flight: after it was sent, before the reply.
+    f.setList(
+      f.list.map((entry) => (entry.pid === 4200 ? { ...entry, createdAtMs: READ + 500 } : entry)),
+    );
+    let clock = READ;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    try {
+      const session = { ...f.session, agent_type: 'claude-code' } as Session;
+      const preflights = new MigrationPreflights(
+        {
+          sessions: { get: () => session },
+          accounts: { get: () => ({ id: 1 }) },
+          adapters: {
+            get: () => {
+              throw new Error('no adapter');
+            },
+          },
+          runtimes: { ownerOf: () => f.owner },
+          runtimeControls: {
+            inspect: async () => {
+              clock = READ + 1_000;
+              return f.state;
+            },
+          },
+        } as unknown as ConstructorParameters<typeof MigrationPreflights>[0],
+        { platform: 'win32', readProcesses: f.read },
+      );
+      expect(await preflights.inspect(SESSION, () => true)).toMatchObject({
+        processes: null,
+        reason: 'inspection_failed',
+      });
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('answers inspection_failed when the table cannot be read', async () => {

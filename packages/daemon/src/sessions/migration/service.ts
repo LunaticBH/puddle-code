@@ -47,7 +47,12 @@ interface Operations {
    * The migration preflight fingerprint (SPEC §5) for the current session and
    * the owner state the stop review inspected, null when no owner is bound.
    */
-  preflight?(id: string, state: RuntimeState | null): Promise<MigrationPreflight>;
+  preflight?(
+    id: string,
+    state: RuntimeState | null,
+    /** Just before the owner was asked for `state`; the time of the call when absent. */
+    stateReadAtMs?: number,
+  ): Promise<MigrationPreflight>;
   /**
    * Task carry-over (SPEC §5): copies the conversation's per-account state into
    * the target after the source exited and before the account changes. Null
@@ -117,9 +122,13 @@ export async function migrateSessionAccount(
   const { expectedPreflight, prompt, refuseInterruption } = options;
   const changed = () =>
     ApiError.conflict('session_changed', 'The session or account changed during migration.');
-  const reviewPreflight = async (state: RuntimeState | null) => {
+  const reviewPreflight = async (state: RuntimeState | null, askedAtMs?: number) => {
     if (expectedPreflight === undefined) return;
-    const current = operations.preflight ? await operations.preflight(id, state) : null;
+    const current = operations.preflight
+      ? await (askedAtMs === undefined
+          ? operations.preflight(id, state)
+          : operations.preflight(id, state, askedAtMs))
+      : null;
     authority();
     if (
       current?.fingerprint !== expectedPreflight ||
@@ -222,7 +231,7 @@ export async function migrateSessionAccount(
   }
   if (owner) {
     if (!deps.runtimeControls) throw changed();
-    await deps.runtimeControls.stop(id, authorised, async (state) => {
+    await deps.runtimeControls.stop(id, authorised, async (state, askedAtMs) => {
       check();
       const current = deps.runtimes?.ownerOf(id);
       if (
@@ -237,7 +246,7 @@ export async function migrateSessionAccount(
       )
         throw changed();
       // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
-      await reviewPreflight(state);
+      await reviewPreflight(state, askedAtMs);
       check();
     });
     deps.events.record(id, 'killed');

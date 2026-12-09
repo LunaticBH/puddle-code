@@ -45,8 +45,9 @@ export interface PreflightInput {
   state: RuntimeState | null;
   mcp: readonly McpServerCommand[];
   /**
-   * When `state` was read, Unix ms: a terminal root created later is another
-   * holder of its pid. The time of this call when absent.
+   * Unix ms no later than the owner composed `state` (taken just before it was
+   * asked): a terminal root created later is another holder of its pid. The
+   * time of this call when absent.
    */
   stateReadAtMs?: number;
 }
@@ -346,6 +347,9 @@ export class MigrationPreflights {
       throw ApiError.badRequest('not_migratable', 'only agent sessions can migrate accounts');
     const owner = this.deps.runtimes?.ownerOf(id) ?? null;
     let state: RuntimeState | null = null;
+    // Before the request is sent: the owner composes its state after this, so
+    // a root created later than this (with slack) holds a reused pid.
+    const stateReadAtMs = Date.now();
     if (owner?.active_session_id === id && this.deps.runtimeControls) {
       try {
         state = await this.deps.runtimeControls.inspect(id, authorised);
@@ -353,7 +357,6 @@ export class MigrationPreflights {
         /* An owner that cannot be inspected is reported as unavailable. */
       }
     }
-    const stateReadAtMs = Date.now();
     authority();
     const preflight = await this.review(id, state, stateReadAtMs);
     authority();
@@ -362,8 +365,9 @@ export class MigrationPreflights {
 
   /**
    * The preflight for the current session and an already inspected owner
-   * state, read at `stateReadAtMs` (the stop review calls this as soon as it
-   * holds the state, so the time of the call by default).
+   * state. `stateReadAtMs` is a time no later than the owner composed that
+   * state: the moment just before it was asked (the stop queue passes it),
+   * the time of this call when absent.
    */
   async review(
     id: string,

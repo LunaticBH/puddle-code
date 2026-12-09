@@ -73,6 +73,50 @@ it('checks reviewed state under the shell-control queue before recording stop in
   }
 });
 
+it('gives the stop review a time taken before the owner was asked for its state', async () => {
+  const f = fixture();
+  f.runtimes.observe(
+    f.binding.runtime_id,
+    {
+      cursor: 0,
+      sessionId: f.session.id,
+      conversationId: null,
+      state: 'running',
+      segment: { id: f.binding.runtime_id, start_cursor: 0, agent_session_ref: null },
+    },
+    () => {},
+  );
+  // Only fields consumed by inspection; the transport decoder validates complete owner replies.
+  const state = {
+    journal: { cursor: 0 },
+    binding: { session_id: f.session.id, segment_id: f.binding.runtime_id },
+    history: { current: { id: f.binding.runtime_id } },
+  } as RuntimeState;
+  // The owner composes its state while the request is in flight, a second after it was sent.
+  let clock = 1_000_000;
+  const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  let askedAt: number | null = null;
+  try {
+    f.client.request.mockImplementation(async () => {
+      askedAt = clock;
+      clock += 1_000;
+      return { t: 'state', id: randomUUID(), state };
+    });
+    const review = vi.fn((_state: RuntimeState, _askedAtMs: number) => {
+      throw new Error('Review changed');
+    });
+    await expect(f.controls.stop(f.session.id, () => true, review)).rejects.toThrow(
+      'Review changed',
+    );
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(askedAt).not.toBeNull();
+    expect(review.mock.calls[0]![1]).toBeLessThanOrEqual(askedAt!);
+  } finally {
+    now.mockRestore();
+    await f.close();
+  }
+});
+
 it('records stop intent before dispatch and observes a lost acknowledgement without retransmission', async () => {
   const f = fixture();
   try {

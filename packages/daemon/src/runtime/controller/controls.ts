@@ -205,13 +205,20 @@ export class RuntimeControls {
   async stop(
     sessionId: string,
     authorised: Authorised,
-    review?: (state: RuntimeState) => void | Promise<void>,
+    /**
+     * Gets the owner's state and the time just before it was asked for it, a
+     * lower bound on when the owner composed that state.
+     */
+    review?: (state: RuntimeState, askedAtMs: number) => void | Promise<void>,
   ): Promise<void> {
     await this.run(sessionId, authorised, async (target) => {
       // Shell admission shares this queue. Native switches remain fenced by the
       // placement on the stop request, including a switch after this inspection.
       // An asynchronous review holds this queue; the target is rechecked after it.
-      if (review) await review(await this.inspectTarget(target, authorised));
+      if (review) {
+        const askedAtMs = Date.now();
+        await review(await this.inspectTarget(target, authorised), askedAtMs);
+      }
       this.check(target, authorised);
       this.runtimes.requestStop(
         target.id,

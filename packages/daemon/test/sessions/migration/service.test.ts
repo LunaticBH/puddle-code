@@ -14,6 +14,9 @@ import { runtimeTestAdapter } from '../../helpers/runtime-test-adapter.js';
 import { runtimeRelease } from '../../helpers/runtime-release.js';
 import { resolveInstalledRuntimeRelease } from '../../../src/runtime/lifecycle/release.js';
 
+/** When the stop review's fake owner was asked for its state. */
+const ASKED_AT_MS = 1_700_000_000_000;
+
 /** A preflight that lists nothing, with a fingerprint of 64 copies of `digit`. */
 function reviewed(digit: string, change: Partial<MigrationPreflight> = {}): MigrationPreflight {
   return {
@@ -56,10 +59,10 @@ function fixture() {
     async (
       _id: string,
       authority: () => boolean,
-      review?: (state: RuntimeState) => void | Promise<void>,
+      review?: (state: RuntimeState, askedAtMs: number) => void | Promise<void>,
     ) => {
       expect(authority()).toBe(true);
-      await review?.(state);
+      await review?.(state, ASKED_AT_MS);
       f.runtimes.finish(f.binding.runtime_id, 'exited', () =>
         f.sessions.setStatus(f.session.id, 'exited'),
       );
@@ -79,7 +82,9 @@ function fixture() {
       return f.sessions.get(f.session.id);
     }),
     resume: resumed,
-    preflight: vi.fn(async (_id: string, _state: RuntimeState | null) => reviewed('a')),
+    preflight: vi.fn(async (_id: string, _state: RuntimeState | null, _stateReadAtMs?: number) =>
+      reviewed('a'),
+    ),
     carryAccountState: vi.fn<
       NonNullable<Parameters<typeof migrateSessionAccount>[4]['carryAccountState']>
     >(() => ({
@@ -404,6 +409,16 @@ it('rechecks a reviewed preflight inside the stop review before stopping', async
     await f.migrate({ expectedPreflight: 'a'.repeat(64) });
     expect(f.operations.preflight).toHaveBeenCalledTimes(1);
     expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+  } finally {
+    await f.close();
+  }
+});
+
+it('bounds the recheck by the time the stop queue asked the owner for its state', async () => {
+  const f = fixture();
+  try {
+    await f.migrate({ expectedPreflight: 'a'.repeat(64) });
+    expect(f.operations.preflight).toHaveBeenCalledWith(f.session.id, f.state, ASKED_AT_MS);
   } finally {
     await f.close();
   }
