@@ -1,21 +1,31 @@
 import WebSocket from 'ws';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { expect } from 'vitest';
+import { dirname, join } from 'node:path';
+import { afterAll, expect } from 'vitest';
 import {
+  type Account,
+  runtimeLaunchSchema,
   runtimeStateSchema,
   sessionSchema,
   type Session,
   type WsServerMessage,
 } from '@puddle/shared';
 import { secret } from '@puddle/shared/node';
+import { findExecutable, listWindowsProcesses, system32Path } from '@puddle/shared/node/platform';
 import { AccountStore } from '../../src/db/stores/accounts.js';
+import { resolvePaths } from '../../src/paths.js';
 import { readRuntimeJson, runtimeDirectory } from '../../src/runtime/ownership/storage.js';
+import { RuntimeClient } from '../../src/runtime/transport/client.js';
 import { runtimeDatabase } from './runtime-database.js';
-import { launchOwner, retainRuntimeHome } from './runtime-fixture.js';
+import { bundleDir, launchOwner, retainRuntimeHome } from './runtime-fixture.js';
+import { jobHost, removeJobHost, supervisorEnvironment } from './windows-supervisor-fixture.js';
 import { sh } from './git-fixtures.js';
 import { waitFor } from './daemon-fixtures.js';
+
+// The job host is compiled once per test file, on Windows only.
+afterAll(() => removeJobHost());
 
 /** Whether the process has ended. Any error other than ESRCH is rethrown. */
 export const ended = (pid: number) => {
@@ -31,13 +41,91 @@ export const ended = (pid: number) => {
 export interface MigrationDaemonOptions {
   /** Fixture adapter the two accounts run, registered in `runtime-daemon.ts`. */
   agentType?: string;
-  /** Prepares the test home and returns the daemon's PATH, before the daemon starts. */
+  /**
+   * Prepares the test home and returns the daemon's PATH, before the daemon
+   * starts. On Windows build it with `windowsDaemonPath`.
+   */
   path?: (home: string) => string;
+  /** Runs once both accounts exist, before the daemon starts. */
+  beforeDaemon?: (accounts: { source: Account; target: Account }) => void;
+}
+
+const WINDOWS = process.platform === 'win32';
+
+/**
+ * A Windows daemon's PATH: `first`, then Node's own folder, System32 and the
+ * folder of `git.exe`, which the daemon runs for every session's worktree.
+ */
+export function windowsDaemonPath(...first: string[]): string {
+  const git = findExecutable('git.exe', { platform: 'win32' });
+  if (!git) throw new Error('git is not on Path');
+  return [...first, dirname(process.execPath), dirname(system32Path('cmd.exe')), dirname(git)].join(
+    ';',
+  );
 }
 
 interface Tracked {
-  daemon?: ReturnType<typeof launchOwner>;
+  daemon?: { child: ChildProcess; errors: () => string };
   sockets: WebSocket[];
+}
+
+/**
+ * Windows: the test daemon under the job host, in a job that allows breakaway
+ * and does not kill on close, as `runtime/windows-daemon.test.ts` runs it. A
+ * `detached` owner the daemon starts stays in that job, which its ConPTY
+ * helper can show is safe, where the job this test run is in cannot be. The
+ * environment is the supervisor fixture's, with nothing of this run's agent
+ * session, and `path` as its PATH. It stops on a `stop` line on its stdin.
+ */
+function launchWindowsDaemon(home: string, id: string, path: string) {
+  const child = spawn(
+    jobHost(),
+    [
+      'breakaway-ok',
+      process.execPath,
+      join(bundleDir, 'daemon-owner.mjs'),
+      '--home',
+      home,
+      '--runtime',
+      id,
+    ],
+    {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: { ...supervisorEnvironment(), PATH: path },
+    },
+  );
+  let errors = '';
+  const keep = (chunk: Buffer) => (errors = (errors + String(chunk)).slice(-8192));
+  child.stderr!.on('data', keep);
+  child.stdout!.on('data', keep);
+  return { child, errors: () => errors };
+}
+
+/**
+ * Windows only, when a graceful stop did not end `pid` in time: ends it only
+ * while the process table shows that pid running a command line that names
+ * `marker` (this test's home or runtime), never by the pid alone.
+ */
+async function stopProven(pid: number, marker: string): Promise<void> {
+  const table = await listWindowsProcesses({ fresh: true });
+  if (table.some((entry) => entry.pid === pid && entry.commandLine?.includes(marker))) {
+    try {
+      process.kill(pid);
+    } catch {
+      /* It ended meanwhile. */
+    }
+  }
+}
+
+/** Waits until `pid` has ended, at most `ms`. Observation only. */
+async function endedWithin(pid: number, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (!ended(pid)) {
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return true;
 }
 
 /** Starts a real daemon process and one agent session with a live independent owner. */
@@ -71,12 +159,15 @@ async function start(
   sh(f.home, 'init', '-b', 'main');
   writeFileSync(join(f.home, 'test-enable-runtime-launcher'), '');
   const accounts = new AccountStore(f.db);
+  const agentType = options.agentType ?? 'runtime-migration-test';
   const createAccount = (label: string) => {
-    const directory = join(f.home, label);
-    mkdirSync(directory, { mode: 0o700 });
+    // Where Puddle makes an account's folder. A Windows switch first proves
+    // both accounts can hold a junction, and probes only folders Puddle made.
+    const directory = resolvePaths(f.home).accountConfigDir(f.profile.id, agentType, label);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
     const account = accounts.create({
       profile_id: f.profile.id,
-      agent_type: options.agentType ?? 'runtime-migration-test',
+      agent_type: agentType,
       label,
       config_dir: directory,
       skip_permissions_default: false,
@@ -86,12 +177,14 @@ async function start(
   };
   const source = createAccount('source');
   const target = createAccount('target');
-  const daemon = launchOwner(
-    f.home,
-    f.binding.runtime_id,
-    'daemon-owner.mjs',
-    options.path?.(f.home),
-  );
+  options.beforeDaemon?.({ source, target });
+  const daemon = WINDOWS
+    ? launchWindowsDaemon(
+        f.home,
+        f.binding.runtime_id,
+        options.path?.(f.home) ?? windowsDaemonPath(),
+      )
+    : launchOwner(f.home, f.binding.runtime_id, 'daemon-owner.mjs', options.path?.(f.home));
   tracked.daemon = daemon;
   await waitFor(() => {
     if (daemon.child.exitCode !== null) throw new Error(daemon.errors());
@@ -144,9 +237,24 @@ export async function liveMigration(
     const cleanupErrors: unknown[] = [];
     for (const owner of f.runtimes.releaseReferences()) {
       try {
-        const path = join(runtimeDirectory(f.home, owner.runtime_id), 'test-supervisor-pid.json');
+        const directory = runtimeDirectory(f.home, owner.runtime_id);
+        const path = join(directory, 'test-supervisor-pid.json');
         if (!existsSync(path)) continue; // The fixture's initial binding was never dispatched.
         const { pid } = readRuntimeJson(path) as { pid: number };
+        if (WINDOWS) {
+          // A signal would end it outright: ask it over its proven pipe first.
+          if (!ended(pid)) {
+            const launch = runtimeLaunchSchema.parse(
+              readRuntimeJson(join(directory, 'launch.json')),
+            );
+            await RuntimeClient.requestShutdown(f.home, launch).catch(() => {});
+          }
+          if (!(await endedWithin(pid, 20_000))) {
+            await stopProven(pid, owner.runtime_id);
+            cleanupErrors.push(new Error(`Owner ${owner.runtime_id} did not stop when asked`));
+          }
+          continue;
+        }
         if (!ended(pid)) process.kill(pid, 'SIGTERM');
         await waitFor(() => ended(pid));
       } catch (error) {
@@ -155,8 +263,29 @@ export async function liveMigration(
     }
     if (daemon && daemon.child.exitCode === null && daemon.child.signalCode === null) {
       const exit = once(daemon.child, 'exit');
-      daemon.child.kill('SIGTERM');
-      await exit;
+      if (WINDOWS) {
+        daemon.child.stdin?.end('stop\n');
+        const timer = setTimeout(() => {
+          void (async () => {
+            try {
+              const { pid } = readRuntimeJson(join(f.home, 'test-daemon-ready.json')) as {
+                pid: number;
+              };
+              await stopProven(pid, f.home);
+            } finally {
+              daemon.child.kill();
+            }
+          })();
+        }, 20_000);
+        try {
+          await exit;
+        } finally {
+          clearTimeout(timer);
+        }
+      } else {
+        daemon.child.kill('SIGTERM');
+        await exit;
+      }
     }
     await f.reconciler.close();
     f.db.close();

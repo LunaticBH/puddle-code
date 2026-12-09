@@ -311,10 +311,12 @@ packages/daemon/test/sessions/handoff-budget.test.ts
 packages/daemon/test/sessions/handoff.test.ts
 packages/daemon/test/sessions/launch-prompt.test.ts
 packages/daemon/test/sessions/migration/auto-continue-coordinator.test.ts
+packages/daemon/test/sessions/migration/auto-continue-owner.test.ts
 packages/daemon/test/sessions/migration/auto-continue.test.ts
 packages/daemon/test/sessions/migration/carry.test.ts
 packages/daemon/test/sessions/migration/continue-prompt.test.ts
 packages/daemon/test/sessions/migration/launch-options-fallback.test.ts
+packages/daemon/test/sessions/migration/owner.test.ts
 packages/daemon/test/sessions/migration/preflight-owner.test.ts
 packages/daemon/test/sessions/migration/preflight-ps.test.ts
 packages/daemon/test/sessions/migration/preflight.test.ts

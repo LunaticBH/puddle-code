@@ -39,6 +39,12 @@ async function prepare(context: LifecycleLaunchContext) {
     ...context,
     env: { ...context.env, PUDDLE_TEST_NATIVE_TURNS: '1' },
   });
+  // Windows cannot start `/bin/sh`, so there the owner starts the adapter's
+  // own binary, the test's fake `claude`, with the arguments it built, as it
+  // starts the real one: the continue message reaches the fake through the
+  // real launch (an npm shim unwrapped into node, or cmd.exe for a batch file).
+  if (process.platform === 'win32')
+    return { ...resource, binary: undefined, args: [...context.args] };
   return { ...resource, binary: '/bin/sh', args: [] };
 }
 
