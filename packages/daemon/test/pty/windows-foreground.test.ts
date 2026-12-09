@@ -1,7 +1,5 @@
-import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { WindowsProcess } from '@puddle/shared/node/platform';
 import { LogStore } from '../../src/logs/log-store.js';
 import {
@@ -14,6 +12,10 @@ import { PtyManager } from '../../src/pty/pty-manager.js';
 import { TerminalAgentMonitor } from '../../src/sessions/terminal-agent-monitor.js';
 import { stopPtysAfterFile } from '../helpers/process-guard.js';
 import { waitUntil } from '../helpers/process-trees.js';
+import { temporaryDirs } from '../../../shared/test/helpers/temporary-dirs.js';
+
+const dirs = temporaryDirs();
+afterAll(() => dirs.removeAll());
 
 /**
  * Foreground-agent recognition on Windows (docs/windows.md, decision 8): no
@@ -144,7 +146,7 @@ describe('a Windows terminal’s processes', () => {
 
 describe.runIf(process.platform === 'win32')('a Windows terminal’s agent, for real', () => {
   it('recognises a node child of a ConPTY root', async () => {
-    const logs = new LogStore(mkdtempSync(join(tmpdir(), 'puddle-logs-')), 64 * 1024);
+    const logs = new LogStore(dirs.make('puddle-logs-'), 64 * 1024);
     const ptys = new PtyManager(logs);
     stopPtysAfterFile(ptys);
     const marker = `puddle-fg-agent-${process.pid}`;

@@ -1,6 +1,4 @@
-import { mkdtempSync } from 'node:fs';
 import type { Server, Socket } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -19,6 +17,7 @@ import {
   supervisorServiceRequest,
   windowsHomeProblem,
 } from '../src/node/windows-supervision.js';
+import { temporaryDirs } from './helpers/temporary-dirs.js';
 
 /**
  * Private supervisor contract version 2 (stage 4 plan, S4-7): the daemon
@@ -27,13 +26,16 @@ import {
  * runs on every OS; nothing is started.
  */
 const servers: Server[] = [];
+// The supervisor and connector pipes are sockets in /tmp on POSIX.
+const dirs = temporaryDirs({ ipcScopes: ['supervisor', 'remote'] });
 afterEach(async () => {
   for (const server of servers.splice(0)) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+  dirs.removeAll();
 });
 
-const freshHome = () => mkdtempSync(join(tmpdir(), 'puddle-supervision-v2-'));
+const freshHome = () => dirs.make('puddle-supervision-v2-');
 const challenge = 'a'.repeat(64);
 const id = '11111111-2222-4333-8444-555555555555';
 const service = { state: 'running', pid: 7, created_at_ms: 8, restarts: 0, given_up: false };

@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@puddle/shared';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { carryAccountState } from '../../../src/sessions/migration/carry.js';
+import { temporaryDirs } from '../../../../shared/test/helpers/temporary-dirs.js';
 
 const REF = '0f1e2d3c-4b5a-4968-8776-655443322110';
 
@@ -22,8 +22,10 @@ function account(id: number, configDir: string): Account {
   };
 }
 
+const dirs = temporaryDirs();
+
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'puddle-migration-carry-'));
+  const root = dirs.make('puddle-migration-carry-');
   const profilesDir = join(root, 'profiles');
   const accounts = join(profilesDir, 'default', 'accounts', 'claude-code');
   const source = account(1, join(accounts, 'a'));
@@ -36,6 +38,7 @@ function fixture() {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  dirs.removeAll();
 });
 
 describe('carryAccountState', () => {

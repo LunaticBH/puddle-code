@@ -91,6 +91,7 @@ packages/daemon/test/host/supervision/windows-marker.test.ts
 packages/daemon/test/host/supervision/windows/stop.test.ts
 packages/daemon/test/http/accounts-routes.test.ts
 packages/daemon/test/http/app.test.ts
+packages/daemon/test/http/chat-projects-routes.test.ts
 packages/daemon/test/http/compilation-routes.test.ts
 packages/daemon/test/http/compression.test.ts
 packages/daemon/test/http/file-transfer.test.ts
@@ -299,6 +300,7 @@ packages/daemon/test/sessions/exit-notices.test.ts
 packages/daemon/test/sessions/handoff-budget.test.ts
 packages/daemon/test/sessions/handoff.test.ts
 packages/daemon/test/sessions/launch-prompt.test.ts
+packages/daemon/test/sessions/migration/carry.test.ts
 packages/daemon/test/sessions/naming.test.ts
 packages/daemon/test/sessions/native-background.test.ts
 packages/daemon/test/sessions/native-creation.test.ts

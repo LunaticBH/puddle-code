@@ -1,13 +1,11 @@
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -23,6 +21,7 @@ import { worktreeRoutes } from '../../src/http/routes/worktrees/worktrees.js';
 import { ConversationCatalogue } from '../../src/sessions/conversation-catalogue.js';
 import { fixture, waitFor, type Fixture } from '../helpers/daemon-fixtures.js';
 import { sh } from '../helpers/git-fixtures.js';
+import { temporaryDirs } from '../../../shared/test/helpers/temporary-dirs.js';
 
 /**
  * Chat projects (protocol 28.55, roadmap chat-mode C30). Puddle creates the
@@ -37,10 +36,11 @@ let root: string;
 let catalogue: ConversationCatalogue;
 let app: Hono;
 const live: string[] = [];
+const dirs = temporaryDirs();
 
 beforeEach(() => {
   fx = fixture();
-  home = realpathSync(mkdtempSync(join(tmpdir(), 'puddle-chat-home-')));
+  home = realpathSync(dirs.make('puddle-chat-home-'));
   root = join(home, 'chats');
   fx.stores.profiles.patchSettings(fx.ids.profile, { chatProjectsRoot: root });
   catalogue = new ConversationCatalogue({
@@ -71,6 +71,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const id of live.splice(0)) await fx.service.kill(id).catch(() => undefined);
   await catalogue.dispose();
+  dirs.removeAll();
 });
 
 function create(body: Record<string, unknown>) {

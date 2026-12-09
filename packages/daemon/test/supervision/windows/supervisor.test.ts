@@ -1,7 +1,4 @@
-import { mkdtempSync } from 'node:fs';
 import { connect, type Server, type Socket } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SupervisorRuntime } from '@puddle/shared';
 import { ipcPath, ipcProof, listenPrivate } from '@puddle/shared/node';
@@ -11,6 +8,7 @@ import {
   WindowsSupervisor,
   type OwnerControl,
 } from '../../../src/supervision/windows/supervisor.js';
+import { temporaryDirs } from '../../../../shared/test/helpers/temporary-dirs.js';
 
 /**
  * The Windows supervisor's core (stage 2 plan, S2-8) with stand-in owners,
@@ -20,11 +18,14 @@ import {
 const id = '11111111-2222-4333-8444-555555555555';
 const servers: Server[] = [];
 const supervisors: WindowsSupervisor[] = [];
+// The supervisor and connector pipes are sockets in /tmp on POSIX.
+const dirs = temporaryDirs({ ipcScopes: ['supervisor', 'remote'] });
 afterEach(async () => {
   for (const supervisor of supervisors.splice(0)) await supervisor.shutdown('test over');
   for (const server of servers.splice(0)) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+  dirs.removeAll();
 });
 
 function owners(overrides: Partial<OwnerControl> = {}) {
@@ -95,7 +96,7 @@ function raw(home: string, line: string): Promise<string> {
   });
 }
 
-const freshHome = () => mkdtempSync(join(tmpdir(), 'puddle-supervisor-'));
+const freshHome = () => dirs.make('puddle-supervisor-');
 
 describe('the Windows supervisor core', () => {
   it('answers status with its proof, and re-adopts before taking requests', async () => {

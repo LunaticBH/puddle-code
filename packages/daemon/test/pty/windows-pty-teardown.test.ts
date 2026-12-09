@@ -1,7 +1,7 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import {
   listWindowsProcesses,
   system32Path,
@@ -38,6 +38,10 @@ import {
   withRoles,
   writeTreeAgent,
 } from '../helpers/process-trees.js';
+import { temporaryDirs } from '../../../shared/test/helpers/temporary-dirs.js';
+
+const dirs = temporaryDirs();
+afterAll(() => dirs.removeAll());
 
 /** `node writer.mjs <dir>`: see writer() below. */
 const WRITER = String.raw`
@@ -78,7 +82,7 @@ describe.skipIf(process.platform !== 'win32')(
 
     /** `jobs`: the ConPTY helper; this process's shared one by default, null for none. */
     async function manager(options: { rootsFile?: string; jobs?: ConptyJobs | null } = {}) {
-      const logs = new LogStore(mkdtempSync(join(tmpdir(), 'puddle-logs-')), 64 * 1024);
+      const logs = new LogStore(dirs.make('puddle-logs-'), 64 * 1024);
       const ptys = new PtyManager(logs, undefined, undefined, undefined, undefined, options);
       stopPtysAfterFile(ptys);
       // The helper starts with the manager: wait for it, as a prepared spawn does.
@@ -126,7 +130,7 @@ describe.skipIf(process.platform !== 'win32')(
      * that exited at once (one stays on the console), and a GUI programme.
      */
     async function shellWithOrphans(ptys: PtyManager, output: () => string) {
-      const dir = mkdtempSync(join(tmpdir(), 'puddle-tree-'));
+      const dir = dirs.make('puddle-tree-');
       markers.push(dir);
       const shell = system32Path(join('WindowsPowerShell', 'v1.0', 'powershell.exe'));
       const before = Date.now();
@@ -234,7 +238,7 @@ describe.skipIf(process.platform !== 'win32')(
      * there, as Electron programmes do.
      */
     async function attachedGui(ptys: PtyManager, output: () => string) {
-      const dir = mkdtempSync(join(tmpdir(), 'puddle-tree-'));
+      const dir = dirs.make('puddle-tree-');
       markers.push(dir);
       const program = await attachedGuiProgram();
       ptys.spawn('g', 'agent', system32Path('cmd.exe'), ['/d', '/k'], { cwd: dir });
@@ -288,7 +292,7 @@ describe.skipIf(process.platform !== 'win32')(
 
     it('a PowerShell session ends ping in its console, never a Start-Process child', async () => {
       const { ptys, output } = await manager();
-      const dir = mkdtempSync(join(tmpdir(), 'puddle-tree-'));
+      const dir = dirs.make('puddle-tree-');
       markers.push(dir);
       const shell = system32Path(join('WindowsPowerShell', 'v1.0', 'powershell.exe'));
       ptys.spawn('p', 'agent', shell, ['-NoLogo', '-NoProfile'], { cwd: dir });
@@ -327,7 +331,7 @@ describe.skipIf(process.platform !== 'win32')(
       // helper took ~0.5 s; the prebuilt one is quicker than a process-table
       // read under load, so the start is held back for 2.5 s, still well
       // within the 5 s each exit's teardown waits for the helper.
-      const logs = new LogStore(mkdtempSync(join(tmpdir(), 'puddle-logs-')), 64 * 1024);
+      const logs = new LogStore(dirs.make('puddle-logs-'), 64 * 1024);
       const ptys = new PtyManager(logs, undefined, undefined, undefined, undefined, {
         jobs: startingHelper(2500),
       });
@@ -350,9 +354,9 @@ describe.skipIf(process.platform !== 'win32')(
     });
 
     it('tells apart the console hosts of two PTYs spawned together, and ends each with its PTY', async () => {
-      const rootsFile = ptyRootsFile(mkdtempSync(join(tmpdir(), 'puddle-roots-home-')));
+      const rootsFile = ptyRootsFile(dirs.make('puddle-roots-home-'));
       const { ptys, output } = await manager({ rootsFile });
-      const dir = mkdtempSync(join(tmpdir(), 'puddle-tree-'));
+      const dir = dirs.make('puddle-tree-');
       markers.push(dir);
       const cmd = system32Path('cmd.exe');
       const before = Date.now();
@@ -398,7 +402,7 @@ describe.skipIf(process.platform !== 'win32')(
     });
 
     it('records when a root exited, before its PTY reports it, then forgets it', async () => {
-      const rootsFile = ptyRootsFile(mkdtempSync(join(tmpdir(), 'puddle-roots-home-')));
+      const rootsFile = ptyRootsFile(dirs.make('puddle-roots-home-'));
       const { ptys, output } = await manager({ rootsFile });
       const { attached, left } = await spawnTree(ptys, output);
       expect(readPtyRoots(rootsFile)?.roots).toEqual([
@@ -439,7 +443,7 @@ describe.skipIf(process.platform !== 'win32')(
       const how = jobs === null ? 'without the helper' : 'with the helper';
       it(`reports a root’s exit in bounded time though its console keeps writing, ${how}`, async () => {
         const { ptys, output } = await manager({ jobs });
-        const dir = mkdtempSync(join(tmpdir(), 'puddle-tree-'));
+        const dir = dirs.make('puddle-tree-');
         markers.push(dir);
         const before = Date.now();
         ptys.spawn('w', 'agent', process.execPath, writer(dir), { cwd: dir });

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { connect } from 'node:net';
 import { expect, it, vi } from 'vitest';
@@ -8,10 +7,14 @@ import { ipcPath } from '@puddle/shared/node';
 import { HostControlClient } from '@puddle/shared/node/host-control';
 import { startDaemon } from '../../../src/daemon.js';
 import { acquireHostClaim } from '../../../src/security/claims.js';
+import { temporaryDirs } from '../../../../shared/test/helpers/temporary-dirs.js';
+
+// The daemon's host control and connector sockets live in /tmp on POSIX.
+const dirs = temporaryDirs({ ipcScopes: ['host', 'remote'] });
 
 it('composes Shut down behind host control in a running daemon', async () => {
   // An empty isolated host: no agents, shells, installed services or native stores are touched.
-  const home = mkdtempSync(join(tmpdir(), 'puddle-shutdown-daemon-'));
+  const home = dirs.make('puddle-shutdown-daemon-');
   const daemon = await startDaemon({ home, port: 0, adapters: [], version: '0.4.37' });
   const client = new HostControlClient(async () => connect(ipcPath(home, 'host')), false);
   try {
@@ -56,14 +59,14 @@ it('composes Shut down behind host control in a running daemon', async () => {
   } finally {
     client.close();
     await daemon.stop();
-    rmSync(home, { recursive: true, force: true });
+    dirs.removeAll();
   }
 });
 
 it('exits a daemon no service manager supervises through its own close, after replying', async () => {
   // An isolated home with an installer nohup marker naming this process. Nothing is signalled:
   // the exit runs the same close as SIGTERM, here without ending the test process.
-  const home = mkdtempSync(join(tmpdir(), 'puddle-shutdown-daemon-'));
+  const home = dirs.make('puddle-shutdown-daemon-');
   writeFileSync(join(home, 'supervisor'), 'nohup', { mode: 0o600 });
   writeFileSync(join(home, 'puddled.pid'), String(process.pid), { mode: 0o600 });
   let closed: Promise<void> | null = null;
@@ -108,6 +111,6 @@ it('exits a daemon no service manager supervises through its own close, after re
   } finally {
     client.close();
     await daemon.stop();
-    rmSync(home, { recursive: true, force: true });
+    dirs.removeAll();
   }
 });

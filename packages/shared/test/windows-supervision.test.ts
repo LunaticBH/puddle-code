@@ -1,6 +1,5 @@
-import { closeSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import type { Server, Socket } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -14,6 +13,7 @@ import {
   openRotated,
   supervisorRequest,
 } from '../src/node/windows-supervision.js';
+import { temporaryDirs } from './helpers/temporary-dirs.js';
 
 /**
  * The client side of the Windows supervisor pipe (stage 2 plan, S2-8) with
@@ -21,13 +21,16 @@ import {
  * any OS; nothing is started.
  */
 const servers: Server[] = [];
+// The supervisor and connector pipes are sockets in /tmp on POSIX.
+const dirs = temporaryDirs({ ipcScopes: ['supervisor', 'remote'] });
 afterEach(async () => {
   for (const server of servers.splice(0)) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+  dirs.removeAll();
 });
 
-const freshHome = () => mkdtempSync(join(tmpdir(), 'puddle-supervision-'));
+const freshHome = () => dirs.make('puddle-supervision-');
 
 /** One JSON line in, `reply(request)` out (null: no answer; 'close': close at once). */
 async function serve(

@@ -1,10 +1,9 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import type { WindowsProcess } from '@puddle/shared/node/platform';
 import {
   disposeCompilationCommands,
@@ -22,6 +21,10 @@ import {
   waitUntil,
 } from '../helpers/process-trees.js';
 import { consoleProgram, sparedTreeMembers, writeSparedTree } from '../helpers/spared-trees.js';
+import { temporaryDirs } from '../../../shared/test/helpers/temporary-dirs.js';
+
+const dirs = temporaryDirs();
+afterAll(() => dirs.removeAll());
 
 const host = fileURLToPath(new URL('../helpers/compile-host.mjs', import.meta.url));
 const built = existsSync(
@@ -181,7 +184,7 @@ describe.runIf(process.platform === 'win32')(
      * whether the command had exited as it began.
      */
     async function holding(mode: 'wait' | 'exit', timeoutMs: number) {
-      const marker = mkdtempSync(join(tmpdir(), 'puddle-holders-'));
+      const marker = dirs.make('puddle-holders-');
       markers.push(marker);
       const keep = 'setInterval(()=>{},1e9)';
       const stops: boolean[] = [];
@@ -267,7 +270,7 @@ describe.runIf(process.platform === 'win32' && built)('a compile command as its 
   });
 
   it('has ended the command’s grandchild once the service’s dispose resolves', async () => {
-    const marker = mkdtempSync(join(tmpdir(), 'puddle-compile-host-'));
+    const marker = dirs.make('puddle-compile-host-');
     markers.push(marker);
     // A build script whose cmd.exe waits for a console grandchild.
     const script = join(marker, 'build.cmd');

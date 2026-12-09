@@ -1,7 +1,7 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { isPidAlive, system32Path } from '@puddle/shared/node/platform';
 import { LogStore } from '../../src/logs/log-store.js';
 import { stripAnsi } from '../../src/pty/ansi.js';
@@ -20,6 +20,10 @@ import {
 } from '../../src/pty/windows-console.js';
 import { writeFakeExecutable } from '../helpers/fake-executable.js';
 import { stopPtysAfterFile } from '../helpers/process-guard.js';
+import { temporaryDirs } from '../../../shared/test/helpers/temporary-dirs.js';
+
+const dirs = temporaryDirs();
+afterAll(() => dirs.removeAll());
 
 async function waitFor(cond: () => boolean, ms = 10_000): Promise<void> {
   const start = Date.now();
@@ -70,7 +74,7 @@ describe('planPtySpawn', () => {
   });
 
   it('on win32 resolves PATHEXT, quotes the argv and keeps one spelling per variable', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'puddle-plan-'));
+    const dir = dirs.make('puddle-plan-');
     const tool = join(dir, 'tool.exe');
     writeFileSync(tool, '');
     const plan = planPtySpawn(
@@ -114,7 +118,7 @@ describe('planPtySpawn', () => {
   });
 
   it('on win32 refuses a command line CreateProcess would refuse, with its length', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'puddle-plan-'));
+    const dir = dirs.make('puddle-plan-');
     const tool = join(dir, 'tool.exe');
     writeFileSync(tool, '');
     // The quoted file, a space and the tail: 32,766 characters, plus the NUL.
@@ -153,7 +157,7 @@ describe('ConPTY facts', () => {
 
 describe.skipIf(process.platform !== 'win32')('PtyManager on ConPTY', () => {
   function manager() {
-    const logs = new LogStore(mkdtempSync(join(tmpdir(), 'puddle-logs-')), 64 * 1024);
+    const logs = new LogStore(dirs.make('puddle-logs-'), 64 * 1024);
     const ptys = new PtyManager(logs);
     stopPtysAfterFile(ptys);
     const chunks: string[] = [];
@@ -188,7 +192,7 @@ describe.skipIf(process.platform !== 'win32')('PtyManager on ConPTY', () => {
 
   it('runs an npm-style .cmd shim by bare name, never through cmd.exe', async () => {
     const { ptys, output } = manager();
-    const bin = mkdtempSync(join(tmpdir(), 'puddle-shim-'));
+    const bin = dirs.make('puddle-shim-');
     writeFakeExecutable(
       bin,
       'fake-agent',
@@ -205,7 +209,7 @@ describe.skipIf(process.platform !== 'win32')('PtyManager on ConPTY', () => {
 
   it('runs a batch file beside the shell by bare name, as any cmd.exe does', async () => {
     const { ptys, output } = manager();
-    const cwd = mkdtempSync(join(tmpdir(), 'puddle-sibling-'));
+    const cwd = dirs.make('puddle-sibling-');
     writeFileSync(join(cwd, 'puddle-sibling.bat'), '@echo SIBLING-%~1\r\n');
     // The daemon's own setting, as disableCurrentDirectorySearch makes it.
     const saved = Object.entries(process.env).filter(
