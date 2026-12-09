@@ -901,3 +901,7 @@ Taken 2026-12-05.
 - An adoption whose source was adopted on an earlier pass did not link the target again, and a refused mirror link was ignored. The switch now asks the store for the target's own link (`ConversationShare.adoptInto`) and retries a busy one on Windows: waits of 200, 400, 800, 1600 and 1500 ms, 4.5 s in all, not the five waits of up to 1600 ms first outlined.
 - A busy probe before the stop does not refuse. Only a volume that refuses a junction does, since a busy store may free before the attempts after the stop.
 - `WINDOWS_AUTO_SWITCH` stays off. W3 met the first of its two conditions. A continue message `cmd.exe` refuses still fails the target's launch after the stop, which W4 checks before it.
+
+2026-12-09, W3 review fixes:
+
+- "A failed or uncertain launch on the target is still left on the target" was too wide. A launch refused before it could start (before the launcher records its intent, or before the legacy spawn) is now a failure before the launch and resumes on the source. Three existing shared-store and carry tests that meant a launch that may have started now record launch intent before they fail.

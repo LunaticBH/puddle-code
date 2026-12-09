@@ -1302,6 +1302,9 @@ export class SessionService extends EventEmitter {
                   interruptedNote: false,
                   prompt,
                   beforeLaunch,
+                  // The legacy backend runs the same guard just before its spawn,
+                  // which tells the switch a failure after it may have started.
+                  beforeLegacySpawn: () => beforeLaunch(),
                 });
                 this.launchOptionsFallback.bind(id);
                 return result;

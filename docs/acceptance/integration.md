@@ -288,6 +288,12 @@ Not tested:
 - `owner.test.ts` and `auto-continue-owner.test.ts`, the only switch tests through a real daemon and real owners, still cannot run on Windows (class B in the W1 table). They passed in the WSL clone.
 - No Windows end-to-end file covers a switch.
 
+### W3 review fixes
+
+A review of W3 found four points. Each fix below came test first.
+
+- A target launch refused before it could start left the session stopped on the target, because the switch counted any failure inside the launch call as a launch. It now counts one only once the independent launcher has recorded its launch intent (the selected owner changed) or the legacy backend reached its spawn (the switch's guard now also runs there, just before it). Anything earlier (the guard refusing because the target was logged out, a stored launch option, admission, the provider's protocol check) moves the account back and resumes on the source. In `migration/service.test.ts` five new cases failed first (the session stayed stopped, or the old error came back) and one existing case, the carry rolled back before admission, failed on its new expectation. Three existing cases that mean a launch that may have started now record launch intent before they fail, and the `admitted=false` case expects the resume on the source. A launch that may have started still stays on the target (two new cases).
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

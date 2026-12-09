@@ -123,6 +123,27 @@ function fixture() {
   };
 }
 
+/**
+ * Records durable launch intent for a replacement owner, as the launcher does
+ * before it dispatches, and ends it failed: the launch may have started.
+ */
+function admitReplacement(f: ReturnType<typeof fixture>) {
+  const replacement = f.runtimes.prepare({
+    identity: {
+      ...f.launch.identity,
+      runtime_id: randomUUID(),
+      incarnation: randomUUID(),
+      launch_id: randomUUID(),
+    },
+    build: 'fixture',
+    protocol: { major: 1, minor: 0 },
+    releasePath: f.home,
+  });
+  f.runtimes.finish(replacement.runtime_id, 'failed', () =>
+    f.sessions.setStatus(f.session.id, 'exited'),
+  );
+}
+
 it('stops the exact owner before copying and resumes the unchanged native conversation under the target', async () => {
   const f = fixture();
   try {
@@ -234,8 +255,10 @@ it.each([false, true])(
   async (admitted) => {
     const f = fixture();
     try {
-      f.operations.resume.mockImplementation(async (_s, _a, _adapter, _p, _ref, guard) => {
+      f.operations.resume.mockImplementation(async (_s, account, _adapter, _p, _ref, guard) => {
         guard(resolveInstalledRuntimeRelease(f.home));
+        // Without intent nothing started, so the session resumes on its own account.
+        if (account.id !== f.target.id) return;
         if (admitted) {
           const replacement = f.runtimes.prepare({
             identity: {
@@ -254,7 +277,12 @@ it.each([false, true])(
         }
         throw new Error('Launch failed');
       });
-      await expect(f.migrate()).rejects.toThrow('Launch failed');
+      if (admitted) await expect(f.migrate()).rejects.toThrow('Launch failed');
+      else
+        await expect(f.migrate()).rejects.toMatchObject({
+          message: expect.stringMatching(/continues on the original account/),
+        });
+      expect(f.operations.resume).toHaveBeenCalledTimes(admitted ? 1 : 2);
       expect(f.copied).toHaveBeenCalledTimes(admitted ? 1 : 2);
       expect(f.sessions.get(f.session.id).account_id).toBe(admitted ? f.target.id : f.account!.id);
       if (!admitted)
@@ -371,9 +399,15 @@ it('keeps shared-store migration on the target for explicit resume after launch 
       },
       hasConversation: () => true,
     });
-    f.operations.resume.mockRejectedValue(new Error('Resume failed'));
+    // A launch that failed after its intent was recorded may have started.
+    f.operations.resume.mockImplementation(async (_s, _a, _adapter, _p, _ref, guard) => {
+      guard(resolveInstalledRuntimeRelease(f.home));
+      admitReplacement(f);
+      throw new Error('Resume failed');
+    });
     await expect(f.migrate()).rejects.toThrow('Resume failed');
     expect(f.copied).not.toHaveBeenCalled();
+    expect(f.operations.resume).toHaveBeenCalledTimes(1);
     expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
   } finally {
     await f.close();
@@ -855,6 +889,159 @@ describe('a switch never leaves the session stopped', () => {
       await f.close();
     }
   });
+
+  /** The resume calls' accounts, in order. */
+  const resumedOn = (f: ReturnType<typeof fixture>) =>
+    f.operations.resume.mock.calls.map(([, account]) => account.id);
+
+  it('resumes on the source when the target was logged out during its launch', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'linux', ['linked']);
+      f.accounts.setLoggedIn(f.target.id, true);
+      f.operations.resume.mockImplementation(async (_s, account, _a, _p, _r, guard) => {
+        // The guard is the last check before durable launch intent, so this
+        // refusal launched nothing on the target.
+        if (account.id === f.target.id) f.accounts.setLoggedIn(f.target.id, false);
+        guard(resolveInstalledRuntimeRelease(f.home));
+      });
+      await expect(s.migrate({ prompt: 'Continue.' })).rejects.toMatchObject({
+        status: 409,
+        code: 'session_changed',
+        message: expect.stringMatching(
+          /switch was not done and the session continues on the original account/,
+        ),
+      });
+      expect(resumedOn(f)).toEqual([f.target.id, f.account!.id]);
+      expect(f.operations.resume.mock.calls[1]![6]).toBeUndefined();
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+      expect(f.undoCarry).toHaveBeenCalledTimes(1);
+      expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed', 'resumed']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('resumes on the source when the target launch is refused before its guard runs', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', ['linked']);
+      f.operations.resume.mockImplementation(async (_s, account, _a, _p, _r, guard) => {
+        // A refusal before any launch intent, such as a stored launch option
+        // the target cannot take or a host without a usable service manager.
+        if (account.id === f.target.id) throw new Error('No usable service manager');
+        guard(resolveInstalledRuntimeRelease(f.home));
+      });
+      await expect(s.migrate()).rejects.toMatchObject({
+        status: 409,
+        code: 'migration_unsupported',
+        message:
+          'The conversation could not be moved. The switch was not done and the session continues on the original account.',
+      });
+      expect(resumedOn(f)).toEqual([f.target.id, f.account!.id]);
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('resumes on the source when the launcher refuses after the guard and before intent', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'linux', ['linked']);
+      f.operations.resume.mockImplementation(async (_s, account, _a, _p, _r, guard) => {
+        guard(resolveInstalledRuntimeRelease(f.home));
+        // As the provider's runtime protocol check does: nothing recorded yet.
+        if (account.id === f.target.id) throw new Error('runtime_provider_unsupported');
+      });
+      await expect(s.migrate()).rejects.toMatchObject({
+        message: expect.stringMatching(/continues on the original account/),
+      });
+      expect(resumedOn(f)).toEqual([f.target.id, f.account!.id]);
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('leaves the session on the target once its launch intent is recorded', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'linux', ['linked']);
+      f.operations.resume.mockImplementation(async (_s, _a, _adapter, _p, _r, guard) => {
+        guard(resolveInstalledRuntimeRelease(f.home));
+        admitReplacement(f);
+        throw new Error('Launch reply lost');
+      });
+      await expect(s.migrate()).rejects.toThrow('Launch reply lost');
+      expect(resumedOn(f)).toEqual([f.target.id]);
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+      expect(f.undoCarry).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('resumes on the source when a legacy launch is refused before its spawn', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'linux', ['linked']);
+      f.operations.resume.mockImplementation(async (_s, account, _a, _p, _r, guard) => {
+        if (account.id === f.target.id) throw new Error('Lifecycle bridge refused');
+        guard();
+      });
+      await expect(
+        migrateSessionAccount(
+          {
+            ...f.deps,
+            platform: 'linux',
+            share: s.share as unknown as ConversationShare,
+            runtimes: undefined,
+            runtimeControls: undefined,
+          },
+          f.session.id,
+          f.target.id,
+          () => true,
+          f.operations,
+        ),
+      ).rejects.toMatchObject({ message: expect.stringMatching(/continues on the original/) });
+      expect(resumedOn(f)).toEqual([f.target.id, f.account!.id]);
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('leaves a legacy session on the target once its guard passed before the spawn', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'linux', ['linked']);
+      f.operations.resume.mockImplementation(async (_s, _a, _adapter, _p, _r, guard) => {
+        // The legacy path runs the guard just before the PTY spawn.
+        guard();
+        throw new Error('Spawn failed');
+      });
+      await expect(
+        migrateSessionAccount(
+          {
+            ...f.deps,
+            platform: 'linux',
+            share: s.share as unknown as ConversationShare,
+            runtimes: undefined,
+            runtimeControls: undefined,
+          },
+          f.session.id,
+          f.target.id,
+          () => true,
+          f.operations,
+        ),
+      ).rejects.toThrow('Spawn failed');
+      expect(resumedOn(f)).toEqual([f.target.id]);
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+    } finally {
+      await f.close();
+    }
+  });
 });
 
 describe('task carry-over', () => {
@@ -899,8 +1086,14 @@ describe('task carry-over', () => {
   it('rolls the carry back with the account when the launch fails before admission', async () => {
     const f = fixture();
     try {
-      f.operations.resume.mockRejectedValue(new Error('Resume failed'));
-      await expect(f.migrate()).rejects.toThrow('Resume failed');
+      // Refused before admission: nothing started on the target, so the
+      // session resumes on its own account.
+      f.operations.resume.mockRejectedValueOnce(new Error('Resume failed'));
+      await expect(f.migrate()).rejects.toMatchObject({
+        message: expect.stringMatching(/continues on the original account/),
+      });
+      expect(f.operations.resume).toHaveBeenCalledTimes(2);
+      expect(f.operations.resume.mock.calls[1]![1]).toEqual(f.account);
       expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
       expect(f.undoCarry).toHaveBeenCalledTimes(1);
     } finally {
@@ -919,7 +1112,12 @@ describe('task carry-over', () => {
         },
         hasConversation: () => true,
       });
-      f.operations.resume.mockRejectedValue(new Error('Resume failed'));
+      // A launch that failed after its intent was recorded may have started.
+      f.operations.resume.mockImplementation(async (_s, _a, _adapter, _p, _ref, guard) => {
+        guard(resolveInstalledRuntimeRelease(f.home));
+        admitReplacement(f);
+        throw new Error('Resume failed');
+      });
       await expect(f.migrate()).rejects.toThrow('Resume failed');
       expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
       expect(f.undoCarry).not.toHaveBeenCalled();

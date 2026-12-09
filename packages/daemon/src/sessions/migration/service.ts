@@ -9,7 +9,7 @@ import {
 import type { AccountStateCarry, AgentAdapter } from '../../agents/adapter.js';
 import { assertBinaryAvailable } from '../../agents/binary.js';
 import { ApiError } from '../../http/errors.js';
-import type { RuntimeLaunchGuard } from '../../runtime/lifecycle/launcher.js';
+import type { RuntimeSelectedRelease } from '../../runtime/lifecycle/launcher.js';
 import type { SessionServiceDeps } from '../service.js';
 import { assertWindowsPromptFits } from '../windows-prompt.js';
 import { adoptForSwitch, assertStoreLinkable, wait } from './adoption.js';
@@ -30,6 +30,14 @@ type Dependencies = Pick<
   | 'onboarding'
   | 'platform'
 >;
+
+/**
+ * The last check before a switch's launch. The independent launcher runs it
+ * with the release it pinned, just before durable launch intent. The legacy
+ * backend runs it with none, just before its PTY spawn.
+ */
+export type SwitchLaunchGuard = (release?: RuntimeSelectedRelease) => void;
+
 interface Operations {
   checkLoggedIn(account: Account, adapter: AgentAdapter): Promise<void>;
   /** The pre-launch step for the target, run before the source is stopped. */
@@ -41,7 +49,7 @@ interface Operations {
     adapter: AgentAdapter,
     profile: string,
     ref: string,
-    guard: RuntimeLaunchGuard,
+    guard: SwitchLaunchGuard,
     /** The first message the resumed agent receives, undefined on the manual path. */
     prompt: string | undefined,
   ): Promise<unknown>;
@@ -311,7 +319,7 @@ export async function migrateSessionAccount(
         await operations.prepareLaunch(source, adapter);
         checkSource();
       }
-      const guard: RuntimeLaunchGuard = () => {
+      const guard: SwitchLaunchGuard = () => {
         checkSource();
         if (
           deps.sessions.get(id).skip_permissions &&
@@ -328,8 +336,24 @@ export async function migrateSessionAccount(
       deps.onboarding.watch(id, project.repo_id, session.worktree_path);
     },
   };
-  // Set just before the target's launch. A failure before it resumes the source.
-  let launching = false;
+  // Whether the target's launch may have started, so that a failure leaves the
+  // session where it is. The legacy backend may have spawned once its guard
+  // passed. The independent launcher dispatches only after durable intent,
+  // which changes the selected owner: a refusal before it (the guard itself, a
+  // stored launch option, admission, the provider's protocol check) started
+  // nothing, and the session resumes on the source.
+  let legacySpawn = false;
+  const targetMayRun = () => {
+    if (legacySpawn) return true;
+    try {
+      return (
+        Boolean(deps.runtimes?.ownerOf(id)) ||
+        (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !== selected
+      );
+    } catch {
+      return true;
+    }
+  };
   try {
     check(true);
     // Reuse the shared-store adoption and adapter-copy fall-through. Neither path
@@ -369,7 +393,7 @@ export async function migrateSessionAccount(
     deps.sessions.setAccountId(id, target.id);
     expectedAccount = target.id;
     check(true);
-    const guard: RuntimeLaunchGuard = () => {
+    const guard: SwitchLaunchGuard = (release) => {
       check(true);
       // resumeSpawn recalculates this flag for the target. Do not let a later
       // profile/account policy change cross the asynchronous launch boundary.
@@ -379,8 +403,8 @@ export async function migrateSessionAccount(
           !deps.accounts.get(target.id).skip_permissions_default)
       )
         throw changed();
+      if (release === undefined) legacySpawn = true;
     };
-    launching = true;
     await operations.resume(
       session,
       verifiedTarget,
@@ -393,6 +417,7 @@ export async function migrateSessionAccount(
   } catch (error) {
     // A prepared/failed replacement still owns its launch and copied native data.
     // selectedOwner changes at durable intent, unlike ownerOf's live-only query.
+    const mayRun = targetMayRun();
     let onSource = expectedAccount === source.id && canRollback();
     if (rollback && canRollback()) {
       try {
@@ -404,6 +429,11 @@ export async function migrateSessionAccount(
         deps.sessions.setAccountId(id, source.id);
         onSource = true;
       }
+    } else if (!onSource && !mayRun && canRollback()) {
+      // A shared store moved nothing, so only the account goes back. The
+      // target's launch was refused before it could start.
+      deps.sessions.setAccountId(id, source.id);
+      onSource = true;
     }
     // The carried copy goes only with an account that is back on the source. A
     // shared-store session left on the target resumes there and needs it.
@@ -414,10 +444,10 @@ export async function migrateSessionAccount(
         /* Best effort, like the adapter rollback: the source keeps its own copy. */
       }
     }
-    // Stopped here and not launched on the target: continue on the source,
+    // Stopped here and nothing started on the target: continue on the source,
     // without the prompt. A session that was not running is not started, and a
-    // failed or uncertain launch on the target is left as it is.
-    if (stopped && !launching) await resumeOnSource(error, sourceResume);
+    // launch on the target that may have started is left as it is.
+    if (stopped && !mayRun) await resumeOnSource(error, sourceResume);
     throw error;
   }
   deps.events.record(id, 'migrated', { from_account: source.id, to_account: target.id });
