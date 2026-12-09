@@ -161,10 +161,18 @@ async function start(
   const accounts = new AccountStore(f.db);
   const agentType = options.agentType ?? 'runtime-migration-test';
   const createAccount = (label: string) => {
-    // Where Puddle makes an account's folder. A Windows switch first proves
-    // both accounts can hold a junction, and probes only folders Puddle made.
-    const directory = resolvePaths(f.home).accountConfigDir(f.profile.id, agentType, label);
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    // Windows: where Puddle makes an account's folder, since a Windows switch
+    // first proves both accounts can hold a junction and probes only folders
+    // Puddle made. Elsewhere a folder outside the profiles directory, so the
+    // POSIX switch keeps running with accounts whose folders sit elsewhere.
+    let directory: string;
+    if (WINDOWS) {
+      directory = resolvePaths(f.home).accountConfigDir(f.profile.id, agentType, label);
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+    } else {
+      directory = join(f.home, label);
+      mkdirSync(directory, { mode: 0o700 });
+    }
     const account = accounts.create({
       profile_id: f.profile.id,
       agent_type: agentType,
