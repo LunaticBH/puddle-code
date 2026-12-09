@@ -237,6 +237,7 @@ packages/daemon/test/runtime/execution/codex-native-turns.test.ts
 packages/daemon/test/runtime/execution/codex.test.ts
 packages/daemon/test/runtime/execution/headless-native-turns.test.ts
 packages/daemon/test/runtime/execution/limit-owner.test.ts
+packages/daemon/test/runtime/execution/limit.test.ts
 packages/daemon/test/runtime/execution/native-turns.test.ts
 packages/daemon/test/runtime/execution/provider-status.test.ts
 packages/daemon/test/runtime/execution/shell-hooks.test.ts
@@ -310,6 +311,7 @@ packages/daemon/test/sessions/handoff-budget.test.ts
 packages/daemon/test/sessions/handoff.test.ts
 packages/daemon/test/sessions/launch-prompt.test.ts
 packages/daemon/test/sessions/migration/auto-continue-coordinator.test.ts
+packages/daemon/test/sessions/migration/auto-continue.test.ts
 packages/daemon/test/sessions/migration/carry.test.ts
 packages/daemon/test/sessions/migration/continue-prompt.test.ts
 packages/daemon/test/sessions/migration/launch-options-fallback.test.ts

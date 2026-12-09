@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeLaunch } from '@puddle/shared';
+import { system32Path } from '@puddle/shared/node/platform';
+import { assertFakeExecutable, writeFakeExecutable } from '../../helpers/fake-executable.js';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { RuntimeAgent } from '../../../src/runtime/execution/agent.js';
 import type { RuntimeLimitSource } from '../../../src/runtime/state/limit.js';
@@ -15,17 +17,34 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-/** A Claude owner with a fake `claude` on the launch PATH only, never the real binary. */
-async function claudeAgent() {
+const WINDOWS = process.platform === 'win32';
+
+/**
+ * A Claude owner with a fake `claude` on the launch PATH only, never the real
+ * binary. POSIX writes a `/bin/sh` script, as before. Windows cannot start
+ * one, so it writes the fake as Node with a `.cmd` launcher (`form`: an npm
+ * shim, which the launch unwraps into `node`, or a plain batch file, which
+ * runs through cmd.exe), with Node's own folder after it on the launch PATH
+ * and nothing but System32 on this process's PATH.
+ */
+async function claudeAgent(form: 'npm' | 'batch' = 'npm') {
   const home = mkdtempSync(join(tmpdir(), 'puddle-runtime-limit-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const bin = join(home, 'bin');
   const config = join(home, 'account');
   mkdirSync(bin, { mode: 0o700 });
   mkdirSync(config, { mode: 0o700 });
-  writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '2.1.300\\n'\n`, { mode: 0o700 });
+  let launchPath = bin;
+  if (WINDOWS) {
+    writeFakeExecutable(bin, 'claude', "process.stdout.write('2.1.300\\n');\n", { form });
+    launchPath = [bin, dirname(process.execPath)].join(';');
+    assertFakeExecutable('claude', launchPath, bin);
+    vi.stubEnv('PATH', dirname(system32Path('cmd.exe')));
+  } else {
+    writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '2.1.300\\n'\n`, { mode: 0o700 });
+    vi.stubEnv('PATH', '/usr/bin:/bin');
+  }
   await claudeCode.prepareConfigDir?.(config);
-  vi.stubEnv('PATH', '/usr/bin:/bin');
   const launch: RuntimeLaunch = {
     format: 1,
     identity: {
@@ -38,7 +57,7 @@ async function claudeAgent() {
       canonical_worktree_path: home,
     },
     secret: 'a'.repeat(64),
-    main: { file: 'claude', args: [], cwd: home, env: { PATH: bin }, cols: 80, rows: 24 },
+    main: { file: 'claude', args: [], cwd: home, env: { PATH: launchPath }, cols: 80, rows: 24 },
     provider: {
       id: 'claude-code',
       config_dir: config,
@@ -192,6 +211,19 @@ describe('runtime owner limit detection', () => {
     expect(agent.limitSource()).toBeNull();
     expect(limits).toEqual(['screen', null]);
   });
+
+  // Windows only: a `claude` that resolves to a plain batch file is checked
+  // through cmd.exe, and its version still gives full native sync and the
+  // hook limit. POSIX has no batch files.
+  it.runIf(WINDOWS)(
+    'classifies a hook limit when claude is a batch file run through cmd.exe',
+    async () => {
+      const { agent, limits, turn } = await claudeAgent('batch');
+      await turn({ event: 'turn_failed', error: 'rate_limit' });
+      expect(agent.limitSource()).toBe('hook');
+      expect(limits).toEqual(['hook']);
+    },
+  );
 
   it('keeps a limit after the agent exits on its own', async () => {
     const { agent } = await claudeAgent();

@@ -15,8 +15,18 @@ import { findExecutable } from '@puddle/shared/node/platform';
  *
  * Arguments start at `process.argv[2]` either way. Keep Node's own directory
  * on any PATH handed to the code under test.
+ *
+ * `form: 'batch'` writes a plain batch file on Windows instead, which starts
+ * this Node on `<name>.mjs` with `%*`. It is not an npm shim, so
+ * `resolveSpawn` does not unwrap it and the command runs through `cmd.exe`,
+ * as a hand-written or vendor `.cmd` wrapper does. POSIX ignores the form.
  */
-export function writeFakeExecutable(dir: string, name: string, nodeSource: string): string {
+export function writeFakeExecutable(
+  dir: string,
+  name: string,
+  nodeSource: string,
+  options: { form?: 'npm' | 'batch' } = {},
+): string {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${name}.mjs`), nodeSource);
   if (process.platform !== 'win32') {
@@ -31,7 +41,18 @@ export function writeFakeExecutable(dir: string, name: string, nodeSource: strin
     return launcher;
   }
   const launcher = join(dir, `${name}.cmd`);
-  writeFileSync(launcher, npmCmdShim(`${name}.mjs`));
+  writeFileSync(
+    launcher,
+    options.form === 'batch'
+      ? [
+          '@echo off',
+          // A line no shim template has, so resolveSpawn never unwraps it.
+          'rem A test fixture that runs through cmd.exe.',
+          `"${process.execPath}" "%~dp0${name}.mjs" %*`,
+          '',
+        ].join('\r\n')
+      : npmCmdShim(`${name}.mjs`),
+  );
   return launcher;
 }
 

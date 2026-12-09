@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@puddle/shared';
+import { assertFakeExecutable, writeFakeExecutable } from '../../helpers/fake-executable.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { claudeCode } from '../../../src/agents/claude-code/index.js';
 import { clearBinaryCache } from '../../../src/agents/binary.js';
@@ -32,6 +33,27 @@ printf '%s\\n' "$*" >> "$CLAUDE_CONFIG_DIR/fake-calls"
 . "$CLAUDE_CONFIG_DIR/fake-claude.sh"
 `;
 
+/**
+ * Windows cannot start the shell script above, so there the fake is Node
+ * behind an npm-style `claude.cmd` (`writeFakeExecutable`), with Node's own
+ * folder after `bin` on the PATH. It logs its arguments the same way and
+ * answers from `fake-claude.json` in the account's folder.
+ */
+const WINDOWS = process.platform === 'win32';
+const NODE_SHIM = `import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+const dir = process.env.CLAUDE_CONFIG_DIR;
+const args = process.argv.slice(2);
+appendFileSync(join(dir, 'fake-calls'), args.join(' ') + '\\n');
+const fake = JSON.parse(readFileSync(join(dir, 'fake-claude.json'), 'utf8'));
+if (args[0] === 'auth') {
+  const loggedIn = fake.keyLogin ? Boolean(process.env.ANTHROPIC_API_KEY) : fake.loggedIn;
+  process.stdout.write(JSON.stringify({ loggedIn }) + '\\n');
+} else if (args[0] === '-p') {
+  process.stdout.write(fake.usage.join('\\n') + '\\n');
+}
+`;
+
 let home: string;
 let bin: string;
 let paths: PuddlePaths;
@@ -45,7 +67,8 @@ beforeAll(() => {
   home = mkdtempSync(join(tmpdir(), 'puddle-auto-continue-'));
   bin = join(home, 'bin');
   mkdirSync(bin, { mode: 0o700 });
-  writeFileSync(join(bin, 'claude'), SHIM, { mode: 0o700 });
+  if (WINDOWS) writeFakeExecutable(bin, 'claude', NODE_SHIM);
+  else writeFileSync(join(bin, 'claude'), SHIM, { mode: 0o700 });
   paths = resolvePaths(join(home, 'puddle'));
   ensureHome(paths);
   db = openDatabase(paths.dbFile);
@@ -61,7 +84,9 @@ afterAll(() => {
 
 beforeEach(() => {
   clearBinaryCache();
-  vi.stubEnv('PATH', bin);
+  const path = WINDOWS ? [bin, dirname(process.execPath)].join(';') : bin;
+  if (WINDOWS) assertFakeExecutable('claude', path, bin);
+  vi.stubEnv('PATH', path);
 });
 
 afterEach(() => {
@@ -86,6 +111,15 @@ function profile(): string {
 function account(profileId: string, label: string, fake: FakeAccount = {}): Account {
   const dir = paths.accountConfigDir(profileId, 'claude-code', label);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (WINDOWS)
+    writeFileSync(
+      join(dir, 'fake-claude.json'),
+      JSON.stringify({
+        loggedIn: fake.loggedIn ?? true,
+        keyLogin: fake.keyLogin ?? false,
+        usage: fake.usage ?? [],
+      }),
+    );
   const usage = (fake.usage ?? []).map((line) => line.replace(/%/g, '%%')).join('\\n');
   writeFileSync(
     join(dir, 'fake-claude.sh'),

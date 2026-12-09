@@ -45,4 +45,38 @@ describe('writeFakeExecutable', () => {
     process.env.PATH = path;
     expect(resolveBinary('fake-agent')).toBe(launcher);
   });
+
+  it('writes a plain batch file on Windows that starts through cmd.exe and keeps every argument', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-fake-bin-'));
+    temporary.push(dir);
+    const launcher = writeFakeExecutable(
+      dir,
+      'fake-agent',
+      'process.stdout.write(JSON.stringify(process.argv.slice(2)));\n',
+      { form: 'batch' },
+    );
+    const path = [dir, dirname(process.execPath)].join(delimiter);
+    expect(findExecutable('fake-agent', { path })).toBe(launcher);
+    const env = { ...process.env };
+    setEnv(env, 'PATH', path);
+    const args = ['one', 'two words', "it's élan, (ok) & done"];
+    const spawn = resolveSpawn('fake-agent', args, { env });
+    if (process.platform === 'win32') {
+      // Not an npm shim, so it is not unwrapped: cmd.exe runs it.
+      expect(launcher.endsWith('fake-agent.cmd')).toBe(true);
+      expect(spawn.file.toLowerCase().endsWith('cmd.exe')).toBe(true);
+      expect(spawn.windowsVerbatimArguments).toBe(true);
+    } else {
+      // POSIX has no batch files: the launcher is the same as the default form.
+      expect(spawn).toEqual({ file: 'fake-agent', args });
+    }
+    const result = spawnSync(spawn.file, spawn.args, {
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+      windowsVerbatimArguments: spawn.windowsVerbatimArguments === true,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(args);
+  });
 });
