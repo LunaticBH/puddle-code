@@ -73,10 +73,43 @@ At `c6c4fca7`, in the WSL clone, browser checks one after another against one he
 - `shutdown.mjs`, `chat-settings.mjs` and `migration-preflight.mjs`.
 - Afterwards no preview server, browser or test helper was left running in WSL.
 
+## Run with Shut down on native Windows (2026-12-09)
+
+Shut down for a native Windows host was built on this branch after the join. Its own record, with what each part proves, is `docs/acceptance/shutdown.md`. The runs below are whole runs of the branch, not of the changed files alone.
+
+At `ee88792f`, on Windows, the whole run passed except two files. `test/host/startup/posix-invariance.test.ts` and `test/host/startup/posix-supervision-invariance.test.ts` replaced the whole supervisor marker module with a stand-in, and the new journal reads one more value from that module when it loads. Both now keep the module's other exports (`cc12a605`). Nothing else in them changed.
+
+At `3b939cce`, on this Windows 11 machine:
+
+- Typecheck, lint and build exit 0. Both development archives were built again from this commit (0.5.11 and 0.5.12).
+- `@puddle/shared`: 631 tests passed in 70 files.
+- The daemon gate list (357 files) in three parts: 2,969 tests passed and none failed.
+- `windows-pty-teardown.test.ts` passed (24 tests) and the script self-tests passed (29 tests).
+- The CLI gate list (71 files): 688 passed. The connector gate list (10 files): 56 passed.
+- `e2e/windows-local.test.ts`, `e2e/windows-removal.test.ts`, `e2e/windows-shutdown.test.ts` and `e2e/windows-upgrade.test.ts` each pass, run alone. `windows-shutdown` shuts a scratch home down, starts it again and shuts it down a second time, and checks that the daemon ended by its own close each time.
+- Afterwards no Puddle process and no scratch home was left, and the window watcher logged no new window during the run.
+
+At `3b939cce`, in the WSL clone:
+
+- Typecheck, lint and build exit 0.
+- The whole suite in four parts: 8,439 tests passed and 6 failed, in 5 files. `pnpm test:e2e`: 26 passed and 1 failed.
+- `web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` and the e2e file `e2e/updates/frontend-inspection.test.ts` fail on unmodified upstream as well.
+- `daemon test/huddle/controller/removal.test.ts` failed with `SqliteError: database is locked` from the runtime memory ledger, and `daemon test/runtime/lifecycle/agent-launch.test.ts` failed on a wait that timed out. Both kinds pass and fail across runs of the same code. They were not run again alone.
+- `cli test/transport/posix-invariance.test.ts` passed without a new snapshot.
+
+At `3b939cce`, in the WSL clone, browser checks one after another against one headless UI preview, all passing:
+
+- `shutdown.mjs`: the dialog opens from Settings, the command palette and the host menu with medians event to node and node to end of appear of 12 and 97, 38 and 95, and 18 and 96 ms for the ordinary review, and 11 and 99, 37 and 104, and 18 and 92 ms for the Windows review. Its height holds at 658 px and at 700 px on Windows. A second Start after a refused one fails in 137 to 175 ms.
+- `chat-settings.mjs` and `migration-preflight.mjs`.
+- `perf-focus.mjs`: 5 6 5 6 5 requests and 0 shell renders per focus in both themes.
+- `perf-dialogs.mjs`: New agent 39 and 38 ms with 0 workspace renders, Continue on 36 to 49 ms, Sign in 13 to 24 ms, and Remote & Sync's last status 20 and 15 ms after the click.
+- `perf-popups.mjs`, run last: 61 and 107 ms for the Settings dialog, 30 and 94 for the New agent dialog, 14 and 95 for the Layouts popover and 22 and 101 for the host menu, 17 frames in 300 ms and a longest frame of 17 ms for each.
+- Afterwards no preview server, browser or test helper was left running in WSL.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
-- The whole Windows gate was not run again after the two test fixes. The changed files were run alone on both systems.
+- Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
 - Tests that `chat-mode` added are on the Windows gate lists only where a file was already listed, plus `limit-owner.test.ts`. The rest of its daemon, CLI and web tests have not been run on Windows.
 - On a Windows host these parts of chat mode are known not to work yet: the check before Continue on answers `unsupported_platform`, the permission card needs prompt hooks that are POSIX shell scripts, a model change by restart lists processes with `ps` and the connector probe is not kept per selection because it uses `readlink`.
 - The desktop shell, a release build, macOS and the remote app were not run.
