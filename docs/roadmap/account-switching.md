@@ -905,3 +905,5 @@ Taken 2026-12-05.
 2026-12-09, W3 review fixes:
 
 - "A failed or uncertain launch on the target is still left on the target" was too wide. A launch refused before it could start (before the launcher records its intent, or before the legacy spawn) is now a failure before the launch and resumes on the source. Three existing shared-store and carry tests that meant a launch that may have started now record launch intent before they fail.
+- The busy retry after the stop holds the daemon's single lifecycle lock (`native-conversation-switch`) for up to 4.5 s of waits plus six attempts, so other sessions' create, Resume, auto-resume and stop wait behind it. Accepted and stated in SPEC §5 rather than ended early: the store is busy only while a scanner or indexer holds it, and giving up for unrelated work would leave the switch undone. If the lock becomes per conversation later, the wait narrows to that conversation.
+- The probe before the stop no longer falls back to an account's config dir when its store parent is missing. It creates the store parent and probes there, and refuses a config dir Puddle did not create.
