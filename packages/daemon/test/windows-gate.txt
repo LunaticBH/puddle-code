@@ -1,13 +1,17 @@
+packages/daemon/test/agents/accounts/carry-files.test.ts
+packages/daemon/test/agents/accounts/link-dir.test.ts
 packages/daemon/test/agents/accounts/observations.test.ts
 packages/daemon/test/agents/agent-binary.test.ts
 packages/daemon/test/agents/agent-not-installed.test.ts
 packages/daemon/test/agents/agent-notifications.test.ts
 packages/daemon/test/agents/agent-process.test.ts
+packages/daemon/test/agents/claude-carry.test.ts
 packages/daemon/test/agents/claude-code.test.ts
 packages/daemon/test/agents/claude-code/job-hooks.test.ts
 packages/daemon/test/agents/claude-code/jobs.test.ts
 packages/daemon/test/agents/claude-code/windows-jobs.test.ts
 packages/daemon/test/agents/claude-hooks.test.ts
+packages/daemon/test/agents/claude-limit.test.ts
 packages/daemon/test/agents/claude-statusline.test.ts
 packages/daemon/test/agents/claude-usage-cli.test.ts
 packages/daemon/test/agents/codex-control.test.ts
@@ -217,6 +221,7 @@ packages/daemon/test/runtime/controller/programmes/programme-turns.test.ts
 packages/daemon/test/runtime/controller/programmes/turn-retention.test.ts
 packages/daemon/test/runtime/controller/reconcile.test.ts
 packages/daemon/test/runtime/controller/recovery.test.ts
+packages/daemon/test/runtime/controller/session-limit.test.ts
 packages/daemon/test/runtime/controller/session-refs.test.ts
 packages/daemon/test/runtime/controller/terminal-buffers.test.ts
 packages/daemon/test/runtime/controller/terminal-gateway.test.ts
@@ -268,6 +273,7 @@ packages/daemon/test/runtime/resources/limits.test.ts
 packages/daemon/test/runtime/resources/native-probe.test.ts
 packages/daemon/test/runtime/state/checkpoint-capacity.test.ts
 packages/daemon/test/runtime/state/journal.test.ts
+packages/daemon/test/runtime/state/limit.test.ts
 packages/daemon/test/runtime/state/native-turns/journal.test.ts
 packages/daemon/test/runtime/state/observations.test.ts
 packages/daemon/test/runtime/state/persistence.test.ts
@@ -300,7 +306,13 @@ packages/daemon/test/sessions/exit-notices.test.ts
 packages/daemon/test/sessions/handoff-budget.test.ts
 packages/daemon/test/sessions/handoff.test.ts
 packages/daemon/test/sessions/launch-prompt.test.ts
+packages/daemon/test/sessions/migration/auto-continue-coordinator.test.ts
 packages/daemon/test/sessions/migration/carry.test.ts
+packages/daemon/test/sessions/migration/continue-prompt.test.ts
+packages/daemon/test/sessions/migration/launch-options-fallback.test.ts
+packages/daemon/test/sessions/migration/preflight.test.ts
+packages/daemon/test/sessions/migration/service.test.ts
+packages/daemon/test/sessions/migration/task-carry.test.ts
 packages/daemon/test/sessions/naming.test.ts
 packages/daemon/test/sessions/native-background.test.ts
 packages/daemon/test/sessions/native-creation.test.ts

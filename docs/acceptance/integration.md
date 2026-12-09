@@ -176,10 +176,50 @@ Run at `c4036474`, in the WSL clone:
 
 No browser check was run, because nothing in `packages/web/src` changed.
 
+## Chat mode and switching on Windows (2026-12-09)
+
+Work to make chat mode and account switching hold on a native Windows host. Each package has its own entry below.
+
+### W1: the switching tests on Windows
+
+No product code and no test changed. Each switching test file ran alone on this Windows 11 machine at `8af0815c`, through `node node_modules/vitest/vitest.mjs run --project daemon <file>` with the `CLAUDE*` and `ANTHROPIC*` variables unset. A file that failed ran three times, with the same result each time. Classes: B is a fixture that cannot run on Windows, C is POSIX by design, D is a part the product does not have on Windows yet.
+
+| file | Windows | cause and class |
+| --- | --- | --- |
+| `agents/accounts/carry-files.test.ts` | 9 passed | joined the gate |
+| `agents/accounts/link-dir.test.ts` | 7 passed | joined the gate |
+| `agents/accounts/shared-links.test.ts` | 13 passed, 3 failed | C: the three case cases make `Review` and `review` side by side, which NTFS folds into one name (`EEXIST`, and an `lstat` of the old name still finds the new one) |
+| `agents/claude-carry.test.ts` | 16 passed | joined the gate |
+| `agents/claude-limit.test.ts` | 13 passed | joined the gate |
+| `runtime/controller/session-limit.test.ts` | 7 passed | joined the gate |
+| `runtime/execution/limit.test.ts` | 6 failed | B: the fake `claude` is a `#!/bin/sh` script on a POSIX `PATH`, so the version check cannot run it and the owner reports `native_sync` `fallback` where the test expects `full` |
+| `runtime/state/limit.test.ts` | 3 passed | joined the gate |
+| `sessions/migration/auto-continue-coordinator.test.ts` | 31 passed | joined the gate |
+| `sessions/migration/auto-continue-owner.test.ts` | 2 failed | B: the fake `claude` is a `#!/bin/sh` script with no Windows extension on a `:` separated `PATH`, so creating the session answers `agent_not_installed`. That `PATH` has no `git.exe` either. D behind it: the check before a switch answers `unsupported_platform` and the continue adapter runs `/bin/sh` |
+| `sessions/migration/auto-continue.test.ts` | 2 passed, 13 failed | B: target selection asks a `#!/bin/sh` fake `claude` for login and usage, so no account has a known capacity |
+| `sessions/migration/carry.test.ts` | 5 passed | already on the gate |
+| `sessions/migration/continue-prompt.test.ts` | 9 passed | joined the gate |
+| `sessions/migration/launch-options-fallback.test.ts` | 9 passed | joined the gate |
+| `sessions/migration/owner.test.ts` | 2 failed | B: `liveMigration` starts the test daemon with a POSIX `PATH`, so `git.exe` is missing and creating the session answers `500 internal` (`spawn git ENOENT`, seen in the daemon's standard error with a scratch copy of the set up that was then deleted). D behind it: its second case needs the process check before a switch |
+| `sessions/migration/preflight-owner.test.ts` | 1 failed | D: a live owner on win32 answers `unsupported_platform` with no process list |
+| `sessions/migration/preflight.test.ts` | 25 passed | joined the gate |
+| `sessions/migration/service.test.ts` | 39 passed | joined the gate |
+| `sessions/migration/task-carry.test.ts` | 4 passed | joined the gate |
+
+- The twelve passing files joined the daemon gate list (371 files). Run together with `carry.test.ts`, the thirteen passed 177 tests on Windows.
+- `carry-files.test.ts` and `claude-carry.test.ts` make symbolic links. They pass here because Developer Mode is on, as nine files already on the gate list do.
+- No failure points at a product fault on Windows. Every failure is a POSIX fixture, a case sensitive file system or the missing Windows process check.
+- `owner.test.ts`, `auto-continue-owner.test.ts` and `preflight-owner.test.ts` are the only tests that run the whole switch through a real daemon and real owners, and none of them can run on Windows yet. So the full stop, adopt and resume sequence has still not run on Windows.
+- In the WSL clone the same nineteen files passed, 219 tests.
+- Afterwards no test process was left running on either system.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
 - Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
-- Tests that `chat-mode` added are on the Windows gate lists only where a file was already listed, plus `limit-owner.test.ts`. The rest of its daemon, CLI and web tests have not been run on Windows.
-- On a Windows host these parts of chat mode are known not to work yet: the check before Continue on answers `unsupported_platform`, the permission card needs prompt hooks that are POSIX shell scripts, a model change by restart lists processes with `ps` and the connector probe is not kept per selection because it uses `readlink`.
+- Tests that `chat-mode` added are on the Windows gate lists where a file was already listed, plus `limit-owner.test.ts`, the migration carry and chat project route tests and the twelve switching files of W1. The rest of its daemon, CLI and web tests have not been run on Windows. Of the switching files, `shared-links`, `runtime/execution/limit`, `auto-continue`, `auto-continue-owner`, `owner` and `preflight-owner` fail there, for the reasons in the W1 table.
+- The whole switch (stop, adopt the conversation store, resume on the other account) has not run on Windows through a real daemon and real owners. Only its parts with injected platforms and fakes have.
+- On a Windows host these parts of chat mode are known not to work yet: the check before Continue on answers `unsupported_platform`, so automatic continue never moves a live session and Continue on shows no list of background processes. The permission card is off on every host until a version of `claude` is checked (`CLAUDE_PROMPT_HOOKS_FROM` is null), and on Windows its hooks would also need a shell other than `/bin/sh`.
+- A model or effort change by restart lists no processes. It goes through `GET /runtime` and `POST /runtime/restart` in `sessions/runtime/`, which starts no process, so the Windows process check does not limit it. It has not been run on Windows.
+- Remote access is not built for Windows hosts. On a local Windows host the CLI answers `not_installed` before it runs any command, so no connector probe runs, and Settings shows "Daemon upgrade required", which no upgrade changes.
 - The desktop shell, a release build, macOS and the remote app were not run.
