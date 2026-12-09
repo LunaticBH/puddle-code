@@ -141,6 +141,23 @@ Run at `d2b85d4b`, in the WSL clone:
 
 Not run: `packages/web/e2e/mobile-fixture.ts` (the mobile check needs a browser), and the update continuity tests on Windows, which are POSIX only.
 
+### N1 review fixes
+
+- Four test hooks removed their folders only after awaited teardown steps, so a rejected step left the folder behind: `chat-projects-routes.test.ts`, both supervisor files and `host/shutdown/daemon.test.ts`. The removal now runs in a `finally` block (`8a531dec`).
+- `typecheck:e2e` now checks `packages/cli/test` as well as `packages/cli/e2e` (`daad1de3`). The six errors listed above are fixed without changing what a test observes. The untyped script import was a root directory error, and the root directory is now the repository.
+- `component-versions.test.ts` fails two tests on Windows with or without the change, because it makes symbolic links. It is not on the gate list.
+
+Run at `daad1de3`, on this Windows 11 machine:
+
+- Typecheck, lint and build exit 0. Script self-tests: 31 passed.
+- `@puddle/shared`: 633 passed and 17 skipped. The four touched daemon gate files with `file-transfer.test.ts`: 51 passed. The touched CLI gate files and the importers of the Shut down fixture: 10 files, 108 passed.
+- `puddle-*` folders in the temporary directory: 1004 before and 1004 after these runs.
+
+Run at `daad1de3`, in the WSL clone:
+
+- Typecheck, lint and build exit 0. Script self-tests: 31 passed.
+- `@puddle/shared`: 585 passed and 65 skipped. The four touched daemon files: 34 passed. The same 10 CLI files: 109 passed and 1 skipped, the Windows only npm case.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
