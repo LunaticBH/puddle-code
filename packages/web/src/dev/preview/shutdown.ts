@@ -31,7 +31,7 @@ import { profile, project, repo } from './data';
  *   says `unknown`, `windows_start` is `sign_in`, no connector runs and there is no Remote
  *   access step. `windows-launch`: the same on a home with no logon task (`launch`).
  *   `windows-stopping`: held at its Daemon step. `windows-incomplete`: the daemon is proven
- *   stopped but the supervisor did not exit.
+ *   stopped but the supervisor did not exit, and Start Puddle fails (no refresh is served).
  * - `old-host` and `none`: a daemon below 28.57, and a frontend that cannot stop its daemon.
  *
  * `sessionStorage['puddle-preview-shutdown-delay']` sets how long the review takes (ms).
@@ -267,8 +267,10 @@ export async function previewShutdown(
   if (url.pathname === '/api/version' && scenario() === 'old-host')
     return Response.json({ version: '0.4.0', protocol: { major: 28, minor: 56 } });
   if (url.pathname === '/frontend/status' && method === 'GET') {
-    // A probe finds the preview's daemon answering again.
-    if (url.searchParams.get('probe') === '1') stoppedOnRequest = false;
+    // A probe finds the preview's daemon answering again. In `windows-incomplete` the old
+    // supervisor has not exited, so it stays stopped and Start's refresh fails.
+    if (url.searchParams.get('probe') === '1' && scenario() !== 'windows-incomplete')
+      stoppedOnRequest = false;
     return Response.json({
       instance: '00000000-0000-4000-8000-000000000500',
       refreshId: null,

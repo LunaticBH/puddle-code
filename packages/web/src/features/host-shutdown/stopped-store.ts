@@ -12,6 +12,11 @@ export interface HostStoppedState {
   /** A Start that could not bring Puddle back. Cleared by the next Start. */
   startFailed: boolean;
   starting: boolean;
+  /**
+   * Windows: the daemon is proven stopped but the home's supervisor did not exit. A Start can be
+   * refused until it does, and so can puddle refresh. Cleared once Puddle runs again.
+   */
+  supervisorLeft: boolean;
 }
 
 export interface HostStoppedDeps {
@@ -41,7 +46,12 @@ export function droppedHostStopped(noticed: boolean, status: FrontendStatus | nu
 
 /** The window-wide stopped state. Every transition is explicit; nothing here polls. */
 export class HostStoppedStore {
-  private state: HostStoppedState = { phase: 'running', startFailed: false, starting: false };
+  private state: HostStoppedState = {
+    phase: 'running',
+    startFailed: false,
+    starting: false,
+    supervisorLeft: false,
+  };
   private attempt: string | null = null;
   private readonly listeners = new Set<() => void>();
   private confirming: Promise<boolean> | null = null;
@@ -75,12 +85,18 @@ export class HostStoppedStore {
     this.set({ phase: 'running' });
   }
 
-  /** This window's own attempt proved the daemon stopped. */
-  stopped(): void {
-    if (this.state.phase === 'stopped') return;
+  /**
+   * This window's own attempt proved the daemon stopped. A dropped socket can confirm the stop
+   * first, so a supervisor that did not exit is still noted on an already stopped window.
+   */
+  stopped(opts: { supervisorLeft?: boolean } = {}): void {
+    if (this.state.phase === 'stopped') {
+      if (opts.supervisorLeft && !this.state.supervisorLeft) this.set({ supervisorLeft: true });
+      return;
+    }
     this.attempt = null;
     this.deps.hold();
-    this.set({ phase: 'stopped', startFailed: false });
+    this.set({ phase: 'stopped', startFailed: false, supervisorLeft: !!opts.supervisorLeft });
   }
 
   /** The socket dropped and stayed down past its grace: one status read, never repeated. */
@@ -144,6 +160,6 @@ export class HostStoppedStore {
   private resume(): void {
     this.attempt = null;
     this.deps.release();
-    this.set({ phase: 'running', startFailed: false });
+    this.set({ phase: 'running', startFailed: false, supervisorLeft: false });
   }
 }

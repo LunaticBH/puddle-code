@@ -21,6 +21,7 @@ import {
   refusalLine,
   serviceLine,
   shutdownDescription,
+  startFailedLine,
   supervisionLine,
   supervisionPlaceholder,
   survivorLine,
@@ -365,6 +366,15 @@ describe('Windows wording (P5c)', () => {
         true,
       ),
     ).toEqual({ view: 'stopped', sessions: 0, connector: false });
+  });
+
+  it('never sends a failed Start to puddle refresh while the old supervisor may be exiting', () => {
+    // puddle refresh meets the same refusal as Start: only waiting or signing out helps.
+    expect(startFailedLine(true)).toBe(
+      'Puddle did not start. Its old background supervisor may still be exiting. Wait a moment and choose Start Puddle again, or sign out of Windows and back in.',
+    );
+    expect(startFailedLine(true)).not.toMatch(/puddle refresh/);
+    expect(startFailedLine(false)).toBe('Puddle did not start. Run puddle refresh in a terminal.');
   });
 });
 

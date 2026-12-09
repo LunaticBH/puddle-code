@@ -185,6 +185,8 @@ const WINDOWS_NOTE =
   'Programs an agent opened in their own window or in the background may keep running.';
 const SUPERVISOR_LEFT =
   "The daemon stopped, but Puddle's background supervisor did not exit. Nothing was killed. Signing out of Windows ends it.";
+const START_REFUSED =
+  'Puddle did not start. Its old background supervisor may still be exiting. Wait a moment and choose Start Puddle again, or sign out of Windows and back in.';
 
 try {
   const failures = [];
@@ -438,8 +440,14 @@ try {
       assert.ok(buttons.includes('Start Puddle'), `buttons ${buttons}`);
       assert.ok(!buttons.includes('Shut down again'), `buttons ${buttons}`);
       await shoot(page, `windows-incomplete-${scheme}`);
+      // Start is refused while the old supervisor may be exiting: the line never sends the
+      // owner to puddle refresh, which meets the same refusal.
+      await dialog(page).getByRole('button', { name: 'Start Puddle', exact: true }).click();
+      await dialog(page).getByRole('alert').filter({ hasText: START_REFUSED }).waitFor();
+      assert.ok(!(await dialog(page).innerText()).includes('puddle refresh'), 'refresh advised');
+      await shoot(page, `windows-start-refused-${scheme}`);
       await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
-      await page.locator('[data-stopped-strip]').waitFor();
+      await page.locator('[data-stopped-strip]', { hasText: START_REFUSED }).waitFor();
       assert.deepEqual(errors, []);
       await context.close();
     }

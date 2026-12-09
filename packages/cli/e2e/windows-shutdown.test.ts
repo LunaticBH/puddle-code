@@ -47,9 +47,17 @@ import { compileConptyHelper } from '../../daemon/scripts/build-conpty-helper.mj
  * The run launches a frontend, creates one terminal session, shuts Puddle down through
  * `/frontend/shutdown`, checks what the helper's journal, the pipes, the controller claim and
  * the process table say, starts Puddle again through `/frontend/refresh` and shuts it down a
- * second time. Nothing is stopped by a pid here: the frontend through `puddle kill` (its
- * launcher pipe), and only a failure leaves the supervisor to teardown, which uses the
- * supervisor's own verbs and the repository's identity-checked stop.
+ * second time. A passing run stops nothing by a pid: the frontend through `puddle kill` (its
+ * launcher pipe), everything else through Shut down. Only after a failure does teardown find a
+ * supervisor still answering. It then asks that supervisor's `stop-runtime` verb (the
+ * supervisor ends a runtime that outlives its grace by the handle it holds) and calls the
+ * repository's `stopWindowsSupervisor`, which asks the supervisor to shut down and, after its
+ * grace, ends it by pid only when its command line names this scratch home.
+ *
+ * Besides the processes Shut down concerns, the test runs hidden and read-only: Windows
+ * PowerShell for the process table (a `Win32_Process` CIM read, the shared worker of
+ * `listWindowsProcesses`) and for `Get-ScheduledTask`, and `git init` in the scratch
+ * repository with the sanitised environment.
  */
 const windows = process.platform === 'win32';
 const root = resolve(__dirname, '../../..');
@@ -347,7 +355,11 @@ describe.runIf(windows)('Shut down on this Windows machine', () => {
     const repository = join(scratch, 'repo');
     mkdirSync(repository);
     const git = findExecutable('git.exe', { platform: 'win32' })!;
-    await promisify(execFile)(git, ['init', '-b', 'main', repository], { windowsHide: true });
+    // The sanitised environment: the real user's git configuration is never read.
+    await promisify(execFile)(git, ['init', '-b', 'main', repository], {
+      windowsHide: true,
+      env: environment(),
+    });
     const profile = await post('/api/profiles', { name: 'test' });
     const repo = await post('/api/repos', { path: repository });
     const project = await post('/api/projects', {

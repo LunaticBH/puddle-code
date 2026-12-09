@@ -123,7 +123,12 @@ describe('Start Puddle', () => {
     expect(deps.readStatus).toHaveBeenCalledExactlyOnceWith(true);
     expect(deps.release).toHaveBeenCalledOnce();
     expect(deps.refresh).not.toHaveBeenCalled();
-    expect(store.snapshot()).toEqual({ phase: 'running', startFailed: false, starting: false });
+    expect(store.snapshot()).toEqual({
+      phase: 'running',
+      startFailed: false,
+      starting: false,
+      supervisorLeft: false,
+    });
   });
 
   it('runs the existing refresh only when the daemon is really down', async () => {
@@ -141,7 +146,30 @@ describe('Start Puddle', () => {
     const [first, second] = await Promise.all([store.start(), store.start()]);
     expect([first, second]).toEqual(['failed', 'failed']);
     expect(deps.readStatus).toHaveBeenCalledOnce();
-    expect(store.snapshot()).toEqual({ phase: 'stopped', startFailed: true, starting: false });
+    expect(store.snapshot()).toEqual({
+      phase: 'stopped',
+      startFailed: true,
+      starting: false,
+      supervisorLeft: false,
+    });
+  });
+
+  it('remembers a Windows supervisor that did not exit, whichever stop came first', async () => {
+    // The socket's drop can confirm the stop before the attempt reports its supervisor.
+    const { store, deps } = harness([status({}), status({ upstream: 'ready' })]);
+    store.stopped();
+    store.stopped({ supervisorLeft: true });
+    expect(store.snapshot().supervisorLeft).toBe(true);
+    // A later plain stop does not forget it, and hold runs once.
+    store.stopped();
+    expect(store.snapshot().supervisorLeft).toBe(true);
+    expect(deps.hold).toHaveBeenCalledOnce();
+    deps.refresh.mockResolvedValue(false);
+    expect(await store.start()).toBe('failed');
+    expect(store.snapshot()).toMatchObject({ startFailed: true, supervisorLeft: true });
+    // Puddle running again clears it.
+    expect(await store.start()).toBe('resumed');
+    expect(store.snapshot().supervisorLeft).toBe(false);
   });
 });
 

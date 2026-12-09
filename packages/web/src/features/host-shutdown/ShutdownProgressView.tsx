@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Button } from '../../components/ui/button';
 import { DialogFooter } from '../../components/ui/dialog';
 import { ApiError } from '../../lib/transport/api';
-import { COPY, supervisionPlaceholder, windowsNote } from './copy';
+import { COPY, startFailedLine, supervisionPlaceholder, windowsNote } from './copy';
 import { closeShutdown, endAttempt, followAttempt, type FollowedAttempt } from './dialog-store';
 import type { InventoryNames } from './inventory';
 import { finalPhase, shutdownOutcome, shutdownSteps, stoppedLine } from './progress';
@@ -32,8 +32,9 @@ export function ShutdownProgressView({
     // The window's stopped state follows this attempt: the strip, the socket and the queries.
     if (phase === 'stopping_connector' || phase === 'stopping_daemon')
       hostStopped.notice({ stopping: true, attempt_id: attempt.id });
-    else if (phase === 'stopped' || (phase === 'incomplete' && daemonStopped))
-      hostStopped.stopped();
+    else if (phase === 'stopped') hostStopped.stopped();
+    // Its Start can be refused until the supervisor exits: the failure line says so.
+    else if (phase === 'incomplete' && daemonStopped) hostStopped.stopped({ supervisorLeft: true });
     else if (phase === 'incomplete' || phase === 'refused')
       hostStopped.notice({ stopping: false, attempt_id: attempt.id });
     if (failed || (phase && finalPhase(phase))) endAttempt(attempt.id);
@@ -92,7 +93,7 @@ export function ShutdownProgressView({
         />
         {stopped.startFailed && (
           <p role="alert" className="text-sm text-warning">
-            Puddle did not start. Run puddle refresh in a terminal.
+            {startFailedLine(stopped.supervisorLeft)}
           </p>
         )}
         <DialogFooter>
@@ -119,7 +120,7 @@ export function ShutdownProgressView({
         </div>
         {daemonStopped && stopped.startFailed && (
           <p role="alert" className="text-sm text-warning">
-            Puddle did not start. Run puddle refresh in a terminal.
+            {startFailedLine(stopped.supervisorLeft)}
           </p>
         )}
         <DialogFooter>

@@ -172,6 +172,16 @@ export function windowsNote(daemonStop: FrontendDaemonStop | undefined): string 
 export const SUPERVISOR_LEFT =
   "The daemon stopped, but Puddle's background supervisor did not exit. Nothing was killed. Signing out of Windows ends it.";
 
+/**
+ * A Start that did not bring Puddle back. After a Windows supervisor that did not exit, the
+ * daemon's start is refused until it does, and puddle refresh meets the same refusal.
+ */
+export function startFailedLine(supervisorLeft: boolean): string {
+  return supervisorLeft
+    ? 'Puddle did not start. Its old background supervisor may still be exiting. Wait a moment and choose Start Puddle again, or sign out of Windows and back in.'
+    : 'Puddle did not start. Run puddle refresh in a terminal.';
+}
+
 /** Windows: a connector that supervisor stopped, which only its own next start brings back. */
 export const SUPERVISOR_CONNECTOR_OFF =
   "Remote access stays off until Puddle's background supervisor next starts.";
