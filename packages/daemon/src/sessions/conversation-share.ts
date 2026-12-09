@@ -640,7 +640,9 @@ function createJunction(canonical: string, link: string, dir = link): JunctionOu
  * entries there. The junction is created first under a staging name, so a
  * volume that cannot hold one leaves `dir` untouched. A file a live agent
  * holds open fails the move: whatever had moved goes back, and the caller
- * retries later. Nothing is ever copied.
+ * retries later. When the way back is refused too, `dir` is linked to the
+ * canonical dir directly, or left for a later pass to relink. Nothing is ever
+ * copied.
  */
 function junctionInPlaceOf(dir: string, canonical: string, ctx: MergeContext): JunctionOutcome {
   const staged = join(
@@ -666,10 +668,23 @@ function junctionInPlaceOf(dir: string, canonical: string, ctx: MergeContext): J
   try {
     renameSync(staged, dir);
   } catch (error) {
-    undo();
+    let restored = true;
+    try {
+      undo();
+    } catch {
+      restored = false;
+    }
     rmSync(staged, { force: true });
-    if (!BUSY.has(errorCode(error))) throw error;
-    return 'busy';
+    if (!restored && !lstatOrNull(dir)) {
+      // Everything is in canonical and `dir` is free: link it in place there.
+      // If that is refused too, the account sees the conversation again once
+      // a later pass relinks it (a switch's resume or reconcile). Nothing is lost.
+      if (createJunction(canonical, dir) !== 'linked') return 'busy';
+      reportedBusy.delete(dir);
+      return 'linked';
+    }
+    if (!restored || BUSY.has(errorCode(error))) return 'busy';
+    throw error;
   }
   reportedBusy.delete(dir);
   return 'linked';

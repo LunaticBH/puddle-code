@@ -601,12 +601,16 @@ function sharedStore(
   probe: ShareOutcome = 'linked',
 ) {
   let visible = false;
+  // Whether the source still sees it, and whether relinking the source fixes that.
+  const source = { visible: true, relinks: true };
   const next = () => {
     const outcome = adoptions.shift() ?? 'busy';
     if (outcome === 'linked') visible = true;
     return outcome;
   };
-  const hasConversation = vi.fn(async () => visible);
+  const hasConversation = vi.fn(async (_ref: string, account: { id: number }) =>
+    account.id === f.target.id ? visible : source.visible,
+  );
   Object.assign(f.deps.adapters.get('runtime-test'), {
     migrateSession: undefined,
     conversationShare: {
@@ -623,6 +627,9 @@ function sharedStore(
       const outcome = next();
       return outcome !== 'busy' && outcome !== 'absent';
     }),
+    backfillAccount: vi.fn(async (_account: unknown) => {
+      if (source.relinks) source.visible = true;
+    }),
   };
   const sleep = vi.fn(async (_ms: number) => {});
   let authorised = true;
@@ -632,6 +639,7 @@ function sharedStore(
     share,
     sleep,
     hasConversation,
+    source,
     revoke: () => {
       authorised = false;
     },
@@ -695,6 +703,8 @@ describe('a switch never leaves the session stopped', () => {
         undefined,
       );
       expect(f.operations.carryAccountState).not.toHaveBeenCalled();
+      // The source still sees the conversation, so nothing is relinked.
+      expect(s.share.backfillAccount).not.toHaveBeenCalled();
       expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
       expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed', 'resumed']);
     } finally {
@@ -747,6 +757,49 @@ describe('a switch never leaves the session stopped', () => {
       });
       expect(f.operations.resume).toHaveBeenCalledTimes(1);
       expect(f.operations.resume.mock.calls[0]![1]).toEqual(f.account);
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+      expect(f.sessions.get(f.session.id).status).toBe('exited');
+      expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('relinks the source before resuming there when an adoption left it without its link', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', []);
+      // An adoption moved the store and could not link it back in place.
+      s.share.adoptInto.mockImplementation(async () => {
+        s.source.visible = false;
+        return 'busy';
+      });
+      await expect(s.migrate({ prompt: 'Continue.' })).rejects.toMatchObject({
+        message: expect.stringMatching(/continues on the original account/),
+      });
+      expect(s.share.backfillAccount).toHaveBeenCalledExactlyOnceWith(f.account);
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume.mock.calls[0]![1]).toEqual(f.account);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('does not claim a resume on the source that cannot see the conversation', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', []);
+      s.source.relinks = false;
+      s.share.adoptInto.mockImplementation(async () => {
+        s.source.visible = false;
+        return 'busy';
+      });
+      await expect(s.migrate({ prompt: 'Continue.' })).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringMatching(/could not be resumed on the original account/),
+      });
+      expect(s.share.backfillAccount).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume).not.toHaveBeenCalled();
       expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
       expect(f.sessions.get(f.session.id).status).toBe('exited');
       expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed']);

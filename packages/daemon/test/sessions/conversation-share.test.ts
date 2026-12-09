@@ -24,21 +24,38 @@ import { fixture, waitFor, type Fixture } from '../helpers/daemon-fixtures.js';
 
 // Junction creation refused with a chosen error code, standing in for a busy
 // parent or a volume without junction support, neither of which a test can make.
-const junctions = vi.hoisted(() => ({ refuseWith: null as string | null }));
+// `refuseAt` refuses only a junction at that exact path, and `renameBusyTo` a
+// rename onto that exact path with EBUSY, standing in for a scanner that holds it.
+const junctions = vi.hoisted(() => ({
+  refuseWith: null as string | null,
+  refuseAt: null as string | null,
+  renameBusyTo: null as string | null,
+}));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
+  const refused = (code: string) => Object.assign(new Error(`${code}: refused`), { code });
   const symlinkSync: typeof actual.symlinkSync = (target, path, type) => {
-    if (type === 'junction' && junctions.refuseWith !== null) {
-      throw Object.assign(new Error(`${junctions.refuseWith}: refused`), {
-        code: junctions.refuseWith,
-      });
-    }
+    if (type === 'junction' && junctions.refuseWith !== null) throw refused(junctions.refuseWith);
+    if (type === 'junction' && junctions.refuseAt !== null && String(path) === junctions.refuseAt)
+      throw refused('EBUSY');
     return actual.symlinkSync(target, path, type);
   };
-  return { ...actual, symlinkSync, default: { ...actual, symlinkSync } };
+  const renameSync: typeof actual.renameSync = (from, to) => {
+    if (junctions.renameBusyTo !== null && String(to) === junctions.renameBusyTo)
+      throw refused('EBUSY');
+    return actual.renameSync(from, to);
+  };
+  return {
+    ...actual,
+    symlinkSync,
+    renameSync,
+    default: { ...actual, symlinkSync, renameSync },
+  };
 });
 afterEach(() => {
   junctions.refuseWith = null;
+  junctions.refuseAt = null;
+  junctions.renameBusyTo = null;
 });
 
 /** Path is a symlink or, on Windows, a junction (regardless of whether its target exists). */
@@ -859,6 +876,54 @@ describe('ConversationShare on Windows', () => {
       const b = addAccount(f, 'work');
       expect(await manager.adoptInto(makeSession(f, a.id, 'refA'), b)).toBe('absent');
       expect(entries(b.config_dir)).toEqual([]);
+    });
+
+    it('links the moved store in place when it cannot be put back', async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      const b = addAccount(f, 'work');
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const dir = join(a.config_dir, 'projects', 'k1');
+      // The store moved to canonical, then both the staged link and the way
+      // back are refused onto its old name.
+      junctions.renameBusyTo = dir;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        expect(await manager.adoptInto(session, b)).toBe('linked');
+      } finally {
+        warn.mockRestore();
+      }
+      expect(isSymlink(dir)).toBe(true);
+      expect(existsSync(join(dir, 'refA.jsonl'))).toBe(true);
+      expect(existsSync(join(b.config_dir, 'projects', 'k1', 'refA.jsonl'))).toBe(true);
+      expect(entries(join(a.config_dir, 'projects'))).toEqual(['k1']);
+    });
+
+    it('loses nothing and leaves no staged link when the moved store cannot be linked at all', async () => {
+      const f = fixture({ share: true });
+      const manager = managerFor(f, 'win32');
+      const a = f.stores.accounts.get(f.ids.account);
+      const b = addAccount(f, 'work');
+      writeConv(a.config_dir, 'k1', 'refA');
+      const session = makeSession(f, a.id, 'refA');
+      const dir = join(a.config_dir, 'projects', 'k1');
+      junctions.renameBusyTo = dir;
+      junctions.refuseAt = dir;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        expect(await manager.adoptInto(session, b)).toBe('busy');
+      } finally {
+        warn.mockRestore();
+      }
+      expect(entries(join(a.config_dir, 'projects'))).toEqual([]);
+      expect(existsSync(join(storeRootOf(f), 'k1', 'refA.jsonl'))).toBe(true);
+      // A switch relinks the account before it resumes there.
+      junctions.renameBusyTo = null;
+      junctions.refuseAt = null;
+      await manager.backfillAccount(a);
+      expect(existsSync(join(dir, 'refA.jsonl'))).toBe(true);
     });
   });
 

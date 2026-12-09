@@ -312,9 +312,29 @@ export async function migrateSessionAccount(
     )
       throw changed();
   };
+  // The source must still see the conversation, or a resume there would find
+  // none. An adoption that moved the store and could not link it back leaves
+  // it only in the shared store, so the source is relinked first (never by
+  // copying). Throws when it still cannot see it.
+  const sourceSees = async () => {
+    if (!adapter.conversationShare || !adapter.hasConversation) return;
+    const sees = await adapter.hasConversation(ref, source);
+    checkSource();
+    if (sees) return;
+    try {
+      await deps.share?.backfillAccount(source);
+    } catch {
+      /* Seen below. */
+    }
+    checkSource();
+    const relinked = await adapter.hasConversation(ref, source);
+    checkSource();
+    if (!relinked) throw new Error('The original account cannot see the conversation');
+  };
   const sourceResume = {
     check: checkSource,
     resume: async () => {
+      await sourceSees();
       if (operations.prepareLaunch) {
         await operations.prepareLaunch(source, adapter);
         checkSource();
