@@ -343,6 +343,13 @@ Every later package must keep the gate fully green and add the files it makes pa
 (kept sorted), so the gate only grows and a file that drops out shows in the list's diff. The
 figures above are the measure each package is compared with.
 
+The daemon gate assumes Developer Mode (2026-12-09). This machine has it on, and some gated files
+still make file symlinks with no Windows guard, for example `huddle/definitions.test.ts`,
+`huddle/state/revisions.test.ts`, `runtime/ownership/claims.test.ts` and
+`updates/remote/staging.test.ts`. Without Developer Mode they fail with `EPERM`. A new gated file
+uses `test/helpers/links.ts` instead: a junction for a folder link, and a file link case that skips
+when `fileLinksAvailable()` finds no right to make one.
+
 ### S2-1 Daemon test harness on Windows
 
 - Built (`507b3e7e`): the daemon test project resolves `@puddle/shared/node/platform` to the shared

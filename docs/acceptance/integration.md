@@ -207,11 +207,25 @@ No product code and no test changed. Each switching test file ran alone on this 
 | `sessions/migration/task-carry.test.ts` | 4 passed | joined the gate |
 
 - The twelve passing files joined the daemon gate list (371 files). Run together with `carry.test.ts`, the thirteen passed 177 tests on Windows.
-- `carry-files.test.ts` and `claude-carry.test.ts` make symbolic links. They pass here because Developer Mode is on, as nine files already on the gate list do.
+- `carry-files.test.ts` and `claude-carry.test.ts` make symbolic links. They passed here because Developer Mode is on. This set aside the critic's rule that the gate never relies on that mode. The W1 review fixes below remove that dependency from both files.
 - No failure points at a product fault on Windows. Every failure is a POSIX fixture, a case sensitive file system or the missing Windows process check.
 - `owner.test.ts`, `auto-continue-owner.test.ts` and `preflight-owner.test.ts` are the only tests that run the whole switch through a real daemon and real owners, and none of them can run on Windows yet. So the full stop, adopt and resume sequence has still not run on Windows.
 - In the WSL clone the same nineteen files passed, 219 tests.
 - Afterwards no test process was left running on either system.
+
+### W1 review fixes
+
+The review found that the two gated carry files relied on Developer Mode, which the critic's sweep rule forbids for the gate. A new test helper, `test/helpers/links.ts`, removes that dependency.
+
+- Folder links in `carry-files.test.ts` and `claude-carry.test.ts` are now junctions on Windows (`linkDirectory`), which need no extra rights. Two tests that mixed a folder link with a file link were split, so the folder half always runs.
+- The three file link cases skip on Windows only when `fileLinksAvailable()` gets `EPERM` from a probe link. Any other error fails the run. The reason is written in both files. They run on this machine, where Developer Mode is on, and always off Windows.
+- Both files now remove their temporary folders after each test. Before, each run left its `puddle-carry-files-*` and `puddle-cc-carry-*` folders behind off Windows.
+- `helpers/links.test.ts` joined the daemon gate list (372 files). It failed first with the helper missing, then passed.
+- The record above no longer claims a count of other gated files that need Developer Mode. Some do, for example `huddle/definitions.test.ts` and `updates/remote/staging.test.ts`. `docs/acceptance/windows-native.md` now says the daemon gate as a whole still assumes that mode. Converting those files is outside W1.
+
+Run on this Windows 11 machine: typecheck and lint exit 0. `links`, `carry-files` and `claude-carry` alone: 6, 10 and 17 passed. With `link-dir`, `migration/task-carry` and `migration/carry`: 6 files, 49 passed. In the WSL clone: typecheck and lint exit 0, the three files 33 passed. No test folder was left in either temporary directory and no test process was left running.
+
+Not tested: a Windows machine with Developer Mode off. The skip is shown only with an injected `EPERM`, and the junction cases are shown to pass here, where symlinks are also allowed.
 
 ## Not tested
 

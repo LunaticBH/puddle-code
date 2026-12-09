@@ -63,6 +63,7 @@ packages/daemon/test/db/db.test.ts
 packages/daemon/test/db/default-base-migration.test.ts
 packages/daemon/test/db/huddle-session-feed-migration.test.ts
 packages/daemon/test/db/window-arrangements-migration.test.ts
+packages/daemon/test/helpers/links.test.ts
 packages/daemon/test/helpers/process-guard-load.test.ts
 packages/daemon/test/helpers/process-guard.test.ts
 packages/daemon/test/host/execution-stops.test.ts

@@ -13,11 +13,22 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { carryFiles } from '../../../src/agents/accounts/carry-files.js';
+import { fileLinksAvailable, linkDirectory } from '../../helpers/links.js';
+
+// A file symlink on Windows needs Developer Mode or an administrator. Without
+// either the file link cases skip there. Folder links use junctions and run.
+const fileLinks = fileLinksAvailable();
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'puddle-carry-files-'));
+  roots.push(root);
   const source = join(root, 'source');
   const target = join(root, 'target');
   mkdirSync(join(source, 'tasks', 'list'), { recursive: true });
@@ -80,30 +91,39 @@ describe('carryFiles', () => {
     expect(readdirSync(join(f.target, 'tasks', 'list'))).toEqual(['1.json']);
   });
 
-  it('never reads through a source link, so a planted link to a secret is not copied', () => {
-    const f = fixture();
-    const secret = join(f.root, 'secret.json');
-    writeFileSync(secret, 'token');
-    const from = join(f.source, 'tasks', 'list', '1.json');
-    symlinkSync(secret, from);
-    const report = carryFiles(f.target, [{ source: from, relative: 'tasks/list/1.json' }]);
-    expect(report).toMatchObject({ copied: 0, refused: 1 });
-    expect(existsSync(join(f.target, 'tasks', 'list', '1.json'))).toBe(false);
-  });
+  it.skipIf(!fileLinks)(
+    'never reads through a source link, so a planted link to a secret is not copied',
+    () => {
+      const f = fixture();
+      const secret = join(f.root, 'secret.json');
+      writeFileSync(secret, 'token');
+      const from = join(f.source, 'tasks', 'list', '1.json');
+      symlinkSync(secret, from);
+      const report = carryFiles(f.target, [{ source: from, relative: 'tasks/list/1.json' }]);
+      expect(report).toMatchObject({ copied: 0, refused: 1 });
+      expect(existsSync(join(f.target, 'tasks', 'list', '1.json'))).toBe(false);
+    },
+  );
 
-  it('never writes through a target link or a linked target folder', () => {
+  it('never writes through a linked target folder', () => {
     const f = fixture();
     const outside = join(f.root, 'outside');
     mkdirSync(outside);
     const from = join(f.source, 'tasks', 'list', '1.json');
     f.write(from, 'one', 10);
-    symlinkSync(outside, join(f.target, 'tasks'));
+    linkDirectory(outside, join(f.target, 'tasks'));
     expect(() => carryFiles(f.target, [{ source: from, relative: 'tasks/list/1.json' }])).toThrow(
       /symlink/,
     );
     expect(readdirSync(outside)).toEqual([]);
+  });
 
-    rmSync(join(f.target, 'tasks'));
+  it.skipIf(!fileLinks)('never writes through a target file link', () => {
+    const f = fixture();
+    const outside = join(f.root, 'outside');
+    mkdirSync(outside);
+    const from = join(f.source, 'tasks', 'list', '1.json');
+    f.write(from, 'one', 10);
     mkdirSync(join(f.target, 'tasks', 'list'), { recursive: true });
     const victim = join(outside, 'victim.json');
     writeFileSync(victim, 'keep');

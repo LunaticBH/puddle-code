@@ -12,9 +12,19 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
 import { carryClaudeAccountState, claudeTaskListName } from '../../src/agents/claude-code/carry.js';
+import { fileLinksAvailable, linkDirectory } from '../helpers/links.js';
+
+// A file symlink on Windows needs Developer Mode or an administrator. Without
+// either the file link case skips there. Folder links use junctions and run.
+const fileLinks = fileLinksAvailable();
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 /**
  * Task carry-over (SPEC §5). Claude 2.1.303 keeps a session's task list in
@@ -27,6 +37,7 @@ const REF = '0f1e2d3c-4b5a-4968-8776-655443322110';
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'puddle-cc-carry-'));
+  roots.push(root);
   const source = { config_dir: join(root, 'source') };
   const target = { config_dir: join(root, 'target') };
   mkdirSync(source.config_dir);
@@ -116,7 +127,7 @@ describe('Claude task carry-over', () => {
     expect(report).toMatchObject({ copied: 0, skipped: 1 });
   });
 
-  it('never follows a linked task list or a linked task file in the source', () => {
+  it.skipIf(!fileLinks)('never follows a linked task file in the source', () => {
     const f = fixture();
     const secret = join(f.root, 'credentials.json');
     writeFileSync(secret, 'token');
@@ -124,13 +135,15 @@ describe('Claude task carry-over', () => {
     symlinkSync(secret, join(f.source.config_dir, 'tasks', REF, '1.json'));
     expect(f.carry()).toMatchObject({ copied: 0, skipped: 1 });
     expect(existsSync(join(f.target.config_dir, 'tasks', REF, '1.json'))).toBe(false);
+  });
 
+  it('never follows a linked task list in the source', () => {
     const g = fixture();
     const elsewhere = join(g.root, 'elsewhere');
     mkdirSync(elsewhere);
     writeFileSync(join(elsewhere, '1.json'), 'foreign');
     mkdirSync(join(g.source.config_dir, 'tasks'));
-    symlinkSync(elsewhere, join(g.source.config_dir, 'tasks', REF));
+    linkDirectory(elsewhere, join(g.source.config_dir, 'tasks', REF));
     expect(g.carry()).toMatchObject({ copied: 0, skipped: 1 });
     expect(existsSync(join(g.target.config_dir, 'tasks'))).toBe(false);
   });
@@ -150,8 +163,8 @@ describe('Claude task carry-over', () => {
     mkdirSync(join(elsewhere, 'todos'));
     writeFileSync(join(elsewhere, 'tasks', REF, '1.json'), 'foreign task');
     writeFileSync(join(elsewhere, 'todos', `${REF}.json`), 'foreign todo');
-    symlinkSync(join(elsewhere, 'tasks'), join(f.source.config_dir, 'tasks'));
-    symlinkSync(join(elsewhere, 'todos'), join(f.source.config_dir, 'todos'));
+    linkDirectory(join(elsewhere, 'tasks'), join(f.source.config_dir, 'tasks'));
+    linkDirectory(join(elsewhere, 'todos'), join(f.source.config_dir, 'todos'));
     expect(f.carry()).toMatchObject({ copied: 0, skipped: 2 });
     expect(readdirSync(f.target.config_dir)).toEqual([]);
   });
