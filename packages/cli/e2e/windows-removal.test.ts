@@ -248,8 +248,11 @@ describe.runIf(windows)('puddle remove daemon on this Windows machine', () => {
       60_000,
     );
     const supervisor = await supervisorServiceRequest(home, 'daemon', { timeoutMs: 30_000 });
-    expect(supervisor.kind).toBe('proven');
-    const supervisorPid = supervisor.kind === 'proven' ? supervisor.reply.pid : 0;
+    expect(supervisor.kind === 'proven' && supervisor.reply.t).toBe('supervisor');
+    const supervisorPid =
+      supervisor.kind === 'proven' && supervisor.reply.t === 'supervisor'
+        ? supervisor.reply.pid
+        : 0;
 
     // Removal retains the owner and takes the supervisor and its daemon away.
     const removed = await command('remove', 'daemon', '--yes');

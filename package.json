@@ -9,7 +9,7 @@
   "scripts": {
     "postinstall": "node scripts/fix-node-pty-perms.mjs",
     "build": "pnpm --filter @puddle/shared build && pnpm --filter @puddle/remote-transport build && pnpm --filter @puddle/connector build && pnpm --filter @puddle/remote build && pnpm --filter @puddle/web build && pnpm --filter @puddle/daemon build && pnpm --filter @puddle-code/cli build && pnpm --filter @puddle-code/desktop build",
-    "typecheck": "tsc -b packages/shared packages/remote-transport packages/connector packages/remote packages/daemon packages/cli && pnpm --filter @puddle/web typecheck && pnpm --filter @puddle-code/desktop typecheck",
+    "typecheck": "tsc -b packages/shared packages/remote-transport packages/connector packages/remote packages/daemon packages/cli && pnpm --filter @puddle/web typecheck && pnpm --filter @puddle-code/desktop typecheck && pnpm --filter @puddle-code/cli typecheck:e2e",
     "test": "vitest run",
     "lint": "eslint . && prettier --check . && node scripts/check-windows-hide.mjs && node scripts/check-windows-gates.mjs && pnpm --filter @puddle/web check-tokens",
     "format": "prettier --write .",

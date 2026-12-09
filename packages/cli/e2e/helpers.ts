@@ -1,4 +1,4 @@
-import { spawn, fork, execFileSync, type ChildProcess } from 'node:child_process';
+import { spawn, fork, execFileSync, type ChildProcess, type ForkOptions } from 'node:child_process';
 import { mkdtempSync, readFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
@@ -39,10 +39,12 @@ export async function stop(child: ChildProcess, signal: NodeJS.Signals = 'SIGTER
 }
 export async function startFixtureDaemon(home: string, extra: NodeJS.ProcessEnv = {}) {
   const daemon = fork(resolve(root, 'packages/cli/e2e/fixtures/daemon.mjs'), {
+    // fork passes its options to spawn, which honours windowsHide; the
+    // ForkOptions type does not list it.
     windowsHide: true,
     env: { ...env(home), ...extra },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-  });
+  } as ForkOptions);
   let daemonLog = '';
   daemon.stdout!.on('data', (c) => (daemonLog += String(c)));
   daemon.stderr!.on('data', (c) => (daemonLog += String(c)));
