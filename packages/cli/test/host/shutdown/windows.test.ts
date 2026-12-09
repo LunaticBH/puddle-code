@@ -350,7 +350,8 @@ it('refuses a Windows host over SSH by the platform its daemon reports', async (
   });
   expect((await posix.status(false)).daemon_stop).toBe('service');
 
-  // An unanswered platform read keeps today's marker read, and is asked again next time.
+  // An unanswered platform read offers nothing and reads no marker: the host may be Windows.
+  // It is asked again at the next read, so a POSIX host recovers once /api/host answers.
   const unknown = sshTransport();
   const failing = vi.fn(async (): Promise<string | undefined> => {
     throw new Error('not reachable yet');
@@ -358,9 +359,32 @@ it('refuses a Windows host over SSH by the platform its daemon reports', async (
   const pending = new FrontendShutdown(unknown.transport, readyAuthority() as never, {
     daemonPlatform: failing,
   });
-  expect((await pending.status(false)).daemon_stop).toBe('service');
-  failing.mockResolvedValue('win32');
   expect((await pending.status(false)).daemon_stop).toBe('unsupported');
+  expect(unknown.readFile).not.toHaveBeenCalled();
+  expect(unknown.exec).not.toHaveBeenCalled();
+  const asked = failing.mock.calls.length;
+  failing.mockResolvedValue('linux');
+  expect((await pending.status(false)).daemon_stop).toBe('service');
+  expect(failing).toHaveBeenCalledTimes(asked + 1);
+  expect(unknown.readFile).toHaveBeenCalledOnce();
+  // Kept once answered.
+  expect((await pending.status(false)).daemon_stop).toBe('service');
+  expect(failing).toHaveBeenCalledTimes(asked + 1);
+});
+
+it('reads no marker over SSH when the platform read fails, then asks again', async () => {
+  const windowsHost = sshTransport();
+  const failing = vi.fn(async (): Promise<string | undefined> => {
+    throw new Error('the tunnel is down');
+  });
+  const engine = new FrontendShutdown(windowsHost.transport, readyAuthority() as never, {
+    daemonPlatform: failing,
+  });
+  expect((await engine.status(false)).daemon_stop).toBe('unsupported');
+  failing.mockResolvedValue('win32');
+  expect((await engine.status(false)).daemon_stop).toBe('unsupported');
+  expect(windowsHost.readFile).not.toHaveBeenCalled();
+  expect(windowsHost.exec).not.toHaveBeenCalled();
 });
 
 it('never offers a stop to a transport that reports Windows but is not local', async () => {

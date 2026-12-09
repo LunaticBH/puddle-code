@@ -59,7 +59,7 @@ export interface FrontendShutdownOptions {
   /**
    * Over SSH: the platform the daemon reports in `GET /api/host` (28.60). An SSH transport
    * never knows its host's platform itself, and a Windows host there is never offered a
-   * stop. A failed read keeps the marker read and is asked again at the next read.
+   * stop. A failed read offers nothing, reads no marker and is asked again at the next read.
    */
   daemonPlatform?: () => Promise<string | undefined>;
 }
@@ -156,11 +156,11 @@ export class FrontendShutdown {
           )
         : null;
     if (platform === 'win32') return { stop: 'unsupported', keep: true };
-    const read: StopRead = this.options.lease
-      ? { stop: 'attached', keep: true }
-      : await this.readMarker();
-    // An unanswered platform read is asked again at the next read.
-    return { stop: read.stop, keep: read.keep && platform !== undefined };
+    // An unanswered platform read offers nothing, since the host may be Windows, and is
+    // asked again at the next read.
+    if (platform === undefined) return { stop: 'unsupported', keep: false };
+    if (this.options.lease) return { stop: 'attached', keep: true };
+    return this.readMarker();
   }
 
   private async readMarker(): Promise<StopRead> {
