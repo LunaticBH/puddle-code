@@ -239,6 +239,30 @@ it.each(['started', 'planned'] as const)(
   },
 );
 
+it('reports a helper that could not read the release as left running, never a lost reply', async () => {
+  const f = await windowsFixture();
+  const review = await f.engine.review(allowed, live());
+  const body = request(review);
+  // The capabilities file is held, for example by a scan, once the sessions have stopped.
+  const read = f.windows.readSelectedFile.getMockImplementation()!;
+  f.windows.readSelectedFile.mockImplementation(async (name: string) => {
+    if (f.helperCalls.some((call) => call.attempt === body.attempt_id)) throw new Error('EBUSY');
+    return read(name);
+  });
+  await f.engine.start(body, allowed, live());
+  await f.engine.settled();
+  expect(f.helperCalls.map((call) => [call.verb, call.attempt])).toEqual([
+    ['inspect', expect.any(String)],
+    ['inspect', body.attempt_id],
+  ]);
+  expect(f.engine.progress(body.attempt_id)).toMatchObject({
+    phase: 'incomplete',
+    not_stopped: [{ what: 'daemon', reason: 'changed' }],
+  });
+  expect(f.daemon.sent('abandon')).toHaveLength(1);
+  expect((await f.engine.status(false)).stopped_on_request).toBe(false);
+});
+
 it('abandons once when the daemon cannot be proven stopped', async () => {
   const f = await windowsFixture();
   const pause = vi.spyOn(f.authority, 'pause');

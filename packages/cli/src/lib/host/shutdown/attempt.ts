@@ -5,7 +5,7 @@ import type {
 } from '@puddle/shared';
 import type { HostControlClient } from '@puddle/shared/node/host-control';
 import type { DaemonLease } from '../../connection/frontend.js';
-import type { ShutdownHelper } from './helper.js';
+import { UnsupportedShutdownHelper, type ShutdownHelper } from './helper.js';
 import { servicesNotStarted, servicesProgress, sessionsProgress } from './progress.js';
 
 /** The attempt's own private control channel, opened for it alone. */
@@ -110,7 +110,8 @@ async function stopServices(
 ): Promise<FrontendShutdownProgress> {
   try {
     return servicesProgress(base, await deps.helper.stop(run.id), false);
-  } catch {
+  } catch (error) {
+    if (error instanceof UnsupportedShutdownHelper) return servicesNotStarted(base, 'changed');
     // Observed through its journal, never followed by another stop.
     return servicesProgress(base, await observe(run, deps), true);
   }
@@ -145,7 +146,9 @@ async function stopDetached(
   let recorded: HostShutdownServicesResult;
   try {
     recorded = await deps.helper.stop(run.id);
-  } catch {
+  } catch (error) {
+    // Nothing ran, so nothing was recorded: no exit, no observation and no withdrawal.
+    if (error instanceof UnsupportedShutdownHelper) return servicesNotStarted(base, 'changed');
     const observed = await observe(run, deps);
     // Its own refusal before anything was recorded keeps its reason.
     if (observed?.journal === 'absent' && observed.refusal && observed.refusal !== 'busy')

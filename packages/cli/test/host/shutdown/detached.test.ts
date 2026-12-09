@@ -150,6 +150,37 @@ it('sends no exit when the first helper reply is lost', async () => {
   expect(f.daemon.sent('abandon')).toHaveLength(1);
 });
 
+it('sends no exit and withdraws nothing when the helper ran nothing', async () => {
+  const f = await fixture();
+  const review = await f.engine.review(allowed, live());
+  const body = request(review);
+  // The selected release's capabilities cannot be read once the sessions have stopped.
+  const run = f.exec.getMockImplementation()!;
+  let refused = 0;
+  f.exec.mockImplementation(async (command: string) => {
+    const reviewed = f.helperCalls.some(
+      (call) => call.verb === 'inspect' && call.attempt === body.attempt_id,
+    );
+    if (reviewed && command.includes('HOST_CAPABILITIES.json')) {
+      refused++;
+      return { code: 1, stdout: '', stderr: '' };
+    }
+    return run(command);
+  });
+  await f.engine.start(body, allowed, live());
+  await f.engine.settled();
+  expect(f.helperCalls.map((call) => call.verb)).toEqual(['inspect', 'inspect']);
+  // Nothing was recorded, so nothing is observed or withdrawn: the one refused stop only.
+  expect(refused).toBe(1);
+  expect(f.daemon.sent('exit-daemon')).toEqual([]);
+  expect(f.engine.progress(body.attempt_id)).toMatchObject({
+    phase: 'incomplete',
+    not_stopped: [{ what: 'daemon', reason: 'changed' }],
+  });
+  expect(f.daemon.sent('abandon')).toHaveLength(1);
+  expect(f.exited()).toBe(false);
+});
+
 it('reports a helper refusal observed after a lost first reply, withdrawing nothing', async () => {
   const f = await fixture();
   const review = await f.engine.review(allowed, live());

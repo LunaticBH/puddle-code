@@ -33,7 +33,10 @@ export type WindowsShutdownHost = Pick<
   'supervisorMarker' | 'readSelectedFile' | 'runSelectedHelper'
 >;
 
-/** The selected release predates the helper verbs. Nothing was run. */
+/**
+ * The selected release predates the helper verbs, or its capabilities could not be read.
+ * Thrown only before a command runs, so nothing was run and there is no journal to observe.
+ */
 export class UnsupportedShutdownHelper extends Error {
   constructor() {
     super('The selected host helper cannot shut down');

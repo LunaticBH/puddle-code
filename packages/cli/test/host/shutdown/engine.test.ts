@@ -220,6 +220,32 @@ it('observes a lost services reply without a second stop, and keeps the daemon r
   expect((await f.engine.status(false)).stopped_on_request).toBe(false);
 });
 
+it('reports a helper that ran nothing as left running, never as a lost reply', async () => {
+  const f = await frontendShutdownFixture();
+  const review = await f.engine.review(allowed, live());
+  const body = request(review);
+  // The selected release's capabilities cannot be read once the sessions have stopped.
+  const run = f.exec.getMockImplementation()!;
+  f.exec.mockImplementation(async (command: string) => {
+    const reviewed = f.helperCalls.some(
+      (call) => call.verb === 'inspect' && call.attempt === body.attempt_id,
+    );
+    if (reviewed && command.includes('HOST_CAPABILITIES.json'))
+      return { code: 1, stdout: '', stderr: '' };
+    return run(command);
+  });
+  await f.engine.start(body, allowed, live());
+  await f.engine.settled();
+  // No stop ran, so there is no journal to observe.
+  expect(f.helperCalls.map((call) => call.verb)).toEqual(['inspect', 'inspect']);
+  expect(f.engine.progress(body.attempt_id)).toMatchObject({
+    phase: 'incomplete',
+    not_stopped: [{ what: 'daemon', reason: 'changed' }],
+  });
+  expect(f.daemon.sent('abandon')).toHaveLength(1);
+  expect((await f.engine.status(false)).stopped_on_request).toBe(false);
+});
+
 it('reads a lost services reply again until the helper settled, never stopping twice', async () => {
   const f = await frontendShutdownFixture();
   const pause = vi.spyOn(f.authority, 'pause');
