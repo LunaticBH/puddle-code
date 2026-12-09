@@ -340,6 +340,12 @@ export interface ConptyHelperOptions {
   onLost?: (reason: string) => void;
   /** The process that spawns the PTYs, whose child every ConPTY host is; this one by default. */
   parentPid?: number;
+  /**
+   * Ends the helper (by closing its input) once it has had no request
+   * outstanding and held nothing for this long; the next request starts
+   * another. Never by default: a helper that holds PTYs lives with its process.
+   */
+  idleExitMs?: number;
 }
 
 /** How long after a helper that could not start (missing, blocked, or of another version) none is tried. */
@@ -499,6 +505,11 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector, ConsoleReader
   private readonly answerMs: number;
   private readonly onLost: ((reason: string) => void) | undefined;
   private readonly parentPid: number;
+  private readonly idleExitMs: number | undefined;
+  /** The one-shot timer that ends an idle helper (idleExitMs), while one is due. */
+  private idle: ReturnType<typeof setTimeout> | null = null;
+  /** Until a helper ended for being idle has exited: no request is sent to it. */
+  private ending: Promise<void> | null = null;
   private child: ChildProcess | null = null;
   private started: Promise<boolean> | null = null;
   private starting = false;
@@ -517,6 +528,7 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector, ConsoleReader
     this.answerMs = options.answerMs ?? 5_000;
     this.onLost = options.onLost;
     this.parentPid = options.parentPid ?? process.pid;
+    this.idleExitMs = options.idleExitMs;
   }
 
   /** The helper's pid while it runs (tests). */
@@ -735,25 +747,29 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector, ConsoleReader
   /** One request; null when the helper is not available, fails it or does not answer in time. */
   private ask(command: string): Promise<string | null> {
     const id = String(++this.sequence);
-    return this.ready().then((up) => {
-      const child = this.child;
-      if (!up || child === null) return null;
-      return new Promise<string | null>((resolve) => {
-        // A slow answer fails this request only: stopping the helper would let every hold go.
-        const timer = setTimeout(() => settle(null), this.answerMs);
-        const settle = (answer: string | null) => {
-          clearTimeout(timer);
-          this.waiting.delete(id);
+    this.disarmIdle();
+    return (this.ending ?? Promise.resolve())
+      .then(() => this.ready())
+      .then((up) => {
+        const child = this.child;
+        if (!up || child === null) return null;
+        return new Promise<string | null>((resolve) => {
+          // A slow answer fails this request only: stopping the helper would let every hold go.
+          const timer = setTimeout(() => settle(null), this.answerMs);
+          const settle = (answer: string | null) => {
+            clearTimeout(timer);
+            this.waiting.delete(id);
+            this.reference();
+            this.armIdle();
+            resolve(answer !== null && answer.startsWith('error') ? null : answer);
+          };
+          this.waiting.set(id, settle);
           this.reference();
-          resolve(answer !== null && answer.startsWith('error') ? null : answer);
-        };
-        this.waiting.set(id, settle);
-        this.reference();
-        child.stdin!.write(`${id} ${command}\n`, (err) => {
-          if (err) settle(null);
+          child.stdin!.write(`${id} ${command}\n`, (err) => {
+            if (err) settle(null);
+          });
         });
       });
-    });
   }
 
   private start(): Promise<boolean> {
@@ -829,6 +845,45 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector, ConsoleReader
       child.on('exit', (code) => exited(`exit code ${String(code)}`));
       this.reference();
     });
+  }
+
+  private disarmIdle(): void {
+    if (this.idle !== null) clearTimeout(this.idle);
+    this.idle = null;
+  }
+
+  /** Starts the idle bound (idleExitMs) once nothing is outstanding or held. */
+  private armIdle(): void {
+    const child = this.child;
+    if (this.idleExitMs === undefined || child === null || this.starting) return;
+    if (this.waiting.size > 0 || this.held > 0 || this.ending !== null) return;
+    this.disarmIdle();
+    this.idle = setTimeout(() => this.retire(child), this.idleExitMs);
+    this.idle.unref();
+  }
+
+  /**
+   * Ends an idle helper by closing its input, as the end of its process
+   * does: it exits at the end of its input, and every handle it has closes
+   * with it. Should it not exit within the start bound, it is ended by the
+   * handle this process holds, never by its pid.
+   */
+  private retire(child: ChildProcess): void {
+    this.idle = null;
+    if (child !== this.child || this.waiting.size > 0 || this.held > 0) return;
+    const ending = new Promise<void>((resolve) => {
+      const late = setTimeout(() => child.kill(), this.startMs);
+      late.unref();
+      child.once('exit', () => {
+        clearTimeout(late);
+        resolve();
+      });
+    });
+    const done = ending.then(() => {
+      if (this.ending === done) this.ending = null;
+    });
+    this.ending = done;
+    child.stdin!.end();
   }
 
   private reference(): void {

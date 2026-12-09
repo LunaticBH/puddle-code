@@ -1,4 +1,4 @@
-import { sharedConptyJobs, type ConsoleReader } from '../../pty/conpty-jobs.js';
+import { ConptyHelper, type ConsoleReader } from '../../pty/conpty-jobs.js';
 import { consoleTargets } from '../../pty/conpty-teardown.js';
 
 /**
@@ -12,11 +12,11 @@ import { consoleTargets } from '../../pty/conpty-teardown.js';
  * process table cannot say which console it is on. The daemon's own ConPTY
  * helper can: it holds the root (no later than the owner was asked, so its
  * pid is the terminal's), and the console host the owner created for it,
- * then reads that console's members, each held while it is read. It is the
- * helper the daemon's PtyManager starts with the daemon, so this starts no
- * process: each terminal costs two requests on its stdin, and one moment
- * attached to the console (which reads nothing from it and writes nothing to
- * it), as the owner's own stop scan does.
+ * then reads that console's members, each held while it is read. The helper
+ * is one kept for these reads (terminalConsoleHelper): each terminal costs
+ * two requests on its stdin, and one moment attached to the console (which
+ * reads nothing from it and writes nothing to it), as the owner's own stop
+ * scan does.
  */
 
 /** A process on a terminal's console that a stop would end: its pid and creation time (Unix ms). */
@@ -42,9 +42,28 @@ export type TerminalConsoleReader = (
   notAfterMs: number,
 ) => Promise<TerminalConsoles | null>;
 
-/** The daemon's own helper (sharedConptyJobs), asked one root at a time. */
+/** How long the helper kept for these reads stays without one. */
+const READER_IDLE_MS = 60_000;
+
+let reader: ConptyHelper | null = null;
+
+/**
+ * The daemon's helper for these reads: one of its own, never the one that
+ * holds the daemon's PTYs and own-console stops (sharedConptyJobs). An
+ * owner's console closes when the owner chooses, and its close ends every
+ * process attached to it, a helper reading it included. An owner's stop may
+ * also end a helper attached to its console then. Either way only this read
+ * is lost and the check falls back, while every PTY hold survives. Started
+ * by the first read, it exits a minute after the last one, and with the
+ * daemon (the end of its input), so an idle daemon runs no extra process.
+ */
+export function terminalConsoleHelper(): ConptyHelper {
+  return (reader ??= new ConptyHelper({ idleExitMs: READER_IDLE_MS }));
+}
+
+/** The daemon's reading helper (terminalConsoleHelper), asked one root at a time. */
 export const readSharedTerminalConsoles: TerminalConsoleReader = (roots, notAfterMs) =>
-  readTerminalConsoles(sharedConptyJobs(), roots, notAfterMs);
+  readTerminalConsoles(terminalConsoleHelper(), roots, notAfterMs);
 
 export async function readTerminalConsoles(
   reader: ConsoleReader,

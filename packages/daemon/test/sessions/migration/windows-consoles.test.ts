@@ -1,11 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import type {
-  ConsoleMember,
-  ConsoleReader,
-  ConsoleScan,
-  HeldConsole,
+import {
+  ConptyHelper,
+  sharedConptyJobs,
+  type ConsoleMember,
+  type ConsoleReader,
+  type ConsoleScan,
+  type HeldConsole,
 } from '../../../src/pty/conpty-jobs.js';
-import { readTerminalConsoles } from '../../../src/sessions/migration/windows-consoles.js';
+import {
+  readTerminalConsoles,
+  terminalConsoleHelper,
+} from '../../../src/sessions/migration/windows-consoles.js';
 
 /**
  * Each live terminal's console members, read through the daemon's own ConPTY
@@ -122,6 +127,17 @@ describe('terminal console members on Windows', () => {
       consoleOf: () => Promise.reject(new Error('helper broke')),
     };
     expect(await readTerminalConsoles(broken, [4100], 9_000)).toBeNull();
+  });
+
+  it('reads through a helper of its own, never the one that holds the daemon’s PTYs', () => {
+    // A console that closes while it is attached ends that helper, and an
+    // owner's stop may end it: only a read is lost then, never a PTY's hold.
+    const reader = terminalConsoleHelper();
+    expect(reader).toBeInstanceOf(ConptyHelper);
+    expect(reader).not.toBe(sharedConptyJobs());
+    expect(terminalConsoleHelper()).toBe(reader);
+    // Nothing is started until the first read.
+    expect(reader.pid).toBeUndefined();
   });
 
   it('asks nothing for no roots', async () => {

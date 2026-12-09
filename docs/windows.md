@@ -218,10 +218,13 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    `puddle-conpty.exe`, `conpty-helper.cs`; only numbers cross its stdin) identifies each PTY's
    root and headless console host within the spawn's time window, pins them with handles so a
    reused pid is never taken, and reads which processes are attached to that console (each
-   process's console-host record, cross-checked with the console's own list). The daemon's own
-   helper also reads, and only reads, the consoles of a runtime owner's terminals for the check
-   before a switch (SPEC §5): it holds the root, created no later than the owner was asked, and the
-   headless host the owner created for it, then lists the console's members through the root.
+   process's console-host record, cross-checked with the console's own list). A second helper of
+   the daemon's, started by the first check before a switch and ended a minute after its last
+   read, reads, and only reads, the consoles of a runtime owner's terminals for that check (SPEC
+   §5): it holds the root, created no later than the owner was asked, and the headless host the
+   owner created for it, then lists the console's members through the root. It is kept apart from
+   the helper that holds the daemon's PTYs because a console that closes while a helper is attached
+   ends that helper, and an owner's stop may end it too: only the read is lost then.
    A stop holds that set, closes the pseudoconsole so
    everything attached receives its close event and grace, then ends whatever is still attached
    and finally the console host; SIGKILL ends the root at once. The PTY's exit is reported at most

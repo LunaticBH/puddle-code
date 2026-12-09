@@ -304,6 +304,41 @@ describe('ConptyHelper', () => {
     }
   });
 
+  it('ends a helper kept for reads once it is idle, never while it holds a read, and starts another', async () => {
+    const helper = new ConptyHelper({
+      worker: { file: process.execPath, args: [fake, 'serve'] },
+      parentPid: 4000,
+      idleExitMs: 0,
+    });
+    helpers.push(helper);
+    const held = await helper.consoleOf(5, 6000);
+    const read = held as Exclude<typeof held, string | null>;
+    const first = helper.pid;
+    expect(first).toBeDefined();
+    // Held, it stays: the same helper answers each read.
+    expect(await read.members()).not.toBeNull();
+    expect(await read.members()).not.toBeNull();
+    expect(helper.pid).toBe(first);
+    read.release();
+    // Nothing held or asked: its input is closed and it exits by itself.
+    await waitUntil(() => helper.pid === undefined, 10_000, 'the idle helper’s exit');
+    // The next read starts another.
+    const again = await helper.consoleOf(5, 6000);
+    expect(typeof again).toBe('object');
+    expect(helper.pid).toBeDefined();
+    expect(helper.pid).not.toBe(first);
+    (again as Exclude<typeof again, string | null>).release();
+  });
+
+  it('keeps a helper without an idle bound running while it holds nothing', async () => {
+    const { helper } = fakeHelper('serve');
+    const held = await helper.consoleOf(5, 6000);
+    const pid = helper.pid;
+    (held as Exclude<typeof held, string | null>).release();
+    expect(await helper.consoleOf(2005, 6000)).toBe('gone');
+    expect(helper.pid).toBe(pid);
+  });
+
   it('reads no console through a helper built before it could, or one that cannot start', async () => {
     const older = fakeHelper('no-console').helper;
     expect(await older.consoleOf(5, 6000)).toBeNull();
