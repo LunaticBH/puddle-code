@@ -185,6 +185,17 @@ export const servicesResult = (
   ...fields,
 });
 
+/**
+ * Where the fixture's home is made. On Windows a home outside the user's profile has its
+ * ACL checked through PowerShell the first time a process opens it, about 7.5 s here,
+ * so the fixture makes its home inside the profile the CLI project's process guard gives
+ * each worker, as a default home is. Nowhere else: never the real profile.
+ */
+function homeRoot(): string {
+  const profile = process.env.PUDDLE_TEST_PROFILE_DIR;
+  return process.platform === 'win32' && profile ? profile : tmpdir();
+}
+
 type HelperVerb = 'inspect' | 'stop' | 'withdraw';
 type HelperAnswer = (attempt: string) => HostShutdownServicesResult | 'lost';
 
@@ -204,7 +215,7 @@ export async function frontendShutdownFixture(
     windowsMarker?: string | null;
   } = {},
 ) {
-  const home = mkdtempSync(join(tmpdir(), 'puddle-shutdown-frontend-'));
+  const home = mkdtempSync(join(homeRoot(), 'puddle-shutdown-frontend-'));
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   const daemon = new FakeShutdownDaemon();
   const registry = new LeaseRegistry();
