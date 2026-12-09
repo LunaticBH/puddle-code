@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -22,6 +22,14 @@ import {
   supervisorTaskName,
 } from '@puddle/shared/node/platform';
 import { findFreePort } from '../src/lib/transport/net.js';
+import {
+  endJobHostRun,
+  endProcesses,
+  finishJobHostRun,
+  jobHostLeftovers,
+  startUnderJobHost,
+  type JobHostRun,
+} from './helpers/windows-runs.js';
 // The stage 2 test job host (packages/daemon/test/helpers/job-host.cs), compiled here.
 import { compileConptyHelper } from '../../daemon/scripts/build-conpty-helper.mjs';
 
@@ -55,18 +63,12 @@ function developmentZip(): string | undefined {
   return zip === undefined ? undefined : join(dir, zip);
 }
 
-interface Run {
-  child: ChildProcess;
-  output(): string;
-  exited: Promise<number | null>;
-}
-
 describe.runIf(windows)('puddle launch on this Windows machine', () => {
   let scratch: string;
   let home: string;
   let jobHost: string;
   let zip: string;
-  const runs: Run[] = [];
+  const runs: JobHostRun[] = [];
 
   beforeAll(() => {
     const found = developmentZip();
@@ -118,33 +120,16 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
   }
 
   /** One hidden `puddle` command under the job host. */
-  function puddle(...args: string[]): Run {
-    const child = spawn(jobHost, ['breakaway-ok', process.execPath, cli, ...args], {
-      env: environment(),
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let output = '';
-    child.stdout!.on('data', (chunk: Buffer) => (output += chunk.toString()));
-    child.stderr!.on('data', (chunk: Buffer) => (output += chunk.toString()));
-    const exited = new Promise<number | null>((done) => {
-      child.once('exit', (code) => done(code));
-      child.once('error', () => done(null));
-    });
-    const run = { child, output: () => output, exited };
+  function puddle(...args: string[]): JobHostRun {
+    const run = startUnderJobHost(jobHost, process.execPath, [cli, ...args], environment());
     runs.push(run);
     return run;
   }
 
   /** A command that ends by itself, with its exit code and output. */
-  async function command(...args: string[]): Promise<{ code: number | null; output: string }> {
-    const run = puddle(...args);
-    const code = await Promise.race([
-      run.exited,
-      new Promise<null>((done) => setTimeout(() => done(null), 180_000)),
-    ]);
-    if (code === null && run.child.exitCode === null) run.child.kill();
-    return { code, output: run.output() };
+  /** A command that ends by itself, with its exit code and output (its tree ended on timeout). */
+  function command(...args: string[]): Promise<{ code: number | null; output: string }> {
+    return finishJobHostRun(puddle(...args), 180_000);
   }
 
   async function until<T>(
@@ -219,12 +204,9 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
   async function teardown(): Promise<void> {
     const recorded = record();
     if (recorded !== null && isPidAlive(recorded.pid, 'win32')) await command('kill', '--all');
-    for (const run of runs.splice(0)) {
-      if (run.child.exitCode === null && run.child.signalCode === null) {
-        run.child.kill();
-        await run.exited;
-      }
-    }
+    // A command still running is ended with its CLI and their descendants, not only its job host.
+    const started = runs.splice(0);
+    for (const run of started) await endJobHostRun(run);
     const status = await supervisorRequest(home, 'runtimes', { timeoutMs: 5000 });
     if (status.kind === 'proven' && status.reply.t === 'supervisor') {
       for (const runtime of status.reply.runtimes ?? []) {
@@ -256,17 +238,10 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
       },
     );
     // Anything that still names this run's directory (a frontend, owner or helper).
-    const needle = scratch.toLowerCase();
-    const left = (await listWindowsProcesses({ fresh: true })).filter(
-      (entry) => entry.pid !== process.pid && entry.commandLine?.toLowerCase().includes(needle),
-    );
-    for (const entry of left) {
-      try {
-        process.kill(entry.pid);
-      } catch {
-        // It exited meanwhile.
-      }
-    }
+    // Anything naming this run's directory or still below a job host it started, ended by pid
+    // and creation time before the list is asserted empty.
+    const left = jobHostLeftovers(await listWindowsProcesses({ fresh: true }), scratch, started);
+    await endProcesses(left);
     expect(left.map((entry) => `${entry.name} ${entry.pid}`)).toEqual([]);
     expect(tasks.trim(), `a scheduled task named ${taskName}`).toBe('0');
   }
