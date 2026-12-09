@@ -27,6 +27,11 @@ import { profile, project, repo } from './data';
  * - `nohup`: as `review` on a host with no service manager (P4). The daemon is stopped by its
  *   own exit, remote access was started outside Puddle and keeps running, and there is no
  *   Remote access step.
+ * - `windows`: as `review` on a local Windows home with a logon task (P5). The daemon's review
+ *   says `unknown`, `windows_start` is `sign_in`, no connector runs and there is no Remote
+ *   access step. `windows-launch`: the same on a home with no logon task (`launch`).
+ *   `windows-stopping`: held at its Daemon step. `windows-incomplete`: the daemon is proven
+ *   stopped but the supervisor did not exit.
  * - `old-host` and `none`: a daemon below 28.57, and a frontend that cannot stop its daemon.
  *
  * `sessionStorage['puddle-preview-shutdown-delay']` sets how long the review takes (ms).
@@ -158,14 +163,24 @@ function review() {
     daemon_work: sampled()
       ? { kernels: 1, programmes: 0, compilations: 2, terminals: 0 }
       : { kernels: 0, programmes: 0, compilations: 0, terminals: 0 },
-    supervisor: detached() ? 'nohup' : 'systemd',
-    connector: sampled() ? 'running' : 'absent',
-    daemon_stop: detached() ? 'detached' : 'service',
+    // A Windows daemon keeps saying `unknown`: its CLI adds `windows_start` from the helper.
+    supervisor: windows() ? 'unknown' : detached() ? 'nohup' : 'systemd',
+    connector: sampled() && !windows() ? 'running' : 'absent',
+    daemon_stop: daemonStop(),
+    ...(windows() ? { windows_start: scenario() === 'windows-launch' ? 'launch' : 'sign_in' } : {}),
   });
 }
 
 /** A nohup host (P4): its connector is neither stopped nor restored. */
 const detached = () => scenario() === 'nohup';
+/** A local Windows home (P5): no connector marker exists there yet, so none runs. */
+const windows = () => scenario().startsWith('windows');
+
+function daemonStop() {
+  if (scenario() === 'none') return 'unsupported' as const;
+  if (windows()) return 'windows' as const;
+  return detached() ? ('detached' as const) : ('service' as const);
+}
 
 const PHASES: FrontendShutdownProgress['phase'][] = [
   'stopping_sessions',
@@ -193,9 +208,25 @@ function progress(id: string): FrontendShutdownProgress {
       phase: 'stopping_connector',
       stopped: sessions,
     });
-  const phases = detached() ? PHASES.filter((phase) => phase !== 'stopping_connector') : PHASES;
+  if (attempt.scenario === 'windows-stopping')
+    return frontendShutdownProgressSchema.parse({
+      ...base,
+      phase: 'stopping_daemon',
+      stopped: sessions,
+    });
+  const phases =
+    detached() || windows() ? PHASES.filter((phase) => phase !== 'stopping_connector') : PHASES;
   if (reads < phases.length)
     return frontendShutdownProgressSchema.parse({ ...base, phase: phases[reads] });
+  if (attempt.scenario === 'windows-incomplete') {
+    // The daemon is proven stopped, so the frontend reports it stopped on request.
+    stoppedOnRequest = true;
+    return frontendShutdownProgressSchema.parse({
+      ...base,
+      phase: 'incomplete',
+      stopped: [...sessions, { what: 'daemon' }],
+    });
+  }
   if (attempt.scenario === 'incomplete')
     return frontendShutdownProgressSchema.parse({
       ...base,
@@ -220,7 +251,7 @@ function progress(id: string): FrontendShutdownProgress {
     phase: 'stopped',
     stopped: [
       ...sessions,
-      ...(sampled() && !detached() ? [{ what: 'connector' as const }] : []),
+      ...(sampled() && !detached() && !windows() ? [{ what: 'connector' as const }] : []),
       { what: 'daemon' as const },
     ],
   });
@@ -243,7 +274,7 @@ export async function previewShutdown(
       refreshId: null,
       upstream: stoppedOnRequest ? 'upstream_unavailable' : 'ready',
       stopped_on_request: stoppedOnRequest,
-      daemon_stop: scenario() === 'none' ? 'unsupported' : detached() ? 'detached' : 'service',
+      daemon_stop: daemonStop(),
     });
   }
   if (url.pathname !== '/frontend/shutdown') return null;

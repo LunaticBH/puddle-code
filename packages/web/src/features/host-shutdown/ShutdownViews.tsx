@@ -113,8 +113,19 @@ export function AlsoStops({ pending, lines }: { pending: boolean; lines: string[
   );
 }
 
-/** Afterwards. The supervisor's line keeps its space until the review names it. */
-export function Afterwards({ supervision }: { supervision: string | null }) {
+/**
+ * Afterwards. The supervisor's line keeps its space, the placeholder's, until the review names
+ * it. `note` is a line known before the review (the Windows one), so it never moves anything.
+ */
+export function Afterwards({
+  supervision,
+  placeholder,
+  note = null,
+}: {
+  supervision: string | null;
+  placeholder: string;
+  note?: string | null;
+}) {
   return (
     <Section title="Afterwards" data-shutdown-afterwards>
       <Note>{COPY.afterwards}</Note>
@@ -122,9 +133,9 @@ export function Afterwards({ supervision }: { supervision: string | null }) {
         aria-hidden={supervision === null}
         className={cn('text-xs text-fg-secondary', supervision === null && 'invisible')}
       >
-        {supervision ??
-          'The system service stays installed and stopped. It starts again at the next boot or launch.'}
+        {supervision ?? placeholder}
       </p>
+      {note && <Note>{note}</Note>}
     </Section>
   );
 }

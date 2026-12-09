@@ -1,5 +1,6 @@
 import {
   HOST_SHUTDOWN_FEATURE,
+  WINDOWS_SHUTDOWN_FEATURE,
   hostUpdateTerminal,
   supportsApplicationFeature,
   type FrontendHostUpdateStatus,
@@ -10,7 +11,8 @@ import {
  * Whether Settings, the palette and the host menu offer Shut down (2.2): only a local or SSH
  * frontend, never remote or mobile, on a daemon at the feature floor, whose own frontend says
  * it can stop the daemon (a supervised service, the SSH-attached daemon or, from P4, a nohup
- * daemon that exits on request). A none host reports `unsupported` and is not offered it. A
+ * daemon that exits on request, from P5 a local Windows home's supervisor). A none host
+ * reports `unsupported` and is not offered it. A
  * window already showing Puddle stopped offers Start Puddle instead: a review there could
  * only wait for a daemon that is not running.
  */
@@ -23,6 +25,9 @@ export function shutdownOffered(input: {
   if (input.remote || input.stopped) return false;
   if (!supportsApplicationFeature(input.protocol, HOST_SHUTDOWN_FEATURE)) return false;
   const stop = input.status?.daemon_stop;
+  // A local Windows home (P5): its CLI already checked the selected helper's floor.
+  if (stop === 'windows')
+    return supportsApplicationFeature(input.protocol, WINDOWS_SHUTDOWN_FEATURE);
   return stop === 'service' || stop === 'attached' || stop === 'detached';
 }
 

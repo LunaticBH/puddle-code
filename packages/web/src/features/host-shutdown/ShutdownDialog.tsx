@@ -19,6 +19,8 @@ import {
   refusalLine,
   shutdownDescription,
   supervisionLine,
+  supervisionPlaceholder,
+  windowsNote,
 } from './copy';
 import {
   closeShutdown,
@@ -88,12 +90,13 @@ function ShutdownContent({ attempt }: { attempt: FollowedAttempt | null }) {
       ready && data ? reviewedInventory(data.owners, names) : cachedInventory(sessions, names),
     [ready, data, names, sessions],
   );
-  const supervision = supervisionLine(data?.daemon_stop ?? daemonStop, data?.supervisor);
+  const stopKind = data?.daemon_stop ?? daemonStop;
+  const supervision = supervisionLine(stopKind, data?.supervisor, data?.windows_start);
 
   const title = <DialogTitle>Shut down Puddle on {host}</DialogTitle>;
   const description = (
     <DialogDescription className="sr-only">
-      {shutdownDescription(data?.daemon_stop ?? daemonStop)}
+      {shutdownDescription(stopKind, !!data && connectorStep(data))}
     </DialogDescription>
   );
 
@@ -198,6 +201,7 @@ function ShutdownContent({ attempt }: { attempt: FollowedAttempt | null }) {
       id,
       connector: connectorStep(data),
       supervision,
+      windows: data.daemon_stop === 'windows',
       ended: false,
     };
     setNotice(null);
@@ -233,7 +237,11 @@ function ShutdownContent({ attempt }: { attempt: FollowedAttempt | null }) {
       {description}
       <InventoryView inventory={inventory} />
       <AlsoStops pending={review.isPending} lines={also} />
-      <Afterwards supervision={supervision} />
+      <Afterwards
+        supervision={supervision}
+        placeholder={supervisionPlaceholder(stopKind)}
+        note={windowsNote(stopKind)}
+      />
       {notice && (
         <p role="status" className="text-sm text-fg-secondary">
           {notice}

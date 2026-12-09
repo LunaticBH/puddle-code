@@ -1,6 +1,7 @@
 import type {
   FrontendDaemonStop,
   FrontendShutdownProgress,
+  FrontendShutdownReview,
   HostShutdownOwner,
   HostShutdownReview,
 } from '@puddle/shared';
@@ -31,9 +32,17 @@ export const COPY = {
 
 /**
  * What Shut down stops, for its entry and the dialog's description. Remote access is named
- * only where a service manager runs it and the services step stops it.
+ * only where a service manager runs it and the services step stops it. On Windows that is a
+ * connector the home's supervisor runs, known only once the review shows its step.
  */
-export function shutdownDescription(daemonStop: FrontendDaemonStop | undefined): string {
+export function shutdownDescription(
+  daemonStop: FrontendDaemonStop | undefined,
+  connector = false,
+): string {
+  if (daemonStop === 'windows')
+    return connector
+      ? 'Stops every session, the daemon and remote access on this computer.'
+      : 'Stops every session and the daemon on this computer.';
   return daemonStop === 'service'
     ? 'Stops every session, the daemon and remote access on this host.'
     : 'Stops every session and the daemon on this host.';
@@ -107,11 +116,25 @@ export function daemonWorkLine(work: HostShutdownReview['daemon_work']): string 
   return `${list} ${total === 1 ? 'is' : 'are'} interrupted and not replayed.`;
 }
 
-/** How the daemon comes back, by the way this frontend stops it. Null until it is known. */
+const WINDOWS_START = {
+  // The home's logon task is left as it is (roadmap shutdown.md 2.9).
+  sign_in:
+    "Puddle's background supervisor stops too. Puddle starts again when you sign in to Windows, open Puddle or choose Start Puddle.",
+  launch:
+    "Puddle's background supervisor stops too. Nothing starts Puddle again until you open it or choose Start Puddle.",
+} as const;
+
+/**
+ * How the daemon comes back, by the way this frontend stops it. Null until it is known. On
+ * Windows the daemon's own review says `unknown`: the line comes from `windows_start`, which
+ * the CLI read from the selected helper.
+ */
 export function supervisionLine(
   daemonStop: FrontendDaemonStop | undefined,
   supervisor: HostShutdownReview['supervisor'] | undefined,
+  windowsStart?: FrontendShutdownReview['windows_start'],
 ): string | null {
+  if (daemonStop === 'windows') return windowsStart ? WINDOWS_START[windowsStart] : null;
   if (daemonStop === 'attached')
     return 'The daemon stops with this connection and starts at the next launch.';
   // No service manager starts it, so nothing is promised at boot or login.
@@ -123,6 +146,35 @@ export function supervisionLine(
     return 'The launch agent stays installed and stopped. It starts again at the next login or launch.';
   return null;
 }
+
+/**
+ * The invisible text that holds the supervision line's space until the review names it: the
+ * longest line the kind can show, so the dialog keeps its height when the review lands.
+ */
+export function supervisionPlaceholder(daemonStop: FrontendDaemonStop | undefined): string {
+  return daemonStop === 'windows'
+    ? WINDOWS_START.sign_in
+    : 'The system service stays installed and stopped. It starts again at the next boot or launch.';
+}
+
+/**
+ * Windows only. No job object holds an agent's children there: closing its console ends what
+ * is attached to it, and nothing ends a program that left it (its own window, or a detached
+ * background process). POSIX hosts stop the whole service group, so they say nothing.
+ */
+export function windowsNote(daemonStop: FrontendDaemonStop | undefined): string | null {
+  return daemonStop === 'windows'
+    ? 'Programs an agent opened in their own window or in the background may keep running.'
+    : null;
+}
+
+/** Windows: the daemon is proven stopped, but the supervisor's exit is not. Nothing is killed. */
+export const SUPERVISOR_LEFT =
+  "The daemon stopped, but Puddle's background supervisor did not exit. Nothing was killed. Signing out of Windows ends it.";
+
+/** Windows: a connector that supervisor stopped, which only its own next start brings back. */
+export const SUPERVISOR_CONNECTOR_OFF =
+  "Remote access stays off until Puddle's background supervisor next starts.";
 
 type ReviewedServices = Pick<HostShutdownReview, 'connector'> & {
   daemon_stop: FrontendDaemonStop;

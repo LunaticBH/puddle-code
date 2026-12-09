@@ -1,5 +1,13 @@
 import type { FrontendShutdownProgress } from '@puddle/shared';
-import { CONNECTOR_PENDING, COPY, refusalLine, serviceLine, survivorLine } from './copy';
+import {
+  CONNECTOR_PENDING,
+  COPY,
+  SUPERVISOR_CONNECTOR_OFF,
+  SUPERVISOR_LEFT,
+  refusalLine,
+  serviceLine,
+  survivorLine,
+} from './copy';
 
 type Phase = FrontendShutdownProgress['phase'];
 
@@ -41,12 +49,14 @@ export type ShutdownOutcome =
 
 /**
  * What the dialog shows for an attempt's progress. Every survivor is named, never blank.
- * `connector`: whether remote access was running when the attempt began.
+ * `connector`: whether remote access was running when the attempt began. `windows`: the
+ * attempt stops a Windows home's supervisor, whose exit is the last step.
  */
 export function shutdownOutcome(
   progress: FrontendShutdownProgress,
   name: (sessionId: string) => string | null,
   connector: boolean,
+  windows = false,
 ): ShutdownOutcome {
   const stopped = (what: 'session' | 'connector' | 'daemon') =>
     progress.stopped.filter((item) => item.what === what).length;
@@ -67,6 +77,14 @@ export function shutdownOutcome(
   if (!stopped('daemon') && !sent)
     lines.push(connector && !stopped('connector') ? COPY.servicesKept : COPY.daemonKept);
   if (progress.connector_restore === 'pending') lines.push(CONNECTOR_PENDING);
+  // Windows: the one incomplete stop that lists the daemon as stopped. Its supervisor is
+  // not proven gone, and nothing was killed.
+  if (windows && stopped('daemon')) {
+    lines.push(SUPERVISOR_LEFT);
+    // Start sends only start-daemon to a resident supervisor, which starts its connector
+    // only when it starts itself.
+    if (stopped('connector')) lines.push(SUPERVISOR_CONNECTOR_OFF);
+  }
   return { view: 'incomplete', lines };
 }
 

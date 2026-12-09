@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Button } from '../../components/ui/button';
 import { DialogFooter } from '../../components/ui/dialog';
 import { ApiError } from '../../lib/transport/api';
-import { COPY } from './copy';
+import { COPY, supervisionPlaceholder, windowsNote } from './copy';
 import { closeShutdown, endAttempt, followAttempt, type FollowedAttempt } from './dialog-store';
 import type { InventoryNames } from './inventory';
 import { finalPhase, shutdownOutcome, shutdownSteps, stoppedLine } from './progress';
@@ -25,16 +25,19 @@ export function ShutdownProgressView({
   const stopped = useHostStopped();
   const phase = progress.data?.phase;
   const failed = progress.isError;
+  // Only a Windows stop whose supervisor did not exit ends incomplete with the daemon stopped.
+  const daemonStopped = !!progress.data?.stopped.some((item) => item.what === 'daemon');
 
   useEffect(() => {
     // The window's stopped state follows this attempt: the strip, the socket and the queries.
     if (phase === 'stopping_connector' || phase === 'stopping_daemon')
       hostStopped.notice({ stopping: true, attempt_id: attempt.id });
-    else if (phase === 'stopped') hostStopped.stopped();
+    else if (phase === 'stopped' || (phase === 'incomplete' && daemonStopped))
+      hostStopped.stopped();
     else if (phase === 'incomplete' || phase === 'refused')
       hostStopped.notice({ stopping: false, attempt_id: attempt.id });
     if (failed || (phase && finalPhase(phase))) endAttempt(attempt.id);
-  }, [attempt.id, phase, failed]);
+  }, [attempt.id, phase, failed, daemonStopped]);
 
   if (failed) {
     // 404: the frontend never accepted it. Anything else: the outcome is unknown.
@@ -54,8 +57,24 @@ export function ShutdownProgressView({
   }
 
   const outcome = progress.data
-    ? shutdownOutcome(progress.data, names.session, attempt.connector)
+    ? shutdownOutcome(progress.data, names.session, attempt.connector, attempt.windows)
     : ({ view: 'stopping' } as const);
+  const kind = attempt.windows ? 'windows' : undefined;
+  const start = (
+    <Button
+      disabled={stopped.starting}
+      onClick={() =>
+        void hostStopped.start().then((result) => {
+          if (result === 'resumed') {
+            followAttempt(null);
+            closeShutdown();
+          }
+        })
+      }
+    >
+      {stopped.starting ? 'Starting…' : 'Start Puddle'}
+    </Button>
+  );
 
   if (outcome.view === 'stopped')
     return (
@@ -66,7 +85,11 @@ export function ShutdownProgressView({
             {stoppedLine(outcome.sessions, outcome.connector)}
           </p>
         </div>
-        <Afterwards supervision={attempt.supervision} />
+        <Afterwards
+          supervision={attempt.supervision}
+          placeholder={supervisionPlaceholder(kind)}
+          note={windowsNote(kind)}
+        />
         {stopped.startFailed && (
           <p role="alert" className="text-sm text-warning">
             Puddle did not start. Run puddle refresh in a terminal.
@@ -76,19 +99,7 @@ export function ShutdownProgressView({
           <Button variant="ghost" onClick={closeShutdown}>
             Close
           </Button>
-          <Button
-            disabled={stopped.starting}
-            onClick={() =>
-              void hostStopped.start().then((result) => {
-                if (result === 'resumed') {
-                  followAttempt(null);
-                  closeShutdown();
-                }
-              })
-            }
-          >
-            {stopped.starting ? 'Starting…' : 'Start Puddle'}
-          </Button>
+          {start}
         </DialogFooter>
       </>
     );
@@ -106,13 +117,23 @@ export function ShutdownProgressView({
             ))}
           </ul>
         </div>
+        {daemonStopped && stopped.startFailed && (
+          <p role="alert" className="text-sm text-warning">
+            Puddle did not start. Run puddle refresh in a terminal.
+          </p>
+        )}
         <DialogFooter>
           <Button variant="ghost" onClick={closeShutdown}>
             Close
           </Button>
-          <Button variant="ghost" onClick={() => followAttempt(null)}>
-            Shut down again
-          </Button>
+          {/* With the daemon stopped there is nothing to review again: only Start brings it back. */}
+          {daemonStopped ? (
+            start
+          ) : (
+            <Button variant="ghost" onClick={() => followAttempt(null)}>
+              Shut down again
+            </Button>
+          )}
         </DialogFooter>
       </>
     );

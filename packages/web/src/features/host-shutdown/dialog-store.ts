@@ -7,6 +7,8 @@ export interface FollowedAttempt {
   connector: boolean;
   /** How the daemon comes back, as the review worded it. */
   supervision: string | null;
+  /** A Windows home (P5): its supervisor's exit is the last step, and it has a note. */
+  windows: boolean;
   /** The attempt reached its end, or cannot be followed: the next opening reviews afresh. */
   ended: boolean;
 }

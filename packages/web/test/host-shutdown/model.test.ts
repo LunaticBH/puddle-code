@@ -22,7 +22,9 @@ import {
   serviceLine,
   shutdownDescription,
   supervisionLine,
+  supervisionPlaceholder,
   survivorLine,
+  windowsNote,
 } from '../../src/features/host-shutdown/copy';
 import {
   shutdownOutcome,
@@ -266,6 +268,106 @@ describe('wording', () => {
   });
 });
 
+describe('Windows wording (P5c)', () => {
+  it('names this computer, and remote access only when its step exists', () => {
+    expect(shutdownDescription('windows')).toBe(
+      'Stops every session and the daemon on this computer.',
+    );
+    expect(shutdownDescription('windows', true)).toBe(
+      'Stops every session, the daemon and remote access on this computer.',
+    );
+    // The other kinds keep their wording whatever the connector.
+    expect(shutdownDescription('service', false)).toBe(
+      'Stops every session, the daemon and remote access on this host.',
+    );
+    expect(connectorStep({ connector: 'running', daemon_stop: 'windows' })).toBe(true);
+    expect(connectorStep({ connector: 'absent', daemon_stop: 'windows' })).toBe(false);
+  });
+
+  it('says what starts Puddle again by what the helper read, or nothing until it is known', () => {
+    expect(supervisionLine('windows', 'unknown', 'sign_in')).toBe(
+      "Puddle's background supervisor stops too. Puddle starts again when you sign in to Windows, open Puddle or choose Start Puddle.",
+    );
+    expect(supervisionLine('windows', 'unknown', 'launch')).toBe(
+      "Puddle's background supervisor stops too. Nothing starts Puddle again until you open it or choose Start Puddle.",
+    );
+    expect(supervisionLine('windows', 'unknown', undefined)).toBeNull();
+    // The daemon's own review says unknown on Windows: it is never read as systemd's line.
+    expect(supervisionLine('windows', 'systemd', undefined)).toBeNull();
+    // windows_start means nothing for another kind.
+    expect(supervisionLine('service', 'systemd', 'launch')).toMatch(/next boot or launch/);
+  });
+
+  it('reserves the longest Afterwards line for the kind, so the review does not move it', () => {
+    expect(supervisionPlaceholder('windows')).toBe(
+      supervisionLine('windows', 'unknown', 'sign_in'),
+    );
+    for (const start of ['sign_in', 'launch'] as const)
+      expect(supervisionPlaceholder('windows').length).toBeGreaterThanOrEqual(
+        supervisionLine('windows', 'unknown', start)!.length,
+      );
+    expect(supervisionPlaceholder('service')).toBe(supervisionLine('service', 'systemd'));
+    expect(supervisionPlaceholder(undefined)).toBe(supervisionLine('service', 'systemd'));
+  });
+
+  it('says on Windows only that programs outside the console may keep running', () => {
+    expect(windowsNote('windows')).toBe(
+      'Programs an agent opened in their own window or in the background may keep running.',
+    );
+    for (const kind of ['service', 'attached', 'detached', 'unsupported', undefined] as const)
+      expect(windowsNote(kind)).toBeNull();
+  });
+
+  it('reports a supervisor that did not exit, with the daemon stopped and nothing killed', () => {
+    const left = progress({
+      phase: 'incomplete',
+      stopped: [{ what: 'session', session_id: id(1) }, { what: 'daemon' }],
+    });
+    expect(shutdownOutcome(left, () => null, false, true)).toEqual({
+      view: 'incomplete',
+      lines: [
+        "The daemon stopped, but Puddle's background supervisor did not exit. Nothing was killed. Signing out of Windows ends it.",
+      ],
+    });
+    // Its connector, once stopped, comes back only when that supervisor next starts.
+    expect(
+      shutdownOutcome(
+        progress({
+          phase: 'incomplete',
+          stopped: [{ what: 'connector' }, { what: 'daemon' }],
+        }),
+        () => null,
+        true,
+        true,
+      ),
+    ).toEqual({
+      view: 'incomplete',
+      lines: [
+        "The daemon stopped, but Puddle's background supervisor did not exit. Nothing was killed. Signing out of Windows ends it.",
+        "Remote access stays off until Puddle's background supervisor next starts.",
+      ],
+    });
+    // A Windows daemon not proven stopped is worded as everywhere else.
+    const unconfirmed = progress({
+      phase: 'incomplete',
+      stopped: [{ what: 'session', session_id: id(1) }],
+      not_stopped: [{ what: 'daemon', reason: 'service_unconfirmed' }],
+    });
+    expect(shutdownOutcome(unconfirmed, () => null, false, true)).toEqual({
+      view: 'incomplete',
+      lines: ['The daemon was asked to stop but has not confirmed. Puddle will not ask again.'],
+    });
+    expect(
+      shutdownOutcome(
+        progress({ phase: 'stopped', stopped: [{ what: 'daemon' }] }),
+        () => null,
+        false,
+        true,
+      ),
+    ).toEqual({ view: 'stopped', sessions: 0, connector: false });
+  });
+});
+
 const progress = (fields: Partial<FrontendShutdownProgress>): FrontendShutdownProgress => ({
   attempt_id: id(50),
   phase: 'stopping_sessions',
@@ -425,6 +527,26 @@ describe('where it is offered', () => {
     expect(offered({ status: { daemon_stop: 'unsupported' } })).toBe(false);
     expect(offered({ status: {} })).toBe(false);
     expect(offered({ status: undefined })).toBe(false);
+  });
+
+  it('offers a Windows stop only from the Windows floor (P5c)', () => {
+    const offered = (protocol: { major: number; minor: number }) =>
+      shutdownOffered({
+        remote: false,
+        protocol,
+        status: { daemon_stop: 'windows' },
+        stopped: false,
+      });
+    expect(offered({ major: 28, minor: 64 })).toBe(true);
+    expect(offered({ major: 28, minor: 63 })).toBe(false);
+    expect(
+      shutdownOffered({
+        remote: true,
+        protocol: { major: 28, minor: 64 },
+        status: { daemon_stop: 'windows' },
+        stopped: false,
+      }),
+    ).toBe(false);
   });
 
   it('refuses at once only for a dispatched update that has not ended', () => {

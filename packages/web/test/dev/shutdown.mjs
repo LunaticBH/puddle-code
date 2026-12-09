@@ -16,7 +16,9 @@ import { chromium } from '@playwright/test';
 // stop answered "changed" is never resent. Incomplete, every refusal and Cancel the earlier shut
 // down follow. A nohup host (P4) is offered it with no boot promise and no Remote access step,
 // and the entries are hidden in a stopped window, on an older host and on a none host. Reduced
-// motion animates nothing. Set SCREENSHOT_DIR to keep each state in light and dark.
+// motion animates nothing. A local Windows home (P5) is timed the same way and checked through
+// review, Stopping, Stopped and a supervisor that did not exit. Set SCREENSHOT_DIR to keep each
+// state in light and dark.
 // Each timed open waits for the surface it opens from to finish animating first.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
@@ -175,11 +177,22 @@ const sent = (page) => page.evaluate(() => window.__previewShutdown ?? { reviews
 
 const DRAFT = '00000000-0000-4000-8000-000000000502';
 
+const WINDOWS_SIGN_IN =
+  "Puddle's background supervisor stops too. Puddle starts again when you sign in to Windows, open Puddle or choose Start Puddle.";
+const WINDOWS_LAUNCH =
+  "Puddle's background supervisor stops too. Nothing starts Puddle again until you open it or choose Start Puddle.";
+const WINDOWS_NOTE =
+  'Programs an agent opened in their own window or in the background may keep running.';
+const SUPERVISOR_LEFT =
+  "The daemon stopped, but Puddle's background supervisor did not exit. Nothing was killed. Signing out of Windows ends it.";
+
 try {
   const failures = [];
-  // 1. Each entry opens the dialog within the popup budget, before the review resolves.
-  {
-    const { context, page, errors } = await open('review');
+  // 1. Each entry opens the dialog within the popup budget, before the review resolves. The
+  // Windows home (P5) is timed as well: its Afterwards lines differ, so its height is checked.
+  for (const timed of ['review', 'windows']) {
+    console.log(`scenario ${timed}`);
+    const { context, page, errors } = await open(timed);
     for (const entry of ENTRIES) {
       const runs = [];
       for (let i = 0; i < RUNS; i++) {
@@ -214,8 +227,8 @@ try {
       console.log(
         `${entry.label.padEnd(16)} median ${JSON.stringify(row)} runs ${runs.map((r) => `${r.mount}/${r.settle}`).join(' ')}`,
       );
-      if (row.mount > BUDGET.mount) failures.push(`${entry.label} mount ${row.mount}`);
-      if (row.settle > BUDGET.settle) failures.push(`${entry.label} settle ${row.settle}`);
+      if (row.mount > BUDGET.mount) failures.push(`${timed} ${entry.label} mount ${row.mount}`);
+      if (row.settle > BUDGET.settle) failures.push(`${timed} ${entry.label} settle ${row.settle}`);
     }
     assert.deepEqual(errors, []);
     await context.close();
@@ -332,6 +345,101 @@ try {
       assert.ok(entry.includes('Stops every session and the daemon on this host.'), entry);
       assert.ok(!/remote access/i.test(entry), `nohup setting names remote access: ${entry}`);
       await shoot(page, `nohup-setting-${scheme}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    // 2d. A local Windows home (P5): what starts Puddle again comes from windows_start, the
+    // note about programs outside the console shows at once, and there is no Remote access
+    // step. Review, Stopping held at its Daemon step, Stopped, and the supervisor left running.
+    {
+      const { context, page, errors } = await open('windows', { colorScheme: scheme }, 600);
+      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
+      await dialog(page).waitFor();
+      // Known from the frontend's status, before the review: it never moves anything.
+      assert.ok((await dialog(page).innerText()).includes(WINDOWS_NOTE), 'no Windows note at once');
+      await page.locator('[data-shutdown-state="review"]').waitFor();
+      const text = await dialog(page).innerText();
+      for (const expected of ['Working now', WINDOWS_SIGN_IN, WINDOWS_NOTE])
+        assert.ok(text.includes(expected), `windows review lacks "${expected}"`);
+      for (const absent of ['Remote access', 'system service', 'next boot', 'next login'])
+        assert.ok(!text.includes(absent), `windows review says "${absent}"`);
+      const description = await dialog(page).getByText('Stops every session').textContent();
+      assert.equal(description, 'Stops every session and the daemon on this computer.');
+      await shoot(page, `windows-review-${scheme}`);
+      await page.locator('[data-shutdown-confirm]').click();
+      await page.locator('[data-shutdown-progress="stopping"]').waitFor();
+      assert.equal(
+        await page.locator('li', { hasText: 'Remote access' }).count(),
+        0,
+        'a Windows home with no connector shows a Remote access step',
+      );
+      await page.locator('[data-shutdown-progress="stopped"]').waitFor({ timeout: 10000 });
+      const stopped = await dialog(page).innerText();
+      for (const expected of [
+        'Puddle is stopped on UI preview.',
+        'Stopped 6 sessions and the daemon.',
+        WINDOWS_SIGN_IN,
+        WINDOWS_NOTE,
+      ])
+        assert.ok(stopped.includes(expected), `windows stopped lacks "${expected}"`);
+      await shoot(page, `windows-stopped-${scheme}`);
+      await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
+      await page.locator('[data-stopped-strip]').waitFor();
+      await page.getByRole('button', { name: 'Start Puddle', exact: true }).click();
+      await page.locator('[data-stopped-strip]').waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      const { context, page, errors } = await open('windows-launch', { colorScheme: scheme }, 0);
+      await ENTRIES[0].prepare(page);
+      const entry = await page.locator('[data-shutdown-setting]').innerText();
+      assert.ok(entry.includes('Stops every session and the daemon on this computer.'), entry);
+      await page.keyboard.press('Escape');
+      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
+      await page.locator('[data-shutdown-state="review"]').waitFor();
+      const text = await dialog(page).innerText();
+      assert.ok(text.includes(WINDOWS_LAUNCH), 'windows-launch review lacks its line');
+      assert.ok(!text.includes('sign in to Windows'), 'a home with no logon task names sign-in');
+      await shoot(page, `windows-launch-review-${scheme}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      const { context, page, errors } = await open('windows-stopping', { colorScheme: scheme }, 0);
+      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
+      await page.locator('[data-shutdown-state="review"]').waitFor();
+      await page.locator('[data-shutdown-confirm]').click();
+      await page.locator('li[data-state="active"]', { hasText: 'Daemon' }).waitFor();
+      await shoot(page, `windows-stopping-${scheme}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      const { context, page, errors } = await open(
+        'windows-incomplete',
+        { colorScheme: scheme },
+        0,
+      );
+      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
+      await page.locator('[data-shutdown-state="review"]').waitFor();
+      await page.locator('[data-shutdown-confirm]').click();
+      await page.locator('[data-shutdown-progress="incomplete"]').waitFor({ timeout: 10000 });
+      const text = await dialog(page).innerText();
+      assert.ok(text.includes('Shut down did not finish.'));
+      assert.ok(text.includes(SUPERVISOR_LEFT), 'no supervisor line');
+      assert.ok(!text.includes('left running, so what did not stop'), 'daemon named as running');
+      // The daemon is stopped: Start brings it back, a fresh review could not.
+      const buttons = await dialog(page).getByRole('button').allInnerTexts();
+      assert.ok(buttons.includes('Start Puddle'), `buttons ${buttons}`);
+      assert.ok(!buttons.includes('Shut down again'), `buttons ${buttons}`);
+      await shoot(page, `windows-incomplete-${scheme}`);
+      await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
+      await page.locator('[data-stopped-strip]').waitFor();
       assert.deepEqual(errors, []);
       await context.close();
     }
@@ -482,7 +590,9 @@ try {
       'Start Puddle resumes, Incomplete and every refusal are worded, the consent sent is what ' +
       'Working now shows, a changed answer is never resent, and the entries are hidden in a ' +
       'stopped window, ' +
-      'on an older host and a none host. A nohup host is offered it with no boot promise.',
+      'on an older host and a none host. A nohup host is offered it with no boot promise. ' +
+      'A Windows home says what starts it again, warns about programs outside the console and ' +
+      'reports a supervisor that did not exit.',
   );
 } finally {
   await browser.close();
