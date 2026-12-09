@@ -9,7 +9,9 @@
 // would answer every request; `unknown-job` cannot show the caller's job;
 // `quit-after-track` exits once it has answered its first claim; `slow-scan`
 // never answers a scan; `no-console` answers `console` as an executable built
-// before that verb does (`error usage`).
+// before that verb does (`error usage`); `slow-console` holds what a
+// `console` names but never answers it. Given a second argument, every
+// request line received is appended to that file.
 //
 // A track answers by pid: below 1000 `ok` (created at the window's end,
 // running in the console host 7000, created at the window's start), from
@@ -29,9 +31,11 @@
 // from 3000 (no longer running). A job (given the caller's pid) answers a job
 // that kills on close and allows no breakaway. A created (given the caller's
 // pid) answers 1700000000000 for its parent and unknown for anyone else.
+import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const mode = process.argv[2] ?? 'serve';
+const log = process.argv[3];
 if (mode === 'fail') {
   process.stderr.write('This program is blocked by group policy.\n');
   process.exit(1);
@@ -42,6 +46,7 @@ if (mode === 'mute') {
   process.stdout.write(mode === 'stale' ? 'ready 2\n' : 'ready 3\n');
   const held = new Map();
   createInterface({ input: process.stdin }).on('line', (line) => {
+    if (log) appendFileSync(log, `${line}\n`);
     const [seq, verb, ...args] = line.split(' ');
     const reply = (text) => process.stdout.write(`${seq} ${text}\n`);
     if (verb === 'track') {
@@ -105,6 +110,7 @@ if (mode === 'mute') {
       if (pid >= 2000) return reply('gone');
       if (pid >= 1000 || bound < 5000) return reply('other');
       held.set(id, { root: true, host: true });
+      if (mode === 'slow-console') return;
       reply('ok 5000 7000 4000');
     } else if (verb === 'created') {
       // The creation time of its parent, the process that asks.

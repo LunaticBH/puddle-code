@@ -651,12 +651,19 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector, ConsoleReader
   ): Promise<HeldConsole | 'gone' | 'other' | 'none' | null> {
     if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isFinite(notAfterMs)) return null;
     const id = `r${++this.sequence}`;
+    // Which helper is asked: the one ready now.
+    if (!(await this.ready())) return null;
+    const asked = this.generation;
     const reply = await this.ask(`console ${id} ${pid} ${Math.floor(notAfterMs)}`);
     // The helper holds nothing for these.
     if (reply === 'gone' || reply === 'other' || reply === 'none') return reply;
     const match = /^ok ([1-9][0-9]*) ([1-9][0-9]*) ([1-9][0-9]*)$/.exec(reply ?? '');
     if (!match) {
-      if (reply !== null) void this.ask(`release ${id}`);
+      // Unanswered in time, the helper may still hold the root and its host
+      // once it gets to the request: let go of them (an id it does not hold
+      // answers ok). A helper that has since exited held nothing.
+      if (reply !== null || (asked === this.generation && this.child !== null))
+        void this.ask(`release ${id}`);
       return null;
     }
     const host = { pid: Number(match[2]), createdAtMs: Number(match[3]) };

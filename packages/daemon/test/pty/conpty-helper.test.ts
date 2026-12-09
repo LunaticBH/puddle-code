@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -276,6 +276,32 @@ describe('ConptyHelper', () => {
     // Nothing but numbers cross.
     expect(await helper.consoleOf(0, 6000)).toBeNull();
     expect(await helper.consoleOf(5, Number.NaN)).toBeNull();
+  });
+
+  it('lets go of what a console read it gave up on holds, once the helper gets to it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-console-release-'));
+    try {
+      const log = join(dir, 'requests.log');
+      const helper = new ConptyHelper({
+        worker: { file: process.execPath, args: [fake, 'slow-console', log] },
+        parentPid: 4000,
+        answerMs: 200,
+      });
+      helpers.push(helper);
+      // The helper holds the root and its host, but answers too late.
+      expect(await helper.consoleOf(5, 6000)).toBeNull();
+      const requests = () => (existsSync(log) ? readFileSync(log, 'utf8') : '');
+      const id = /^\d+ console (r\d+) 5 6000$/m.exec(requests())?.[1];
+      expect(id).toBeDefined();
+      await waitUntil(
+        () => new RegExp(`^\\d+ release ${id}$`, 'm').test(requests()),
+        10_000,
+        'the release of the read it gave up on',
+      );
+    } finally {
+      // The helper is stopped after the test, as every fake is.
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('reads no console through a helper built before it could, or one that cannot start', async () => {
