@@ -90,6 +90,8 @@ function setup(settings: Record<string, unknown> = { autoContinue: true }) {
     notice: (event: NoticeEvent) => notices.push(event),
     now: () => clock,
     pollMs: 60_000,
+    // Every host decides alike here. The Windows cases below say so themselves.
+    platform: 'linux' as NodeJS.Platform,
   } satisfies AutoContinueDeps;
   const fixture = {
     ...f,
@@ -638,15 +640,38 @@ describe('auto-continue on a Windows host', () => {
     entry(7101, 7100, 'conhost.exe', 'conhost.exe 0xffffffff -ForceV1', 600_000),
   ];
 
+  /**
+   * A Windows host once automatic switching is turned on there. Off by default
+   * until a switch that fails after the stop resumes the session.
+   */
+  const WINDOWS = { platform: 'win32', windowsSwitching: true } as const;
+
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('does not switch by itself on Windows while a failed switch could leave the session stopped', async () => {
+    const f = setup();
+    const { reader, preflight } = windows(f, idle);
+    const limit = f.limit();
+    const coordinator = f.start({ preflight, platform: 'win32' });
+    await coordinator.flush();
+    await coordinator.flush();
+    expect(preflight).not.toHaveBeenCalled();
+    expect(reader).not.toHaveBeenCalled();
+    expect(f.deps.selectTarget).not.toHaveBeenCalled();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('blocked');
+    expect(f.notices.map(({ detail }) => detail)).toEqual([
+      'Puddle does not yet switch by itself on Windows, where a switch that fails could leave the session stopped. Choose Continue on… to move it yourself.',
+    ]);
   });
 
   it('switches when the process table shows nothing running', async () => {
     const f = setup();
     const { reader, preflight } = windows(f, idle);
     const limit = f.limit();
-    await f.start({ preflight }).flush();
+    await f.start({ preflight, ...WINDOWS }).flush();
     expect(reader).toHaveBeenCalledTimes(1);
     expect(f.deps.migrate).toHaveBeenCalledTimes(1);
     expect(f.decision(limit)?.outcome).toBe('switched');
@@ -660,7 +685,7 @@ describe('auto-continue on a Windows host', () => {
       entry(7102, 7100, 'bash.exe', 'bash.exe -c "npm run dev"', 300_000),
     ]);
     const limit = f.limit();
-    await f.start({ preflight }).flush();
+    await f.start({ preflight, ...WINDOWS }).flush();
     expect(f.deps.migrate).not.toHaveBeenCalled();
     expect(f.decision(limit)?.outcome).toBe('blocked');
     expect(f.notices.map(({ detail }) => detail)).toEqual([
@@ -673,7 +698,7 @@ describe('auto-continue on a Windows host', () => {
     const { reader, preflight } = windows(f, idle);
     reader.mockRejectedValue(new Error('The process table did not answer within 8000 ms'));
     const limit = f.limit();
-    const coordinator = f.start({ preflight });
+    const coordinator = f.start({ preflight, ...WINDOWS });
     await coordinator.flush();
     await coordinator.flush();
     expect(f.deps.migrate).not.toHaveBeenCalled();
@@ -690,7 +715,7 @@ describe('auto-continue on a Windows host', () => {
     const { reader, preflight } = windows(f, idle);
     f.sessions.setStatus(f.session.id, 'running');
     f.limit();
-    f.start({ preflight, pollMs: 2_000 });
+    f.start({ preflight, pollMs: 2_000, ...WINDOWS });
     // Ten seconds of a turn still wrapping up: five polls look at the limit.
     await vi.advanceTimersByTimeAsync(10_000);
     expect(f.deps.ready.mock.calls.length).toBeGreaterThanOrEqual(5);

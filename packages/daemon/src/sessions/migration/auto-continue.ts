@@ -48,6 +48,16 @@ const DAY_MS = 24 * 60 * 60_000;
 const FUTURE_SKEW_MS = 60_000;
 /** How often limits that are waiting for their turn to end are looked at again. */
 const POLL_MS = 2_000;
+/**
+ * Whether automatic continue switches by itself on a Windows host. Off until a
+ * switch that fails after the stop resumes the session on its own account, and
+ * the continue message is checked against cmd.exe before the stop: until then
+ * a failed switch on Windows (a busy conversation store, a message cmd.exe
+ * refuses) leaves the session stopped with nobody watching. Each limit there
+ * raises one notice and reads no process table. The manual Continue on… is
+ * unaffected (docs/roadmap/account-switching.md, Deviations, 2026-12-09).
+ */
+export const WINDOWS_AUTO_SWITCH = false;
 
 type Decision = 'decided' | 'waiting';
 
@@ -73,6 +83,10 @@ export interface AutoContinueDeps {
   notice(event: NoticeEvent): void;
   now?: () => number;
   pollMs?: number;
+  /** The host's platform, `process.platform` by default. */
+  platform?: NodeJS.Platform;
+  /** Whether to switch by itself on a Windows host, `WINDOWS_AUTO_SWITCH` by default. */
+  windowsSwitching?: boolean;
 }
 
 export class AutoContinue {
@@ -220,6 +234,17 @@ export class AutoContinue {
         session,
         'guard_daily',
         `This session already moved ${SWITCHES_PER_DAY} times today.`,
+      );
+
+    if (
+      (this.deps.platform ?? process.platform) === 'win32' &&
+      !(this.deps.windowsSwitching ?? WINDOWS_AUTO_SWITCH)
+    )
+      return this.refuse(
+        row,
+        session,
+        'blocked',
+        'Puddle does not yet switch by itself on Windows, where a switch that fails could leave the session stopped.',
       );
 
     let preflight: MigrationPreflight;
