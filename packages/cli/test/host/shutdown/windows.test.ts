@@ -134,52 +134,22 @@ it('says a detached home starts again only when Puddle is opened', async () => {
   expect(f.engine.progress(body.attempt_id)!.stopped).not.toContainEqual({ what: 'connector' });
 });
 
-it('refuses an older daemon, another marker or an older release', async () => {
-  const cases = [
-    { minor: 56 },
-    { windowsMarker: null },
-    { windowsMarker: 'none' },
-    { windowsMarker: 'nohup' },
-    // The selected release predates the Windows helper verbs.
-    { application: { major: 28, minor: 63 } },
-  ];
-  for (const options of cases) {
-    const f = await windowsFixture(options);
-    expect(await f.engine.status(false)).toEqual({
-      stopped_on_request: false,
-      daemon_stop: 'unsupported',
-    });
-    if (options.minor === undefined) {
-      const review = await f.engine.review(allowed, live());
-      expect(review.daemon_stop).toBe('unsupported');
-      expect(review).not.toHaveProperty('windows_start');
-      await expect(f.engine.start(request(review), allowed, live())).rejects.toMatchObject({
-        status: 409,
-        code: 'shutdown_refused',
-      });
-    }
-    expect(f.windows.runSelectedHelper).not.toHaveBeenCalled();
-    expect(f.daemon.sent('stop-sessions')).toEqual([]);
-    expect(f.exec).not.toHaveBeenCalled();
-    expect(f.transport.readFile).not.toHaveBeenCalled();
-  }
-});
-
-it('hides the stop when the helper refuses or cannot read the Windows marker', async () => {
-  for (const fields of [
-    { refusal: 'unsupported_supervision' as const, supervisor: 'windows_task' as const },
-    { refusal: 'service_unknown' as const, supervisor: 'windows_task' as const },
-    { refusal: null, supervisor: 'unknown' as const },
-  ]) {
-    const f = await windowsFixture();
-    f.helper.inspect = (attempt) =>
-      servicesResult(attempt, {
-        ...fields,
-        journal: 'absent',
-        actions: fields.refusal ? [] : planned(false),
-        connector: fields.refusal ? 'unknown' : 'absent',
-        daemon: fields.refusal ? 'unknown' : 'running',
-      });
+// One fixture per test: each runs a real host control in a temporary home, which takes
+// several seconds on Windows, so a loop of them would not fit one test's timeout.
+it.each([
+  ['an older daemon', { minor: 56 }],
+  ['no marker', { windowsMarker: null }],
+  ['a none marker', { windowsMarker: 'none' }],
+  ['a nohup marker', { windowsMarker: 'nohup' }],
+  // The selected release predates the Windows helper verbs.
+  ['an older release', { application: { major: 28, minor: 63 } }],
+])('refuses %s', async (_name, options: Parameters<typeof windowsFixture>[0] & {}) => {
+  const f = await windowsFixture(options);
+  expect(await f.engine.status(false)).toEqual({
+    stopped_on_request: false,
+    daemon_stop: 'unsupported',
+  });
+  if (options.minor === undefined) {
     const review = await f.engine.review(allowed, live());
     expect(review.daemon_stop).toBe('unsupported');
     expect(review).not.toHaveProperty('windows_start');
@@ -187,9 +157,42 @@ it('hides the stop when the helper refuses or cannot read the Windows marker', a
       status: 409,
       code: 'shutdown_refused',
     });
-    expect(f.helperCalls.filter((call) => call.verb === 'stop')).toEqual([]);
-    expect(f.daemon.sent('stop-sessions')).toEqual([]);
   }
+  expect(f.windows.runSelectedHelper).not.toHaveBeenCalled();
+  expect(f.daemon.sent('stop-sessions')).toEqual([]);
+  expect(f.exec).not.toHaveBeenCalled();
+  expect(f.transport.readFile).not.toHaveBeenCalled();
+});
+
+it.each([
+  [
+    'a helper refusal',
+    { refusal: 'unsupported_supervision' as const, supervisor: 'windows_task' as const },
+  ],
+  [
+    'an unknown service',
+    { refusal: 'service_unknown' as const, supervisor: 'windows_task' as const },
+  ],
+  ['no Windows marker read', { refusal: null, supervisor: 'unknown' as const }],
+])('hides the stop after %s', async (_name, fields) => {
+  const f = await windowsFixture();
+  f.helper.inspect = (attempt) =>
+    servicesResult(attempt, {
+      ...fields,
+      journal: 'absent',
+      actions: fields.refusal ? [] : planned(false),
+      connector: fields.refusal ? 'unknown' : 'absent',
+      daemon: fields.refusal ? 'unknown' : 'running',
+    });
+  const review = await f.engine.review(allowed, live());
+  expect(review.daemon_stop).toBe('unsupported');
+  expect(review).not.toHaveProperty('windows_start');
+  await expect(f.engine.start(request(review), allowed, live())).rejects.toMatchObject({
+    status: 409,
+    code: 'shutdown_refused',
+  });
+  expect(f.helperCalls.filter((call) => call.verb === 'stop')).toEqual([]);
+  expect(f.daemon.sent('stop-sessions')).toEqual([]);
 });
 
 it('hides the stop when the helper cannot be read', async () => {
@@ -200,8 +203,9 @@ it('hides the stop when the helper cannot be read', async () => {
   expect(review).not.toHaveProperty('windows_start');
 });
 
-it('reports a supervisor that did not exit as incomplete, the daemon stopped and nothing abandoned', async () => {
-  for (const state of ['started', 'planned'] as const) {
+it.each(['started', 'planned'] as const)(
+  'reports a supervisor %s, not exited, as incomplete, the daemon stopped and nothing abandoned',
+  async (state) => {
     const f = await windowsFixture();
     const pause = vi.spyOn(f.authority, 'pause');
     f.helper.stop = (attempt) =>
@@ -232,8 +236,8 @@ it('reports a supervisor that did not exit as incomplete, the daemon stopped and
     expect(pause).toHaveBeenCalledOnce();
     expect((await f.engine.status(false)).stopped_on_request).toBe(true);
     expect(f.helperCalls.filter((call) => call.verb === 'stop')).toHaveLength(1);
-  }
-});
+  },
+);
 
 it('abandons once when the daemon cannot be proven stopped', async () => {
   const f = await windowsFixture();
@@ -261,8 +265,9 @@ it('abandons once when the daemon cannot be proven stopped', async () => {
   expect((await f.engine.status(false)).stopped_on_request).toBe(false);
 });
 
-it('observes a lost helper through its journal, never a second stop', async () => {
-  for (const supervisor of ['finished', 'started'] as const) {
+it.each(['finished', 'started'] as const)(
+  'observes a lost helper through its journal, never a second stop (supervisor %s)',
+  async (supervisor) => {
     const f = await windowsFixture();
     f.helper.stop = () => 'lost';
     const inspect = f.helper.inspect;
@@ -293,8 +298,8 @@ it('observes a lost helper through its journal, never a second stop', async () =
       not_stopped: [],
     });
     expect(f.daemon.sent('abandon')).toEqual([]);
-  }
-});
+  },
+);
 
 /** The frontend's own authority, ready, with nothing behind it: daemonStop reads only. */
 function readyAuthority() {
