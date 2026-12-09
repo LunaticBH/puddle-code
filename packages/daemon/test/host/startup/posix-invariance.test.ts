@@ -44,7 +44,8 @@ vi.mock('../../../src/host/startup/huddles.js', () => ({
 vi.mock('../../../src/host/supervision/inspection.js', () => ({
   inspectHostServiceManager: async () => ({ kind: manager.kind, domain: manager.domain }),
 }));
-vi.mock('../../../src/host/supervision/marker.js', () => ({
+vi.mock('../../../src/host/supervision/marker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/host/supervision/marker.js')>()),
   readSupervisorMarker: async () => manager.kind,
 }));
 vi.mock('../../../src/host/supervision/definition.js', () => ({

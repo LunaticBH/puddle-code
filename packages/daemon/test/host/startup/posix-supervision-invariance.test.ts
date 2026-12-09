@@ -67,7 +67,8 @@ vi.mock('../../../src/host/installation/lock.js', () => ({
 vi.mock('../../../src/host/startup/huddles.js', () => ({
   inspectStartupHuddles: async () => {},
 }));
-vi.mock('../../../src/host/supervision/marker.js', () => ({
+vi.mock('../../../src/host/supervision/marker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/host/supervision/marker.js')>()),
   readSupervisorMarker: async () => marker.kind,
 }));
 
