@@ -209,7 +209,7 @@ No product code and no test changed. Each switching test file ran alone on this 
 - The twelve passing files joined the daemon gate list (371 files). Run together with `carry.test.ts`, the thirteen passed 177 tests on Windows.
 - `carry-files.test.ts` and `claude-carry.test.ts` make symbolic links. They passed here because Developer Mode is on. This set aside the critic's rule that the gate never relies on that mode. The W1 review fixes below remove that dependency from both files.
 - No failure points at a product fault on Windows. Every failure is a POSIX fixture, a case sensitive file system or the missing Windows process check.
-- `owner.test.ts`, `auto-continue-owner.test.ts` and `preflight-owner.test.ts` are the only tests that run the whole switch through a real daemon and real owners, and none of them can run on Windows yet. So the full stop, adopt and resume sequence has still not run on Windows.
+- `owner.test.ts`, `auto-continue-owner.test.ts` and `preflight-owner.test.ts` are the only tests that run the whole switch through a real daemon and real owners, and none of them can run on Windows yet. So the full stop, adopt and resume sequence has still not run on Windows. (W9 below runs `owner.test.ts` and `auto-continue-owner.test.ts` on Windows, and W2 ran `preflight-owner.test.ts`.)
 - In the WSL clone the same nineteen files passed, 219 tests.
 - Afterwards no test process was left running on either system.
 
@@ -245,7 +245,7 @@ Not tested:
 
 - A real `claude` on Windows with real background work: Bash tool children, a subagent, MCP servers started through `cmd /c npx` or through a `.cmd` shim. A server the configured command does not match is listed as a process, which blocks automatic continue rather than allowing it.
 - Which shell a real Windows `claude` starts the status line through. Recognition of the encoded form inside `cmd` and as PowerShell's own command line is shown with synthetic command lines only.
-- A real usage limit on Windows, so automatic continue acting end to end. `auto-continue-owner.test.ts` and `owner.test.ts` still cannot run here (class B in the W1 table).
+- A real usage limit on Windows. Automatic continue acting end to end with a fake `claude` is covered by W9 below.
 - The 8 s bound against a real slow worker. It is shown with fake timers only.
 - A recycled terminal pid on a real host. Where the ConPTY helper runs it holds each PTY root open, so the pid cannot be reused while the terminal lives. Without the helper a root that exited and was reused before the owner noticed is still taken for the terminal.
 - The dialog in a browser. Its wording did not change.
@@ -265,7 +265,7 @@ Not tested:
 
 - A real orphan on a terminal's own console. Node ends a non-detached child when its parent exits, so the real-owner case uses a detached one, which is off the console: it shows the rule failing closed on the real table, not that the stop would have ended that process.
 - How often the orphan rule refuses on a machine running real Claude sessions for hours. The figure above is this machine's table at one moment.
-- Automatic continue on Windows end to end. It was held off until W3 and W4, and W4 below turns it on.
+- Automatic continue on Windows end to end. It was held off until W3 and W4, and W4 below turns it on. W9 runs it end to end with a fake `claude`.
 - The exact console members of a terminal. Reading them through the owner's ConPTY helper would replace the orphan rule, but needs a runtime protocol change. (W8 below reads them through the daemon's own helper instead, with no protocol change, and keeps the orphan rule only as the fallback.)
 
 ### W3: a switch never leaves the session stopped
@@ -283,10 +283,10 @@ Runs: on Windows typecheck, lint and build exit 0, and the nine gated files touc
 Not tested:
 
 - A real junction still busy after a real `claude` stops (an antivirus scanner or indexer), so whether 4.5 s is enough on the owner's machine. Busy and unlinkable are injected.
-- A real resume on the second account from the shared junction store, and a real resume on the first account after a refused switch. The launches are fakes.
+- A resume with a real `claude` on the second account from the shared junction store, and on the first account after a refused switch. W9 runs both through a real daemon and real owners on Windows, with a fake `claude`.
 - A failed or uncertain launch on the other account is still left there, stopped, for an explicit Resume, as before. W4 is to refuse a continue message `cmd.exe` would refuse before the stop, which is that path's likeliest cause on Windows.
-- `owner.test.ts` and `auto-continue-owner.test.ts`, the only switch tests through a real daemon and real owners, still cannot run on Windows (class B in the W1 table). They passed in the WSL clone.
-- No Windows end-to-end file covers a switch.
+- `owner.test.ts` and `auto-continue-owner.test.ts`, the only switch tests through a real daemon and real owners, could not run on Windows here (class B in the W1 table). W9 makes them run there.
+- No Windows end-to-end file covered a switch here. W9's `owner.test.ts` and `auto-continue-owner.test.ts` now do, with real owners and a fake `claude`.
 
 ### W3 review fixes
 
@@ -350,7 +350,7 @@ Not tested:
 
 - A runtime owner started by the logon task or the supervisor, in another session or window station than the daemon. `AttachConsole` across those was not run, and if it fails the check falls back to the orphan rule.
 - A real `claude` on the console. The real-owner case uses Node's REPL.
-- Automatic continue on Windows. `WINDOWS_AUTO_SWITCH` stayed off here. W4 removed it, and its tests use fakes.
+- Automatic continue on Windows. `WINDOWS_AUTO_SWITCH` stayed off here. W4 removed it, and W9 runs it through a real daemon with a fake `claude`.
 - The Windows end-to-end archives were not rebuilt, because no end-to-end file covers the check.
 - A helper that never answers a `console` or `members` request: the request is bounded and then counts as no answer, but its line stays pending in the helper until it does answer, as for the existing `track` request.
 
@@ -394,7 +394,7 @@ Refusals that can still happen after the stop on Windows:
 Not tested:
 
 - A real `claude` resolved through a real npm `.cmd` shim or a real `.exe` install. The binaries are temporary fixtures.
-- A real switch on Windows through a real daemon and real owners, so whether a memory or ConPTY refusal after the intent occurs in practice.
+- Whether a memory or ConPTY refusal after the intent occurs in practice. W9 runs real switches on Windows through a real daemon and real owners, and saw none.
 - How a memory admission refusal after `runtimes.prepare` is seen by the check for a launch that may have run. It was read, not run.
 
 ### W4 review fixes
@@ -408,12 +408,52 @@ Not tested:
 
 - Two real windows on two real hosts sharing one local sync store. The engine's wiring of the helper into its TanStack mutation was read and typechecked, not run in a browser with a refusing host.
 
+### W9: the whole switch on Windows through a real daemon and real owners
+
+The four switching files that could not run on Windows (class B in the W1 table) now run there, and `shared-links.test.ts` skips its three case tests on win32 with the reason written in the file. On Linux and macOS no assertion changed.
+
+- The fake `claude` is Node behind a `claude.cmd`. `writeFakeExecutable` writes it as an npm shim, which the daemon and the owner unwrap into `node`, or with `form: 'batch'` as a plain batch file that runs through cmd.exe. A one-line batch file looks like an npm shim and is unwrapped, so the batch form has `@echo off` and a `rem` line. A new `fake-executable.test.ts` case failed first twice (the form was ignored, then the one-line file was unwrapped) and passes now.
+- `liveMigration` on Windows starts the test daemon under the job host with breakaway allowed, as `runtime/windows-daemon.test.ts` does, with a PATH of the fake's folder, Node's folder, System32 and the folder of `git.exe`. It stops each owner through its pipe and the daemon through its standard input, and ends one by pid only when the process table shows that pid running a command line that names the test's runtime or home. The accounts' folders are now where Puddle makes them (`accountConfigDir`) on every host, because a Windows switch first probes for a junction and refuses for a folder Puddle did not make.
+- The continue adapter starts the fake `claude` itself on Windows, with the arguments the owner built, so the continue message reaches the fake through the real launch.
+- Lines typed into a terminal go through `fixtureLine`. The background job in `owner.test.ts` is a hidden Node child on Windows that ends once a stop file exists.
+
+A product fault on Windows came out of this, and is fixed test first. When `claude` resolves to a batch file that is not an npm shim, the agent terminal's root is the `cmd.exe /d /s /c "..."` the launch makes, and the agent runs below it. The check before a switch listed the agent itself as background work. Seen through the real daemon, the review answered `{"busy":false,"processes":[{"term":"agent","command":"node \"C:/.../bin/claude.mjs\" -i","kind":"process"}],"reason":null}`, so automatic continue recorded every such switch as `blocked` and never switched, and the dialog always listed the agent. For an agent session whose agent terminal has such a root, the root's direct children are now the agent: they are not listed, on the table or on the console, and the walk lists what they started. Two new `preflight.test.ts` cases failed first, with the agent listed (from the table, and when its console names it too). Two more show that a batch file in a shell terminal, and the agent terminal of a terminal session, are still walked from their roots. The second passed against the old code, and the first was not run against it. The batch case in `auto-continue-owner.test.ts` failed first with the attempt `blocked`, and passes now.
+
+Proofs added through the real daemon and real owners on Windows:
+
+- `owner.test.ts`: the stop, adoption and resume on the other account, and the review refusing a stale fingerprint once a long-lived job starts, then switching. A new Windows-only case types a line whose `cmd.exe` starts a console programme on the terminal's console and is then ended by the handle the REPL holds. The review lists the programme by name, from the console reading, with no `cmd`, and the switch with that review answers 200 and moves the session.
+- `auto-continue-owner.test.ts`: a turn that fails at its usage limit switches the session by itself. Both accounts' `projects/<key>` are junctions to the one store, the resume on the target finds the conversation there (the fixture throws when it cannot), and the fake received `--resume <ref> <message>` exactly as typed. Two new cases carry a message with spaces, double and single quotes and accents (`café déjà vu`), and on Windows one through a batch `claude.cmd` with single quotes, brackets, `&` and accents, since cmd.exe cannot carry `"`, `%` or `!`. A new Windows-only case holds the target's real store folder as a hidden Node process's working directory: the switch answers 409 "... continues on the original account", the daemon logs the store in use, and a new owner resumes the session on the source, which still sees the conversation.
+- `limit.test.ts`: a new Windows-only case classifies a hook limit when `claude` is a batch file.
+
+Each file alone on this Windows 11 machine, three times, then once in the WSL clone:
+
+| file | Windows, three runs | WSL |
+| --- | --- | --- |
+| `agents/accounts/shared-links.test.ts` | 13 passed, 3 skipped, each run | 16 passed |
+| `runtime/execution/limit.test.ts` | 7 passed, each run (6 to 7 s) | 6 passed, 1 skipped |
+| `sessions/migration/auto-continue.test.ts` | 15 passed, each run (7 to 11 s) | 15 passed |
+| `sessions/migration/owner.test.ts` | 3 passed, each run (47 to 49 s) | 2 passed, 1 skipped |
+| `sessions/migration/auto-continue-owner.test.ts` | 5 passed, each run (54 to 57 s) | 3 passed, 2 skipped |
+| `sessions/migration/preflight.test.ts` | 47 passed | 47 passed |
+| `agents/fake-executable.test.ts` | 2 passed | 2 passed |
+
+The five files joined the daemon gate list, now 384 files. The importers of the changed modules passed on Windows: 12 files with 197 tests (2 skipped) and 6 files with 30 tests. In the WSL clone the migration importers and the daemon POSIX invariance files passed 118 tests (2 skipped), and the CLI `posix-invariance` test passed with no snapshot change. Typecheck, lint and build exit 0 on Windows, and typecheck and lint exit 0 in the WSL clone. No wire shape or protocol changed.
+
+The Windows skips: the three `shared-links` case tests (NTFS folds names that differ only in case). Off Windows: the console programme case (POSIX re-parents an orphan to init and a hang-up does not end it), the busy store case (POSIX removes a folder that is a working directory, and links never wait on a busy store), and the two batch file cases (no batch files).
+
+Not tested:
+
+- A real `claude`, or a real npm or `.exe` install of it. The fakes are Node scripts behind `claude.cmd`.
+- A store held busy by a real antivirus scanner or indexer. The busy store here is a working directory, held through all six attempts. A store that frees part way is shown with injected refusals only (W3).
+- The busy waits are the daemon's own 4.5 s of real time, which a test through a real daemon process cannot inject.
+- A runtime owner started by the logon task or the supervisor. The test daemon starts owners as detached children inside its job host.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
 - Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
-- Tests that `chat-mode` added are on the Windows gate lists where a file was already listed, plus `limit-owner.test.ts`, the migration carry and chat project route tests, the twelve switching files of W1 and `preflight-owner.test.ts` since W2. The rest of its daemon, CLI and web tests have not been run on Windows. Of the switching files, `shared-links`, `runtime/execution/limit`, `auto-continue`, `auto-continue-owner` and `owner` fail there, for the reasons in the W1 table.
-- The whole switch (stop, adopt the conversation store, resume on the other account) has not run on Windows through a real daemon and real owners. Only its parts with injected platforms and fakes have.
+- Tests that `chat-mode` added are on the Windows gate lists where a file was already listed, plus `limit-owner.test.ts`, the migration carry and chat project route tests, the twelve switching files of W1, `preflight-owner.test.ts` since W2, and since W9 `shared-links` (its three case tests skipped on Windows), `runtime/execution/limit`, `auto-continue`, `auto-continue-owner` and `owner`. The rest of its daemon, CLI and web tests have not been run on Windows.
+- The whole switch (stop, adopt the conversation store, resume on the other account) has run on Windows through a real daemon and real owners only with a fake `claude` (W9). A real `claude` and a real signed-in account have not.
 - The permission card is off on every host until a version of `claude` is checked (`CLAUDE_PROMPT_HOOKS_FROM` is null), and on Windows its hooks would also need a shell other than `/bin/sh`.
 - A model or effort change by restart lists no processes. It goes through `GET /runtime` and `POST /runtime/restart` in `sessions/runtime/`, which starts no process, so the Windows process check does not limit it. It has not been run on Windows.
 - Remote access is not built for Windows hosts. On a local Windows host the CLI answers `not_installed` before it runs any command, so no connector probe runs, and Settings shows "Daemon upgrade required", which no upgrade changes.
