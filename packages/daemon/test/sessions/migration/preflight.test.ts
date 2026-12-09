@@ -736,6 +736,56 @@ describe('migration preflight on a Windows host', () => {
       expect(preflight.processes?.map(({ pid }) => pid)).toEqual([4104, 4201]);
     });
 
+    /**
+     * A batch file that starts a helper with `start /b` before the agent:
+     * cmd.exe runs one line at a time, so the agent it waits on is its
+     * newest child and the helper, which the stop ends too, is listed.
+     */
+    const withHelper = (helperBornSecondsAgo: number | null) => {
+      const f = launched();
+      const helper = windowsProcess(
+        4105,
+        4100,
+        'node.exe',
+        'node.exe sync-helper.js',
+        helperBornSecondsAgo === null ? null : READ - helperBornSecondsAgo * 1000,
+        NODE_IMAGE,
+      );
+      f.setList([...f.table, helper]);
+      return f;
+    };
+
+    it('lists a helper the batch file started before the agent', async () => {
+      const preflight = await withHelper(600).compute();
+      expect(preflight.reason).toBeNull();
+      expect(preflight.processes?.map(({ pid }) => pid)).toEqual([4104, 4105, 4201]);
+      expect(preflight.processes?.[1]).toMatchObject({ command: 'node sync-helper.js' });
+    });
+
+    it('lists the helper when it is on the console too', async () => {
+      const consoles = vi.fn(
+        async () =>
+          new Map([
+            [
+              4100,
+              [
+                { pid: 4101, createdAtMs: READ - 599_000 },
+                { pid: 4105, createdAtMs: READ - 600_000 },
+              ],
+            ],
+            [4200, []],
+          ]),
+      );
+      const preflight = await withHelper(600).compute({ consoles });
+      expect(preflight.processes?.map(({ pid }) => pid)).toEqual([4104, 4105, 4201]);
+    });
+
+    it('leaves no child out when it cannot tell which one is the agent', async () => {
+      // Windows withholds the helper's creation time: both children are listed.
+      const preflight = await withHelper(null).compute();
+      expect(preflight.processes?.map(({ pid }) => pid)).toEqual([4101, 4104, 4105, 4201]);
+    });
+
     it('still lists what a batch file in a shell terminal runs', async () => {
       const f = launched();
       // Only the agent terminal's root stands in for the agent.

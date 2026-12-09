@@ -211,12 +211,6 @@ function defaultReader(platform: NodeJS.Platform): () => Promise<ProcessTable> {
 }
 
 /**
- * Whether a terminal's root row can be the process the owner reported. A
- * Windows row must have been created no later than the owner's state was
- * read, or its pid now names another process. A `ps` row has no creation
- * time, and POSIX keeps the pid of an unreaped child, so it is trusted.
- */
-/**
  * A Windows root that is the `%ComSpec% /d /s /c "..."` line the launch makes
  * for a batch file. The command is the image name and the rest of its line.
  */
@@ -224,6 +218,28 @@ function batchRoot(command: string): boolean {
   return /^cmd \/d \/s \/c "/i.test(command);
 }
 
+/**
+ * Which of a batch root's direct children is the agent. cmd.exe runs a batch
+ * file one line at a time and waits for each command that is not `start`ed,
+ * so the command it is waiting on, the agent, is the newest child it started.
+ * Anything older (a `start /b` helper the batch file ran first) is work the
+ * stop ends. Null when that cannot be told (a creation time Windows withholds,
+ * or two children created in the same millisecond): then no child is taken
+ * for the agent and all of them are listed.
+ */
+function batchAgent(children: readonly ProcessRow[]): ProcessRow | null {
+  if (children.length <= 1) return children[0] ?? null;
+  if (children.some((child) => child.createdAtMs == null)) return null;
+  const newest = [...children].sort((a, b) => b.createdAtMs! - a.createdAtMs!);
+  return newest[0]!.createdAtMs === newest[1]!.createdAtMs ? null : newest[0]!;
+}
+
+/**
+ * Whether a terminal's root row can be the process the owner reported. A
+ * Windows row must have been created no later than the owner's state was
+ * read, or its pid now names another process. A `ps` row has no creation
+ * time, and POSIX keeps the pid of an unreaped child, so it is trusted.
+ */
 function rootHolds(row: ProcessRow, stateReadAtMs: number): boolean {
   if (row.createdAtMs === undefined) return true;
   return row.createdAtMs !== null && row.createdAtMs <= stateReadAtMs + CLOCK_SLACK_MS;
@@ -304,7 +320,7 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
     if (!rootRow || !rootHolds(rootRow, stateReadAtMs)) return { reason: 'inspection_failed' };
     seen.add(root.pid!);
     // An agent started from a batch file runs below the cmd.exe that runs it
-    // (`viaCmd` in windows-spawn.ts): that child is the agent, not work.
+    // (`viaCmd` in windows-spawn.ts): that one child is the agent, not work.
     let tops = below(rootRow);
     if (
       platform === 'win32' &&
@@ -312,8 +328,11 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
       root.term === 'agent' &&
       batchRoot(rootRow.command)
     ) {
-      for (const agent of tops) seen.add(agent.pid);
-      tops = tops.flatMap(below);
+      const agent = batchAgent(tops);
+      if (agent) {
+        seen.add(agent.pid);
+        tops = tops.flatMap((child) => (child === agent ? below(agent) : [child]));
+      }
     }
     // Its descendants, and what else is on its console (an orphan whose
     // launcher exited), with what those started.
