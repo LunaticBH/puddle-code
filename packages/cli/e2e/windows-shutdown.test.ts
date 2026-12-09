@@ -34,10 +34,11 @@ import { probeHostPipe } from '../src/lib/installation/windows/pipes.js';
 import { findFreePort } from '../src/lib/transport/net.js';
 import {
   endJobHostRun,
+  builtCliProcesses,
   endProcesses,
   finishJobHostRun,
   jobHostLeftovers,
-  recordedFrontend,
+  recordedFrontends,
   startUnderJobHost,
   type JobHostRun,
 } from './helpers/windows-runs.js';
@@ -67,11 +68,15 @@ import { compileConptyHelper } from '../../daemon/scripts/build-conpty-helper.mj
  * `stopWindowsSupervisor`, which asks the supervisor to shut down and, after its grace, ends it
  * by pid only when its command line names this scratch home. A command still running is ended
  * with its whole tree: the job host by the handle the test holds, its CLI and their
- * descendants by pid and creation time from one process table. Last, it lists what is left:
- * anything naming the scratch directory, anything still below a job host the test started, and
- * the frontend the launcher record names when its command line names this build's CLI. It
- * ends each by pid and creation time, then asserts the list was empty, so a failed run leaves
- * nothing behind and still fails.
+ * descendants by pid and creation time from one process table. The launcher record is read
+ * again after that: a frontend a refresh brought up late is stopped through Puddle as well.
+ * Last, it lists what is left: anything naming the scratch directory, anything still below a
+ * job host the test started, every frontend a launcher record named when its command line
+ * names this build's CLI, and any process of this build's CLI started since the suite began (a
+ * detached refresh and its frontend, whose parents have exited). It ends each by pid and
+ * creation time. When anything was left, it stops through Puddle and lists once more, since an
+ * ended frontend may have started a supervisor late. Then it asserts both lists were empty, so
+ * a failed run leaves nothing behind and still fails.
  *
  * Besides the processes Shut down concerns, the test runs hidden and read-only: Windows
  * PowerShell for the process table (a `Win32_Process` CIM read, the shared worker of
@@ -115,8 +120,11 @@ describe.runIf(windows)('Shut down on this Windows machine', () => {
   const runs: JobHostRun[] = [];
   /** Set when teardown begins: no test step starts a command after it. */
   let aborted = false;
+  /** Before anything of this suite started: what runs this build's CLI since then is its own. */
+  let suiteStartedAtMs = Date.now();
 
   beforeAll(() => {
+    suiteStartedAtMs = Date.now();
     const found = developmentZip();
     if (found === undefined || !existsSync(cli))
       throw new Error(
@@ -135,16 +143,18 @@ describe.runIf(windows)('Shut down on this Windows machine', () => {
     }) as string;
   }, 120_000);
 
-  // Teardown's bounded waits add up to about 250 s at worst: `kill --all` 30 s, the supervisor
-  // status 5 s, `stop-runtime` 20 s per running owner (one here), `stop-daemon` 30 s,
-  // stopWindowsSupervisor 36 s (its 30 s grace, 5 s after ending it, a 1 s status), the task
+  // Teardown's bounded waits add up to about 480 s at worst, only after a failure. One pass
+  // through Puddle takes at most about 121 s: `kill --all` 30 s, the supervisor status 5 s,
+  // `stop-runtime` 20 s per running owner (one here), `stop-daemon` 30 s and
+  // stopWindowsSupervisor 36 s (its 30 s grace, 5 s after ending it, a 1 s status). There are at
+  // most three passes (a frontend a refresh brought up late, then anything left), plus the task
   // query 30 s, up to 10 s per command still running (a handful) and the process table reads.
   afterAll(async () => {
     aborted = true;
     if (home === undefined) return;
     await teardown();
     rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  }, 360_000);
+  }, 540_000);
 
   /** Nothing of this run's agent session or profile: the home, a fake profile and git. */
   function environment(): NodeJS.ProcessEnv {
@@ -278,25 +288,58 @@ describe.runIf(windows)('Shut down on this Windows machine', () => {
 
   /** What is left of this run, stopped through Puddle first and only then by proven identity. */
   async function teardown(): Promise<void> {
-    const recorded = record();
-    if (recorded !== null && isPidAlive(recorded.pid, 'win32'))
-      await finishJobHostRun(start(['kill', '--all']), 30_000);
-    // Only when a step above failed does a supervisor still answer here.
-    const status = await supervisorRequest(home, 'runtimes', { timeoutMs: 5000 });
-    if (status.kind === 'proven' && status.reply.t === 'supervisor') {
-      for (const runtime of status.reply.runtimes ?? []) {
-        if (runtime.state === 'running' || runtime.state === 'starting')
-          await supervisorRequest(home, 'stop-runtime', {
-            runtimeId: runtime.runtime_id,
-            timeoutMs: 20_000,
-          }).catch(() => {});
+    // Every frontend a launcher record named during teardown, and the pids `kill --all` was
+    // already run for. A refresh still starting a frontend writes a newer record later.
+    const records: { pid: number }[] = [];
+    const killed = new Set<number>();
+    const remember = () => {
+      const recorded = record();
+      if (recorded !== null && !records.some((entry) => entry.pid === recorded.pid))
+        records.push(recorded);
+      return recorded;
+    };
+    const stopThroughPuddle = async () => {
+      const recorded = remember();
+      if (recorded !== null && !killed.has(recorded.pid) && isPidAlive(recorded.pid, 'win32')) {
+        killed.add(recorded.pid);
+        await finishJobHostRun(start(['kill', '--all']), 30_000);
       }
-    }
-    // Whatever the gate above found: a supervisor that did not answer in time may still run.
-    await supervisorServiceRequest(home, 'stop-daemon', { timeoutMs: 30_000 }).catch(() => {});
-    await stopWindowsSupervisor(home, { graceMs: 30_000 }).catch(() => {});
-    const started = runs.splice(0);
-    for (const run of started) await endJobHostRun(run);
+      // Only when a step above failed does a supervisor still answer here.
+      const status = await supervisorRequest(home, 'runtimes', { timeoutMs: 5000 });
+      if (status.kind === 'proven' && status.reply.t === 'supervisor') {
+        for (const runtime of status.reply.runtimes ?? []) {
+          if (runtime.state === 'running' || runtime.state === 'starting')
+            await supervisorRequest(home, 'stop-runtime', {
+              runtimeId: runtime.runtime_id,
+              timeoutMs: 20_000,
+            }).catch(() => {});
+        }
+      }
+      // Whatever the gate above found: a supervisor that did not answer in time may still run.
+      await supervisorServiceRequest(home, 'stop-daemon', { timeoutMs: 30_000 }).catch(() => {});
+      await stopWindowsSupervisor(home, { graceMs: 30_000 }).catch(() => {});
+    };
+    const started: JobHostRun[] = [];
+    const endRuns = async () => {
+      const now = runs.splice(0);
+      started.push(...now);
+      for (const run of now) await endJobHostRun(run);
+    };
+    // What is left: anything naming the scratch directory, anything still below a job host the
+    // test started, every frontend a launcher record named, and any process of this build's CLI
+    // started since the suite began (a detached refresh and the frontend it starts, whose
+    // parents have exited, are below no job host and name no scratch path).
+    const leftovers = async () => {
+      remember();
+      const table = await listWindowsProcesses({ fresh: true });
+      return jobHostLeftovers(table, scratch, started, [
+        ...recordedFrontends(table, records, cli),
+        ...builtCliProcesses(table, cli, suiteStartedAtMs),
+      ]);
+    };
+
+    await stopThroughPuddle();
+    await endRuns();
     // The session seam must never have registered this home's logon task.
     // Read-only: Get-ScheduledTask lists, it never creates or changes one.
     const taskName = supervisorTaskName(home);
@@ -319,16 +362,31 @@ describe.runIf(windows)('Shut down on this Windows machine', () => {
       ({ stdout }) => stdout.trim(),
       (error: unknown) => `(the task query failed: ${String(error)})`,
     );
-    // What is left: anything naming the scratch directory, anything still below a job host the
-    // test started, and the frontend the launcher record names.
-    const table = await listWindowsProcesses({ fresh: true });
-    const left = jobHostLeftovers(table, scratch, started, recordedFrontend(table, recorded, cli));
+    // A frontend a refresh was still bringing up may have written its record since: stop it
+    // through Puddle too, before anything is ended by identity.
+    const newer = remember();
+    if (newer !== null && !killed.has(newer.pid) && isPidAlive(newer.pid, 'win32'))
+      await stopThroughPuddle();
+    await endRuns();
+    const left = await leftovers();
     await endProcesses(left);
+    // Once more when anything was left: a frontend ended just now may have started a supervisor
+    // and a daemon after the stops above.
+    const again: typeof left = [];
+    if (left.length > 0) {
+      await stopThroughPuddle();
+      await endRuns();
+      const seen = new Set(left.map((entry) => `${entry.pid}@${entry.createdAtMs}`));
+      again.push(
+        ...(await leftovers()).filter((entry) => !seen.has(`${entry.pid}@${entry.createdAtMs}`)),
+      );
+      await endProcesses(again);
+    }
     // Anything a test step started while teardown ran, once more.
-    for (const run of runs.splice(0)) await endJobHostRun(run);
-    expect(left.map((entry) => `${entry.name} ${entry.pid} ${entry.commandLine ?? ''}`)).toEqual(
-      [],
-    );
+    await endRuns();
+    expect(
+      [...left, ...again].map((entry) => `${entry.name} ${entry.pid} ${entry.commandLine ?? ''}`),
+    ).toEqual([]);
     expect(tasks, `a scheduled task named ${taskName}`).toBe('0');
   }
 

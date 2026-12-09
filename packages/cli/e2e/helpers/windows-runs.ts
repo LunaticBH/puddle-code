@@ -130,12 +130,38 @@ export async function endProcesses(entries: readonly WindowsProcess[]): Promise<
     }).catch(() => {});
 }
 
-/** The process a launcher record names, when its command line names this build's CLI. */
-export function recordedFrontend(
+/** A path or command line in one spelling: lower case, backslashes. */
+const spelling = (text: string) => text.toLowerCase().replaceAll('/', '\\');
+
+const namesCli = (entry: WindowsProcess, cli: string) =>
+  entry.commandLine !== null && spelling(entry.commandLine).includes(spelling(cli));
+
+/** The processes launcher records named, each once, when its command line names this build's CLI. */
+export function recordedFrontends(
   table: readonly WindowsProcess[],
-  recorded: { pid: number } | null,
+  recorded: readonly ({ pid: number } | null)[],
   cli: string,
 ): WindowsProcess[] {
-  const entry = recorded && table.find((candidate) => candidate.pid === recorded.pid);
-  return entry?.commandLine?.toLowerCase().includes(cli.toLowerCase()) ? [entry] : [];
+  const pids = new Set(recorded.flatMap((entry) => (entry === null ? [] : [entry.pid])));
+  return table.filter((entry) => pids.has(entry.pid) && namesCli(entry, cli));
+}
+
+/**
+ * Every process running this build's CLI that started at or after `sinceMs`. The owner never
+ * runs a worktree's built CLI, so these are the run's own. They catch what no job host tree
+ * reaches: a detached `refresh` and the frontend it starts, whose parents have exited, and
+ * whose command lines name the built CLI but not the scratch home.
+ */
+export function builtCliProcesses(
+  table: readonly WindowsProcess[],
+  cli: string,
+  sinceMs: number,
+): WindowsProcess[] {
+  return table.filter(
+    (entry) =>
+      entry.pid !== process.pid &&
+      entry.createdAtMs !== null &&
+      entry.createdAtMs >= sinceMs &&
+      namesCli(entry, cli),
+  );
 }
