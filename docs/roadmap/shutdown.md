@@ -229,16 +229,21 @@ Survivor wording:
   Each attempt has its own restore-connector state, so a second shut down restores again.
 - Sessions stay exited. He resumes the ones he wants from the sidebar. Agent conversations reopen at their prompt, and the turn lost mid-turn is not replayed. Automatic resumption after a shut down is not built (open question 1).
 
-### 2.9 Windows (note for the `windows-native` branch)
+### 2.9 Windows
 
-The same engine applies. The Windows port must supply:
-- Service stops through the supervisor verbs stop-connector and stop-daemon, not SIGTERM, with the supervisor's stopped reply plus the daemon-controller claim as proof (on `windows-native`: packages/shared/src/api/connection/supervisor-control.ts:138-171). Exit 0 is never restarted (on `windows-native`: docs/acceptance/windows-native.md:2885-2893).
-- Owner stops through the ordinary reviewed runtime stop. stop-runtime is not used, because it ends by handle after 20 s.
-- --inspect-shutdown and --stop-services through the Windows helper with the same per-attempt journal.
-- Connector restore through start-connector after --start-daemon, under the same boot-identity rule.
-- Supervision reported as 'windows' in the review enum, a minor addition when it lands.
-- The discovery backoff fix of P1 must land there too, because sequential stops end in runtime_stop_unconfirmed (on `windows-native`: docs/acceptance/windows-native.md:856-861). The logic is shared (packages/daemon/src/runtime/transport/connections.ts:86-103,175-183).
-- Removal stays refused on win32 and is unrelated.
+Corrected 2026-12-08, as built in P5a to P5c (application 28.64). The first draft of this section asked for a `windows` value in the review enum, a connector restore through `start-connector` and a running supervisor afterwards. None of those was built, for the reasons in Deviations.
+
+The same engine applies, on a local Windows home only. SSH to a Windows host is refused.
+- Owner stops go through the ordinary reviewed runtime stop. `stop-runtime` is never used, because it ends by handle after 20 s.
+- Service stops go through the supervisor's own verbs, journalled in a format 2 journal before each send: `stop-connector` when the supervisor parents the connector, `stop-daemon` with the supervisor's stopped reply, the free controller claim and the absent host pipe as proof, then `stop-supervisor`, the supervisor's own `shutdown`, proven by its pid and creation time ending and its pipe going absent. A lost reply is observed and never sent again.
+- The supervisor exits too, so nothing of Puddle stays running. On a task home the logon task is left as it is and starts Puddle at the next sign-in. On a detached home nothing starts it until the owner opens Puddle or presses Start Puddle.
+- There is no connector restore on Windows. The supervisor starts its connector from its marker when it starts.
+- The daemon's review enum is unchanged and reports the supervisor as `unknown`. The helper result carries `windows_task` or `windows_detached`, which the CLI copies into the frontend-only `windows_start` (`sign_in` or `launch`).
+- A supervisor that does not exit after the daemon stopped gives `incomplete` with the daemon in `stopped`. The dialog says so, kills nothing and offers Start Puddle.
+- The dialog says that programs an agent opened in their own window or in the background may keep running, because Puddle puts no session in a job object and its console reap ends only what is attached to the session's console.
+- Removal is unrelated.
+
+These five decisions were not made by the owner, and each can be overruled: the review enum stays unchanged, the supervisor exits, there is no connector journal entry or restore, the logon task is left alone, and the dialog keeps the note about programs outside the console.
 
 ## 3. Work packages
 
@@ -302,7 +307,7 @@ Documentation, same commit: SPEC sections 10, 12 and 6. CHANGELOG Frontend Added
 - --start-daemon learns to start a nohup daemon (inspectHostServiceManager throws on these hosts, packages/daemon/src/host/supervision/inspection.ts:20-25).
 - Then the entries are shown on these hosts.
 
-**P5. Windows, on the windows-native branch, as in 2.9.**
+**P5. Windows, as in 2.9. Built as P5a (the helper verbs), P5b (the CLI) and P5c (the web, the end-to-end test and the documents).**
 
 ## 4. Decisions
 
@@ -498,3 +503,9 @@ DELIBERATELY NOT - HostRuntimeRemoval.apply. It throws on any blocker or invento
 - 2026-12-08, P5b: the review cannot tell a connector the supervisor parents from one another process serves: the helper reports both `running`. The engine shows the Remote access step only when the helper planned `stop-connector`. P5c's description ("and remote access" only with that step) needs that fact in the review, which is not on the wire yet.
 - 2026-12-08, P5b: SSH to a Windows host is refused by the platform in the daemon's `GET /api/host`, read through the tunnel before the marker, once the tunnel exists. A failed read keeps the marker read and is asked again, so other SSH hosts behave as before.
 - 2026-12-08, P5b: a review whose helper cannot be read turns a Windows `daemon_stop` into `unsupported`, because only the helper says what starts Puddle again. Other hosts keep their unrefined review, as before.
+- 2026-12-08, P5c: section 2.9 now describes what was built, dated, and lists its five decisions as overrulable.
+- 2026-12-08, P5c: the CLI review shows a running connector the Windows supervisor will not stop (no `stop-connector` planned) as `unknown`, not `running`, so the dialog never lists it under what stops and its description names remote access only when the step exists. No wire shape changed: `unknown` was already a value. This answers the P5b note that the fact was not on the wire.
+- 2026-12-08, P5c: an incomplete Windows result with the daemon stopped offers Start Puddle instead of "Shut down again", since a review there could only wait for a daemon that is not running, and the window shows the stopped strip after Close. When `stop-connector` finished, the result adds "Remote access stays off until Puddle's background supervisor next starts."
+- 2026-12-08, P5c: the afterwards block reserves the longest line for its own host kind (the systemd line elsewhere, the Windows sign-in line on Windows), so the Windows dialog keeps its final height while the review arrives. The Windows dialog is 700 px tall against 658 px for the others.
+- 2026-12-08, P5c: the web offers `windows` only from 28.64, as the CLI already did, so an older daemon answered by a newer frontend never shows the entry.
+- 2026-12-08, P5c: the supervisor-left line is not a progress value. The web reads it from `incomplete` with the daemon in `stopped` on a Windows attempt, as the P5b note proposed, and no `supervisor` item was added to the wire.

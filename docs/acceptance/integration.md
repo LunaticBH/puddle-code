@@ -27,7 +27,7 @@ Both lines had taken the same application protocol numbers. No release was publi
 - Calls that start a process in code that came from `chat-mode` now pass `windowsHide`, so nothing opens a window on a Windows desktop.
 - A continue prompt is checked against the Windows command line limit before anything is stopped.
 - Replacing an agent's JSON file retries a busy Windows rename three times, 50 ms apart.
-- Shut down answers `unsupported` on a Windows host, and its helper refuses to run there. The entry is therefore hidden on Windows until its Windows part is built.
+- Shut down answers `unsupported` on a Windows host, and its helper refuses to run there. The entry was therefore hidden on Windows until its Windows part was built. Since P5 (2026-12-08) a local Windows host with application 28.64 or later offers it, see `shutdown.md`.
 - The host archive build starts the agent capability probe through the launcher helper, so the Windows archive builds.
 - A new account whose label names a renamed account's kept folder gets a folder of its own on every host.
 
@@ -78,5 +78,5 @@ At `c6c4fca7`, in the WSL clone, browser checks one after another against one he
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
 - The whole Windows gate was not run again after the two test fixes. The changed files were run alone on both systems.
 - Tests that `chat-mode` added are on the Windows gate lists only where a file was already listed, plus `limit-owner.test.ts`. The rest of its daemon, CLI and web tests have not been run on Windows.
-- On a Windows host these parts of chat mode are known not to work yet: the check before Continue on answers `unsupported_platform`, the permission card needs prompt hooks that are POSIX shell scripts, a model change by restart lists processes with `ps`, the connector probe is not kept per selection because it uses `readlink`, and Shut down is hidden.
+- On a Windows host these parts of chat mode are known not to work yet: the check before Continue on answers `unsupported_platform`, the permission card needs prompt hooks that are POSIX shell scripts, a model change by restart lists processes with `ps` and the connector probe is not kept per selection because it uses `readlink`.
 - The desktop shell, a release build, macOS and the remote app were not run.

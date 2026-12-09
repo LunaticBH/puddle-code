@@ -34,6 +34,7 @@ What has not been verified or released yet is listed in
 | Session shells                          | PowerShell 7, else Windows PowerShell 5.1                                                      |
 | Daemon autostart and crash restart      | Supported: a per-user logon task starts a resident supervisor                                  |
 | Remote access connector                 | Supported locally and over SSH; the supervisor runs it                                         |
+| Shut down Puddle                        | Local host only (application 28.64+), refused over SSH                                         |
 | Desktop app                             | Supported (NSIS per-user installers, x64 and arm64)                                            |
 | Standalone CLI installer                | `install.ps1`                                                                                  |
 | Architectures                           | Native x64 and arm64 assets, chosen by the operating system's architecture                     |
@@ -397,6 +398,21 @@ install/upgrade desktop` runs them silently and `puddle remove desktop` runs the
     (stage 4). The detached frontend and the detached test owners
     keep `detached`: a child that is not detached joins libuv's kill-on-close job and would end with its launcher. Tests are held
     to a baseline that only goes down (`scripts/lib/windows-hide/test-baseline.json`).
+
+## Shut down
+
+Settings → Host, the command palette and the host menu offer Shut down Puddle on a local Windows
+host with application 28.64 or later. It stops every session through the ordinary reviewed runtime
+stop, then the connector if the supervisor runs it, the daemon and the supervisor itself, each
+through the supervisor's own verbs and journalled before it is sent. Nothing is killed. Afterwards
+nothing of Puddle runs. The logon task is left installed, so on a task home Puddle starts again at
+the next Windows sign-in. On a home started without the task, nothing starts it until Puddle is
+opened or Start Puddle is chosen. Programs an agent opened in their own window or in the background
+may keep running, because Puddle puts no session in a job object and the console reap ends only
+what is attached to the session's console. If the daemon stops but the supervisor does not exit,
+the dialog says so and offers Start Puddle, and signing out ends the supervisor. SSH to a Windows
+host does not offer Shut down. The design and its decisions are in `docs/roadmap/shutdown.md`
+section 2.9, and what was verified is in `docs/acceptance/shutdown.md`.
 
 ## Known limitations
 
