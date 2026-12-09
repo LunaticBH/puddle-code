@@ -192,15 +192,26 @@ export function runsManagedHelper(entry: unknown, file: string): boolean {
 }
 
 const HELPER_COMMAND =
-  /(?:^|[\s/'"])(?:puddle-hooks-v1\.sh|puddle-prompt-hooks-v1\.sh|puddle-signal\.mjs|puddle-turn\.mjs|puddle-statusline\.mjs|puddle-prompt\.mjs)(?=[\s'"]|$)/;
+  /(?:^|[\s/'"])(?:puddle-hooks-v1\.sh|puddle-hooks-v1\.mjs|puddle-prompt-hooks-v1\.sh|puddle-signal\.mjs|puddle-turn\.mjs|puddle-statusline\.mjs|puddle-prompt\.mjs)(?=[\s'"]|$)/;
+
+/** The payload of a Windows encoded-form command (windowsShellCommand), wherever it appears. */
+const ENCODED_PAYLOAD = /-EncodedCommand\s+([A-Za-z0-9+/]+={0,2})(?=[\s'"]|$)/g;
 
 /**
  * A process running Puddle's own dispatcher or one of its helpers, as an agent
  * starts them for hooks and the status line. They are short-lived and start
- * again on any account, so the migration preflight leaves them out.
+ * again on any account, so the migration preflight leaves them out. On
+ * Windows a status line whose paths need quoting runs as an encoded
+ * PowerShell command, alone or inside the shell that started it, so the
+ * helper is named only in its decoded payload.
  */
 export function isManagedHelperCommand(command: string): boolean {
-  return HELPER_COMMAND.test(command);
+  if (HELPER_COMMAND.test(command)) return true;
+  for (const [, payload] of command.matchAll(ENCODED_PAYLOAD)) {
+    const script = Buffer.from(payload!, 'base64').toString('utf16le').replaceAll('\\', '/');
+    if (HELPER_COMMAND.test(script)) return true;
+  }
+  return false;
 }
 
 /** Recognise only the old two-literal-argument managed command when migrating a status line. */

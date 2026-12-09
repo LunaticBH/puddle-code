@@ -28,8 +28,10 @@ import type { ContinueTargetSelection } from './target.js';
  *
  * It never acts on a plain screen match, waits until the limited turn has ended
  * (`waiting_input` or `exited`), and never stops anything the migration
- * preflight lists: any background command, whatever its age, a process table it
- * cannot read, or a platform without one. Each limit is decided once. The claim
+ * preflight lists: any background command, whatever its age, or a process table
+ * it cannot read in time (`ps`, or the shared Windows table). The preflight runs
+ * once per limit, after its turn has ended, never on the wait poll. Each limit
+ * is decided once. The claim
  * is written before anything acts, so a restart never repeats a switch or a
  * notice. A refusal emits one notice and leaves the session alone.
  */
@@ -336,6 +338,7 @@ const key = (row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>) =>
   `${row.runtimeId}\u0000${row.limitId}`;
 
 function blocked(preflight: MigrationPreflight): string {
+  // This daemon never answers it since Windows got its table. The enum keeps it for older hosts.
   if (preflight.reason === 'unsupported_platform')
     return 'Puddle cannot list background processes on this platform, so it does not switch by itself.';
   if (preflight.reason !== null)

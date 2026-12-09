@@ -1,11 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   migrationPreflightSchema,
   type RuntimeState,
   type Session,
   type SessionStatus,
 } from '@puddle/shared';
+import type { WindowsProcess } from '@puddle/shared/node/platform';
+import { isManagedHelperCommand } from '../../../src/agents/managed-helpers.js';
+import { windowsShellCommand } from '../../../src/agents/windows-hook-command.js';
 import type { RuntimeBinding } from '../../../src/db/stores/runtimes.js';
+import { windowsProcessRows } from '../../../src/sessions/migration/windows-processes.js';
 import {
   computeMigrationPreflight,
   matchesMcpServer,
@@ -150,22 +154,19 @@ describe('migration preflight', () => {
     expect((await f.compute()).fingerprint).toBe(original);
   });
 
-  it('cannot list processes on win32 and says so', async () => {
-    const preflight = await fixture().compute({ platform: 'win32' });
-    expect(preflight).toMatchObject({ processes: null, reason: 'unsupported_platform' });
-  });
-
-  it('gives the platform as the reason on win32 for a live session without an owner', async () => {
+  it('treats a live session without an owner on win32 as it does elsewhere', async () => {
     const f = fixture();
+    const read = vi.fn(async () => new Map<number, ProcessRow>());
     const compute = () =>
       computeMigrationPreflight(
         { session: f.session, owner: null, state: null, mcp: [] },
-        { platform: 'win32', readProcesses: async () => new Map() },
+        { platform: 'win32', readProcesses: read },
       );
-    expect(await compute()).toMatchObject({ processes: null, reason: 'unsupported_platform' });
+    expect(await compute()).toMatchObject({ processes: null, reason: 'runtime_unavailable' });
     // Nothing is live, so nothing would be stopped and no process table is needed.
     f.session.status = 'exited';
     expect(await compute()).toMatchObject({ processes: [], reason: null });
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('redacts credentials from listed commands and still fingerprints the full command', async () => {
@@ -351,5 +352,217 @@ describe('MCP server matching', () => {
     expect(matchesMcpServer('/opt/bin/mcp-server', server)).toBe(true);
     expect(matchesMcpServer('mcp-server --flag', server)).toBe(true);
     expect(matchesMcpServer('sleep mcp-server', server)).toBe(false);
+  });
+});
+
+const READ = Date.parse('2026-12-09T12:00:00.000Z');
+
+function windowsProcess(
+  pid: number,
+  ppid: number,
+  name: string,
+  commandLine: string | null,
+  createdAtMs: number | null,
+): WindowsProcess {
+  return {
+    pid,
+    ppid,
+    name,
+    command: name.replace(/\.exe$/i, '').toLowerCase(),
+    commandLine,
+    createdAtMs,
+    executablePath: null,
+  };
+}
+
+/** Claude's status line in the encoded form a user folder with a space needs. */
+const STATUS_LINE = windowsShellCommand(
+  [
+    'C:\\Users\\a b\\node.exe',
+    'C:\\Users\\a b\\.puddle\\helpers\\puddle-hooks-v1.mjs',
+    'puddle-statusline.mjs',
+  ],
+  { SystemRoot: 'C:\\Windows' },
+);
+
+function windowsFixture() {
+  const f = fixture();
+  const ago = (seconds: number) => READ - seconds * 1000;
+  const list = [
+    windowsProcess(4, 0, 'System', null, null),
+    windowsProcess(
+      4100,
+      900,
+      'node.exe',
+      '"C:\\Program Files\\nodejs\\node.exe" C:\\npm\\claude-code\\cli.js --resume ref',
+      ago(600),
+    ),
+    windowsProcess(
+      4102,
+      4100,
+      'bash.exe',
+      '"C:\\Program Files\\Git\\bin\\bash.exe" -c "npm run dev"',
+      ago(300),
+    ),
+    // The hidden console a windowless child gets is never background work.
+    windowsProcess(4103, 4102, 'conhost.exe', 'conhost.exe 0xffffffff -ForceV1', ago(300)),
+    // Older than its recorded parent: an earlier holder of pid 4102 started it.
+    windowsProcess(4140, 4102, 'node.exe', 'node.exe stale.js', ago(400)),
+    // The status line, through a shell, then PowerShell, the dispatcher and the helper.
+    windowsProcess(
+      4110,
+      4100,
+      'cmd.exe',
+      `C:\\WINDOWS\\system32\\cmd.exe /d /s /c "${STATUS_LINE}"`,
+      ago(1),
+    ),
+    windowsProcess(4111, 4110, 'powershell.exe', STATUS_LINE, ago(1)),
+    windowsProcess(
+      4112,
+      4111,
+      'node.exe',
+      '"C:\\Users\\a b\\node.exe" "C:\\Users\\a b\\.puddle\\helpers\\puddle-hooks-v1.mjs" puddle-statusline.mjs',
+      ago(1),
+    ),
+    windowsProcess(
+      4113,
+      4112,
+      'node.exe',
+      'node.exe "C:\\Users\\a b\\.puddle\\helpers\\puddle-statusline.mjs"',
+      ago(1),
+    ),
+    // A hook in exec form.
+    windowsProcess(
+      4120,
+      4100,
+      'node.exe',
+      '"C:\\Program Files\\nodejs\\node.exe" C:\\Users\\a\\.puddle\\helpers\\puddle-hooks-v1.mjs puddle-turn.mjs',
+      ago(1),
+    ),
+    windowsProcess(4200, 900, 'node.exe', '"C:\\Program Files\\nodejs\\node.exe"', ago(600)),
+    windowsProcess(
+      4201,
+      4200,
+      'python.exe',
+      '"C:\\Python312\\python.exe" -m http.server 8000',
+      ago(120),
+    ),
+    // A recycled pid's orphan and its child: both older than root 4200.
+    windowsProcess(4130, 4200, 'node.exe', 'node.exe old-server.js', ago(900)),
+    windowsProcess(4131, 4130, 'node.exe', 'node.exe old-worker.js', ago(800)),
+    windowsProcess(9999, 900, 'explorer.exe', 'C:\\WINDOWS\\Explorer.EXE', ago(9000)),
+  ];
+  f.state.terminals.splice(
+    0,
+    3,
+    { ...f.state.terminals[0]!, pid: 4100 },
+    { ...f.state.terminals[1]!, pid: 4200 },
+    { ...f.state.terminals[2]!, pid: 4300 },
+  );
+  let table = list;
+  let now = READ + 1_000;
+  const read = vi.fn(async () => windowsProcessRows(table, now));
+  return {
+    ...f,
+    list,
+    read,
+    setList(next: WindowsProcess[]) {
+      table = next;
+    },
+    later(ms: number) {
+      now += ms;
+    },
+    compute(options: { stateReadAtMs?: number } = {}) {
+      return computeMigrationPreflight(
+        {
+          session: f.session,
+          owner: f.owner,
+          state: f.state,
+          mcp: [],
+          stateReadAtMs: options.stateReadAtMs ?? READ,
+        },
+        { platform: 'win32', readProcesses: read },
+      ).then((value) => migrationPreflightSchema.parse(value));
+    },
+  };
+}
+
+describe('migration preflight on a Windows host', () => {
+  it('lists background work below each live terminal, leaving helpers, console hosts and recycled pids out', async () => {
+    const f = windowsFixture();
+    const preflight = await f.compute();
+    expect(f.read).toHaveBeenCalledTimes(1);
+    expect(preflight).toMatchObject({ busy: false, reason: null, omitted: 0 });
+    expect(preflight.processes).toEqual([
+      {
+        pid: 4102,
+        term: 'agent',
+        command: 'bash -c "npm run dev"',
+        kind: 'process',
+        elapsed_seconds: 301,
+      },
+      {
+        pid: 4201,
+        term: 'shell-1',
+        command: 'python -m http.server 8000',
+        kind: 'process',
+        elapsed_seconds: 121,
+      },
+    ]);
+  });
+
+  it('finds nothing to stop below an idle owner', async () => {
+    const f = windowsFixture();
+    f.setList(f.list.filter(({ pid }) => [4, 4100, 4200, 9999].includes(pid)));
+    expect(await f.compute()).toMatchObject({ processes: [], reason: null, busy: false });
+  });
+
+  it('keeps the fingerprint while nothing changes, and changes it when a background command starts', async () => {
+    const f = windowsFixture();
+    const original = (await f.compute()).fingerprint;
+    // Later ages and a new status line run change nothing.
+    f.later(30_000);
+    f.setList([
+      ...f.list.filter(({ pid }) => pid < 4110 || pid > 4113),
+      windowsProcess(4150, 4100, 'powershell.exe', STATUS_LINE, READ + 20_000),
+    ]);
+    expect((await f.compute()).fingerprint).toBe(original);
+    f.setList([
+      ...f.list,
+      windowsProcess(4160, 4200, 'node.exe', 'node.exe watch.js', READ - 60_000),
+    ]);
+    expect((await f.compute()).fingerprint).not.toBe(original);
+  });
+
+  it('refuses a terminal root it cannot prove is the process the owner reported', async () => {
+    const f = windowsFixture();
+    const replace = (createdAtMs: number | null) =>
+      f.setList(f.list.map((entry) => (entry.pid === 4200 ? { ...entry, createdAtMs } : entry)));
+    // Created after the owner's state was read: another holder of the terminal's pid.
+    replace(READ + 5_000);
+    expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+    // Windows withholds its creation time.
+    replace(null);
+    expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+    // Gone from the table.
+    f.setList(f.list.filter(({ pid }) => pid !== 4200));
+    expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+  });
+
+  it('answers inspection_failed when the table cannot be read', async () => {
+    const f = windowsFixture();
+    f.read.mockRejectedValueOnce(new Error('The process table query timed out'));
+    expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+  });
+
+  it('recognises the encoded status line as a Puddle helper wherever it is embedded', () => {
+    expect(STATUS_LINE).toMatch(/-EncodedCommand [A-Za-z0-9+/]+=*$/);
+    expect(STATUS_LINE).not.toContain('puddle-statusline.mjs');
+    expect(isManagedHelperCommand(STATUS_LINE)).toBe(true);
+    expect(isManagedHelperCommand(`cmd /d /s /c "${STATUS_LINE}"`)).toBe(true);
+    const other = windowsShellCommand(['C:\\a b\\tool.exe', 'serve'], {
+      SystemRoot: 'C:\\Windows',
+    });
+    expect(isManagedHelperCommand(other)).toBe(false);
   });
 });

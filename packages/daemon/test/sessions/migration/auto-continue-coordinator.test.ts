@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { MigrationPreflight, RuntimeLimit } from '@puddle/shared';
+import type { MigrationPreflight, RuntimeLimit, RuntimeState } from '@puddle/shared';
+import type { WindowsProcess } from '@puddle/shared/node/platform';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { AutoContinueStore } from '../../../src/db/stores/auto-continue.js';
 import { ApiError } from '../../../src/http/errors.js';
@@ -11,6 +12,8 @@ import {
   LIMIT_MAX_AGE_MS,
   type AutoContinueDeps,
 } from '../../../src/sessions/migration/auto-continue.js';
+import { computeMigrationPreflight } from '../../../src/sessions/migration/preflight.js';
+import { windowsProcessRows } from '../../../src/sessions/migration/windows-processes.js';
 import type { NoticeEvent } from '../../../src/sessions/service.js';
 import type { ContinueTargetSelection } from '../../../src/sessions/migration/target.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
@@ -594,5 +597,111 @@ describe('auto-continue coordinator', () => {
     f.deps.migrate.mockResolvedValue(undefined);
     await coordinator.flush();
     expect(f.decision(second)?.outcome).toBe('switched');
+  });
+});
+
+describe('auto-continue on a Windows host', () => {
+  /** The real preflight on win32, over a process table whose reads are counted. */
+  function windows(f: Fixture, list: () => WindowsProcess[]) {
+    const reader = vi.fn(async () => windowsProcessRows(list(), Date.now()));
+    const preflight = vi.fn(async (id: string) => {
+      const owner = f.runtimes.ownerOf(id)!;
+      const state = {
+        state: 'running',
+        identity: { runtime_id: owner.runtime_id },
+        binding: { session_id: id, segment_id: owner.active_segment_id },
+        terminals: [{ term: 'agent', generation: 'generation', pid: 7100, exit_code: null }],
+      } as unknown as RuntimeState;
+      return computeMigrationPreflight(
+        { session: f.sessions.get(id), owner, state, mcp: [] },
+        { platform: 'win32', readProcesses: reader },
+      );
+    });
+    return { reader, preflight };
+  }
+  const entry = (
+    pid: number,
+    ppid: number,
+    name: string,
+    commandLine: string,
+    ageMs: number,
+  ): WindowsProcess => ({
+    pid,
+    ppid,
+    name,
+    command: name.replace(/\.exe$/i, '').toLowerCase(),
+    commandLine,
+    createdAtMs: Date.now() - ageMs,
+  });
+  const idle = () => [
+    entry(7100, 600, 'node.exe', 'node.exe claude --resume ref', 600_000),
+    entry(7101, 7100, 'conhost.exe', 'conhost.exe 0xffffffff -ForceV1', 600_000),
+  ];
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('switches when the process table shows nothing running', async () => {
+    const f = setup();
+    const { reader, preflight } = windows(f, idle);
+    const limit = f.limit();
+    await f.start({ preflight }).flush();
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.decision(limit)?.outcome).toBe('switched');
+    expect(f.notices).toEqual([]);
+  });
+
+  it('refuses with one plain notice when a background command runs', async () => {
+    const f = setup();
+    const { preflight } = windows(f, () => [
+      ...idle(),
+      entry(7102, 7100, 'bash.exe', 'bash.exe -c "npm run dev"', 300_000),
+    ]);
+    const limit = f.limit();
+    await f.start({ preflight }).flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('blocked');
+    expect(f.notices.map(({ detail }) => detail)).toEqual([
+      '1 background command is still running. Switching would end it. Choose Continue on… to move it yourself.',
+    ]);
+  });
+
+  it('refuses with one plain notice when the table cannot be read', async () => {
+    const f = setup();
+    const { reader, preflight } = windows(f, idle);
+    reader.mockRejectedValue(new Error('The process table did not answer within 8000 ms'));
+    const limit = f.limit();
+    const coordinator = f.start({ preflight });
+    await coordinator.flush();
+    await coordinator.flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.deps.selectTarget).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('blocked');
+    expect(f.notices.map(({ detail }) => detail)).toEqual([
+      'Puddle could not check for background processes, so it did not switch. Choose Continue on… to move it yourself.',
+    ]);
+  });
+
+  it('never reads the process table on the wait loop', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const f = setup();
+    const { reader, preflight } = windows(f, idle);
+    f.sessions.setStatus(f.session.id, 'running');
+    f.limit();
+    f.start({ preflight, pollMs: 2_000 });
+    // Ten seconds of a turn still wrapping up: five polls look at the limit.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(f.deps.ready.mock.calls.length).toBeGreaterThanOrEqual(5);
+    expect(preflight).not.toHaveBeenCalled();
+    expect(reader).not.toHaveBeenCalled();
+    // The turn ends: one read decides the limit, and later polls read nothing.
+    f.sessions.setStatus(f.session.id, 'waiting_input');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(reader).toHaveBeenCalledTimes(1);
   });
 });

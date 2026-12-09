@@ -1,0 +1,121 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { WindowsProcess } from '@puddle/shared/node/platform';
+import {
+  WINDOWS_READ_TIMEOUT_MS,
+  readWindowsProcessTable,
+  windowsProcessRows,
+} from '../../../src/sessions/migration/windows-processes.js';
+
+/** The Windows process table of the migration preflight, built from the shared worker's rows. */
+
+const NOW = Date.parse('2026-12-09T12:00:00.000Z');
+
+function windowsProcess(
+  pid: number,
+  ppid: number,
+  name: string,
+  commandLine: string | null,
+  createdAtMs: number | null,
+): WindowsProcess {
+  return {
+    pid,
+    ppid,
+    name,
+    command: name.replace(/\.exe$/i, '').toLowerCase(),
+    commandLine,
+    createdAtMs,
+    executablePath: null,
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('windowsProcessRows', () => {
+  it('gives each process its parent, command, creation time and whole seconds of age', () => {
+    const rows = windowsProcessRows(
+      [
+        windowsProcess(
+          10,
+          4,
+          'node.exe',
+          '"C:\\Program Files\\nodejs\\node.exe" C:\\work\\dev.js --watch',
+          NOW - 90_500,
+        ),
+        // Windows withholds a protected process's command line: its image name stands for it.
+        windowsProcess(11, 10, 'MsMpEng.exe', null, NOW - 2_000),
+        // The idle and system pseudo-processes have no creation time.
+        windowsProcess(4, 0, 'System', null, null),
+        // A clock a little behind Windows' never gives a negative age.
+        windowsProcess(12, 10, 'git.exe', 'git status', NOW + 40),
+      ],
+      NOW,
+    );
+    expect([...rows.values()]).toEqual([
+      {
+        pid: 10,
+        parent: 4,
+        elapsed: 90,
+        command: 'node C:/work/dev.js --watch',
+        createdAtMs: NOW - 90_500,
+      },
+      { pid: 11, parent: 10, elapsed: 2, command: 'msmpeng', createdAtMs: NOW - 2_000 },
+      { pid: 4, parent: 0, elapsed: null, command: 'system', createdAtMs: null },
+      { pid: 12, parent: 10, elapsed: 0, command: 'git status', createdAtMs: NOW + 40 },
+    ]);
+  });
+
+  it('leaves console hosts and the ConPTY helper out, whatever their case', () => {
+    const rows = windowsProcessRows(
+      [
+        windowsProcess(
+          20,
+          10,
+          'conhost.exe',
+          '\\??\\C:\\WINDOWS\\system32\\conhost.exe 0xffffffff -ForceV1',
+          NOW,
+        ),
+        windowsProcess(21, 10, 'OpenConsole.exe', 'OpenConsole.exe --headless', NOW),
+        windowsProcess(22, 10, 'PUDDLE-CONPTY.EXE', 'puddle-conpty.exe', NOW),
+        windowsProcess(23, 10, 'bash.exe', 'bash.exe -c "sleep 600"', NOW),
+      ],
+      NOW,
+    );
+    expect([...rows.keys()]).toEqual([23]);
+  });
+});
+
+describe('readWindowsProcessTable', () => {
+  it('asks the shared worker for a snapshot begun after the call', async () => {
+    const list = vi.fn(async () => [windowsProcess(30, 1, 'node.exe', 'node a.js', NOW - 5_000)]);
+    const rows = await readWindowsProcessTable({ list, now: () => NOW });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledWith({ fresh: true });
+    expect(rows.get(30)).toMatchObject({ elapsed: 5, command: 'node a.js' });
+  });
+
+  it('rejects when the worker fails', async () => {
+    const list = vi.fn(async () => {
+      throw new Error('The process table worker stopped');
+    });
+    await expect(readWindowsProcessTable({ list })).rejects.toThrow(/worker stopped/);
+  });
+
+  it('rejects when the worker does not answer in time', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const list = vi.fn(() => new Promise<WindowsProcess[]>(() => {}));
+    const read = readWindowsProcessTable({ list });
+    const outcome = expect(read).rejects.toThrow(/did not answer within 8000 ms/);
+    await vi.advanceTimersByTimeAsync(WINDOWS_READ_TIMEOUT_MS - 1);
+    await vi.advanceTimersByTimeAsync(1);
+    await outcome;
+    expect(WINDOWS_READ_TIMEOUT_MS).toBe(8_000);
+  });
+
+  it('clears its deadline once the worker answers', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await readWindowsProcessTable({ list: async () => [] });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

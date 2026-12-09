@@ -12,7 +12,9 @@ import type { McpServerCommand } from '../../agents/adapter.js';
 import { isManagedHelperCommand } from '../../agents/managed-helpers.js';
 import type { RuntimeBinding } from '../../db/stores/runtimes.js';
 import { ApiError } from '../../http/errors.js';
+import { bornAfter } from '../../pty/foreground-process.js';
 import type { SessionServiceDeps } from '../service.js';
+import { readWindowsProcessTable } from './windows-processes.js';
 
 /** One host process row. `elapsed` is whole seconds since it started, null when unknown. */
 export interface ProcessRow {
@@ -20,6 +22,11 @@ export interface ProcessRow {
   parent: number;
   elapsed: number | null;
   command: string;
+  /**
+   * Windows only: creation time in Unix ms, null when Windows withholds it.
+   * Absent from a POSIX `ps` row, which has no creation time.
+   */
+  createdAtMs?: number | null;
 }
 export type ProcessTable = ReadonlyMap<number, ProcessRow>;
 
@@ -37,9 +44,16 @@ export interface PreflightInput {
   /** The owner's inspected state, or null when it could not be inspected. */
   state: RuntimeState | null;
   mcp: readonly McpServerCommand[];
+  /**
+   * When `state` was read, Unix ms: a terminal root created later is another
+   * holder of its pid. The time of this call when absent.
+   */
+  stateReadAtMs?: number;
 }
 
 const YOUNG_SECONDS = 5;
+/** Slack between this clock and the creation times Windows records (measured within 10 ms). */
+const CLOCK_SLACK_MS = 100;
 const MAX_VISITS = 65_536;
 const LIVE = ['starting', 'running', 'waiting_input'];
 
@@ -162,12 +176,27 @@ interface Listed extends MigrationPreflightProcess {
 
 type Inventory = { processes: Listed[] } | { reason: NonNullable<MigrationPreflight['reason']> };
 
+/** `ps` on Linux and macOS, the shared Win32_Process table on Windows. */
+function defaultReader(platform: NodeJS.Platform): () => Promise<ProcessTable> {
+  return platform === 'win32' ? () => readWindowsProcessTable() : readProcessTable;
+}
+
+/**
+ * Whether a terminal's root row can be the process the owner reported. A
+ * Windows row must have been created no later than the owner's state was
+ * read, or its pid now names another process. A `ps` row has no creation
+ * time, and POSIX keeps the pid of an unreaped child, so it is trusted.
+ */
+function rootHolds(row: ProcessRow, stateReadAtMs: number): boolean {
+  if (row.createdAtMs === undefined) return true;
+  return row.createdAtMs !== null && row.createdAtMs <= stateReadAtMs + CLOCK_SLACK_MS;
+}
+
 async function inventory(input: PreflightInput, options: PreflightOptions): Promise<Inventory> {
   const { session, owner, state } = input;
+  const stateReadAtMs = input.stateReadAtMs ?? Date.now();
   const live = LIVE.includes(session.status);
   if (!owner && !live) return { processes: [] };
-  // Before the owner checks, so a Windows host always names the platform as the cause.
-  if ((options.platform ?? process.platform) === 'win32') return { reason: 'unsupported_platform' };
   if (!owner) return { reason: 'runtime_unavailable' };
   if (
     !state ||
@@ -180,7 +209,7 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
   const roots = state.terminals.filter((term) => term.exit_code === null && term.pid !== null);
   let table: ProcessTable;
   try {
-    table = await (options.readProcesses ?? readProcessTable)();
+    table = await (options.readProcesses ?? defaultReader(options.platform ?? process.platform))();
   } catch {
     return { reason: 'inspection_failed' };
   }
@@ -195,11 +224,18 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
   const listed: Listed[] = [];
   const seen = new Set<number>();
   let visits = 0;
+  // On Windows a dead parent's pid is soon reused and never re-parented: a
+  // child older than its recorded parent was started by an earlier holder.
+  const below = (parent: ProcessRow) =>
+    (children.get(parent.pid) ?? []).filter((child) => bornAfter(child, parent));
   for (const root of roots) {
     // A terminal whose root is missing from the table makes the snapshot incomplete.
-    if (!table.has(root.pid!)) return { reason: 'inspection_failed' };
+    const rootRow = table.get(root.pid!);
+    if (!rootRow || !rootHolds(rootRow, stateReadAtMs)) return { reason: 'inspection_failed' };
     seen.add(root.pid!);
-    const stack = (children.get(root.pid!) ?? []).map((row) => ({ row, mcp: false })).reverse();
+    const stack = below(rootRow)
+      .map((row) => ({ row, mcp: false }))
+      .reverse();
     while (stack.length) {
       if (++visits > MAX_VISITS) return { reason: 'inspection_failed' };
       const { row, mcp: inherited } = stack.pop()!;
@@ -217,8 +253,7 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
         long: row.elapsed === null || row.elapsed >= young,
         raw: row.command,
       });
-      for (const child of [...(children.get(row.pid) ?? [])].reverse())
-        stack.push({ row: child, mcp });
+      for (const child of below(row).reverse()) stack.push({ row: child, mcp });
     }
   }
   return { processes: listed };
@@ -318,14 +353,23 @@ export class MigrationPreflights {
         /* An owner that cannot be inspected is reported as unavailable. */
       }
     }
+    const stateReadAtMs = Date.now();
     authority();
-    const preflight = await this.review(id, state);
+    const preflight = await this.review(id, state, stateReadAtMs);
     authority();
     return preflight;
   }
 
-  /** The preflight for the current session and an already inspected owner state. */
-  async review(id: string, state: RuntimeState | null): Promise<MigrationPreflight> {
+  /**
+   * The preflight for the current session and an already inspected owner
+   * state, read at `stateReadAtMs` (the stop review calls this as soon as it
+   * holds the state, so the time of the call by default).
+   */
+  async review(
+    id: string,
+    state: RuntimeState | null,
+    stateReadAtMs = Date.now(),
+  ): Promise<MigrationPreflight> {
     let mcp: McpServerCommand[] = [];
     const before = this.deps.sessions.get(id);
     if (before.account_id !== null && before.agent_type !== null) {
@@ -343,6 +387,7 @@ export class MigrationPreflights {
         owner: this.deps.runtimes?.ownerOf(id) ?? null,
         state,
         mcp,
+        stateReadAtMs,
       },
       this.options,
     );

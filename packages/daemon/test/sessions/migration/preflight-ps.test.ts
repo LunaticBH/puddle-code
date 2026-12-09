@@ -4,7 +4,8 @@ import type { RuntimeBinding } from '../../../src/db/stores/runtimes.js';
 
 /**
  * The exact `ps` call a Linux or macOS host receives from the migration
- * preflight. The Windows reader must leave it byte for byte as it is.
+ * preflight. The Windows reader must leave it byte for byte as it is, and
+ * Windows must read the shared process table instead of running `ps`.
  */
 
 const calls: Array<{ file: string; args: readonly string[]; options: unknown }> = [];
@@ -27,12 +28,62 @@ vi.mock('node:child_process', async (original) => {
   };
 });
 
+const listWindowsProcesses = vi.fn(async (_options?: { fresh?: boolean }) => [
+  {
+    pid: 100,
+    ppid: 4,
+    name: 'node.exe',
+    command: 'node',
+    commandLine: 'node.exe',
+    createdAtMs: Date.now() - 60_000,
+  },
+  {
+    pid: 101,
+    ppid: 100,
+    name: 'ping.exe',
+    command: 'ping',
+    commandLine: 'ping.exe -t localhost',
+    createdAtMs: Date.now() - 30_000,
+  },
+]);
+
+vi.mock('@puddle/shared/node/platform', async (original) => ({
+  ...(await original<typeof import('@puddle/shared/node/platform')>()),
+  listWindowsProcesses,
+}));
+
 const { computeMigrationPreflight, readProcessTable } =
   await import('../../../src/sessions/migration/preflight.js');
 
 afterEach(() => {
   calls.length = 0;
+  listWindowsProcesses.mockClear();
 });
+
+function input() {
+  const session = {
+    id: 'session',
+    kind: 'agent',
+    status: 'waiting_input',
+    account_id: 1,
+    agent_session_ref: 'ref',
+    worktree_path: '/work',
+  } as Session;
+  const owner = {
+    runtime_id: 'runtime',
+    incarnation: 'incarnation',
+    launch_id: 'launch',
+    active_session_id: 'session',
+    active_segment_id: 'segment',
+  } as RuntimeBinding;
+  const state = {
+    state: 'running',
+    identity: { runtime_id: 'runtime' },
+    binding: { session_id: 'session', segment_id: 'segment' },
+    terminals: [{ term: 'agent', generation: 'g', pid: 100, exit_code: null }],
+  } as unknown as RuntimeState;
+  return { session, owner, state, mcp: [] };
+}
 
 const POSIX_PS = {
   file: 'ps',
@@ -48,35 +99,25 @@ describe('the POSIX process table of the migration preflight', () => {
   });
 
   it.each(['linux', 'darwin'] as const)('is the default reader on %s', async (platform) => {
-    const session = {
-      id: 'session',
-      kind: 'agent',
-      status: 'waiting_input',
-      account_id: 1,
-      agent_session_ref: 'ref',
-      worktree_path: '/work',
-    } as Session;
-    const owner = {
-      runtime_id: 'runtime',
-      incarnation: 'incarnation',
-      launch_id: 'launch',
-      active_session_id: 'session',
-      active_segment_id: 'segment',
-    } as RuntimeBinding;
-    const state = {
-      state: 'running',
-      identity: { runtime_id: 'runtime' },
-      binding: { session_id: 'session', segment_id: 'segment' },
-      terminals: [{ term: 'agent', generation: 'g', pid: 100, exit_code: null }],
-    } as unknown as RuntimeState;
-    const preflight = await computeMigrationPreflight(
-      { session, owner, state, mcp: [] },
-      { platform },
-    );
+    const preflight = await computeMigrationPreflight(input(), { platform });
     expect(calls).toEqual([POSIX_PS]);
+    expect(listWindowsProcesses).not.toHaveBeenCalled();
     expect(preflight).toMatchObject({
       reason: null,
       processes: [{ pid: 101, term: 'agent', command: 'sleep 600', kind: 'process' }],
+    });
+  });
+});
+
+describe('the default reader on win32', () => {
+  it('reads one fresh snapshot of the shared Windows table and runs no ps', async () => {
+    const preflight = await computeMigrationPreflight(input(), { platform: 'win32' });
+    expect(calls).toEqual([]);
+    expect(listWindowsProcesses).toHaveBeenCalledTimes(1);
+    expect(listWindowsProcesses).toHaveBeenCalledWith({ fresh: true });
+    expect(preflight).toMatchObject({
+      reason: null,
+      processes: [{ pid: 101, term: 'agent', command: 'ping -t localhost', kind: 'process' }],
     });
   });
 });

@@ -227,13 +227,36 @@ Run on this Windows 11 machine: typecheck and lint exit 0. `links`, `carry-files
 
 Not tested: a Windows machine with Developer Mode off. The skip is shown only with an injected `EPERM`, and the junction cases are shown to pass here, where symlinks are also allowed.
 
+### W2: the check before Continue on reads the Windows process table
+
+The check before a switch no longer answers `unsupported_platform` on Windows. It reads one fresh snapshot of the shared hidden `Win32_Process` worker that the port scanner already uses (`sessions/migration/windows-processes.ts`), bounded at 8 s, and lists what a switch would end as it does on Linux. A child created before its recorded parent is not followed, a terminal's root must have a creation time no later than the owner's state read, console hosts (`conhost.exe`, `OpenConsole.exe`, `puddle-conpty.exe`) are not listed, and Puddle's status line in its encoded PowerShell form counts as a Puddle helper. A failed or late read answers `inspection_failed`, so automatic continue does not switch and says "Puddle could not check for background processes, so it did not switch." No wire, runtime protocol or web change. `unsupported_platform` stays in the schema for older hosts.
+
+Test first, on this Windows 11 machine:
+
+- `preflight-ps.test.ts` pins the POSIX `ps` file, arguments and options and its choice on linux and darwin. It passed before `preflight.ts` changed and still passes. Its win32 case (one `listWindowsProcesses({ fresh: true })`, no `ps`) failed on the old code because the reader was never called.
+- `preflight.test.ts` (Windows table cases), `windows-processes.test.ts` and four new `auto-continue-coordinator.test.ts` cases failed first: 13 and then 4 failures, each because the old code answered `unsupported_platform` or never read the table. The coordinator cases switch when the table shows nothing, refuse with one notice when a background command runs or the reader fails, and count reader calls: none over ten seconds of the two second poll while the turn runs (at least five polls), one when it ends, none in the next twenty seconds.
+- `preflight-owner.test.ts` now types its job through `fixtureLine`: a hidden Node child spawned from the REPL on Windows, ended through the REPL's own handle. Against a real owner and the real table it passed in 16.5 s. With the old `preflight.ts` it failed with `unsupported_platform`.
+
+Runs: on Windows typecheck, lint and build exit 0, and the ten files touched or importing the changed modules (`preflight`, `preflight-ps`, `preflight-owner`, `windows-processes`, `auto-continue-coordinator`, `migration/service`, `managed-helpers-posix-invariance`, `stable-node`, `windows-hook-commands`, `runtime/execution/assets`) passed 176 tests. In the WSL clone typecheck and lint exit 0, the whole `sessions/migration/` folder with the same neighbours and `claude-prompt-hook` passed 217 tests in 18 files (24 Windows-only cases skipped, as before), and the CLI `posix-invariance` test passed with no snapshot change. `preflight-owner` and `windows-processes` joined the daemon gate list (375 files).
+
+Cost of one read, measured from a hidden scratch script against the built shared module on this machine (about 426 processes, five rounds of one cold and five warm reads): 1.80 to 1.88 s cold and 0.49 to 0.56 s warm. That is slower than the 0.4 s and 0.1 s in the worker's header, which were measured with fewer processes. The read runs when the dialog opens and once per limited turn that has ended, never on a timer, and the worker exits after 30 s idle.
+
+Not tested:
+
+- A real `claude` on Windows with real background work: Bash tool children, a subagent, MCP servers started through `cmd /c npx` or through a `.cmd` shim. A server the configured command does not match is listed as a process, which blocks automatic continue rather than allowing it.
+- Which shell a real Windows `claude` starts the status line through. Recognition of the encoded form inside `cmd` and as PowerShell's own command line is shown with synthetic command lines only.
+- A real usage limit on Windows, so automatic continue acting end to end. `auto-continue-owner.test.ts` and `owner.test.ts` still cannot run here (class B in the W1 table).
+- The 8 s bound against a real slow worker. It is shown with fake timers only.
+- A recycled terminal pid on a real host. Where the ConPTY helper runs it holds each PTY root open, so the pid cannot be reused while the terminal lives. Without the helper a root that exited and was reused before the owner noticed is still taken for the terminal.
+- The dialog in a browser. Its wording did not change.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
 - Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
-- Tests that `chat-mode` added are on the Windows gate lists where a file was already listed, plus `limit-owner.test.ts`, the migration carry and chat project route tests and the twelve switching files of W1. The rest of its daemon, CLI and web tests have not been run on Windows. Of the switching files, `shared-links`, `runtime/execution/limit`, `auto-continue`, `auto-continue-owner`, `owner` and `preflight-owner` fail there, for the reasons in the W1 table.
+- Tests that `chat-mode` added are on the Windows gate lists where a file was already listed, plus `limit-owner.test.ts`, the migration carry and chat project route tests, the twelve switching files of W1 and `preflight-owner.test.ts` since W2. The rest of its daemon, CLI and web tests have not been run on Windows. Of the switching files, `shared-links`, `runtime/execution/limit`, `auto-continue`, `auto-continue-owner` and `owner` fail there, for the reasons in the W1 table.
 - The whole switch (stop, adopt the conversation store, resume on the other account) has not run on Windows through a real daemon and real owners. Only its parts with injected platforms and fakes have.
-- On a Windows host these parts of chat mode are known not to work yet: the check before Continue on answers `unsupported_platform`, so automatic continue never moves a live session and Continue on shows no list of background processes. The permission card is off on every host until a version of `claude` is checked (`CLAUDE_PROMPT_HOOKS_FROM` is null), and on Windows its hooks would also need a shell other than `/bin/sh`.
+- The permission card is off on every host until a version of `claude` is checked (`CLAUDE_PROMPT_HOOKS_FROM` is null), and on Windows its hooks would also need a shell other than `/bin/sh`.
 - A model or effort change by restart lists no processes. It goes through `GET /runtime` and `POST /runtime/restart` in `sessions/runtime/`, which starts no process, so the Windows process check does not limit it. It has not been run on Windows.
 - Remote access is not built for Windows hosts. On a local Windows host the CLI answers `not_installed` before it runs any command, so no connector probe runs, and Settings shows "Daemon upgrade required", which no upgrade changes.
 - The desktop shell, a release build, macOS and the remote app were not run.
