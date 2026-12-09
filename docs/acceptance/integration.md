@@ -266,7 +266,7 @@ Not tested:
 - A real orphan on a terminal's own console. Node ends a non-detached child when its parent exits, so the real-owner case uses a detached one, which is off the console: it shows the rule failing closed on the real table, not that the stop would have ended that process.
 - How often the orphan rule refuses on a machine running real Claude sessions for hours. The figure above is this machine's table at one moment.
 - Automatic continue on Windows end to end. It is held off until W3 and W4.
-- The exact console members of a terminal. Reading them through the owner's ConPTY helper would replace the orphan rule, but needs a runtime protocol change.
+- The exact console members of a terminal. Reading them through the owner's ConPTY helper would replace the orphan rule, but needs a runtime protocol change. (W8 below reads them through the daemon's own helper instead, with no protocol change, and keeps the orphan rule only as the fallback.)
 
 ### W3: a switch never leaves the session stopped
 
@@ -325,6 +325,34 @@ Run at `84a59fcc`, in the WSL clone:
 - No node process was left running.
 
 No browser check was run, because nothing in `packages/web/src` changed.
+
+### W8: the check before a switch reads each terminal's console
+
+On Windows the check before a switch now asks the daemon's own ConPTY helper, `puddle-conpty.exe`, which processes are on each live terminal root's console. Two verbs were added to its line protocol. `console` finds the root's headless conhost, holds both processes by handle and answers `other` for a root created after the bound (the state read plus 100 ms) or one whose console is not a headless host, `gone` for a root that has exited and `none` when no host can be proven. `members` attaches to that console for a moment through the root, reads `GetConsoleProcessList` and detaches. It reads no input, writes no output, sets no title and sends no control event, and the helper ignores Ctrl+C and Ctrl+Break while attached. The greeting stays `ready 3`: an older helper answers `error usage` to both verbs, which counts as no answer.
+
+The rule chosen is the union. The check lists what the tree walk below each root finds, as before, because the table cannot tell which hidden or GUI children end with their launcher's job, and adds each console member the stop would end (what `consoleTargets` in `conpty-teardown.ts` selects: not a GUI programme, not started by one, not the root) with its own descendants. A member is matched to its table row by pid and creation time within 1 ms, so a member that exited or whose pid was reused is left out. An orphan elsewhere on the machine is no longer considered. A root that has exited by the time its console is read answers `inspection_failed`, as a missing root did before. W2's orphan rule now runs only when the helper cannot start or answer for a root. No wire shape changed: application protocol 28.65 and runtime protocol 1.3 stay. `WINDOWS_AUTO_SWITCH` stays off. Linux and macOS read nothing new.
+
+Test first, on this Windows 11 machine:
+
+- `pty/conpty-helper.test.ts`: the fake-helper cases for `consoleOf` failed with `consoleOf is not a function`. A real case has a second helper read a console the first helper's PTY owns, by its root alone: the same host and members as the whole scan, `other` for a bound before the root, `none` for a process on its own console, `gone` once the root ended, and the terminal still echoes after the read.
+- `sessions/migration/windows-consoles.test.ts` (new, added to the daemon gate list, now 376 files): failed on the missing module.
+- `sessions/migration/preflight.test.ts`: seven new cases (a console orphan and its child listed, an orphan elsewhere not refusing, the fallback, an exited root, the read's bound, a member that exited or was reused, a stable fingerprint). Against the old code the cases that rely on the reading failed, with `inspection_failed` where an empty list or the orphan was expected.
+- `sessions/migration/preflight-owner.test.ts`: a real owner's terminal runs `cmd /c start /b node orphan.js`, and `cmd` exits. The check lists the orphan by name and no `cmd`, the fingerprint is stable over two reads, the fallback refuses, and the terminal still answers. The detached-orphan case now expects an empty list, because a detached process is not on the console and a stop leaves it running. Both failed against the old code with `inspection_failed`. The file passed three times, about 30 seconds each.
+- `sessions/migration/preflight-ps.test.ts`: the reader is mocked. It is not called on Linux or macOS, where the `ps` bytes stay pinned, nor when a table reader is injected, and it is called once with the root on Windows.
+
+Measured on this machine with a hidden scratch script (three terminals of Node's REPL, three runs): reading one terminal took a median of 76 to 83 ms (69 to 131 ms), about half finding the console and half reading it. Three terminals took 217 to 236 ms. The first read after the helper starts took about 223 ms. The helper's cold start (246 to 534 ms) is paid at daemon boot, not by the check. Its working set was about 25 MB, the same helper the daemon already runs for its PTYs, with no new process per call and no timer. A first version read the console by enumerating every process on the host and took 325 to 350 ms per terminal, which is why `members` reads through the root.
+
+How often the fallback would refuse here, against a table of about 434 processes: a chat open 1 to 7 hours gives no refusal, 12 hours one (a browser process 10.2 hours old whose image could not be read), 24 hours or more two, and with no age bound eight. One earlier sample also tripped on a short-lived MSYS `tail.exe` from a shell pipeline, so a transient console tool can make the fallback refuse at any age. With the helper answering, none of these refuse.
+
+Runs: on Windows typecheck, lint and build exit 0, and `preflight`, `windows-consoles` and `conpty-helper` passed 72 tests, `preflight-ps` 5, and the twelve gated files importing the changed modules 211. `windows-pty-teardown.test.ts` passed 24 alone. In the WSL clone typecheck and lint exit 0, the `sessions/migration/` and `pty/` folders with `supervision/windows/owners`, `runtime/controller/controls` and `host/removal/runtimes` passed 592 tests in 55 files (79 skipped, the Windows-only cases), and the CLI `posix-invariance` test passed with no snapshot change. No test folder was left in either temporary directory and no test process was left running.
+
+Not tested:
+
+- A runtime owner started by the logon task or the supervisor, in another session or window station than the daemon. `AttachConsole` across those was not run, and if it fails the check falls back to the orphan rule.
+- A real `claude` on the console. The real-owner case uses Node's REPL.
+- Automatic continue on Windows. `WINDOWS_AUTO_SWITCH` stays off.
+- The Windows end-to-end archives were not rebuilt, because no end-to-end file covers the check.
+- A helper that never answers a `console` or `members` request: the request is bounded and then counts as no answer, but its line stays pending in the helper until it does answer, as for the existing `track` request.
 
 ## Not tested
 
