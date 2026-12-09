@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
+import { ApiError } from '../../../lib/transport/api';
 import { toastError } from '../../../lib/transport/errors';
 import {
   DEFAULT_AUTO_CONTINUE_TEMPLATE,
@@ -180,6 +181,8 @@ function TemplateEditor({
   defaultText,
   onSave,
   pending,
+  refusal,
+  onEdit,
 }: {
   id: string;
   label: string;
@@ -188,6 +191,14 @@ function TemplateEditor({
   defaultText: string;
   onSave: (text: string) => void;
   pending: boolean;
+  /**
+   * Why the host refused the last save, beside the buttons. Given (null when
+   * there is none), the editor keeps room for two lines, so it never moves
+   * when a reason appears or goes.
+   */
+  refusal?: string | null;
+  /** Called on every edit, so a stale refusal can go. */
+  onEdit?: () => void;
 }) {
   const [text, setText] = useState(initial);
   return (
@@ -199,11 +210,16 @@ function TemplateEditor({
       <Textarea
         id={id}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          onEdit?.();
+        }}
         rows={6}
         className="font-mono"
+        aria-invalid={refusal ? true : undefined}
+        aria-describedby={refusal === undefined ? undefined : `${id}-refusal`}
       />
-      <div className="flex gap-2">
+      <div className="flex items-center gap-2">
         <Button
           size="sm"
           variant="secondary"
@@ -223,6 +239,19 @@ function TemplateEditor({
         >
           Reset to default
         </Button>
+        {refusal !== undefined && (
+          // Two lines of room, always, centred on the buttons.
+          <div className="flex h-8 min-w-0 flex-1 items-center">
+            <p
+              id={`${id}-refusal`}
+              aria-live="polite"
+              title={refusal ?? undefined}
+              className="line-clamp-2 text-xs leading-4 text-danger"
+            >
+              {refusal}
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -327,6 +356,9 @@ export function SessionsSection() {
   const canAutoContinue = supportsAutoContinue(version.data?.protocol);
   const [confirming, setConfirming] = useState(false);
   const [typed, setTyped] = useState('');
+  const [continueRefusal, setContinueRefusal] = useState<string | null>(null);
+  // A refusal belongs to the profile whose message was saved.
+  useEffect(() => setContinueRefusal(null), [profileId]);
 
   const gateOpen = settings.data?.allowSkipPermissions === true;
 
@@ -353,6 +385,21 @@ export function SessionsSection() {
     ) =>
     (text: string) =>
       patch.mutate({ [key]: text }, { onError: (e) => toastError(e) });
+
+  // The host's reason for refusing the continue message (on Windows, what the
+  // agent's launch could not carry) shows beside the field, not as a toast.
+  const saveContinueTemplate = (text: string) =>
+    patch.mutate(
+      { autoContinueTemplate: text },
+      {
+        onSuccess: () => setContinueRefusal(null),
+        onError: (e) => {
+          if (e instanceof ApiError && e.code === 'invalid_continue_prompt')
+            setContinueRefusal(e.message);
+          else toastError(e);
+        },
+      },
+    );
 
   return (
     <div>
@@ -517,8 +564,10 @@ export function SessionsSection() {
                 description="Sent when auto-continue moves a session at its usage limit. It cannot start with a dash."
                 initial={settings.data.autoContinueTemplate ?? DEFAULT_AUTO_CONTINUE_TEMPLATE}
                 defaultText={DEFAULT_AUTO_CONTINUE_TEMPLATE}
-                onSave={saveTemplate('autoContinueTemplate')}
+                onSave={saveContinueTemplate}
                 pending={patch.isPending}
+                refusal={continueRefusal}
+                onEdit={() => setContinueRefusal(null)}
               />
             )}
           </>

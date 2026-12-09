@@ -265,12 +265,12 @@ Not tested:
 
 - A real orphan on a terminal's own console. Node ends a non-detached child when its parent exits, so the real-owner case uses a detached one, which is off the console: it shows the rule failing closed on the real table, not that the stop would have ended that process.
 - How often the orphan rule refuses on a machine running real Claude sessions for hours. The figure above is this machine's table at one moment.
-- Automatic continue on Windows end to end. It is held off until W3 and W4.
+- Automatic continue on Windows end to end. It was held off until W3 and W4, and W4 below turns it on.
 - The exact console members of a terminal. Reading them through the owner's ConPTY helper would replace the orphan rule, but needs a runtime protocol change. (W8 below reads them through the daemon's own helper instead, with no protocol change, and keeps the orphan rule only as the fallback.)
 
 ### W3: a switch never leaves the session stopped
 
-A switch that fails after it stopped the session and before the other account's launch now resumes the session on its own account, without the continue message, and answers 409 "… The switch was not done and the session continues on the original account." If that resume fails too, the session stays stopped on its own account, resumable by hand, and the message says so. This holds on every host. On Windows the switch also checks before stopping anything that both accounts can hold a junction to the shared store (a junction made under a staged name and removed at once, about 3.6 ms for both accounts on this machine), and refuses with nothing stopped where a volume cannot. After the stop a busy store is tried again after waits of 200, 400, 800, 1600 and 1500 ms, never by copying. Linux and macOS probe nothing and retry nothing. No wire change and no protocol bump: the existing `migration_unsupported` code carries the new message, and an error that is not an ApiError is never repeated. `WINDOWS_AUTO_SWITCH` stays off until W4.
+A switch that fails after it stopped the session and before the other account's launch now resumes the session on its own account, without the continue message, and answers 409 "… The switch was not done and the session continues on the original account." If that resume fails too, the session stays stopped on its own account, resumable by hand, and the message says so. This holds on every host. On Windows the switch also checks before stopping anything that both accounts can hold a junction to the shared store (a junction made under a staged name and removed at once, about 3.6 ms for both accounts on this machine), and refuses with nothing stopped where a volume cannot. After the stop a busy store is tried again after waits of 200, 400, 800, 1600 and 1500 ms, never by copying. Linux and macOS probe nothing and retry nothing. No wire change and no protocol bump: the existing `migration_unsupported` code carries the new message, and an error that is not an ApiError is never repeated. `WINDOWS_AUTO_SWITCH` stayed off until W4, which removed it.
 
 Test first, on this Windows 11 machine:
 
@@ -330,7 +330,7 @@ No browser check was run, because nothing in `packages/web/src` changed.
 
 On Windows the check before a switch now asks the daemon's own ConPTY helper, `puddle-conpty.exe`, which processes are on each live terminal root's console. Two verbs were added to its line protocol. `console` finds the root's headless conhost, holds both processes by handle and answers `other` for a root created after the bound (the state read plus 100 ms) or one whose console is not a headless host, `gone` for a root that has exited and `none` when no host can be proven. `members` attaches to that console for a moment through the root, reads `GetConsoleProcessList` and detaches. It reads no input, writes no output, sets no title and sends no control event, and the helper ignores Ctrl+C and Ctrl+Break while attached. The greeting stays `ready 3`: an older helper answers `error usage` to both verbs, which counts as no answer.
 
-The rule chosen is the union. The check lists what the tree walk below each root finds, as before, because the table cannot tell which hidden or GUI children end with their launcher's job, and adds each console member the stop would end (what `consoleTargets` in `conpty-teardown.ts` selects: not a GUI programme, not started by one, not the root) with its own descendants. A member is matched to its table row by pid and creation time within 1 ms, so a member that exited or whose pid was reused is left out. An orphan elsewhere on the machine is no longer considered. A root that has exited by the time its console is read answers `inspection_failed`, as a missing root did before. W2's orphan rule now runs only when the helper cannot start or answer for a root. No wire shape changed: application protocol 28.65 and runtime protocol 1.3 stay. `WINDOWS_AUTO_SWITCH` stays off. Linux and macOS read nothing new.
+The rule chosen is the union. The check lists what the tree walk below each root finds, as before, because the table cannot tell which hidden or GUI children end with their launcher's job, and adds each console member the stop would end (what `consoleTargets` in `conpty-teardown.ts` selects: not a GUI programme, not started by one, not the root) with its own descendants. A member is matched to its table row by pid and creation time within 1 ms, so a member that exited or whose pid was reused is left out. An orphan elsewhere on the machine is no longer considered. A root that has exited by the time its console is read answers `inspection_failed`, as a missing root did before. W2's orphan rule now runs only when the helper cannot start or answer for a root. No wire shape changed: application protocol 28.65 and runtime protocol 1.3 stay. `WINDOWS_AUTO_SWITCH` stayed off here (W4 removed it). Linux and macOS read nothing new.
 
 Test first, on this Windows 11 machine:
 
@@ -350,7 +350,7 @@ Not tested:
 
 - A runtime owner started by the logon task or the supervisor, in another session or window station than the daemon. `AttachConsole` across those was not run, and if it fails the check falls back to the orphan rule.
 - A real `claude` on the console. The real-owner case uses Node's REPL.
-- Automatic continue on Windows. `WINDOWS_AUTO_SWITCH` stays off.
+- Automatic continue on Windows. `WINDOWS_AUTO_SWITCH` stayed off here. W4 removed it, and its tests use fakes.
 - The Windows end-to-end archives were not rebuilt, because no end-to-end file covers the check.
 - A helper that never answers a `console` or `members` request: the request is bounded and then counts as no answer, but its line stays pending in the helper until it does answer, as for the existing `track` request.
 
@@ -369,6 +369,33 @@ Not tested:
 - A real CIM creation time an hour off across a daylight saving change. The differing and missing times are injected.
 - A real `console` request slower than its bound, and its release reaching the helper before the hold. The slow answer is a fake.
 - A real owner console closing, or an owner's stop scan, while the reading helper is attached to it.
+
+### W4: the continue message is checked before the stop
+
+On a Windows host a switch now plans the other account's resume launch before it stops anything (`assertWindowsResumeLaunch` in `sessions/migration/windows-continue.ts`). It uses the owner's own `planPtySpawn` with the session's captured environment and the account's variables, so it resolves the same binary and builds the same command line, but it spawns nothing. A line break in the continue message is always refused, and `%`, `!` and `"` only when the agent resolves to a batch file that runs through cmd.exe, each with 400 `invalid_continue_prompt` naming the character. Another argument cmd.exe cannot carry answers 409 `migration_unsupported`, and a command line past 32,766 characters answers 400 `prompt_too_long` when a message is sent. The profile settings route refuses such a message on a Windows host when it is saved, and Settings shows the reason beside the Save button. Automatic continue checks a saved message against the session's own agent before any preflight and raises one notice naming the reason. `WINDOWS_AUTO_SWITCH` and its platform seams are removed, so automatic continue switches by itself on Windows. Existing codes only: no wire change, and the protocol stays 28.65.
+
+The walk of the launch path found one more fault: a target launch refused before intent left the session's skip-permissions flag at the other account's value while it resumed with its own. The rollback now restores it.
+
+Test first, on this Windows 11 machine:
+
+- `windows-continue.test.ts` (new) and the new cases in `continue-prompt.test.ts` and `profile-settings-routes.test.ts`: 22 failed against a stub module that refused nothing, each on the missing refusal. A first fixture batch file looked like an npm shim and was unwrapped to node, so it refused nothing either. The fixtures now use a plain batch file. The Linux and macOS cases passed before and after, which pins those hosts.
+- `switch-permissions.test.ts` (new, 2 cases): failed first, the session read `skip_permissions: false` after resuming on its own account with `true`.
+- `auto-continue-coordinator.test.ts`: the Windows case that switches failed first with the decision `blocked`, the gate's refusal. The message case and the case resumed on the source passed once the coordinator took the refusal. The case that pinned the old refusal on Windows was replaced by the case that switches, which keeps all the assertions of the earlier "switches when nothing runs" case.
+- `continue-message.mjs` (new browser check, headless Chromium in WSL, both themes): the reason shows beside Save with no toast, the field and the next heading do not move when it shows or goes, and an edit clears it. Not run against the old interface.
+
+Runs: on Windows typecheck, lint and build exit 0, and the 16 gated files touched by or importing the changed modules (`accounts-routes`, `profile-settings-routes`, `push-notifications`, `ws-gateway-output`, `exit-notices`, `auto-continue-coordinator`, `carry`, `continue-prompt`, `launch-options-fallback`, `migration/service`, `switch-permissions`, `task-carry`, `windows-continue`, `native-background`, `native-creation`, `windows-prompt`) passed 232 tests. In the WSL clone typecheck and lint exit 0, the `sessions/migration/` folder with the route, notice, transcript and creation importers passed 357 tests in 28 files (10 skipped, the Windows-only cases), and the CLI `posix-invariance` test passed with no snapshot change. Browser checks in headless Chromium: `continue-message`, `perf-dialogs`, `perf-focus` and `shutdown` passed in both themes, and `perf-popups` last, with medians (mount/settle ms) Settings 62/104, New agent 29/101, Layouts 13/97 and the host menu 18/94. Three files joined the daemon gate list, now 379. No test folder was left in either temporary directory and no test process was left running.
+
+Refusals that can still happen after the stop on Windows:
+
+- Before the launch intent, resumed on the source with one notice: the guard (a logged-out target), stored launch options, storage admission, the provider's background job guard and the launcher's check for a usable service manager. If the same refusal stops the source resume, the session stays stopped on its own account and the message says it can be resumed by hand.
+- After the launch intent, left stopped on the target for an explicit Resume as W3 decided: memory admission after the runtime is prepared, the owner's own preparation, the ConPTY spawn itself, and a `claude` replaced on disk between the check and the spawn.
+- Headless sessions send their message on stdin, so they are not planned.
+
+Not tested:
+
+- A real `claude` resolved through a real npm `.cmd` shim or a real `.exe` install. The binaries are temporary fixtures.
+- A real switch on Windows through a real daemon and real owners, so whether a memory or ConPTY refusal after the intent occurs in practice.
+- How a memory admission refusal after `runtimes.prepare` is seen by the check for a launch that may have run. It was read, not run.
 
 ## Not tested
 
