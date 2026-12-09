@@ -21,11 +21,14 @@ const supervisors: WindowsSupervisor[] = [];
 // The supervisor and connector pipes are sockets in /tmp on POSIX.
 const dirs = temporaryDirs({ ipcScopes: ['supervisor', 'remote'] });
 afterEach(async () => {
-  for (const supervisor of supervisors.splice(0)) await supervisor.shutdown('test over');
-  for (const server of servers.splice(0)) {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+  try {
+    for (const supervisor of supervisors.splice(0)) await supervisor.shutdown('test over');
+    for (const server of servers.splice(0)) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    dirs.removeAll();
   }
-  dirs.removeAll();
 });
 
 function owners(overrides: Partial<OwnerControl> = {}) {

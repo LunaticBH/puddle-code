@@ -23,8 +23,11 @@ const supervisors: WindowsSupervisor[] = [];
 // The supervisor and connector pipes are sockets in /tmp on POSIX.
 const dirs = temporaryDirs({ ipcScopes: ['supervisor', 'remote'] });
 afterEach(async () => {
-  for (const supervisor of supervisors.splice(0)) await supervisor.shutdown('test over');
-  dirs.removeAll();
+  try {
+    for (const supervisor of supervisors.splice(0)) await supervisor.shutdown('test over');
+  } finally {
+    dirs.removeAll();
+  }
 });
 
 const freshHome = () => dirs.make('puddle-supervisor-v2-');

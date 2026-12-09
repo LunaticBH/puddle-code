@@ -57,9 +57,12 @@ it('composes Shut down behind host control in a running daemon', async () => {
       review: { availability: 'ready' },
     });
   } finally {
-    client.close();
-    await daemon.stop();
-    dirs.removeAll();
+    try {
+      client.close();
+      await daemon.stop();
+    } finally {
+      dirs.removeAll();
+    }
   }
 });
 
@@ -109,8 +112,11 @@ it('exits a daemon no service manager supervises through its own close, after re
     // The proof the helper reads: the controller claim is free once the close finished.
     acquireHostClaim(home, 'daemon-controller').release();
   } finally {
-    client.close();
-    await daemon.stop();
-    dirs.removeAll();
+    try {
+      client.close();
+      await daemon.stop();
+    } finally {
+      dirs.removeAll();
+    }
   }
 });

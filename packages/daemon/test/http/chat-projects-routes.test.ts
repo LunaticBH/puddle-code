@@ -69,9 +69,13 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  for (const id of live.splice(0)) await fx.service.kill(id).catch(() => undefined);
-  await catalogue.dispose();
-  dirs.removeAll();
+  try {
+    for (const id of live.splice(0)) await fx.service.kill(id).catch(() => undefined);
+    await catalogue.dispose();
+  } finally {
+    // Also when a teardown step above throws, the test's home goes.
+    dirs.removeAll();
+  }
 });
 
 function create(body: Record<string, unknown>) {
