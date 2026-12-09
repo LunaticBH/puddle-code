@@ -250,6 +250,24 @@ Not tested:
 - A recycled terminal pid on a real host. Where the ConPTY helper runs it holds each PTY root open, so the pid cannot be reused while the terminal lives. Without the helper a root that exited and was reused before the owner noticed is still taken for the terminal.
 - The dialog in a browser. Its wording did not change.
 
+### W2 review fixes
+
+A review of W2 found four things. All four held when checked against the code, and each is fixed in its own commit, test first.
+
+- Automatic continue no longer switches by itself on Windows. W2 let it stop a session there, but a switch that fails after the stop (a busy or unlinkable conversation store, a continue message `cmd.exe` refuses) still leaves the session stopped, which W3 and W4 are to fix. Each limit on a Windows host now raises one notice, "Puddle does not yet switch by itself on Windows, where a switch that fails could leave the session stopped.", before any preflight, so no process table is read. `WINDOWS_AUTO_SWITCH` in `auto-continue.ts` is the switch W3 and W4 turn on. The manual dialog keeps its Windows review. A new coordinator case failed first (it switched) and passes now. The Windows cases that switch, refuse or count reader calls inject the switch on.
+- Windows never re-parents an orphan, and the stop ends everything on a terminal's console, so a background server whose launcher exited was below no root and was not shown. The table does not say which console a process is on, so the check now answers `inspection_failed` when any process created since the earliest live terminal root has lost its parent, or has a parent whose pid names a younger process, unless it is a GUI programme (its PE subsystem) or Puddle's own helper. More than 16 such processes refuse without reading their images. On this machine 16 of 433 processes were orphans, 15 of them older than six hours and the one recent one a GUI programme, so the rule refuses rarely here. Three preflight cases failed first and pass now. A real owner on Windows whose terminal leaves a detached orphan now answers `inspection_failed`. With the check taken out it answered an empty list. That case skips off Windows, where orphans are re-parented and `ps` rows carry no creation time.
+- A terminal root is now bounded by the time just before the owner is asked for its state, in the dialog and inside the stop queue (the review gets that time from `RuntimeControls.stop`), not when the reply arrived. A controls case, a migration service case and a preflight case with the clock moving during the request failed first and pass now.
+- The read's bound is now 17 s: a fresh snapshot may first wait for a query another caller started, and the worker bounds each query at 8 s. A read that waited 8.9 s in all was refused before and passes now.
+
+Runs on this Windows 11 machine: typecheck, lint and build exit 0. The ten gated files touched by or importing the changed modules (`preflight`, `preflight-ps`, `preflight-owner`, `windows-processes`, `auto-continue-coordinator`, `migration/service`, `runtime/controller/controls`, `host/removal/runtimes`, `host/shutdown/real-controls`, `managed-helpers-posix-invariance`) passed 152 tests. In the WSL clone typecheck and lint exit 0, the `sessions/migration/` folder with every importer of the changed modules passed 236 tests in 23 files (1 skipped, the Windows orphan case), and the CLI `posix-invariance` test passed with no snapshot change. No gate list changed. No test folder was left in either temporary directory and no test process was left running.
+
+Not tested:
+
+- A real orphan on a terminal's own console. Node ends a non-detached child when its parent exits, so the real-owner case uses a detached one, which is off the console: it shows the rule failing closed on the real table, not that the stop would have ended that process.
+- How often the orphan rule refuses on a machine running real Claude sessions for hours. The figure above is this machine's table at one moment.
+- Automatic continue on Windows end to end. It is held off until W3 and W4.
+- The exact console members of a terminal. Reading them through the owner's ConPTY helper would replace the orphan rule, but needs a runtime protocol change.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
