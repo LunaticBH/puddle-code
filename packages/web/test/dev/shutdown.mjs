@@ -415,6 +415,32 @@ try {
       await context.close();
     }
     {
+      // A connector another process serves keeps running, said as on a nohup host (28.65).
+      const { context, page, errors } = await open('windows-kept', { colorScheme: scheme }, 0);
+      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
+      await page.locator('[data-shutdown-state="review"]').waitFor();
+      const text = await dialog(page).innerText();
+      assert.ok(
+        text.includes('Remote access was started outside Puddle and keeps running.'),
+        'no kept connector line',
+      );
+      assert.ok(!text.includes('Remote access stops'), 'a kept connector said to stop');
+      const description = await dialog(page).getByText('Stops every session').textContent();
+      assert.equal(description, 'Stops every session and the daemon on this computer.');
+      await shoot(page, `windows-kept-review-${scheme}`);
+      await page.locator('[data-shutdown-confirm]').click();
+      await page.locator('[data-shutdown-progress="stopping"]').waitFor();
+      assert.equal(
+        await page.locator('li', { hasText: 'Remote access' }).count(),
+        0,
+        'a kept Windows connector shows a Remote access step',
+      );
+      await page.locator('[data-shutdown-progress="stopped"]').waitFor({ timeout: 10000 });
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
       const { context, page, errors } = await open('windows-launch', { colorScheme: scheme }, 0);
       await ENTRIES[0].prepare(page);
       const entry = await page.locator('[data-shutdown-setting]').innerText();

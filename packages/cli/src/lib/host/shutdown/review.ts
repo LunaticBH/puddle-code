@@ -61,26 +61,30 @@ export function refineReview(
     ...(refusal ? { daemon_stop: 'unsupported' as const } : {}),
     ...(start ? { windows_start: start } : {}),
     ...(checked.refusal === null && checked.connector !== 'unknown'
-      ? { connector: connectorShown(review.daemon_stop, checked) }
+      ? { connector: connectorShown(checked) }
+      : {}),
+    ...(checked.refusal === null && windowsConnectorKept(review.daemon_stop, checked)
+      ? { connector_kept: true as const }
       : {}),
   };
 }
 
+function connectorShown(checked: HostShutdownServicesResult): FrontendShutdownReview['connector'] {
+  return checked.connector === 'unconfirmed' ? 'unknown' : checked.connector;
+}
+
 /**
- * The connector as the dialog may show it. On Windows a connector that another process serves
- * reads `running` too, but only one the supervisor parents has a stop planned. The review has
- * no value for one Shut down leaves running there, so it is `unknown` and nothing is promised.
+ * On Windows a connector that another process serves reads `running` too, but only one the
+ * supervisor parents has a stop planned. The other keeps running, and the dialog says so
+ * (28.65), as it does for a connector a nohup host's owner started.
  */
-function connectorShown(
+function windowsConnectorKept(
   daemonStop: FrontendDaemonStop,
   checked: HostShutdownServicesResult,
-): FrontendShutdownReview['connector'] {
-  if (checked.connector === 'unconfirmed') return 'unknown';
-  if (
+): boolean {
+  return (
     daemonStop === 'windows' &&
     checked.connector === 'running' &&
     !checked.actions.some((action) => action.name === 'stop-connector')
-  )
-    return 'unknown';
-  return checked.connector;
+  );
 }

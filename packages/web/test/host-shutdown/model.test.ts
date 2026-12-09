@@ -255,6 +255,20 @@ describe('wording', () => {
     expect(connectorStep({ connector: 'absent', daemon_stop: 'service' })).toBe(false);
   });
 
+  it('says a Windows connector another process serves keeps running, with no step (28.65)', () => {
+    const work = { kernels: 0, programmes: 0, compilations: 0, terminals: 0 };
+    const kept = { connector: 'running', daemon_stop: 'windows', connector_kept: true } as const;
+    expect(alsoStopsLines({ daemon_work: work, ...kept })).toEqual([COPY.connectorKept]);
+    expect(connectorStep(kept)).toBe(false);
+    expect(shutdownDescription('windows', connectorStep(kept))).toBe(
+      'Stops every session and the daemon on this computer.',
+    );
+    // One the supervisor parents is stopped, as before.
+    const supervised = { connector: 'running', daemon_stop: 'windows' } as const;
+    expect(alsoStopsLines({ daemon_work: work, ...supervised })).toEqual([COPY.connector]);
+    expect(connectorStep(supervised)).toBe(true);
+  });
+
   it('names remote access in the description only where Shut down stops it', () => {
     expect(shutdownDescription('service')).toBe(
       'Stops every session, the daemon and remote access on this host.',

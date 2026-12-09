@@ -377,6 +377,19 @@ describe('Shut down on a native Windows host (28.64)', () => {
     });
   });
 
+  it('marks a Windows connector Shut down leaves running in the frontend review (28.65)', () => {
+    const kept = {
+      ...review(),
+      connector: 'running',
+      daemon_stop: 'windows',
+      connector_kept: true,
+    };
+    expect(frontendShutdownReviewSchema.parse(kept)).toEqual(kept);
+    expect(() => frontendShutdownReviewSchema.parse({ ...kept, connector_kept: false })).toThrow();
+    // The daemon's own review never carries it.
+    expect(() => hostShutdownReviewSchema.parse({ ...review(), connector_kept: true })).toThrow();
+  });
+
   it("leaves the daemon's own review unchanged, which older CLIs parse strictly", () => {
     // A CLI from 28.57 parses the daemon's review with this schema: no new supervisor value.
     for (const supervisor of ['windows', 'windows_task', 'windows_detached', 'task'])

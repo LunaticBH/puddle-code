@@ -33,6 +33,7 @@ import { profile, project, repo } from './data';
  *   `windows-stopping`: held at its Daemon step. `windows-incomplete`: the daemon is proven
  *   stopped but the supervisor did not exit, and Start Puddle fails. As the real refresh does,
  *   it ends this window's frontend first, so from then on no `/frontend` route answers.
+ *   `windows-kept`: a connector another process serves runs and is left running (28.65).
  * - `old-host` and `none`: a daemon below 28.57, and a frontend that cannot stop its daemon.
  *
  * `sessionStorage['puddle-preview-shutdown-delay']` sets how long the review takes (ms).
@@ -170,9 +171,10 @@ function review() {
       : { kernels: 0, programmes: 0, compilations: 0, terminals: 0 },
     // A Windows daemon keeps saying `unknown`: its CLI adds `windows_start` from the helper.
     supervisor: windows() ? 'unknown' : detached() ? 'nohup' : 'systemd',
-    connector: sampled() && !windows() ? 'running' : 'absent',
+    connector: sampled() && (!windows() || keptConnector()) ? 'running' : 'absent',
     daemon_stop: daemonStop(),
     ...(windows() ? { windows_start: scenario() === 'windows-launch' ? 'launch' : 'sign_in' } : {}),
+    ...(keptConnector() ? { connector_kept: true } : {}),
   });
 }
 
@@ -180,6 +182,8 @@ function review() {
 const detached = () => scenario() === 'nohup';
 /** A local Windows home (P5): no connector marker exists there yet, so none runs. */
 const windows = () => scenario().startsWith('windows');
+/** A Windows home whose connector another process serves: Shut down leaves it running. */
+const keptConnector = () => scenario() === 'windows-kept';
 
 function daemonStop() {
   if (scenario() === 'none') return 'unsupported' as const;

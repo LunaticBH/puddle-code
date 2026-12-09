@@ -79,8 +79,13 @@ Application **28.65** adds an optional `supervisor_left` boolean to `frontendSta
 proved a Windows daemon stopped but not the exit of the home's resident supervisor, and clears
 it when Puddle runs again. The web reads it from the status read a dropped socket already makes,
 so every window and every reload can say the supervisor did not exit. The status object is not
-strict, so an older page drops the field, and only the web assets a CLI serves read it. No
-runtime, database or remote-framing version changes.
+strict, so an older page drops the field, and only the web assets a CLI serves read it.
+`frontendShutdownReviewSchema` gains an optional `connector_kept: true`, sent with `windows` only
+when the connector is `running` but another process serves it, so Shut down leaves it running
+and the dialog says so. That review is strict, so a page loaded from a 28.64 build would refuse a
+review carrying the field. 28.64 was never released and no released page requests a Windows
+review, and the field is sent only in that one case. A development page from such a build must
+be reloaded by hand. No runtime, database or remote-framing version changes.
 
 Application **28.64** adds the shapes for Shut down on a native Windows host (shut down
 P5). `frontendDaemonStopSchema` gains `windows`, and `frontendShutdownReviewSchema` gains an

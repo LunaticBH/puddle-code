@@ -405,14 +405,17 @@ Settings → Host, the command palette and the host menu offer Shut down Puddle 
 host with application 28.64 or later. It stops every session through the ordinary reviewed runtime
 stop, then the connector if the supervisor runs it, the daemon and the supervisor itself, each
 through the supervisor's own verbs and journalled before it is sent. Nothing is killed. Afterwards
-nothing of Puddle runs. The logon task is left installed, so on a task home Puddle starts again at
-the next Windows sign-in. On a home started without the task, nothing starts it until Puddle is
-opened or Start Puddle is chosen. Programs an agent opened in their own window or in the background
-may keep running, because Puddle puts no session in a job object and the console reap ends only
-what is attached to the session's console. If the daemon stops but the supervisor does not exit,
-the dialog says so and offers Start Puddle, and signing out ends the supervisor. SSH to a Windows
-host does not offer Shut down. The design and its decisions are in `docs/roadmap/shutdown.md`
-section 2.9, and what was verified is in `docs/acceptance/shutdown.md`.
+Puddle's own processes have ended, and two things keep running. A remote access connector started
+outside Puddle (another process serves its pipe) is left as it is, and the dialog says so. Programs
+an agent opened in their own window or in the background may keep running too, because Puddle puts
+no session in a job object and the console reap ends only what is attached to the session's
+console. The logon task is left installed, so on a task home Puddle starts again at the next
+Windows sign-in. On a home started without the task, nothing starts it until Puddle is opened or
+Start Puddle is chosen. If the daemon stops but the supervisor does not exit, every window says so
+and offers Start Puddle, and signing out ends the supervisor. A Start refused meanwhile has already
+ended that window's frontend, so the window then says to wait and open Puddle again. SSH to a
+Windows host does not offer Shut down. The design and its decisions are in
+`docs/roadmap/shutdown.md` section 2.9, and what was verified is in `docs/acceptance/shutdown.md`.
 
 ## Known limitations
 

@@ -201,13 +201,19 @@ export function stoppedStripLine(state: {
 export const SUPERVISOR_CONNECTOR_OFF =
   "Remote access stays off until Puddle's background supervisor next starts.";
 
-type ReviewedServices = Pick<HostShutdownReview, 'connector'> & {
-  daemon_stop: FrontendDaemonStop;
-};
+type ReviewedServices = Pick<HostShutdownReview, 'connector'> &
+  Pick<FrontendShutdownReview, 'connector_kept'> & {
+    daemon_stop: FrontendDaemonStop;
+  };
 
-/** Whether the attempt shows a Remote access step: only a connector Puddle stops. */
+/**
+ * Whether the attempt shows a Remote access step: only a connector Puddle stops. A nohup host's
+ * connector, and a Windows one another process serves (`connector_kept`), keep running.
+ */
 export function connectorStep(review: ReviewedServices): boolean {
-  return review.connector === 'running' && review.daemon_stop !== 'detached';
+  return (
+    review.connector === 'running' && review.daemon_stop !== 'detached' && !review.connector_kept
+  );
 }
 
 /** The lines under the inventory: daemon-owned work, then what happens to remote access. */

@@ -157,6 +157,11 @@ export const frontendShutdownReviewSchema = z.strictObject({
    * opened (`launch`). It comes from the selected helper, never from the daemon's review.
    */
   windows_start: z.enum(['sign_in', 'launch']).optional(),
+  /**
+   * 28.65, with `windows` only: the connector is `running`, but another process serves it, so
+   * Shut down neither stops nor plans to stop it. Sent only when true: the review is strict.
+   */
+  connector_kept: z.literal(true).optional(),
 });
 
 export const frontendShutdownQuerySchema = z.strictObject({ attempt: z.uuid().optional() });

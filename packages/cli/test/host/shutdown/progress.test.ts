@@ -231,13 +231,17 @@ describe('review refinement', () => {
         daemon: 'running',
       });
     // The supervisor parents it: the dialog shows its Remote access step.
-    expect(refineReview(review('windows'), windows(true)).connector).toBe('running');
-    // Another process serves the remote pipe: nothing stops it, so the dialog promises nothing.
-    expect(refineReview(review('windows'), windows(false)).connector).toBe('unknown');
-    // A POSIX service host keeps the helper's reading.
-    expect(
-      refineReview(review('service'), servicesResult(id, { connector: 'running' })).connector,
-    ).toBe('running');
+    const supervised = refineReview(review('windows'), windows(true));
+    expect(supervised.connector).toBe('running');
+    expect(supervised).not.toHaveProperty('connector_kept');
+    // Another process serves the remote pipe: nothing stops it, and the dialog says it keeps
+    // running (28.65), as on a nohup host.
+    const kept = refineReview(review('windows'), windows(false));
+    expect(kept).toMatchObject({ connector: 'running', connector_kept: true });
+    // A POSIX service host keeps the helper's reading, and never gains the field.
+    const service = refineReview(review('service'), servicesResult(id, { connector: 'running' }));
+    expect(service.connector).toBe('running');
+    expect(service).not.toHaveProperty('connector_kept');
   });
 });
 
