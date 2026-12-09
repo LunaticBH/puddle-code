@@ -894,3 +894,10 @@ Taken 2026-12-05.
 - The bound on a terminal root is now the time just before the owner is asked for its state, in the dialog and in the stop queue alike, not the time its reply arrived.
 - The read's bound is 17 s, not 8 s: a fresh snapshot may wait for one query another caller started, each bounded at 8 s by the worker.
 - The walk cannot see an orphan, which Windows never re-parents, and the stop ends everything on a terminal's console. The check now fails closed when any non-GUI process created since the earliest live root has lost its parent. Reading the console members through the owner (the ConPTY helper's own list) would be exact, but needs a runtime protocol change, which W2 must not make. It remains the better fix for a later package.
+
+2026-12-09, W3 (integration branch, a switch never leaves the session stopped):
+
+- The design said a failed migration leaves the session where it was. After the stop that meant stopped, since nothing resumed the source. A failure after the stop and before the target's launch now resumes the session on its own account without the continue prompt, on every host, and answers 409 saying the switch was not done. A failed or uncertain launch on the target is still left on the target for an explicit Resume, as the existing shared-store tests require.
+- An adoption whose source was adopted on an earlier pass did not link the target again, and a refused mirror link was ignored. The switch now asks the store for the target's own link (`ConversationShare.adoptInto`) and retries a busy one on Windows: waits of 200, 400, 800, 1600 and 1500 ms, 4.5 s in all, not the five waits of up to 1600 ms first outlined.
+- A busy probe before the stop does not refuse. Only a volume that refuses a junction does, since a busy store may free before the attempts after the stop.
+- `WINDOWS_AUTO_SWITCH` stays off. W3 met the first of its two conditions. A continue message `cmd.exe` refuses still fails the target's launch after the stop, which W4 checks before it.

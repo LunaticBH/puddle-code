@@ -13,6 +13,7 @@ import {
   type AutoContinueDeps,
 } from '../../../src/sessions/migration/auto-continue.js';
 import { computeMigrationPreflight } from '../../../src/sessions/migration/preflight.js';
+import { resumeOnSource } from '../../../src/sessions/migration/stay.js';
 import { windowsProcessRows } from '../../../src/sessions/migration/windows-processes.js';
 import type { NoticeEvent } from '../../../src/sessions/service.js';
 import type { ContinueTargetSelection } from '../../../src/sessions/migration/target.js';
@@ -391,6 +392,40 @@ describe('auto-continue coordinator', () => {
         title: 'Auto-continue could not move the session',
         detail:
           'Something started running before the switch, so nothing was stopped. Choose Continue on… to move it yourself.',
+        session: f.session.id,
+      },
+    ]);
+  });
+
+  it('records a switch that stayed on the original account once, without trying it again', async () => {
+    const f = setup();
+    const limit = f.limit();
+    // The migration's own answer when the target could not see the conversation
+    // and the session was resumed on its account.
+    f.deps.migrate.mockImplementation(() =>
+      resumeOnSource(
+        ApiError.conflict(
+          'migration_unsupported',
+          'The other account cannot see this conversation yet.',
+        ),
+        { check: () => {}, resume: async () => {}, record: () => {} },
+      ),
+    );
+    const coordinator = f.start();
+    await coordinator.flush();
+    for (let poll = 0; poll < 5; poll++) {
+      f.tick(2_000);
+      f.reconciler.emit('changed', f.session.project_id);
+      await coordinator.flush();
+    }
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.decision(limit)?.outcome).toBe('failed');
+    expect(f.notices).toEqual([
+      {
+        level: 'warning',
+        title: 'Auto-continue could not move the session',
+        detail:
+          'The other account cannot see this conversation yet. The switch was not done and the session continues on the original account. Choose Continue on… to move it yourself.',
         session: f.session.id,
       },
     ]);

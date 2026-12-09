@@ -49,13 +49,14 @@ const FUTURE_SKEW_MS = 60_000;
 /** How often limits that are waiting for their turn to end are looked at again. */
 const POLL_MS = 2_000;
 /**
- * Whether automatic continue switches by itself on a Windows host. Off until a
- * switch that fails after the stop resumes the session on its own account, and
- * the continue message is checked against cmd.exe before the stop: until then
- * a failed switch on Windows (a busy conversation store, a message cmd.exe
- * refuses) leaves the session stopped with nobody watching. Each limit there
- * raises one notice and reads no process table. The manual Continue on… is
- * unaffected (docs/roadmap/account-switching.md, Deviations, 2026-12-09).
+ * Whether automatic continue switches by itself on a Windows host. A switch
+ * whose target cannot see the conversation after the stop now resumes the
+ * session on its own account (`stay.ts`). It stays off until the continue
+ * message is also checked against cmd.exe before the stop: until then a
+ * message cmd.exe refuses fails the target's launch and leaves the session
+ * stopped with nobody watching. Each limit there raises one notice and reads
+ * no process table. The manual Continue on… is unaffected
+ * (docs/roadmap/account-switching.md, Deviations, 2026-12-09).
  */
 export const WINDOWS_AUTO_SWITCH = false;
 

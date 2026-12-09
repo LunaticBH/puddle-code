@@ -13,6 +13,7 @@ import { runtimeDatabase } from '../../helpers/runtime-database.js';
 import { runtimeTestAdapter } from '../../helpers/runtime-test-adapter.js';
 import { runtimeRelease } from '../../helpers/runtime-release.js';
 import { resolveInstalledRuntimeRelease } from '../../../src/runtime/lifecycle/release.js';
+import type { ConversationShare, ShareOutcome } from '../../../src/sessions/conversation-share.js';
 
 /** When the stop review's fake owner was asked for its state. */
 const ASKED_AT_MS = 1_700_000_000_000;
@@ -548,6 +549,308 @@ describe('an automatic switch that may interrupt nothing', () => {
       f.operations.preflight.mockResolvedValue(reviewed('a', { processes: [young] }));
       await f.migrate({ expectedPreflight: 'a'.repeat(64) });
       expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+    } finally {
+      await f.close();
+    }
+  });
+});
+
+/**
+ * The fixture with a shared conversation store and no copy fallback, as Claude
+ * Code has: the target sees the conversation once an adoption answers `linked`.
+ * `adoptions` are the outcomes of the adoptions in order, then `busy` for ever.
+ */
+function sharedStore(
+  f: ReturnType<typeof fixture>,
+  platform: NodeJS.Platform,
+  adoptions: ShareOutcome[],
+  probe: ShareOutcome = 'linked',
+) {
+  let visible = false;
+  const next = () => {
+    const outcome = adoptions.shift() ?? 'busy';
+    if (outcome === 'linked') visible = true;
+    return outcome;
+  };
+  const hasConversation = vi.fn(async () => visible);
+  Object.assign(f.deps.adapters.get('runtime-test'), {
+    migrateSession: undefined,
+    conversationShare: {
+      storeParent: () => f.home,
+      locateStoreDir: () => f.home,
+      sessionFiles: () => ({ inStore: [], perAccount: [] }),
+    },
+    hasConversation,
+  });
+  const share = {
+    probeLinks: vi.fn(async (_session: unknown, _target: unknown) => probe),
+    adoptInto: vi.fn(async (_session: unknown, _target: unknown) => next()),
+    adoptIfNeeded: vi.fn(async (_session: unknown) => {
+      const outcome = next();
+      return outcome !== 'busy' && outcome !== 'absent';
+    }),
+  };
+  const sleep = vi.fn(async (_ms: number) => {});
+  let authorised = true;
+  const deps = { ...f.deps, platform, share: share as unknown as ConversationShare };
+  const operations = { ...f.operations, sleep };
+  return {
+    share,
+    sleep,
+    hasConversation,
+    revoke: () => {
+      authorised = false;
+    },
+    migrate: (options?: Parameters<typeof migrateSessionAccount>[5]) =>
+      migrateSessionAccount(deps, f.session.id, f.target.id, () => authorised, operations, options),
+  };
+}
+
+describe('a switch never leaves the session stopped', () => {
+  it('retries a busy adoption on Windows and switches once the target sees the conversation', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', ['busy', 'busy', 'linked']);
+      await s.migrate({ prompt: 'Continue.' });
+      expect(s.share.adoptInto).toHaveBeenCalledTimes(3);
+      expect(s.share.adoptInto).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: f.session.id }),
+        f.target,
+      );
+      expect(s.share.adoptIfNeeded).not.toHaveBeenCalled();
+      expect(s.sleep.mock.calls.map(([ms]) => ms)).toEqual([200, 400]);
+      expect(f.operations.resume).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: f.session.id }),
+        f.target,
+        expect.anything(),
+        f.profile.id,
+        'exact-ref',
+        expect.any(Function),
+        'Continue.',
+      );
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('resumes on the source without the prompt when the target still cannot see the conversation (Windows)', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', []);
+      await expect(s.migrate({ prompt: 'Continue.' })).rejects.toMatchObject({
+        status: 409,
+        code: 'migration_unsupported',
+        message: expect.stringMatching(
+          /switch was not done and the session continues on the original account/,
+        ),
+      });
+      // Bounded: a few attempts, under five seconds of waiting in all.
+      expect(s.share.adoptInto.mock.calls.length).toBeGreaterThan(1);
+      expect(s.share.adoptInto.mock.calls.length).toBeLessThanOrEqual(6);
+      const waited = s.sleep.mock.calls.reduce((sum, [ms]) => sum + ms, 0);
+      expect(waited).toBeLessThan(5_000);
+      expect(f.stop).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: f.session.id }),
+        f.account,
+        expect.anything(),
+        f.profile.id,
+        'exact-ref',
+        expect.any(Function),
+        undefined,
+      );
+      expect(f.operations.carryAccountState).not.toHaveBeenCalled();
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+      expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed', 'resumed']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('refuses before anything stops when an account cannot hold a link to the store', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', ['linked'], 'unlinkable');
+      await expect(s.migrate()).rejects.toMatchObject({
+        status: 409,
+        code: 'migration_unsupported',
+        message: expect.stringMatching(/nothing was stopped/),
+      });
+      expect(s.share.probeLinks).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: f.session.id }),
+        f.target,
+      );
+      expect(f.stop).not.toHaveBeenCalled();
+      expect(s.share.adoptInto).not.toHaveBeenCalled();
+      expect(f.operations.resume).not.toHaveBeenCalled();
+      expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('running');
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('goes on when the probe finds the store busy, since a retry may pass', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', ['linked'], 'busy');
+      await s.migrate();
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('says the session is stopped when the resume on the source fails too', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', []);
+      f.operations.resume.mockRejectedValue(new Error('Launch failed'));
+      await expect(s.migrate({ prompt: 'Continue.' })).rejects.toMatchObject({
+        status: 409,
+        code: 'migration_unsupported',
+        message: expect.stringMatching(/could not be resumed on the original account.*Resume/),
+      });
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume.mock.calls[0]![1]).toEqual(f.account);
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+      expect(f.sessions.get(f.session.id).status).toBe('exited');
+      expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('does not resume anything once authority is lost after the stop', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', []);
+      s.sleep.mockImplementation(async () => s.revoke());
+      await expect(s.migrate()).rejects.toMatchObject({ code: 'upstream_expired' });
+      expect(s.share.adoptInto).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('does not resume on the source after the session was archived', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'win32', []);
+      s.share.adoptInto.mockImplementation(async () => {
+        f.sessions.setStatus(f.session.id, 'archived');
+        return 'busy';
+      });
+      await expect(s.migrate()).rejects.toMatchObject({ code: 'session_changed' });
+      expect(f.operations.resume).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('POSIX: probes nothing, retries nothing and resumes on the source', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'linux', ['busy']);
+      await expect(s.migrate({ prompt: 'Continue.' })).rejects.toMatchObject({
+        status: 409,
+        code: 'migration_unsupported',
+      });
+      expect(s.share.probeLinks).not.toHaveBeenCalled();
+      expect(s.share.adoptInto).not.toHaveBeenCalled();
+      expect(s.share.adoptIfNeeded).toHaveBeenCalledTimes(1);
+      expect(s.sleep).not.toHaveBeenCalled();
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume.mock.calls[0]![1]).toEqual(f.account);
+      expect(f.operations.resume.mock.calls[0]![6]).toBeUndefined();
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('POSIX: a switch that shares the conversation makes the same calls as before', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'darwin', ['linked']);
+      await s.migrate();
+      expect(s.share.probeLinks).not.toHaveBeenCalled();
+      expect(s.share.adoptInto).not.toHaveBeenCalled();
+      expect(s.share.adoptIfNeeded).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: f.session.id }),
+      );
+      expect(s.sleep).not.toHaveBeenCalled();
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume.mock.calls[0]![1]).toEqual(f.target);
+      expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed', 'migrated']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('does not start a session that was not running when the switch fails', async () => {
+    const f = fixture();
+    try {
+      f.runtimes.finish(f.binding.runtime_id, 'exited', () =>
+        f.sessions.setStatus(f.session.id, 'exited'),
+      );
+      const s = sharedStore(f, 'linux', ['busy']);
+      await expect(s.migrate()).rejects.toMatchObject({
+        status: 409,
+        code: 'migration_unsupported',
+        message: 'The other account cannot see this conversation yet.',
+      });
+      expect(f.operations.resume).not.toHaveBeenCalled();
+      expect(f.sessions.get(f.session.id).status).toBe('exited');
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('resumes on the source after the legacy stop too', async () => {
+    const f = fixture();
+    try {
+      const s = sharedStore(f, 'linux', ['busy']);
+      await expect(
+        migrateSessionAccount(
+          {
+            ...f.deps,
+            platform: 'linux',
+            share: s.share as unknown as ConversationShare,
+            runtimes: undefined,
+            runtimeControls: undefined,
+          },
+          f.session.id,
+          f.target.id,
+          () => true,
+          f.operations,
+        ),
+      ).rejects.toMatchObject({
+        message: expect.stringMatching(/continues on the original account/),
+      });
+      expect(f.operations.kill).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume.mock.calls[0]![1]).toEqual(f.account);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('resumes on the source when a copy fallback fails after the stop', async () => {
+    const f = fixture();
+    try {
+      f.copied.mockRejectedValue(new Error('copy failed at /home/someone'));
+      await expect(f.migrate()).rejects.toMatchObject({
+        status: 409,
+        code: 'migration_unsupported',
+        // Only ApiError text is repeated: anything else may hold a path.
+        message:
+          'The conversation could not be moved. The switch was not done and the session continues on the original account.',
+      });
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+      expect(f.operations.resume.mock.calls[0]![1]).toEqual(f.account);
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
     } finally {
       await f.close();
     }

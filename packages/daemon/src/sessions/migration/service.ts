@@ -12,7 +12,9 @@ import { ApiError } from '../../http/errors.js';
 import type { RuntimeLaunchGuard } from '../../runtime/lifecycle/launcher.js';
 import type { SessionServiceDeps } from '../service.js';
 import { assertWindowsPromptFits } from '../windows-prompt.js';
+import { adoptForSwitch, assertStoreLinkable, wait } from './adoption.js';
 import type { CarryOutcome } from './carry.js';
+import { resumeOnSource } from './stay.js';
 
 type Dependencies = Pick<
   SessionServiceDeps,
@@ -64,6 +66,8 @@ interface Operations {
     target: Account,
     adapter: AgentAdapter,
   ): CarryOutcome | null;
+  /** The wait between adoption attempts on Windows; a real timer by default. */
+  sleep?(ms: number): Promise<void>;
 }
 
 /**
@@ -120,6 +124,7 @@ export async function migrateSessionAccount(
   } = {},
 ): Promise<void> {
   const { expectedPreflight, prompt, refuseInterruption } = options;
+  const platform = deps.platform ?? process.platform;
   const changed = () =>
     ApiError.conflict('session_changed', 'The session or account changed during migration.');
   const reviewPreflight = async (state: RuntimeState | null, askedAtMs?: number) => {
@@ -150,8 +155,7 @@ export async function migrateSessionAccount(
   if (refusal) throw ApiError.badRequest('invalid_continue_prompt', refusal);
   // Windows: the prompt goes on the resumed agent's command line, which
   // CreateProcess caps. Refuse one that cannot fit before anything is stopped.
-  if (prompt !== undefined)
-    assertWindowsPromptFits(() => [prompt], deps.platform ?? process.platform);
+  if (prompt !== undefined) assertWindowsPromptFits(() => [prompt], platform);
   const session = deps.sessions.get(id);
   if (session.kind !== 'agent' || session.account_id === null || session.agent_type === null)
     throw ApiError.badRequest('not_migratable', 'only agent sessions can migrate accounts');
@@ -229,8 +233,17 @@ export async function migrateSessionAccount(
     await operations.prepareLaunch(verifiedTarget, adapter);
     check();
   }
+  // Windows: a target that cannot hold a link to the shared store could never
+  // see the conversation, so refuse before anything stops.
+  if (deps.share && adapter.conversationShare) {
+    await assertStoreLinkable(deps.share, session, verifiedTarget, platform);
+    check();
+  }
+  // Whether this switch stopped the session, so a failure may resume it again.
+  let stopped = false;
   if (owner) {
     if (!deps.runtimeControls) throw changed();
+    stopped = true;
     await deps.runtimeControls.stop(id, authorised, async (state, askedAtMs) => {
       check();
       const current = deps.runtimes?.ownerOf(id);
@@ -253,19 +266,10 @@ export async function migrateSessionAccount(
   } else {
     await reviewPreflight(null);
     check();
-    if (['starting', 'running', 'waiting_input'].includes(session.status))
+    if (['starting', 'running', 'waiting_input'].includes(session.status)) {
+      stopped = true;
       await operations.kill(id, authorised);
-  }
-  check(true);
-  // Reuse the shared-store adoption and adapter-copy fall-through. Neither path
-  // may start until the old owner has closed its PTYs and provider resources.
-  if (deps.share) {
-    try {
-      await deps.share.adoptIfNeeded(session);
-    } catch {
-      /* Availability below remains authoritative. */
     }
-    check(true);
   }
   let rollback: (() => Promise<void>) | null = null;
   let carried: AccountStateCarry | null = null;
@@ -283,7 +287,62 @@ export async function migrateSessionAccount(
       return false;
     }
   };
+  // Resuming on the source after a failed switch: the same checks as `check`,
+  // for the source account, and only while no owner is bound or selected.
+  const checkSource = () => {
+    authority();
+    const current = deps.sessions.get(id);
+    if (
+      !['exited', 'interrupted'].includes(current.status) ||
+      current.account_id !== source.id ||
+      deps.projects.get(session.project_id).profile_id !== project.profile_id ||
+      placementIdentity(current) !== placementIdentity(session) ||
+      accountIdentity(deps.accounts.get(source.id)) !== accountIdentity(source) ||
+      deps.runtimes?.ownerOf(id) ||
+      (deps.runtimes?.selectedOwner(id)?.runtime_id ?? null) !== selected ||
+      (owner && deps.runtimes?.get(owner.runtime_id)?.state !== 'exited')
+    )
+      throw changed();
+  };
+  const sourceResume = {
+    check: checkSource,
+    resume: async () => {
+      if (operations.prepareLaunch) {
+        await operations.prepareLaunch(source, adapter);
+        checkSource();
+      }
+      const guard: RuntimeLaunchGuard = () => {
+        checkSource();
+        if (
+          deps.sessions.get(id).skip_permissions &&
+          (!deps.profiles.getSettings(project.profile_id).allowSkipPermissions ||
+            !deps.accounts.get(source.id).skip_permissions_default)
+        )
+          throw changed();
+      };
+      // No continue prompt: the session goes on where it was, as after Resume.
+      await operations.resume(session, source, adapter, project.profile_id, ref, guard, undefined);
+    },
+    record: () => {
+      deps.events.record(id, 'resumed', { was_interrupted: false });
+      deps.onboarding.watch(id, project.repo_id, session.worktree_path);
+    },
+  };
+  // Set just before the target's launch. A failure before it resumes the source.
+  let launching = false;
   try {
+    check(true);
+    // Reuse the shared-store adoption and adapter-copy fall-through. Neither path
+    // may start until the old owner has closed its PTYs and provider resources.
+    if (deps.share)
+      await adoptForSwitch(
+        deps.share,
+        session,
+        verifiedTarget,
+        platform,
+        () => check(true),
+        operations.sleep ?? wait,
+      );
     const shared =
       adapter.conversationShare && (await adapter.hasConversation?.(ref, verifiedTarget));
     check(true);
@@ -291,7 +350,7 @@ export async function migrateSessionAccount(
       if (!adapter.migrateSession)
         throw ApiError.conflict(
           'migration_unsupported',
-          `${adapter.displayName} cannot migrate this conversation to another account`,
+          'The other account cannot see this conversation yet.',
         );
       await adapter.migrateSession(ref, source, verifiedTarget, session.worktree_path);
       rollback = () => adapter.migrateSession!(ref, verifiedTarget, source, session.worktree_path);
@@ -321,6 +380,7 @@ export async function migrateSessionAccount(
       )
         throw changed();
     };
+    launching = true;
     await operations.resume(
       session,
       verifiedTarget,
@@ -354,6 +414,10 @@ export async function migrateSessionAccount(
         /* Best effort, like the adapter rollback: the source keeps its own copy. */
       }
     }
+    // Stopped here and not launched on the target: continue on the source,
+    // without the prompt. A session that was not running is not started, and a
+    // failed or uncertain launch on the target is left as it is.
+    if (stopped && !launching) await resumeOnSource(error, sourceResume);
     throw error;
   }
   deps.events.record(id, 'migrated', { from_account: source.id, to_account: target.id });

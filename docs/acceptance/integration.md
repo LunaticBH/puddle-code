@@ -268,6 +268,26 @@ Not tested:
 - Automatic continue on Windows end to end. It is held off until W3 and W4.
 - The exact console members of a terminal. Reading them through the owner's ConPTY helper would replace the orphan rule, but needs a runtime protocol change.
 
+### W3: a switch never leaves the session stopped
+
+A switch that fails after it stopped the session and before the other account's launch now resumes the session on its own account, without the continue message, and answers 409 "… The switch was not done and the session continues on the original account." If that resume fails too, the session stays stopped on its own account, resumable by hand, and the message says so. This holds on every host. On Windows the switch also checks before stopping anything that both accounts can hold a junction to the shared store (a junction made under a staged name and removed at once, about 3.6 ms for both accounts on this machine), and refuses with nothing stopped where a volume cannot. After the stop a busy store is tried again after waits of 200, 400, 800, 1600 and 1500 ms, never by copying. Linux and macOS probe nothing and retry nothing. No wire change and no protocol bump: the existing `migration_unsupported` code carries the new message, and an error that is not an ApiError is never repeated. `WINDOWS_AUTO_SWITCH` stays off until W4.
+
+Test first, on this Windows 11 machine:
+
+- `conversation-share.test.ts`: eight new cases (the probe, its refusals, adoption into the target, a target link missing after an earlier adoption, nothing on disk) failed with `probeLinks` and `adoptInto` missing, then passed with real junctions.
+- `migration/service.test.ts`: twelve new cases. Eight failed first: a busy store that frees on the third attempt was refused (the old code made one pass), an account that cannot hold a junction did not refuse before the stop, and the cases that expect a resume on the source got the old 409 with the session left stopped. Two passed before and after: a busy probe that goes on, and the POSIX case that pins the unchanged calls of a successful switch. Two came later: a session already exited is not started by a failed switch (failed with that guard taken out, passes with it), and the legacy stop also resumes on the source (not run against the old code).
+- `auto-continue-coordinator.test.ts`: one case shows a switch that stayed on its account is recorded `failed` with one notice and not tried again over five polls. It needs no coordinator change, so it did not fail before beyond the missing `stay.ts` import.
+
+Runs: on Windows typecheck, lint and build exit 0, and the nine gated files touched by or importing the changed modules (`conversation-share`, `migration/service`, `auto-continue-coordinator`, `continue-prompt`, `task-carry`, `carry`, `launch-options-fallback`, `preflight`, `http/accounts-routes`) passed 206 tests (5 skipped, the existing POSIX-only share cases). In the WSL clone typecheck and lint exit 0, the `sessions/migration/` folder with `conversation-share`, `accounts-routes`, `chat-archive`, `claude-launch-settings`, `transcript/continuity`, `launch-options`, `pre-launch` and the daemon `integration/e2e` test passed 348 tests in 21 files (8 skipped), and the CLI `posix-invariance` test passed with no snapshot change. No gate list changed: every touched file was already listed. No test folder was left in either temporary directory and no test process was left running.
+
+Not tested:
+
+- A real junction still busy after a real `claude` stops (an antivirus scanner or indexer), so whether 4.5 s is enough on the owner's machine. Busy and unlinkable are injected.
+- A real resume on the second account from the shared junction store, and a real resume on the first account after a refused switch. The launches are fakes.
+- A failed or uncertain launch on the other account is still left there, stopped, for an explicit Resume, as before. W4 is to refuse a continue message `cmd.exe` would refuse before the stop, which is that path's likeliest cause on Windows.
+- `owner.test.ts` and `auto-continue-owner.test.ts`, the only switch tests through a real daemon and real owners, still cannot run on Windows (class B in the W1 table). They passed in the WSL clone.
+- No Windows end-to-end file covers a switch.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
