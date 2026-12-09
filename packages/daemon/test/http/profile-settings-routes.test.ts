@@ -307,6 +307,21 @@ describe('the continue message on a Windows host', () => {
     });
   });
 
+  // Settings sync sends every synced Sessions key in one patch. A message this
+  // host already holds is not new, so it never blocks the other keys.
+  it('does not refuse an unchanged message sent with other keys', async () => {
+    host('win32', 'batch');
+    fx.stores.profiles.patchSettings(fx.ids.profile, { autoContinueTemplate: 'Go on!\nNow.' });
+    const response = await patch(fx.ids.profile, {
+      autoContinueTemplate: 'Go on!\nNow.',
+      restartTemplate: 'Picked up again.',
+    });
+    expect(response.status).toBe(200);
+    const stored = fx.stores.profiles.getSettings(fx.ids.profile);
+    expect(stored.restartTemplate).toBe('Picked up again.');
+    expect(stored.autoContinueTemplate).toBe('Go on!\nNow.');
+  });
+
   it.each(['linux', 'darwin'] as const)('accepts every one of them on %s', async (platform) => {
     host(platform, 'batch');
     for (const value of ['Use 100% of it! Say "done".', 'One.\nTwo.', 'x'.repeat(24_001)])

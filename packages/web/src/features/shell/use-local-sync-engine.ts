@@ -27,6 +27,11 @@ import {
 } from '../../lib/appearance/theme';
 import { useCurrentProfileId } from '../profile/profile-store';
 import { localSyncPass } from './local-sync-pass';
+import {
+  holdRefused,
+  patchSkippingRefused,
+  type HeldField,
+} from '../../lib/settings/host-refusals';
 
 /**
  * The "Sync locally" engine (SPEC §11), mounted once per window. While the
@@ -62,8 +67,11 @@ export function useLocalSyncEngine(): void {
 
   /** JSON of the store doc this window last applied (or itself wrote). */
   const lastAppliedRef = useRef<string | null>(null);
+  /** Synced values this host refused since that import (see host-refusals.ts). */
+  const heldRef = useRef<HeldField[]>([]);
   useEffect(() => {
     lastAppliedRef.current = null; // a different profile starts from scratch
+    heldRef.current = [];
   }, [profile?.name]);
 
   const store = sync.data?.available === true ? sync.data.file : undefined;
@@ -122,7 +130,20 @@ export function useLocalSyncEngine(): void {
       setTheme: (v) => {
         if (typeof v === 'string') applyTheme(v as ThemePreference);
       },
-      patchProfileSettings: (p) => writes.current.patchSettings(p),
+      // A key this host refuses for itself (a continue message its Windows
+      // launch cannot carry) never drops the other keys: they are sent again
+      // without it, and the store keeps its value on export.
+      patchProfileSettings: (p) =>
+        patchSkippingRefused(
+          (patch, onError) => writes.current.patchSettings(patch, { onError }),
+          p,
+          (key) => {
+            heldRef.current = [
+              ...heldRef.current.filter((h) => h.key !== key),
+              { key, incoming: p[key], local: sources.profileSettings[key] },
+            ];
+          },
+        ),
       patchProfileColumns: (p) => writes.current.patchProfile({ id: profileId, ...p }),
       createScratchpad: (entries) => {
         for (const e of entries) {
@@ -143,13 +164,18 @@ export function useLocalSyncEngine(): void {
     const pass = localSyncPass(
       { ready, enabled: entry.enabled, busy, incoming, lastApplied: lastAppliedRef.current },
       () => {
-        doc = collectExport(entry.groups, sources);
+        doc = holdRefused(
+          collectExport(entry.groups, sources),
+          heldRef.current,
+          sources.profileSettings,
+        );
         return JSON.stringify(doc);
       },
     );
     if (pass === 'import') {
       // The store holds something this window hasn't applied yet.
       lastAppliedRef.current = incoming;
+      heldRef.current = []; // a new store document: what it refuses is found again
       applyImport(entry.doc, sinks, sources, entry.groups);
       return; // the patches' refetch re-runs this effect with fresh sources
     }

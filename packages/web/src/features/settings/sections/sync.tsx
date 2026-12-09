@@ -34,6 +34,7 @@ import {
 } from '../../../lib/settings/settings-sync-manifest';
 import { applyTheme, storedPreference, type ThemePreference } from '../../../lib/appearance/theme';
 import { useCurrentProfileId } from '../../profile/profile-store';
+import { patchSkippingRefused } from '../../../lib/settings/host-refusals';
 import { SectionTitle } from '../parts';
 
 /** The browser's remembered checklist, used until (and unless) local sync owns it. */
@@ -114,7 +115,14 @@ export function SyncSection() {
     setTheme: (v) => {
       if (typeof v === 'string') applyTheme(v as ThemePreference);
     },
-    patchProfileSettings: (p) => patchSettings.mutate(p, { onError: (e) => toastError(e) }),
+    // A key this host refuses for itself is named, and the rest still applies.
+    patchProfileSettings: (p) =>
+      patchSkippingRefused(
+        (patch, onError) => patchSettings.mutate(patch, { onError }),
+        p,
+        (_key, e) => toastError(e),
+        (e) => toastError(e),
+      ),
     patchProfileColumns: (p) => {
       if (profileId)
         patchProfile.mutate({ id: profileId, ...p }, { onError: (e) => toastError(e) });

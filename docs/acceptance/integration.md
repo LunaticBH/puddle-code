@@ -397,6 +397,17 @@ Not tested:
 - A real switch on Windows through a real daemon and real owners, so whether a memory or ConPTY refusal after the intent occurs in practice.
 - How a memory admission refusal after `runtimes.prepare` is seen by the check for a launch that may have run. It was read, not run.
 
+### W4 review fixes
+
+- Settings sync sends every synced Sessions key in one patch, and the continue message is one of them. A Windows host refused that whole patch when it carried a message the host's launch cannot carry (one a Linux or macOS host saved, or one this host held from before W4), so none of the other keys applied, and the window then exported its own old values over the shared store, undoing the other host's edits. The route now checks a message on Windows only when it changes. A failed sync import that names a refused continue message is sent again without it (`patchSkippingRefused` in `web/src/lib/settings/host-refusals.ts`), and the window keeps the store's message on export until its own message changes. A paste-import names the refusal in a toast and applies the rest. Automatic continue still refuses such a message at the limit with one notice and stops nothing. In `profile-settings-routes.test.ts` a new case (an unchanged multi-line message sent with `restartTemplate`) failed first with 400 and passes now. `host-refusals.test.ts` (new, 5 cases) runs an import against a fake Windows host: the other keys apply in a second patch and the next export equals the store. It was written with the new module, so it did not fail first.
+- The roadmap and SPEC said a `%` "in the session's folder" answers `migration_unsupported`. The session's folder is the launch's working directory and is not on the command line. The arguments in question are the agent binary's folder and the account's config directory in Claude's `--settings` path. The wording is corrected.
+
+Runs: on Windows typecheck and lint exit 0, `profile-settings-routes` and `shared-config-routes` passed 46 tests and the three web sync files (`host-refusals`, `local-sync-pass`, `settings-sync-manifest`) 22. In the WSL clone typecheck and lint exit 0 and the same files passed 46 and 22. Browser checks in headless Chromium in WSL: `continue-message`, `perf-focus`, `perf-dialogs` and `shutdown` passed in both themes, and `perf-popups` last, with medians (mount/settle ms) Settings 52/107, New agent 29/96, Layouts 14/100 and the host menu 26/96. No wire shape, protocol or gate list changed.
+
+Not tested:
+
+- Two real windows on two real hosts sharing one local sync store. The engine's wiring of the helper into its TanStack mutation was read and typechecked, not run in a browser with a refusing host.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

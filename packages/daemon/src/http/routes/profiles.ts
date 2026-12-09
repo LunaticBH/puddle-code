@@ -258,8 +258,13 @@ export function profileRoutes(deps: {
           const refusal = continuePromptRefusal(patch.autoContinueTemplate);
           if (refusal) throw ApiError.badRequest('invalid_continue_prompt', refusal);
           // Windows: what the agent's resume launch would refuse (a line break,
-          // or what cmd.exe cannot carry), found from files alone.
-          if ((deps.platform ?? process.platform) === 'win32') {
+          // or what cmd.exe cannot carry), found from files alone. Only a changed
+          // value: Settings sync sends the message this host already holds with
+          // every other synced key, and auto-continue refuses that one itself.
+          if (
+            (deps.platform ?? process.platform) === 'win32' &&
+            patch.autoContinueTemplate !== previous.autoContinueTemplate
+          ) {
             const windows = templateRefusal(
               patch.autoContinueTemplate,
               deps.adapters.list(),
