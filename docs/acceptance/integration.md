@@ -106,6 +106,41 @@ At `3b939cce`, in the WSL clone, browser checks one after another against one he
 - `perf-popups.mjs`, run last: 61 and 107 ms for the Settings dialog, 30 and 94 for the New agent dialog, 14 and 95 for the Layouts popover and 22 and 101 for the host menu, 17 frames in 300 ms and a longest frame of 17 ms for each.
 - Afterwards no preview server, browser or test helper was left running in WSL.
 
+## Review leftovers (2026-12-09)
+
+Small items the reviews of the join and of Windows Shut down left open, each in its own commit after `9d5630ee`.
+
+- A Windows upload whose name Windows cannot store (`CON.txt`, `f.txt:stream`, `trailing.`, `sub\NUL`) is refused with `400 invalid_name` before an earlier part of the same upload touches an existing file. Its bytes and modification time stay the same and nothing else is created (`f774d8d7`). The code already did this. With the name check taken out, the four new cases failed.
+- The Windows record now says that a label whose folder a renamed account holds gets a folder of its own and answers 201, as `eec9049b` made it. `CHANGELOG.md` already had that line.
+- The hidden window check now sees an inline `promisify(execFile)(…)` call and walks `packages/*/e2e` with the test files (`52407336`). Both new self-tests failed first. It then reported 36 calls in 25 test and end-to-end files, among them `host/shutdown/entry.test.ts` and `e2e/shutdown-detached.test.ts`. Each now passes `windowsHide: true` and the baseline did not grow. The commit message says 24 files, which is one short.
+- The host archive layout lists `RUNTIME_AGENT_CAPABILITIES.json` (`bcb70558`). The build writes it on every platform and the Windows stage held it. The layout check only reports listed files that are missing and forbidden files that are present, so the unlisted file passed unseen. Its pinned test failed first. No Linux archive was built.
+- `pnpm typecheck` now also checks `packages/cli/e2e` (`61260556`, `typecheck:e2e`). That found six errors, five of them from before this work: four imports of the ConPTY helper script without types and a read of `reply.pid` on a union in `windows-removal`. The sixth was fork's options type, which lacks `windowsHide`, after the item above. The commit message says seven. `packages/cli/test` is not checked. It has six errors in five files: an import without its `.js` extension, two spawn mocks whose type does not fit, an `afterEach` that returns a value, a `Buffer` used as a fetch body and an untyped script import.
+- Tests that this fork added now remove their temporary folders (`56cb0163`): the shared and daemon supervisor tests, the migration carry, chat project, Windows PTY and compilation tree tests and the host Shut down daemon test. A new helper, `shared/test/helpers/temporary-dirs.ts`, removes only what it made, plus on POSIX the socket folders `ipcPath` gave those homes under `/tmp`. Its own tests failed first. The migration carry and chat project route tests pass on Windows and joined the daemon gate list (359 files).
+- `connect.test.ts` on Windows (`7b6a636e`): the product was right to refuse that home. The test made the host home itself and wrote into it before the daemon started, in a temporary folder whose inherited permissions on this machine let other accounts modify it, and outside the profile the process guard gives each worker. Once Puddle creates the home first, the suite fails with `spawn EFTYPE`, because the fake ssh is a script started by its shebang. That suite is skipped on Windows with its reason, `ssh-windows-client.test.ts` covers a Windows client, and the file joined the CLI gate list (72 files).
+- The frontend Shut down fixture spent 7.5 s of its 7.6 s in the first `ipcPath` of its home: a home outside the user's profile has its permissions checked through PowerShell once per process. A home inside the profile, as the default one is, is not checked. A home set outside it with `PUDDLE_HOME` pays this once in each process that opens it, and was not changed here. The fixture now makes its home inside the worker's profile on Windows (`d2b85d4b`). `engine.test.ts` took 210 s of test time, and it and `detached.test.ts` now take 6 s together.
+
+Temporary folders, counted before and after:
+
+- On Windows the daemon, CLI and connector projects already run inside a per-run temporary folder that the process guard removes at the end, so they leave nothing behind unless a run is cut short. Only `@puddle/shared` has no guard. A whole run of it left 13 folders before (7 `puddle-supervision-` and 6 `puddle-supervision-v2-`), and none after. The 13 from that run were removed.
+- In WSL, the files this fork added that make temporary folders left 26 `puddle-home-`, 26 `puddle-repo-`, 9 socket folders and one `puddle-probe-unused` before the fix. `puddle-home-` and `puddle-repo-` come from upstream's `fixture()` and `makeRepo()` helpers, which have no way to close their database or remove their folders. The shared project and the supervisor, carry and Shut down daemon files now leave nothing.
+- Proposal for upstream's tests, not built: give POSIX runs the same per-run temporary folder the Windows guard makes, set as `TMPDIR` in a global setup and removed in its teardown. It was not built because a socket that a test places inside its temporary home would get a path about 20 characters longer, and a Unix socket path has a limit of 108 bytes, so it could change what tests observe.
+
+Run at `d2b85d4b`, on this Windows 11 machine:
+
+- Typecheck, lint and build exit 0. Both development archives were built again (0.5.11 and 0.5.12), and the staged layout check passed with the new entry.
+- `@puddle/shared`: 633 tests passed and 17 skipped in 72 files. The touched daemon gate files and the gated importers of changed helpers: 113 passed in 11 files. `windows-pty-teardown.test.ts`: 24 passed. The touched CLI gate files and the importers of the Shut down fixture: 89 passed in 8 files. Script self-tests: 31 passed.
+- `e2e/windows-removal.test.ts` passed, run alone.
+- `host/shutdown/entry.test.ts` and `host/shutdown/daemon.test.ts` fail on Windows with or without these changes. Both drive a POSIX supervisor (systemd and nohup) and neither is on the gate list.
+
+Run at `d2b85d4b`, in the WSL clone:
+
+- Typecheck, lint and build exit 0. Script self-tests: 31 passed.
+- `@puddle/shared`: 585 passed and 65 skipped in 72 files, with no new entry in `/tmp`.
+- 22 touched daemon files and importers of changed helpers: 105 passed. The five update continuity files: `legacy-transition.test.ts` failed as it does on upstream, the others passed or were skipped.
+- 14 touched CLI files and importers: 181 passed. `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`. `e2e/shutdown-detached.test.ts` passed.
+
+Not run: `packages/web/e2e/mobile-fixture.ts` (the mobile check needs a browser), and the update continuity tests on Windows, which are POSIX only.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
