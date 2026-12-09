@@ -106,11 +106,29 @@ describe('readWindowsProcessTable', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const list = vi.fn(() => new Promise<WindowsProcess[]>(() => {}));
     const read = readWindowsProcessTable({ list });
-    const outcome = expect(read).rejects.toThrow(/did not answer within 8000 ms/);
+    const outcome = expect(read).rejects.toThrow(/did not answer within 17000 ms/);
     await vi.advanceTimersByTimeAsync(WINDOWS_READ_TIMEOUT_MS - 1);
     await vi.advanceTimersByTimeAsync(1);
     await outcome;
-    expect(WINDOWS_READ_TIMEOUT_MS).toBe(8_000);
+    // The worker's own 8 s bound twice, for an earlier query and this one, and a second.
+    expect(WINDOWS_READ_TIMEOUT_MS).toBe(17_000);
+  });
+
+  it("does not refuse a read that waited behind another caller's slow query", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // A port scan's query took 7 s, then this snapshot took a cold worker's 1.9 s.
+    const list = vi.fn(
+      () =>
+        new Promise<WindowsProcess[]>((resolve) =>
+          setTimeout(
+            () => resolve([windowsProcess(30, 1, 'node.exe', 'node a.js', NOW - 5_000)]),
+            8_900,
+          ),
+        ),
+    );
+    const read = readWindowsProcessTable({ list, now: () => NOW });
+    await vi.advanceTimersByTimeAsync(8_900);
+    expect((await read).get(30)).toMatchObject({ elapsed: 5 });
   });
 
   it('clears its deadline once the worker answers', async () => {
