@@ -61,7 +61,26 @@ export function refineReview(
     ...(refusal ? { daemon_stop: 'unsupported' as const } : {}),
     ...(start ? { windows_start: start } : {}),
     ...(checked.refusal === null && checked.connector !== 'unknown'
-      ? { connector: checked.connector === 'unconfirmed' ? 'unknown' : checked.connector }
+      ? { connector: connectorShown(review.daemon_stop, checked) }
       : {}),
   };
+}
+
+/**
+ * The connector as the dialog may show it. On Windows a connector that another process serves
+ * reads `running` too, but only one the supervisor parents has a stop planned. The review has
+ * no value for one Shut down leaves running there, so it is `unknown` and nothing is promised.
+ */
+function connectorShown(
+  daemonStop: FrontendDaemonStop,
+  checked: HostShutdownServicesResult,
+): FrontendShutdownReview['connector'] {
+  if (checked.connector === 'unconfirmed') return 'unknown';
+  if (
+    daemonStop === 'windows' &&
+    checked.connector === 'running' &&
+    !checked.actions.some((action) => action.name === 'stop-connector')
+  )
+    return 'unknown';
+  return checked.connector;
 }

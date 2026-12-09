@@ -214,6 +214,31 @@ describe('review refinement', () => {
     // Another host never gains the Windows field.
     expect(refineReview(review('service'), servicesResult(id))).not.toHaveProperty('windows_start');
   });
+
+  it('never shows a Windows connector the supervisor does not stop as one it stops (P5c)', () => {
+    const windows = (stopConnector: boolean) =>
+      servicesResult(id, {
+        journal: 'absent',
+        supervisor: 'windows_task',
+        actions: [
+          ...(stopConnector
+            ? [{ name: 'stop-connector' as const, state: 'planned' as const }]
+            : []),
+          { name: 'stop-daemon', state: 'planned' },
+          { name: 'stop-supervisor', state: 'planned' },
+        ],
+        connector: 'running',
+        daemon: 'running',
+      });
+    // The supervisor parents it: the dialog shows its Remote access step.
+    expect(refineReview(review('windows'), windows(true)).connector).toBe('running');
+    // Another process serves the remote pipe: nothing stops it, so the dialog promises nothing.
+    expect(refineReview(review('windows'), windows(false)).connector).toBe('unknown');
+    // A POSIX service host keeps the helper's reading.
+    expect(
+      refineReview(review('service'), servicesResult(id, { connector: 'running' })).connector,
+    ).toBe('running');
+  });
 });
 
 describe('Windows services progress', () => {
