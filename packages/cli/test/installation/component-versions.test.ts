@@ -7,7 +7,7 @@ import {
   installedComponentVersions,
   recordDesktopInstallation,
   releasedProtocol,
-} from '../../src/lib/installation/component-versions';
+} from '../../src/lib/installation/component-versions.js';
 
 describe('installed component versions', () => {
   it('reads exact daemon metadata and legacy macOS desktop protocol history offline', async () => {

@@ -10,12 +10,14 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
-const fakeSpawn = () => vi.fn(() => ({}) as ReturnType<typeof spawn>);
+const fakeSpawn = () => vi.fn(() => ({}));
+// spawn is overloaded, which a mock's single signature cannot match.
+const asSpawn = (fake: ReturnType<typeof fakeSpawn>) => fake as unknown as typeof spawn;
 
 describe('npm for CLI management', () => {
   it('starts npm on POSIX exactly as before, with only windowsHide added', () => {
     const fake = fakeSpawn();
-    spawnNpm(['ls', '-g', '@puddle-code/cli', '--depth=0'], 'ignore', 'linux', fake);
+    spawnNpm(['ls', '-g', '@puddle-code/cli', '--depth=0'], 'ignore', 'linux', asSpawn(fake));
     expect(fake).toHaveBeenCalledWith('npm', ['ls', '-g', '@puddle-code/cli', '--depth=0'], {
       stdio: 'ignore',
       windowsHide: true,
@@ -32,7 +34,7 @@ describe('npm for CLI management', () => {
       vi.stubEnv('PATHEXT', '.COM;.EXE;.BAT;.CMD');
       try {
         const fake = fakeSpawn();
-        spawnNpm(['install', '-g', '@puddle-code/cli@1.2.3'], 'inherit', 'win32', fake);
+        spawnNpm(['install', '-g', '@puddle-code/cli@1.2.3'], 'inherit', 'win32', asSpawn(fake));
         const [file, args, options] = fake.mock.calls[0] as unknown as [
           string,
           string[],

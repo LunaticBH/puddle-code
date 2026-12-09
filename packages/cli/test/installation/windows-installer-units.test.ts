@@ -203,7 +203,7 @@ describe('archive staging and verification', () => {
       const body = files[file];
       if (typeof body === 'number') return new Response('missing', { status: body });
       if (body === undefined) return new Response('missing', { status: 404 });
-      return new Response(body);
+      return new Response(typeof body === 'string' ? body : new Uint8Array(body));
     }) as typeof fetch;
     return { fetch: fetchFn, urls };
   }

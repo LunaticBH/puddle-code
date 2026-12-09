@@ -323,7 +323,9 @@ export async function frontendShutdownFixture(
   };
   // A local transport opens the private socket under PUDDLE_HOME.
   vi.stubEnv('PUDDLE_HOME', home);
-  cleanup.push(() => vi.unstubAllEnvs());
+  cleanup.push(() => {
+    vi.unstubAllEnvs();
+  });
   const transport: Transport = {
     kind: 'local',
     label: 'fixture-host',
