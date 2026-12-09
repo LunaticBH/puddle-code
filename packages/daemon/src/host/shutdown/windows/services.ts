@@ -308,14 +308,16 @@ export async function stopWindowsShutdownServices(
     // Proven but not recorded: the daemon has stopped, and `stop-supervisor` stays planned,
     // the same shape as a supervisor that did not exit.
     const daemon = stopped === 'unrecorded' ? 'stopped' : stopped;
-    if (stopped === 'stopped')
-      // The daemon has stopped whatever becomes of the supervisor. A supervisor that does
-      // not exit leaves `stop-supervisor` started, one that could not be asked leaves it
-      // planned. Either is short of finished, and the supervisor is never killed.
-      await stopOnce('stop-supervisor', 'shutdown', SUPERVISOR_MS, () =>
+    // The daemon has stopped whatever becomes of the supervisor. A supervisor that does
+    // not exit leaves `stop-supervisor` started, one that could not be asked leaves it
+    // planned. Either is short of finished, and the supervisor is never killed. One proven
+    // gone whose `finished` the journal could not take reads as finished, as observe() does.
+    const exited =
+      stopped === 'stopped' &&
+      (await stopOnce('stop-supervisor', 'shutdown', SUPERVISOR_MS, () =>
         supervisorShutDown(home, s, w.supervisor),
-      );
-    return done(attempt, supervisor, writer, connector, daemon);
+      )) === 'unrecorded';
+    return done(attempt, supervisor, writer, connector, daemon, exited);
   } finally {
     exclusion.release();
   }
@@ -336,10 +338,15 @@ function done(
   writer: WindowsShutdownJournalWriter,
   connector: Result['connector'],
   daemon: Result['daemon'],
+  supervisorExited = false,
 ): Result {
   return result(attempt, supervisor, {
     journal: 'present',
-    actions: actions(writer.read()),
+    actions: actions(writer.read()).map((item) =>
+      supervisorExited && item.name === 'stop-supervisor'
+        ? { ...item, state: 'finished' as const }
+        : item,
+    ),
     connector,
     daemon,
   });

@@ -530,6 +530,40 @@ describe('--stop-services on a native Windows home', () => {
     expect(f.state.sends).toEqual(['stop-connector']);
     expect(f.kill).not.toHaveBeenCalled();
   });
+
+  it('reports a proven supervisor exit finished when the recheck after its proof fails', async () => {
+    const f = fixture();
+    f.state.failRecheckAfter = 'shutdown';
+    const result = hostShutdownServicesResultSchema.parse(await f.stop());
+    expect(result).toMatchObject({
+      refusal: null,
+      journal: 'present',
+      connector: 'stopped',
+      daemon: 'stopped',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'finished' },
+        // Proven gone: never reported as a supervisor left running.
+        { name: 'stop-supervisor', state: 'finished' },
+      ],
+    });
+    expect(f.state.failRecheckAfter).toBeNull();
+    expect(f.state.sends).toEqual(['stop-connector', 'stop-daemon', 'shutdown']);
+    // The journal could not record finished, and nothing outside its writer writes it.
+    expect(f.recorded('stop-supervisor')).toBe('started');
+    // Observation of the same journal proves the same exit afresh.
+    expect(await f.inspect()).toMatchObject({
+      refusal: 'attempt_exists',
+      daemon: 'stopped',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'finished' },
+        { name: 'stop-supervisor', state: 'finished' },
+      ],
+    });
+    expect(f.state.sends).toEqual(['stop-connector', 'stop-daemon', 'shutdown']);
+    expect(f.kill).not.toHaveBeenCalled();
+  });
 });
 
 describe('observing a recorded Windows attempt', () => {
