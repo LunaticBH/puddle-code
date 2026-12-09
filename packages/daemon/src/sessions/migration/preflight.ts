@@ -216,6 +216,14 @@ function defaultReader(platform: NodeJS.Platform): () => Promise<ProcessTable> {
  * read, or its pid now names another process. A `ps` row has no creation
  * time, and POSIX keeps the pid of an unreaped child, so it is trusted.
  */
+/**
+ * A Windows root that is the `%ComSpec% /d /s /c "..."` line the launch makes
+ * for a batch file. The command is the image name and the rest of its line.
+ */
+function batchRoot(command: string): boolean {
+  return /^cmd \/d \/s \/c "/i.test(command);
+}
+
 function rootHolds(row: ProcessRow, stateReadAtMs: number): boolean {
   if (row.createdAtMs === undefined) return true;
   return row.createdAtMs !== null && row.createdAtMs <= stateReadAtMs + CLOCK_SLACK_MS;
@@ -295,10 +303,22 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
     const rootRow = table.get(root.pid!);
     if (!rootRow || !rootHolds(rootRow, stateReadAtMs)) return { reason: 'inspection_failed' };
     seen.add(root.pid!);
+    // An agent started from a batch file runs below the cmd.exe that runs it
+    // (`viaCmd` in windows-spawn.ts): that child is the agent, not work.
+    let tops = below(rootRow);
+    if (
+      platform === 'win32' &&
+      session.kind === 'agent' &&
+      root.term === 'agent' &&
+      batchRoot(rootRow.command)
+    ) {
+      for (const agent of tops) seen.add(agent.pid);
+      tops = tops.flatMap(below);
+    }
     // Its descendants, and what else is on its console (an orphan whose
     // launcher exited), with what those started.
     const stack = [
-      ...below(rootRow).map((row) => ({ row, mcp: false, unread: false })),
+      ...tops.map((row) => ({ row, mcp: false, unread: false })),
       ...members(root.pid!).map((entry) => ({ ...entry, mcp: false })),
     ].reverse();
     while (stack.length) {

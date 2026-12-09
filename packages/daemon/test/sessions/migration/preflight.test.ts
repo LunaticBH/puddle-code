@@ -670,6 +670,95 @@ describe('migration preflight on a Windows host', () => {
     expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
   });
 
+  describe('when the agent is a batch file that starts through cmd.exe', () => {
+    /**
+     * The agent terminal's root is the cmd.exe the launch made for a
+     * `claude.cmd` that is not an npm shim (`viaCmd` in windows-spawn.ts),
+     * and the agent itself is its child, with its own background work below.
+     */
+    const launched = (command = '"C:\\tools\\claude.cmd" --resume ref') => {
+      const f = windowsFixture();
+      const ago = (seconds: number) => READ - seconds * 1000;
+      const agentRoot = windowsProcess(
+        4100,
+        900,
+        'cmd.exe',
+        `C:\\WINDOWS\\system32\\cmd.exe /d /s /c "${command}"`,
+        ago(600),
+      );
+      const agent = windowsProcess(
+        4101,
+        4100,
+        'node.exe',
+        '"C:\\Program Files\\nodejs\\node.exe" "C:\\tools\\claude.mjs" --resume ref',
+        ago(599),
+        NODE_IMAGE,
+      );
+      const work = windowsProcess(
+        4104,
+        4101,
+        'node.exe',
+        'node.exe server.js',
+        ago(120),
+        NODE_IMAGE,
+      );
+      const table = [
+        ...f.list.filter(
+          ({ pid }) => ![4100, 4102, 4103, 4140, 4110, 4111, 4112, 4113, 4120].includes(pid),
+        ),
+        agentRoot,
+        agent,
+        work,
+      ];
+      f.setList(table);
+      return { ...f, table };
+    };
+
+    it('lists the agent’s own background work but never the agent', async () => {
+      const preflight = await launched().compute();
+      expect(preflight.reason).toBeNull();
+      expect(preflight.processes).toEqual([
+        expect.objectContaining({ pid: 4104, term: 'agent', command: 'node server.js' }),
+        expect.objectContaining({ pid: 4201, term: 'shell-1' }),
+      ]);
+    });
+
+    it('leaves the agent out when its console names it too', async () => {
+      const f = launched();
+      const consoles = vi.fn(
+        async () =>
+          new Map([
+            [4100, [{ pid: 4101, createdAtMs: READ - 599_000 }]],
+            [4200, []],
+          ]),
+      );
+      const preflight = await f.compute({ consoles });
+      expect(preflight.processes?.map(({ pid }) => pid)).toEqual([4104, 4201]);
+    });
+
+    it('still lists what a batch file in a shell terminal runs', async () => {
+      const f = launched();
+      // Only the agent terminal's root stands in for the agent.
+      f.setList([
+        ...f.table.filter(({ pid }) => pid !== 4200),
+        windowsProcess(
+          4200,
+          900,
+          'cmd.exe',
+          'C:\\WINDOWS\\system32\\cmd.exe /d /s /c ""C:\\tools\\dev.cmd" serve"',
+          READ - 600_000,
+        ),
+      ]);
+      expect((await f.compute()).processes?.map(({ pid }) => pid)).toEqual([4104, 4201]);
+    });
+
+    it('lists the children of a terminal session whose shell runs a batch file', async () => {
+      const f = launched();
+      f.session.kind = 'terminal';
+      expect((await f.compute()).processes?.map(({ pid }) => pid)).toEqual([4101, 4104, 4201]);
+    });
+  });
+
   describe('with each terminal’s console read by the ConPTY helper', () => {
     /** `cmd /c start /b node server.js` in the agent terminal, cmd since exited, and a hidden child of it. */
     const ORPHAN = windowsProcess(
