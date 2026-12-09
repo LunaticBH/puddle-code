@@ -8,15 +8,15 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LEDGER_FILE } from '../../../src/agents/accounts/shared-files.js';
 import { syncLinkedFolder, type LinkedFolder } from '../../../src/agents/accounts/shared-links.js';
+import { linkDirectory } from '../../helpers/links.js';
 
 /**
  * A live agent or the owner can change a skill entry while upkeep links or
@@ -57,15 +57,23 @@ const SKILLS: LinkedFolder = { category: 'skills', folder: 'skills', reserved: [
 
 let configDir: string;
 let sharedDir: string;
+/** Temporary folders this file made, removed after each test. */
+const roots: string[] = [];
 
 beforeEach(() => {
   race.before = null;
   const root = mkdtempSync(join(tmpdir(), 'puddle-shared-links-'));
+  roots.push(root);
   configDir = join(root, 'account');
   sharedDir = join(root, 'shared');
   mkdirSync(configDir);
   mkdirSync(join(sharedDir, 'skills', 'review'), { recursive: true });
   writeFileSync(join(sharedDir, 'skills', 'review', 'SKILL.md'), '# review\n');
+});
+
+afterEach(() => {
+  race.before = null;
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 const accountSkill = (name: string) => join(configDir, 'skills', name);
@@ -175,20 +183,33 @@ describe('backups left at a private hidden name', () => {
   });
 });
 
+/**
+ * Skipped on Windows: these cases make or expect two names that differ only in
+ * case side by side (`Review` and `review`), which only a case-sensitive file
+ * system holds. NTFS folds them into one name, so the fixture's second
+ * `mkdirSync` fails with EEXIST and an `lstat` of the old name finds the new
+ * one. The product's case handling on win32 is covered by its injected
+ * platform cases, and the case below that needs no second name runs there.
+ */
+const CASE_SENSITIVE_NAMES = process.platform !== 'win32';
+
 describe('names that differ only in case', () => {
   const applyOn = (platform: NodeJS.Platform) =>
     syncLinkedFolder(SKILLS, sharedDir, configDir, true, platform).items;
 
-  it('moves its own link to a shared skill renamed only in case', () => {
-    applyOn('darwin');
-    renameSync(sharedSkill('review'), sharedSkill('Review'));
-    expect(applyOn('darwin')).toEqual([
-      { category: 'skills', name: 'skills/Review', state: 'in_sync', changed: true },
-    ]);
-    expect(readlinkSync(accountSkill('Review'))).toBe(sharedSkill('Review'));
-    expect(() => lstatSync(accountSkill('review'))).toThrow();
-    expect(links()).toEqual({ 'skills/Review': sharedSkill('Review') });
-  });
+  it.runIf(CASE_SENSITIVE_NAMES)(
+    'moves its own link to a shared skill renamed only in case',
+    () => {
+      applyOn('darwin');
+      renameSync(sharedSkill('review'), sharedSkill('Review'));
+      expect(applyOn('darwin')).toEqual([
+        { category: 'skills', name: 'skills/Review', state: 'in_sync', changed: true },
+      ]);
+      expect(readlinkSync(accountSkill('Review'))).toBe(sharedSkill('Review'));
+      expect(() => lstatSync(accountSkill('review'))).toThrow();
+      expect(links()).toEqual({ 'skills/Review': sharedSkill('Review') });
+    },
+  );
 
   it('never links a shared folder whose name folds to a reserved name', () => {
     mkdirSync(sharedSkill('Synced'));
@@ -198,17 +219,20 @@ describe('names that differ only in case', () => {
     expect(existsSync(accountSkill('Synced'))).toBe(false);
   });
 
-  it('touches neither of two shared skills whose names differ only in case', () => {
-    rmSync(sharedSkill('review'), { recursive: true });
-    mkdirSync(sharedSkill('Review'));
-    mkdirSync(sharedSkill('review'));
-    expect(applyOn('darwin')).toEqual([
-      { category: 'skills', name: 'skills/Review', state: 'conflict', changed: false },
-    ]);
-    expect(existsSync(join(configDir, 'skills'))).toBe(false);
-  });
+  it.runIf(CASE_SENSITIVE_NAMES)(
+    'touches neither of two shared skills whose names differ only in case',
+    () => {
+      rmSync(sharedSkill('review'), { recursive: true });
+      mkdirSync(sharedSkill('Review'));
+      mkdirSync(sharedSkill('review'));
+      expect(applyOn('darwin')).toEqual([
+        { category: 'skills', name: 'skills/Review', state: 'conflict', changed: false },
+      ]);
+      expect(existsSync(join(configDir, 'skills'))).toBe(false);
+    },
+  );
 
-  it('keeps names apart on Linux', () => {
+  it.runIf(CASE_SENSITIVE_NAMES)('keeps names apart on Linux', () => {
     mkdirSync(sharedSkill('Review'));
     expect(applyOn('linux').map((item) => item.name)).toEqual(['skills/Review', 'skills/review']);
   });
@@ -261,7 +285,9 @@ describe('ledger', () => {
 
   it('ignores a recorded link name outside the folder', () => {
     const outside = mkdtempSync(join(tmpdir(), 'puddle-shared-links-outside-'));
-    symlinkSync(outside, join(configDir, 'escape'));
+    roots.push(outside);
+    // A junction on Windows, which needs no Developer Mode.
+    linkDirectory(outside, join(configDir, 'escape'));
     writeFileSync(
       join(configDir, LEDGER_FILE),
       JSON.stringify({ links: { 'skills/../escape': outside } }),

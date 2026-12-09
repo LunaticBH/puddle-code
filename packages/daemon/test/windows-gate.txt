@@ -1,6 +1,7 @@
 packages/daemon/test/agents/accounts/carry-files.test.ts
 packages/daemon/test/agents/accounts/link-dir.test.ts
 packages/daemon/test/agents/accounts/observations.test.ts
+packages/daemon/test/agents/accounts/shared-links.test.ts
 packages/daemon/test/agents/agent-binary.test.ts
 packages/daemon/test/agents/agent-not-installed.test.ts
 packages/daemon/test/agents/agent-notifications.test.ts
