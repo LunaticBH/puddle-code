@@ -466,7 +466,9 @@ it('stops an SSH-attached daemon through its lease after suspending it', async (
   });
 });
 
-it('offers nothing on an older daemon, an older helper or a host it cannot stop', async () => {
+// One fixture per test: each runs a real host control in a temporary home, which takes
+// several seconds on Windows, so several in one test would not fit its timeout.
+it('offers nothing on an older daemon', async () => {
   const older = await frontendShutdownFixture({ minor: 56 });
   expect(await older.engine.status(false)).toEqual({
     stopped_on_request: false,
@@ -481,18 +483,24 @@ it('offers nothing on an older daemon, an older helper or a host it cannot stop'
   ).rejects.toBeInstanceOf(ShutdownRouteError);
   expect(older.daemon.commands).toEqual([]);
   expect(older.exec).not.toHaveBeenCalled();
+});
 
+it('offers nothing under a none marker', async () => {
   // Nothing records how a daemon under a none marker was started, so nothing could start it.
   const none = await frontendShutdownFixture({ marker: 'none\n' });
   expect((await none.engine.status(false)).daemon_stop).toBe('unsupported');
+});
 
+it('offers nothing to a Windows home with no marker', async () => {
   // A Windows home with no supervision marker is never offered a stop, and no POSIX read
   // or command reaches it (windows.test.ts has the Windows cases).
   const windows = await frontendShutdownFixture({ hostPlatform: 'win32', windowsMarker: null });
   expect((await windows.engine.status(false)).daemon_stop).toBe('unsupported');
   expect(windows.transport.readFile).not.toHaveBeenCalled();
   expect(windows.exec).not.toHaveBeenCalled();
+});
 
+it('offers nothing with an older helper', async () => {
   const helper = await frontendShutdownFixture({ application: { major: 28, minor: 56 } });
   const review = await helper.engine.review(allowed, live());
   await expect(helper.engine.start(request(review), allowed, live())).rejects.toMatchObject({
