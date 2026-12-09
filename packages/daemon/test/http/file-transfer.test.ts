@@ -9,6 +9,7 @@ import {
   link,
   chmod,
   stat,
+  utimes,
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -310,6 +311,40 @@ describe('bounded asynchronous file transfer', () => {
       });
       expect(await readFile(join(dir, 'evil.txt'), 'utf8')).toBe('x');
       await expect(stat(join(parent, 'evil.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+    },
+  );
+
+  // A name Windows cannot store refuses the whole batch before any destination
+  // is opened, even when an earlier part names a file that already exists.
+  it
+    .runIf(process.platform === 'win32')
+    .each(['CON.txt', 'f.txt:stream', 'trailing.', 'sub\\\\NUL'])(
+    'refuses a Windows name %s before touching an existing file',
+    async (name) => {
+      const dir = await root();
+      const existing = join(dir, 'ok.txt');
+      await writeFile(existing, 'original');
+      const past = new Date('2020-01-02T03:04:05Z');
+      await utimes(existing, past, past);
+      const before = await stat(existing);
+      await expect(
+        uploadFiles(
+          request(
+            chunks([
+              part('ok.txt'),
+              Buffer.from('replaced\r\n'),
+              part(name),
+              Buffer.from('x'),
+              end,
+            ]),
+          ),
+          dir,
+          '',
+        ),
+      ).rejects.toMatchObject({ code: 'invalid_name', status: 400 });
+      expect(await readFile(existing, 'utf8')).toBe('original');
+      expect((await stat(existing)).mtimeMs).toBe(before.mtimeMs);
+      expect(await readdir(dir)).toEqual(['ok.txt']);
     },
   );
 
