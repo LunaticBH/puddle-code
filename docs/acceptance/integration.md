@@ -158,6 +158,24 @@ Run at `daad1de3`, in the WSL clone:
 - Typecheck, lint and build exit 0. Script self-tests: 31 passed.
 - `@puddle/shared`: 585 passed and 65 skipped. The four touched daemon files: 34 passed. The same 10 CLI files: 109 passed and 1 skipped, the Windows only npm case.
 
+### Whole runs after the leftovers
+
+Run at `c4036474`, on this Windows 11 machine:
+
+- Typecheck, lint and build exit 0. Both development archives were built again.
+- `@puddle/shared`: 633 tests passed. The daemon gate list: 359 files, 2,997 tests passed, none failed. `windows-pty-teardown.test.ts`: 24 passed. The CLI gate list: 72 files, 692 tests passed. The connector: 56 passed. Script self-tests: 31 passed.
+- The four end-to-end files passed (`windows-local`, `windows-removal`, `windows-shutdown`, `windows-upgrade`).
+- No Puddle process was left running, and the window watcher logged no new window.
+
+Run at `c4036474`, in the WSL clone:
+
+- Typecheck, lint and build exit 0.
+- The whole test run in four parts: 8,440 tests passed and 8 failed in 7 files. Five of the files fail the same way on upstream or on this machine before this work: `web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` (2 tests) and `daemon test/agents/claude-code/transcript-io.test.ts`. The other three are the known timing failures: `huddle/controller/removal.test.ts` and `huddle/operations/spawns/cleanup-handoff.test.ts` with `SqliteError: database is locked`, and `runtime/lifecycle/agent-launch.test.ts` with a wait that timed out.
+- `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`.
+- No node process was left running.
+
+No browser check was run, because nothing in `packages/web/src` changed.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
