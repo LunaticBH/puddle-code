@@ -204,9 +204,6 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
   async function teardown(): Promise<void> {
     const recorded = record();
     if (recorded !== null && isPidAlive(recorded.pid, 'win32')) await command('kill', '--all');
-    // A command still running is ended with its CLI and their descendants, not only its job host.
-    const started = runs.splice(0);
-    for (const run of started) await endJobHostRun(run);
     const status = await supervisorRequest(home, 'runtimes', { timeoutMs: 5000 });
     if (status.kind === 'proven' && status.reply.t === 'supervisor') {
       for (const runtime of status.reply.runtimes ?? []) {
@@ -219,6 +216,10 @@ describe.runIf(windows)('puddle launch on this Windows machine', () => {
     }
     await supervisorServiceRequest(home, 'stop-daemon', { timeoutMs: 60_000 }).catch(() => {});
     await stopWindowsSupervisor(home).catch(() => {});
+    // Only then is a command still running ended with its CLI and their descendants, not only
+    // its job host: the detached supervisor is below a running `launch`, and is asked first.
+    const started = runs.splice(0);
+    for (const run of started) await endJobHostRun(run);
     // The session seam must never have registered this home's logon task.
     // Read-only: Get-ScheduledTask lists, it never creates or changes one.
     const taskName = supervisorTaskName(home);
