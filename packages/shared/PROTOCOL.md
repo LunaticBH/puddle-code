@@ -91,7 +91,10 @@ Application **28.64** adds the shapes for Shut down on a native Windows host (sh
 P5). `frontendDaemonStopSchema` gains `windows`, and `frontendShutdownReviewSchema` gains an
 optional `windows_start`, `sign_in` or `launch`: what starts Puddle again once the home's
 resident supervisor has exited. Both travel only between a CLI and the web assets that CLI
-serves, so no older peer parses them. The selected helper's private output gains the
+serves. A page loaded from a 28.57 to 28.63 development build on the same port would reject
+`windows` with its strict enum, but those minors were never released, so no released bundle
+parses either value, and a page from such a build must be reloaded by hand. (Corrected
+2026-12-08: this said no older peer parses them.) The selected helper's private output gains the
 supervisor values `windows_task` and `windows_detached`, the action `stop-supervisor` and a
 bound of four actions. Only the CLI parses it, and a CLI older than 28.64 never runs the
 helper's shut down verbs on a Windows host, while a POSIX helper never sends the new values.
