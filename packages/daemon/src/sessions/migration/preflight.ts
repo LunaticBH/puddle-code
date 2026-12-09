@@ -70,6 +70,12 @@ export interface PreflightInput {
   stateReadAtMs?: number;
 }
 
+/**
+ * What a console member is shown as when the process table cannot confirm
+ * which process its pid names: the stop still ends it.
+ */
+export const UNREAD_COMMAND = '(command could not be read)';
+
 const YOUNG_SECONDS = 5;
 /** Slack between this clock and the creation times Windows records (measured within 10 ms). */
 const CLOCK_SLACK_MS = 100;
@@ -256,16 +262,34 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
   // child older than its recorded parent was started by an earlier holder.
   const below = (parent: ProcessRow) =>
     (children.get(parent.pid) ?? []).filter((child) => bornAfter(child, parent));
-  // A console member is the process the helper held only while its row was
-  // created then: otherwise it has exited (and its pid may name another).
-  const members = (root: number) =>
-    (consoles === null ? [] : (consoles.get(root) ?? [])).flatMap((member) => {
-      const row = table.get(member.pid);
-      return row?.createdAtMs != null &&
-        Math.abs(row.createdAtMs - member.createdAtMs) <= MEMBER_SLACK_MS
-        ? [row]
-        : [];
-    });
+  // A console member the stop would end. The table was begun after the
+  // helper read it, so a pid missing from the table has exited. A row created
+  // when the helper says is that process. Any other row (no creation time, or
+  // another one: a CIM time off by an hour across a daylight saving change, or
+  // a pid reused since) cannot confirm what it is, so the member is listed
+  // from the helper's own pid and creation time, with no command and nothing
+  // walked below it, rather than left out.
+  const nowMs = Date.now();
+  const members = (root: number): Array<{ row: ProcessRow; unread: boolean }> =>
+    (consoles === null ? [] : (consoles.get(root) ?? [])).flatMap(
+      (member): Array<{ row: ProcessRow; unread: boolean }> => {
+        const row = table.get(member.pid);
+        if (!row) return [];
+        if (
+          row.createdAtMs != null &&
+          Math.abs(row.createdAtMs - member.createdAtMs) <= MEMBER_SLACK_MS
+        )
+          return [{ row, unread: false }];
+        const unread: ProcessRow = {
+          pid: member.pid,
+          parent: 0,
+          elapsed: Math.max(0, Math.floor((nowMs - member.createdAtMs) / 1000)),
+          command: `${UNREAD_COMMAND} ${member.pid}@${member.createdAtMs}`,
+          createdAtMs: member.createdAtMs,
+        };
+        return [{ row: unread, unread: true }];
+      },
+    );
   for (const root of roots) {
     // A terminal whose root is missing from the table makes the snapshot incomplete.
     const rootRow = table.get(root.pid!);
@@ -273,14 +297,28 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
     seen.add(root.pid!);
     // Its descendants, and what else is on its console (an orphan whose
     // launcher exited), with what those started.
-    const stack = [...below(rootRow), ...members(root.pid!)]
-      .map((row) => ({ row, mcp: false }))
-      .reverse();
+    const stack = [
+      ...below(rootRow).map((row) => ({ row, mcp: false, unread: false })),
+      ...members(root.pid!).map((entry) => ({ ...entry, mcp: false })),
+    ].reverse();
     while (stack.length) {
       if (++visits > MAX_VISITS) return { reason: 'inspection_failed' };
-      const { row, mcp: inherited } = stack.pop()!;
+      const { row, mcp: inherited, unread } = stack.pop()!;
       if (seen.has(row.pid)) continue;
       seen.add(row.pid);
+      if (unread) {
+        listed.push({
+          pid: row.pid,
+          term: root.term,
+          command: UNREAD_COMMAND,
+          kind: 'process',
+          elapsed_seconds: row.elapsed,
+          long: row.elapsed === null || row.elapsed >= young,
+          // Its pid and the helper's creation time: the same on the recheck.
+          raw: row.command,
+        });
+        continue;
+      }
       // Puddle's own hook and status line helpers restart on the other account.
       if (isManagedHelperCommand(row.command)) continue;
       const mcp = inherited || input.mcp.some((server) => matchesMcpServer(row.command, server));
@@ -293,7 +331,7 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
         long: row.elapsed === null || row.elapsed >= young,
         raw: row.command,
       });
-      for (const child of below(row).reverse()) stack.push({ row: child, mcp });
+      for (const child of below(row).reverse()) stack.push({ row: child, mcp, unread: false });
     }
   }
   // The consoles are exact: an orphan elsewhere is no reason to refuse. Only

@@ -17,6 +17,7 @@ import {
   parseElapsed,
   parseProcessTable,
   redactCommand,
+  UNREAD_COMMAND,
   type PreflightOptions,
   type ProcessRow,
 } from '../../../src/sessions/migration/preflight.js';
@@ -792,17 +793,47 @@ describe('migration preflight on a Windows host', () => {
       expect(consoles).toHaveBeenCalledWith([4100, 4200], READ + 100);
     });
 
-    it('leaves out a member that has exited, or whose pid now names a later process', async () => {
+    it('leaves out a member that has exited before the table was read', async () => {
       const f = windowsFixture();
-      f.setList([...f.list, { ...ORPHAN, createdAtMs: READ - 59_000 }]);
-      const consoles = members([
-        { pid: 4170, createdAtMs: READ - 60_000 },
-        { pid: 4190, createdAtMs: READ - 60_000 },
-      ]);
+      const consoles = members([{ pid: 4190, createdAtMs: READ - 60_000 }]);
       const preflight = await f.compute({ consoles });
       expect(preflight).toMatchObject({ reason: null });
       expect(preflight.processes?.map(({ pid }) => pid)).toEqual([4102, 4201]);
     });
+
+    // The stop ends what the helper held, whatever the table says of its pid:
+    // a creation time read through CIM can differ (an hour across a daylight
+    // saving change), Windows can withhold it, or the pid can have been reused.
+    it.each([
+      ['a creation time that differs from the helper’s', READ - 59_000],
+      ['no creation time', null],
+    ])(
+      'lists a member whose table row has %s, by pid and without its command',
+      async (_, createdAtMs) => {
+        const f = windowsFixture();
+        f.setList([...f.list, { ...ORPHAN, createdAtMs }, WORKER]);
+        const consoles = members([{ pid: 4170, createdAtMs: READ - 60_000 }]);
+        const review = await f.compute({ consoles });
+        expect(review.reason).toBeNull();
+        const listed = review.processes?.find(({ pid }) => pid === 4170);
+        expect(listed).toMatchObject({
+          pid: 4170,
+          term: 'agent',
+          command: UNREAD_COMMAND,
+          kind: 'process',
+        });
+        expect(listed?.elapsed_seconds).toBeGreaterThanOrEqual(60);
+        // Nothing is taken from a row that may be another process's.
+        expect(review.processes?.map(({ pid }) => pid)).toEqual([4102, 4170, 4201]);
+        // It blocks as a long-lived process, and stays the same on the recheck.
+        expect((await f.compute({ consoles: members([]) })).fingerprint).not.toBe(
+          review.fingerprint,
+        );
+        f.later(30_000);
+        const recheck = await f.compute({ consoles, stateReadAtMs: READ + 30_000 });
+        expect(recheck.fingerprint).toBe(review.fingerprint);
+      },
+    );
 
     it('keeps the fingerprint across the review and the recheck while nothing changes', async () => {
       const f = windowsFixture();
