@@ -461,6 +461,32 @@ Not tested:
 - A real `claude.cmd` that starts a helper before the agent. The case is shown with a made-up process table only.
 - The real-owner files were run once each after these fixes, not three times.
 
+### Whole runs after W8, W4 and W9
+
+Run at `d7a7e758`, on this Windows 11 machine:
+
+- Typecheck, lint and build exit 0. Both development archives were built again.
+- `@puddle/shared`: 633 tests passed. `windows-pty-teardown.test.ts`: 24 passed. The CLI gate list: 72 files, 692 tests passed. The connector: 56 passed. Script self-tests: 31 passed.
+- The four end-to-end files passed (`windows-local`, `windows-removal`, `windows-shutdown`, `windows-upgrade`).
+- The daemon gate list is now 384 files and runs in three parts. On the first run all three parts were red and slow: 733, 878 and 777 seconds, with four files failing. `runtime/lifecycle/default-launch` waited one second for a call that came later. `huddle/triggers/git/cancellation`, `huddle/triggers/git/watches` and `huddle/triggers/git/state` each had a `git init` cut off. None of the four is touched by this batch, and the four then passed alone three times (8 tests, 13 seconds a run).
+- On the second run all three parts passed: 1,104, 1,252 and 997 tests, 3,353 in all, in 494, 376 and 396 seconds. That includes the real-owner switch files (`owner`, `auto-continue-owner`, `preflight-owner`) on both runs.
+- A load sample was taken every 20 seconds through both runs. In the slow run the whole machine used 9 to 18 percent of its 32 logical processors, free memory never fell under 14.9 GB and disk time averaged 2 to 5 percent. The test processes used about 0.5, 0.2 and 0.2 of one processor over the three parts, and the antivirus scanner about 0.4, 0.8 and 0.8. In the clean run the test processes used about 0.6, 0.6 and 0.3 and the scanner about 0.6 throughout. So in a slow run the tests wait rather than compute, and the machine is not busy. The scanner is among the busiest processes in every run, slow or clean, so the sample does not show that it is the cause. The sample only names the six busiest processes at each reading, which understates anything below them. What slows the machine is still not known.
+- No Puddle process was left running after any run, and the window watcher logged no new window.
+
+Run at `d7a7e758`, in the WSL clone:
+
+- Typecheck, lint and build exit 0.
+- The whole test run in four parts: 8,570 tests passed and 10 failed in 8 files. Three of the files fail the same way on upstream or on this machine before this work: `web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts` and `daemon test/updates/continuity/legacy-transition.test.ts` (2 tests). Three are the known timing failures: `huddle/controller/removal.test.ts` and `huddle/operations/two-agents.test.ts` with `SqliteError: database is locked`, and `huddle/operations/spawns/cleanup-handoff.test.ts`.
+- Two files had not failed in a whole run before: `huddle/operations/spawns/cleanup-dispatch.test.ts` (2 tests) and `huddle/operations/owner-mailbox.test.ts` (1 test). `cleanup-dispatch` then passed alone three times (6 tests). `owner-mailbox` fails now and then when run alone: 5 of 10 runs at this tip, and 2 of 6 runs with `packages/daemon` of `9e607bcf` laid over the clone, each time with one or two tests failing on "Huddle adoption observation timed out" or "Host memory admission is unavailable for huddle source". This batch changes nothing under `runtime/`, `huddle/` or their test helpers, so the file is recorded as a timing failure that was already there.
+- `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`.
+- The huddle files that were run alone left three fixture processes behind (an owner, a provider owner and its counter server, the leak already on the list). They were stopped, and no node process was left running at the end.
+
+Browser, headless Chromium in the WSL clone, both themes:
+
+- `continue-message.mjs`: the refusal sits beside Save and nothing moves. Both screenshots were looked at.
+- `chat-settings.mjs`, `shutdown.mjs` and `perf-dialogs.mjs` passed. `perf-focus.mjs`: 5, 6, 5, 6 and 5 requests per focus and no shell render.
+- `perf-popups.mjs`, run last. Medians for mount and settle in milliseconds: Settings 81 and 105, New agent 41 and 96, Layouts 19 and 104, the host menu 33 and 99. All are within their budgets.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
