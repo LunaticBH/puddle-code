@@ -31,7 +31,8 @@ import { profile, project, repo } from './data';
  *   says `unknown`, `windows_start` is `sign_in`, no connector runs and there is no Remote
  *   access step. `windows-launch`: the same on a home with no logon task (`launch`).
  *   `windows-stopping`: held at its Daemon step. `windows-incomplete`: the daemon is proven
- *   stopped but the supervisor did not exit, and Start Puddle fails (no refresh is served).
+ *   stopped but the supervisor did not exit, and Start Puddle fails. As the real refresh does,
+ *   it ends this window's frontend first, so from then on no `/frontend` route answers.
  * - `old-host` and `none`: a daemon below 28.57, and a frontend that cannot stop its daemon.
  *
  * `sessionStorage['puddle-preview-shutdown-delay']` sets how long the review takes (ms).
@@ -111,6 +112,8 @@ export function shutdownProfiles() {
 interface ShutdownRecord {
   reviews: string[];
   posts: unknown[];
+  /** `windows-incomplete`: a failed refresh ended the frontend, which no longer answers. */
+  frontendGone?: boolean;
 }
 function record(): ShutdownRecord {
   const holder = globalThis as unknown as { __previewShutdown?: ShutdownRecord };
@@ -267,6 +270,19 @@ export async function previewShutdown(
   body: unknown,
 ): Promise<Response | null> {
   // An older host and a none host: Shut down is offered on neither.
+  // Nothing serves this window after its failed refresh: as a refused connection, at once.
+  if (record().frontendGone && url.pathname.startsWith('/frontend/'))
+    throw new TypeError('Failed to fetch');
+  if (
+    url.pathname === '/frontend/refresh' &&
+    method === 'POST' &&
+    scenario() === 'windows-incomplete'
+  ) {
+    // The real refresh ends the old frontend before its launch, which the old supervisor
+    // refuses. Its poll would then fail for two minutes: here the request fails at once.
+    record().frontendGone = true;
+    throw new TypeError('Failed to fetch');
+  }
   if (url.pathname === '/api/version' && scenario() === 'old-host')
     return Response.json({ version: '0.4.0', protocol: { major: 28, minor: 56 } });
   if (url.pathname === '/frontend/status' && method === 'GET') {

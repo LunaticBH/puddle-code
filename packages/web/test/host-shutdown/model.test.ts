@@ -369,11 +369,13 @@ describe('Windows wording (P5c)', () => {
   });
 
   it('never sends a failed Start to puddle refresh while the old supervisor may be exiting', () => {
-    // puddle refresh meets the same refusal as Start: only waiting or signing out helps.
+    // puddle refresh meets the same refusal as Start. The refresh ended this window's own
+    // frontend before its launch failed, so a second Start here can never work either: only
+    // opening Puddle again once the supervisor has gone, or signing out, brings it back.
     expect(startFailedLine(true)).toBe(
-      'Puddle did not start. Its old background supervisor may still be exiting. Wait a moment and choose Start Puddle again, or sign out of Windows and back in.',
+      'Puddle did not start. Its old background supervisor may still be exiting. Wait a moment, then open Puddle again. If it still does not start, sign out of Windows and back in, then open Puddle.',
     );
-    expect(startFailedLine(true)).not.toMatch(/puddle refresh/);
+    expect(startFailedLine(true)).not.toMatch(/puddle refresh|Start Puddle/);
     expect(startFailedLine(false)).toBe('Puddle did not start. Run puddle refresh in a terminal.');
   });
 });

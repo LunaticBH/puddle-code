@@ -173,12 +173,16 @@ export const SUPERVISOR_LEFT =
   "The daemon stopped, but Puddle's background supervisor did not exit. Nothing was killed. Signing out of Windows ends it.";
 
 /**
- * A Start that did not bring Puddle back. After a Windows supervisor that did not exit, the
- * daemon's start is refused until it does, and puddle refresh meets the same refusal.
+ * A Start that did not bring Puddle back. Its refresh ended this window's own frontend before
+ * the launch failed, so nothing serves the window any more and its Start cannot work again.
+ * After a Windows supervisor that did not exit, the daemon's start is refused until it does,
+ * and puddle refresh meets the same refusal: Puddle has to be opened again once it has gone.
+ * Signing out ends it, and opening Puddle afterwards also covers a home with no logon task.
+ * Otherwise puddle refresh starts a new frontend, on Windows too.
  */
 export function startFailedLine(supervisorLeft: boolean): string {
   return supervisorLeft
-    ? 'Puddle did not start. Its old background supervisor may still be exiting. Wait a moment and choose Start Puddle again, or sign out of Windows and back in.'
+    ? 'Puddle did not start. Its old background supervisor may still be exiting. Wait a moment, then open Puddle again. If it still does not start, sign out of Windows and back in, then open Puddle.'
     : 'Puddle did not start. Run puddle refresh in a terminal.';
 }
 

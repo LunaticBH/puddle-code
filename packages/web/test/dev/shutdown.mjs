@@ -186,7 +186,28 @@ const WINDOWS_NOTE =
 const SUPERVISOR_LEFT =
   "The daemon stopped, but Puddle's background supervisor did not exit. Nothing was killed. Signing out of Windows ends it.";
 const START_REFUSED =
-  'Puddle did not start. Its old background supervisor may still be exiting. Wait a moment and choose Start Puddle again, or sign out of Windows and back in.';
+  'Puddle did not start. Its old background supervisor may still be exiting. Wait a moment, then open Puddle again. If it still does not start, sign out of Windows and back in, then open Puddle.';
+
+/**
+ * Presses Start Puddle in `selector` once the frontend is gone, as after a real failed refresh:
+ * it must fail at once and keep the line, never wait out a refresh that cannot happen.
+ */
+async function startFailsFast(page, selector) {
+  const scope = page.locator(selector);
+  const before = Date.now();
+  await scope.getByRole('button', { name: 'Start Puddle', exact: true }).click();
+  await page.waitForTimeout(100);
+  await scope.getByRole('button', { name: 'Start Puddle', exact: true }).waitFor();
+  await page.waitForFunction(
+    (selector) => !document.querySelector(selector)?.textContent?.includes('Starting'),
+    selector,
+    { timeout: 3000 },
+  );
+  const ms = Date.now() - before;
+  assert.ok(ms < 3000, `a Start with no frontend took ${ms} ms`);
+  assert.ok((await scope.innerText()).includes(START_REFUSED), 'the refused line went away');
+  return ms;
+}
 
 try {
   const failures = [];
@@ -440,14 +461,47 @@ try {
       assert.ok(buttons.includes('Start Puddle'), `buttons ${buttons}`);
       assert.ok(!buttons.includes('Shut down again'), `buttons ${buttons}`);
       await shoot(page, `windows-incomplete-${scheme}`);
-      // Start is refused while the old supervisor may be exiting: the line never sends the
-      // owner to puddle refresh, which meets the same refusal.
+      // Start is refused while the old supervisor may be exiting. As in the real product,
+      // the refresh ended this window's own frontend first, so nothing serves it any more:
+      // the line never sends the owner to puddle refresh, or to Start Puddle again.
       await dialog(page).getByRole('button', { name: 'Start Puddle', exact: true }).click();
       await dialog(page).getByRole('alert').filter({ hasText: START_REFUSED }).waitFor();
-      assert.ok(!(await dialog(page).innerText()).includes('puddle refresh'), 'refresh advised');
+      const refused = await dialog(page).innerText();
+      assert.ok(!refused.includes('puddle refresh'), 'refresh advised');
+      assert.ok(!refused.includes('choose Start Puddle again'), 'a dead Start advised');
+      assert.ok(
+        await page.evaluate(() => window.__previewShutdown?.frontendGone === true),
+        'the preview frontend still answers after a failed refresh',
+      );
       await shoot(page, `windows-start-refused-${scheme}`);
+      // A Start still offered fails at once and keeps the line.
+      const dialogMs = await startFailsFast(page, DIALOG);
       await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
-      await page.locator('[data-stopped-strip]', { hasText: START_REFUSED }).waitFor();
+      const strip = page.locator('[data-stopped-strip]');
+      await strip.filter({ hasText: START_REFUSED }).waitFor();
+      await shoot(page, `windows-strip-refused-${scheme}`);
+      const stripMs = await startFailsFast(page, '[data-stopped-strip]');
+      console.log(`windows ${scheme}: a second Start failed in ${dialogMs} and ${stripMs} ms`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // Closed before Start: the strip carries the supervisor line too (28.65).
+      const { context, page, errors } = await open(
+        'windows-incomplete',
+        { colorScheme: scheme },
+        0,
+      );
+      await page.getByTitle('All projects', { exact: true }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Shut down Puddle…', exact: true }).click();
+      await page.locator('[data-shutdown-state="review"]').waitFor();
+      await page.locator('[data-shutdown-confirm]').click();
+      await page.locator('[data-shutdown-progress="incomplete"]').waitFor({ timeout: 10000 });
+      await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
+      await page
+        .locator('[data-stopped-strip]', { hasText: `Puddle is stopped. ${SUPERVISOR_LEFT}` })
+        .waitFor();
+      await shoot(page, `windows-strip-left-${scheme}`);
       assert.deepEqual(errors, []);
       await context.close();
     }
