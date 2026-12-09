@@ -12,6 +12,7 @@ packages/cli/test/cli/registry.test.ts
 packages/cli/test/cli/terminate.test.ts
 packages/cli/test/cli/updates.test.ts
 packages/cli/test/connection/attach.test.ts
+packages/cli/test/connection/connect.test.ts
 packages/cli/test/connection/daemon-port.test.ts
 packages/cli/test/connection/daemon-upgrade-prompt.test.ts
 packages/cli/test/connection/handshake.test.ts

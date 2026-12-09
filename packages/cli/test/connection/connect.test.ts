@@ -58,7 +58,12 @@ describe('SshTransport argv shapes', () => {
   });
 });
 
-describe('puddle launch against a fake ssh + real daemon (SSH mode)', () => {
+// POSIX clients only: the fake ssh is a script started by its shebang (spawn
+// answers EFTYPE on Windows), it runs the host's commands in sh, and the host's
+// bin/current is a symbolic link. ssh-windows-client.test.ts covers a Windows
+// client against a fake ssh.cmd.
+const posixClient = describe.skipIf(process.platform === 'win32');
+posixClient('puddle launch against a fake ssh + real daemon (SSH mode)', () => {
   const fakeClientHome = mkdtempSync(join(tmpdir(), 'puddle-cli-client-'));
   const fakeHostHome = mkdtempSync(join(tmpdir(), 'puddle-cli-hosthome-'));
   const hostPuddle = join(fakeHostHome, '.puddle');
