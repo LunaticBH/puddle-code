@@ -30,8 +30,11 @@ export interface AttemptDependencies {
   /** A daemon no service manager supervises: stopped by its own exit on this channel (P4). */
   detached?: boolean;
   sleep(ms: number): Promise<void>;
-  /** The daemon is proven stopped and the attempt's channel is closed. */
-  stopped(): void;
+  /**
+   * The daemon is proven stopped and the attempt's channel is closed. `supervisorLeft`: on
+   * Windows, the home's supervisor is not proven to have exited.
+   */
+  stopped(supervisorLeft: boolean): void;
 }
 
 /** Status is read once a second, then more slowly, within one channel's request budget. */
@@ -99,7 +102,8 @@ export async function continueAttempt(
     run.progress = null;
   } finally {
     connection.close();
-    if (proven) deps.stopped();
+    // Only a Windows supervisor that did not exit ends incomplete with the daemon stopped.
+    if (proven) deps.stopped(run.progress?.phase === 'incomplete');
   }
 }
 

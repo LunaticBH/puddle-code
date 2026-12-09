@@ -171,6 +171,34 @@ describe('Start Puddle', () => {
     expect(await store.start()).toBe('resumed');
     expect(store.snapshot().supervisorLeft).toBe(false);
   });
+
+  it.each([
+    ['a window whose dialog was closed, or a reload', false],
+    ['another window told the host was stopping', true],
+  ])(
+    'learns a supervisor left behind from the one status read of a drop: %s',
+    async (_name, noticed) => {
+      const { store, deps } = harness([
+        status({ stopped_on_request: true, daemon_stop: 'windows', supervisor_left: true }),
+      ]);
+      if (noticed) store.notice({ stopping: true, attempt_id: ATTEMPT });
+      expect(await store.confirmDrop()).toBe(true);
+      expect(store.snapshot()).toEqual({
+        phase: 'stopped',
+        startFailed: false,
+        starting: false,
+        supervisorLeft: true,
+      });
+      // The read a drop already makes: nothing more is read for it.
+      expect(deps.readStatus).toHaveBeenCalledExactlyOnceWith(false);
+    },
+  );
+
+  it('reads no supervisor left from a status without the field', async () => {
+    const { store } = harness([status({ stopped_on_request: true })]);
+    expect(await store.confirmDrop()).toBe(true);
+    expect(store.snapshot().supervisorLeft).toBe(false);
+  });
 });
 
 describe('a stopped window that becomes visible', () => {

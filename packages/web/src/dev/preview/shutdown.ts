@@ -141,6 +141,8 @@ function owners(): HostShutdownOwner[] {
 
 /** Set once a shut down proved the daemon stopped, until a probe finds it again. */
 let stoppedOnRequest = false;
+/** `windows-incomplete`: the supervisor did not exit, reported on the status as 28.65 does. */
+let supervisorLeft = false;
 let abandoned = false;
 const attempts = new Map<string, { reads: number; scenario: string }>();
 
@@ -221,6 +223,7 @@ function progress(id: string): FrontendShutdownProgress {
   if (attempt.scenario === 'windows-incomplete') {
     // The daemon is proven stopped, so the frontend reports it stopped on request.
     stoppedOnRequest = true;
+    supervisorLeft = true;
     return frontendShutdownProgressSchema.parse({
       ...base,
       phase: 'incomplete',
@@ -276,6 +279,7 @@ export async function previewShutdown(
       refreshId: null,
       upstream: stoppedOnRequest ? 'upstream_unavailable' : 'ready',
       stopped_on_request: stoppedOnRequest,
+      ...(stoppedOnRequest && supervisorLeft ? { supervisor_left: true } : {}),
       daemon_stop: daemonStop(),
     });
   }

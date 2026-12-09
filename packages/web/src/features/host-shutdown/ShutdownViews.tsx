@@ -2,9 +2,10 @@ import type { HTMLAttributes, ReactNode } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import { Disclosure } from '../../components/ui/disclosure';
 import { cn } from '../../lib/utils';
-import { COPY } from './copy';
+import { COPY, SUPERVISOR_LEFT, startFailedLine } from './copy';
 import type { ShutdownInventory, ShutdownRow } from './inventory';
 import type { ShutdownStep } from './progress';
+import type { HostStoppedState } from './stopped-store';
 
 function Rows({ rows }: { rows: ShutdownRow[] }) {
   return (
@@ -164,5 +165,27 @@ export function Steps({ steps }: { steps: ShutdownStep[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * Under "Puddle is stopped" when no attempt is followed (another window, a reload or a closed
+ * dialog): a Windows supervisor that did not exit, and why a Start failed, since the strip
+ * with that line is hidden behind the dialog. Known from the window's state at once.
+ */
+export function StoppedNotes({
+  state,
+}: {
+  state: Pick<HostStoppedState, 'startFailed' | 'supervisorLeft'>;
+}) {
+  return (
+    <>
+      {state.supervisorLeft && <Note>{SUPERVISOR_LEFT}</Note>}
+      {state.startFailed && (
+        <p role="alert" className="text-sm text-warning">
+          {startFailedLine(state.supervisorLeft)}
+        </p>
+      )}
+    </>
   );
 }

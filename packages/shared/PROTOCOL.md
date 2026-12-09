@@ -74,6 +74,14 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.65** adds an optional `supervisor_left` boolean to `frontendStatusSchema`
+(`GET /frontend/status`). A CLI sets it, beside `stopped_on_request`, when its last Shut down
+proved a Windows daemon stopped but not the exit of the home's resident supervisor, and clears
+it when Puddle runs again. The web reads it from the status read a dropped socket already makes,
+so every window and every reload can say the supervisor did not exit. The status object is not
+strict, so an older page drops the field, and only the web assets a CLI serves read it. No
+runtime, database or remote-framing version changes.
+
 Application **28.64** adds the shapes for Shut down on a native Windows host (shut down
 P5). `frontendDaemonStopSchema` gains `windows`, and `frontendShutdownReviewSchema` gains an
 optional `windows_start`, `sign_in` or `launch`: what starts Puddle again once the home's

@@ -108,7 +108,9 @@ export class HostStoppedStore {
       if (this.state.phase === 'stopped') return true;
       if (this.deps.connected()) return false;
       if (droppedHostStopped(noticed, status)) {
-        this.stopped();
+        // Every window and every reload learns a Windows supervisor that did not exit here,
+        // from the read a drop already makes (28.65), not only the window that followed it.
+        this.stopped({ supervisorLeft: !!status?.supervisor_left });
         return true;
       }
       // The frontend still reaches its daemon: reconnect as normal and forget the notice.

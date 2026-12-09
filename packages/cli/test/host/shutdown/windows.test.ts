@@ -234,10 +234,54 @@ it.each(['started', 'planned'] as const)(
     // The daemon is gone: there is nothing to withdraw, and this frontend knows it stopped.
     expect(f.daemon.sent('abandon')).toEqual([]);
     expect(pause).toHaveBeenCalledOnce();
-    expect((await f.engine.status(false)).stopped_on_request).toBe(true);
+    // Every window reads this, not only the one whose dialog followed the attempt (28.65).
+    expect(await f.engine.status(false)).toEqual({
+      stopped_on_request: true,
+      supervisor_left: true,
+      daemon_stop: 'windows',
+    });
     expect(f.helperCalls.filter((call) => call.verb === 'stop')).toHaveLength(1);
   },
 );
+
+it('forgets a supervisor left behind once Puddle runs again', async () => {
+  const f = await windowsFixture();
+  f.helper.stop = (attempt) =>
+    servicesResult(attempt, {
+      supervisor: 'windows_task',
+      actions: [
+        { name: 'stop-daemon', state: 'finished' },
+        { name: 'stop-supervisor', state: 'started' },
+      ],
+      connector: 'absent',
+      daemon: 'stopped',
+    });
+  const review = await f.engine.review(allowed, live());
+  await f.engine.start(request(review), allowed, live());
+  await f.engine.settled();
+  const [stop] = f.daemon.sent('stop-sessions');
+  await vi.waitFor(() => expect(f.daemon.released).toContain(stop!.channel));
+  f.authority.setTransportAvailable(false);
+  f.setAvailable(false);
+  f.authority.setTransportAvailable(true);
+  expect(await f.engine.status(false)).toMatchObject({ supervisor_left: true });
+  // A probe finds the daemon answering again: neither fact is reported any more.
+  f.setAvailable(true);
+  const status = await f.engine.status(true);
+  expect(status).toMatchObject({ stopped_on_request: false });
+  expect(status).not.toHaveProperty('supervisor_left');
+});
+
+it('never reports a supervisor left after a stop that finished', async () => {
+  const f = await windowsFixture();
+  const review = await f.engine.review(allowed, live());
+  await f.engine.start(request(review), allowed, live());
+  await f.engine.settled();
+  expect(await f.engine.status(false)).toEqual({
+    stopped_on_request: true,
+    daemon_stop: 'windows',
+  });
+});
 
 it('reports a helper that could not read the release as left running, never a lost reply', async () => {
   const f = await windowsFixture();

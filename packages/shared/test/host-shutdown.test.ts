@@ -354,6 +354,29 @@ describe('Shut down on a native Windows host (28.64)', () => {
     ).toThrow();
   });
 
+  it('says a supervisor was left after the stop, in a field older pages strip (28.65)', () => {
+    const old = { instance: randomUUID(), refreshId: null, upstream: 'ready' };
+    const status = {
+      ...old,
+      stopped_on_request: true,
+      daemon_stop: 'windows',
+      supervisor_left: true,
+    };
+    expect(frontendStatusSchema.parse(status)).toEqual(status);
+    expect(frontendStatusSchema.parse({ ...old, supervisor_left: false })).toEqual({
+      ...old,
+      supervisor_left: false,
+    });
+    expect(() => frontendStatusSchema.parse({ ...old, supervisor_left: 'yes' })).toThrow();
+    // The status object is not strict: a 28.64 page's schema drops the field it does not know.
+    const older = frontendStatusSchema.omit({ supervisor_left: true });
+    expect(older.parse(status)).toEqual({
+      ...old,
+      stopped_on_request: true,
+      daemon_stop: 'windows',
+    });
+  });
+
   it("leaves the daemon's own review unchanged, which older CLIs parse strictly", () => {
     // A CLI from 28.57 parses the daemon's review with this schema: no new supervisor value.
     for (const supervisor of ['windows', 'windows_task', 'windows_detached', 'task'])

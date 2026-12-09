@@ -1,6 +1,6 @@
 import { Power } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { startFailedLine } from './copy';
+import { stoppedStripLine } from './copy';
 import { hostStopped, useHostStopped } from './stopped';
 
 /**
@@ -11,13 +11,7 @@ export function StoppedStrip() {
   const state = useHostStopped();
   return (
     <div className="flex shrink-0 items-center gap-3 bg-elevated px-3 py-2" data-stopped-strip>
-      <span className="text-xs text-fg-secondary">
-        {state.startFailed
-          ? startFailedLine(state.supervisorLeft)
-          : state.starting
-            ? 'Starting Puddle.'
-            : 'Puddle is stopped.'}
-      </span>
+      <span className="text-xs text-fg-secondary">{stoppedStripLine(state)}</span>
       <Button
         size="sm"
         className="ml-auto"

@@ -34,7 +34,7 @@ import { cachedRefusal } from './offer';
 import { useFrontendStatus, useShutdownAction, useShutdownReview } from './queries';
 import { ShutdownProgressView } from './ShutdownProgressView';
 import { hostStopped, useHostStopped } from './stopped';
-import { AlsoStops, Afterwards, InventoryView } from './ShutdownViews';
+import { AlsoStops, Afterwards, InventoryView, StoppedNotes } from './ShutdownViews';
 
 const CHANGED = 'What is running changed. Check the list again before shutting down.';
 
@@ -115,6 +115,7 @@ function ShutdownContent({ attempt }: { attempt: FollowedAttempt | null }) {
         {title}
         {description}
         <p className="text-sm text-fg">Puddle is stopped on {host}.</p>
+        <StoppedNotes state={stopped} />
         <DialogFooter>
           <Button variant="ghost" onClick={closeShutdown}>
             Close

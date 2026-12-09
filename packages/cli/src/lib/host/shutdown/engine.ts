@@ -83,6 +83,8 @@ export class FrontendShutdown {
   private active: AttemptRun | null = null;
   private continuation: Promise<void> | null = null;
   private stopped = false;
+  /** Windows: the last stop proved the daemon stopped but not its supervisor's exit (28.65). */
+  private supervisorLeft = false;
   private probing: Promise<void> | null = null;
   /** The supervisor marker read for one control generation. A failed read is not kept. */
   private marker: MarkerRead | null = null;
@@ -108,6 +110,7 @@ export class FrontendShutdown {
       // The daemon answers again, after a probe or a start elsewhere: forget the stop.
       if (authority.state === 'ready' && this.stopped) {
         this.stopped = false;
+        this.supervisorLeft = false;
         authority.resume();
       }
     });
@@ -211,6 +214,7 @@ export class FrontendShutdown {
     }
     return {
       stopped_on_request: this.stopped,
+      ...(this.stopped && this.supervisorLeft ? { supervisor_left: true } : {}),
       daemon_stop: await this.daemonStop(),
       ...(this.connectorRestore ? { connector_restore: this.connectorRestore } : {}),
     };
@@ -324,8 +328,9 @@ export class FrontendShutdown {
         ...(this.options.lease ? { lease: this.options.lease } : {}),
         detached: daemonStop === 'detached',
         sleep: this.sleep,
-        stopped: () => {
+        stopped: (supervisorLeft) => {
           this.stopped = true;
+          this.supervisorLeft = supervisorLeft;
           this.authority.pause();
         },
       }).finally(() => {

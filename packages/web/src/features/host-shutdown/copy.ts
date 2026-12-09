@@ -182,6 +182,17 @@ export function startFailedLine(supervisorLeft: boolean): string {
     : 'Puddle did not start. Run puddle refresh in a terminal.';
 }
 
+/** The stopped strip's one line, from the window's stopped state. */
+export function stoppedStripLine(state: {
+  startFailed: boolean;
+  starting: boolean;
+  supervisorLeft: boolean;
+}): string {
+  if (state.startFailed) return startFailedLine(state.supervisorLeft);
+  if (state.starting) return 'Starting Puddle.';
+  return state.supervisorLeft ? `Puddle is stopped. ${SUPERVISOR_LEFT}` : 'Puddle is stopped.';
+}
+
 /** Windows: a connector that supervisor stopped, which only its own next start brings back. */
 export const SUPERVISOR_CONNECTOR_OFF =
   "Remote access stays off until Puddle's background supervisor next starts.";

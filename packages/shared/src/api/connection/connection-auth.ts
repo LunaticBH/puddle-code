@@ -145,6 +145,12 @@ export const frontendStatusSchema = z.object({
   upstream: z.enum(['ready', 'upstream_expired', 'upstream_unavailable', 'protocol_mismatch']),
   /** Set after this frontend's own Shut down stopped the host (28.57). */
   stopped_on_request: z.boolean().optional(),
+  /**
+   * 28.65, Windows: set with `stopped_on_request` when this frontend's last Shut down proved
+   * the daemon stopped but not the exit of the home's resident supervisor. Cleared once Puddle
+   * runs again. The object is not strict, so an older page drops it.
+   */
+  supervisor_left: z.boolean().optional(),
   /** How this frontend can stop the daemon, so Shut down needs no extra read (28.57). */
   daemon_stop: frontendDaemonStopSchema.optional(),
   /** The start that launched this frontend restored, or failed to restore, the connector. */

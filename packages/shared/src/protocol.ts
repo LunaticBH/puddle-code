@@ -425,7 +425,9 @@
 // 28.63: local/SSH view=list on the repo worktrees route, the lean list without git status.
 // 28.64: Shut down on a native Windows host: the frontend's `windows` stop kind and optional
 // `windows_start`, and the selected helper's Windows supervisor values and `stop-supervisor`.
-export const PROTOCOL_VERSION = { major: 28, minor: 64 } as const;
+// 28.65: `/frontend/status` gains optional `supervisor_left`, a Windows supervisor that did not
+// exit after a Shut down that stopped the daemon.
+export const PROTOCOL_VERSION = { major: 28, minor: 65 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(
