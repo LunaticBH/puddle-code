@@ -1943,8 +1943,9 @@ the file routes into `files/tree.ts`, `files/download.ts` and `files/upload.ts`:
   directory download leaves them out.
 - Creating, saving, renaming, copying, transferring and uploading refuse a name Windows cannot
   store with `400 invalid_name` before anything is written, and an account label that cannot
-  name a folder is refused the same way. A label that differs from another only in case, or
-  whose folder a renamed account still holds, answers `409 account_exists`.
+  name a folder is refused the same way. A label that differs from another only in case answers
+  `409 account_exists`. A label whose folder a renamed account still holds answers 201 and gets
+  a folder of its own beside it (`eec9049b`), so the renamed account keeps its login.
 - A rename, delete or move refused because something holds the entry open, or access is denied,
   answers `409 path_busy` with `details.cause`. A move across volumes first proves its source can
   go and answers `409 source_not_removed` when the copy succeeded but the source stayed. A
