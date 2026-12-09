@@ -306,6 +306,26 @@ Not tested:
 - When the relink of the source is refused too, the session stays stopped and a Resume by hand finds the conversation only once a later pass relinks the account (another switch's resume or the next daemon start's reconcile).
 - How long the lifecycle lock is really held on the owner's machine while a store is busy.
 
+### Whole runs after W1 to W3
+
+Run at `84a59fcc`, on this Windows 11 machine:
+
+- Typecheck, lint and build exit 0. Both development archives were built again.
+- `@puddle/shared`: 633 tests passed. `windows-pty-teardown.test.ts`: 24 passed. The CLI gate list: 72 files, 692 tests passed. The connector: 56 passed. Script self-tests: 31 passed.
+- The four end-to-end files passed (`windows-local`, `windows-removal`, `windows-shutdown`, `windows-upgrade`).
+- The daemon gate list is now 375 files and runs in three parts. The first two parts passed at once (1,064 and 1,215 tests). The third part was run four times and passed once, with 961 tests passed and none failed in 441 seconds. That makes 3,240 tests passed over the three parts.
+- The three red runs of the third part were slow runs, and every failure in them was a timeout. The first took 928 seconds and four files failed (`http/projects-routes`, `huddle/triggers/custom/worker`, `huddle/triggers/git/reconcile`, `huddle/triggers/git/state`: a 60 second hook and test timeout and a `git init` that was cut off). The second took 587 seconds and one test failed (`runtime/windows-daemon`, a process table query past its 8 second bound). The third took 1,374 seconds and eight files failed the same ways. Each of those files then passed alone three times, and none of them is touched by W1 to W3. The 18 test files this batch gated or changed passed alone in 104 seconds (275 tests). A load sample taken every 20 seconds through the clean run shows nothing unusual. No sample was taken during a slow run, so what slowed the machine then is not known.
+- No Puddle process was left running after any run, and the window watcher logged no new window.
+
+Run at `84a59fcc`, in the WSL clone:
+
+- Typecheck, lint and build exit 0.
+- The whole test run in four parts: 8,510 tests passed and 7 failed in 6 files. Three of the files fail the same way on upstream or on this machine before this work: `web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts` and `daemon test/updates/continuity/legacy-transition.test.ts` (2 tests). The other three are the known timing failures: `huddle/controller/removal.test.ts` and `huddle/controller/adoption.test.ts` with `SqliteError: database is locked`, and `runtime/lifecycle/agent-launch.test.ts` with a wait that timed out. `huddle/controller/adoption.test.ts` then passed alone (7 tests).
+- `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`.
+- No node process was left running.
+
+No browser check was run, because nothing in `packages/web/src` changed.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
