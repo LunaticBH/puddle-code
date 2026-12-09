@@ -169,7 +169,64 @@ public static class PuddleConsoles
         if (f.Length == 3 && f[1] == "job") return Job(int.Parse(f[2]));
         if (f.Length == 7 && f[1] == "own") return Own(f[2], int.Parse(f[3]), long.Parse(f[4]), long.Parse(f[5]), int.Parse(f[6]));
         if (f.Length == 3 && f[1] == "created") return Created(int.Parse(f[2]));
+        if (f.Length == 5 && f[1] == "console") return ConsoleOf(f[2], int.Parse(f[3]), long.Parse(f[4]));
+        if (f.Length == 4 && f[1] == "members") return Members(f[2], long.Parse(f[3]));
         return "error usage";
+    }
+
+    // Holds a terminal root another process spawned (a runtime owner's), for
+    // a read of its console ('scan') and nothing else: the root, while it
+    // runs and was created no later than 'notAfter' (Unix ms; a process
+    // created later holds a pid the root gave up), and the console host it
+    // runs in, a headless conhost.exe the root's parent created no later than
+    // the root, held in turn while the root still names it. Replies
+    // `ok <root created> <host pid> <host created>`; `gone` when no process
+    // runs as 'pid', `other` when it was created later or is a console host
+    // itself, `none` when it runs in no such host (a GUI root, or one in a
+    // console of its own). Holds nothing but on `ok`.
+    static string ConsoleOf(string id, int pid, long notAfter)
+    {
+        Pin root = Open(pid);
+        if (root == null) return "gone";
+        var table = Table();
+        Entry entry;
+        if (root.Created > notAfter || !table.TryGetValue(pid, out entry) || IsHeadlessHost(root, entry))
+        {
+            Close(root);
+            return "other";
+        }
+        int parent = (int)entry.Parent;
+        long named = ConsoleHost(root.Handle);
+        Pin host = null;
+        Entry hostEntry;
+        if (named > 0 && named <= int.MaxValue && table.TryGetValue((int)named, out hostEntry) &&
+            (int)hostEntry.Parent == parent)
+        {
+            // Held, its pid is its own: a host created after the root, or one
+            // the root no longer names, is not the root's console.
+            host = Open((int)named);
+            if (host != null && (host.Created > root.Created || !IsHeadlessHost(host, hostEntry) ||
+                ConsoleHost(root.Handle) != host.Pid))
+            {
+                Close(host);
+                host = null;
+            }
+        }
+        if (host == null)
+        {
+            Close(root);
+            return "none";
+        }
+        root.Parent = parent;
+        host.Parent = parent;
+        var pty = new Pty();
+        pty.From = host.Created;
+        pty.To = root.Created;
+        pty.Parent = parent;
+        pty.Root = root;
+        pty.Host = host;
+        Put(id, pty);
+        return "ok " + root.Created + " " + host.Pid + " " + host.Created;
     }
 
     // The creation time of 'pid', which must be this helper's parent (the
@@ -549,6 +606,31 @@ public static class PuddleConsoles
             }
             finally { Close(found); }
         }
+        return Report(pty, rootAlive, host, listed, table);
+    }
+
+    // What is attached to the console, read from the console's own list
+    // through the root alone (a read: 'consoleOf'), each process held open;
+    // the whole 'scan' only when that list cannot be read (the root is no
+    // longer attached, or 'attachBy' has passed). The list names every
+    // process attached at that moment, so this spares opening every process
+    // on the host to read its console host, which costs some 0.3 s.
+    static string Members(string id, long attachBy)
+    {
+        Pty pty = Find(id);
+        if (pty == null) return "none";
+        bool rootAlive = pty.Root != null && Running(pty.Root.Handle);
+        Pin host = pty.Host != null && Running(pty.Host.Handle) ? pty.Host : null;
+        var table = Table();
+        var listed = new HashSet<string>();
+        if (host == null || !rootAlive || !AttachedTo(pty.Root, host) ||
+            !Listed(pty, pty.Root.Pid, host, attachBy, listed, table))
+            return Scan(id, true, attachBy);
+        return Report(pty, rootAlive, host, listed, table);
+    }
+
+    static string Report(Pty pty, bool rootAlive, Pin host, HashSet<string> listed, Dictionary<int, Entry> table)
+    {
         var reply = new StringBuilder("ok " + (rootAlive ? 1 : 0) + " " + (host != null ? 1 : 0));
         var members = new List<Pin>();
         lock (pty) members.AddRange(pty.Members.Values);
@@ -590,25 +672,33 @@ public static class PuddleConsoles
     // (Unix ms) has passed: the daemon may have stopped waiting for this
     // answer and closed the console by then, and its close would end this
     // process with what is attached to it (its handler does not outlast
-    // CTRL_CLOSE_EVENT), and every hold with this process.
-    static void Listed(Pty pty, int through, Pin host, long attachBy, HashSet<string> listed, Dictionary<int, Entry> table)
+    // CTRL_CLOSE_EVENT), and every hold with this process. Whether it read
+    // the list (which names this process too while it is attached).
+    // Attached, it only reads the list: it reads no input, writes no output,
+    // sets no title and sends no control event, and Ctrl+C or Ctrl+Break
+    // typed meanwhile do not stop it (Serve).
+    static bool Listed(Pty pty, int through, Pin host, long attachBy, HashSet<string> listed, Dictionary<int, Entry> table)
     {
         var opened = new List<Pin>();
+        bool read = false;
         lock (attaching)
         {
             // (Read once this scan's turn has come: other scans may have held it up.)
-            if (NowMs() > attachBy || !AttachConsole(through)) return;
+            if (NowMs() > attachBy || !AttachConsole(through)) return false;
             try
             {
                 // An attach that took until past it reads nothing, and lets go at once.
-                if (NowMs() > attachBy || ConsoleHost(GetCurrentProcess()) != host.Pid) return;
-                foreach (int pid in List())
+                if (NowMs() > attachBy || ConsoleHost(GetCurrentProcess()) != host.Pid) return false;
+                int[] first = List();
+                foreach (int pid in first)
                 {
                     if (pid == pty.Parent) continue;
                     Pin pin = Open(pid);
                     if (pin != null) opened.Add(pin);
                 }
-                var again = new HashSet<int>(List());
+                int[] second = List();
+                read = first.Length > 0 && second.Length > 0;
+                var again = new HashSet<int>(second);
                 foreach (var pin in opened)
                 {
                     if (again.Contains(pin.Pid) && pin.Created >= pty.From && AttachedTo(pin, host)) listed.Add(pin.Key);
@@ -621,6 +711,7 @@ public static class PuddleConsoles
             if (listed.Contains(pin.Key)) Keep(pty, pin, table);
             else Close(pin);
         }
+        return read;
     }
 
     static int[] List()

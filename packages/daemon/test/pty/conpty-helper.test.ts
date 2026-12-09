@@ -252,6 +252,39 @@ describe('ConptyHelper', () => {
     classified!.console.release();
   });
 
+  it('holds another process’s terminal root and its console host for a read, never to end them', async () => {
+    const { helper } = fakeHelper('serve');
+    const held = await helper.consoleOf(5, 6000);
+    expect(held).not.toBeNull();
+    expect(typeof held).toBe('object');
+    const read = held as Exclude<typeof held, string | null>;
+    expect(read).toMatchObject({ rootCreatedAtMs: 5000, host: { pid: 7000, createdAtMs: 4000 } });
+    // A read only: nothing it hands out can end a process.
+    expect('terminate' in read).toBe(false);
+    const scan = await read.members();
+    expect(scan?.members.map((m) => [m.pid, m.listed])).toEqual([
+      [20, true],
+      [21, true],
+    ]);
+    read.release();
+    expect(await read.members()).toBeNull();
+    // Created after the bound, gone, or in no headless console host of its parent's.
+    expect(await helper.consoleOf(5, 4999)).toBe('other');
+    expect(await helper.consoleOf(1005, 6000)).toBe('other');
+    expect(await helper.consoleOf(2005, 6000)).toBe('gone');
+    expect(await helper.consoleOf(3005, 6000)).toBe('none');
+    // Nothing but numbers cross.
+    expect(await helper.consoleOf(0, 6000)).toBeNull();
+    expect(await helper.consoleOf(5, Number.NaN)).toBeNull();
+  });
+
+  it('reads no console through a helper built before it could, or one that cannot start', async () => {
+    const older = fakeHelper('no-console').helper;
+    expect(await older.consoleOf(5, 6000)).toBeNull();
+    const blocked = fakeHelper('fail').helper;
+    expect(await blocked.consoleOf(5, 6000)).toBeNull();
+  });
+
   it('is told apart by its image, in the directories given only', () => {
     const dirs = ['C:\\puddle\\dist\\bin', 'D:\\cache'];
     const entry = (name: string, executablePath: string | null) => ({ name, executablePath });
@@ -401,6 +434,49 @@ describe.skipIf(process.platform !== 'win32')('the ConPTY helper on Windows', ()
     expect(attached.every((m) => m.listed)).toBe(true);
     // The Start-Process child and the GUI programme left the console.
     for (const gone of left) expect(scan!.members.some((m) => m.pid === gone.pid)).toBe(false);
+    held!.release();
+  });
+
+  it('reads the console of a root another helper holds, by the root alone', async () => {
+    const helper = new ConptyHelper();
+    helpers.push(helper);
+    // A second helper, as the daemon's is beside a runtime owner's: it was
+    // told nothing of the spawn, only the root's pid and when it was named.
+    const reader = new ConptyHelper();
+    helpers.push(reader);
+    const { proc, held, fromMs, ping, left } = await cmdConsole(helper);
+    const answer = await reader.consoleOf(proc.pid, Date.now());
+    expect(typeof answer).toBe('object');
+    const console = answer as Exclude<typeof answer, string | null>;
+    expect(console.host).toEqual(held!.host);
+    expect(console.rootCreatedAtMs).toBe(held!.rootCreatedAtMs);
+    // The console's own list, the same as the whole scan finds.
+    const listed = await console.members();
+    const whole = await held!.scan({ attach: true });
+    const pids = (scan: typeof listed) => scan!.members.map((m) => m.pid).sort();
+    expect(listed!.rootAlive).toBe(true);
+    expect(listed!.members.every((m) => m.listed)).toBe(true);
+    expect(pids(listed)).toEqual([proc.pid, ping.pid].sort());
+    expect(pids(whole)).toEqual(pids(listed));
+    for (const gone of left) expect(listed!.members.some((m) => m.pid === gone.pid)).toBe(false);
+    // A root named before it was created is another process holding its pid.
+    expect(await reader.consoleOf(proc.pid, fromMs - 60_000)).toBe('other');
+    // A process in a console of its own is no terminal's root.
+    const [own] = left.filter((p) => p.commandLine?.includes(':own-console'));
+    expect(await reader.consoleOf(own!.pid, Date.now())).toBe('none');
+    // The terminal still answers: the read typed nothing and wrote nothing there.
+    let output = '';
+    proc.onData((data) => (output += data));
+    proc.write('echo still-%OS%\r');
+    await waitUntil(() => output.includes('still-Windows_NT'), 10_000, 'the echo');
+    // Ended through the hold the PTY's own helper has, so its pid is still its own.
+    expect(await held!.terminate(['root'])).toBe(1);
+    expect(await reader.consoleOf(proc.pid, Date.now())).toBe('gone');
+    // A read already held: with no root to list through, the whole scan still names ping.
+    const after = await console.members();
+    expect(after!.rootAlive).toBe(false);
+    expect(after!.members.map((m) => m.pid)).toEqual([ping.pid]);
+    console.release();
     held!.release();
   });
 

@@ -8,7 +8,8 @@
 // greets as an executable built from an older source does (`ready 2`) and
 // would answer every request; `unknown-job` cannot show the caller's job;
 // `quit-after-track` exits once it has answered its first claim; `slow-scan`
-// never answers a scan.
+// never answers a scan; `no-console` answers `console` as an executable built
+// before that verb does (`error usage`).
 //
 // A track answers by pid: below 1000 `ok` (created at the window's end,
 // running in the console host 7000, created at the window's start), from
@@ -19,6 +20,10 @@
 // programme (12), what it started (14) and another console's process (13);
 // the console's own list names the first two, unless its attach-by has passed.
 // An adopt holds the host 7000 only, and with it a root below 1000.
+// A console (`console <id> <pid> <created no later than>`) answers by pid as
+// a track does: below 1000 `ok`, the root created at 5000 in the host 7000
+// created at 4000 (`other` when that is later than the bound given), from
+// 1000 `other`, from 2000 `gone`, from 3000 `none` (no headless host).
 // A classify answers pids below 1000 as console programmes on console 7000,
 // from 1000 as GUI programmes, from 2000 as detached, and leaves out those
 // from 3000 (no longer running). A job (given the caller's pid) answers a job
@@ -61,6 +66,14 @@ if (mode === 'mute') {
     } else if (verb === 'alive') {
       const state = held.get(args[0]);
       reply(`ok ${state?.root ? 1 : 0} ${state?.host ? 1 : 0}`);
+    } else if (verb === 'members' && mode !== 'no-console') {
+      // `members <id> <attach-by, Unix ms>`: the console's own list, read
+      // through the root that `console` held (pid 20, created at 5000), with a
+      // child attached to it (21), unless its attach-by has passed.
+      if (args.length !== 2 || !/^-?\d+$/.test(args[1])) return reply('error usage');
+      if (!held.has(args[0])) return reply('none');
+      const listed = Number(args[1]) >= Date.now() ? 1 : 0;
+      reply(`ok 1 1 20:5000:3:7000:${listed}:0 21:6000:3:7000:${listed}:0`);
     } else if (verb === 'scan') {
       if (mode === 'slow-scan') return;
       // `scan <id> <attach> <attach-by, Unix ms>`, as the helper takes it.
@@ -84,6 +97,15 @@ if (mode === 'mute') {
       const rootHeld = root !== '0' && Number(root) < 1000;
       held.set(id, { root: rootHeld, host: true });
       reply(pid === '7000' ? `ok ${created} ${rootHeld ? rootCreated : 0}` : 'gone');
+    } else if (verb === 'console' && mode !== 'no-console') {
+      if (args.length !== 3 || !/^\d+$/.test(args[1]) || !/^-?\d+$/.test(args[2]))
+        return reply('error usage');
+      const [id, pid, bound] = [args[0], Number(args[1]), Number(args[2])];
+      if (pid >= 3000) return reply('none');
+      if (pid >= 2000) return reply('gone');
+      if (pid >= 1000 || bound < 5000) return reply('other');
+      held.set(id, { root: true, host: true });
+      reply('ok 5000 7000 4000');
     } else if (verb === 'created') {
       // The creation time of its parent, the process that asks.
       if (args.length !== 1 || !/^[1-9][0-9]*$/.test(args[0])) reply('error usage');

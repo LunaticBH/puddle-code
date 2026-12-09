@@ -52,12 +52,24 @@ vi.mock('@puddle/shared/node/platform', async (original) => ({
   listWindowsProcesses,
 }));
 
+// The daemon's own ConPTY helper, standing in: this file's pids are made up,
+// and must never be looked up on the real host.
+const readSharedTerminalConsoles = vi.fn(
+  async (roots: readonly number[]) => new Map(roots.map((root) => [root, []])),
+);
+
+vi.mock('../../../src/sessions/migration/windows-consoles.js', async (original) => ({
+  ...(await original<typeof import('../../../src/sessions/migration/windows-consoles.js')>()),
+  readSharedTerminalConsoles,
+}));
+
 const { computeMigrationPreflight, readProcessTable } =
   await import('../../../src/sessions/migration/preflight.js');
 
 afterEach(() => {
   calls.length = 0;
   listWindowsProcesses.mockClear();
+  readSharedTerminalConsoles.mockClear();
 });
 
 function input() {
@@ -102,6 +114,8 @@ describe('the POSIX process table of the migration preflight', () => {
     const preflight = await computeMigrationPreflight(input(), { platform });
     expect(calls).toEqual([POSIX_PS]);
     expect(listWindowsProcesses).not.toHaveBeenCalled();
+    // No console is read off Windows.
+    expect(readSharedTerminalConsoles).not.toHaveBeenCalled();
     expect(preflight).toMatchObject({
       reason: null,
       processes: [{ pid: 101, term: 'agent', command: 'sleep 600', kind: 'process' }],
@@ -110,8 +124,16 @@ describe('the POSIX process table of the migration preflight', () => {
 });
 
 describe('the default reader on win32', () => {
-  it('reads one fresh snapshot of the shared Windows table and runs no ps', async () => {
+  it('reads each live terminal’s console, then one fresh snapshot of the shared Windows table, and runs no ps', async () => {
+    const before = Date.now();
     const preflight = await computeMigrationPreflight(input(), { platform: 'win32' });
+    expect(readSharedTerminalConsoles).toHaveBeenCalledTimes(1);
+    const [roots, notAfterMs] = readSharedTerminalConsoles.mock.calls[0]! as unknown as [
+      number[],
+      number,
+    ];
+    expect(roots).toEqual([100]);
+    expect(notAfterMs).toBeGreaterThanOrEqual(before);
     expect(calls).toEqual([]);
     expect(listWindowsProcesses).toHaveBeenCalledTimes(1);
     expect(listWindowsProcesses).toHaveBeenCalledWith({ fresh: true });
@@ -119,5 +141,13 @@ describe('the default reader on win32', () => {
       reason: null,
       processes: [{ pid: 101, term: 'agent', command: 'ping -t localhost', kind: 'process' }],
     });
+  });
+
+  it('asks no console when the table is given, so a made-up pid is never looked up', async () => {
+    await computeMigrationPreflight(input(), {
+      platform: 'win32',
+      readProcesses: async () => new Map(),
+    });
+    expect(readSharedTerminalConsoles).not.toHaveBeenCalled();
   });
 });

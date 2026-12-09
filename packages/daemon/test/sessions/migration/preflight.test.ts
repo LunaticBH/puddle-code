@@ -17,6 +17,7 @@ import {
   parseElapsed,
   parseProcessTable,
   redactCommand,
+  type PreflightOptions,
   type ProcessRow,
 } from '../../../src/sessions/migration/preflight.js';
 
@@ -482,7 +483,7 @@ function windowsFixture() {
     later(ms: number) {
       now += ms;
     },
-    compute(options: { stateReadAtMs?: number } = {}) {
+    compute(options: { stateReadAtMs?: number; consoles?: PreflightOptions['consoles'] } = {}) {
       return computeMigrationPreflight(
         {
           session: f.session,
@@ -491,7 +492,12 @@ function windowsFixture() {
           mcp: [],
           stateReadAtMs: options.stateReadAtMs ?? READ,
         },
-        { platform: 'win32', readProcesses: read, subsystem },
+        {
+          platform: 'win32',
+          readProcesses: read,
+          subsystem,
+          ...(options.consoles !== undefined && { consoles: options.consoles }),
+        },
       ).then((value) => migrationPreflightSchema.parse(value));
     },
   };
@@ -661,6 +667,154 @@ describe('migration preflight on a Windows host', () => {
     const f = windowsFixture();
     f.read.mockRejectedValueOnce(new Error('The process table query timed out'));
     expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+  });
+
+  describe('with each terminal’s console read by the ConPTY helper', () => {
+    /** `cmd /c start /b node server.js` in the agent terminal, cmd since exited, and a hidden child of it. */
+    const ORPHAN = windowsProcess(
+      4170,
+      4169,
+      'node.exe',
+      'node.exe server.js',
+      READ - 60_000,
+      NODE_IMAGE,
+    );
+    const WORKER = windowsProcess(
+      4176,
+      4170,
+      'node.exe',
+      'node.exe worker.js',
+      READ - 50_000,
+      NODE_IMAGE,
+    );
+    const members = (
+      agent: Array<{ pid: number; createdAtMs: number }>,
+    ): NonNullable<PreflightOptions['consoles']> =>
+      vi.fn(
+        async () =>
+          new Map([
+            [4100, agent],
+            [4200, []],
+          ]),
+      );
+
+    it('lists a console programme whose launcher exited, and what it started, by name', async () => {
+      const f = windowsFixture();
+      f.setList([...f.list, ORPHAN, WORKER]);
+      // The console also names a child the walk finds: it is listed once.
+      const consoles = members([
+        { pid: 4170, createdAtMs: READ - 60_000 },
+        { pid: 4102, createdAtMs: READ - 300_000 },
+      ]);
+      const preflight = await f.compute({ consoles });
+      expect(preflight.reason).toBeNull();
+      expect(preflight.processes).toEqual([
+        expect.objectContaining({ pid: 4102, term: 'agent' }),
+        {
+          pid: 4170,
+          term: 'agent',
+          command: 'node server.js',
+          kind: 'process',
+          elapsed_seconds: 61,
+        },
+        expect.objectContaining({ pid: 4176, term: 'agent', command: 'node worker.js' }),
+        expect.objectContaining({ pid: 4201, term: 'shell-1' }),
+      ]);
+      // Exact, so no image is read for the orphan rule.
+      expect(f.subsystem).not.toHaveBeenCalled();
+    });
+
+    it('never refuses for an orphan elsewhere on the machine', async () => {
+      const f = windowsFixture();
+      f.setList([
+        ...f.list,
+        ORPHAN,
+        // Windows withholds this one's image.
+        windowsProcess(4172, 4169, 'tool.exe', 'tool.exe serve', READ - 60_000, null),
+        ...Array.from({ length: 17 }, (_, index) =>
+          windowsProcess(5000 + index, 4999, 'helper.exe', 'helper.exe', READ - 60_000, null),
+        ),
+      ]);
+      const preflight = await f.compute({ consoles: members([]) });
+      expect(preflight).toMatchObject({ reason: null });
+      expect(preflight.processes?.map(({ pid }) => pid)).toEqual([4102, 4201]);
+      expect(f.subsystem).not.toHaveBeenCalled();
+    });
+
+    it('falls back on the orphan rule when the helper cannot tell a console', async () => {
+      const f = windowsFixture();
+      f.setList([...f.list, ORPHAN]);
+      const silent = vi.fn(async () => null);
+      expect(await f.compute({ consoles: silent })).toMatchObject({
+        processes: null,
+        reason: 'inspection_failed',
+      });
+      expect(silent).toHaveBeenCalledOnce();
+      const broken = vi.fn(() => Promise.reject(new Error('helper broke')));
+      expect(await f.compute({ consoles: broken })).toMatchObject({
+        processes: null,
+        reason: 'inspection_failed',
+      });
+      // Without that orphan, the fallback still lists the walk.
+      f.setList(f.list);
+      expect((await f.compute({ consoles: silent })).processes?.map(({ pid }) => pid)).toEqual([
+        4102, 4201,
+      ]);
+    });
+
+    it('refuses when a terminal root has gone, before reading the table', async () => {
+      const f = windowsFixture();
+      const consoles = vi.fn(async () => 'root_gone' as const);
+      expect(await f.compute({ consoles })).toMatchObject({
+        processes: null,
+        reason: 'inspection_failed',
+      });
+      expect(f.read).not.toHaveBeenCalled();
+    });
+
+    it('reads the consoles first, bounding each live root by when the owner was asked', async () => {
+      const f = windowsFixture();
+      const order: string[] = [];
+      f.read.mockImplementationOnce(async () => {
+        order.push('table');
+        return windowsProcessRows(f.list, READ + 1_000);
+      });
+      const consoles = vi.fn(async () => {
+        order.push('consoles');
+        return new Map([
+          [4100, []],
+          [4200, []],
+        ]);
+      });
+      await f.compute({ consoles });
+      expect(order).toEqual(['consoles', 'table']);
+      // The exited shell-2 is not asked about.
+      expect(consoles).toHaveBeenCalledWith([4100, 4200], READ + 100);
+    });
+
+    it('leaves out a member that has exited, or whose pid now names a later process', async () => {
+      const f = windowsFixture();
+      f.setList([...f.list, { ...ORPHAN, createdAtMs: READ - 59_000 }]);
+      const consoles = members([
+        { pid: 4170, createdAtMs: READ - 60_000 },
+        { pid: 4190, createdAtMs: READ - 60_000 },
+      ]);
+      const preflight = await f.compute({ consoles });
+      expect(preflight).toMatchObject({ reason: null });
+      expect(preflight.processes?.map(({ pid }) => pid)).toEqual([4102, 4201]);
+    });
+
+    it('keeps the fingerprint across the review and the recheck while nothing changes', async () => {
+      const f = windowsFixture();
+      f.setList([...f.list, ORPHAN]);
+      const consoles = members([{ pid: 4170, createdAtMs: READ - 60_000 }]);
+      const review = await f.compute({ consoles });
+      f.later(30_000);
+      const recheck = await f.compute({ consoles, stateReadAtMs: READ + 30_000 });
+      expect(recheck.fingerprint).toBe(review.fingerprint);
+      // Without the orphan on the console the reviewed impact differs.
+      expect((await f.compute({ consoles: members([]) })).fingerprint).not.toBe(review.fingerprint);
+    });
   });
 
   it('recognises the encoded status line as a Puddle helper wherever it is embedded', () => {

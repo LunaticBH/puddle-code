@@ -174,6 +174,45 @@ export interface ConsoleInspector {
 }
 
 /**
+ * A terminal root another process spawned (a runtime owner's) and its
+ * console host, as the helper holds them for a read (`consoleOf`): only what
+ * is attached to that console can be read, nothing can be ended.
+ */
+export interface HeldConsole {
+  /** The root's creation time, Unix ms, as Windows records it. */
+  readonly rootCreatedAtMs: number;
+  /** The headless console host it runs in, held open. */
+  readonly host: { pid: number; createdAtMs: number };
+  /**
+   * What is attached to the console now, each process held open, from the
+   * console's own list read through the root (attaching to it for a moment,
+   * as a scan does), or by a whole scan when that list cannot be read; null
+   * when the helper did not answer or the hold was released.
+   */
+  members(): Promise<ConsoleScan | null>;
+  /** Lets go of every process held for this read. */
+  release(): void;
+}
+
+/** What the migration preflight asks of the daemon's own helper (sessions/migration/windows-consoles.ts). */
+export interface ConsoleReader {
+  /**
+   * Holds the root `pid`, provided it runs and was created no later than
+   * `notAfterMs` (Unix ms; one created later holds a pid the root gave up),
+   * with the headless console host its parent created for it. `'gone'` when
+   * no process runs as `pid`, `'other'` when one created later does (or a
+   * console host), `'none'` when the root runs in no such host (a GUI
+   * programme, or one in a console of its own); null when the helper is not
+   * available or did not answer (an executable built before this request
+   * answers `error usage`, which counts as none).
+   */
+  consoleOf(
+    pid: number,
+    notAfterMs: number,
+  ): Promise<HeldConsole | 'gone' | 'other' | 'none' | null>;
+}
+
+/**
  * The helper's first line: `ready <protocol version>`. A helper that greets
  * otherwise (an executable built from an older source) is refused, as one
  * that cannot start is (conpty-helper.cs, `Greeting`).
@@ -327,6 +366,35 @@ function fields(item: string, size: number): number[] | null {
   return parts.length === size && parts.every((part) => Number.isSafeInteger(part)) ? parts : null;
 }
 
+/** A `scan` or `members` reply; null for no answer. */
+function parseScan(reply: string | null): ConsoleScan | null {
+  if (!reply?.startsWith('ok ')) return null;
+  const [, root, hostAlive, ...items] = reply.split(' ');
+  const members: ConsoleMember[] = [];
+  for (const item of items) {
+    const parts = fields(item, 6);
+    if (!parts) continue;
+    const [pid, createdAtMs, subsystem, consoleHost, listed, guiStarted] = parts as [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+    ];
+    members.push({
+      pid,
+      createdAtMs,
+      key: `${pid}@${createdAtMs}`,
+      gui: subsystem === 2,
+      guiStarted: guiStarted === 1,
+      consoleHost,
+      listed: listed === 1,
+    });
+  }
+  return { rootAlive: root === '1', hostAlive: hostAlive === '1', members };
+}
+
 /**
  * How much nearer the spawn a process is attributed to must be than any
  * other spawn. Measured on Windows 11: `pty.spawn` takes 35-50 ms; it
@@ -425,7 +493,7 @@ export function chooseHost(
  * A helper that exits takes its holds with it and ends nothing; the next
  * request starts another.
  */
-export class ConptyHelper implements ConptyJobs, ConsoleInspector {
+export class ConptyHelper implements ConptyJobs, ConsoleInspector, ConsoleReader {
   private readonly worker: { file: string; args: readonly string[] } | undefined;
   private readonly startMs: number;
   private readonly answerMs: number;
@@ -577,6 +645,40 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector {
     return { console: this.console(id, null, null), processes: classified };
   }
 
+  async consoleOf(
+    pid: number,
+    notAfterMs: number,
+  ): Promise<HeldConsole | 'gone' | 'other' | 'none' | null> {
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isFinite(notAfterMs)) return null;
+    const id = `r${++this.sequence}`;
+    const reply = await this.ask(`console ${id} ${pid} ${Math.floor(notAfterMs)}`);
+    // The helper holds nothing for these.
+    if (reply === 'gone' || reply === 'other' || reply === 'none') return reply;
+    const match = /^ok ([1-9][0-9]*) ([1-9][0-9]*) ([1-9][0-9]*)$/.exec(reply ?? '');
+    if (!match) {
+      if (reply !== null) void this.ask(`release ${id}`);
+      return null;
+    }
+    const host = { pid: Number(match[2]), createdAtMs: Number(match[3]) };
+    const generation = this.generation;
+    const held = this.console(id, Number(match[1]), host);
+    let released = false;
+    return {
+      rootCreatedAtMs: Number(match[1]),
+      host,
+      members: async () => {
+        if (released || generation !== this.generation || this.child === null) return null;
+        // As a scan's: the helper attaches no later than this request's own bound allows.
+        const by = Math.floor(Date.now() + this.answerMs - ATTACH_MARGIN_MS);
+        return parseScan(await this.ask(`members ${id} ${by}`));
+      },
+      release: () => {
+        released = true;
+        held.release();
+      },
+    };
+  }
+
   private console(
     id: string,
     rootCreatedAtMs: number | null,
@@ -606,32 +708,7 @@ export class ConptyHelper implements ConptyJobs, ConsoleInspector {
         const by = attach
           ? Math.floor(Math.min(asked, Date.now() + this.answerMs - ATTACH_MARGIN_MS))
           : 0;
-        const reply = await this.ask(`scan ${id} ${attach ? 1 : 0} ${by}`);
-        if (!reply?.startsWith('ok ')) return null;
-        const [, root, hostAlive, ...items] = reply.split(' ');
-        const members: ConsoleMember[] = [];
-        for (const item of items) {
-          const parts = fields(item, 6);
-          if (!parts) continue;
-          const [pid, createdAtMs, subsystem, consoleHost, listed, guiStarted] = parts as [
-            number,
-            number,
-            number,
-            number,
-            number,
-            number,
-          ];
-          members.push({
-            pid,
-            createdAtMs,
-            key: `${pid}@${createdAtMs}`,
-            gui: subsystem === 2,
-            guiStarted: guiStarted === 1,
-            consoleHost,
-            listed: listed === 1,
-          });
-        }
-        return { rootAlive: root === '1', hostAlive: hostAlive === '1', members };
+        return parseScan(await this.ask(`scan ${id} ${attach ? 1 : 0} ${by}`));
       },
       terminate: async (keys) => {
         if (!current() || keys.length === 0) return 0;

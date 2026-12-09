@@ -214,11 +214,15 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    **PTY teardown mirrors SIGHUP.** When a session's terminal ends, what is attached to its console
    ends; what left it — GUI programs and what they start, detached processes, processes in a
    console of their own (`Start-Process`, `start`) — outlives the session, as POSIX `nohup`,
-   `setsid` and GUI launches do. A hidden Windows PowerShell 5.1 ConPTY helper per daemon (an
-   `Add-Type` class; only numbers cross its stdin) identifies each PTY's root and headless console
-   host within the spawn's time window, pins them with handles so a reused pid is never taken, and
-   reads which processes are attached to that console (each process's console-host record,
-   cross-checked with the console's own list). A stop holds that set, closes the pseudoconsole so
+   `setsid` and GUI launches do. A hidden ConPTY helper per process that holds PTYs (the prebuilt
+   `puddle-conpty.exe`, `conpty-helper.cs`; only numbers cross its stdin) identifies each PTY's
+   root and headless console host within the spawn's time window, pins them with handles so a
+   reused pid is never taken, and reads which processes are attached to that console (each
+   process's console-host record, cross-checked with the console's own list). The daemon's own
+   helper also reads, and only reads, the consoles of a runtime owner's terminals for the check
+   before a switch (SPEC §5): it holds the root, created no later than the owner was asked, and the
+   headless host the owner created for it, then lists the console's members through the root.
+   A stop holds that set, closes the pseudoconsole so
    everything attached receives its close event and grace, then ends whatever is still attached
    and finally the console host; SIGKILL ends the root at once. The PTY's exit is reported at most
    4.5 s after a stop request, 250 ms after a SIGKILL and 5 s after a natural exit, however slow

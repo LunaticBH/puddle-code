@@ -316,6 +316,7 @@ packages/daemon/test/sessions/migration/preflight-ps.test.ts
 packages/daemon/test/sessions/migration/preflight.test.ts
 packages/daemon/test/sessions/migration/service.test.ts
 packages/daemon/test/sessions/migration/task-carry.test.ts
+packages/daemon/test/sessions/migration/windows-consoles.test.ts
 packages/daemon/test/sessions/migration/windows-processes.test.ts
 packages/daemon/test/sessions/naming.test.ts
 packages/daemon/test/sessions/native-background.test.ts

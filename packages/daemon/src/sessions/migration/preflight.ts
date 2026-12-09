@@ -15,6 +15,11 @@ import type { RuntimeBinding } from '../../db/stores/runtimes.js';
 import { ApiError } from '../../http/errors.js';
 import { bornAfter } from '../../pty/foreground-process.js';
 import type { SessionServiceDeps } from '../service.js';
+import {
+  readSharedTerminalConsoles,
+  type TerminalConsoleReader,
+  type TerminalConsoles,
+} from './windows-consoles.js';
 import { readWindowsProcessTable } from './windows-processes.js';
 
 /** One host process row. `elapsed` is whole seconds since it started, null when unknown. */
@@ -40,6 +45,14 @@ export interface PreflightOptions {
   youngSeconds?: number;
   /** Windows only: an image's PE subsystem, null when unknown. `peSubsystem` by default. */
   subsystem?: (path: string) => Promise<number | null>;
+  /**
+   * Windows only: each live terminal's console members, read by the
+   * daemon's own ConPTY helper (windows-consoles.ts). By default only where
+   * the process table is the host's own (no `readProcesses` given), so that a
+   * test's made-up pids are never looked up on the real host. Null to read
+   * the table alone.
+   */
+  consoles?: TerminalConsoleReader | null;
 }
 
 export interface PreflightInput {
@@ -60,6 +73,8 @@ export interface PreflightInput {
 const YOUNG_SECONDS = 5;
 /** Slack between this clock and the creation times Windows records (measured within 10 ms). */
 const CLOCK_SLACK_MS = 100;
+/** The helper and the table both truncate Windows' creation time to the millisecond. */
+const MEMBER_SLACK_MS = 1;
 const MAX_VISITS = 65_536;
 /** More orphans than this are not looked at one by one: the review refuses. */
 const MAX_ORPHANS = 16;
@@ -215,9 +230,14 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
   )
     return { reason: 'runtime_unavailable' };
   const roots = state.terminals.filter((term) => term.exit_code === null && term.pid !== null);
+  const platform = options.platform ?? process.platform;
+  // Before the table, so that every member it names is in a table begun later.
+  const read = await terminalConsoles(roots, stateReadAtMs, platform, options);
+  if (read === 'root_gone') return { reason: 'inspection_failed' };
+  const consoles = read;
   let table: ProcessTable;
   try {
-    table = await (options.readProcesses ?? defaultReader(options.platform ?? process.platform))();
+    table = await (options.readProcesses ?? defaultReader(platform))();
   } catch {
     return { reason: 'inspection_failed' };
   }
@@ -236,12 +256,24 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
   // child older than its recorded parent was started by an earlier holder.
   const below = (parent: ProcessRow) =>
     (children.get(parent.pid) ?? []).filter((child) => bornAfter(child, parent));
+  // A console member is the process the helper held only while its row was
+  // created then: otherwise it has exited (and its pid may name another).
+  const members = (root: number) =>
+    (consoles === null ? [] : (consoles.get(root) ?? [])).flatMap((member) => {
+      const row = table.get(member.pid);
+      return row?.createdAtMs != null &&
+        Math.abs(row.createdAtMs - member.createdAtMs) <= MEMBER_SLACK_MS
+        ? [row]
+        : [];
+    });
   for (const root of roots) {
     // A terminal whose root is missing from the table makes the snapshot incomplete.
     const rootRow = table.get(root.pid!);
     if (!rootRow || !rootHolds(rootRow, stateReadAtMs)) return { reason: 'inspection_failed' };
     seen.add(root.pid!);
-    const stack = below(rootRow)
+    // Its descendants, and what else is on its console (an orphan whose
+    // launcher exited), with what those started.
+    const stack = [...below(rootRow), ...members(root.pid!)]
       .map((row) => ({ row, mcp: false }))
       .reverse();
     while (stack.length) {
@@ -264,8 +296,39 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
       for (const child of below(row).reverse()) stack.push({ row: child, mcp });
     }
   }
-  if (await unattributedOrphan(table, roots, seen, options)) return { reason: 'inspection_failed' };
+  // The consoles are exact: an orphan elsewhere is no reason to refuse. Only
+  // without them does the table's guess decide.
+  if (consoles === null && (await unattributedOrphan(table, roots, seen, options)))
+    return { reason: 'inspection_failed' };
   return { processes: listed };
+}
+
+/**
+ * Each live root's console members, on Windows: through the reader given,
+ * else the daemon's own helper, but only where the table is the host's own
+ * too. Null without a reader, or when it cannot tell (the fallback).
+ */
+async function terminalConsoles(
+  roots: RuntimeState['terminals'],
+  stateReadAtMs: number,
+  platform: NodeJS.Platform,
+  options: PreflightOptions,
+): Promise<TerminalConsoles | null> {
+  const reader =
+    options.consoles !== undefined
+      ? options.consoles
+      : platform === 'win32' && !options.readProcesses
+        ? readSharedTerminalConsoles
+        : null;
+  if (!reader || roots.length === 0) return null;
+  try {
+    return await reader(
+      roots.map((root) => root.pid!),
+      stateReadAtMs + CLOCK_SLACK_MS,
+    );
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -278,8 +341,10 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
  * names a younger process, counts, unless it is Puddle's own helper or a GUI
  * programme, which a stop never ends. The table does not say which console
  * a process is on, so such a process fails the review closed rather than
- * being shown as the session's. POSIX rows carry no creation time, and a
- * hang-up there leaves a re-parented orphan running.
+ * being shown as the session's. The fallback only: where the daemon's ConPTY
+ * helper reads each terminal's console (windows-consoles.ts), its members are
+ * listed instead and nothing elsewhere refuses. POSIX rows carry no creation
+ * time, and a hang-up there leaves a re-parented orphan running.
  */
 async function unattributedOrphan(
   table: ProcessTable,
