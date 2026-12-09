@@ -97,6 +97,8 @@ function fixture(marker: string | null = 'task') {
     /** What a `stop-daemon` leaves in place although the supervisor reports it stopped. */
     keep: new Set<'controller' | 'host-pipe'>(),
     sends: [] as SupervisorV2Verb[],
+    /** The next selector read after this verb was sent fails once: a transient recheck. */
+    failRecheckAfter: null as SupervisorV2Verb | null,
     /** The journal's state of the matching action at the moment of each send. */
     recorded: [] as Array<string | undefined>,
     now: 0,
@@ -193,7 +195,13 @@ function fixture(marker: string | null = 'task') {
           node_path: `${RELEASE}\\bin\\node.exe`,
           entry_path: `${RELEASE}\\daemon\\puddled.mjs`,
         },
-      selected: () => RELEASE,
+      selected: () => {
+        if (state.failRecheckAfter !== null && state.sends.at(-1) === state.failRecheckAfter) {
+          state.failRecheckAfter = null;
+          throw new Error('The selected release is unavailable');
+        }
+        return RELEASE;
+      },
       controllerReleased: () => !state.controllerHeld,
       bootIdentity: async () => 'boot-1',
       now: () => state.now,
@@ -476,6 +484,147 @@ describe('--stop-services on a native Windows home', () => {
       expect(f.kill).not.toHaveBeenCalled();
     },
   );
+
+  it('keeps a proven daemon stop when the recheck after its proof fails, and sends nothing more', async () => {
+    const f = fixture();
+    f.state.failRecheckAfter = 'stop-daemon';
+    const result = hostShutdownServicesResultSchema.parse(await f.stop());
+    expect(result).toMatchObject({
+      refusal: null,
+      journal: 'present',
+      connector: 'stopped',
+      daemon: 'stopped',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        // The journal could not record finished: its writer's own recheck failed.
+        { name: 'stop-daemon', state: 'started' },
+        // Short of finished, as for a supervisor that did not exit. It was never asked.
+        { name: 'stop-supervisor', state: 'planned' },
+      ],
+    });
+    expect(f.state.failRecheckAfter).toBeNull();
+    expect(f.state.sends).toEqual(['stop-connector', 'stop-daemon']);
+    expect(f.recorded('stop-daemon')).toBe('started');
+    expect(f.state.alive).toBe(true);
+    // Observation of the same journal proves the same stop afresh.
+    expect(await f.inspect()).toMatchObject({ refusal: 'attempt_exists', daemon: 'stopped' });
+    expect(f.state.sends).toEqual(['stop-connector', 'stop-daemon']);
+    expect(f.kill).not.toHaveBeenCalled();
+  });
+
+  it('keeps a proven connector stop when the recheck after its proof fails, and sends nothing more', async () => {
+    const f = fixture();
+    f.state.failRecheckAfter = 'stop-connector';
+    expect(await f.stop()).toMatchObject({
+      refusal: null,
+      connector: 'stopped',
+      daemon: 'running',
+      actions: [
+        { name: 'stop-connector', state: 'started' },
+        { name: 'stop-daemon', state: 'planned' },
+        { name: 'stop-supervisor', state: 'planned' },
+      ],
+    });
+    expect(f.state.sends).toEqual(['stop-connector']);
+    expect(await f.inspect()).toMatchObject({ connector: 'stopped', daemon: 'running' });
+    expect(f.state.sends).toEqual(['stop-connector']);
+    expect(f.kill).not.toHaveBeenCalled();
+  });
+});
+
+describe('observing a recorded Windows attempt', () => {
+  /** A stop whose supervisor accepted `shutdown` but had not exited within the 60 s. */
+  async function lingering() {
+    const f = fixture();
+    f.state.lose.set('shutdown', 'effect');
+    f.state.lingers = true;
+    await f.stop();
+    expect(f.recorded('stop-supervisor')).toBe('started');
+    return f;
+  }
+
+  it('reports a started supervisor stop finished once its exit is proven, writing nothing', async () => {
+    const f = await lingering();
+    // The supervisor exits after the helper gave up waiting.
+    f.state.alive = false;
+    const journalText = JSON.stringify(f.journal());
+    expect(await f.inspect()).toMatchObject({
+      refusal: 'attempt_exists',
+      daemon: 'stopped',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'finished' },
+        { name: 'stop-supervisor', state: 'finished' },
+      ],
+    });
+    // Read-only: the journal still records what was done, not what was observed.
+    expect(JSON.stringify(f.journal())).toBe(journalText);
+    expect(f.recorded('stop-supervisor')).toBe('started');
+    expect(f.state.sends).toEqual(['stop-connector', 'stop-daemon', 'shutdown']);
+  });
+
+  it('keeps a started supervisor stop while the supervisor still answers', async () => {
+    const f = await lingering();
+    expect(await f.inspect()).toMatchObject({
+      daemon: 'stopped',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'finished' },
+        { name: 'stop-supervisor', state: 'started' },
+      ],
+    });
+  });
+
+  it('proves nothing about the supervisor without the exclusion', async () => {
+    const f = await lingering();
+    f.state.alive = false;
+    lock.held = true;
+    expect(await f.inspect()).toMatchObject({
+      daemon: 'unconfirmed',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'finished' },
+        { name: 'stop-supervisor', state: 'started' },
+      ],
+    });
+  });
+
+  it('reports a planned supervisor stop finished when the daemon and the supervisor are both proven gone', async () => {
+    const f = fixture();
+    f.state.failRecheckAfter = 'stop-daemon';
+    await f.stop();
+    expect(f.recorded('stop-supervisor')).toBe('planned');
+    // Never asked, it went away by itself: gone all the same.
+    f.state.alive = false;
+    expect(await f.inspect()).toMatchObject({
+      daemon: 'stopped',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'started' },
+        { name: 'stop-supervisor', state: 'finished' },
+      ],
+    });
+    expect(f.recorded('stop-supervisor')).toBe('planned');
+    expect(f.state.sends).toEqual(['stop-connector', 'stop-daemon']);
+  });
+
+  it('keeps a planned supervisor stop planned while the daemon is not proven stopped', async () => {
+    const f = fixture();
+    f.state.lose.set('stop-daemon', 'effect');
+    f.state.keep.add('controller');
+    await f.stop();
+    expect(f.recorded('stop-daemon')).toBe('started');
+    // The supervisor and both pipes have gone, but the controller claim is still held.
+    f.state.alive = false;
+    expect(await f.inspect()).toMatchObject({
+      daemon: 'unconfirmed',
+      actions: [
+        { name: 'stop-connector', state: 'finished' },
+        { name: 'stop-daemon', state: 'started' },
+        { name: 'stop-supervisor', state: 'planned' },
+      ],
+    });
+  });
 });
 
 describe('Shut down on Windows ends nothing itself', () => {

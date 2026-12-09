@@ -325,6 +325,45 @@ it.each(['finished', 'started'] as const)(
   },
 );
 
+it('reports stopped when the stop reply is lost and observation proves the supervisor gone', async () => {
+  const f = await windowsFixture();
+  f.helper.stop = () => 'lost';
+  const inspect = f.helper.inspect;
+  let reads = 0;
+  f.helper.inspect = (attempt) => {
+    if (f.helperCalls.every((call) => call.verb !== 'stop')) return inspect(attempt);
+    reads++;
+    // First read: the helper still holds its exclusion, so nothing is proven yet. Then the
+    // daemon reports the supervisor's proven exit for a stop its journal records as started.
+    return servicesResult(attempt, {
+      supervisor: 'windows_task',
+      refusal: 'attempt_exists',
+      actions: [
+        { name: 'stop-daemon', state: 'finished' },
+        { name: 'stop-supervisor', state: reads === 1 ? 'started' : 'finished' },
+      ],
+      connector: 'absent',
+      daemon: reads === 1 ? 'unconfirmed' : 'stopped',
+    });
+  };
+  const review = await f.engine.review(allowed, live());
+  const body = request(review);
+  await f.engine.start(body, allowed, live());
+  await f.engine.settled();
+  expect(f.helperCalls.filter((call) => call.verb === 'stop')).toHaveLength(1);
+  expect(reads).toBe(2);
+  expect(f.engine.progress(body.attempt_id)).toEqual({
+    attempt_id: body.attempt_id,
+    phase: 'stopped',
+    stopped: [
+      ...f.daemon.sessions.map((session_id) => ({ what: 'session', session_id })),
+      { what: 'daemon' },
+    ],
+    not_stopped: [],
+  });
+  expect(f.daemon.sent('abandon')).toEqual([]);
+});
+
 /** The frontend's own authority, ready, with nothing behind it: daemonStop reads only. */
 function readyAuthority() {
   return {

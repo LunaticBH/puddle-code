@@ -70,7 +70,14 @@ async function daemonStopped(home: string, s: ResolvedWindowsShutdownSeams, w: R
   return !(await s.pipeServed(home, 'host')) && s.controllerReleased(home);
 }
 
-/** Read-only observation of a recorded attempt: never another send, and nothing written. */
+/**
+ * Read-only observation of a recorded attempt: never another send, and nothing written.
+ * The actions are returned as recorded, except one: under the exclusion, a supervisor proven
+ * gone (its pipe and the host pipe absent, its pid and creation time ended) reads as a
+ * finished `stop-supervisor`. A started one was sent and has exited since. A planned one
+ * only when the daemon is proven stopped too: it was never asked, but went away by itself,
+ * and is gone all the same. Reading it as left running would say something false.
+ */
 async function observe(
   home: string,
   journal: WindowsShutdownJournal,
@@ -102,10 +109,19 @@ async function observe(
         ? 'running'
         : 'unconfirmed',
   );
+  const recorded = state('stop-supervisor');
+  const supervisorGone =
+    exclusive &&
+    (recorded === 'started' || (recorded === 'planned' && daemon === 'stopped')) &&
+    (await supervisorShutDown(home, s, w.supervisor).catch(() => false));
   return result(journal.attempt_id, supervisor, {
     refusal: 'attempt_exists',
     journal: 'present',
-    actions: actions(journal),
+    actions: actions(journal).map((item) =>
+      supervisorGone && item.name === 'stop-supervisor'
+        ? { ...item, state: 'finished' as const }
+        : item,
+    ),
     connector,
     daemon,
   });
@@ -223,15 +239,21 @@ export async function stopWindowsShutdownServices(
     );
     publishLatestShutdown(home, attempt);
 
-    /** One send, then observation only. A proven refusal is reported, never retried. */
+    /**
+     * One send, then observation only. A proven refusal is reported, never retried.
+     * `unrecorded` is a stop proven by observation whose `finished` the journal could not
+     * take, because the writer's recheck after the proof failed. It reads as stopped, and
+     * nothing further is sent: the journal no longer allows the next action.
+     */
     const stopOnce = async (
       action: WindowsShutdownAction,
       verb: 'stop-connector' | 'stop-daemon' | 'shutdown',
       ms: number,
       proven: () => Promise<boolean>,
-    ): Promise<'stopped' | 'unconfirmed' | 'running'> => {
+    ): Promise<'stopped' | 'unrecorded' | 'unconfirmed' | 'running'> => {
       let started = false;
       let dispatched = false;
+      let proof = false;
       try {
         await writer.run(action, async () => {
           started = true;
@@ -256,6 +278,7 @@ export async function stopWindowsShutdownServices(
             },
             'Host service shutdown is unconfirmed',
           );
+          proof = true;
         });
         return 'stopped';
       } catch (error) {
@@ -265,6 +288,7 @@ export async function stopWindowsShutdownServices(
         if (started && !dispatched)
           writer.withdraw(action, action === 'stop-supervisor' ? 'planned' : 'skipped');
         if (!authorised()) throw error;
+        if (proof) return 'unrecorded';
         return dispatched ? 'unconfirmed' : 'running';
       }
     };
@@ -272,15 +296,19 @@ export async function stopWindowsShutdownServices(
     // A kept connector is reported running and left as it is.
     let connector: Result['connector'] = reportedConnector(reviewed.connector);
     if (reviewed.connector === 'running') {
-      connector = await stopOnce('stop-connector', 'stop-connector', STOP_MS, () =>
+      const stopped = await stopOnce('stop-connector', 'stop-connector', STOP_MS, () =>
         connectorStopped(home, s, w),
       );
-      if (connector !== 'stopped') return done(attempt, supervisor, writer, connector, 'running');
+      connector = stopped === 'unrecorded' ? 'stopped' : stopped;
+      if (stopped !== 'stopped') return done(attempt, supervisor, writer, connector, 'running');
     }
-    const daemon = await stopOnce('stop-daemon', 'stop-daemon', STOP_MS, () =>
+    const stopped = await stopOnce('stop-daemon', 'stop-daemon', STOP_MS, () =>
       daemonStopped(home, s, w),
     );
-    if (daemon === 'stopped')
+    // Proven but not recorded: the daemon has stopped, and `stop-supervisor` stays planned,
+    // the same shape as a supervisor that did not exit.
+    const daemon = stopped === 'unrecorded' ? 'stopped' : stopped;
+    if (stopped === 'stopped')
       // The daemon has stopped whatever becomes of the supervisor. A supervisor that does
       // not exit leaves `stop-supervisor` started, one that could not be asked leaves it
       // planned. Either is short of finished, and the supervisor is never killed.
