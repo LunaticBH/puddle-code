@@ -60,6 +60,7 @@ export function windowsProcessRows(
           : Math.max(0, Math.floor((nowMs - entry.createdAtMs) / 1000)),
       command: windowsProcessCommand(entry),
       createdAtMs: entry.createdAtMs,
+      executablePath: entry.executablePath ?? null,
     });
   }
   return rows;

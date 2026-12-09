@@ -364,6 +364,7 @@ function windowsProcess(
   name: string,
   commandLine: string | null,
   createdAtMs: number | null,
+  executablePath: string | null = null,
 ): WindowsProcess {
   return {
     pid,
@@ -372,9 +373,14 @@ function windowsProcess(
     command: name.replace(/\.exe$/i, '').toLowerCase(),
     commandLine,
     createdAtMs,
-    executablePath: null,
+    executablePath,
   };
 }
+
+/** PE subsystems by image path: 2 for a GUI programme, 3 for a console one. */
+const NODE_IMAGE = 'C:\\Program Files\\nodejs\\node.exe';
+const EDITOR_IMAGE = 'C:\\Program Files\\Editor\\editor.exe';
+const SUBSYSTEMS: Record<string, number> = { [NODE_IMAGE]: 3, [EDITOR_IMAGE]: 2 };
 
 /** Claude's status line in the encoded form a user folder with a space needs. */
 const STATUS_LINE = windowsShellCommand(
@@ -407,8 +413,9 @@ function windowsFixture() {
     ),
     // The hidden console a windowless child gets is never background work.
     windowsProcess(4103, 4102, 'conhost.exe', 'conhost.exe 0xffffffff -ForceV1', ago(300)),
-    // Older than its recorded parent: an earlier holder of pid 4102 started it.
-    windowsProcess(4140, 4102, 'node.exe', 'node.exe stale.js', ago(400)),
+    // Older than its recorded parent: an earlier holder of pid 4102 started it,
+    // before either terminal was.
+    windowsProcess(4140, 4102, 'node.exe', 'node.exe stale.js', ago(700)),
     // The status line, through a shell, then PowerShell, the dispatcher and the helper.
     windowsProcess(
       4110,
@@ -463,10 +470,12 @@ function windowsFixture() {
   let table = list;
   let now = READ + 1_000;
   const read = vi.fn(async () => windowsProcessRows(table, now));
+  const subsystem = vi.fn(async (path: string) => SUBSYSTEMS[path] ?? null);
   return {
     ...f,
     list,
     read,
+    subsystem,
     setList(next: WindowsProcess[]) {
       table = next;
     },
@@ -482,7 +491,7 @@ function windowsFixture() {
           mcp: [],
           stateReadAtMs: options.stateReadAtMs ?? READ,
         },
-        { platform: 'win32', readProcesses: read },
+        { platform: 'win32', readProcesses: read, subsystem },
       ).then((value) => migrationPreflightSchema.parse(value));
     },
   };
@@ -586,6 +595,66 @@ describe('migration preflight on a Windows host', () => {
     } finally {
       now.mockRestore();
     }
+  });
+
+  it("refuses when a console programme started during a terminal's life has lost its parent", async () => {
+    const f = windowsFixture();
+    // `cmd /c start /b node server.js` in a terminal, then cmd exited: Windows
+    // never re-parents the server, which stays on the terminal's console.
+    f.setList([
+      ...f.list,
+      windowsProcess(4170, 4169, 'node.exe', 'node.exe server.js', READ - 60_000, NODE_IMAGE),
+    ]);
+    expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+    expect(f.subsystem).toHaveBeenCalledWith(NODE_IMAGE);
+    // Its recorded parent's pid now names a younger process.
+    f.setList([
+      ...f.list,
+      windowsProcess(4171, 4173, 'node.exe', 'node.exe server.js', READ - 60_000, NODE_IMAGE),
+      windowsProcess(4173, 4200, 'node.exe', 'node.exe new.js', READ - 30_000, NODE_IMAGE),
+    ]);
+    expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+    // An image Windows does not show could be a console one.
+    f.setList([
+      ...f.list,
+      windowsProcess(4172, 4169, 'tool.exe', 'tool.exe serve', READ - 60_000, null),
+    ]);
+    expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+  });
+
+  it("does not count an orphan no terminal's console can hold", async () => {
+    const f = windowsFixture();
+    f.setList([
+      ...f.list,
+      // A GUI programme, which a stop never ends.
+      windowsProcess(4180, 4179, 'editor.exe', 'editor.exe notes.md', READ - 60_000, EDITOR_IMAGE),
+      // Started before either terminal was.
+      windowsProcess(4181, 4179, 'node.exe', 'node.exe old.js', READ - 3_600_000, NODE_IMAGE),
+      // Puddle's own hook helper.
+      windowsProcess(
+        4182,
+        4179,
+        'node.exe',
+        `"${NODE_IMAGE}" C:/Users/a/.puddle/helpers/puddle-hooks-v1.mjs puddle-turn.mjs`,
+        READ - 1_000,
+        NODE_IMAGE,
+      ),
+    ]);
+    const preflight = await f.compute();
+    expect(preflight).toMatchObject({ reason: null });
+    expect(preflight.processes?.map(({ pid }) => pid)).toEqual([4102, 4201]);
+  });
+
+  it('refuses rather than reading the images of many orphans', async () => {
+    const f = windowsFixture();
+    f.setList([
+      ...f.list,
+      ...Array.from({ length: 17 }, (_, index) =>
+        windowsProcess(5000 + index, 4999, 'editor.exe', 'editor.exe', READ - 60_000, null),
+      ),
+    ]);
+    expect(await f.compute()).toMatchObject({ processes: null, reason: 'inspection_failed' });
+    expect(f.subsystem).not.toHaveBeenCalled();
   });
 
   it('answers inspection_failed when the table cannot be read', async () => {

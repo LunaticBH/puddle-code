@@ -16,6 +16,7 @@ function windowsProcess(
   name: string,
   commandLine: string | null,
   createdAtMs: number | null,
+  executablePath: string | null = null,
 ): WindowsProcess {
   return {
     pid,
@@ -24,7 +25,7 @@ function windowsProcess(
     command: name.replace(/\.exe$/i, '').toLowerCase(),
     commandLine,
     createdAtMs,
-    executablePath: null,
+    executablePath,
   };
 }
 
@@ -33,7 +34,7 @@ afterEach(() => {
 });
 
 describe('windowsProcessRows', () => {
-  it('gives each process its parent, command, creation time and whole seconds of age', () => {
+  it('gives each process its parent, command, creation time, image path and whole seconds of age', () => {
     const rows = windowsProcessRows(
       [
         windowsProcess(
@@ -42,6 +43,7 @@ describe('windowsProcessRows', () => {
           'node.exe',
           '"C:\\Program Files\\nodejs\\node.exe" C:\\work\\dev.js --watch',
           NOW - 90_500,
+          'C:/Program Files/nodejs/node.exe',
         ),
         // Windows withholds a protected process's command line: its image name stands for it.
         windowsProcess(11, 10, 'MsMpEng.exe', null, NOW - 2_000),
@@ -59,10 +61,32 @@ describe('windowsProcessRows', () => {
         elapsed: 90,
         command: 'node C:/work/dev.js --watch',
         createdAtMs: NOW - 90_500,
+        executablePath: 'C:/Program Files/nodejs/node.exe',
       },
-      { pid: 11, parent: 10, elapsed: 2, command: 'msmpeng', createdAtMs: NOW - 2_000 },
-      { pid: 4, parent: 0, elapsed: null, command: 'system', createdAtMs: null },
-      { pid: 12, parent: 10, elapsed: 0, command: 'git status', createdAtMs: NOW + 40 },
+      {
+        pid: 11,
+        parent: 10,
+        elapsed: 2,
+        command: 'msmpeng',
+        createdAtMs: NOW - 2_000,
+        executablePath: null,
+      },
+      {
+        pid: 4,
+        parent: 0,
+        elapsed: null,
+        command: 'system',
+        createdAtMs: null,
+        executablePath: null,
+      },
+      {
+        pid: 12,
+        parent: 10,
+        elapsed: 0,
+        command: 'git status',
+        createdAtMs: NOW + 40,
+        executablePath: null,
+      },
     ]);
   });
 

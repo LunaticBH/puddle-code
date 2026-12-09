@@ -8,6 +8,7 @@ import {
   type Session,
 } from '@puddle/shared';
 import { digest } from '@puddle/shared/node';
+import { isGuiSubsystem, peSubsystem } from '@puddle/shared/node/platform';
 import type { McpServerCommand } from '../../agents/adapter.js';
 import { isManagedHelperCommand } from '../../agents/managed-helpers.js';
 import type { RuntimeBinding } from '../../db/stores/runtimes.js';
@@ -27,6 +28,8 @@ export interface ProcessRow {
    * Absent from a POSIX `ps` row, which has no creation time.
    */
   createdAtMs?: number | null;
+  /** Windows only: its image's full path, null when Windows withholds it. */
+  executablePath?: string | null;
 }
 export type ProcessTable = ReadonlyMap<number, ProcessRow>;
 
@@ -35,6 +38,8 @@ export interface PreflightOptions {
   readProcesses?: () => Promise<ProcessTable>;
   /** Processes younger than this are listed but left out of the fingerprint. */
   youngSeconds?: number;
+  /** Windows only: an image's PE subsystem, null when unknown. `peSubsystem` by default. */
+  subsystem?: (path: string) => Promise<number | null>;
 }
 
 export interface PreflightInput {
@@ -56,6 +61,8 @@ const YOUNG_SECONDS = 5;
 /** Slack between this clock and the creation times Windows records (measured within 10 ms). */
 const CLOCK_SLACK_MS = 100;
 const MAX_VISITS = 65_536;
+/** More orphans than this are not looked at one by one: the review refuses. */
+const MAX_ORPHANS = 16;
 const LIVE = ['starting', 'running', 'waiting_input'];
 
 /** `[[DD-]hh:]mm:ss`, the `etime` column on Linux and macOS. */
@@ -257,7 +264,54 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
       for (const child of below(row).reverse()) stack.push({ row: child, mcp });
     }
   }
+  if (await unattributedOrphan(table, roots, seen, options)) return { reason: 'inspection_failed' };
   return { processes: listed };
+}
+
+/**
+ * Windows only: whether a process outside the walk may still be on a
+ * terminal's console, which the stop ends with everything attached to it
+ * (conpty-jobs.ts). Windows never re-parents an orphan, so a background
+ * server whose launcher exited (`cmd /c start /b`, `npm run dev &` in a shell
+ * that then ended) is not below any root. Any process created since the
+ * earliest live terminal whose parent is gone, or whose parent's pid now
+ * names a younger process, counts, unless it is Puddle's own helper or a GUI
+ * programme, which a stop never ends. The table does not say which console
+ * a process is on, so such a process fails the review closed rather than
+ * being shown as the session's. POSIX rows carry no creation time, and a
+ * hang-up there leaves a re-parented orphan running.
+ */
+async function unattributedOrphan(
+  table: ProcessTable,
+  roots: RuntimeState['terminals'],
+  seen: ReadonlySet<number>,
+  options: PreflightOptions,
+): Promise<boolean> {
+  const rootRows = roots.map((root) => table.get(root.pid!));
+  if (!rootRows.length || rootRows.some((row) => row?.createdAtMs == null)) return false;
+  const since = Math.min(...rootRows.map((row) => row!.createdAtMs!)) - CLOCK_SLACK_MS;
+  const orphans: ProcessRow[] = [];
+  for (const row of table.values()) {
+    if (seen.has(row.pid) || row.pid === row.parent) continue;
+    if (row.createdAtMs == null || row.createdAtMs < since) continue;
+    const parent = table.get(row.parent);
+    if (parent && bornAfter(row, parent)) continue;
+    if (isManagedHelperCommand(row.command)) continue;
+    orphans.push(row);
+    if (orphans.length > MAX_ORPHANS) return true;
+  }
+  const subsystem = options.subsystem ?? peSubsystem;
+  for (const row of orphans) {
+    if (!row.executablePath) return true;
+    let value: number | null;
+    try {
+      value = await subsystem(row.executablePath);
+    } catch {
+      return true;
+    }
+    if (!isGuiSubsystem(value)) return true;
+  }
+  return false;
 }
 
 /**

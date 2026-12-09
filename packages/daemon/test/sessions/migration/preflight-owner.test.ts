@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { migrationPreflightSchema, type Session } from '@puddle/shared';
 import type { RuntimeBinding } from '../../../src/db/stores/runtimes.js';
@@ -98,4 +101,80 @@ describe('migration preflight against a live owner', () => {
       } else if (sleeper) process.kill(sleeper, 'SIGKILL');
     }
   }, 30_000);
+
+  // Windows only: Windows never re-parents an orphan, so a process whose
+  // launcher exited is below no terminal root. POSIX re-parents it to init,
+  // where a hang-up does not end it, and its `ps` rows have no creation time.
+  it.skipIf(!WINDOWS)(
+    'fails closed on a console programme whose launcher has exited',
+    async () => {
+      const { launch, client } = await setup('interactive');
+      await client.request({ t: 'inspect' });
+      const binding = client.state!.binding!;
+      const session = {
+        id: binding.session_id,
+        kind: 'agent',
+        status: 'waiting_input',
+        account_id: 1,
+        agent_session_ref: 'ref',
+        worktree_path: launch.identity.canonical_worktree_path,
+      } as Session;
+      const owner = {
+        runtime_id: launch.identity.runtime_id,
+        incarnation: launch.identity.incarnation,
+        launch_id: launch.identity.launch_id,
+        active_session_id: binding.session_id,
+        active_segment_id: binding.segment_id,
+      } as RuntimeBinding;
+      const compute = async () => {
+        await client.request({ t: 'inspect' });
+        return migrationPreflightSchema.parse(
+          await computeMigrationPreflight({ session, owner, state: client.state, mcp: [] }),
+        );
+      };
+      expect(await compute()).toMatchObject({ processes: [], reason: null });
+      const dir = mkdtempSync(join(tmpdir(), 'puddle-preflight-orphan-'));
+      const stop = join(dir, 'stop');
+      // The orphan marks its start, and ends by itself, marking that too, once `stop`
+      // exists (or after two minutes). Node ends a child it started without `detached`
+      // when it exits, so this one is detached and leaves the console: the check
+      // cannot tell consoles apart and refuses for any.
+      const orphan = `const fs=require('node:fs'),f=process.argv[1];fs.writeFileSync(f+'.started','');setInterval(()=>{if(fs.existsSync(f)){fs.writeFileSync(f+'.ended','');process.exit(0)}},100);setTimeout(()=>process.exit(0),12e4)`;
+      const launcher = `require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(orphan)},${JSON.stringify(stop)}],{stdio:'ignore',windowsHide:true,detached:true}).unref()`;
+      try {
+        await client.request({
+          placement: placement(client),
+          t: 'input',
+          term: 'agent',
+          generation: terminal(client.state).generation,
+          source: 'human',
+          data: fixtureLine(
+            '',
+            `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(launcher)}], { stdio: 'ignore', windowsHide: true })`,
+          ),
+        });
+        await vi.waitFor(
+          async () =>
+            expect(await compute()).toMatchObject({
+              processes: null,
+              reason: 'inspection_failed',
+            }),
+          { timeout: 10_000, interval: 100 },
+        );
+      } finally {
+        writeFileSync(stop, '');
+        if (existsSync(`${stop}.started`))
+          await vi.waitFor(() => expect(existsSync(`${stop}.ended`)).toBe(true), {
+            timeout: 10_000,
+            interval: 100,
+          });
+        await vi.waitFor(async () => expect(await compute()).toMatchObject({ reason: null }), {
+          timeout: 10_000,
+          interval: 100,
+        });
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 });
