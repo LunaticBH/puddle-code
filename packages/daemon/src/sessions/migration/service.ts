@@ -42,6 +42,17 @@ interface Operations {
   checkLoggedIn(account: Account, adapter: AgentAdapter): Promise<void>;
   /** The pre-launch step for the target, run before the source is stopped. */
   prepareLaunch?(account: Account, adapter: AgentAdapter): Promise<void>;
+  /**
+   * Windows only: plans the target's resume launch with `prompt` (binary
+   * resolution and command line, never a spawn) and throws what that launch
+   * would refuse. Runs before the source is stopped.
+   */
+  checkLaunch?(
+    account: Account,
+    adapter: AgentAdapter,
+    ref: string,
+    prompt: string | undefined,
+  ): void;
   kill(id: string, authorised: () => boolean): Promise<Session>;
   resume(
     session: Session,
@@ -239,6 +250,13 @@ export async function migrateSessionAccount(
   // A refused retention floor must leave the source running and the account unchanged.
   if (operations.prepareLaunch) {
     await operations.prepareLaunch(verifiedTarget, adapter);
+    check();
+  }
+  // Windows: the target's launch puts the prompt on a command line that may
+  // run through cmd.exe. What that launch would refuse is refused here, after
+  // the pre-launch step wrote its files and before anything stops.
+  if (platform === 'win32' && operations.checkLaunch) {
+    operations.checkLaunch(verifiedTarget, adapter, ref, prompt);
     check();
   }
   // Windows: a target that cannot hold a link to the shared store could never
@@ -454,6 +472,17 @@ export async function migrateSessionAccount(
       // target's launch was refused before it could start.
       deps.sessions.setAccountId(id, source.id);
       onSource = true;
+    }
+    // The target's launch turns skip-permissions off for an account that never
+    // opted in. Refused before it could start, it changed nothing, so the
+    // session keeps the permission mode it had. A resume re-evaluates it.
+    if (onSource && !mayRun) {
+      try {
+        if (deps.sessions.get(id).skip_permissions !== session.skip_permissions)
+          deps.sessions.setSkipPermissions(id, session.skip_permissions);
+      } catch {
+        /* The session went away: nothing to restore. */
+      }
     }
     // The carried copy goes only with an account that is back on the source. A
     // shared-store session left on the target resumes there and needs it.

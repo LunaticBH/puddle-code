@@ -3,13 +3,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@puddle/shared';
 import { ProfileSharedConfig } from '../../src/agents/accounts/shared-config.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
@@ -18,7 +19,7 @@ import { AdapterRegistry } from '../../src/agents/registry.js';
 import { KeyedMutex } from '../../src/git/mutex.js';
 import { ApiError } from '../../src/http/errors.js';
 import { profileRoutes } from '../../src/http/routes/profiles.js';
-import { fixture, type Fixture } from '../helpers/daemon-fixtures.js';
+import { fakeAdapter, fixture, type Fixture } from '../helpers/daemon-fixtures.js';
 
 /**
  * Changing a profile's transcript retention floor applies it to every Claude
@@ -223,6 +224,93 @@ describe('profile auto-continue settings', () => {
   it('still saves other keys while an older host left a refused message stored', async () => {
     fx.stores.profiles.patchSettings(fx.ids.profile, { autoContinueTemplate: '-legacy' });
     expect((await patch(fx.ids.profile, { captureSessionEnv: false })).status).toBe(200);
+  });
+});
+
+/**
+ * On a Windows host the route refuses what the agent's resume launch would
+ * refuse (SPEC §5, "Auto-continue"): a line break always, and %, ! or a quote
+ * when the agent starts through cmd.exe. Nothing is started to find out.
+ */
+describe('the continue message on a Windows host', () => {
+  const folders: string[] = [];
+  afterEach(() => {
+    for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  });
+
+  /** Serves the routes for `platform`, with a switchable agent started from a `kind` file. */
+  function host(platform: NodeJS.Platform, kind: 'batch' | 'exe') {
+    const dir = mkdtempSync(join(tmpdir(), 'puddle-agent-bin-'));
+    folders.push(dir);
+    const binary = join(dir, kind === 'batch' ? 'agent.cmd' : 'agent.exe');
+    writeFileSync(binary, kind === 'batch' ? '@echo off\r\n"%~dp0\\agent-real.exe" %*\r\n' : '');
+    const adapters = new AdapterRegistry([
+      { ...fakeAdapter(), binary, migrateSession: async () => {} },
+    ]);
+    app = new Hono();
+    app.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json({ error: { code: err.code, message: err.message } }, err.status as 400)
+        : c.json({ error: { code: 'internal', message: String(err) } }, 500),
+    );
+    app.route(
+      '/api/profiles',
+      profileRoutes({
+        ...fx.stores,
+        ...fx,
+        adapters,
+        platform,
+        environment: {},
+        sharedConfig: new ProfileSharedConfig({
+          ...fx.stores,
+          adapters,
+          paths: fx.paths,
+          mutex: new KeyedMutex(),
+        }),
+      }),
+    );
+  }
+
+  async function refusal(value: string) {
+    const response = await patch(fx.ids.profile, { autoContinueTemplate: value });
+    if (response.status === 200) return null;
+    expect(response.status).toBe(400);
+    return ((await response.json()) as { error: { code: string; message: string } }).error;
+  }
+
+  it('refuses %, ! and a quote when the agent starts through cmd.exe', async () => {
+    host('win32', 'batch');
+    expect(await refusal('Go on.')).toBeNull();
+    for (const [value, shown] of [
+      ['Use 100% of it.', "'%'"],
+      ['Go on!', "'!'"],
+      ['Say "done".', `'"'`],
+    ] as const)
+      expect(await refusal(value)).toEqual({
+        code: 'invalid_continue_prompt',
+        message: `Fake Agent starts through cmd.exe on this host, so the continue message cannot contain ${shown}.`,
+      });
+    expect(fx.stores.profiles.getSettings(fx.ids.profile).autoContinueTemplate).toBe('Go on.');
+  });
+
+  it('accepts them when the agent is an executable, and refuses a line break either way', async () => {
+    host('win32', 'exe');
+    expect(await refusal('Use 100% of it! Say "done".')).toBeNull();
+    expect(await refusal('One.\nTwo.')).toEqual({
+      code: 'invalid_continue_prompt',
+      message: 'On a Windows host the continue message must be a single line.',
+    });
+    expect(await refusal('x'.repeat(24_001))).toEqual({
+      code: 'invalid_continue_prompt',
+      message:
+        'On a Windows host the continue message must fit in 24,000 characters. Shorten it by 1.',
+    });
+  });
+
+  it.each(['linux', 'darwin'] as const)('accepts every one of them on %s', async (platform) => {
+    host(platform, 'batch');
+    for (const value of ['Use 100% of it! Say "done".', 'One.\nTwo.', 'x'.repeat(24_001)])
+      expect(await refusal(value)).toBeNull();
   });
 });
 

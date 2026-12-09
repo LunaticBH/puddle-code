@@ -14,6 +14,7 @@ import {
 } from '../../../src/sessions/migration/auto-continue.js';
 import { computeMigrationPreflight } from '../../../src/sessions/migration/preflight.js';
 import { resumeOnSource } from '../../../src/sessions/migration/stay.js';
+import { windowsContinueRefusal } from '../../../src/sessions/migration/windows-continue.js';
 import { windowsProcessRows } from '../../../src/sessions/migration/windows-processes.js';
 import type { NoticeEvent } from '../../../src/sessions/service.js';
 import type { ContinueTargetSelection } from '../../../src/sessions/migration/target.js';
@@ -91,8 +92,6 @@ function setup(settings: Record<string, unknown> = { autoContinue: true }) {
     notice: (event: NoticeEvent) => notices.push(event),
     now: () => clock,
     pollMs: 60_000,
-    // Every host decides alike here. The Windows cases below say so themselves.
-    platform: 'linux' as NodeJS.Platform,
   } satisfies AutoContinueDeps;
   const fixture = {
     ...f,
@@ -676,41 +675,74 @@ describe('auto-continue on a Windows host', () => {
   ];
 
   /**
-   * A Windows host once automatic switching is turned on there. Off by default
-   * until a switch that fails after the stop resumes the session.
+   * The continue message against a Windows host whose agent starts through
+   * cmd.exe, as the daemon wires it (`windows-continue.ts`).
    */
-  const WINDOWS = { platform: 'win32', windowsSwitching: true } as const;
+  const throughCmd = (prompt: string) =>
+    windowsContinueRefusal(prompt, { displayName: 'Claude Code', throughCmd: true });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('does not switch by itself on Windows while a failed switch could leave the session stopped', async () => {
+  it('switches by itself when nothing runs and sends the continue message', async () => {
     const f = setup();
     const { reader, preflight } = windows(f, idle);
     const limit = f.limit();
-    const coordinator = f.start({ preflight, platform: 'win32' });
+    await f.start({ preflight, continueRefusal: throughCmd }).flush();
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.deps.migrate.mock.calls[0]![3]).toEqual({
+      expectedPreflight: expect.any(String),
+      prompt:
+        'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
+      refuseInterruption: true,
+    });
+    expect(f.decision(limit)?.outcome).toBe('switched');
+    expect(f.notices).toEqual([]);
+  });
+
+  it('stops nothing for a message the launch would refuse, with one notice naming it', async () => {
+    const f = setup({ autoContinue: true, autoContinueTemplate: 'Use 100% of it.' });
+    const { reader, preflight } = windows(f, idle);
+    const limit = f.limit();
+    const coordinator = f.start({ preflight, continueRefusal: throughCmd });
     await coordinator.flush();
     await coordinator.flush();
-    expect(preflight).not.toHaveBeenCalled();
     expect(reader).not.toHaveBeenCalled();
     expect(f.deps.selectTarget).not.toHaveBeenCalled();
     expect(f.deps.migrate).not.toHaveBeenCalled();
-    expect(f.decision(limit)?.outcome).toBe('blocked');
+    expect(f.decision(limit)?.outcome).toBe('invalid_template');
     expect(f.notices.map(({ detail }) => detail)).toEqual([
-      'Puddle does not yet switch by itself on Windows, where a switch that fails could leave the session stopped. Choose Continue on… to move it yourself.',
+      "Claude Code starts through cmd.exe on this host, so the continue message cannot contain '%'. Change it in Settings, Sessions. Choose Continue on… to move it yourself.",
     ]);
   });
 
-  it('switches when the process table shows nothing running', async () => {
+  it('resumes on the original account once when the target launch is refused', async () => {
     const f = setup();
-    const { reader, preflight } = windows(f, idle);
+    const { preflight } = windows(f, idle);
     const limit = f.limit();
-    await f.start({ preflight, ...WINDOWS }).flush();
-    expect(reader).toHaveBeenCalledTimes(1);
+    // The migration's own answer when the target's launch was refused before
+    // its intent and the session was resumed on its own account.
+    f.deps.migrate.mockImplementation(() =>
+      resumeOnSource(new ApiError(503, 'runtime_unavailable', 'No usable service manager.'), {
+        check: () => {},
+        resume: async () => {},
+        record: () => {},
+      }),
+    );
+    const coordinator = f.start({ preflight, continueRefusal: throughCmd });
+    await coordinator.flush();
+    for (let poll = 0; poll < 5; poll++) {
+      f.tick(2_000);
+      f.reconciler.emit('changed', f.session.project_id);
+      await coordinator.flush();
+    }
     expect(f.deps.migrate).toHaveBeenCalledTimes(1);
-    expect(f.decision(limit)?.outcome).toBe('switched');
-    expect(f.notices).toEqual([]);
+    expect(f.decision(limit)?.outcome).toBe('failed');
+    expect(f.notices.map(({ detail }) => detail)).toEqual([
+      'No usable service manager. The switch was not done and the session continues on the original account. Choose Continue on… to move it yourself.',
+    ]);
   });
 
   it('refuses with one plain notice when a background command runs', async () => {
@@ -720,7 +752,7 @@ describe('auto-continue on a Windows host', () => {
       entry(7102, 7100, 'bash.exe', 'bash.exe -c "npm run dev"', 300_000),
     ]);
     const limit = f.limit();
-    await f.start({ preflight, ...WINDOWS }).flush();
+    await f.start({ preflight }).flush();
     expect(f.deps.migrate).not.toHaveBeenCalled();
     expect(f.decision(limit)?.outcome).toBe('blocked');
     expect(f.notices.map(({ detail }) => detail)).toEqual([
@@ -733,7 +765,7 @@ describe('auto-continue on a Windows host', () => {
     const { reader, preflight } = windows(f, idle);
     reader.mockRejectedValue(new Error('The process table did not answer within 8000 ms'));
     const limit = f.limit();
-    const coordinator = f.start({ preflight, ...WINDOWS });
+    const coordinator = f.start({ preflight });
     await coordinator.flush();
     await coordinator.flush();
     expect(f.deps.migrate).not.toHaveBeenCalled();
@@ -750,7 +782,7 @@ describe('auto-continue on a Windows host', () => {
     const { reader, preflight } = windows(f, idle);
     f.sessions.setStatus(f.session.id, 'running');
     f.limit();
-    f.start({ preflight, pollMs: 2_000, ...WINDOWS });
+    f.start({ preflight, pollMs: 2_000 });
     // Ten seconds of a turn still wrapping up: five polls look at the limit.
     await vi.advanceTimersByTimeAsync(10_000);
     expect(f.deps.ready.mock.calls.length).toBeGreaterThanOrEqual(5);

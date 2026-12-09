@@ -48,18 +48,6 @@ const DAY_MS = 24 * 60 * 60_000;
 const FUTURE_SKEW_MS = 60_000;
 /** How often limits that are waiting for their turn to end are looked at again. */
 const POLL_MS = 2_000;
-/**
- * Whether automatic continue switches by itself on a Windows host. A switch
- * whose target cannot see the conversation after the stop now resumes the
- * session on its own account (`stay.ts`). It stays off until the continue
- * message is also checked against cmd.exe before the stop: until then a
- * message cmd.exe refuses fails the target's launch and leaves the session
- * stopped with nobody watching. Each limit there raises one notice and reads
- * no process table. The manual Continue on… is unaffected
- * (docs/roadmap/account-switching.md, Deviations, 2026-12-09).
- */
-export const WINDOWS_AUTO_SWITCH = false;
-
 type Decision = 'decided' | 'waiting';
 
 export interface AutoContinueDeps {
@@ -84,10 +72,12 @@ export interface AutoContinueDeps {
   notice(event: NoticeEvent): void;
   now?: () => number;
   pollMs?: number;
-  /** The host's platform, `process.platform` by default. */
-  platform?: NodeJS.Platform;
-  /** Whether to switch by itself on a Windows host, `WINDOWS_AUTO_SWITCH` by default. */
-  windowsSwitching?: boolean;
+  /**
+   * Why this host's launch would refuse `prompt` as the continue message for a
+   * session of `accountId`'s agent, or null (`windows-continue.ts` on Windows).
+   * Absent where the launch refuses nothing more than `continuePromptRefusal`.
+   */
+  continueRefusal?(prompt: string, accountId: number): string | null;
 }
 
 export class AutoContinue {
@@ -222,6 +212,16 @@ export class AutoContinue {
         'invalid_template',
         'The continue message starts with "-", which the agent could read as an option. Change it in Settings, Sessions.',
       );
+    // A message the launch would refuse never stops the session (a Windows host
+    // whose agent starts through cmd.exe, say). No process table is read.
+    const refusal = this.deps.continueRefusal?.(template, account.id) ?? null;
+    if (refusal !== null)
+      return this.refuse(
+        row,
+        session,
+        'invalid_template',
+        `${refusal} Change it in Settings, Sessions.`,
+      );
     if (this.deps.store.attemptsSince(session.id, new Date(now - SWITCH_INTERVAL_MS)) > 0)
       return this.refuse(
         row,
@@ -235,17 +235,6 @@ export class AutoContinue {
         session,
         'guard_daily',
         `This session already moved ${SWITCHES_PER_DAY} times today.`,
-      );
-
-    if (
-      (this.deps.platform ?? process.platform) === 'win32' &&
-      !(this.deps.windowsSwitching ?? WINDOWS_AUTO_SWITCH)
-    )
-      return this.refuse(
-        row,
-        session,
-        'blocked',
-        'Puddle does not yet switch by itself on Windows, where a switch that fails could leave the session stopped.',
       );
 
     let preflight: MigrationPreflight;

@@ -16,6 +16,7 @@ import {
   type SharedConfigApplyResponse,
   type UntitledFileResponse,
 } from '@puddle/shared';
+import type { Environment } from '@puddle/shared/node/platform';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { JsonFileError } from '../../agents/accounts/json-file.js';
@@ -30,6 +31,7 @@ import type { ProfileStateStore } from '../../db/stores/profile-states.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { RemovalStore } from '../../db/stores/removals.js';
 import type { PuddlePaths } from '../../paths.js';
+import { templateRefusal } from '../../sessions/migration/windows-continue.js';
 import { ApiError } from '../errors.js';
 import { removeDirWithin } from '../fs-cleanup.js';
 import { hexIdParam, parseBody } from '../validate.js';
@@ -45,6 +47,10 @@ export function profileRoutes(deps: {
     ProfileSharedConfig,
     'enable' | 'checkProfile' | 'isEnabled' | 'applyProfile' | 'adoptItem' | 'resetItem'
   >;
+  /** The host's platform, `process.platform` by default. */
+  platform?: NodeJS.Platform;
+  /** Where the agent's binary is looked up, `process.env` by default. */
+  environment?: Environment;
 }): Hono {
   function requireSharedConfig(profileId: string): void {
     if (!deps.sharedConfig.isEnabled(profileId)) {
@@ -251,6 +257,16 @@ export function profileRoutes(deps: {
         if (typeof patch.autoContinueTemplate === 'string') {
           const refusal = continuePromptRefusal(patch.autoContinueTemplate);
           if (refusal) throw ApiError.badRequest('invalid_continue_prompt', refusal);
+          // Windows: what the agent's resume launch would refuse (a line break,
+          // or what cmd.exe cannot carry), found from files alone.
+          if ((deps.platform ?? process.platform) === 'win32') {
+            const windows = templateRefusal(
+              patch.autoContinueTemplate,
+              deps.adapters.list(),
+              deps.environment ?? process.env,
+            );
+            if (windows) throw ApiError.badRequest('invalid_continue_prompt', windows);
+          }
         }
         // A chat folder the creation route would refuse is refused here too (28.55).
         if (typeof patch.chatProjectsRoot === 'string') {

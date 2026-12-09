@@ -67,6 +67,8 @@ import { buildConcurrentWorktreeNote, buildInterruptedResumeNote } from './onboa
 import type { AccountPreLaunch } from './pre-launch.js';
 import { launchPrompt, worktreeFreshness } from './launch-prompt.js';
 import { assertWindowsPromptFits } from './windows-prompt.js';
+import { assertWindowsResumeLaunch } from './migration/windows-continue.js';
+import { mergeAgentEnv } from '../agents/agent-process.js';
 import { providerResumeGuard } from './runtime/provider.js';
 import { SessionRuntimeService } from './runtime/service.js';
 import { attachNativeBackground, type NativeBackgroundFork } from './native-background.js';
@@ -1218,22 +1220,14 @@ export class SessionService extends EventEmitter {
       );
       restartNote = note.trim() === '' ? undefined : note;
     }
-    // A blank prompt sends nothing, like a cleared restart template.
-    const prompt = restartNote ?? (opts.prompt?.trim() ? opts.prompt : undefined);
-    // The stored choice as it is now, not as the caller's snapshot saw it.
-    const stored = this.deps.sessions.get(session.id);
-    const launchOpts = {
-      worktreePath: session.worktree_path,
-      sessionId: session.id,
-      prompt,
-      skipPermissions: skip,
-      configDir: account.config_dir,
-      ...launchFields(adapter, {
-        model: stored.agent_model ?? null,
-        effort: stored.agent_effort ?? null,
-      }),
-    };
-    const args = ref ? adapter.resumeArgs(ref, launchOpts) : adapter.launchArgs(launchOpts);
+    const { launchOpts, args } = this.resumeLaunch(
+      session,
+      account,
+      adapter,
+      ref,
+      skip,
+      restartNote ?? opts.prompt,
+    );
     await this.spawnAgent(
       session.id,
       session.worktree_path,
@@ -1269,6 +1263,66 @@ export class SessionService extends EventEmitter {
     return { skip, downgraded };
   }
 
+  /** The launch options and arguments of `resumeSpawn`'s launch, shared with its Windows plan. */
+  private resumeLaunch(
+    session: Session,
+    account: Account,
+    adapter: AgentAdapter,
+    ref: string | undefined,
+    skip: boolean,
+    prompt: string | undefined,
+  ): { launchOpts: LaunchOpts; args: string[] } {
+    // The stored choice as it is now, not as the caller's snapshot saw it.
+    const stored = this.deps.sessions.get(session.id);
+    const launchOpts = {
+      worktreePath: session.worktree_path,
+      sessionId: session.id,
+      // A blank prompt sends nothing, like a cleared restart template.
+      prompt: prompt?.trim() ? prompt : undefined,
+      skipPermissions: skip,
+      configDir: account.config_dir,
+      ...launchFields(adapter, {
+        model: stored.agent_model ?? null,
+        effort: stored.agent_effort ?? null,
+      }),
+    };
+    const args = ref ? adapter.resumeArgs(ref, launchOpts) : adapter.launchArgs(launchOpts);
+    return { launchOpts, args };
+  }
+
+  /**
+   * Windows: the launch `resumeSpawn` would make for a switch to `account`,
+   * planned as its PTY would plan it, and refused here before anything stops
+   * (`windows-continue.ts`). Never spawns. A headless agent receives its
+   * prompt on standard input, so only its interactive form is planned.
+   */
+  private checkWindowsResume(
+    sessionId: string,
+    account: Account,
+    adapter: AgentAdapter,
+    ref: string,
+    prompt: string | undefined,
+  ): void {
+    const stored = this.deps.sessions.get(sessionId);
+    if (stored.agent_mode === 'headless') return;
+    const profileId = this.deps.projects.get(stored.project_id).profile_id;
+    const skip = this.evaluateSkip(profileId, account, adapter, stored.skip_permissions);
+    const { launchOpts, args } = this.resumeLaunch(stored, account, adapter, ref, skip, prompt);
+    // The launch's own variables over the daemon's, which the owner starts from.
+    const captured =
+      this.deps.profiles.getSettings(profileId).captureSessionEnv !== false
+        ? this.deps.sessions.getEnv(sessionId)
+        : {};
+    assertWindowsResumeLaunch({
+      displayName: adapter.displayName,
+      binary: adapter.binary,
+      args,
+      overrides: mergeAgentEnv([captured, adapter.env(account)], 'win32'),
+      base: process.env,
+      ...(launchOpts.prompt === undefined ? {} : { prompt: launchOpts.prompt }),
+    });
+  }
+
   /** Tier-1 migration shares the same native-conversation exclusion as resume. */
   async migrate(
     id: string,
@@ -1293,6 +1347,8 @@ export class SessionService extends EventEmitter {
           {
             checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
             prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
+            checkLaunch: (account, adapter, ref, prompt) =>
+              this.checkWindowsResume(id, account, adapter, ref, prompt),
             kill: (sessionId, check) => this.kill(sessionId, check),
             // The model fallback watches this launch (SPEC §5, "Model and effort").
             resume: async (session, account, adapter, profile, ref, beforeLaunch, prompt) => {

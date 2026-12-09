@@ -101,6 +101,7 @@ import { resolveInstalledRuntimeRelease } from './runtime/lifecycle/release.js';
 import { RuntimeConnections } from './runtime/transport/connections.js';
 import { RuntimeReconciler } from './runtime/controller/reconcile.js';
 import { RuntimeNotifications } from './runtime/controller/notifications.js';
+import { agentContinueRefusal } from './sessions/migration/windows-continue.js';
 import { AutoContinueStore } from './db/stores/auto-continue.js';
 import { AutoContinue } from './sessions/migration/auto-continue.js';
 import { selectContinueTarget } from './sessions/migration/target.js';
@@ -886,6 +887,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       migrate: (id, target, authorised, options) =>
         service.migrate(id, target, authorised, options),
       notice: (event) => service.emit('notice', event),
+      // Windows: what the agent's resume launch would refuse, so automatic
+      // continue never stops a session it then cannot start on the target.
+      ...(process.platform === 'win32'
+        ? {
+            continueRefusal: (prompt: string, accountId: number) =>
+              agentContinueRefusal(
+                prompt,
+                adapters.get(accounts.get(accountId).agent_type),
+                process.env,
+              ),
+          }
+        : {}),
     });
     failedStartup.push(() => autoContinue.close());
     const runtimeServiceCleanup = new RuntimeServiceCleanup({
