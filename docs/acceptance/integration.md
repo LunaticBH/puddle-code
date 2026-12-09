@@ -413,7 +413,7 @@ Not tested:
 The four switching files that could not run on Windows (class B in the W1 table) now run there, and `shared-links.test.ts` skips its three case tests on win32 with the reason written in the file. On Linux and macOS no assertion changed.
 
 - The fake `claude` is Node behind a `claude.cmd`. `writeFakeExecutable` writes it as an npm shim, which the daemon and the owner unwrap into `node`, or with `form: 'batch'` as a plain batch file that runs through cmd.exe. A one-line batch file looks like an npm shim and is unwrapped, so the batch form has `@echo off` and a `rem` line. A new `fake-executable.test.ts` case failed first twice (the form was ignored, then the one-line file was unwrapped) and passes now.
-- `liveMigration` on Windows starts the test daemon under the job host with breakaway allowed, as `runtime/windows-daemon.test.ts` does, with a PATH of the fake's folder, Node's folder, System32 and the folder of `git.exe`. It stops each owner through its pipe and the daemon through its standard input, and ends one by pid only when the process table shows that pid running a command line that names the test's runtime or home. The accounts' folders are now where Puddle makes them (`accountConfigDir`) on every host, because a Windows switch first probes for a junction and refuses for a folder Puddle did not make.
+- `liveMigration` on Windows starts the test daemon under the job host with breakaway allowed, as `runtime/windows-daemon.test.ts` does, with a PATH of the fake's folder, Node's folder, System32 and the folder of `git.exe`. It stops each owner through its pipe and the daemon through its standard input, and ends one by pid only when the process table shows that pid running a command line that names the test's runtime or home. The accounts' folders are where Puddle makes them (`accountConfigDir`) on Windows, because a Windows switch first probes for a junction and refuses for a folder Puddle did not make. On Linux and macOS they stay under the test home, outside the profiles directory (corrected in the W9 review fixes below).
 - The continue adapter starts the fake `claude` itself on Windows, with the arguments the owner built, so the continue message reaches the fake through the real launch.
 - Lines typed into a terminal go through `fixtureLine`. The background job in `owner.test.ts` is a hidden Node child on Windows that ends once a stop file exists.
 
@@ -447,6 +447,19 @@ Not tested:
 - A store held busy by a real antivirus scanner or indexer. The busy store here is a working directory, held through all six attempts. A store that frees part way is shown with injected refusals only (W3).
 - The busy waits are the daemon's own 4.5 s of real time, which a test through a real daemon process cannot inject.
 - A runtime owner started by the logon task or the supervisor. The test daemon starts owners as detached children inside its job host.
+
+### W9 review fixes
+
+- The batch-agent rule took every direct child of the agent terminal's `cmd.exe /d /s /c "..."` root for the agent. A `claude.cmd` that starts a helper with `start /b` before the agent has two direct children on the terminal's console, the stop ends both, and the helper was missing from the review and the fingerprint. cmd.exe runs a batch file one line at a time and waits for each command not started with `start`, so only the newest direct child is now taken for the agent. Older ones are listed with what they started. When the creation times cannot tell which child is newest (one withheld, or two equal), none is taken for the agent and all are listed, which fails closed. Three new `preflight.test.ts` cases failed first (a helper started before the agent, the same helper also on the console, and a withheld creation time) and pass now.
+- The migration fixture had moved every account's folder to `accountConfigDir` on every system. On Linux and macOS it is back at `join(home, label)` as before W9, so the real stop, adopt and resume there again runs with account folders outside the profiles directory. Windows keeps `accountConfigDir`.
+- The two Windows job cases in `owner.test.ts` removed their temporary folder only after the wait for the helper succeeded. The removal now always runs, and the wait's error is thrown only when the test itself has not already failed. This is test cleanup, with no test that fails first: a timed out wait cannot be caused without a real ten second wait.
+
+Runs: on Windows `preflight.test.ts`, `preflight-ps.test.ts` and `auto-continue-coordinator.test.ts` passed 93 tests (`preflight.test.ts` 50), `preflight-owner.test.ts` 3 tests in 28 s, `owner.test.ts` 3 tests in 74 s and `auto-continue-owner.test.ts` 5 tests in 95 s, each once alone. Typecheck, lint and build exit 0. In the WSL clone the same three unit files passed 93 tests, `owner`, `auto-continue-owner` and `preflight-owner` together 6 passed and 5 skipped (the Windows-only cases), typecheck and lint exit 0 and the CLI `posix-invariance` test passed with no snapshot change. No wire shape, protocol or gate list changed.
+
+Not tested:
+
+- A real `claude.cmd` that starts a helper before the agent. The case is shown with a made-up process table only.
+- The real-owner files were run once each after these fixes, not three times.
 
 ## Not tested
 
