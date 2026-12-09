@@ -354,6 +354,22 @@ Not tested:
 - The Windows end-to-end archives were not rebuilt, because no end-to-end file covers the check.
 - A helper that never answers a `console` or `members` request: the request is bounded and then counts as no answer, but its line stays pending in the helper until it does answer, as for the existing `track` request.
 
+### W8 review fixes
+
+A review of W8 found three points. All three held and were fixed, each test first.
+
+- A console member whose table row did not confirm it (no creation time, or one more than 1 ms from the helper's) was left out, and with the helper answering the orphan rule did not run, so the review could say nothing would be interrupted while the stop ended that member. A CIM creation time can be an hour off across a daylight saving change, so this was not only a reused pid. Now only a pid missing from the table, which is read after the consoles, counts as exited. Any other unconfirmed member is listed by its pid and the helper's creation time as `(command could not be read)`, with nothing walked below it. It is long-lived, so it enters the fingerprint, which stays the same on the recheck. In `preflight.test.ts` the two new cases (a differing time, no time) failed first with the member missing. The W8 case that expected a reused pid to be dropped now covers only an exited member.
+- A `console` request answered after its 5 s bound sent no release, so the helper could keep the owner's root and console host for its lifetime. It now sends `release` to the same helper generation on no answer. A new `conpty-helper.test.ts` case, with a fake that holds but never answers, failed first with no release sent. The helper runs each request on its own thread, so a release can still reach it before a slow `console` stores its hold. That hold then lasts until the reading helper exits, at most a minute after its last read (next point).
+- The reads attached the daemon's one shared helper to owner consoles. An owner's console can close while a helper is attached, which ends that helper, and an owner's stop scan could end it too, losing the daemon's PTY and own-console holds. The reads now go through a second helper kept for them alone (`terminalConsoleHelper` in `windows-consoles.ts`). The first check starts it and it ends a minute after its last read by closing its input, never while it holds a read, through a one-shot timer that runs only while it is up and idle. Losing it costs only that read, which falls back to the table. Two `conpty-helper.test.ts` cases (an idle helper ends and the next read starts another, one without the bound stays) and one `windows-consoles.test.ts` case (a helper distinct from the PTY helper, not started before the first read) failed first. Measured here with a hidden scratch script, three runs: its start and first answer took 196 to 236 ms, a warm request 1 ms, its working set was about 16.7 MB, and it exited about 1.05 s after a 1 s idle bound.
+
+Runs after the fixes: on Windows typecheck, lint and build exit 0, and the fourteen gated files touched by or importing the changed modules (`conpty-attribution`, `conpty-helper-exe`, `conpty-helper`, `conpty-lifecycle-records`, `conpty-teardown`, `console-reap-windows`, `console-reap`, `auto-continue-coordinator`, `preflight-owner`, `preflight-ps`, `preflight`, `windows-consoles`, `supervision/windows/owners`, `helpers/process-guard`) passed 236 tests. `windows-pty-teardown.test.ts` passed 24 alone in 141 s. In the WSL clone typecheck and lint exit 0, the same fifteen files passed 212 tests (48 skipped, the Windows-only cases), and the CLI `posix-invariance` test passed with no snapshot change. No wire shape, protocol or gate list changed. The process guard stopped one headless `conhost.exe` left by a real-console case in `conpty-helper.test.ts`, the same as the file leaves at the commit before these fixes. No test folder was left in either temporary directory and no test process was left running.
+
+Not tested:
+
+- A real CIM creation time an hour off across a daylight saving change. The differing and missing times are injected.
+- A real `console` request slower than its bound, and its release reaching the helper before the hold. The slow answer is a fake.
+- A real owner console closing, or an owner's stop scan, while the reading helper is attached to it.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
