@@ -316,6 +316,126 @@ describe('the limit notification while automatic continue decides', () => {
     expect(emitted.map((event) => event.content?.body)).toEqual([LIMIT_NOTIFICATION_BODY]);
   });
 
+  // K4: one limit is told at most once, whichever way its hold ends.
+  it('never tells a held limit again with the reason after it went out plain near staleness', async () => {
+    const clock = { late: 0 };
+    const { store, row, alerts, emitted, flush, pending } = limited({
+      attentionAgoMs: 4 * MINUTE,
+      now: () => Date.now() + clock.late,
+    });
+    await flush();
+    expect(emitted).toEqual([]);
+    // Still undecided half a minute before the freshness rule: it goes out plain.
+    clock.late = MINUTE - 20_000;
+    await flush();
+    expect(emitted.map((event) => event.content?.body)).toEqual([LIMIT_NOTIFICATION_BODY]);
+    expect(pending()).toBe(0);
+    // Automatic continue then refuses, inside the five minutes.
+    alerts.explain(row, 'No other account is signed in with capacity left.');
+    store.claim(row, 'no_target');
+    await flush();
+    await flush();
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('never tells a held limit again after it went out plain when the other account left', async () => {
+    const { f, store, row, alerts, emitted, flush } = limited();
+    await flush();
+    expect(emitted).toEqual([]);
+    // The only other account goes away: nothing to move to, so it goes out plain.
+    f.db.prepare("DELETE FROM accounts WHERE label = 'second'").run();
+    await flush();
+    expect(emitted.map((event) => event.content?.body)).toEqual([LIMIT_NOTIFICATION_BODY]);
+    alerts.explain(row, 'No other account is signed in with capacity left.');
+    store.claim(row, 'no_target');
+    await flush();
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('tells one limit exactly once on every way its hold ends', async () => {
+    // Held, then refused: once, with the reason.
+    const refused = limited();
+    await refused.flush();
+    refused.alerts.explain(refused.row, 'Refused.');
+    refused.store.claim(refused.row, 'blocked');
+    await refused.flush();
+    await refused.flush();
+    expect(refused.emitted).toHaveLength(1);
+    // Held, then switched and failed after the stop: once, with the reason.
+    const failed = limited();
+    await failed.flush();
+    failed.store.claim(failed.row, 'switching', 2);
+    failed.f.reconciler.attention.observe(
+      failed.f.binding.runtime_id,
+      2,
+      failed.f.session.id,
+      null,
+    );
+    failed.store.settle(failed.row, 'failed');
+    await failed.flush();
+    await failed.flush();
+    expect(failed.emitted).toHaveLength(1);
+    // Held, then switched: none, the chat marker is the trace.
+    const switched = limited();
+    await switched.flush();
+    switched.store.claim(switched.row, 'switching', 2);
+    switched.store.settle(switched.row, 'switched');
+    await switched.flush();
+    await switched.flush();
+    expect(switched.emitted).toHaveLength(0);
+    // Held while switching until stale: none, never sent late.
+    const clock = { late: 0 };
+    const stale = limited({ attentionAgoMs: 4 * MINUTE, now: () => Date.now() + clock.late });
+    await stale.flush();
+    stale.store.claim(stale.row, 'switching', 2);
+    stale.f.reconciler.attention.observe(stale.f.binding.runtime_id, 2, stale.f.session.id, null);
+    await stale.flush();
+    clock.late = 2 * MINUTE;
+    stale.store.settle(stale.row, 'failed');
+    await stale.flush();
+    await stale.flush();
+    expect(stale.emitted).toHaveLength(0);
+  });
+
+  it('keeps a held alert a pause interrupted, and tells it once after the pause', async () => {
+    const { f, store, row, alerts, emitted, flush, pending } = limited();
+    await flush();
+    expect(pending()).toBe(1);
+    store.claim(row, 'switching', 2);
+    f.reconciler.attention.observe(f.binding.runtime_id, 2, f.session.id, null);
+    f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null);
+    alerts.explain(row, 'The move failed.');
+    store.settle(row, 'failed');
+    // Maintenance pauses the notifier while this pass is under way.
+    const notifier = open.at(-1)!.notifier!;
+    const pass = flush();
+    const hold = notifier.pause();
+    await pass;
+    expect(emitted).toEqual([]);
+    hold.release();
+    await flush();
+    expect(emitted.map((event) => event.content?.body)).toEqual([
+      'Usage limit reached. The move failed.',
+    ]);
+    await flush();
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('tells nothing once the notifier is closed', async () => {
+    const { f, store, row, alerts, emitted, flush } = limited();
+    await flush();
+    store.claim(row, 'switching', 2);
+    f.reconciler.attention.observe(f.binding.runtime_id, 2, f.session.id, null);
+    alerts.explain(row, 'The move failed.');
+    store.settle(row, 'failed');
+    const notifier = open.at(-1)!.notifier!;
+    const pass = flush();
+    notifier.close();
+    await pass;
+    await flush();
+    expect(emitted).toEqual([]);
+  });
+
   it('leaves an ordinary waiting notification alone', async () => {
     const { f, emitted, flush } = limited();
     // The limit cleared (a new turn), so this attention is not about it.

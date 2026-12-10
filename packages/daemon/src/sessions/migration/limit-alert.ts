@@ -119,26 +119,36 @@ export class LimitAlerts {
     // exact limit (its own eligibility), and never into the last half minute
     // before the freshness rule: a long wrap-up then gets the alert plain,
     // as before, instead of none at all.
-    if (limit.outcome === null) {
-      try {
-        if (!this.deps.store.isPending({ runtimeId: row.runtimeId, limitId: limit.limitId }))
-          return NOW;
-      } catch {
-        return NOW;
-      }
-      if (row.attention && !this.holdable(row.attention.created_at)) return NOW;
-    }
-    try {
-      const account = this.deps.accounts.get(limit.accountId);
-      if (!this.deps.profiles.getSettings(account.profile_id).autoContinue) return NOW;
-      if (!canContinueElsewhere(this.deps.sessions.get(row.sessionId), this.deps.accounts))
-        return NOW;
-    } catch {
+    if (!this.holds(row, limit)) {
+      // Delivered plain by the pending path, which claims it: an earlier hold
+      // is forgotten, so `released` never tells the same limit again (K4).
+      this.held.delete(key);
       return NOW;
     }
-    if (!this.within(limit.observedAt)) return NOW;
     if (row.attention) this.hold(key, row, limit.limitId, row.attention);
     return HOLD;
+  }
+
+  /** Whether an undecided or switching limit's alert may still be held. */
+  private holds(
+    row: { runtimeId: string; sessionId: string; attention?: RuntimeAttention },
+    limit: { limitId: string; accountId: number; observedAt: string; outcome: unknown },
+  ): boolean {
+    try {
+      if (
+        limit.outcome === null &&
+        (!this.deps.store.isPending({ runtimeId: row.runtimeId, limitId: limit.limitId }) ||
+          (row.attention && !this.holdable(row.attention.created_at)))
+      )
+        return false;
+      const account = this.deps.accounts.get(limit.accountId);
+      if (!this.deps.profiles.getSettings(account.profile_id).autoContinue) return false;
+      if (!canContinueElsewhere(this.deps.sessions.get(row.sessionId), this.deps.accounts))
+        return false;
+    } catch {
+      return false;
+    }
+    return this.within(limit.observedAt);
   }
 
   /**

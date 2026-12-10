@@ -202,13 +202,16 @@ export class RuntimeNotifications {
    * Held limit alerts whose attention a switch's stop cleared, told once with
    * the reason when the switch was refused or failed (`limit-alert.ts`). No row
    * is left to claim, so the hold's memory is the claim, and a restart forgets it.
+   * `released` forgets each alert it returns, so a pause or a close is checked
+   * first: a paused pass leaves them held for the pass after the pause, and a
+   * closed notifier tells nothing (K4). The loop below is synchronous.
    */
   private release(): void {
+    if (this.closed || this.paused) return;
     const released = this.deps.limitAlerts?.released((runtimeId, attentionId) =>
       this.deps.store.isPending(runtimeId, attentionId),
     );
     for (const alert of released ?? []) {
-      if (this.closed || this.paused) return;
       let session: Session;
       try {
         session = this.deps.sessions.get(alert.sessionId);

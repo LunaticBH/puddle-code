@@ -623,6 +623,12 @@ Run: on Windows `pnpm typecheck` and `pnpm lint` exit 0 (daemon gate list 392 fi
 
 Not tested: a real switch on a real account, a page that never saw the switch begin (covered only by the unit case), and the near-stale delivery through a real daemon clock (the test injects the lateness).
 
+### K4: faults between the switch fixes, daemon side
+
+A review of K1, K2 and K3 together found faults between them. Each was checked against the code at `236b7dba` before it was fixed. No wire shape changed and no protocol minor was taken.
+
+**One limit, one alert.** A held limit alert that went out plain (undecided half a minute before the freshness rule, automatic continue turned off, or the other account gone) stayed in the hold's memory, so a refusal or failure decided inside the five minutes told the same limit a second time, with the reason. `LimitAlerts.alert` now forgets the hold on every plain answer. Separately, a pass that maintenance paused took the held alerts out of memory and then returned without telling them. The notifier now checks the pause and the close before it takes them. `limit-alert.test.ts` gained five cases. Three failed first: the near-stale plain then refused case and the other-account-gone case sent two alerts, and the paused pass sent none. One case pins every way a hold ends (refused, failed after the stop, switched, stale while switching) at one alert or none, and one pins that a closed notifier tells nothing.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
