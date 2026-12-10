@@ -1492,13 +1492,23 @@ export class SessionService extends EventEmitter {
               kill: (sessionId, check) => this.kill(sessionId, check),
               // The model fallback watches this launch (SPEC §5, "Model and effort"),
               // and on the target the switch watch does ("A switch that does not start").
-              resume: async (session, account, adapter, profile, ref, beforeLaunch, prompt) => {
+              resume: async (
+                session,
+                account,
+                adapter,
+                profile,
+                ref,
+                beforeLaunch,
+                prompt,
+                marker,
+              ) => {
                 this.launchOptionsFallback.arm(id, prompt);
                 if (session.account_id !== null && account.id !== session.account_id)
                   this.switchWatch.arm(id, {
                     from: session.account_id,
                     prompt,
                     ...(failed ? { failed } : {}),
+                    ...(marker === undefined ? {} : { marker }),
                   });
                 try {
                   const result = await this.resumeSpawn(session, account, adapter, profile, ref, {

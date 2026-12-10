@@ -295,12 +295,18 @@ describe('a switch whose target does not start', () => {
   });
 
   it('keeps no message when the conversation gained a record since the launch', async () => {
-    const { kept, notices, failSwitch } = await setup({ activity: 'new' });
+    const { f, session, kept, notices, failSwitch } = await setup({ activity: 'new' });
     const failed = await failSwitch();
     expect(failed).toHaveBeenCalledOnce();
     expect(kept()).toBeNull();
     expect(notices).toHaveLength(1);
     expect(notices[0]!.detail).toContain('The continue message is not kept');
+    // The failure names the switch's chat marker, whose digest the page then drops (K4).
+    const rows = f.stores.events.list(session.id);
+    const marker = rows.find(({ type }) => type === 'migrated')!;
+    expect(rows.find(({ type }) => type === 'switch_failed')!.payload).toMatchObject({
+      migrated: marker.id,
+    });
   });
 
   it('keeps the message when the launch is refused after its guard but before intent', async () => {

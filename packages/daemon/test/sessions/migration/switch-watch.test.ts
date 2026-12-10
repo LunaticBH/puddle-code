@@ -157,6 +157,20 @@ describe('the switch watch', () => {
     expect(f.failed).toHaveBeenCalledOnce();
   });
 
+  it("names the switch's chat marker in the failure, so the chat shows no continuation (K4)", async () => {
+    const f = setup({ activity: 'new' });
+    f.watch.arm(id, { from: SOURCE, prompt: 'Continue.', failed: f.failed, marker: 41 });
+    f.watch.bind(id);
+    f.status('exited');
+    await settled();
+    expect(f.events).toEqual([
+      {
+        type: 'switch_failed',
+        payload: expect.objectContaining({ migrated: 41, kept_message: false }),
+      },
+    ]);
+  });
+
   it('keeps nothing when the switch sent no message, and says so', () => {
     const f = setup();
     f.arm(undefined);

@@ -199,6 +199,7 @@ Past releases: see docs/changelogs/.
 - Send a usage limit alert only once when automatic continue held it, then let it go out plain and refused or failed afterwards, and keep a held alert for the next pass instead of losing it when host maintenance pauses the notifier.
 - Send the continue message a failed switch kept when the owner chooses Continue on instead of Resume and the chat's last turn cannot be read, instead of dropping it unsent.
 - Keep a failed switch's continue message only when the session provably did not start again: when the launch without a stored model or effort is refused or unconfirmed and may have started, the message is not kept for a later Resume and the notice says the switch may not have started.
+- Stop showing a failed account switch as "Continued on" in the chat: its marker keeps the move but no longer folds in a continue message the other account wrote before it ended, so that message shows as sent with no reply after it.
 
 ### Runtime
 

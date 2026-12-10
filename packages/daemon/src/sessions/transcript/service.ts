@@ -45,9 +45,12 @@ export const TRANSCRIPT_SERVICE_LIMITS = Object.freeze({
 });
 
 /**
- * The audit event types a page shows as markers (section 3.4), and
- * `migration_withdrawn`, which takes back the `migrated` marker of a switch
- * whose session went back to its account (K3). It is never a marker itself.
+ * The audit event types a page shows as markers (section 3.4), and two that
+ * change a `migrated` marker without being markers themselves:
+ * `migration_withdrawn` takes it back when the session went back to its
+ * account (K3), and `switch_failed` naming it drops its continue digest, since
+ * a failed switch did not continue the chat (K4). Each one recorded tells a
+ * followed chat to pull (`continuity.ts`).
  */
 export const TRANSCRIPT_EVENT_TYPES = Object.freeze([
   'native_switched_to',
@@ -55,10 +58,13 @@ export const TRANSCRIPT_EVENT_TYPES = Object.freeze([
   'migrated',
   'resumed',
   'migration_withdrawn',
+  'switch_failed',
 ] as const);
 
 /** The event types a page shows as markers. */
-const MARKER_TYPES = TRANSCRIPT_EVENT_TYPES.filter((type) => type !== 'migration_withdrawn');
+const MARKER_TYPES = TRANSCRIPT_EVENT_TYPES.filter(
+  (type) => type !== 'migration_withdrawn' && type !== 'switch_failed',
+);
 
 /** A continue message's SHA-256 digest, as the `migrated` event records it. */
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -134,7 +140,8 @@ export interface TranscriptServiceDeps {
   /** The account, or a throw for an unknown id. */
   accounts: { get(id: number): Pick<Account, 'config_dir' | 'label'> };
   adapters: { has(id: string): boolean; get(id: string): AgentAdapter };
-  events: Pick<EventStore, 'listTypes'>;
+  /** `namedBy` drops a failed switch's continue digest (K4). Without it nothing is dropped. */
+  events: Pick<EventStore, 'listTypes'> & Partial<Pick<EventStore, 'namedBy'>>;
   /** `paths.profilesDir`: every transcript's real path must lie under it. */
   profilesDir: string;
   /**
@@ -438,11 +445,22 @@ export class TranscriptService {
         );
       return labels.get(value) ?? null;
     };
-    return rows.map((row) => toEvent(row, label));
+    // A failed switch names its marker: the marker stays, without the digest
+    // that would fold the target's first record into it (K4). Integer ids of
+    // this page's rows only, at most its fifty.
+    const markers = rows.filter((row) => row.type === 'migrated').map((row) => row.id);
+    const failed = markers.length
+      ? (this.deps.events.namedBy?.(sessionId, 'switch_failed', 'migrated', markers) ?? new Set())
+      : new Set<number>();
+    return rows.map((row) => toEvent(row, label, failed.has(row.id)));
   }
 }
 
-function toEvent(row: EventRow, label: (value: unknown) => string | null): TranscriptEvent {
+function toEvent(
+  row: EventRow,
+  label: (value: unknown) => string | null,
+  failed = false,
+): TranscriptEvent {
   const fields: object = row.payload && typeof row.payload === 'object' ? row.payload : {};
   const payload = fields as Record<string, unknown>;
   const at = row.created_at;
@@ -466,7 +484,9 @@ function toEvent(row: EventRow, label: (value: unknown) => string | null): Trans
         marker: 'account_switch',
         from: label(payload.from_account),
         to: label(payload.to_account),
-        ...(typeof payload.prompt_sha256 === 'string' && DIGEST.test(payload.prompt_sha256)
+        ...(!failed &&
+        typeof payload.prompt_sha256 === 'string' &&
+        DIGEST.test(payload.prompt_sha256)
           ? { continue_sha256: payload.prompt_sha256 }
           : {}),
       };

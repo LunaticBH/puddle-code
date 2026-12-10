@@ -64,6 +64,8 @@ interface Operations {
     guard: SwitchLaunchGuard,
     /** The first message the resumed agent receives, undefined on the manual path. */
     prompt: string | undefined,
+    /** The `migrated` event this launch's switch recorded, absent on the source's resume. */
+    marker?: number,
   ): Promise<unknown>;
   /**
    * The migration preflight fingerprint (SPEC §5) for the current session and
@@ -469,6 +471,7 @@ export async function migrateSessionAccount(
       ref,
       guard,
       prompt,
+      marker,
     );
   } catch (error) {
     // A prepared/failed replacement still owns its launch and copied native data.

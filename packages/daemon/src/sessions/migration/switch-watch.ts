@@ -36,6 +36,8 @@ interface Watch {
   to: number | null;
   prompt: string | undefined;
   failed?: () => void;
+  /** The switch's `migrated` chat marker, named by its failure (K4). */
+  marker?: number;
   armedAt: number;
   /** Set once the launch returned, with the owner it selected (null without one). */
   runtimeId?: string | null;
@@ -122,7 +124,10 @@ export class SwitchWatch {
   }
 
   /** Before the target's launch: the session already names the target account. */
-  arm(id: string, options: { from: number; prompt: string | undefined; failed?: () => void }) {
+  arm(
+    id: string,
+    options: { from: number; prompt: string | undefined; failed?: () => void; marker?: number },
+  ) {
     if (this.closed) return;
     const row = this.deps.sessions.get(id);
     this.end(id, 'none');
@@ -132,6 +137,7 @@ export class SwitchWatch {
       to: row.account_id,
       prompt: options.prompt?.trim() ? options.prompt : undefined,
       ...(options.failed ? { failed: options.failed } : {}),
+      ...(Number.isSafeInteger(options.marker) ? { marker: options.marker } : {}),
       armedAt: this.now(),
       waiters: [],
     });
@@ -419,6 +425,9 @@ export class SwitchWatch {
       from_account: watch.from,
       to_account: watch.to,
       kept_message: kept,
+      // The chat then shows the switch's marker without its continue digest,
+      // so a message the target wrote shows as the owner's own (K4).
+      ...(watch.marker === undefined ? {} : { migrated: watch.marker }),
     });
     if (notice) this.deps.notice({ level: 'warning', ...notice, session: id });
     try {

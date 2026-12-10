@@ -162,6 +162,8 @@ it('stops the exact owner before copying and resumes the unchanged native conver
       'exact-ref',
       expect.any(Function),
       undefined,
+      // The switch's chat marker, which a failed switch names (K4).
+      f.events.list(f.session.id).find(({ type }) => type === 'migrated')!.id,
     );
     expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
     expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed', 'migrated']);
@@ -701,6 +703,7 @@ describe('a switch never leaves the session stopped', () => {
         'exact-ref',
         expect.any(Function),
         'Continue.',
+        f.events.list(f.session.id).find(({ type }) => type === 'migrated')!.id,
       );
       expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
     } finally {

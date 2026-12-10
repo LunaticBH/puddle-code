@@ -367,6 +367,70 @@ describe('TranscriptService', () => {
     ]);
   });
 
+  it('drops the digest from an account switch a failed switch names, keeping its marker (K4)', async () => {
+    await writeTranscript(3);
+    const digest = 'b'.repeat(64);
+    recordAt(
+      SESSION,
+      'migrated',
+      { from_account: 1, to_account: 2, prompt_sha256: digest },
+      '2026-12-06T10:00:02.000Z',
+    );
+    const failed = events
+      .list(SESSION)
+      .filter(({ type }) => type === 'migrated')
+      .at(-1)!.id;
+    recordAt(
+      SESSION,
+      'migrated',
+      { from_account: 2, to_account: 1, prompt_sha256: digest },
+      '2026-12-06T10:00:03.000Z',
+    );
+    // The target ended before it was ready: the failure names the first marker.
+    recordAt(
+      SESSION,
+      'switch_failed',
+      { reason: 'exited_before_ready', migrated: failed, kept_message: false },
+      '2026-12-06T10:00:02.500Z',
+    );
+    // Malformed failures name nothing, and never drop every digest.
+    recordAt(SESSION, 'switch_failed', { migrated: 'x' }, '2026-12-06T10:00:03.200Z');
+    recordAt(SESSION, 'switch_failed', {}, '2026-12-06T10:00:03.300Z');
+    const page = await new TranscriptService(deps()).page(SESSION, {});
+    expect(page.events.map(({ id: _id, ...event }) => event)).toEqual([
+      { at: '2026-12-06T10:00:02.000Z', marker: 'account_switch', from: 'work', to: 'home' },
+      {
+        at: '2026-12-06T10:00:03.000Z',
+        marker: 'account_switch',
+        from: 'home',
+        to: 'work',
+        continue_sha256: digest,
+      },
+    ]);
+  });
+
+  it('keeps the newest fifty events beside a failed switch (K4)', async () => {
+    await writeTranscript(2);
+    const at = (index: number) =>
+      new Date(Date.parse('2026-12-06T11:00:00.000Z') + index * 1000).toISOString();
+    for (let index = 0; index < 60; index += 1) recordAt(SESSION, 'resumed', {}, at(index));
+    recordAt(
+      SESSION,
+      'migrated',
+      { from_account: 1, to_account: 2, prompt_sha256: 'c'.repeat(64) },
+      at(60),
+    );
+    const failed = events
+      .list(SESSION)
+      .filter(({ type }) => type === 'migrated')
+      .at(-1)!.id;
+    recordAt(SESSION, 'switch_failed', { migrated: failed }, at(61));
+    const page = await new TranscriptService(deps()).page(SESSION, {});
+    expect(page.events).toHaveLength(50);
+    expect(page.events.at(-1)).toMatchObject({ at: at(60), marker: 'account_switch' });
+    expect(page.events.at(-1)).not.toHaveProperty('continue_sha256');
+  });
+
   it('keeps events older than an earlier page off the newest page', async () => {
     await writeTranscript(10);
     recordAt(SESSION, 'resumed', {}, '2026-12-06T10:00:01.500Z');

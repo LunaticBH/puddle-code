@@ -436,6 +436,17 @@ describe.skipIf(!linkable)('continuity across switches', () => {
     followed.release();
   });
 
+  it('tells a followed chat to pull when a switch failed, so its marker loses the digest (K4)', async () => {
+    const ref = randomUUID();
+    await conversation(ref, 1, 'quiet').write(transcriptPath(ref));
+    start(ref);
+    const followed = follow(f.session.id);
+    await settle(f.session.id);
+    f.events.record(f.session.id, 'switch_failed', { reason: 'exited_before_ready' });
+    await until(() => followed.heard.some((event) => event.type === 'marked'));
+    followed.release();
+  });
+
   it('stops listening when it is stopped and ignores events of other kinds', async () => {
     const ref = randomUUID();
     await conversation(ref, 1, 'quiet').write(transcriptPath(ref));

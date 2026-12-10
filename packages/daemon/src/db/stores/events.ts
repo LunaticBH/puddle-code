@@ -139,6 +139,27 @@ export class EventStore {
     return rows.map((r) => ({ ...r, payload: parsePayload(r.payload) }));
   }
 
+  /**
+   * Which of `ids` a row of type `by` of the same session names by an integer
+   * in its payload field `field` (a failed switch naming its account switch
+   * marker, K4). At most `LIST_TYPES_MAX` ids are looked up, over the
+   * `events(session_id)` index.
+   */
+  namedBy(sessionId: string, by: string, field: string, ids: readonly number[]): Set<number> {
+    const wanted = ids.filter((id) => Number.isSafeInteger(id)).slice(0, EventStore.LIST_TYPES_MAX);
+    if (!wanted.length || !/^[a-z_]+$/.test(field)) return new Set();
+    const path = `$.${field}`;
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT json_extract(payload, ?) AS named FROM events
+        WHERE session_id = ? AND type = ? AND json_valid(payload)
+        AND json_type(payload, ?) = 'integer'
+        AND json_extract(payload, ?) IN (${wanted.map(() => '?').join(', ')})`,
+      )
+      .all(path, sessionId, by, path, path, ...wanted) as Array<{ named: number }>;
+    return new Set(rows.map((row) => row.named));
+  }
+
   list(sessionId: string): EventRow[] {
     const rows = this.db
       .prepare(`SELECT * FROM events WHERE session_id = ? ORDER BY id`)
