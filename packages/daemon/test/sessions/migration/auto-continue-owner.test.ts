@@ -13,6 +13,7 @@ import { ClaudeTranscriptBuilder, textBlock } from '../../helpers/claude-transcr
 import {
   CONTINUE_STORE_KEY,
   EXIT_AT_ONCE,
+  PROMPT_RECORDED,
   continueTranscript,
 } from '../../helpers/runtime-continue-adapter.js';
 import {
@@ -525,12 +526,17 @@ const ownerLaunch = ({ f, session }: MigrationDaemon) =>
 it('records a target that ends at once as a failed switch and keeps the message for one Resume', async () => {
   await liveMigration(
     async (h) => {
-      const { f, fetchJson, request, target, session } = h;
+      const { f, fetchJson, request, source, target, session } = h;
       expectFakeClaudeFirst(f.home);
       const settings = await fetchJson(`/api/profiles/${f.profile.id}/settings`, 'PATCH', {
         autoContinue: true,
       });
       expect(settings.ok, JSON.stringify(settings.value)).toBe(true);
+      // The conversation as Claude left it, dated before the switch. A target
+      // that cannot start writes nothing to it, so the message is kept.
+      const chat = new ClaudeTranscriptBuilder(session.id);
+      chat.user('Fix the build');
+      await chat.write(continueTranscript(source.config_dir, session.id));
       const original = f.runtimes.ownerOf(session.id)!;
       writeFileSync(join(target.config_dir, EXIT_AT_ONCE), '');
       const owners = f.runtimes.releaseReferences().length;
@@ -593,6 +599,56 @@ it('records a target that ends at once as a failed switch and keeps the message 
       if (WINDOWS) {
         await waitFor(() => launches(f.home).length === 4, 20_000);
         expect(launches(f.home)[3]).toEqual(['--resume', session.id]);
+      }
+      expectFakeClaudeFirst(f.home);
+      await request(`/api/sessions/${session.id}/kill`);
+    },
+    { agentType: 'runtime-continue-test', path: (home) => fakeClaude(home) },
+  );
+}, 120_000);
+
+/**
+ * K2 review: the target submitted the continue message (it is in the
+ * conversation) and then ended at once. The switch failed, but the message is
+ * not kept: the next Resume must not send it a second time.
+ */
+it('keeps no message a target that ended at once may already have received', async () => {
+  await liveMigration(
+    async (h) => {
+      const { f, fetchJson, request, source, target, session } = h;
+      expectFakeClaudeFirst(f.home);
+      const settings = await fetchJson(`/api/profiles/${f.profile.id}/settings`, 'PATCH', {
+        autoContinue: true,
+      });
+      expect(settings.ok, JSON.stringify(settings.value)).toBe(true);
+      const chat = new ClaudeTranscriptBuilder(session.id);
+      chat.user('Fix the build');
+      await chat.write(continueTranscript(source.config_dir, session.id));
+      writeFileSync(join(target.config_dir, EXIT_AT_ONCE), '');
+      writeFileSync(join(target.config_dir, PROMPT_RECORDED), '');
+
+      await failTurnAtLimit(h);
+      await waitFor(() => f.sessions.get(session.id).account_id === target.id, 30_000);
+      await waitFor(
+        () => f.events.list(session.id).some(({ type }) => type === 'switch_failed'),
+        30_000,
+      );
+      expect(attempts(h)).toEqual([{ outcome: 'failed', target_account_id: target.id }]);
+      const failed = f.events.list(session.id).filter(({ type }) => type === 'switch_failed');
+      expect(failed).toHaveLength(1);
+      expect(failed[0]!.payload).toMatchObject({ to_account: target.id, kept_message: false });
+      expect(kept(h)).toBeNull();
+
+      // The next Resume sends nothing.
+      rmSync(join(target.config_dir, EXIT_AT_ONCE));
+      rmSync(join(target.config_dir, PROMPT_RECORDED));
+      await waitFor(() => f.runtimes.ownerOf(session.id) === null, 20_000);
+      await request(`/api/sessions/${session.id}/resume`);
+      await waitFor(() => f.runtimes.ownerOf(session.id) !== null, 20_000);
+      expect(ownerLaunch(h).prompt).toBeUndefined();
+      if (WINDOWS) {
+        await waitFor(() => launches(f.home).length === 3, 20_000);
+        expect(launches(f.home)[2]).toEqual(['--resume', session.id]);
       }
       expectFakeClaudeFirst(f.home);
       await request(`/api/sessions/${session.id}/kill`);

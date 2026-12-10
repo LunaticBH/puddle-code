@@ -145,6 +145,14 @@ describe('model and effort through launch', () => {
     f.stores.sessions.setStatus(session.id, 'exited');
     f.service.emit('status', { session: session.id, status: 'exited', last_activity_at: null });
     await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(3));
+    // In a switch the notice waits until the second launch is first ready (K2 review).
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(notices).toEqual([]);
+    f.service.emit('status', {
+      session: session.id,
+      status: 'waiting_input',
+      last_activity_at: null,
+    });
     await vi.waitFor(() => expect(notices).toHaveLength(1));
     expect(provider(2)).toMatchObject({ config_dir: dir, resume_ref: 'exact-ref' });
     expect(provider(2)).not.toHaveProperty('model');

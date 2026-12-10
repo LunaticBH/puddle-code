@@ -5,6 +5,7 @@ import type { RuntimeStore } from '../../db/stores/runtimes.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
 import { notificationTitle } from '../notification-content.js';
 import type { NoticeEvent, SessionSwitchEvent, StatusEvent } from '../service.js';
+import type { ConversationActivity } from './activity.js';
 
 /**
  * How long after its launch an exit still counts as a target that could not
@@ -22,17 +23,27 @@ export const SWITCH_WATCH_WINDOW_MS = 2 * 60_000;
  */
 export const NEW_CONVERSATION_WINDOW_MS = 60_000;
 
+/**
+ * How a watched switch ended: `ready` (the target first waited for input),
+ * `failed` (the watch reported it) or `none` (stopped, interrupted, archived,
+ * past the window, or no watch at all).
+ */
+export type SwitchVerdict = 'ready' | 'failed' | 'none';
+
 interface Watch {
   from: number;
   to: number | null;
   prompt: string | undefined;
-  /** A stored model or effort: an early exit belongs to the model fallback. */
-  choice: boolean;
   failed?: () => void;
   armedAt: number;
   /** Set once the launch returned, with the owner it selected (null without one). */
   runtimeId?: string | null;
   boundAt?: number;
+  /** The model fallback is launching again on the target, in this switch. */
+  relaunching?: boolean;
+  /** The model fallback launched again, without the stored model and effort. */
+  relaunched?: boolean;
+  waiters: Array<(verdict: SwitchVerdict) => void>;
 }
 
 export interface SwitchWatchDeps {
@@ -40,6 +51,11 @@ export interface SwitchWatchDeps {
   accounts: Pick<AccountStore, 'get'>;
   runtimes?: Pick<RuntimeStore, 'selectedOwner' | 'get' | 'stopRequested'>;
   events: Pick<EventStore, 'record'>;
+  /**
+   * Whether the session's conversation gained a record at or after `since`
+   * (`activity.ts`). Without it nothing is known, so no message is kept.
+   */
+  activitySince?: (id: string, since: number) => Promise<ConversationActivity>;
   notice(event: NoticeEvent): void;
   now?: () => number;
 }
@@ -51,16 +67,28 @@ export interface SwitchWatchDeps {
  * that cannot start reads as a successful switch.
  *
  * First readiness is the session's first `waiting_input`: Claude's Stop or
- * idle Notification hook, or its idle composer on screen. A target that ends
- * (`exited`, its owner record `exited` or `failed`) before that, inside
- * `SWITCH_WATCH_WINDOW_MS`, is a failed switch: one warning naming the
- * session and both accounts, the switch's continue message kept once on the
- * session for the next explicit Resume (`keepContinue`), the `switch_failed`
- * event, and the caller's `failed` (automatic continue records `failed`).
- * Nothing is launched again. Status events are coalesced, so a readiness that
- * lasted less than one reconcile pass before an exit is not seen: assumed
- * never to happen to a healthy target, since a person or a turn stands between
- * its readiness and any exit.
+ * idle Notification hook, or its idle composer on screen. A `running` status
+ * is not readiness: before the first hook it means only that the agent wrote
+ * output, and a target that cannot start writes its error too. A target that
+ * ends (`exited`, its owner record `exited` or `failed`) before readiness,
+ * inside `SWITCH_WATCH_WINDOW_MS`, is a failed switch: one warning naming the
+ * session and both accounts, the `switch_failed` event, and the caller's
+ * `failed` (automatic continue records `failed`). Nothing is launched again.
+ *
+ * The switch's continue message is kept once on the session for the next
+ * explicit Resume (`keepContinue`) only when the conversation's transcript
+ * shows no record written since the switch's launch: a prompt Claude
+ * submitted, or a message the owner typed, is a record, and keeping either
+ * would send a prompt twice. A transcript that cannot say keeps nothing. So is
+ * a session launched again before that answer came. Assumed about Claude Code
+ * 2.1.303: it writes a submitted prompt to the transcript as it submits it,
+ * and a target that cannot start writes nothing there.
+ *
+ * With a stored model or effort, the model fallback (`launch-options.ts`)
+ * acts first on an early exit and launches once more on the target. The watch
+ * follows that launch in the same switch (`relaunching`, `rebind`), and the
+ * fallback's own notice waits for its `verdict`. An early exit the fallback
+ * does not act on is reported here.
  *
  * A native switch to another conversation before readiness, inside
  * `NEW_CONVERSATION_WINDOW_MS`, means `--resume` did not keep the conversation
@@ -70,11 +98,17 @@ export interface SwitchWatchDeps {
  *
  * Held in memory, with no timer: it looks again on a status event, on
  * `changed` (an owner's binding may finish after its exit status) and on a
- * native switch, and each watch acts at most once. It ends with the daemon.
- * A pause holds its decisions until release.
+ * native switch, and each watch acts at most once. A transcript read finishes
+ * on its own bounded wait. A pause holds every decision, and so every write,
+ * until release. It ends with the daemon: a restart inside the window forgets
+ * the watch.
  */
 export class SwitchWatch {
   private readonly watches = new Map<string, Watch>();
+  /** Failed switches waiting for their transcript answer. */
+  private readonly deciding = new Set<Watch>();
+  /** Decisions held by a pause. */
+  private readonly parked: Array<() => void> = [];
   private closed = false;
   private paused = 0;
 
@@ -88,38 +122,77 @@ export class SwitchWatch {
   arm(id: string, options: { from: number; prompt: string | undefined; failed?: () => void }) {
     if (this.closed) return;
     const row = this.deps.sessions.get(id);
+    this.end(id, 'none');
     this.watches.set(id, {
       from: options.from,
       to: row.account_id,
       prompt: options.prompt?.trim() ? options.prompt : undefined,
-      choice: (row.agent_model ?? null) !== null || (row.agent_effort ?? null) !== null,
       ...(options.failed ? { failed: options.failed } : {}),
       armedAt: this.now(),
+      waiters: [],
     });
   }
 
   /** The launch returned: remember its owner and look at what already happened. */
   bind(id: string): void {
     const watch = this.watches.get(id);
-    if (!watch || this.closed) return;
+    if (!watch || this.closed || watch.relaunching) return;
     watch.runtimeId = this.deps.runtimes?.selectedOwner(id)?.runtime_id ?? null;
     watch.boundAt = this.now();
     this.evaluate(id, watch);
   }
 
+  /**
+   * The model fallback launches again on the target. True when a switch is
+   * watched: its first launch no longer decides, the next `rebind` does.
+   */
+  relaunching(id: string): boolean {
+    const watch = this.watches.get(id);
+    if (!watch || this.closed || watch.relaunching || watch.relaunched) return false;
+    watch.relaunching = true;
+    delete watch.runtimeId;
+    delete watch.boundAt;
+    return true;
+  }
+
+  /** The fallback's launch returned: watch its owner, in the same switch. */
+  rebind(id: string): void {
+    const watch = this.watches.get(id);
+    if (!watch || !watch.relaunching) return;
+    watch.relaunching = false;
+    watch.relaunched = true;
+    this.bind(id);
+  }
+
+  /** The fallback's launch failed: the target did not start. True when reported here. */
+  relaunchFailed(id: string): boolean {
+    const watch = this.watches.get(id);
+    if (!watch || !watch.relaunching || this.closed) return false;
+    watch.relaunching = false;
+    watch.relaunched = true;
+    this.watches.delete(id);
+    this.decide(id, watch, true);
+    return true;
+  }
+
+  /** Resolves once the watched switch of `id` ends, at once without one. */
+  verdict(id: string): Promise<SwitchVerdict> {
+    const watch = this.watches.get(id);
+    if (!watch || this.closed) return Promise.resolve('none');
+    return new Promise((resolve) => watch.waiters.push(resolve));
+  }
+
   /** The launch failed: the switch's own error handling applies. */
   disarm(id: string): void {
-    this.watches.delete(id);
+    this.end(id, 'none');
   }
 
   observe(event: StatusEvent): void {
     const watch = this.watches.get(event.session);
     if (!watch || this.closed) return;
     const status: SessionStatus = event.status;
-    if (status === 'waiting_input' || status === 'interrupted' || status === 'archived') {
-      this.watches.delete(event.session);
-      return;
-    }
+    if (status === 'waiting_input') return this.end(event.session, 'ready');
+    if (status === 'interrupted' || status === 'archived') return this.end(event.session, 'none');
     if (status === 'exited') this.evaluate(event.session, watch);
   }
 
@@ -134,10 +207,11 @@ export class SwitchWatch {
   switched(event: Pick<SessionSwitchEvent, 'sourceSession' | 'outcome'>): void {
     const watch = this.watches.get(event.sourceSession);
     if (!watch || this.closed || this.paused || event.outcome !== 'rebound') return;
+    if (this.now() - (watch.boundAt ?? watch.armedAt) > NEW_CONVERSATION_WINDOW_MS)
+      return this.end(event.sourceSession, 'none');
     this.watches.delete(event.sourceSession);
-    if (this.now() - (watch.boundAt ?? watch.armedAt) > NEW_CONVERSATION_WINDOW_MS) return;
     const names = this.names(event.sourceSession, watch);
-    if (!names) return;
+    if (!names) return settle(watch, 'none');
     this.fail(event.sourceSession, watch, 'new_conversation', false, {
       title: `The switch to ${names.to} started a new conversation`,
       detail:
@@ -155,61 +229,124 @@ export class SwitchWatch {
       if (released) return;
       released = true;
       this.paused--;
-      if (!this.paused) this.changed();
+      if (this.paused) return;
+      for (const decision of this.parked.splice(0)) decision();
+      this.changed();
     };
   }
 
   close(): void {
     this.closed = true;
+    this.parked.length = 0;
+    for (const watch of [...this.watches.values(), ...this.deciding]) settle(watch, 'none');
     this.watches.clear();
+    this.deciding.clear();
+  }
+
+  private end(id: string, verdict: SwitchVerdict): void {
+    const watch = this.watches.get(id);
+    if (!watch) return;
+    this.watches.delete(id);
+    settle(watch, verdict);
   }
 
   private evaluate(id: string, watch: Watch): void {
     if (watch.boundAt === undefined || this.paused || this.closed) return;
-    if (this.now() - watch.boundAt > SWITCH_WATCH_WINDOW_MS) {
-      this.watches.delete(id);
-      return;
-    }
+    if (this.now() - watch.boundAt > SWITCH_WATCH_WINDOW_MS) return this.end(id, 'none');
     let row;
     try {
       row = this.deps.sessions.get(id);
     } catch {
-      this.watches.delete(id);
-      return;
+      return this.end(id, 'none');
     }
-    if (row.status === 'waiting_input') {
-      this.watches.delete(id);
-      return;
-    }
+    if (row.status === 'waiting_input') return this.end(id, 'ready');
     if (row.status !== 'exited') return;
-    const runtimes = this.deps.runtimes;
-    const owner = watch.runtimeId ? runtimes?.get(watch.runtimeId) : null;
+    const owner = watch.runtimeId ? this.deps.runtimes?.get(watch.runtimeId) : null;
     // The status can run ahead of the owner's own record, and a native switch
     // leaves the old placement exited while its owner runs: wait for the end.
     if (owner && !['exited', 'failed'].includes(owner.state) && !this.stopped(watch)) return;
+    if (!this.current(id, watch, row)) return this.end(id, 'none');
     this.watches.delete(id);
-    if (
-      row.account_id !== watch.to ||
-      watch.choice ||
-      (watch.runtimeId &&
-        (!owner ||
-          this.stopped(watch) ||
-          (runtimes!.selectedOwner(id)?.runtime_id ?? null) !== watch.runtimeId))
-    )
-      return;
+    this.decide(id, watch, false);
+  }
+
+  /** The same target, its watched owner still selected, and no stop requested. */
+  private current(
+    id: string,
+    watch: Watch,
+    row: ReturnType<SwitchWatchDeps['sessions']['get']>,
+  ): boolean {
+    if (row.status !== 'exited' || row.account_id !== watch.to) return false;
+    if (!watch.runtimeId) return true;
+    return (
+      !!this.deps.runtimes?.get(watch.runtimeId) &&
+      !this.stopped(watch) &&
+      (this.deps.runtimes.selectedOwner(id)?.runtime_id ?? null) === watch.runtimeId
+    );
+  }
+
+  /** A failed switch: asks the transcript first when there is a message to keep. */
+  private decide(id: string, watch: Watch, launchFailed: boolean): void {
+    if (watch.prompt === undefined) return this.apply(id, watch, 'none', launchFailed);
+    this.deciding.add(watch);
+    const read = this.deps.activitySince?.(id, watch.armedAt) ?? Promise.resolve('unknown');
+    void read
+      .catch((): ConversationActivity => 'unknown')
+      .then((activity) => {
+        if (!this.deciding.delete(watch) || this.closed) return;
+        if (this.paused) this.parked.push(() => this.apply(id, watch, activity, launchFailed));
+        else this.apply(id, watch, activity, launchFailed);
+      });
+  }
+
+  private apply(
+    id: string,
+    watch: Watch,
+    activity: ConversationActivity,
+    launchFailed: boolean,
+  ): void {
+    if (this.closed) return settle(watch, 'none');
+    let row;
+    try {
+      row = this.deps.sessions.get(id);
+    } catch {
+      return settle(watch, 'none');
+    }
+    if (row.status === 'archived') return settle(watch, 'none');
+    // Launched again (or stopped) meanwhile: the failure is recorded, but the
+    // message is not kept and nothing is said over the newer launch.
+    const unchanged = launchFailed ? row.account_id === watch.to : this.current(id, watch, row);
     const names = this.names(id, watch, row);
-    if (!names) return;
-    const kept = watch.prompt !== undefined;
+    if (!names) return settle(watch, 'none');
+    const kept = unchanged && watch.prompt !== undefined && activity === 'none';
     // Kept before anything is said, so a Resume after the notice finds it.
     if (kept) this.deps.sessions.keepContinue(id, watch.prompt!);
-    this.fail(id, watch, 'exited_before_ready', kept, {
-      title: `The switch to ${names.to} did not start`,
-      detail:
-        `${names.session} ended on ${names.to} before it was ready, so it is not running there. ` +
-        `Choose Resume to try ${names.to} again` +
-        (kept ? ', which sends the continue message once' : '') +
-        `, or Continue on ${names.from}.`,
-    });
+    const retried = watch.relaunched
+      ? ' It also ended when tried again without its stored model and effort, which are now cleared.'
+      : '';
+    const unsent =
+      watch.prompt !== undefined && !kept
+        ? ' The continue message is not kept, since Claude may already have received it. ' +
+          'Send it yourself if Claude did not answer it.'
+        : '';
+    this.fail(
+      id,
+      watch,
+      'exited_before_ready',
+      kept,
+      unchanged
+        ? {
+            title: `The switch to ${names.to} did not start`,
+            detail:
+              `${names.session} ended on ${names.to} right after it started, so it is not running there.` +
+              retried +
+              ` Choose Resume to try ${names.to} again` +
+              (kept ? ', which sends the continue message once' : '') +
+              `, or Continue on ${names.from}.` +
+              unsent,
+          }
+        : null,
+    );
   }
 
   private fail(
@@ -217,7 +354,7 @@ export class SwitchWatch {
     watch: Watch,
     reason: 'exited_before_ready' | 'new_conversation',
     kept: boolean,
-    notice: { title: string; detail: string },
+    notice: { title: string; detail: string } | null,
   ): void {
     this.deps.events.record(id, 'switch_failed', {
       reason,
@@ -225,7 +362,7 @@ export class SwitchWatch {
       to_account: watch.to,
       kept_message: kept,
     });
-    this.deps.notice({ level: 'warning', ...notice, session: id });
+    if (notice) this.deps.notice({ level: 'warning', ...notice, session: id });
     try {
       watch.failed?.();
     } catch (error) {
@@ -233,6 +370,7 @@ export class SwitchWatch {
         `switch watch: recording the failed switch of ${id} failed (${errorName(error)})`,
       );
     }
+    settle(watch, 'failed');
   }
 
   private names(
@@ -265,6 +403,10 @@ export class SwitchWatch {
       return 'the other account';
     }
   }
+}
+
+function settle(watch: Watch, verdict: SwitchVerdict): void {
+  for (const resolve of watch.waiters.splice(0)) resolve(verdict);
 }
 
 const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);

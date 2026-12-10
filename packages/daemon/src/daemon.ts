@@ -105,6 +105,7 @@ import { agentContinueRefusal } from './sessions/migration/windows-continue.js';
 import { AutoContinueStore } from './db/stores/auto-continue.js';
 import { AutoContinue } from './sessions/migration/auto-continue.js';
 import { transcriptLastTurn } from './sessions/migration/last-turn.js';
+import { transcriptActivity } from './sessions/migration/activity.js';
 import { selectContinueTarget } from './sessions/migration/target.js';
 import { RuntimeServiceCleanup } from './runtime/lifecycle/service-cleanup.js';
 import { RuntimeServiceCleanupStore } from './db/stores/runtime-service-cleanup.js';
@@ -506,6 +507,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       // A switch by hand reads the conversation's last turn (SPEC §5). The
       // transcript service is built below, before any request is served.
       lastTurn: (id) => transcriptLastTurn(transcripts)(id),
+      // A failed switch keeps its message only over an unchanged transcript.
+      conversationActivity: (id, since) => transcriptActivity(transcripts)(id, since),
       shellHooks,
       statusQuietMs: opts.statusQuietMs,
     });

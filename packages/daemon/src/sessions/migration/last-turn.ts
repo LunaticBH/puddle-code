@@ -60,17 +60,20 @@ const realTimers: Timers = {
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
-/** `read`'s answer, or `unknown` when it fails or does not answer within `LAST_TURN_WAIT_MS`. */
-export async function boundedLastTurn(
-  read: () => Promise<LastTurnState>,
+/**
+ * `read`'s answer, or `unknown` when it fails or does not answer within
+ * `LAST_TURN_WAIT_MS`. The switch watch bounds its transcript read the same way.
+ */
+export async function boundedLastTurn<T extends string = LastTurnState>(
+  read: () => Promise<T>,
   timers: Timers = realTimers,
-): Promise<LastTurnState> {
+): Promise<T | 'unknown'> {
   let handle: unknown;
-  const late = new Promise<LastTurnState>((resolve) => {
+  const late = new Promise<'unknown'>((resolve) => {
     handle = timers.setTimeout(() => resolve('unknown'), LAST_TURN_WAIT_MS);
   });
   try {
-    return await Promise.race([read().catch((): LastTurnState => 'unknown'), late]);
+    return await Promise.race([read().catch((): 'unknown' => 'unknown'), late]);
   } finally {
     timers.clearTimeout(handle);
   }

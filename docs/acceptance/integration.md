@@ -570,6 +570,26 @@ Assumed about Claude Code 2.1.303, never seen on a real account: that a target w
 
 Not tested: a real signed-out or untrusted target, a real `--resume` that changes the conversation id (R21), a daemon restart inside the two-minute window (the watch is in memory, so the switch then stays as it was), the legacy backend's path through the real daemon, and the Windows e2e archives, which were not rebuilt since no e2e file covers switching.
 
+### K2 review fixes
+
+An independent review of K2 raised four findings. Each was checked against the code.
+
+- A message the target may already have received was kept. Real. The review's fix (end the watch at the first `running`) does not hold: before the first hook `running` comes from any output, and a target that cannot start writes its error, so the main failure would read as a success. The watch now asks the transcript once per failed switch that had a message (`sessions/migration/activity.ts`, newest 16 entries, the last turn's bounded wait): a record dated at or after the switch's launch, a transcript that cannot say, or a session launched again before the answer keeps nothing, and the warning then says so. The wording says "ended right after it started", which holds either way.
+- With a stored model or effort an early exit was left to the model fallback, whose second launch was not watched. Real. The watch now follows that launch in the same switch, the fallback's notice waits for its verdict, and a second early exit or a refused second launch gives one failed-switch warning naming the cleared choice.
+- The kept message was consumed inside the launch guard, before the provider's runtime check and the launcher's own refusals. Real. It is now consumed by a new launcher step just before durable intent (`beforeIntent`), and an explicit Resume that chose its prompt before a message was kept is refused with `session_changed`.
+- A daemon restart inside the window forgets the watch. Real, and left as a named gap: a persisted watch could keep a message the target answered while the daemon was away. SPEC §5 and the account-switching roadmap say so.
+
+Run on this Windows 11 machine and in the WSL clone:
+
+- Daemon `switch-watch.test.ts` (19 tests): 11 failed against the K2 code, all pass now. `failed-switch.test.ts` (14 tests): the 6 new ones failed against the K2 code, all pass now. `activity.test.ts` (3 tests, new, added to the Windows gate list, now 389 files).
+- Daemon `auto-continue-owner.test.ts`, real daemon and owners with the fake `claude`: a new case where the target writes its prompt to the conversation and then ends at once records `failed`, keeps nothing, and the next Resume launches `--resume <ref>` with no prompt. The earlier case now writes a dated conversation first and still keeps "Continue.". 10 passed on Linux, and three times alone on Windows (10 passed each, the two K2 cases in 14.4 and 11.3 s on the third run). `owner.test.ts`: 3 passed on Windows. That the new owner case fails against the K2 code was not run, only inferred from its unconditional keep.
+- `launch-options.test.ts` changed on purpose: the fallback's notice now waits for the second launch's first `waiting_input`. 8 passed on Linux.
+- Importers on Linux: 13 migration files (206 passed, 3 skipped), 10 launcher and session files (111 passed) and 18 resume paths (148 passed, 1 skipped). On Windows the 16 of them on the gate list: 270 passed, 3 skipped. Typecheck and lint exit 0 on both.
+
+Assumed about Claude Code 2.1.303, not yet seen on a real account: it writes a submitted prompt to the transcript as it submits it, and a target that cannot start writes nothing there. If it writes some other dated record at a resume that then fails, the message is not kept, which is the safe side.
+
+Not tested: a real target that crashes during its first turn, the stored-model case through a real daemon (covered through the session service only), and a daemon restart inside the window.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

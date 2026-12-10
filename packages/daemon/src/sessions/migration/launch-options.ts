@@ -13,6 +13,9 @@ import type { NoticeEvent, StatusEvent } from '../service.js';
  */
 export const FALLBACK_WINDOW_MS = 2 * 60_000;
 
+/** `resume`'s answer when the switch watch already told the owner (`SwitchWatch`). */
+export const FALLBACK_REPORTED = 'reported';
+
 interface Watch {
   accountId: number | null;
   model: AgentModel | null;
@@ -29,7 +32,11 @@ export interface LaunchOptionsFallbackDeps {
   accounts: Pick<AccountStore, 'get'>;
   runtimes?: Pick<RuntimeStore, 'selectedOwner' | 'get' | 'stopRequested'>;
   events: Pick<EventStore, 'record'>;
-  /** The ordinary resume on the session's current account, with no launch prompt. */
+  /**
+   * The ordinary resume on the session's current account, with no launch
+   * prompt. It resolves to `FALLBACK_REPORTED` when the switch watch reported
+   * how the launch ended, so no notice is raised here.
+   */
   resume(id: string): Promise<unknown>;
   notice(event: NoticeEvent): void;
   now?: () => number;
@@ -44,6 +51,10 @@ export interface LaunchOptionsFallbackDeps {
  * `launch_options_reset` and resumes once more on the same account without
  * them. That second launch belongs to the same migration and is not another
  * switch: it never goes through the auto-continue claims that count switches.
+ *
+ * In a switch, the switch watch follows the second launch too, and this notice
+ * waits for its verdict: when that launch also ends at once, the watch's
+ * failed-switch notice is the only one (`FALLBACK_REPORTED`).
  *
  * It never sends the continue message again. Status events are coalesced and a
  * `running` status means only that the agent wrote output, so nothing here can
@@ -166,7 +177,8 @@ export class LaunchOptionsFallback {
       ? ' The continue message was not sent again, so send a message if Claude did not answer it.'
       : '';
     void this.deps.resume(id).then(
-      () =>
+      (outcome) =>
+        outcome === FALLBACK_REPORTED ||
         this.deps.notice({
           level: 'warning',
           title: 'Continued on the account default',

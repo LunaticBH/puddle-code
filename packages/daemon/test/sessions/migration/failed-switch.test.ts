@@ -4,16 +4,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import type { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
 import type { NoticeEvent } from '../../../src/sessions/service.js';
+import type { ConversationActivity } from '../../../src/sessions/migration/activity.js';
 import { fakeAdapter, fixture } from '../../helpers/daemon-fixtures.js';
 
 /**
  * K2 (F3 of the continuity fixes) through the session service: a switch's
  * target that ends before it was first ready is a failed switch, its continue
  * message is kept once (migration 057) and the next explicit Resume sends it.
- * Every other launch of the session drops it, and it is consumed at the
- * launch's guard, before durable launch intent, so a lost reply never sends
- * it twice. The launcher is a stand-in that runs the guard as the real one does.
+ * Every other launch of the session drops it, and it is consumed after every
+ * check that can refuse the launch, just before durable launch intent, so a
+ * lost reply never sends it twice. The launcher is a stand-in that runs its
+ * guard and then its pre-intent step, as the real one does. The transcript's
+ * answer is injected: a message is kept only over an unchanged conversation.
  */
+
+/** The selected runtime release the stand-in launcher hands its guard. */
+const RELEASE = { protocol: { major: 1, minor: 3 } } as never;
 
 const fixtures: ReturnType<typeof fixture>[] = [];
 afterEach(() => {
@@ -25,19 +31,31 @@ afterEach(() => {
 
 type Launch = RuntimeLauncher['launch'];
 
-async function setup() {
+/** Lets the switch watch's transcript answer arrive. */
+const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function setup(
+  options: { activity?: ConversationActivity; adapter?: Partial<AgentAdapter> } = {},
+) {
   const base = fakeAdapter();
   // Both accounts see the conversation, so a resume finds it.
   const adapter: AgentAdapter = {
     ...base,
     migrateSession: async () => {},
     hasConversation: async () => true,
+    ...options.adapter,
   };
-  // The real launcher runs the guard just before durable intent.
-  const launch = vi.fn<Launch>(async (_id, _command, options) => {
-    options?.beforeLaunch?.({} as never);
+  // The real launcher runs the guard, its own checks, then the step just before intent.
+  const launch = vi.fn<Launch>(async (_id, _command, launchOptions) => {
+    launchOptions?.beforeLaunch?.(RELEASE);
+    launchOptions?.beforeIntent?.();
   });
-  const f = fixture({ adapter, runtimeLauncher: { launch } as unknown as RuntimeLauncher });
+  const activity = options.activity ?? 'none';
+  const f = fixture({
+    adapter,
+    runtimeLauncher: { launch } as unknown as RuntimeLauncher,
+    conversationActivity: async () => activity,
+  });
   fixtures.push(f);
   const dir = f.paths.accountConfigDir(f.ids.profile, 'fake', 'home');
   mkdirSync(dir, { recursive: true });
@@ -80,6 +98,7 @@ async function setup() {
       failed,
     });
     exits();
+    await settled();
     return failed;
   };
   return { f, session, target, launch, notices, exits, kept, sent, failSwitch };
@@ -141,7 +160,8 @@ describe('a switch whose target does not start', () => {
     const { f, session, launch, kept, sent, failSwitch } = await setup();
     await failSwitch();
     launch.mockImplementationOnce(async (_id, _command, options) => {
-      options?.beforeLaunch?.({} as never);
+      options?.beforeLaunch?.(RELEASE);
+      options?.beforeIntent?.();
       throw new Error('the reply was lost');
     });
     await expect(f.service.resume(session.id, { continuePending: true })).rejects.toThrow();
@@ -198,11 +218,13 @@ describe('a switch whose target does not start', () => {
     await f.service.migrate(session.id, f.ids.account, () => true, { prompt: 'Go on.' });
     f.stores.sessions.setStatus(session.id, 'exited');
     f.service.emit('status', { session: session.id, status: 'exited', last_activity_at: null });
+    await settled();
     expect(kept()).toBe('Go on.');
     f.stores.sessions.setStatus(session.id, 'waiting_input');
     await f.service.migrate(session.id, target.id, () => true, {});
     f.stores.sessions.setStatus(session.id, 'exited');
     f.service.emit('status', { session: session.id, status: 'exited', last_activity_at: null });
+    await settled();
     expect(kept()).toBeNull();
   });
 
@@ -228,5 +250,118 @@ describe('a switch whose target does not start', () => {
       }),
     ]);
     expect(f.stores.events.list(session.id).map(({ type }) => type)).toContain('switch_failed');
+  });
+
+  it('keeps no message when the conversation gained a record since the launch', async () => {
+    const { kept, notices, failSwitch } = await setup({ activity: 'new' });
+    const failed = await failSwitch();
+    expect(failed).toHaveBeenCalledOnce();
+    expect(kept()).toBeNull();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.detail).toContain('The continue message is not kept');
+  });
+
+  it('keeps the message when the launch is refused after its guard but before intent', async () => {
+    const { f, session, launch, kept, sent, failSwitch } = await setup();
+    await failSwitch();
+    // The launcher's own checks (the conversation ref, the record size) refuse.
+    launch.mockImplementationOnce(async (_id, _command, options) => {
+      options?.beforeLaunch?.(RELEASE);
+      throw new Error('Runtime launch conversation does not match its placement');
+    });
+    await expect(f.service.resume(session.id, { continuePending: true })).rejects.toThrow();
+    expect(kept()).toBe('Continue.');
+    f.stores.sessions.setStatus(session.id, 'exited');
+    await f.service.resume(session.id, { continuePending: true });
+    expect(sent(2)).toBe('Continue.');
+    expect(kept()).toBeNull();
+  });
+
+  it('keeps the message when the selected runtime cannot attach the conversation', async () => {
+    let required: { major: number; minor: number } | null = null;
+    const { f, session, kept, sent, failSwitch } = await setup({
+      adapter: { resumeRuntimeProtocol: async () => required },
+    });
+    await failSwitch();
+    required = { major: 1, minor: 9 };
+    await expect(f.service.resume(session.id, { continuePending: true })).rejects.toMatchObject({
+      code: 'runtime_provider_unsupported',
+    });
+    expect(kept()).toBe('Continue.');
+    required = null;
+    f.stores.sessions.setStatus(session.id, 'exited');
+    await f.service.resume(session.id, { continuePending: true });
+    expect(sent(1)).toBe('Continue.');
+    expect(kept()).toBeNull();
+  });
+
+  it('refuses a Resume whose prompt was chosen before a message was kept, and the next sends it', async () => {
+    const { f, session, launch, kept, sent, exits } = await setup();
+    exits();
+    // The switch watch keeps a message while this Resume is on its way.
+    launch.mockImplementationOnce(async (_id, _command, options) => {
+      f.stores.sessions.keepContinue(session.id, 'Continue.');
+      options?.beforeLaunch?.(RELEASE);
+      options?.beforeIntent?.();
+    });
+    await expect(f.service.resume(session.id, { continuePending: true })).rejects.toMatchObject({
+      code: 'session_changed',
+    });
+    expect(sent(0)).toBeUndefined();
+    expect(kept()).toBe('Continue.');
+    f.stores.sessions.setStatus(session.id, 'exited');
+    await f.service.resume(session.id, { continuePending: true });
+    expect(sent(1)).toBe('Continue.');
+    expect(kept()).toBeNull();
+  });
+
+  it("follows the model fallback's second launch: one notice when it ends at once too", async () => {
+    const { f, session, target, launch, notices, exits, kept, sent } = await setup();
+    f.stores.sessions.setLaunchOptions(session.id, { model: 'sonnet', effort: null });
+    const failed = vi.fn();
+    await f.service.migrate(session.id, target.id, () => true, { prompt: 'Continue.', failed });
+    // The target refuses the model: the fallback clears it and launches once more.
+    exits();
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(sent(1)).toBeUndefined();
+    expect(f.service.get(session.id).agent_model ?? null).toBeNull();
+    expect(f.service.get(session.id).account_id).toBe(target.id);
+    await settled();
+    expect(failed).not.toHaveBeenCalled();
+    // That launch ends at once too: the switch failed, said once.
+    exits();
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+    await settled();
+    expect(kept()).toBe('Continue.');
+    expect(notices).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        title: 'The switch to account home did not start',
+        session: session.id,
+      }),
+    ]);
+    expect(notices[0]!.detail).toContain('tried again without its stored model and effort');
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+
+  it("says the model fallback's own notice once its second launch is ready", async () => {
+    const { f, session, target, launch, notices, exits, kept } = await setup();
+    f.stores.sessions.setLaunchOptions(session.id, { model: 'sonnet', effort: null });
+    const failed = vi.fn();
+    await f.service.migrate(session.id, target.id, () => true, { prompt: 'Continue.', failed });
+    exits();
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    await settled();
+    // Nothing is said before the second launch's verdict.
+    expect(notices).toEqual([]);
+    f.service.emit('status', {
+      session: session.id,
+      status: 'waiting_input',
+      last_activity_at: null,
+    });
+    await vi.waitFor(() => expect(notices).toHaveLength(1));
+    expect(notices[0]).toMatchObject({ title: 'Continued on the account default' });
+    expect(failed).not.toHaveBeenCalled();
+    expect(kept()).toBeNull();
   });
 });

@@ -55,8 +55,9 @@ import { SessionEnvironment } from './environment.js';
 import { buildHandoffPrompt } from './handoff.js';
 import { SessionIdentity } from './identity.js';
 import { LegacySessionOwner } from './legacy/owner.js';
-import { LaunchOptionsFallback } from './migration/launch-options.js';
+import { FALLBACK_REPORTED, LaunchOptionsFallback } from './migration/launch-options.js';
 import { SwitchWatch } from './migration/switch-watch.js';
+import type { ConversationActivityReader } from './migration/activity.js';
 import { migrateSessionAccount } from './migration/service.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
@@ -124,6 +125,12 @@ export interface SessionServiceDeps {
    * row sends the message.
    */
   lastTurn?: LastTurnReader;
+  /**
+   * Whether a session's conversation gained a record since a moment, for a
+   * switch whose target did not start (SPEC §5); absent → never known, so no
+   * continue message is kept.
+   */
+  conversationActivity?: ConversationActivityReader;
   /** Session shell hooks (SPEC §4); absent → no cwd hook, history still isolated via env. */
   shellHooks?: ShellHooks;
   /** waiting_input quiet window; overridable for tests. */
@@ -171,6 +178,10 @@ export interface SessionSwitchEvent {
 }
 
 const LIVE_STATUSES: SessionStatus[] = ['starting', 'running', 'waiting_input'];
+
+/** A kept continue message changed between a Resume's choice and its launch. */
+const continueChanged = () =>
+  ApiError.conflict('session_changed', 'The session changed before its resume. Resume it again.');
 
 /**
  * Orchestrates the session state machine (SPEC §4). SQLite rows are the
@@ -306,11 +317,27 @@ export class SessionService extends EventEmitter {
       accounts: deps.accounts,
       ...(deps.runtimes ? { runtimes: deps.runtimes } : {}),
       events: deps.events,
-      // Same admission and exclusion as any resume. Not a switch: the account stays.
-      resume: (sessionId) =>
-        this.lifecycleAdmission.run(() =>
+      // Same admission and exclusion as any resume. Not a switch: the account
+      // stays. In a switch the switch watch follows this launch too, and the
+      // fallback's notice waits for its verdict (SPEC §5).
+      resume: (sessionId) => {
+        const watched = this.switchWatch.relaunching(sessionId);
+        const launch = this.lifecycleAdmission.run(() =>
           this.lifecycleMutex.run('native-conversation-switch', () => this.resumeCore(sessionId)),
-        ),
+        );
+        if (!watched) return launch;
+        return launch.then(
+          async () => {
+            const verdict = this.switchWatch.verdict(sessionId);
+            this.switchWatch.rebind(sessionId);
+            return (await verdict) === 'failed' ? FALLBACK_REPORTED : undefined;
+          },
+          (error: unknown) => {
+            if (this.switchWatch.relaunchFailed(sessionId)) return FALLBACK_REPORTED;
+            throw error;
+          },
+        );
+      },
       notice: (event) => this.emit('notice', event),
     });
     // Every switch's launch on the target (SPEC §5, "A switch that does not start").
@@ -319,6 +346,7 @@ export class SessionService extends EventEmitter {
       accounts: deps.accounts,
       ...(deps.runtimes ? { runtimes: deps.runtimes } : {}),
       events: deps.events,
+      ...(deps.conversationActivity ? { activitySince: deps.conversationActivity } : {}),
       notice: (event) => this.emit('notice', event),
     });
     this.on('status', (event: StatusEvent) => {
@@ -406,7 +434,8 @@ export class SessionService extends EventEmitter {
       throw error;
     }
     const resumeObservations = this.legacy.pauseObservations();
-    // The switch watch decides nothing until release (it holds no async work).
+    // The switch watch writes nothing until release. Its transcript reads only
+    // read, and their decisions wait for the release.
     const releaseWatch = this.switchWatch.pause();
     let adoption: ReturnType<HostAdmission['pause']> | undefined;
     let released = false;
@@ -1217,6 +1246,7 @@ export class SessionService extends EventEmitter {
       beforeLaunch,
       beforeLegacySpawn,
       caller,
+      takesContinue: continuePending,
       ...(pending === null ? {} : { pendingContinue: pending }),
     });
     this.deps.events.record(id, 'resumed', {
@@ -1250,9 +1280,11 @@ export class SessionService extends EventEmitter {
       beforeLaunch?: RuntimeLaunchGuard;
       beforeLegacySpawn?: () => void;
       caller?: SessionLaunchCaller;
+      /** The explicit Resume: it sends a kept continue message (`pendingContinue`). */
+      takesContinue?: boolean;
       /**
        * The continue message a failed switch kept, read by the explicit Resume.
-       * Sent in place of any other prompt, and consumed at the launch's guard.
+       * Sent in place of any other prompt, and consumed just before durable intent.
        */
       pendingContinue?: string;
     },
@@ -1280,19 +1312,23 @@ export class SessionService extends EventEmitter {
       skip,
       opts.pendingContinue ?? restartNote ?? opts.prompt,
     );
-    // A kept continue message (migration 057) is settled once, after the
-    // caller's own guard and before durable launch intent (or the legacy
-    // spawn): this launch takes it when it sends it, and drops it otherwise,
-    // so it is never sent twice and never after the session ran again.
+    // A kept continue message (migration 057) is settled once, after every
+    // check that can refuse the launch (the caller's guard, the provider's
+    // runtime protocol, the creation check and the launcher's own) and just
+    // before durable launch intent (or the legacy spawn): this launch takes it
+    // when it sends it, and drops it otherwise, so it is never sent twice and
+    // never after the session ran again. The message is read again here: one
+    // kept after the explicit Resume chose its prompt refuses the launch, so the
+    // next Resume sends it.
     let settled = false;
     const settleContinue = () => {
       if (settled) return;
-      if (opts.pendingContinue === undefined) this.deps.sessions.clearContinue(session.id);
-      else if (!this.deps.sessions.takeContinue(session.id, opts.pendingContinue))
-        throw ApiError.conflict(
-          'session_changed',
-          'The session changed before its resume. Resume it again.',
-        );
+      if (opts.pendingContinue !== undefined) {
+        if (!this.deps.sessions.takeContinue(session.id, opts.pendingContinue))
+          throw continueChanged();
+      } else if (opts.takesContinue && this.deps.sessions.pendingContinue(session.id) !== null) {
+        throw continueChanged();
+      } else this.deps.sessions.clearContinue(session.id);
       settled = true;
     };
     await this.spawnAgent(
@@ -1305,15 +1341,13 @@ export class SessionService extends EventEmitter {
       launchOpts,
       ref,
       undefined,
-      (release) => {
-        opts.beforeLaunch?.(release);
-        settleContinue();
-      },
+      opts.beforeLaunch,
       () => {
         opts.beforeLegacySpawn?.();
         settleContinue();
       },
       opts.caller,
+      settleContinue,
     );
     this.legacy.bindRuntimeConversation(session.id);
     if (!this.deps.runtimes?.usesExternalTerminals(session.id))
@@ -1952,6 +1986,8 @@ export class SessionService extends EventEmitter {
     beforeLaunch?: RuntimeLaunchGuard,
     beforeLegacySpawn?: () => void,
     creation?: SessionLaunchCaller,
+    /** Runs once after every check that can refuse, just before durable intent. */
+    beforeIntent?: () => void,
   ): Promise<void> {
     this.assertLegacyRuntime(sessionId);
     await this.deps.storage?.assertAdmission([
@@ -1991,6 +2027,7 @@ export class SessionService extends EventEmitter {
             programme,
             creation,
             beforeLaunch: await providerResumeGuard(adapter, account, resumeRef, beforeLaunch),
+            ...(beforeIntent ? { beforeIntent } : {}),
             provider: {
               id: adapter.id,
               config_dir: account.config_dir,

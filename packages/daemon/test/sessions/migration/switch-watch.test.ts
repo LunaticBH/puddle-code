@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Session, SessionStatus } from '@puddle/shared';
 import type { RuntimeBinding } from '../../../src/db/stores/runtimes.js';
 import type { NoticeEvent } from '../../../src/sessions/service.js';
+import type { ConversationActivity } from '../../../src/sessions/migration/activity.js';
 import {
   NEW_CONVERSATION_WINDOW_MS,
   SWITCH_WATCH_WINDOW_MS,
   SwitchWatch,
+  type SwitchVerdict,
 } from '../../../src/sessions/migration/switch-watch.js';
 
 /**
@@ -13,14 +15,26 @@ import {
  * A target that ends before it was first ready, inside the window, is a
  * failed switch: one warning naming the session and both accounts, the
  * continue message kept once for the next Resume, the caller told, and
- * nothing launched again. Stores and notices are injected, and the clock is.
+ * nothing launched again. Stores and notices are injected, and so are the
+ * clock and the transcript's answer: a message is kept only when the
+ * conversation gained no record since the launch.
  */
 const id = '00000000-0000-4000-8000-000000000001';
 const SOURCE = 1;
 const TARGET = 2;
 
-function setup(options: { ownerFollows?: boolean; choice?: boolean } = {}) {
-  const { ownerFollows = true, choice = false } = options;
+/** Lets the watch's transcript answer arrive. */
+const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+function setup(
+  options: {
+    ownerFollows?: boolean;
+    choice?: boolean;
+    activity?: ConversationActivity | (() => Promise<ConversationActivity>);
+  } = {},
+) {
+  const { ownerFollows = true, choice = false, activity = 'none' } = options;
+  const reads: Array<[string, number]> = [];
   let row = {
     id,
     title: 'Fix the build',
@@ -54,6 +68,10 @@ function setup(options: { ownerFollows?: boolean; choice?: boolean } = {}) {
       stopRequested: () => stop,
     },
     events: { record: (_id, type, payload) => events.push({ type, payload }) },
+    activitySince: (sessionId, since) => {
+      reads.push([sessionId, since]);
+      return typeof activity === 'function' ? activity() : Promise.resolve(activity);
+    },
     notice: (event) => notices.push(event),
     now: () => now,
   });
@@ -69,6 +87,7 @@ function setup(options: { ownerFollows?: boolean; choice?: boolean } = {}) {
     notices,
     events,
     failed,
+    reads,
     /** Arms with "Continue.", or with no message when given `undefined`. */
     arm: (...prompt: [string | undefined] | []) =>
       watch.arm(id, { from: SOURCE, prompt: prompt.length ? prompt[0] : 'Continue.', failed }),
@@ -89,13 +108,25 @@ function setup(options: { ownerFollows?: boolean; choice?: boolean } = {}) {
   };
 }
 
+const KEPT_DETAIL =
+  '“Fix the build” ended on account home right after it started, so it is not running there. ' +
+  'Choose Resume to try account home again, which sends the continue message once, ' +
+  'or Continue on account work.';
+const UNSENT =
+  ' The continue message is not kept, since Claude may already have received it. ' +
+  'Send it yourself if Claude did not answer it.';
+
 describe('the switch watch', () => {
-  it('reports a target that ends before it was ready as a failed switch, once', () => {
+  it('reports a target that ends before it was ready as a failed switch, once', async () => {
     const f = setup();
     f.arm();
     f.watch.bind(id);
+    // Output alone is not readiness: a target that cannot start writes its error.
     f.status('running');
     f.status('exited');
+    await settled();
+    // The transcript was asked about records since the launch.
+    expect(f.reads).toEqual([[id, 1_000]]);
     expect(f.kept).toEqual([[id, 'Continue.']]);
     expect(f.events).toEqual([
       {
@@ -112,10 +143,7 @@ describe('the switch watch', () => {
       {
         level: 'warning',
         title: 'The switch to account home did not start',
-        detail:
-          '“Fix the build” ended on account home before it was ready, so it is not running there. ' +
-          'Choose Resume to try account home again, which sends the continue message once, ' +
-          'or Continue on account work.',
+        detail: KEPT_DETAIL,
         session: id,
       },
     ]);
@@ -123,6 +151,7 @@ describe('the switch watch', () => {
     // Never twice, and nothing is launched again by itself.
     f.status('exited');
     f.watch.changed();
+    await settled();
     expect(f.kept).toHaveLength(1);
     expect(f.notices).toHaveLength(1);
     expect(f.failed).toHaveBeenCalledOnce();
@@ -133,46 +162,99 @@ describe('the switch watch', () => {
     f.arm(undefined);
     f.watch.bind(id);
     f.status('exited');
+    // Nothing to keep, so nothing is read and the decision is immediate.
+    expect(f.reads).toEqual([]);
     expect(f.kept).toEqual([]);
     expect(f.events[0]!.payload).toMatchObject({ kept_message: false });
     expect(f.notices[0]!.detail).toBe(
-      '“Fix the build” ended on account home before it was ready, so it is not running there. ' +
+      '“Fix the build” ended on account home right after it started, so it is not running there. ' +
         'Choose Resume to try account home again, or Continue on account work.',
     );
     expect(f.failed).toHaveBeenCalledOnce();
   });
 
-  it('acts on an exit that happened before the launch returned', () => {
+  it('keeps no message the target may have received: a turn began, or the transcript cannot say', async () => {
+    // A prompt Claude submitted (or one the owner typed) is a record since the launch.
+    for (const activity of ['new', 'unknown'] as const) {
+      const f = setup({ activity });
+      f.arm();
+      f.watch.bind(id);
+      f.status('running');
+      f.status('exited');
+      await settled();
+      expect(f.kept, activity).toEqual([]);
+      expect(f.events[0]!.payload, activity).toMatchObject({ kept_message: false });
+      expect(f.notices, activity).toEqual([
+        expect.objectContaining({
+          detail:
+            '“Fix the build” ended on account home right after it started, so it is not running there. ' +
+            'Choose Resume to try account home again, or Continue on account work.' +
+            UNSENT,
+        }),
+      ]);
+      expect(f.failed, activity).toHaveBeenCalledOnce();
+    }
+    // A read that fails keeps nothing either.
+    const g = setup({ activity: () => Promise.reject(new Error('unreadable')) });
+    g.arm();
+    g.watch.bind(id);
+    g.status('exited');
+    await settled();
+    expect(g.kept).toEqual([]);
+    expect(g.failed).toHaveBeenCalledOnce();
+  });
+
+  it('keeps nothing and says nothing when the session launched again before the answer', async () => {
+    let answer!: (value: ConversationActivity) => void;
+    const f = setup({ activity: () => new Promise((resolve) => (answer = resolve)) });
+    f.arm();
+    f.watch.bind(id);
+    f.status('exited');
+    // The owner chose Resume meanwhile: another owner serves the session.
+    f.select('r-resumed');
+    answer('none');
+    await settled();
+    expect(f.kept).toEqual([]);
+    expect(f.notices).toEqual([]);
+    expect(f.events[0]!.payload).toMatchObject({ kept_message: false });
+    expect(f.failed).toHaveBeenCalledOnce();
+  });
+
+  it('acts on an exit that happened before the launch returned', async () => {
     const f = setup();
     f.arm();
     f.status('exited');
     expect(f.notices).toEqual([]);
     f.watch.bind(id);
+    await settled();
     expect(f.notices).toHaveLength(1);
     expect(f.failed).toHaveBeenCalledOnce();
   });
 
-  it('waits for the owner to finish after the exit status, then acts', () => {
+  it('waits for the owner to finish after the exit status, then acts', async () => {
     const f = setup({ ownerFollows: false });
     f.arm();
     f.watch.bind(id);
     f.status('exited');
+    await settled();
     expect(f.notices).toEqual([]);
     f.finish();
+    await settled();
     expect(f.notices).toHaveLength(1);
     expect(f.kept).toHaveLength(1);
   });
 
-  it('counts an owner that failed after the exit as a failed switch too', () => {
+  it('counts an owner that failed after the exit as a failed switch too', async () => {
     const f = setup({ ownerFollows: false });
     f.arm();
     f.watch.bind(id);
     f.status('exited');
     f.crash();
+    await settled();
     expect(f.notices).toHaveLength(1);
   });
 
-  it('is quiet once the target was ready, and for a slow start that is still running', () => {
+  it('is quiet once the target was ready, and for a slow start that is still running', async () => {
     const ready = setup();
     ready.arm();
     ready.watch.bind(id);
@@ -192,6 +274,7 @@ describe('the switch watch', () => {
     slow.advance(SWITCH_WATCH_WINDOW_MS + 1);
     slow.watch.changed();
     slow.status('exited');
+    await settled();
     for (const f of [ready, atOnce, slow]) {
       expect(f.notices).toEqual([]);
       expect(f.kept).toEqual([]);
@@ -199,7 +282,7 @@ describe('the switch watch', () => {
     }
   });
 
-  it('does nothing after a stop, another account, another owner, an interruption or archiving', () => {
+  it('does nothing after a stop, another account, another owner, an interruption or archiving', async () => {
     const cases: Array<(f: ReturnType<typeof setup>) => void> = [
       (f) => f.requestStop(),
       (f) => f.setRow({ account_id: SOURCE }),
@@ -215,23 +298,99 @@ describe('the switch watch', () => {
       change(f);
       f.status('exited');
       f.watch.changed();
+      await settled();
       expect(f.notices, String(index)).toEqual([]);
       expect(f.kept, String(index)).toEqual([]);
       expect(f.failed, String(index)).not.toHaveBeenCalled();
     }
   });
 
-  it('leaves an early exit with a stored model or effort to the model fallback', () => {
-    const f = setup({ choice: true });
-    f.arm();
-    f.watch.bind(id);
-    f.status('exited');
-    expect(f.notices).toEqual([]);
-    expect(f.kept).toEqual([]);
-    expect(f.failed).not.toHaveBeenCalled();
+  describe('with a stored model or effort (the model fallback)', () => {
+    it('reports an early exit the fallback does not launch again', async () => {
+      const f = setup({ choice: true });
+      f.arm();
+      f.watch.bind(id);
+      f.status('exited');
+      await settled();
+      expect(f.notices).toHaveLength(1);
+      expect(f.kept).toEqual([[id, 'Continue.']]);
+      expect(f.failed).toHaveBeenCalledOnce();
+    });
+
+    it("follows the fallback's second launch and reports it when that ends at once too", async () => {
+      const f = setup({ choice: true });
+      f.arm();
+      f.watch.bind(id);
+      // The fallback acts first on the exit and launches again on the target.
+      expect(f.watch.relaunching(id)).toBe(true);
+      f.status('exited');
+      await settled();
+      expect(f.notices).toEqual([]);
+      const verdict = f.watch.verdict(id);
+      f.select('r-second');
+      f.status('starting');
+      // A late bind of the first launch changes nothing.
+      f.watch.bind(id);
+      f.watch.rebind(id);
+      f.status('exited');
+      await settled();
+      await expect(verdict).resolves.toBe<SwitchVerdict>('failed');
+      expect(f.kept).toEqual([[id, 'Continue.']]);
+      expect(f.failed).toHaveBeenCalledOnce();
+      expect(f.notices).toEqual([
+        expect.objectContaining({
+          detail:
+            '“Fix the build” ended on account home right after it started, so it is not running there. ' +
+            'It also ended when tried again without its stored model and effort, which are now cleared. ' +
+            'Choose Resume to try account home again, which sends the continue message once, ' +
+            'or Continue on account work.',
+        }),
+      ]);
+      // Asked about records since the first launch, which carried the message.
+      expect(f.reads).toEqual([[id, 1_000]]);
+    });
+
+    it("answers the fallback's verdict ready when the second launch becomes ready", async () => {
+      const f = setup({ choice: true });
+      f.arm();
+      f.watch.bind(id);
+      f.watch.relaunching(id);
+      f.status('exited');
+      const verdict = f.watch.verdict(id);
+      f.select('r-second');
+      f.status('starting');
+      f.watch.rebind(id);
+      f.status('waiting_input');
+      await expect(verdict).resolves.toBe<SwitchVerdict>('ready');
+      expect(f.notices).toEqual([]);
+      expect(f.failed).not.toHaveBeenCalled();
+    });
+
+    it('reports a second launch that was refused, once', async () => {
+      const f = setup({ choice: true });
+      f.arm();
+      f.watch.bind(id);
+      f.watch.relaunching(id);
+      f.status('exited');
+      const verdict = f.watch.verdict(id);
+      expect(f.watch.relaunchFailed(id)).toBe(true);
+      await settled();
+      await expect(verdict).resolves.toBe<SwitchVerdict>('failed');
+      expect(f.notices).toHaveLength(1);
+      expect(f.kept).toEqual([[id, 'Continue.']]);
+      expect(f.failed).toHaveBeenCalledOnce();
+      expect(f.watch.relaunchFailed(id)).toBe(false);
+    });
+
+    it('lets a switch that is not watched pass through', async () => {
+      const f = setup();
+      expect(f.watch.relaunching(id)).toBe(false);
+      expect(f.watch.relaunchFailed(id)).toBe(false);
+      await expect(f.watch.verdict(id)).resolves.toBe<SwitchVerdict>('none');
+    });
   });
 
-  it('forgets a launch that failed, and everything after close', () => {
+  it('forgets a launch that failed, and everything after close', async () => {
     const f = setup();
     f.arm();
     f.watch.disarm(id);
@@ -240,26 +399,58 @@ describe('the switch watch', () => {
     const g = setup();
     g.arm();
     g.watch.bind(id);
+    const verdict = g.watch.verdict(id);
     g.watch.close();
     g.status('exited');
     g.switched();
-    for (const h of [f, g]) {
-      expect(h.notices).toEqual([]);
-      expect(h.failed).not.toHaveBeenCalled();
+    await expect(verdict).resolves.toBe<SwitchVerdict>('none');
+    // A transcript answer that arrives after close decides nothing.
+    let answer!: (value: ConversationActivity) => void;
+    const h = setup({ activity: () => new Promise((resolve) => (answer = resolve)) });
+    h.arm();
+    h.watch.bind(id);
+    h.status('exited');
+    h.watch.close();
+    answer('none');
+    await settled();
+    for (const k of [f, g, h]) {
+      expect(k.notices).toEqual([]);
+      expect(k.kept).toEqual([]);
+      expect(k.failed).not.toHaveBeenCalled();
     }
   });
 
-  it('holds its decision while paused and makes it on release', () => {
+  it('holds its decision while paused and makes it on release', async () => {
     const f = setup();
     f.arm();
     f.watch.bind(id);
     const release = f.watch.pause();
     f.status('exited');
+    await settled();
     expect(f.notices).toEqual([]);
     release();
+    await settled();
     expect(f.notices).toHaveLength(1);
     // A second release changes nothing.
     release();
+    await settled();
+    expect(f.notices).toHaveLength(1);
+  });
+
+  it('writes nothing while paused even when the transcript answers then', async () => {
+    let answer!: (value: ConversationActivity) => void;
+    const f = setup({ activity: () => new Promise((resolve) => (answer = resolve)) });
+    f.arm();
+    f.watch.bind(id);
+    f.status('exited');
+    const release = f.watch.pause();
+    answer('none');
+    await settled();
+    expect(f.kept).toEqual([]);
+    expect(f.events).toEqual([]);
+    expect(f.notices).toEqual([]);
+    release();
+    expect(f.kept).toEqual([[id, 'Continue.']]);
     expect(f.notices).toHaveLength(1);
   });
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { atomicPrivateJson, privateDirectory } from '@puddle/shared/node';
 import type { AgentAdapter, LifecycleLaunchContext } from '../../src/agents/adapter.js';
@@ -31,6 +31,26 @@ async function prepare(context: LifecycleLaunchContext) {
     mkdirSync(dirname(transcript), { recursive: true, mode: 0o700 });
     writeFileSync(transcript, '{"type":"user","text":"fixture"}\n', { mode: 0o600 });
   }
+  // A test's `prompt-recorded` file stands for a target that submitted its
+  // launch prompt, writing it to the conversation as Claude does, before it
+  // ended (with `exit-at-once`): the target may have received the message.
+  if (context.resumeRef && existsSync(join(config, PROMPT_RECORDED)))
+    appendFileSync(
+      transcript,
+      JSON.stringify({
+        type: 'user',
+        uuid: 'uuid-target-prompt',
+        parentUuid: null,
+        isSidechain: false,
+        timestamp: new Date().toISOString(),
+        sessionId: ref,
+        version: '2.1.303',
+        cwd: '/synthetic/cwd',
+        userType: 'external',
+        entrypoint: 'cli',
+        message: { role: 'user', content: 'Continue.' },
+      }) + '\n',
+    );
   atomicPrivateJson(join(config, `${context.opts.sessionId}.launch-args.json`), {
     args: context.args,
     resumed: !!context.resumeRef,
@@ -56,6 +76,8 @@ async function prepare(context: LifecycleLaunchContext) {
 
 /** The file in an account's folder that makes this fixture's agent end at once. */
 export const EXIT_AT_ONCE = 'exit-at-once';
+/** The file in an account's folder that makes a resume write its prompt to the conversation. */
+export const PROMPT_RECORDED = 'prompt-recorded';
 
 /**
  * Two accounts of this provider share one conversation store through the

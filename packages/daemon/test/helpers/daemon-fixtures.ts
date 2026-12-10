@@ -260,6 +260,8 @@ export function fixture(
     loginAnswers?: SessionServiceDeps['loginAnswers'];
     /** The conversation's last turn, for a switch by hand (K1); absent → never read. */
     lastTurn?: SessionServiceDeps['lastTurn'];
+    /** Whether a conversation gained a record, for a failed switch (K2); absent → never known. */
+    conversationActivity?: SessionServiceDeps['conversationActivity'];
   } = {},
 ): Fixture {
   const paths = resolvePaths(mkdtempSync(join(tmpdir(), 'puddle-home-')));
@@ -352,6 +354,7 @@ export function fixture(
     titleRefreshMs: opts.titleRefreshMs,
     ...(opts.loginAnswers ? { loginAnswers: opts.loginAnswers } : {}),
     ...(opts.lastTurn ? { lastTurn: opts.lastTurn } : {}),
+    ...(opts.conversationActivity ? { conversationActivity: opts.conversationActivity } : {}),
   });
 
   const repoPath = initRepo();

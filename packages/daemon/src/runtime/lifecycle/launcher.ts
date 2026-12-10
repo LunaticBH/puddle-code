@@ -49,6 +49,12 @@ interface LaunchOptions {
   programme?: ProgrammeOperation;
   creation?: SessionLaunchCaller;
   beforeLaunch?: (release: RuntimeSelectedRelease) => void;
+  /**
+   * Runs once after every check here that can refuse the launch and just
+   * before its durable intent (`launch.json` and the prepared binding). What it
+   * consumes is gone whatever happens to the launch after it.
+   */
+  beforeIntent?: () => void;
 }
 
 export type RuntimeSelectedRelease = ReturnType<typeof resolveInstalledRuntimeRelease>;
@@ -378,7 +384,7 @@ export class RuntimeLauncher {
   private async start(
     sessionId: string,
     command: (hooks: ShellHooks) => RuntimeCommand,
-    { provider, codeRunDirectory, programme, creation, beforeLaunch }: LaunchOptions,
+    { provider, codeRunDirectory, programme, creation, beforeLaunch, beforeIntent }: LaunchOptions,
   ): Promise<void> {
     // Establish lifetime support before recording any launch intent. An unavailable
     // manager must not leave a prepared owner or select the old in-process backend.
@@ -428,6 +434,7 @@ export class RuntimeLauncher {
       const launchBytes = Buffer.byteLength(JSON.stringify(launch));
       if (launchBytes > RUNTIME_LIMITS.frameBytes)
         throw new Error('Runtime launch context exceeds its private record limit');
+      beforeIntent?.();
       atomicPrivateJson(join(directory, 'launch.json'), launch);
       this.deps.runtimes.prepare({
         identity,

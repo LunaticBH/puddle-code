@@ -310,6 +310,7 @@ packages/daemon/test/sessions/exit-notices.test.ts
 packages/daemon/test/sessions/handoff-budget.test.ts
 packages/daemon/test/sessions/handoff.test.ts
 packages/daemon/test/sessions/launch-prompt.test.ts
+packages/daemon/test/sessions/migration/activity.test.ts
 packages/daemon/test/sessions/migration/auto-continue-coordinator.test.ts
 packages/daemon/test/sessions/migration/auto-continue-owner.test.ts
 packages/daemon/test/sessions/migration/auto-continue.test.ts
