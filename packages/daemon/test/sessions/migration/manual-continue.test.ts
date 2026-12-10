@@ -4,7 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LastTurnState, RuntimeLimitSource, Session } from '@puddle/shared';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import type { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
-import { boundedLastTurn, LAST_TURN_WAIT_MS } from '../../../src/sessions/migration/last-turn.js';
+import {
+  boundedLastTurn,
+  LAST_TURN_WAIT_MS,
+  manualContinuePrompt,
+} from '../../../src/sessions/migration/last-turn.js';
 import { fakeAdapter, fixture } from '../../helpers/daemon-fixtures.js';
 
 /**
@@ -230,6 +234,41 @@ describe('the continue message on a switch by hand', () => {
     await f.service.migrate(session.id, target.id);
     expect(lastTurn).not.toHaveBeenCalled();
     expect(sent(launch)).toBeUndefined();
+  });
+});
+
+describe('a last turn that does not answer within two seconds (K4)', () => {
+  /** The prompt `manualContinuePrompt` chooses over a read that never answers. */
+  async function overSlowRead(limit: RuntimeLimitSource | null, kept: string | null = null) {
+    const session = { id: 's', kind: 'agent', status: 'exited', project_id: 'p' } as Session;
+    const deps = {
+      sessions: { get: () => session, limitSource: () => limit, pendingContinue: () => kept },
+      projects: { get: () => ({ profile_id: 'profile' }) },
+      profiles: { getSettings: () => ({}) },
+      lastTurn: () => new Promise<LastTurnState>(() => {}),
+    } as unknown as Parameters<typeof manualContinuePrompt>[0];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const prompt = manualContinuePrompt(deps, 's');
+      await vi.advanceTimersByTimeAsync(LAST_TURN_WAIT_MS);
+      return await prompt;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('sends the message at a hook or status-row limit', async () => {
+    expect(await overSlowRead('hook')).toBe('Continue.');
+    expect(await overSlowRead('status_row')).toBe('Continue.');
+  });
+
+  it('sends nothing at a plain screen match or with no open limit', async () => {
+    expect(await overSlowRead('screen')).toBeUndefined();
+    expect(await overSlowRead(null)).toBeUndefined();
+  });
+
+  it('sends the message over a continue message a failed switch kept', async () => {
+    expect(await overSlowRead(null, 'Continue.')).toBe('Continue.');
   });
 });
 

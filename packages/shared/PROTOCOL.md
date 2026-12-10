@@ -98,9 +98,12 @@ Application **28.66** changes what `POST /api/sessions/:id/migrate` does, not it
 switch by hand now sends the profile's continue message (`autoContinueTemplate`, "Continue." by
 default) as the resumed agent's first message when the newest transcript page's last entry on
 the active chain is a user message, a tool result or an API error row (`lastTurnState`), or, when
-the page cannot say, when the session shows a limit from the owner's hook or status row. A
-running turn, a turn that finished cleanly, a plain screen match or a transcript that cannot be
-read within two seconds sends nothing, as before.
+the page cannot say, when the session shows a limit from the owner's hook or status row or holds
+a continue message a failed switch kept. A running turn or a turn that finished cleanly sends
+nothing. When the page cannot say, including a transcript that cannot be read within two
+seconds, a plain screen match or no open limit and no kept message sends nothing. The web
+dialog shows no line when the page cannot say, so in that case it does not tell the owner
+beforehand that a hook or status-row limit will send the message.
 The message is checked before anything stops with the codes automatic continue already answers
 (`400 invalid_continue_prompt`, `400 prompt_too_long`, `409 migration_unsupported`). No request,
 reply or event schema changes. The minor exists so a web client can tell, before the owner

@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { LastTurnState } from '@puddle/shared';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import type { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
 import type { NoticeEvent } from '../../../src/sessions/service.js';
@@ -35,7 +36,11 @@ type Launch = RuntimeLauncher['launch'];
 const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 async function setup(
-  options: { activity?: ConversationActivity; adapter?: Partial<AgentAdapter> } = {},
+  options: {
+    activity?: ConversationActivity;
+    adapter?: Partial<AgentAdapter>;
+    lastTurn?: () => Promise<LastTurnState>;
+  } = {},
 ) {
   const base = fakeAdapter();
   // Both accounts see the conversation, so a resume finds it.
@@ -55,6 +60,7 @@ async function setup(
     adapter,
     runtimeLauncher: { launch } as unknown as RuntimeLauncher,
     conversationActivity: async () => activity,
+    ...(options.lastTurn ? { lastTurn: options.lastTurn } : {}),
   });
   fixtures.push(f);
   const dir = f.paths.accountConfigDir(f.ids.profile, 'fake', 'home');
@@ -208,6 +214,42 @@ describe('a switch whose target does not start', () => {
       expect(c.sent(1)).toBe(prompt);
       expect(c.kept()).toBeNull();
     }
+  });
+
+  // K4: the switch by hand that the notice offers in place of Resume.
+  it('sends the kept message once on a later switch by hand when the transcript cannot say', async () => {
+    for (const lastTurn of [
+      async (): Promise<LastTurnState> => 'unknown',
+      async (): Promise<LastTurnState> => {
+        throw new Error('unreadable');
+      },
+    ]) {
+      const { f, session, launch, kept, sent, failSwitch } = await setup({ lastTurn });
+      await failSwitch();
+      expect(kept()).toBe('Continue.');
+      // Continue on the first account, as the notice offers.
+      await f.service.migrate(session.id, f.ids.account, () => true, {
+        continueInterrupted: true,
+      });
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(sent(1)).toBe('Continue.');
+      expect(kept()).toBeNull();
+      // Sent once: a Resume after it sends nothing.
+      f.stores.sessions.setStatus(session.id, 'exited');
+      await f.service.resume(session.id, { continuePending: true });
+      expect(sent(2)).toBeUndefined();
+    }
+  });
+
+  it('sends nothing on a later switch by hand after a turn that finished cleanly', async () => {
+    const { f, session, kept, sent, failSwitch } = await setup({
+      lastTurn: async () => 'settled',
+    });
+    await failSwitch();
+    expect(kept()).toBe('Continue.');
+    await f.service.migrate(session.id, f.ids.account, () => true, { continueInterrupted: true });
+    expect(sent(1)).toBeUndefined();
+    expect(kept()).toBeNull();
   });
 
   it('a later failed switch replaces the kept message, and one with none keeps nothing', async () => {

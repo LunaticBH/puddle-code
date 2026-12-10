@@ -24,8 +24,9 @@ import type { TranscriptService } from '../transcript/service.js';
 /**
  * How long a switch by hand waits for the last turn. The read runs inside the
  * lifecycle lock, so every other create, Resume and stop waits at most this
- * long behind it. A read still running then answers `unknown`, which sends
- * nothing, and finishes in its transcript slot without holding the lock.
+ * long behind it. A read still running then answers `unknown`, which sends the
+ * message only at a hook or status-row limit or over a kept message, and
+ * finishes in its transcript slot without holding the lock.
  */
 export const LAST_TURN_WAIT_MS = 2000;
 
@@ -89,9 +90,11 @@ type Dependencies = Pick<SessionServiceDeps, 'sessions' | 'projects' | 'profiles
  *   so this answer and the dialog's agree whenever the switch goes ahead.
  * - The transcript, when it can say, decides: an unanswered turn sends, a
  *   finished one never does, even at a recorded limit.
- * - When it cannot say, a limit from the hook or the status row sends. A plain
- *   screen match never does: it can come from a reply that quotes the banner,
- *   as automatic continue knows (`AutoContinueStore`).
+ * - When it cannot say (no deciding entry, an unfinished line, a failed read or
+ *   one past `LAST_TURN_WAIT_MS`), a limit from the hook or the status row
+ *   sends, and so does a continue message a failed switch kept. A plain screen
+ *   match never does: it can come from a reply that quotes the banner, as
+ *   automatic continue knows (`AutoContinueStore`).
  */
 export async function manualContinuePrompt(
   deps: Dependencies,
@@ -102,7 +105,7 @@ export async function manualContinuePrompt(
   const reader = deps.lastTurn;
   const turn = reader ? await boundedLastTurn(() => reader(id)) : 'unknown';
   if (turn === 'settled') return undefined;
-  if (turn === 'unknown') {
+  if (turn === 'unknown' && !keptMessage(deps, id)) {
     // The open limit of the owner serving this placement, on the session's own
     // account, read after the wait and before the stop, whose request hides it.
     const source = deps.sessions.limitSource(id);
@@ -112,4 +115,22 @@ export async function manualContinuePrompt(
   const profileId = deps.projects.get(deps.sessions.get(id).project_id).profile_id;
   const template = continueTemplate(deps.profiles.getSettings(profileId).autoContinueTemplate);
   return template.trim() ? template : undefined;
+}
+
+/**
+ * A continue message a failed switch kept (K2, `continue_pending`), which is
+ * evidence of an unanswered turn when the transcript cannot say (K4). The
+ * failed switch's own limit no longer shows here: the session names the target
+ * and the switch's stop hides the first owner's limit. The column is set only
+ * when the transcript showed no record since the failed launch, and every
+ * launch clears it, so a set value means the session has not run since. The
+ * switch's launch still clears it at its guard, so it is sent at most once, as
+ * this switch's prompt and never again on a Resume.
+ */
+function keptMessage(deps: Dependencies, id: string): boolean {
+  try {
+    return deps.sessions.pendingContinue(id) !== null;
+  } catch {
+    return false;
+  }
 }
