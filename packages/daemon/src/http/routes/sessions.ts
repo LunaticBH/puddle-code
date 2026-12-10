@@ -104,7 +104,10 @@ export function sessionRoutes(deps: {
         const body = await parseBody(c, patchSessionRequestSchema);
         return c.json(deps.service.rename(c.req.param('id'), body.title));
       })
-      .post('/:id/resume', async (c) => c.json(await deps.service.resume(c.req.param('id'))))
+      // The explicit Resume sends a continue message a failed switch kept (SPEC §5).
+      .post('/:id/resume', async (c) =>
+        c.json(await deps.service.resume(c.req.param('id'), { continuePending: true })),
+      )
       // The stored model and effort (SPEC §5 and §6, 28.54). PUT stores them and
       // never touches the agent: the next launch or resume passes them. Local/SSH
       // only: neither the connector nor profile access admits it.

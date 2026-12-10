@@ -133,6 +133,19 @@ export class AutoContinueStore {
       .run(outcome, row.runtimeId, row.limitId);
   }
 
+  /**
+   * A switch whose target could not start (K2): `failed`, whether or not the
+   * migration had returned. Changes no other outcome.
+   */
+  fail(row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>) {
+    this.db
+      .prepare(
+        `UPDATE auto_continue_attempts SET outcome = 'failed'
+        WHERE runtime_id = ? AND limit_id = ? AND outcome IN ('switching', 'switched')`,
+      )
+      .run(row.runtimeId, row.limitId);
+  }
+
   /** Switches the coordinator attempted for the session at or after `since`. */
   attemptsSince(sessionId: string, since: Date): number {
     const placeholders = ATTEMPTED.map(() => '?').join(', ');

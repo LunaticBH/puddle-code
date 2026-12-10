@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { DEFAULT_AUTO_CONTINUE_TEMPLATE } from '@puddle/shared';
@@ -10,7 +10,11 @@ import { readRuntimeJson, runtimeDirectory } from '../../../src/runtime/ownershi
 import { waitFor } from '../../helpers/daemon-fixtures.js';
 import { assertFakeExecutable, writeFakeExecutable } from '../../helpers/fake-executable.js';
 import { ClaudeTranscriptBuilder, textBlock } from '../../helpers/claude-transcript.js';
-import { CONTINUE_STORE_KEY, continueTranscript } from '../../helpers/runtime-continue-adapter.js';
+import {
+  CONTINUE_STORE_KEY,
+  EXIT_AT_ONCE,
+  continueTranscript,
+} from '../../helpers/runtime-continue-adapter.js';
 import {
   liveMigration,
   windowsDaemonPath,
@@ -48,7 +52,7 @@ const WINDOWS = process.platform === 'win32';
  * arguments in `claude-launches.jsonl` and waits, ending with its console or
  * after two minutes.
  */
-const WINDOWS_FAKE = `import { appendFileSync } from 'node:fs';
+const WINDOWS_FAKE = `import { appendFileSync, existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const home = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -63,6 +67,8 @@ if (args[0] === 'auth' || args[0] === '-p') {
   else process.stdout.write('Current session: 100% used · resets 6pm\\n');
 } else {
   appendFileSync(join(home, 'claude-launches.jsonl'), JSON.stringify({ args }) + '\\n');
+  // A target that cannot start (signed out, a dialog it leaves): it ends at once.
+  if (existsSync(join(process.env.MIGRATION_ACCOUNT ?? '', 'exit-at-once'))) process.exit(3);
   const leave = () => process.exit(0);
   setTimeout(leave, 120_000);
   process.stdin.on('end', leave);
@@ -492,3 +498,105 @@ it('continues a turn the transcript shows unanswered when the session is moved b
 it('sends nothing when a session whose last turn finished is moved by hand', async () => {
   await switchesByHand('settled');
 }, 90_000);
+
+/** The continue message a failed switch kept for the next Resume, read from the shared database. */
+const kept = ({ f, session }: MigrationDaemon) =>
+  (
+    f.db.prepare('SELECT continue_pending FROM sessions WHERE id = ?').get(session.id) as {
+      continue_pending: string | null;
+    }
+  ).continue_pending;
+
+/** The `provider` of the launch record of the session's current owner. */
+const ownerLaunch = ({ f, session }: MigrationDaemon) =>
+  (
+    readRuntimeJson(
+      join(runtimeDirectory(f.home, f.runtimes.ownerOf(session.id)!.runtime_id), 'launch.json'),
+    ) as { provider: Record<string, unknown> }
+  ).provider;
+
+/**
+ * K2 (F3 of the continuity fixes): the target cannot start (signed out, a
+ * dialog it leaves) and its agent ends at once, before it was ever ready. The
+ * automatic switch is recorded as failed, the continue message is kept once,
+ * and the next explicit Resume on the target sends it. The one after sends
+ * nothing. Nothing is retried by itself.
+ */
+it('records a target that ends at once as a failed switch and keeps the message for one Resume', async () => {
+  await liveMigration(
+    async (h) => {
+      const { f, fetchJson, request, target, session } = h;
+      expectFakeClaudeFirst(f.home);
+      const settings = await fetchJson(`/api/profiles/${f.profile.id}/settings`, 'PATCH', {
+        autoContinue: true,
+      });
+      expect(settings.ok, JSON.stringify(settings.value)).toBe(true);
+      const original = f.runtimes.ownerOf(session.id)!;
+      writeFileSync(join(target.config_dir, EXIT_AT_ONCE), '');
+      const owners = f.runtimes.releaseReferences().length;
+
+      await failTurnAtLimit(h);
+      await waitFor(() => f.sessions.get(session.id).account_id === target.id, 30_000);
+      // The target's owner launched with the message, and its agent ended at once.
+      await waitFor(
+        () =>
+          f.sessions.get(session.id).status === 'exited' &&
+          f.runtimes.ownerOf(session.id) === null &&
+          f.runtimes
+            .releaseReferences()
+            .every(({ runtime_id }) => f.runtimes.get(runtime_id)?.state === 'exited'),
+        30_000,
+      );
+      await waitFor(
+        () => f.events.list(session.id).some(({ type }) => type === 'switch_failed'),
+        5_000,
+      ).catch(() => {});
+      expect(attempts(h)).toEqual([{ outcome: 'failed', target_account_id: target.id }]);
+      expect(f.sessions.get(session.id).status).toBe('exited');
+      expect(f.sessions.get(session.id).account_id).toBe(target.id);
+      expect(f.runtimes.get(original.runtime_id)?.state).toBe('exited');
+      expect(kept(h)).toBe(DEFAULT_AUTO_CONTINUE_TEMPLATE);
+      const failed = f.events.list(session.id).filter(({ type }) => type === 'switch_failed');
+      expect(failed).toHaveLength(1);
+      expect(failed[0]!.payload).toMatchObject({ to_account: target.id, kept_message: true });
+      if (WINDOWS) {
+        await waitFor(() => launches(f.home).length === 2, 20_000);
+        expect(launches(f.home)[1]).toEqual(['--resume', session.id, 'Continue.']);
+      }
+
+      // Nothing was tried again by itself: one owner more, the target's.
+      expect(f.runtimes.releaseReferences()).toHaveLength(owners + 1);
+      expect(f.runtimes.ownerOf(session.id)).toBeNull();
+
+      // The target can start now. The next Resume sends the kept message once.
+      rmSync(join(target.config_dir, EXIT_AT_ONCE));
+      await request(`/api/sessions/${session.id}/resume`);
+      await waitFor(() => f.runtimes.ownerOf(session.id) !== null, 20_000);
+      expect(ownerLaunch(h)).toMatchObject({
+        config_dir: target.config_dir,
+        resume_ref: session.id,
+        prompt: 'Continue.',
+      });
+      expect(kept(h)).toBeNull();
+      if (WINDOWS) {
+        await waitFor(() => launches(f.home).length === 3, 20_000);
+        expect(launches(f.home)[2]).toEqual(['--resume', session.id, 'Continue.']);
+      }
+      await request(`/api/sessions/${session.id}/kill`);
+      await waitFor(() => f.runtimes.ownerOf(session.id) === null, 20_000);
+      await waitFor(() => f.sessions.get(session.id).status === 'exited', 20_000);
+
+      // The one after sends nothing.
+      await request(`/api/sessions/${session.id}/resume`);
+      await waitFor(() => f.runtimes.ownerOf(session.id) !== null, 20_000);
+      expect(ownerLaunch(h).prompt).toBeUndefined();
+      if (WINDOWS) {
+        await waitFor(() => launches(f.home).length === 4, 20_000);
+        expect(launches(f.home)[3]).toEqual(['--resume', session.id]);
+      }
+      expectFakeClaudeFirst(f.home);
+      await request(`/api/sessions/${session.id}/kill`);
+    },
+    { agentType: 'runtime-continue-test', path: (home) => fakeClaude(home) },
+  );
+}, 120_000);

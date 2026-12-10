@@ -238,6 +238,10 @@ export async function migrateSessionAccount(
     )
       throw changed();
     if (stopped) {
+      // The positive evidence that the source's process ended, rechecked at the
+      // target's launch guard before durable intent (K2): its binding `exited`,
+      // which the reconciler records only from the owner's final state with every
+      // terminal ended. A `failed` or live binding launches nothing anywhere.
       if (deps.runtimes?.ownerOf(id) || !['exited', 'interrupted'].includes(current.status))
         throw changed();
       if (owner && deps.runtimes?.get(owner.runtime_id)?.state !== 'exited') throw changed();

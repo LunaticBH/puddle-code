@@ -155,6 +155,7 @@ describe('auto-continue coordinator', () => {
       expectedPreflight: 'f'.repeat(64),
       prompt: 'Continue.',
       refuseInterruption: true,
+      failed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');
     expect(f.notices).toEqual([]);
@@ -405,6 +406,42 @@ describe('auto-continue coordinator', () => {
         session: f.session.id,
       },
     ]);
+  });
+
+  it('records a target that could not start as failed, without a notice of its own or a retry (K2)', async () => {
+    // The switch watch reports the target's failure, before or after the
+    // migration returned, and raises the one notice itself.
+    for (const when of ['before', 'after'] as const) {
+      const f = setup();
+      const limit = f.limit();
+      let failed: (() => void) | undefined;
+      f.deps.migrate.mockImplementation(async (_id, _target, _authorised, options) => {
+        failed = options.failed;
+        if (when === 'before') failed?.();
+      });
+      const coordinator = f.start();
+      await coordinator.flush();
+      expect(failed).toBeTypeOf('function');
+      if (when === 'after') {
+        expect(f.decision(limit)?.outcome).toBe('switched');
+        failed!();
+      }
+      expect(f.decision(limit), when).toEqual({
+        outcome: 'failed',
+        target_account_id: f.target.id,
+      });
+      // Once only, and it still counts toward the guards.
+      failed!();
+      expect(f.decision(limit)?.outcome).toBe('failed');
+      expect(f.store.attemptsSince(f.session.id, new Date(0))).toBe(1);
+      for (let poll = 0; poll < 3; poll++) {
+        f.tick(2_000);
+        f.reconciler.emit('changed', f.session.project_id);
+        await coordinator.flush();
+      }
+      expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+      expect(f.notices).toEqual([]);
+    }
   });
 
   it('records a switch that stayed on the original account once, without trying it again', async () => {
@@ -707,6 +744,7 @@ describe('auto-continue on a Windows host', () => {
       expectedPreflight: expect.any(String),
       prompt: 'Continue.',
       refuseInterruption: true,
+      failed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');
     expect(f.notices).toEqual([]);

@@ -315,6 +315,7 @@ packages/daemon/test/sessions/migration/auto-continue-owner.test.ts
 packages/daemon/test/sessions/migration/auto-continue.test.ts
 packages/daemon/test/sessions/migration/carry.test.ts
 packages/daemon/test/sessions/migration/continue-prompt.test.ts
+packages/daemon/test/sessions/migration/failed-switch.test.ts
 packages/daemon/test/sessions/migration/last-turn-transcript.test.ts
 packages/daemon/test/sessions/migration/launch-options-fallback.test.ts
 packages/daemon/test/sessions/migration/manual-continue.test.ts
@@ -324,6 +325,7 @@ packages/daemon/test/sessions/migration/preflight-ps.test.ts
 packages/daemon/test/sessions/migration/preflight.test.ts
 packages/daemon/test/sessions/migration/service.test.ts
 packages/daemon/test/sessions/migration/switch-permissions.test.ts
+packages/daemon/test/sessions/migration/switch-watch.test.ts
 packages/daemon/test/sessions/migration/task-carry.test.ts
 packages/daemon/test/sessions/migration/windows-consoles.test.ts
 packages/daemon/test/sessions/migration/windows-continue.test.ts

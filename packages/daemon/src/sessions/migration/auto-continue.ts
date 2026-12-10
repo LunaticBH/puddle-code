@@ -67,7 +67,17 @@ export interface AutoContinueDeps {
     sessionId: string,
     targetAccountId: number,
     authorised: () => boolean,
-    options: { expectedPreflight: string; prompt?: string; refuseInterruption: true },
+    options: {
+      expectedPreflight: string;
+      prompt?: string;
+      refuseInterruption: true;
+      /**
+       * Called once when the target could not start after all (the switch
+       * watch, K2), before or after the migration returned. Its notice is the
+       * watch's, so the coordinator raises none.
+       */
+      failed: () => void;
+    },
   ): Promise<unknown>;
   notice(event: NoticeEvent): void;
   now?: () => number;
@@ -272,6 +282,8 @@ export class AutoContinue {
         expectedPreflight: preflight.fingerprint,
         ...(prompt !== undefined ? { prompt } : {}),
         refuseInterruption: true,
+        // Nothing is tried again: the next limit decides afresh, under the guards.
+        failed: () => this.deps.store.fail(row),
       });
       this.deps.store.settle(row, 'switched');
     } catch (error) {

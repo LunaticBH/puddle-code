@@ -46,8 +46,16 @@ async function prepare(context: LifecycleLaunchContext) {
   // real launch (an npm shim unwrapped into node, or cmd.exe for a batch file).
   if (process.platform === 'win32')
     return { ...resource, binary: undefined, args: [...context.args] };
+  // A test's `exit-at-once` file in the account's folder stands for a target
+  // that cannot start (signed out, a dialog it leaves): the agent ends at once.
+  // On Windows the fake `claude` reads the same file.
+  if (existsSync(join(config, EXIT_AT_ONCE)))
+    return { ...resource, binary: '/bin/sh', args: ['-c', 'exit 3'] };
   return { ...resource, binary: '/bin/sh', args: [] };
 }
+
+/** The file in an account's folder that makes this fixture's agent end at once. */
+export const EXIT_AT_ONCE = 'exit-at-once';
 
 /**
  * Two accounts of this provider share one conversation store through the

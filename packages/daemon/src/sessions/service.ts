@@ -56,6 +56,7 @@ import { buildHandoffPrompt } from './handoff.js';
 import { SessionIdentity } from './identity.js';
 import { LegacySessionOwner } from './legacy/owner.js';
 import { LaunchOptionsFallback } from './migration/launch-options.js';
+import { SwitchWatch } from './migration/switch-watch.js';
 import { migrateSessionAccount } from './migration/service.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
@@ -268,6 +269,7 @@ export class SessionService extends EventEmitter {
   private readonly runtimeMaintenance: SessionRuntimeService;
   private readonly preflights: MigrationPreflights;
   private readonly launchOptionsFallback: LaunchOptionsFallback;
+  private readonly switchWatch: SwitchWatch;
 
   constructor(private readonly deps: SessionServiceDeps) {
     super();
@@ -311,10 +313,25 @@ export class SessionService extends EventEmitter {
         ),
       notice: (event) => this.emit('notice', event),
     });
-    this.on('status', (event: StatusEvent) => this.launchOptionsFallback.observe(event));
+    // Every switch's launch on the target (SPEC §5, "A switch that does not start").
+    this.switchWatch = new SwitchWatch({
+      sessions: deps.sessions,
+      accounts: deps.accounts,
+      ...(deps.runtimes ? { runtimes: deps.runtimes } : {}),
+      events: deps.events,
+      notice: (event) => this.emit('notice', event),
+    });
+    this.on('status', (event: StatusEvent) => {
+      this.launchOptionsFallback.observe(event);
+      this.switchWatch.observe(event);
+    });
     // The reconciler's change after an owner's binding finishes, which publishes
     // no second status when the agent's exit already published `exited`.
-    this.on('sessions-changed', () => this.launchOptionsFallback.changed());
+    this.on('sessions-changed', () => {
+      this.launchOptionsFallback.changed();
+      this.switchWatch.changed();
+    });
+    this.on('session-switched', (event: SessionSwitchEvent) => this.switchWatch.switched(event));
     this.on('status', (event: StatusEvent) => {
       if (LIVE_STATUSES.includes(event.status)) return;
       if (this.deps.sessions.pendingHistoryIds(event.session).has(event.session)) {
@@ -364,6 +381,7 @@ export class SessionService extends EventEmitter {
   beginShutdown(): void {
     this.shuttingDown = true;
     this.launchOptionsFallback.close();
+    this.switchWatch.close();
     this.lifecycleAdmission.close();
     this.identity.beginShutdown();
     this.legacy.beginShutdown();
@@ -388,6 +406,8 @@ export class SessionService extends EventEmitter {
       throw error;
     }
     const resumeObservations = this.legacy.pauseObservations();
+    // The switch watch decides nothing until release (it holds no async work).
+    const releaseWatch = this.switchWatch.pause();
     let adoption: ReturnType<HostAdmission['pause']> | undefined;
     let released = false;
     return {
@@ -407,6 +427,7 @@ export class SessionService extends EventEmitter {
         lifecycle.release();
         refs.release();
         resumeObservations();
+        releaseWatch();
       },
     };
   }
@@ -1071,8 +1092,23 @@ export class SessionService extends EventEmitter {
     );
   }
 
-  async resume(id: string): Promise<Session> {
-    return this.lifecycleMutex.run('native-conversation-switch', () => this.resumeCore(id));
+  /**
+   * `continuePending`: the explicit Resume (the route). It sends, once, the
+   * continue message a failed switch kept (SPEC §5, "A switch that does not
+   * start"). Every other launch of the session drops that message.
+   */
+  async resume(id: string, options: { continuePending?: boolean } = {}): Promise<Session> {
+    return this.lifecycleMutex.run('native-conversation-switch', () =>
+      this.resumeCore(
+        id,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        options.continuePending,
+      ),
+    );
   }
 
   /** Private orchestrator entry: normal resume, with authority and atomic launch attribution. */
@@ -1092,6 +1128,7 @@ export class SessionService extends EventEmitter {
     caller?: SessionLaunchCaller,
     exactRef?: string,
     launchPrepared = false,
+    continuePending = false,
   ): Promise<Session> {
     this.assertLegacyRuntime(id);
     const session = this.deps.sessions.get(id);
@@ -1173,11 +1210,14 @@ export class SessionService extends EventEmitter {
     }
 
     const wasInterrupted = session.status === 'interrupted';
+    // Read after every await above, and consumed only at the launch's guard.
+    const pending = continuePending ? this.deps.sessions.pendingContinue(id) : null;
     const { skip } = await this.resumeSpawn(session, account, adapter, project.profile_id, ref, {
       interruptedNote: wasInterrupted,
       beforeLaunch,
       beforeLegacySpawn,
       caller,
+      ...(pending === null ? {} : { pendingContinue: pending }),
     });
     this.deps.events.record(id, 'resumed', {
       was_interrupted: wasInterrupted,
@@ -1210,6 +1250,11 @@ export class SessionService extends EventEmitter {
       beforeLaunch?: RuntimeLaunchGuard;
       beforeLegacySpawn?: () => void;
       caller?: SessionLaunchCaller;
+      /**
+       * The continue message a failed switch kept, read by the explicit Resume.
+       * Sent in place of any other prompt, and consumed at the launch's guard.
+       */
+      pendingContinue?: string;
     },
   ): Promise<{ skip: boolean; downgraded: boolean }> {
     // Again here, before the first write: the selector may change after prepareLaunch.
@@ -1233,8 +1278,23 @@ export class SessionService extends EventEmitter {
       adapter,
       ref,
       skip,
-      restartNote ?? opts.prompt,
+      opts.pendingContinue ?? restartNote ?? opts.prompt,
     );
+    // A kept continue message (migration 057) is settled once, after the
+    // caller's own guard and before durable launch intent (or the legacy
+    // spawn): this launch takes it when it sends it, and drops it otherwise,
+    // so it is never sent twice and never after the session ran again.
+    let settled = false;
+    const settleContinue = () => {
+      if (settled) return;
+      if (opts.pendingContinue === undefined) this.deps.sessions.clearContinue(session.id);
+      else if (!this.deps.sessions.takeContinue(session.id, opts.pendingContinue))
+        throw ApiError.conflict(
+          'session_changed',
+          'The session changed before its resume. Resume it again.',
+        );
+      settled = true;
+    };
     await this.spawnAgent(
       session.id,
       session.worktree_path,
@@ -1245,8 +1305,14 @@ export class SessionService extends EventEmitter {
       launchOpts,
       ref,
       undefined,
-      opts.beforeLaunch,
-      opts.beforeLegacySpawn,
+      (release) => {
+        opts.beforeLaunch?.(release);
+        settleContinue();
+      },
+      () => {
+        opts.beforeLegacySpawn?.();
+        settleContinue();
+      },
       opts.caller,
     );
     this.legacy.bindRuntimeConversation(session.id);
@@ -1348,9 +1414,11 @@ export class SessionService extends EventEmitter {
        * (`manualContinuePrompt`), never while a turn runs.
        */
       continueInterrupted?: boolean;
+      /** Called once when the target could not start after all (`SwitchWatch`). */
+      failed?: () => void;
     } = {},
   ): Promise<Session> {
-    const { continueInterrupted, ...switchOptions } = options;
+    const { continueInterrupted, failed, ...switchOptions } = options;
     await this.lifecycleAdmission.run(() =>
       this.lifecycleMutex.run('native-conversation-switch', async () => {
         // Decided inside the lock, before the switch validates the prompt and
@@ -1369,9 +1437,16 @@ export class SessionService extends EventEmitter {
             checkLaunch: (account, adapter, ref, prompt) =>
               this.checkWindowsResume(id, account, adapter, ref, prompt),
             kill: (sessionId, check) => this.kill(sessionId, check),
-            // The model fallback watches this launch (SPEC §5, "Model and effort").
+            // The model fallback watches this launch (SPEC §5, "Model and effort"),
+            // and on the target the switch watch does ("A switch that does not start").
             resume: async (session, account, adapter, profile, ref, beforeLaunch, prompt) => {
               this.launchOptionsFallback.arm(id, prompt);
+              if (session.account_id !== null && account.id !== session.account_id)
+                this.switchWatch.arm(id, {
+                  from: session.account_id,
+                  prompt,
+                  ...(failed ? { failed } : {}),
+                });
               try {
                 const result = await this.resumeSpawn(session, account, adapter, profile, ref, {
                   interruptedNote: false,
@@ -1382,9 +1457,11 @@ export class SessionService extends EventEmitter {
                   beforeLegacySpawn: () => beforeLaunch(),
                 });
                 this.launchOptionsFallback.bind(id);
+                this.switchWatch.bind(id);
                 return result;
               } catch (error) {
                 this.launchOptionsFallback.disarm(id);
+                this.switchWatch.disarm(id);
                 throw error;
               }
             },

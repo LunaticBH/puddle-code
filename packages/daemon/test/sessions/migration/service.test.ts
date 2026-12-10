@@ -170,6 +170,38 @@ it('stops the exact owner before copying and resumes the unchanged native conver
   }
 });
 
+/**
+ * K2 (row 58 of the continuity audit): the target launches only on positive
+ * evidence that the source's process ended. That evidence is the source
+ * binding `exited`, which the reconciler records only from the owner's final
+ * state with every terminal ended and its claim released. A stop that came
+ * back without it, or an owner that ended `failed`, launches nothing on either
+ * account, and nothing sends a second stop or a signal.
+ */
+it.each(['still running', 'failed'] as const)(
+  'launches nothing when the source owner is %s after the stop',
+  async (end) => {
+    const f = fixture();
+    try {
+      f.stop.mockImplementation(async (_id, _authority, review) => {
+        await review?.(f.state, ASKED_AT_MS);
+        if (end === 'failed')
+          f.runtimes.finish(f.binding.runtime_id, 'failed', () =>
+            f.sessions.setStatus(f.session.id, 'exited'),
+          );
+        else f.sessions.setStatus(f.session.id, 'exited');
+      });
+      await expect(f.migrate()).rejects.toMatchObject({ code: 'session_changed' });
+      expect(f.stop).toHaveBeenCalledOnce();
+      expect(f.copied).not.toHaveBeenCalled();
+      expect(f.operations.resume).not.toHaveBeenCalled();
+      expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
 it.each([
   'authority',
   'native-ref',

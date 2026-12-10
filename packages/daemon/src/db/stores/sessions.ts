@@ -42,6 +42,8 @@ interface Row {
   branch_owned: number;
   native_sync: Session['native_sync'] | null;
   history_pending: number;
+  /** A failed switch's kept continue message (migration 057). Never on the wire. */
+  continue_pending: string | null;
   agent_model: string | null;
   agent_effort: string | null;
   joined_conversation_id: number | null;
@@ -90,6 +92,7 @@ function toSession(r: Row): Session {
     branch_owned,
     native_sync,
     history_pending: _historyPending,
+    continue_pending: _continuePending,
     joined_conversation_id,
     joined_agent_session_ref,
     joined_agent_title,
@@ -374,9 +377,14 @@ export class SessionStore {
   }
 
   setStatus(id: string, status: SessionStatus): Session {
+    // An archived session keeps no continue message (migration 057).
     this.db
-      .prepare(`UPDATE sessions SET status = ?, updated_at = ? WHERE id = ?`)
-      .run(status, new Date().toISOString(), id);
+      .prepare(
+        `UPDATE sessions SET status = ?, updated_at = ?,
+        continue_pending = CASE WHEN ? = 'archived' THEN NULL ELSE continue_pending END
+        WHERE id = ?`,
+      )
+      .run(status, new Date().toISOString(), status, id);
     return this.get(id);
   }
 
@@ -559,6 +567,47 @@ export class SessionStore {
     this.db
       .prepare(`UPDATE sessions SET agent_model = ?, agent_effort = ? WHERE id = ?`)
       .run(options.model, options.effort, id);
+  }
+
+  /**
+   * The continue message a failed switch kept for the next Resume (migration
+   * 057, SPEC §5). Kept only on a session that is not archived, and only one:
+   * a later failed switch replaces it.
+   */
+  keepContinue(id: string, message: string): void {
+    this.db
+      .prepare(`UPDATE sessions SET continue_pending = ? WHERE id = ? AND status != 'archived'`)
+      .run(message, id);
+  }
+
+  /** The kept continue message, or null. */
+  pendingContinue(id: string): string | null {
+    const row = this.db.prepare(`SELECT continue_pending FROM sessions WHERE id = ?`).get(id) as
+      { continue_pending: string | null } | undefined;
+    return row?.continue_pending ?? null;
+  }
+
+  /**
+   * Consumes exactly `message`, once. False when it is no longer the kept one
+   * (cleared or replaced meanwhile), so a launch never sends a stale message.
+   */
+  takeContinue(id: string, message: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE sessions SET continue_pending = NULL WHERE id = ? AND continue_pending = ?`,
+        )
+        .run(id, message).changes === 1
+    );
+  }
+
+  /** Drops any kept continue message. */
+  clearContinue(id: string): void {
+    this.db
+      .prepare(
+        `UPDATE sessions SET continue_pending = NULL WHERE id = ? AND continue_pending IS NOT NULL`,
+      )
+      .run(id);
   }
 
   // Cached: unlike its siblings this runs up to once a second per stream with
