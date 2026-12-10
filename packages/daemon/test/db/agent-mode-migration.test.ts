@@ -88,6 +88,7 @@ it('migrates saved scripted sessions to headless while preserving their state an
     history_pending: 0,
     agent_model: null,
     agent_effort: null,
+    continue_pending: null,
   }));
   expect(rows()).toEqual(expected);
   expect(new SessionStore(db).get(migratedId).agent_mode).toBe('headless');
