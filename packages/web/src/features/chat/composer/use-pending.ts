@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { SessionStatus, TranscriptEntry, TranscriptEvent } from '@puddle/shared';
 import { keyedStore } from './keyed-store';
 import {
   PENDING_LIMITS,
   createPending,
+  loadOwn,
   loadPending,
   matchPending,
   nextOverdue,
   observeStatus,
   observeSwitches,
+  ownEntries,
+  ownKey,
   pendingKey,
   putBack,
+  rememberOwn,
+  storeOwn,
   storePending,
   type PendingMessage,
 } from './pending';
@@ -25,6 +30,51 @@ const pendingStore = keyedStore<PendingMessage[]>(
   (key) => loadPending(key),
   (key, value) => storePending(key, value),
 );
+/** The user entries this window's messages matched, per terminal (K5). */
+const ownStore = keyedStore<readonly string[]>(
+  (key) => loadOwn(key),
+  (key, value) => storeOwn(key, value),
+);
+
+/**
+ * The user entries this window sent itself on a session's terminal, which the
+ * chat never folds into a continue message marker (K5, `turns.ts`): those
+ * its messages matched, and those its pending messages match now. It reads
+ * the same window-wide stores as the composer, so it adds no request, no
+ * timer and no render beyond theirs.
+ */
+export function useOwnEntries(
+  session: string,
+  term: string,
+  entries: readonly TranscriptEntry[],
+): ReadonlySet<string> {
+  const key = pendingKey(session, term);
+  const own = ownKey(session, term);
+  const pending = useSyncExternalStore(
+    useCallback((listener: () => void) => pendingStore.subscribe(key, listener), [key]),
+    () => pendingStore.get(key),
+  );
+  const remembered = useSyncExternalStore(
+    useCallback((listener: () => void) => ownStore.subscribe(own, listener), [own]),
+    () => ownStore.get(own),
+  );
+  const next = useMemo(
+    () => ownEntries(remembered, pending, entries),
+    [remembered, pending, entries],
+  );
+  // The same members keep the same set, so the chat's turns are not rebuilt
+  // when a send or a match changes nothing they read.
+  const kept = useRef(next);
+  if (!sameIds(kept.current, next)) kept.current = next;
+  return kept.current;
+}
+
+function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
 
 /**
  * The chat's pending messages (`pending.ts`) for one terminal: loaded from
@@ -43,6 +93,7 @@ export function usePendingMessages(
   switching = false,
 ) {
   const key = pendingKey(session, term);
+  const own = ownKey(session, term);
   const pending = useSyncExternalStore(
     useCallback((listener: () => void) => pendingStore.subscribe(key, listener), [key]),
     () => pendingStore.get(key),
@@ -54,15 +105,21 @@ export function usePendingMessages(
 
   useEffect(() => {
     const result = matchPending(pendingStore.get(key), entries);
-    if (result.matched.length > 0) commit(result.pending);
-  }, [key, entries, commit]);
+    if (result.matched.length === 0) return;
+    // Remembered before the bubble goes, so the record never folds (K5).
+    const before = ownStore.get(own);
+    const next = rememberOwn(before, result.entries);
+    if (next !== before) ownStore.set(own, next);
+    commit(result.pending);
+  }, [key, own, entries, commit]);
   // A message pending when a switch began is offered back once its marker
-  // arrives (F16).
+  // arrives (F16), unless a record before the marker may be it (K5).
   useEffect(() => {
     const before = pendingStore.get(key);
-    const next = observeSwitches(before, events, switching);
+    const mine = new Set(ownStore.get(own));
+    const next = observeSwitches(before, events, switching, entries, mine);
     if (!next.every((message, index) => message === before[index])) commit(next);
-  }, [key, events, switching, commit]);
+  }, [key, own, events, entries, switching, commit]);
   useEffect(() => {
     const before = pendingStore.get(key);
     const next = observeStatus(before, status, Date.now());

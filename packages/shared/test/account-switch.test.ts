@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   PROTOCOL_VERSION,
   sessionSchema,
@@ -55,8 +56,9 @@ const session = {
 };
 
 describe('28.67 shapes', () => {
-  it('takes the next protocol minor', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 67 });
+  it('is in this protocol and every later minor', () => {
+    expect(PROTOCOL_VERSION.major).toBe(28);
+    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(67);
   });
 
   it('carries the status a switching session shows, optionally', () => {
@@ -120,5 +122,42 @@ describe('28.67 shapes', () => {
       expect(transcriptEventSchema.safeParse({ ...marker, continue_sha256: bad }).success).toBe(
         false,
       );
+  });
+});
+
+/**
+ * Application 28.68 (package K5): the Resume that sends a continue message a
+ * failed switch kept carries its digest on its own `resumed` marker, so the
+ * chat folds that message into the Resume and not into the owner's bubbles.
+ */
+describe('28.68 shapes', () => {
+  it('takes the next protocol minor', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 68 });
+  });
+
+  it('carries the continue message digest on a resumed marker, optionally and never its text', () => {
+    const marker = { id: 4, at: '2026-12-10T10:01:00.000Z', marker: 'resumed' } as const;
+    expect(transcriptEventSchema.parse(marker)).toEqual(marker);
+    const digest = node('Continue.');
+    expect(transcriptEventSchema.parse({ ...marker, continue_sha256: digest })).toEqual({
+      ...marker,
+      continue_sha256: digest,
+    });
+    for (const bad of ['Continue.', digest.toUpperCase(), digest.slice(1)])
+      expect(transcriptEventSchema.safeParse({ ...marker, continue_sha256: bad }).success).toBe(
+        false,
+      );
+  });
+
+  it('is dropped by the resumed shape of an older page, which still reads the marker', () => {
+    // The 28.67 shape of the resumed marker, as an older page parses it.
+    const older = z.object({ id: z.number(), at: z.string(), marker: z.literal('resumed') });
+    const marker = {
+      id: 4,
+      at: '2026-12-10T10:01:00.000Z',
+      marker: 'resumed',
+      continue_sha256: node('Continue.'),
+    } as const;
+    expect(older.parse(marker)).toEqual({ id: 4, at: marker.at, marker: 'resumed' });
   });
 });

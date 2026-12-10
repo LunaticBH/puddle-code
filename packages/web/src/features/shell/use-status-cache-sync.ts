@@ -8,7 +8,30 @@ import {
 } from '../../lib/queries/session-events';
 import { applyAccountEvent } from '../../lib/queries/account-events';
 import { missedEventsOnConnection } from '../../lib/queries/missed-events';
-import { wsManager } from '../../lib/transport/ws';
+import { wsManager, type StatusEvent } from '../../lib/transport/ws';
+import { shownStatus } from '../workspace/sessions/shown-status';
+
+/** The most sessions whose last shown status is remembered. */
+const REMEMBERED_STATUSES = 2048;
+
+/**
+ * Whether a status event changes the status its session shows, remembering it.
+ * The project catalogue is refreshed only then. During an account switch the
+ * session keeps the status it showed at the decision (28.67, `shownStatus`),
+ * so the old owner's stop and the new one's start ask for no refresh, and the
+ * dashboard's counts stay as they were until the switch's own
+ * `sessions-changed`.
+ */
+export function statusShownChanged(
+  statuses: Map<string, string>,
+  event: Pick<StatusEvent, 'session' | 'status' | 'account_switching'>,
+): boolean {
+  const shown = shownStatus(event);
+  if (statuses.get(event.session) === shown) return false;
+  statuses.set(event.session, shown);
+  if (statuses.size > REMEMBERED_STATUSES) statuses.delete(statuses.keys().next().value!);
+  return true;
+}
 
 /** Patches live status and rename broadcasts into every cached session list. */
 export function useStatusCacheSync() {
@@ -25,10 +48,7 @@ export function useStatusCacheSync() {
     };
     const offStatus = wsManager.onStatus((event) => {
       applySessionStatus(qc, event);
-      if (statuses.get(event.session) === event.status) return;
-      statuses.set(event.session, event.status);
-      if (statuses.size > 2048) statuses.delete(statuses.keys().next().value!);
-      refreshCatalogue();
+      if (statusShownChanged(statuses, event)) refreshCatalogue();
     });
     const offRenamed = wsManager.onRenamed((event) => applySessionRename(qc, event));
     const offPrompt = wsManager.onPrompt((event) => applySessionPrompt(qc, event));

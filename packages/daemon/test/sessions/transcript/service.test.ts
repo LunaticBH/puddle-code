@@ -367,6 +367,33 @@ describe('TranscriptService', () => {
     ]);
   });
 
+  it('gives a Resume that sent a kept continue message its digest, and no other Resume (K5)', async () => {
+    await writeTranscript(3);
+    const digest = 'd'.repeat(64);
+    recordAt(
+      SESSION,
+      'resumed',
+      { was_interrupted: false, skip_permissions: false, prompt_sha256: digest },
+      '2026-12-06T10:00:02.500Z',
+    );
+    recordAt(
+      SESSION,
+      'resumed',
+      { was_interrupted: false, prompt_sha256: 'Continue.' },
+      '2026-12-06T10:00:03.500Z',
+    );
+    recordAt(SESSION, 'resumed', { was_interrupted: true }, '2026-12-06T10:00:04.000Z');
+    recordAt(SESSION, 'resumed', null, '2026-12-06T10:00:04.500Z');
+    const page = await new TranscriptService(deps()).page(SESSION, {});
+    expect(page.events.map(({ id: _id, ...event }) => event)).toEqual([
+      { at: '2026-12-06T10:00:02.500Z', marker: 'resumed', continue_sha256: digest },
+      { at: '2026-12-06T10:00:03.500Z', marker: 'resumed' },
+      { at: '2026-12-06T10:00:04.000Z', marker: 'resumed' },
+      { at: '2026-12-06T10:00:04.500Z', marker: 'resumed' },
+    ]);
+    expect(JSON.stringify(page.events)).not.toContain('Continue.');
+  });
+
   it('drops the digest from an account switch a failed switch names, keeping its marker (K4)', async () => {
     await writeTranscript(3);
     const digest = 'b'.repeat(64);

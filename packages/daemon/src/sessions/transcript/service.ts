@@ -66,7 +66,7 @@ const MARKER_TYPES = TRANSCRIPT_EVENT_TYPES.filter(
   (type) => type !== 'migration_withdrawn' && type !== 'switch_failed',
 );
 
-/** A continue message's SHA-256 digest, as the `migrated` event records it. */
+/** A continue message's SHA-256 digest, as the `migrated` and `resumed` events record it. */
 const DIGEST = /^[0-9a-f]{64}$/;
 
 export type TranscriptServiceErrorCode =
@@ -491,7 +491,17 @@ function toEvent(
           : {}),
       };
     default:
-      return { id: row.id, at, marker: 'resumed' };
+      return {
+        id: row.id,
+        at,
+        marker: 'resumed',
+        // A Resume that sent a kept continue message (28.68).
+        ...(row.type === 'resumed' &&
+        typeof payload.prompt_sha256 === 'string' &&
+        DIGEST.test(payload.prompt_sha256)
+          ? { continue_sha256: payload.prompt_sha256 }
+          : {}),
+      };
   }
 }
 

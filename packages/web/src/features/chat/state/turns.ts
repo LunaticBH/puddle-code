@@ -23,15 +23,21 @@ import {
  * - Placement events become dividers at their time, before the first entry
  *   that is later.
  * - An account switch marker that carries its continue message's digest
- *   (28.67) folds the first user message after it into the marker when that
- *   message's text has the same digest: Puddle sent it, not the owner. Any
- *   other first user message shows as it is, and so does every later one.
+ *   (28.67), or a Resume marker that carries the digest of the kept message it
+ *   sent (28.68), folds the first user message after it into the marker when
+ *   that message's text has the same digest: Puddle sent it, not the owner.
+ *   Never a message this window sent itself (`own`), and never one written
+ *   more than `CONTINUE_FOLD_WINDOW_MS` after its marker. Any other first
+ *   user message shows as it is, and so does every later one. When in doubt
+ *   the message shows: a message the owner typed is never hidden.
  *
  * Every entry appears exactly once, and entries never change order: grouping
  * only puts a result beside its call and an output beside its command.
  */
 
 type EntryOf<K extends TranscriptEntry['kind']> = Extract<TranscriptEntry, { kind: K }>;
+
+const NO_ENTRIES: ReadonlySet<string> = new Set();
 
 export interface ChatTool {
   /** The call's entry id, or the result's when the call is not in the window. */
@@ -79,7 +85,7 @@ export type ChatItem =
       kind: 'event';
       id: string;
       event: TranscriptEvent;
-      /** The continue message the switch sent, folded into its marker (28.67). */
+      /** The continue message the switch (28.67) or the Resume (28.68) sent, folded into its marker. */
       folded?: EntryOf<'message'>;
     };
 
@@ -94,9 +100,23 @@ export interface ChatTurn {
 
 const time = (at: string | null) => (at === null ? Number.NaN : Date.parse(at));
 
+/**
+ * How long after its marker a user record can still be the continue message
+ * Puddle sent (K5). The message is the launch's own prompt, which Claude
+ * writes as it starts, before its first reply (assumed, never seen on a real
+ * account). The daemon gives a switch's target two minutes from its start to
+ * be ready before it calls the switch failed (`SWITCH_WATCH_WINDOW_MS`), so a
+ * launch that works writes it well inside this window, and a later record is
+ * taken for the owner's. Both times are the host's, so the browser's clock
+ * never matters. Past the window the record shows as a bubble, the safe side.
+ */
+export const CONTINUE_FOLD_WINDOW_MS = 2 * 60_000;
+
 export function buildTurns(
   entries: readonly TranscriptEntry[],
   events: readonly TranscriptEvent[] = [],
+  /** User records this window sent itself (`ownEntries`), which never fold. */
+  own: ReadonlySet<string> = NO_ENTRIES,
 ): ChatTurn[] {
   const turns: ChatTurn[] = [];
   const pendingEvents = [...events].sort((a, b) => time(a.at) - time(b.at) || a.id - b.id);
@@ -110,7 +130,11 @@ export function buildTurns(
   let waitingCommand: Extract<ChatItem, { kind: 'command' }> | null = null;
   /** An account switch marker whose continue message may follow. */
   // Asserted, like `turn`: the event flush below reassigns it.
-  let foldInto = null as { item: Extract<ChatItem, { kind: 'event' }>; digest: string } | null;
+  let foldInto = null as {
+    item: Extract<ChatItem, { kind: 'event' }>;
+    digest: string;
+    at: number;
+  } | null;
 
   const open = (role: ChatTurn['role'], first: ChatItem, at: string | null) => {
     turn = { id: first.id, role, at, items: [first] };
@@ -138,12 +162,13 @@ export function buildTurns(
       };
       open('divider', item, event.at);
       waitingCommand = null;
-      // Only a user record right after the switch marker can be its continue
-      // message: any later marker (a Resume, a native switch) ends the chance,
-      // so a message the owner typed then is never hidden.
+      // Only a user record right after a marker that sent a continue message
+      // can be that message: any later marker (an ordinary Resume, a native
+      // switch) ends the chance, so a message the owner typed then is never
+      // hidden. A Resume that sent the kept message carries its own digest.
       foldInto =
-        event.marker === 'account_switch' && event.continue_sha256
-          ? { item, digest: event.continue_sha256 }
+        (event.marker === 'account_switch' || event.marker === 'resumed') && event.continue_sha256
+          ? { item, digest: event.continue_sha256, at: time(event.at) }
           : null;
     }
   };
@@ -157,7 +182,12 @@ export function buildTurns(
         if (entry.role === 'user') {
           const marker = foldInto;
           foldInto = null;
-          if (marker && continueDigest(entry) === marker.digest) {
+          if (
+            marker &&
+            !own.has(entry.id) &&
+            at - marker.at <= CONTINUE_FOLD_WINDOW_MS &&
+            continueDigest(entry) === marker.digest
+          ) {
             marker.item.folded = entry;
             waitingCommand = null;
             break;

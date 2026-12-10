@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LastTurnState } from '@puddle/shared';
+import { sha256Hex, type LastTurnState } from '@puddle/shared';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import type { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
 import type { AccountSwitchEvent, NoticeEvent } from '../../../src/sessions/service.js';
@@ -161,6 +161,23 @@ describe('a switch whose target does not start', () => {
     await f.service.resume(session.id, { continuePending: true });
     expect(sent(2)).toBeUndefined();
     expect(launch).toHaveBeenCalledTimes(3);
+  });
+
+  // K5: Claude writes the kept message after this Resume's own `resumed`
+  // marker, so the marker names it by digest (never its text) for the chat to
+  // fold. An ordinary Resume names nothing, so the owner's own message after
+  // it still shows.
+  it("records the kept message's digest on the Resume that sends it, and none on the next", async () => {
+    const { f, session, exits, failSwitch } = await setup();
+    await failSwitch('  Continue. ');
+    await f.service.resume(session.id, { continuePending: true });
+    exits();
+    await f.service.resume(session.id, { continuePending: true });
+    const resumed = f.stores.events.list(session.id).filter(({ type }) => type === 'resumed');
+    expect(resumed).toHaveLength(2);
+    expect(resumed[0]!.payload).toMatchObject({ prompt_sha256: sha256Hex('Continue.') });
+    expect(resumed[1]!.payload).not.toHaveProperty('prompt_sha256');
+    expect(JSON.stringify(resumed)).not.toContain('Continue.');
   });
 
   it('consumes the message before launch intent, so a lost reply never sends it again', async () => {

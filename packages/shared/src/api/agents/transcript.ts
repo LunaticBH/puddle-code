@@ -417,7 +417,21 @@ export const transcriptEventSchema = z.discriminatedUnion('marker', [
       .regex(/^[0-9a-f]{64}$/)
       .optional(),
   }),
-  z.object({ id: count, at: z.string().max(L.timestampChars), marker: z.literal('resumed') }),
+  z.object({
+    id: count,
+    at: z.string().max(L.timestampChars),
+    marker: z.literal('resumed'),
+    /**
+     * The SHA-256 of the trimmed continue message this Resume sent (28.68),
+     * never its text: the message a failed switch kept. The chat folds the
+     * user record right after the marker into it, as for an account switch.
+     * Absent on an ordinary Resume, and from older daemons.
+     */
+    continue_sha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+  }),
 ]);
 export type TranscriptEvent = z.infer<typeof transcriptEventSchema>;
 

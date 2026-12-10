@@ -59,7 +59,9 @@ import '../../src/styles/app.css';
  * with one message sent from the chat still pending (28.67, K3): `update`
  * sets `account_switching`, `switched` records the account switch marker
  * with the continue message's digest and that message after it, and
- * `withdraw` takes the marker back, as the daemon does.
+ * `withdraw` takes the marker back, as the daemon does. `failedResume`
+ * records a failed switch and the Resume that sent its kept message (K5), and
+ * `typedLater` the owner's own "Continue." three minutes after a switch.
  */
 function ChatFixture({
   initial,
@@ -150,6 +152,23 @@ function ChatFixture({
         conversation.switched?.();
         changed();
       },
+      /**
+       * Records a failed switch to "Home" (its marker without the digest), then
+       * the Resume that sent the kept continue message, with the digest, then
+       * that message and Claude's reply, and hints (K5, 28.68).
+       */
+      failedResume: () => {
+        conversation.failedResume?.();
+        changed();
+      },
+      /**
+       * Records a switch to "Home" whose target wrote nothing, then the owner's
+       * own "Continue." typed three minutes later, and hints (K5).
+       */
+      typedLater: () => {
+        conversation.typedLater?.();
+        changed();
+      },
       /** Takes the switch's marker back, then hints (K3). */
       withdraw: () => {
         conversation.withdraw?.();
@@ -190,6 +209,10 @@ interface LongConversation {
   switched?(): void;
   /** Takes the newest account switch marker back (the switch conversation only). */
   withdraw?(): void;
+  /** A failed switch, then the Resume that sent its kept message (the switch conversation only). */
+  failedResume?(): void;
+  /** A switch, then the owner's own continue text much later (the switch conversation only). */
+  typedLater?(): void;
   requests: ChatPageQuery[];
 }
 
@@ -749,6 +772,55 @@ function holdSwitchConversation(): LongConversation {
     },
     withdraw: () => {
       events.pop();
+    },
+    failedResume: () => {
+      const line = entries.length;
+      events.push(
+        {
+          id: events.length + 1,
+          at: fixtureAt(line - 0.75),
+          marker: 'account_switch',
+          from: 'Work',
+          to: 'Home',
+        },
+        {
+          id: events.length + 2,
+          at: fixtureAt(line - 0.25),
+          marker: 'resumed',
+          continue_sha256: sha256Hex(SWITCH_PROMPT),
+        },
+      );
+      entries.push(
+        chatEntry.user(`wq${line}`, line, SWITCH_PROMPT),
+        chatEntry.assistant(
+          `wa${line + 1}`,
+          line + 1,
+          'Picking the module move up again.',
+          `msg-w${line + 1}`,
+        ),
+      );
+    },
+    typedLater: () => {
+      const line = entries.length;
+      events.push({
+        id: events.length + 1,
+        at: fixtureAt(line - 0.5),
+        marker: 'account_switch',
+        from: 'Work',
+        to: 'Home',
+        continue_sha256: sha256Hex(SWITCH_PROMPT),
+      });
+      // Three minutes after the marker: past the fold window, so it is the owner's.
+      entries.push(
+        chatEntry.user(`wq${line}`, line, SWITCH_PROMPT, { at: fixtureAt(line + 180) }),
+        chatEntry.assistant(
+          `wa${line + 1}`,
+          line + 1,
+          'Carrying on with the module move.',
+          `msg-w${line + 1}`,
+          { at: fixtureAt(line + 181) },
+        ),
+      );
     },
   };
 }

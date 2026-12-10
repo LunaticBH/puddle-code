@@ -22,7 +22,14 @@ import { browserScope } from '../../../lib/transport/browser-transport';
  * An account switch (F16, 28.67): a message that was pending when the switch
  * began, and still is when that switch's marker appears, never reached Claude
  * before the old owner stopped. It says so at once and offers its text back,
- * instead of turning overdue. It is never sent again by itself.
+ * instead of turning overdue. It is never sent again by itself. Only when no
+ * user record that could be it sits between its send and the marker (K5): an
+ * unmatched record may be this message in another form (R16), so the message
+ * then follows the overdue path, which never claims it was not delivered.
+ *
+ * The ids of user entries this window's messages matched are kept (bounded),
+ * so the chat never takes a message the owner sent from here for Puddle's own
+ * continue message (`turns.ts`).
  */
 
 export const PENDING_LIMITS = Object.freeze({
@@ -34,6 +41,8 @@ export const PENDING_LIMITS = Object.freeze({
   seenIds: 32,
   /** How long after Claude waits again a message may stay unseen. */
   overdueMs: 30_000,
+  /** Ids of user entries this window's messages matched, newest kept. */
+  ownIds: 32,
 });
 
 const pendingSchema = z.object({
@@ -248,6 +257,10 @@ export function observeSwitches(
   pending: readonly PendingMessage[],
   events: readonly TranscriptEvent[],
   switching: boolean,
+  /** The entries shown: a user record among them may be the message (K5). */
+  entries: readonly TranscriptEntry[],
+  /** User entries this window's messages matched, which are not this one. */
+  own: ReadonlySet<string> = NO_IDS,
 ): PendingMessage[] {
   const latest = timeOf(newestSwitch(events));
   return pending.map((input) => {
@@ -257,7 +270,38 @@ export function observeSwitches(
     const shown = timeOf(message.switchedAt ?? null);
     if ((baseline !== null && latest <= baseline) || (shown !== null && latest <= shown))
       return message;
+    if (unexplainedBefore(message, latest, entries, own)) return message;
     return { ...message, moved: true };
+  });
+}
+
+const NO_IDS: ReadonlySet<string> = new Set();
+
+/**
+ * Whether a user record the page could not match sits after the message's
+ * send and no later than the switch's marker (K5). Claude may have written
+ * the message in another form (a paste placeholder, a command), so the page
+ * cannot say it was not delivered. A record without a time cannot be placed
+ * and counts, which is the safe side.
+ */
+function unexplainedBefore(
+  message: PendingMessage,
+  marker: number,
+  entries: readonly TranscriptEntry[],
+  own: ReadonlySet<string>,
+): boolean {
+  const baseline = timeOf(message.baselineAt);
+  return entries.some((entry) => {
+    const typed =
+      (entry.kind === 'message' && entry.role === 'user' && entry.branch !== true) ||
+      (entry.kind === 'command' && entry.name !== null);
+    if (!typed || own.has(entry.id) || message.seen.includes(entry.id)) return false;
+    const at = timeOf(entry.at);
+    if (at === null) return true;
+    if (at > marker) return false;
+    // Strictly newer: the newest record at the send was there before it. A
+    // second record in that very millisecond is not told apart.
+    return baseline === null || at > baseline;
   });
 }
 
@@ -272,8 +316,8 @@ const waits = (status: SessionStatus) =>
 export function matchPending(
   pending: readonly PendingMessage[],
   entries: readonly TranscriptEntry[],
-): { pending: PendingMessage[]; matched: string[] } {
-  if (pending.length === 0) return { pending: [], matched: [] };
+): { pending: PendingMessage[]; matched: string[]; entries: string[] } {
+  if (pending.length === 0) return { pending: [], matched: [], entries: [] };
   const claimed = new Set<string>();
   const kept: PendingMessage[] = [];
   const matched: string[] = [];
@@ -293,7 +337,62 @@ export function matchPending(
       matched.push(message.id);
     } else kept.push(message);
   }
-  return { pending: kept, matched };
+  return { pending: kept, matched, entries: [...claimed] };
+}
+
+/**
+ * The user entries this window sent: the ids it remembered (`rememberOwn`)
+ * and those its pending messages match now, before that match is stored, so
+ * no render folds a record this window sent even once.
+ */
+export function ownEntries(
+  remembered: readonly string[],
+  pending: readonly PendingMessage[],
+  entries: readonly TranscriptEntry[],
+): ReadonlySet<string> {
+  const now = matchPending(pending, entries).entries;
+  if (remembered.length === 0 && now.length === 0) return NO_IDS;
+  return new Set([...remembered, ...now]);
+}
+
+/** Adds matched entry ids to the remembered ones, keeping the newest `ownIds`. */
+export function rememberOwn(
+  remembered: readonly string[],
+  ids: readonly string[],
+): readonly string[] {
+  const added = ids.filter((id) => !remembered.includes(id));
+  if (added.length === 0) return remembered;
+  return [...remembered, ...added].slice(-PENDING_LIMITS.ownIds);
+}
+
+const ownListSchema = z.array(z.string().max(256)).max(PENDING_LIMITS.ownIds);
+
+export function ownKey(session: string, term: string): string {
+  return browserScope(`puddle.chat.own:${session}:${term}`);
+}
+
+export function loadOwn(key: string, storage: () => Storage = sessionStore): string[] {
+  try {
+    const raw = storage().getItem(key);
+    if (raw === null) return [];
+    const parsed = ownListSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
+export function storeOwn(
+  key: string,
+  ids: readonly string[],
+  storage: () => Storage = sessionStore,
+): void {
+  try {
+    if (ids.length > 0) storage().setItem(key, JSON.stringify(ids));
+    else storage().removeItem(key);
+  } catch {
+    /* Only a later reload forgets them, and the fold window still holds. */
+  }
 }
 
 /**

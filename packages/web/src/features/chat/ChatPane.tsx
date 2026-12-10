@@ -26,7 +26,8 @@ import {
   type InnerAnchor,
 } from './scroll-anchor';
 import { chatPositionOf, itemCursors, readChatView, saveChatView } from './view-state';
-import { useChatComposer } from './composer/use-chat-composer';
+import { CHAT_TERM, useChatComposer } from './composer/use-chat-composer';
+import { useOwnEntries } from './composer/use-pending';
 import { ChatComposer } from './composer/ChatComposer';
 import { useAttachmentDrop } from './attachments/use-attachment-drop';
 import { PendingMessages } from './composer/PendingMessages';
@@ -122,9 +123,11 @@ export function ChatPane({
     const text = next.text;
     if (text !== null) setAnnouncement((current) => ({ text, count: current.count + 1 }));
   }, [snapshot]);
+  // Messages sent from this window never fold into a continue marker (K5).
+  const own = useOwnEntries(session.id, CHAT_TERM, snapshot.entries);
   const turns = useMemo(
-    () => buildTurns(snapshot.entries, snapshot.events),
-    [snapshot.entries, snapshot.events],
+    () => buildTurns(snapshot.entries, snapshot.events, own),
+    [snapshot.entries, snapshot.events, own],
   );
   const cursors = useMemo(() => itemCursors(turns), [turns]);
   // Subagent conversations inside their calls pull when this one moves on (C18).

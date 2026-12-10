@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.67 for an account switch in progress and its continue digest', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 67 });
+  it('declares protocol 28.68 for the continue digest on a Resume that sends a kept message', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 68 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

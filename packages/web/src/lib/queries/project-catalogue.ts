@@ -9,6 +9,7 @@ import {
 } from '@puddle/shared';
 import { orderByDrag } from '../../features/workspace/sessions/session-order';
 import { loadOrderedProjects } from '../../features/mobile/project-order';
+import { shownStatus } from '../../features/workspace/sessions/shown-status';
 
 export interface ProjectCatalogueView {
   projects: Project[];
@@ -81,12 +82,10 @@ export async function loadProjectCatalogue(
         const count = counts[session.project_id];
         if (!count || session.status === 'archived') continue;
         count.total++;
-        if (
-          session.status === 'running' ||
-          session.status === 'waiting_input' ||
-          session.status === 'interrupted'
-        )
-          count[session.status]++;
+        // The status a switching session shows (28.67), as its glyph does.
+        const shown = shownStatus(session);
+        if (shown === 'running' || shown === 'waiting_input' || shown === 'interrupted')
+          count[shown]++;
       }
       update({ counts });
     }),

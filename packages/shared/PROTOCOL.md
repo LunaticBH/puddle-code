@@ -74,6 +74,19 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.68** adds an optional `continue_sha256` to the `resumed` marker of
+`transcriptEventSchema`, the lowercase SHA-256 hex digest of the trimmed continue message, never
+its text. Only the explicit Resume that sends the continue message a failed switch kept sets it.
+The daemon records `resumed` after that launch, before Claude writes the message, so the chat
+folds the first user record after the marker into it, as it does for the account switch marker.
+An ordinary Resume carries none, so a message the owner types after it still shows as his. The
+digest travels only on the transcript page, which the connector does not allow and which a
+remote lease never reads, so no phone receives it. Every reader of the page parses the event
+with a plain `z.object` that strips unknown keys: an older page reads the marker without the
+field and shows the message as a bubble, as before, and a newer page reads its absence from an
+older daemon the same way. The connector policy and profile filter need no change. No runtime,
+database or remote-framing version changes.
+
 Application **28.67** adds three optional fields for an account switch that should look as if it
 never happened. `sessionSchema` and the WS `status` message gain `account_switching`, a session
 status: present only while a switch by hand or by automatic continue runs, from its decision

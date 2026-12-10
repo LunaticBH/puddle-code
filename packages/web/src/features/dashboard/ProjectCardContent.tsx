@@ -4,6 +4,7 @@ import {
   appearanceColourStyle,
 } from '../../lib/appearance/appearance-colours';
 import { cn } from '../../lib/utils';
+import { countShown } from '../workspace/sessions/shown-status';
 
 /** Shared by the desktop dashboard and the host-grouped remote dashboard. */
 export const projectCardSurface =
@@ -43,8 +44,7 @@ export function ProjectCardContent({
       <div className="mt-3 flex flex-wrap items-center gap-3 text-2xs text-fg-muted tabular-nums">
         <span>{total === undefined ? '…' : `${total} session${total === 1 ? '' : 's'}`}</span>
         {COUNTED.map(({ status, colour }) => {
-          const count =
-            counts?.[status] ?? active?.filter((session) => session.status === status).length ?? 0;
+          const count = counts?.[status] ?? (active ? countShown(active, status) : 0);
           return count > 0 ? (
             <span key={status} className="flex items-center gap-1">
               <span className={`size-1.5 rounded-full ${colour}`} />

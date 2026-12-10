@@ -16,7 +16,8 @@ import { usePendingMessages } from './use-pending';
 import { useChatAttachments } from '../attachments/use-attachments';
 
 /** The agent's main terminal, the one Claude's TUI runs in. */
-const TERM = 'agent';
+export const CHAT_TERM = 'agent';
+const TERM = CHAT_TERM;
 /**
  * The key that interrupts Claude's turn: ESC, as the Claude adapter's own
  * interrupt sends it (`daemon/src/agents/claude-code/control.ts`). The chat

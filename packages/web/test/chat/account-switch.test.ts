@@ -329,6 +329,8 @@ describe('a withdrawn account switch marker', () => {
 });
 
 describe('a message the switch overtook (F16)', () => {
+  /** The entries shown at the send, unchanged since. */
+  const SHOWN = [e.user('u1', 1, 'Fix the build')];
   const sent = () =>
     createPending({
       id: 'p1',
@@ -345,14 +347,24 @@ describe('a message the switch overtook (F16)', () => {
     const message = sent();
     expect(message.switchedAt).toBe(fixtureAt(0.5));
     // The switch began while it was pending: the window saw account_switching.
-    const waiting = observeSwitches(observeStatus([message], 'waiting_input', NOW), [], true);
+    const waiting = observeSwitches(
+      observeStatus([message], 'waiting_input', NOW),
+      [],
+      true,
+      SHOWN,
+    );
     expect(waiting[0]!.overtaken).toBe(true);
     expect(nextOverdue(waiting, NOW)).toBe(NOW + 30_000);
     // The marker shown at the send, and one older than the newest record, decide nothing.
-    expect(observeSwitches(waiting, [switchEvent({ id: 1, at: fixtureAt(0.5) })], false)[0]).toBe(
-      waiting[0],
+    expect(
+      observeSwitches(waiting, [switchEvent({ id: 1, at: fixtureAt(0.5) })], false, SHOWN)[0],
+    ).toBe(waiting[0]);
+    const moved = observeSwitches(
+      waiting,
+      [switchEvent({ id: 3, at: fixtureAt(2) })],
+      false,
+      SHOWN,
     );
-    const moved = observeSwitches(waiting, [switchEvent({ id: 3, at: fixtureAt(2) })], false);
     expect(pendingState(moved[0]!, NOW)).toBe('moved');
     expect(PENDING_TEXT.moved).toBe('Not delivered before the move. Send again?');
     expect(nextOverdue(moved, NOW)).toBeNull();
@@ -363,11 +375,12 @@ describe('a message the switch overtook (F16)', () => {
 
   it('ignores other markers', () => {
     const message = sent();
-    const overtaken = observeSwitches([message], [], true);
+    const overtaken = observeSwitches([message], [], true, SHOWN);
     const kept = observeSwitches(
       overtaken,
       [{ id: 4, at: fixtureAt(3), marker: 'resumed' }],
       false,
+      SHOWN,
     );
     expect(kept[0]).toBe(overtaken[0]);
   });
@@ -378,7 +391,12 @@ describe('a message the switch overtook (F16)', () => {
   // never offered back, so a click cannot make Claude receive it twice.
   it('is not offered back when it was sent after the switch ended', () => {
     const message = sent();
-    const later = observeSwitches([message], [switchEvent({ id: 3, at: fixtureAt(2) })], false);
+    const later = observeSwitches(
+      [message],
+      [switchEvent({ id: 3, at: fixtureAt(2) })],
+      false,
+      SHOWN,
+    );
     expect(later[0]).toBe(message);
     expect(pendingState(later[0]!, NOW)).not.toBe('moved');
     expect(matchPending(later, [e.user('u9', 9, 'And the tests')]).matched).toEqual(['p1']);

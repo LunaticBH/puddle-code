@@ -979,3 +979,11 @@ Taken 2026-12-05.
 
 - The K4 brief allowed no new timer beyond the switch watch's window. The hold kept through the model fallback's launch had none, so a second launch that ran and never waited for input kept the chat shown as moving, with Send blocked, until some later event. The switch watch now sets one timer per fallback launch, at that launch's two-minute window, which ends its watch and the hold and announces it. It runs only during that window and is cancelled at every other end.
 - The notice that a switch may not have started is given only when the running launch can be the fallback's own. A Resume by the owner that started the session first is not reported over.
+
+2026-12-10, K5 (faults between the switch fixes, page side):
+
+- The K3 review note above, that a Resume's own marker is enough, did not hold for the Resume that sends a failed switch's kept message: Claude writes that message after the marker, so it showed as the owner's. That Resume now records the message's digest on its `resumed` event (protocol 28.68), and the chat folds the message there. An ordinary Resume carries none.
+- The fold also never takes a message this window sent itself, nor one written more than two minutes after its marker. A second window whose owner types exactly the continue message within two minutes of a switch whose target wrote nothing can still see it folded. It is never lost: the marker's tooltip quotes it.
+- "Not delivered before the move" is said only when no user record the page could not match sits between the send and the marker. Otherwise the message turns overdue as before. F16 assumed an unmatched message was undelivered.
+- The window title's count, the tab title's status and the dashboard's counts read the shown status. The host's catalogue aggregate still counts the stored status, so a refresh during a switch for another reason shows the old owner's stop.
+- At the oldest edge of a loaded page, a continue message whose marker falls just before the page shows as a bubble until the older page loads. Fixing it needs the page to carry an event before its first entry, a daemon query change, so it stays a known limit.

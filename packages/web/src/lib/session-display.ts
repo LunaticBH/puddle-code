@@ -1,5 +1,6 @@
 import type { Session } from '@puddle/shared';
 import { DEFAULT_TAB_TITLE_TEMPLATE } from '@puddle/shared';
+import { shownStatus } from '../features/workspace/sessions/shown-status';
 
 /** The fields a tab-title template can draw on. A full `Session` satisfies it. */
 export type TitleSession = Pick<
@@ -12,7 +13,8 @@ export type TitleSession = Pick<
   | 'worktree_path'
   | 'status'
   | 'agent_type'
->;
+> &
+  Partial<Pick<Session, 'account_switching'>>;
 
 /**
  * A session's resolved display name: the user's rename override if set, else the
@@ -43,7 +45,8 @@ function variables(session: TitleSession): Record<string, string> {
     branch: session.branch,
     cwd: basename(session.worktree_path),
     id: session.id.slice(0, 8),
-    status: session.status,
+    // The status a switching session shows (28.67), not the old owner's stop.
+    status: shownStatus(session),
     agent: session.agent_type ?? '',
   };
 }

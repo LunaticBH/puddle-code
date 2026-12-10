@@ -433,7 +433,9 @@
 // 28.67: an account switch in progress, as optional `account_switching` on session rows and
 // status messages, optional `continue_sha256` on the chat's account switch marker, and optional
 // `auto_continue_reason` on the notice of a limit automatic continue did not move.
-export const PROTOCOL_VERSION = { major: 28, minor: 67 } as const;
+// 28.68: optional `continue_sha256` on the chat's `resumed` marker, set by a Resume that sent
+// the continue message a failed switch kept.
+export const PROTOCOL_VERSION = { major: 28, minor: 68 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

@@ -22,7 +22,8 @@ import { browserTransport } from '../../lib/transport/browser-transport';
 import { remotePushReady } from '../../lib/notifications/remote-notification-status';
 import { api } from '../../lib/transport/api';
 import { fetchAllSessions, hostLabel, useHostInfo } from '../../lib/queries/queries';
-import { wsManager } from '../../lib/transport/ws';
+import { wsManager, type StatusEvent } from '../../lib/transport/ws';
+import { shownStatus } from '../workspace/sessions/shown-status';
 import { claimWindowNotification } from '../windows/effects/notifications';
 import { openNativeNotification } from '../windows/navigation/notification';
 import { toastError } from '../../lib/transport/errors';
@@ -52,6 +53,24 @@ export function decideNotification(args: {
       (args.prefs.when_focused || !args.sessionFocused),
     sound: args.prefs.sound,
   };
+}
+
+/**
+ * Follows the sessions that wait for input, behind the window title's count,
+ * and says whether this status event made the session start waiting. During
+ * an account switch the session keeps the status it showed at the decision
+ * (28.67, `shownStatus`), so the count does not drop through the old owner's
+ * stop and the new one's start.
+ */
+export function followWaiting(
+  waiting: Set<string>,
+  event: Pick<StatusEvent, 'session' | 'status' | 'account_switching'>,
+): boolean {
+  const wasWaiting = waiting.has(event.session);
+  const shown = shownStatus(event);
+  if (shown === 'waiting_input') waiting.add(event.session);
+  else waiting.delete(event.session);
+  return shown === 'waiting_input' && !wasWaiting;
 }
 
 /** Find a session across every cached list (same sweep as useStatusCacheSync). */
@@ -257,11 +276,9 @@ export function useAgentNotifications(
       void deliver(event);
     });
     const off = wsManager.onStatus((event) => {
-      const wasWaiting = waiting.has(event.session);
-      if (event.status === 'waiting_input') waiting.add(event.session);
-      else waiting.delete(event.session);
+      const began = followWaiting(waiting, event);
       setWaitingCount(waiting.size);
-      if (event.status !== 'waiting_input' || wasWaiting) return;
+      if (!began) return;
       // Older daemons have only status events; current ones explicitly report
       // notifications, including terminal agents and unrequested process exits.
       void qc

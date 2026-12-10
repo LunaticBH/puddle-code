@@ -18,7 +18,7 @@ import type {
   SessionRuntimeInspection,
   SessionStatus,
 } from '@puddle/shared';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -1298,9 +1298,18 @@ export class SessionService extends EventEmitter {
       takesContinue: continuePending,
       ...(pending === null ? {} : { pendingContinue: pending }),
     });
+    // A Resume that sent a kept continue message names it by digest, never its
+    // text (28.68): Claude writes the message after this marker, so the chat
+    // folds it here, as it does for the switch's own marker. resumeSpawn took
+    // the message at its guard, or threw. An ordinary Resume names nothing, so
+    // a message the owner types after it always shows as his.
+    const continued = pending?.trim();
     this.deps.events.record(id, 'resumed', {
       was_interrupted: wasInterrupted,
       skip_permissions: skip,
+      ...(continued
+        ? { prompt_sha256: createHash('sha256').update(continued, 'utf8').digest('hex') }
+        : {}),
     });
     this.deps.onboarding.watch(id, project.repo_id, session.worktree_path);
     return this.get(id);

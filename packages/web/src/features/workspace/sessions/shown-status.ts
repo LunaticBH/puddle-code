@@ -11,3 +11,13 @@ export function shownStatus(
 ): SessionStatus {
   return session.account_switching ?? session.status;
 }
+
+/** How many sessions show `status`, for the dashboard's project cards. */
+export function countShown(
+  sessions: readonly (Pick<Session, 'status'> & Partial<Pick<Session, 'account_switching'>>)[],
+  status: SessionStatus,
+): number {
+  let count = 0;
+  for (const session of sessions) if (shownStatus(session) === status) count++;
+  return count;
+}

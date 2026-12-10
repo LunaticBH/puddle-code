@@ -8,7 +8,9 @@ import { chromium } from '@playwright/test';
 // switch runs the chat keeps its line, offers no Resume and no "Not running", Send waits with the
 // draft kept, and the limit banner says the chat is moving with no button. After the switch the
 // marker names "Home", the continue message is folded into it (no bubble), and the pending message
-// is offered back at once. A refused switch's banner says why and offers Continue on. Synthetic
+// is offered back at once. A refused switch's banner says why and offers Continue on. After a
+// failed switch, the Resume that sent the kept "Continue." folds it into its own marker (K5,
+// 28.68), and the owner's own "Continue." typed three minutes after a switch shows as his. Synthetic
 // data only. Runs in light and dark. Set SCREENSHOT_DIR to keep a picture of each state per theme.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
@@ -132,7 +134,50 @@ try {
     await shot(refused.page, `switch-refused-${theme}`);
     assert.deepEqual(refused.errors, []);
     await refused.context.close();
-    console.log(`chat switch ${theme}: moving banner, folded marker, message offered back, reason`);
+
+    // K5: a failed switch kept "Continue.", and the Resume that sent it carries its digest. The
+    // message folds into the Resume marker: the marker lines show, and no bubble.
+    const resumed = await open(theme);
+    await resumed.call('failedResume');
+    const resumedMarker = resumed.page.locator('[data-chat-marker="resumed"]');
+    await resumedMarker.waitFor();
+    await resumed.page.getByText('Picking the module move up again.').waitFor();
+    assert.equal(
+      (await resumed.page.locator('[data-chat-marker="account"]').textContent()).trim(),
+      'Moved from Work to Home',
+    );
+    assert.equal((await resumedMarker.textContent()).trim(), 'Resumed');
+    assert.match(await resumedMarker.getAttribute('title'), /Puddle sent “Continue\.”/);
+    const resumedUsers = await resumed.page
+      .locator('[data-chat-turn-role="user"]')
+      .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
+    assert.ok(
+      resumedUsers.every((text) => !text.includes('Continue.')),
+      'The kept message the Resume sent is not shown as the owner',
+    );
+    await shot(resumed.page, `switch-resumed-${theme}`);
+    assert.deepEqual(resumed.errors, []);
+    await resumed.context.close();
+
+    // K5: the owner's own "Continue.", typed three minutes after a switch whose target wrote
+    // nothing, shows as his bubble. The marker keeps its plain wording.
+    const typed = await open(theme);
+    await typed.call('typedLater');
+    await typed.page.getByText('Carrying on with the module move.').waitFor();
+    const typedMarker = typed.page.locator('[data-chat-marker="account"]');
+    assert.equal((await typedMarker.textContent()).trim(), 'Moved from Work to Home');
+    assert.doesNotMatch((await typedMarker.getAttribute('title')) ?? '', /Puddle sent/);
+    const typedUsers = await typed.page
+      .locator('[data-chat-turn-role="user"]')
+      .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
+    assert.equal(typedUsers.filter((text) => text.includes('Continue.')).length, 1);
+    await shot(typed.page, `switch-typed-${theme}`);
+    assert.deepEqual(typed.errors, []);
+    await typed.context.close();
+    console.log(
+      `chat switch ${theme}: moving banner, folded marker, message offered back, reason, ` +
+        'Resume folds its kept message, typed Continue shows',
+    );
   }
 } finally {
   await browser.close();

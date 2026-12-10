@@ -18,7 +18,7 @@ export interface MarkerView {
   text: string;
   /** When it happened, for the tooltip, or null when the transcript gave no time. */
   at: string | null;
-  /** More for the tooltip: the continue message a switch sent (28.67). */
+  /** More for the tooltip: the continue message a switch (28.67) or a Resume (28.68) sent. */
   detail?: string;
 }
 
@@ -72,7 +72,13 @@ export function markerView(item: ChatItem): MarkerView | null {
       detail: foldedDetail(item.folded),
     };
   if (item.kind === 'event')
-    return { glyph: eventGlyph(item.event), text: eventText(item.event), at: item.event.at };
+    return {
+      glyph: eventGlyph(item.event),
+      text: eventText(item.event),
+      at: item.event.at,
+      // A Resume that sent the kept continue message (28.68) quotes it.
+      ...(item.folded ? { detail: foldedDetail(item.folded) } : {}),
+    };
   if (item.kind === 'marker' && item.entry.marker === 'compaction')
     return { glyph: 'compaction', text: 'Conversation compacted', at: item.entry.at };
   if (item.kind === 'marker' && item.entry.marker === 'compact_summary')
