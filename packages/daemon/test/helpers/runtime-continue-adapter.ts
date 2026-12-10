@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { atomicPrivateJson, privateDirectory } from '@puddle/shared/node';
 import type { AgentAdapter, LifecycleLaunchContext } from '../../src/agents/adapter.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { claudeChatTranscript } from '../../src/agents/claude-code/transcript/hooks.js';
 import { runtimeTestAdapter } from './runtime-test-adapter.js';
 import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
 
@@ -53,7 +54,9 @@ async function prepare(context: LifecycleLaunchContext) {
  * daemon's `ConversationShare`, and nothing copies a conversation between them.
  * Login and usage are Claude's own checks (`claude auth status`, `claude -p
  * /usage`), so a test answers them with a fake `claude` on the daemon's PATH.
- * A failed turn is classified with Claude's `limitFailure` patterns.
+ * A failed turn is classified with Claude's `limitFailure` patterns, and a
+ * transcript a test writes in Claude's own format is read with Claude's chat
+ * transcript hooks (the fixture's first line says nothing about a turn).
  */
 export const runtimeContinueTestAdapter: AgentAdapter = {
   ...runtimeMigrationTestAdapter,
@@ -68,6 +71,7 @@ export const runtimeContinueTestAdapter: AgentAdapter = {
   checkLoggedIn: (account) => claudeCode.checkLoggedIn!(account),
   subscriptionUsage: (account) => claudeCode.subscriptionUsage!(account),
   hasConversation: (ref, account) => existsSync(continueTranscript(account.config_dir, ref)),
+  chatTranscript: claudeChatTranscript,
   migrateSession: undefined,
   conversationShare: {
     storeParent: (account) => storeParent(account.config_dir),

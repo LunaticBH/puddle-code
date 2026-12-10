@@ -9,6 +9,7 @@ import { resolvePaths } from '../../../src/paths.js';
 import { readRuntimeJson, runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
 import { waitFor } from '../../helpers/daemon-fixtures.js';
 import { assertFakeExecutable, writeFakeExecutable } from '../../helpers/fake-executable.js';
+import { ClaudeTranscriptBuilder, textBlock } from '../../helpers/claude-transcript.js';
 import { CONTINUE_STORE_KEY, continueTranscript } from '../../helpers/runtime-continue-adapter.js';
 import {
   liveMigration,
@@ -404,18 +405,24 @@ it('records the limit and leaves the session alone while auto-continue is off', 
 }, 90_000);
 
 /**
- * K1: a switch by hand through the route, with auto-continue off. At a limit
- * the daemon sends the profile's continue message, exactly as automatic
- * continue does. After a turn that finished cleanly it sends nothing. The
- * fixture's transcript is not a chat transcript, so only the limit decides.
+ * K1: a switch by hand through the route, with auto-continue off. The daemon
+ * reads the conversation's last turn from a synthetic transcript in Claude's
+ * own format, through Claude's chat transcript hooks:
+ *
+ * - `limit`: the turn failed at the limit (hook) and the transcript holds
+ *   nothing that says, so the limit decides and the message is sent.
+ * - `unanswered`: no limit, and the transcript ends on an API error row after
+ *   the owner's message, so the message is sent.
+ * - `settled`: no limit, and the transcript ends on a reply, so nothing is sent.
  */
-async function switchesByHand(atLimit: boolean) {
+async function switchesByHand(kind: 'limit' | 'unanswered' | 'settled') {
+  const sends = kind !== 'settled';
   await liveMigration(
     async (h) => {
-      const { f, fetchJson, request, target, session } = h;
+      const { f, fetchJson, request, source, target, session } = h;
       expectFakeClaudeFirst(f.home);
       const original = f.runtimes.ownerOf(session.id)!;
-      if (atLimit) {
+      if (kind === 'limit') {
         await failTurnAtLimit(h);
         // Auto-continue is off: it records the limit as decided and does nothing.
         await waitFor(() => attempts(h).length > 0, 30_000);
@@ -423,6 +430,20 @@ async function switchesByHand(atLimit: boolean) {
         await waitFor(() => !!f.sessions.get(session.id).limit_reached_at, 10_000);
       } else await nativeTurn(h, { event: 'turn_complete' });
       await waitFor(() => f.sessions.get(session.id).status !== 'running', 10_000);
+
+      // The conversation as Claude would leave it, in the shared store.
+      const chat = new ClaudeTranscriptBuilder(session.id);
+      if (kind === 'limit') chat.housekeeping('custom-title', { customTitle: 'Fixture' });
+      else {
+        chat.user('Fix the build');
+        if (kind === 'unanswered')
+          chat.assistant([textBlock('Usage limit reached.')], {
+            stopReason: 'stop_sequence',
+            extra: { isApiErrorMessage: true },
+          });
+        else chat.assistant([textBlock('Fixed and pushed.')]);
+      }
+      await chat.write(continueTranscript(source.config_dir, session.id));
 
       const preflight = await fetchJson(`/api/sessions/${session.id}/migrate/preflight`);
       expect(preflight.ok, JSON.stringify(preflight.value)).toBe(true);
@@ -434,14 +455,14 @@ async function switchesByHand(atLimit: boolean) {
       expect(f.sessions.get(session.id).account_id).toBe(target.id);
       await waitFor(() => f.runtimes.ownerOf(session.id)?.runtime_id !== original.runtime_id);
       const replacement = f.runtimes.ownerOf(session.id)!;
-      const expected = atLimit ? ['--resume', session.id, 'Continue.'] : ['--resume', session.id];
+      const expected = sends ? ['--resume', session.id, 'Continue.'] : ['--resume', session.id];
       const provider = (
         readRuntimeJson(join(runtimeDirectory(f.home, replacement.runtime_id), 'launch.json')) as {
           provider: Record<string, unknown>;
         }
       ).provider;
       expect(provider).toMatchObject({ config_dir: target.config_dir, resume_ref: session.id });
-      expect(provider.prompt).toBe(atLimit ? 'Continue.' : undefined);
+      expect(provider.prompt).toBe(sends ? 'Continue.' : undefined);
       await waitFor(() => existsSync(join(target.config_dir, `${session.id}.launch-args.json`)));
       expect(readRuntimeJson(join(target.config_dir, `${session.id}.launch-args.json`))).toEqual({
         args: expected,
@@ -460,9 +481,13 @@ async function switchesByHand(atLimit: boolean) {
 }
 
 it('continues the turn a limit interrupted when the session is moved by hand', async () => {
-  await switchesByHand(true);
+  await switchesByHand('limit');
+}, 90_000);
+
+it('continues a turn the transcript shows unanswered when the session is moved by hand', async () => {
+  await switchesByHand('unanswered');
 }, 90_000);
 
 it('sends nothing when a session whose last turn finished is moved by hand', async () => {
-  await switchesByHand(false);
+  await switchesByHand('settled');
 }, 90_000);
