@@ -961,3 +961,9 @@ Taken 2026-12-05.
 - A switch stops the first owner, which clears its attention and limit, so a held limit alert would have vanished when the switch failed after its stop. The held alerts are also kept in daemon memory and told once from there.
 - The `migrated` event is now recorded before the target's launch, so the chat's marker precedes the first record the target writes. A switch that ends back on the source records `migration_withdrawn` instead of deleting the audit row.
 - The chat folds the continue message by digest, never by text on the wire. It relies on Claude Code writing the positional prompt unchanged as its first user record after `--resume`, which has not been seen on a real account.
+
+2026-12-10, K3 review fixes:
+
+- An undecided limit no longer holds its notification until it turns stale. It is held only while automatic continue still lists that exact limit as its own to decide, and only until 30 seconds before the five-minute freshness rule. A turn still wrapping up then gets the plain alert, as before K3. A switch in progress still holds it to the end.
+- The continue message folds only when it directly follows the switch marker. A later Resume or native switch marker, or a reply from Claude, ends the chance. The daemon does not withdraw the digest when a target ends at once: a Resume records its own marker, which is enough.
+- A pending message is offered back only when the window saw the switch begin while it was pending. A message sent after the switch ended is never offered back, even when the marker arrives after the send.

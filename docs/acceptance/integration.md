@@ -611,6 +611,18 @@ Assumed about Claude Code 2.1.303, never seen on a real account: the first user 
 
 Not tested: a real switch on a real account, the phone's push notification on a real device, a daemon restart during a switch through a real daemon (the state is in memory and covered through the session service only), a connector before 28.67 (it strips the new fields on the way to a phone), a window opened after a refusal (it shows the ordinary banner by design), and the Windows e2e archives, which were not rebuilt since no e2e file covers switching.
 
+### K3 review fixes
+
+Three findings, all real, each fixed with a test that failed first.
+
+- A held limit alert was held for limits automatic continue would never decide, and for a turn still wrapping up past five minutes, then dropped as stale with no alert at all. An undecided limit now holds it only while `AutoContinueStore.isPending` lists that exact limit, and only until 30 seconds before the freshness rule, then it goes out plain as before K3. An expired decision on a held alert sends it at once while fresh. `limit-alert.test.ts` (17): the ineligible limit and the near-stale wrap-up failed first (nothing was sent), the expired case passed before and is now pinned.
+- The continue-message fold could hide the owner's own "Continue." typed after a Resume, when the target had ended before Claude wrote the message. Any later marker and any reply or tool call from Claude now end the chance to fold. `account-switch.test.ts` failed first on that case. The daemon does not withdraw the digest on a failed target: a Resume records its own `resumed` marker, which is enough.
+- A message sent to the new owner before the page fetched the switch marker was offered back as "Not delivered before the move", and a click would have sent it twice. A pending message is now marked overtaken only when the window sees `account_switching` while it is pending (Send waits during a switch), and only such a message is offered back. A window that never saw the switch begin lets it turn overdue after 30 s, as before. Two cases failed first.
+
+Run: on Windows `pnpm typecheck` and `pnpm lint` exit 0 (daemon gate list 392 files), the 26 gate-listed migration, notifier and ws daemon files 353 passed, the 26 chat and composer web files plus `ws-manager.test.ts` 317 passed. On Linux typecheck and lint exit 0, 25 daemon files (limit alert, every migration file, ws account switch, transcript service) 366 passed and 5 skipped, the same 27 web files 317 passed. Browser, headless in WSL, both themes: `chat-switch.mjs` (moving banner with no button, one "Continued on Home" marker and no bubble, the overtaken message offered back, the refused banner with its reason, screenshots looked at), `chat-markers`, `chat-composer`, `chat-phone`, `chat-window`, `perf-dialogs`, `perf-focus`, `shutdown` passed, and `perf-popups` last: medians mount/settle Settings 61/108, New agent 31/95, Layouts 18/100, host menu 23/104 ms.
+
+Not tested: a real switch on a real account, a page that never saw the switch begin (covered only by the unit case), and the near-stale delivery through a real daemon clock (the test injects the lateness).
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
