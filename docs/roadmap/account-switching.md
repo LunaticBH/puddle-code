@@ -974,3 +974,8 @@ Taken 2026-12-05.
 - A failed switch's marker keeps the move but loses its continue digest: the daemon drops it when `switch_failed` names the marker. The K3 note above holds for a Resume, but a failed target that wrote the message is now shown plainly.
 - A later switch by hand counts a continue message a failed switch kept as an unanswered turn when the transcript cannot say. K2 said a later switch drops it.
 - After the model fallback's launch failed, the message is kept only when the session provably did not start again.
+
+2026-12-10, K4 review fixes:
+
+- The K4 brief allowed no new timer beyond the switch watch's window. The hold kept through the model fallback's launch had none, so a second launch that ran and never waited for input kept the chat shown as moving, with Send blocked, until some later event. The switch watch now sets one timer per fallback launch, at that launch's two-minute window, which ends its watch and the hold and announces it. It runs only during that window and is cancelled at every other end.
+- The notice that a switch may not have started is given only when the running launch can be the fallback's own. A Resume by the owner that started the session first is not reported over.

@@ -346,8 +346,15 @@ export class SessionService extends EventEmitter {
         // The switch stays shown until this launch's verdict (K4).
         if (watched && this.switchHold.relaunching(sessionId, this.switching.get(sessionId)))
           this.announceHeld(sessionId);
+        // Whether this launch reached the launcher's guard: before it, nothing
+        // can have recorded intent, so a session running afterwards was started
+        // by the owner's own Resume (K4 review). Marking changes no behaviour.
+        let reached = false;
+        const mark = () => void (reached = true);
         const launch = this.lifecycleAdmission.run(() =>
-          this.lifecycleMutex.run('native-conversation-switch', () => this.resumeCore(sessionId)),
+          this.lifecycleMutex.run('native-conversation-switch', () =>
+            watched ? this.resumeCore(sessionId, mark, mark) : this.resumeCore(sessionId),
+          ),
         );
         if (!watched) return launch;
         const settle = () => {
@@ -362,7 +369,7 @@ export class SessionService extends EventEmitter {
             return failed ? FALLBACK_REPORTED : undefined;
           },
           (error: unknown) => {
-            const reported = this.switchWatch.relaunchFailed(sessionId);
+            const reported = this.switchWatch.relaunchFailed(sessionId, reached);
             settle();
             if (reported) return FALLBACK_REPORTED;
             throw error;

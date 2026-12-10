@@ -48,6 +48,12 @@ interface Watch {
   relaunched?: boolean;
   /** The owner the first launch selected, kept while the fallback launches again. */
   firstRuntimeId?: string | null;
+  /** The owner selected when the fallback's launch failed (K4 review). */
+  failedRuntimeId?: string | null;
+  /** The fallback's failed launch reached the launcher's guard, so may have recorded intent. */
+  mayHaveLaunched?: boolean;
+  /** Cancels the second launch's one-shot window timer. */
+  cancel?: () => void;
   waiters: Array<(verdict: SwitchVerdict) => void>;
 }
 
@@ -63,7 +69,15 @@ export interface SwitchWatchDeps {
   activitySince?: (id: string, since: number) => Promise<ConversationActivity>;
   notice(event: NoticeEvent): void;
   now?: () => number;
+  /** One-shot timer, injected by tests. Returns its cancel. */
+  schedule?: (run: () => void, ms: number) => () => void;
 }
+
+const defaultSchedule = (run: () => void, ms: number) => {
+  const timer = setTimeout(run, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+};
 
 /**
  * The watch on every switch's launch on the target account (SPEC §5, "A
@@ -101,9 +115,11 @@ export interface SwitchWatchDeps {
  * watch reports a failed switch and keeps no message, since the new
  * conversation may have received it.
  *
- * Held in memory, with no timer: it looks again on a status event, on
- * `changed` (an owner's binding may finish after its exit status) and on a
- * native switch, and each watch acts at most once. A transcript read finishes
+ * Held in memory: it looks again on a status event, on `changed` (an owner's
+ * binding may finish after its exit status) and on a native switch, and each
+ * watch acts at most once. The only timer is one per model fallback launch,
+ * which ends that watch at its window when no event does, so a switch shown
+ * until its verdict always ends. It is cancelled at every other end. A transcript read finishes
  * on its own bounded wait. A pause holds every decision, and so every write,
  * until release. It ends with the daemon: a restart inside the window forgets
  * the watch.
@@ -149,6 +165,14 @@ export class SwitchWatch {
     if (!watch || this.closed || watch.relaunching) return;
     watch.runtimeId = this.deps.runtimes?.selectedOwner(id)?.runtime_id ?? null;
     watch.boundAt = this.now();
+    // The fallback's launch has a caller waiting on its verdict and a switch
+    // shown until then. A launch that runs and never waits for input sends no
+    // further event, so one timer ends its watch at the window (K4 review).
+    // It runs only during that launch's window and is cancelled at every end.
+    if (watch.relaunched && !watch.cancel)
+      watch.cancel = (this.deps.schedule ?? defaultSchedule)(() => {
+        if (this.watches.get(id) === watch) this.evaluate(id, watch);
+      }, SWITCH_WATCH_WINDOW_MS + 1);
     this.evaluate(id, watch);
   }
 
@@ -179,12 +203,19 @@ export class SwitchWatch {
     this.bind(id);
   }
 
-  /** The fallback's launch failed: the target did not start. True when reported here. */
-  relaunchFailed(id: string): boolean {
+  /**
+   * The fallback's launch failed: the target did not start. True when reported
+   * here. `mayHaveLaunched` is false only when the launch never reached the
+   * launcher's guard, so it recorded no intent. Unknown counts as reached.
+   */
+  relaunchFailed(id: string, mayHaveLaunched = true): boolean {
     const watch = this.watches.get(id);
     if (!watch || !watch.relaunching || this.closed) return false;
     watch.relaunching = false;
     watch.relaunched = true;
+    watch.mayHaveLaunched = mayHaveLaunched;
+    // Read at once: a later launch selects another owner, and is not the fallback's.
+    watch.failedRuntimeId = this.deps.runtimes?.selectedOwner(id)?.runtime_id ?? null;
     this.watches.delete(id);
     this.decide(id, watch, true);
     return true;
@@ -347,7 +378,8 @@ export class SwitchWatch {
     const unchanged = launchFailed
       ? this.notLaunched(id, watch, row)
       : this.current(id, watch, row);
-    const uncertain = launchFailed && !unchanged && row.account_id === watch.to;
+    const uncertain =
+      launchFailed && !unchanged && row.account_id === watch.to && this.ownLaunch(id, watch);
     const names = this.names(id, watch, row);
     if (!names) return settle(watch, 'none');
     const kept = unchanged && watch.prompt !== undefined && activity === 'none';
@@ -413,6 +445,19 @@ export class SwitchWatch {
     return !!owner && ['exited', 'failed'].includes(owner.state);
   }
 
+  /**
+   * Whether a launch that may be under way can only be the fallback's own: it
+   * reached the launcher's guard, and no other launch selected an owner since
+   * it failed. Otherwise the owner's own Resume started the session, and
+   * nothing is said over it (K4 review).
+   */
+  private ownLaunch(id: string, watch: Watch): boolean {
+    if (watch.mayHaveLaunched === false) return false;
+    const runtimes = this.deps.runtimes;
+    if (!runtimes || watch.failedRuntimeId === undefined) return true;
+    return (runtimes.selectedOwner(id)?.runtime_id ?? null) === watch.failedRuntimeId;
+  }
+
   private fail(
     id: string,
     watch: Watch,
@@ -473,6 +518,7 @@ export class SwitchWatch {
 }
 
 function settle(watch: Watch, verdict: SwitchVerdict): void {
+  watch.cancel?.();
   for (const resolve of watch.waiters.splice(0)) resolve(verdict);
 }
 

@@ -429,6 +429,23 @@ describe('a switch whose target does not start', () => {
     expect(sent(2)).toBeUndefined();
   });
 
+  // K4 review: the owner's own Resume is not the fallback's uncertain launch.
+  it("says nothing over the owner's Resume that started before the fallback's launch", async () => {
+    const { f, session, target, launch, notices, exits, kept } = await setup();
+    f.stores.sessions.setLaunchOptions(session.id, { model: 'sonnet', effort: null });
+    const failed = vi.fn();
+    await f.service.migrate(session.id, target.id, () => true, { prompt: 'Continue.', failed });
+    exits();
+    // The owner's Resume runs the session before the fallback's launch is
+    // admitted, so that launch is refused before the launcher's guard.
+    f.stores.sessions.setStatus(session.id, 'running');
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+    await settled();
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(kept()).toBeNull();
+    expect(notices).toEqual([]);
+  });
+
   describe("the switch's shown state across the model fallback (K4)", () => {
     /** Each status as a later listener (the gateway) sees it, with the switch shown. */
     async function watched(options: { exitDuringLaunch?: boolean } = {}) {
@@ -524,6 +541,37 @@ describe('a switch whose target does not start', () => {
         await vi.waitFor(() => expect(s.failed).toHaveBeenCalledOnce());
         await vi.waitFor(() => expect(shown(s), String(afterIntent)).toBeUndefined());
         expect(s.switches.at(-1)).not.toHaveProperty('account_switching');
+      }
+    });
+
+    // K4 review: a second launch that runs and never waits for input sends no
+    // further event, so its window's timer ends the switch and announces it.
+    it('ends and is announced at the window when the second launch runs and stays quiet', async () => {
+      const s = await watched();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        s.exits();
+        await vi.waitFor(() => expect(s.launch).toHaveBeenCalledTimes(2));
+        await settled();
+        s.f.stores.sessions.setStatus(s.session.id, 'running');
+        s.f.service.emit('status', {
+          session: s.session.id,
+          status: 'running',
+          last_activity_at: null,
+        });
+        expect(shown(s)).toBe('waiting_input');
+        const announced = s.switches.length;
+        vi.advanceTimersByTime(SWITCH_WATCH_WINDOW_MS + 1000);
+        await settled();
+        await settled();
+        expect(s.switches.length).toBeGreaterThan(announced);
+        expect(s.switches.at(-1)).toMatchObject({ status: 'running' });
+        expect(s.switches.at(-1)).not.toHaveProperty('account_switching');
+        expect(shown(s)).toBeUndefined();
+        expect(s.f.service.switchWatched(s.session.id)).toBe(false);
+        expect(s.failed).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
       }
     });
 

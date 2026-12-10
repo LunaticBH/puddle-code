@@ -51,7 +51,14 @@ function setup(
   const notices: NoticeEvent[] = [];
   const events: Array<{ type: string; payload: unknown }> = [];
   const failed = vi.fn();
+  /** One-shot timers the watch asked for, run by hand. */
+  const timers: Array<{ run: () => void; ms: number; cancelled: boolean }> = [];
   const watch = new SwitchWatch({
+    schedule: (run, ms) => {
+      const timer = { run, ms, cancelled: false };
+      timers.push(timer);
+      return () => (timer.cancelled = true);
+    },
     sessions: {
       get: () => row,
       keepContinue: (sessionId, message) => kept.push([sessionId, message]),
@@ -88,6 +95,7 @@ function setup(
     events,
     failed,
     reads,
+    timers,
     /** Arms with "Continue.", or with no message when given `undefined`. */
     arm: (...prompt: [string | undefined] | []) =>
       watch.arm(id, { from: SOURCE, prompt: prompt.length ? prompt[0] : 'Continue.', failed }),
@@ -445,7 +453,101 @@ describe('the switch watch', () => {
       answer('none');
       await settled();
       expect(f.kept).toEqual([]);
-      expect(f.notices[0]!.detail).not.toContain('not running');
+      // K4 review: that launch is the owner's own, not the fallback's, so
+      // nothing is said over it. The failure is still recorded.
+      expect(f.notices).toEqual([]);
+      expect(f.events).toEqual([
+        { type: 'switch_failed', payload: expect.objectContaining({ kept_message: false }) },
+      ]);
+      expect(f.failed).toHaveBeenCalledOnce();
+    });
+
+    it("says nothing over the owner's own launch when the fallback's was refused before its guard", async () => {
+      const f = setup({ choice: true });
+      f.arm();
+      f.watch.bind(id);
+      f.watch.relaunching(id);
+      f.status('exited');
+      // The owner's Resume won the lock and runs: the fallback's launch was
+      // refused before the launcher's guard, so it recorded no intent.
+      f.select('r-resumed');
+      f.setRow({ status: 'running' });
+      expect(f.watch.relaunchFailed(id, false)).toBe(true);
+      await settled();
+      expect(f.kept).toEqual([]);
+      expect(f.notices).toEqual([]);
+      expect(f.events).toEqual([
+        { type: 'switch_failed', payload: expect.objectContaining({ kept_message: false }) },
+      ]);
+      expect(f.failed).toHaveBeenCalledOnce();
+    });
+
+    it('still proves an unchanged session when the fallback was refused before its guard', async () => {
+      const f = setup({ choice: true });
+      f.arm();
+      f.watch.bind(id);
+      f.watch.relaunching(id);
+      f.status('exited');
+      expect(f.watch.relaunchFailed(id, false)).toBe(true);
+      await settled();
+      expect(f.kept).toEqual([[id, 'Continue.']]);
+      expect(f.notices).toHaveLength(1);
+      expect(f.notices[0]!.title).toBe('The switch to account home did not start');
+    });
+
+    // K4 review: a second launch that runs and never waits for input would
+    // otherwise keep the switch shown until some later event.
+    it("ends the second launch's watch at its window with one timer, and only then", async () => {
+      const f = setup({ choice: true });
+      f.arm();
+      f.watch.bind(id);
+      // The first launch asks for no timer.
+      expect(f.timers).toEqual([]);
+      f.watch.relaunching(id);
+      f.status('exited');
+      const verdict = f.watch.verdict(id);
+      f.select('r-second');
+      f.status('starting');
+      f.watch.rebind(id);
+      expect(f.timers).toHaveLength(1);
+      expect(f.timers[0]!.ms).toBeGreaterThan(SWITCH_WATCH_WINDOW_MS);
+      f.status('running');
+      let answered: SwitchVerdict | undefined;
+      void verdict.then((value) => (answered = value));
+      await settled();
+      expect(answered).toBeUndefined();
+      f.advance(f.timers[0]!.ms);
+      f.timers[0]!.run();
+      await expect(verdict).resolves.toBe<SwitchVerdict>('none');
+      expect(f.watch.watching(id)).toBe(false);
+      expect(f.notices).toEqual([]);
+      expect(f.failed).not.toHaveBeenCalled();
+    });
+
+    it("cancels the second launch's timer on every other end", async () => {
+      const ends: Array<[string, (f: ReturnType<typeof setup>) => void]> = [
+        ['ready', (f) => f.status('waiting_input')],
+        ['ended', (f) => f.status('exited')],
+        ['archived', (f) => f.status('archived')],
+        ['closed', (f) => f.watch.close()],
+        ['disarmed', (f) => f.watch.disarm(id)],
+        ['armed again', (f) => f.arm()],
+      ];
+      for (const [name, end] of ends) {
+        const f = setup({ choice: true });
+        f.arm();
+        f.watch.bind(id);
+        f.watch.relaunching(id);
+        f.status('exited');
+        f.select('r-second');
+        f.status('starting');
+        f.watch.rebind(id);
+        end(f);
+        await settled();
+        expect(f.timers[0]!.cancelled, name).toBe(true);
+        // A late run changes nothing.
+        f.timers[0]!.run();
+      }
     });
 
     it('lets a switch that is not watched pass through', async () => {
