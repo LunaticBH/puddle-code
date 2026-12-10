@@ -10,6 +10,7 @@ import {
   pasteImageRequestSchema,
   pasteImageResponseSchema,
   continuePromptRefusal,
+  continueTemplate,
   DEFAULT_AUTO_CONTINUE_TEMPLATE,
   createSessionRequestSchema,
   compilationCapabilitiesResponseSchema,
@@ -203,10 +204,22 @@ describe('shared API schemas', () => {
     }
     expect(profileSettingsSchema.parse({ autoContinueTemplate: '' }).autoContinueTemplate).toBe('');
     expect(profileSettingsSchema.safeParse({ autoContinueTemplate: 5 }).success).toBe(false);
-    expect(DEFAULT_AUTO_CONTINUE_TEMPLATE).toBe(
-      'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
-    );
+    // Neutral: what a person types after a limit. It says nothing about accounts.
+    expect(DEFAULT_AUTO_CONTINUE_TEMPLATE).toBe('Continue.');
     expect(continuePromptRefusal(DEFAULT_AUTO_CONTINUE_TEMPLATE)).toBeNull();
+  });
+
+  it('reads an absent or retired default continue message as the current default', () => {
+    const retired =
+      'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.';
+    expect(continueTemplate(undefined)).toBe('Continue.');
+    // "Reset to default" saved the default's text, so an older profile holds it literally.
+    expect(continueTemplate(retired)).toBe('Continue.');
+    // Only the exact text: anything the owner changed is his own.
+    expect(continueTemplate(`${retired} `)).toBe(`${retired} `);
+    expect(continueTemplate(retired.toLowerCase())).toBe(retired.toLowerCase());
+    expect(continueTemplate('Keep going.')).toBe('Keep going.');
+    expect(continueTemplate('')).toBe('');
   });
 
   it('refuses a continue message whose first non-blank character is a dash', () => {

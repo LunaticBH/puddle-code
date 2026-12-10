@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULT_AUTO_CONTINUE_TEMPLATE } from '@puddle/shared';
 import {
   assertWindowsResumeLaunch,
   startsThroughCmd,
@@ -99,12 +100,8 @@ describe('windowsContinueRefusal', () => {
   });
 
   it('accepts the default message and a blank one, which sends nothing', () => {
-    expect(
-      windowsContinueRefusal(
-        'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
-        cmd,
-      ),
-    ).toBeNull();
+    expect(windowsContinueRefusal(DEFAULT_AUTO_CONTINUE_TEMPLATE, cmd)).toBeNull();
+    expect(windowsContinueRefusal(DEFAULT_AUTO_CONTINUE_TEMPLATE, plain)).toBeNull();
     expect(windowsContinueRefusal(' \n ', cmd)).toBeNull();
   });
 });

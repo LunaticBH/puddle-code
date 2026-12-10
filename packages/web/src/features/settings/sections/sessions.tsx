@@ -3,6 +3,7 @@ import { ShieldAlert } from 'lucide-react';
 import { ApiError } from '../../../lib/transport/api';
 import { toastError } from '../../../lib/transport/errors';
 import {
+  continueTemplate,
   DEFAULT_AUTO_CONTINUE_TEMPLATE,
   DEFAULT_CONCURRENT_TEMPLATE,
   DEFAULT_ONBOARDING_TEMPLATE,
@@ -561,8 +562,8 @@ export function SessionsSection() {
                 key={`${profileId}:auto-continue`}
                 id="auto-continue-template"
                 label="Continue on another account"
-                description="Sent when auto-continue moves a session at its usage limit. It cannot start with a dash."
-                initial={settings.data.autoContinueTemplate ?? DEFAULT_AUTO_CONTINUE_TEMPLATE}
+                description="Sent as your message when auto-continue moves a session at its usage limit, and shown in the chat. It cannot start with a dash."
+                initial={continueTemplate(settings.data.autoContinueTemplate)}
                 defaultText={DEFAULT_AUTO_CONTINUE_TEMPLATE}
                 onSave={saveContinueTemplate}
                 pending={patch.isPending}

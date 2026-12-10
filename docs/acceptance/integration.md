@@ -487,6 +487,22 @@ Browser, headless Chromium in the WSL clone, both themes:
 - `chat-settings.mjs`, `shutdown.mjs` and `perf-dialogs.mjs` passed. `perf-focus.mjs`: 5, 6, 5, 6 and 5 requests per focus and no shell render.
 - `perf-popups.mjs`, run last. Medians for mount and settle in milliseconds: Settings 81 and 105, New agent 41 and 96, Layouts 19 and 104, the host menu 33 and 99. All are within their budgets.
 
+## A switch as if it never happened (2026-12-10)
+
+### K1a: a neutral continue message
+
+The default continue message is now "Continue." (`DEFAULT_AUTO_CONTINUE_TEMPLATE`). A profile that holds the old default byte for byte, as Reset to default saved it, reads as the new default through `continueTemplate` in `@puddle/shared`, in the daemon and in Settings. Nothing is rewritten. Any other stored message, even one that differs from the old default by a space, is the owner's own and is sent as it is.
+
+Run on this Windows 11 machine and in the WSL clone:
+
+- `@puddle/shared` `api.test.ts`: 39 passed on both. It failed first on the old default and on the missing `continueTemplate`.
+- Daemon `auto-continue-coordinator`, `windows-continue` and `profile-settings-routes`: 66 passed on both. The coordinator case for a stored old default failed first with the old sentence as the prompt. `windows-continue` checks that "Continue." passes the leading-dash rule and the Windows launch check, through cmd.exe and without it.
+- Daemon `auto-continue-owner.test.ts` (real daemon, real owners, fake `claude`): 5 passed on Windows in 53 s, 3 passed and 2 skipped (Windows only) on Linux. The fake received `--resume <ref> Continue.`.
+- Web `host-refusals.test.ts`: 5 passed on Windows.
+- Browser, `continue-message.mjs` in headless Chromium in WSL, both themes: the field shows "Continue." with Reset to default disabled, also for a profile that stored the old default. The light screenshot was looked at: the new help line reads "Sent as your message when auto-continue moves a session at its usage limit, and shown in the chat", and the refusal still sits beside Save.
+
+Assumed about Claude Code: that 2.1.303 submits a positional prompt given after `--resume <ref>` as a user turn (fact 11, never observed on a real account). The wording change is safe either way: if the prompt is not submitted, no message at all reaches the model.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

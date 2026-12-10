@@ -1,6 +1,6 @@
 import {
   continuePromptRefusal,
-  DEFAULT_AUTO_CONTINUE_TEMPLATE,
+  continueTemplate,
   type MigrationPreflight,
   type Session,
 } from '@puddle/shared';
@@ -204,7 +204,7 @@ export class AutoContinue {
     // Claude may keep "wrapping up" after the limit text. Never cut that turn short.
     if (session.status !== 'waiting_input' && session.status !== 'exited') return 'waiting';
 
-    const template = settings.autoContinueTemplate ?? DEFAULT_AUTO_CONTINUE_TEMPLATE;
+    const template = continueTemplate(settings.autoContinueTemplate);
     if (continuePromptRefusal(template))
       return this.refuse(
         row,

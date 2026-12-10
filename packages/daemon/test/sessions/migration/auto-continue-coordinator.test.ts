@@ -153,8 +153,7 @@ describe('auto-continue coordinator', () => {
     expect(authorised()).toBe(true);
     expect(options).toEqual({
       expectedPreflight: 'f'.repeat(64),
-      prompt:
-        'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
+      prompt: 'Continue.',
       refuseInterruption: true,
     });
     expect(f.decision(limit)?.outcome).toBe('switched');
@@ -171,6 +170,18 @@ describe('auto-continue coordinator', () => {
     g.limit();
     await g.start().flush();
     expect(g.deps.migrate.mock.calls[0]![3]).not.toHaveProperty('prompt');
+  });
+
+  it('sends the current default for a profile that stored the retired default text', async () => {
+    // "Reset to default" saved the old default literally, as if it were the owner's own.
+    const f = setup({
+      autoContinue: true,
+      autoContinueTemplate:
+        'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
+    });
+    f.limit();
+    await f.start().flush();
+    expect(f.deps.migrate.mock.calls[0]![3].prompt).toBe('Continue.');
   });
 
   it('ignores a plain screen match and acts on stronger evidence that replaces it', async () => {
@@ -694,8 +705,7 @@ describe('auto-continue on a Windows host', () => {
     expect(f.deps.migrate).toHaveBeenCalledTimes(1);
     expect(f.deps.migrate.mock.calls[0]![3]).toEqual({
       expectedPreflight: expect.any(String),
-      prompt:
-        'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
+      prompt: 'Continue.',
       refuseInterruption: true,
     });
     expect(f.decision(limit)?.outcome).toBe('switched');

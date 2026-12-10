@@ -14,12 +14,20 @@ import '../../src/styles/app.css';
  * starts through cmd.exe, as the daemon's settings route answers there. A
  * continue message with `%`, `!` or a quote is refused with 400
  * `invalid_continue_prompt`, and any other is stored. Every PATCH is recorded
- * in `patches`. `theme()` switches between light and dark.
+ * in `patches`. `theme()` switches between light and dark. `?stored=retired`
+ * starts from a profile that saved the retired default text with Reset to default.
  */
 export function mountContinueMessageFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
   const patches: unknown[] = [];
-  let settings: Record<string, unknown> = { autoContinue: true };
+  const retired =
+    new URLSearchParams(window.location.search).get('stored') === 'retired'
+      ? {
+          autoContinueTemplate:
+            'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
+        }
+      : {};
+  let settings: Record<string, unknown> = { autoContinue: true, ...retired };
   const settingsPath = `/api/profiles/${profile.id}/settings`;
   installBrowserTransport({
     scope: 'ui-preview',

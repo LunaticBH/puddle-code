@@ -83,9 +83,28 @@ export const PROFILE_ICON_COLOURS = [
 export const DEFAULT_TRANSCRIPT_RETENTION_DAYS = 3650;
 export const MAX_TRANSCRIPT_RETENTION_DAYS = 36500;
 
-/** The continue message auto-continue sends when `autoContinueTemplate` is absent (SPEC §5). */
-export const DEFAULT_AUTO_CONTINUE_TEMPLATE =
-  'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.';
+/**
+ * The continue message a switch sends when `autoContinueTemplate` is absent
+ * (SPEC §5). Neutral, what a person types after a limit: the agent is not told
+ * about accounts or limits.
+ */
+export const DEFAULT_AUTO_CONTINUE_TEMPLATE = 'Continue.';
+
+/**
+ * Earlier defaults, byte for byte. "Reset to default" saves the default's text,
+ * so a profile may hold one literally. It reads as the current default, so
+ * only a message the owner wrote himself is kept.
+ */
+const RETIRED_AUTO_CONTINUE_TEMPLATES: readonly string[] = [
+  'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
+];
+
+/** The continue message in effect for a stored `autoContinueTemplate`. */
+export function continueTemplate(stored: string | undefined): string {
+  return stored === undefined || RETIRED_AUTO_CONTINUE_TEMPLATES.includes(stored)
+    ? DEFAULT_AUTO_CONTINUE_TEMPLATE
+    : stored;
+}
 
 /**
  * Why a continue message cannot be sent, or null when it can. The message is
@@ -257,8 +276,9 @@ export const profileSettingsSchema = z.looseObject({
    */
   autoContinue: z.boolean().default(false),
   /**
-   * The message the moved session receives. ABSENT falls back to
-   * `DEFAULT_AUTO_CONTINUE_TEMPLATE`, an empty string sends none. Not refined
+   * The message the moved session receives. ABSENT, or a retired default,
+   * falls back to `DEFAULT_AUTO_CONTINUE_TEMPLATE` (`continueTemplate`), and an
+   * empty string sends none. Not refined
    * here, so a value an older host stored never makes the profile unreadable:
    * the settings route and the migration refuse it with `continuePromptRefusal`.
    */

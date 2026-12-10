@@ -39,6 +39,9 @@ try {
 
     const before = await layout();
     assert.equal(await reason.textContent(), '', 'No reason before a save');
+    // The neutral default, with nothing to reset.
+    assert.equal(await field.inputValue(), 'Continue.');
+    assert.equal(await editor.getByRole('button', { name: 'Reset to default' }).isEnabled(), false);
 
     await field.fill('Use 100% of it.');
     await save.click();
@@ -72,6 +75,21 @@ try {
     await context.close();
     console.log(`continue message ${theme}: reason beside the field, no movement`);
   }
+
+  // A profile that saved the retired default text reads as the default: nothing to reset.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(new URL('/test/dev/continue-message-fixture.html?stored=retired', base).href);
+  const field = page.locator('#auto-continue-template');
+  await field.waitFor();
+  assert.equal(await field.inputValue(), 'Continue.');
+  assert.equal(
+    await field.locator('xpath=..').getByRole('button', { name: 'Reset to default' }).isEnabled(),
+    false,
+  );
+  await context.close();
+  console.log('continue message: a stored retired default reads as Continue.');
 } finally {
   await browser.close();
 }
