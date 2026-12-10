@@ -382,6 +382,58 @@ describe('the switch watch', () => {
       expect(f.watch.relaunchFailed(id)).toBe(false);
     });
 
+    // K4: a launch error is not proof that nothing started.
+    it('keeps no message when the refused second launch may have started', async () => {
+      const cases: Array<[string, (f: ReturnType<typeof setup>) => void]> = [
+        // Durable intent selected its owner before the reply was lost.
+        ['a new owner', (f) => f.select('r-second')],
+        // The owner came up and runs.
+        ['running', (f) => f.setRow({ status: 'running' })],
+        // A Resume won the lock and launched first.
+        ['starting', (f) => f.setRow({ status: 'starting' })],
+      ];
+      for (const [name, launched] of cases) {
+        const f = setup({ choice: true });
+        f.arm();
+        f.watch.bind(id);
+        f.watch.relaunching(id);
+        f.status('exited');
+        launched(f);
+        expect(f.watch.relaunchFailed(id), name).toBe(true);
+        await settled();
+        expect(f.kept, name).toEqual([]);
+        expect(f.events, name).toEqual([
+          { type: 'switch_failed', payload: expect.objectContaining({ kept_message: false }) },
+        ]);
+        expect(f.failed, name).toHaveBeenCalledOnce();
+        expect(f.notices, name).toHaveLength(1);
+        expect(f.notices[0]!.title, name).toBe('The switch to account home may not have started');
+        expect(f.notices[0]!.detail, name).not.toContain('not running');
+        expect(f.notices[0]!.detail, name).toContain('The continue message is not kept');
+      }
+    });
+
+    it('keeps no message when the session launched while the transcript was read', async () => {
+      let answer!: (activity: ConversationActivity) => void;
+      const f = setup({
+        choice: true,
+        activity: () => new Promise<ConversationActivity>((resolve) => (answer = resolve)),
+      });
+      f.arm();
+      f.watch.bind(id);
+      f.watch.relaunching(id);
+      f.status('exited');
+      f.watch.relaunchFailed(id);
+      await settled();
+      // A Resume lands before the answer.
+      f.select('r-resumed');
+      f.setRow({ status: 'starting' });
+      answer('none');
+      await settled();
+      expect(f.kept).toEqual([]);
+      expect(f.notices[0]!.detail).not.toContain('not running');
+    });
+
     it('lets a switch that is not watched pass through', async () => {
       const f = setup();
       expect(f.watch.relaunching(id)).toBe(false);

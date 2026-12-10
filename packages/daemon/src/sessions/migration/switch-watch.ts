@@ -44,6 +44,8 @@ interface Watch {
   relaunching?: boolean;
   /** The model fallback launched again, without the stored model and effort. */
   relaunched?: boolean;
+  /** The owner the first launch selected, kept while the fallback launches again. */
+  firstRuntimeId?: string | null;
   waiters: Array<(verdict: SwitchVerdict) => void>;
 }
 
@@ -152,6 +154,11 @@ export class SwitchWatch {
     const watch = this.watches.get(id);
     if (!watch || this.closed || watch.relaunching || watch.relaunched) return false;
     watch.relaunching = true;
+    // Read before the fallback's launch can record its intent, which selects its owner.
+    watch.firstRuntimeId =
+      watch.runtimeId !== undefined
+        ? watch.runtimeId
+        : (this.deps.runtimes?.selectedOwner(id)?.runtime_id ?? null);
     delete watch.runtimeId;
     delete watch.boundAt;
     return true;
@@ -327,8 +334,14 @@ export class SwitchWatch {
     }
     if (row.status === 'archived') return settle(watch, 'none');
     // Launched again (or stopped) meanwhile: the failure is recorded, but the
-    // message is not kept and nothing is said over the newer launch.
-    const unchanged = launchFailed ? row.account_id === watch.to : this.current(id, watch, row);
+    // message is not kept and nothing is said over the newer launch. After the
+    // fallback's launch failed, the same account with no proof that nothing
+    // started is uncertain: the failure is recorded and told without keeping
+    // the message or saying the session is not running (K4).
+    const unchanged = launchFailed
+      ? this.notLaunched(id, watch, row)
+      : this.current(id, watch, row);
+    const uncertain = launchFailed && !unchanged && row.account_id === watch.to;
     const names = this.names(id, watch, row);
     if (!names) return settle(watch, 'none');
     const kept = unchanged && watch.prompt !== undefined && activity === 'none';
@@ -358,8 +371,40 @@ export class SwitchWatch {
               `, or Continue on ${names.from}.` +
               unsent,
           }
-        : null,
+        : uncertain
+          ? {
+              title: `The switch to ${names.to} may not have started`,
+              detail:
+                `${names.session} ended on ${names.to} right after it started. ` +
+                'Starting it again without its stored model and effort, which are now cleared, ' +
+                'was not confirmed, so it may still be starting there. Check the chat, then ' +
+                `choose Resume or Continue on ${names.from} if it stopped.` +
+                unsent,
+            }
+          : null,
     );
+  }
+
+  /**
+   * Proof that the fallback's failed launch started nothing: the session is
+   * still `exited` on the target, and the owner selected is still the first
+   * launch's, which ended. Durable launch intent selects a new owner, so a
+   * launch whose reply was lost or unconfirmed, or a Resume that launched
+   * meanwhile, fails this. A launch error alone proves nothing (K4).
+   */
+  private notLaunched(
+    id: string,
+    watch: Watch,
+    row: ReturnType<SwitchWatchDeps['sessions']['get']>,
+  ): boolean {
+    if (row.status !== 'exited' || row.account_id !== watch.to) return false;
+    const runtimes = this.deps.runtimes;
+    if (!runtimes) return true;
+    const first = watch.firstRuntimeId ?? null;
+    if ((runtimes.selectedOwner(id)?.runtime_id ?? null) !== first) return false;
+    if (first === null) return true;
+    const owner = runtimes.get(first);
+    return !!owner && ['exited', 'failed'].includes(owner.state);
   }
 
   private fail(

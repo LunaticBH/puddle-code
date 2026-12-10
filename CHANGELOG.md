@@ -198,6 +198,7 @@ Past releases: see docs/changelogs/.
 - Report an account switch whose other account ends before it is first ready as a failed switch instead of a success: one warning names the session and both accounts and says to choose Resume or Continue on the first account, automatic continue records the attempt as failed, and nothing is tried again by itself. The switch's continue message is kept once and sent by the next Resume on that session, never twice, and any other start of the session or archiving drops it. It is not kept when Claude may already have received it, and the warning then says so. A switch whose resume opened a new conversation in its first minute says so the same way, and so does a switch with a stored model or effort whose second start without them also ends at once.
 - Send a usage limit alert only once when automatic continue held it, then let it go out plain and refused or failed afterwards, and keep a held alert for the next pass instead of losing it when host maintenance pauses the notifier.
 - Send the continue message a failed switch kept when the owner chooses Continue on instead of Resume and the chat's last turn cannot be read, instead of dropping it unsent.
+- Keep a failed switch's continue message only when the session provably did not start again: when the launch without a stored model or effort is refused or unconfirmed and may have started, the message is not kept for a later Resume and the notice says the switch may not have started.
 
 ### Runtime
 

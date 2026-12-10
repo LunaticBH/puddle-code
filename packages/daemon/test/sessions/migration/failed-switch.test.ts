@@ -386,6 +386,42 @@ describe('a switch whose target does not start', () => {
     expect(launch).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps no message when the model fallback's second launch is unconfirmed (K4)", async () => {
+    const { f, session, target, launch, notices, exits, kept, sent } = await setup();
+    f.stores.sessions.setLaunchOptions(session.id, { model: 'sonnet', effort: null });
+    const failed = vi.fn();
+    // The second launch records its intent, which selects its owner, and its
+    // readiness is never confirmed: the owner may still come up.
+    let recorded = false;
+    const selectedOwner = f.stores.runtimes.selectedOwner.bind(f.stores.runtimes);
+    vi.spyOn(f.stores.runtimes, 'selectedOwner').mockImplementation((id) =>
+      recorded && id === session.id
+        ? ({ runtime_id: 'r-second', state: 'prepared' } as ReturnType<typeof selectedOwner>)
+        : selectedOwner(id),
+    );
+    launch.mockImplementation(async (_id, _command, options) => {
+      options?.beforeLaunch?.(RELEASE);
+      options?.beforeIntent?.();
+      if (launch.mock.calls.length === 2) {
+        recorded = true;
+        throw new Error('runtime_launch_unconfirmed');
+      }
+    });
+    await f.service.migrate(session.id, target.id, () => true, { prompt: 'Continue.', failed });
+    exits();
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+    await settled();
+    expect(kept()).toBeNull();
+    expect(notices).toEqual([
+      expect.objectContaining({ title: 'The switch to account home may not have started' }),
+    ]);
+    expect(notices[0]!.detail).not.toContain('not running');
+    // A later Resume sends nothing the owner did not ask for.
+    f.stores.sessions.setStatus(session.id, 'exited');
+    await f.service.resume(session.id, { continuePending: true });
+    expect(sent(2)).toBeUndefined();
+  });
+
   it("says the model fallback's own notice once its second launch is ready", async () => {
     const { f, session, target, launch, notices, exits, kept } = await setup();
     f.stores.sessions.setLaunchOptions(session.id, { model: 'sonnet', effort: null });
