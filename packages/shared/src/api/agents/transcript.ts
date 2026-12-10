@@ -408,8 +408,8 @@ export const transcriptEventSchema = z.discriminatedUnion('marker', [
     to: nullableText(P.eventLabelChars),
     /**
      * The SHA-256 of the trimmed continue message the switch sent (28.67), never
-     * its text. The chat folds the first user record after the marker whose
-     * trimmed text has this digest into the marker. Absent when the switch sent
+     * its text. The chat folds the user record right after the marker, when its
+     * trimmed text has this digest, into the marker. Absent when the switch sent
      * nothing, and from older daemons.
      */
     continue_sha256: z

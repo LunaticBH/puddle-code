@@ -271,6 +271,28 @@ describe('the continue message in the chat', () => {
     );
     expect(turns.map((turn) => turn.role)).toEqual(['divider', 'user', 'user']);
   });
+
+  // K3 review: a target that ended before Claude wrote the continue message
+  // leaves the marker with its digest. The owner's own "Continue." after a
+  // Resume, or after any reply, is never hidden.
+  it('never folds a message after a later marker or after a reply', () => {
+    const resumed = buildTurns(
+      [e.user('u2', 3, PROMPT), e.assistant('a2', 4, 'Sure', 'm2')],
+      [switchEvent(), { id: 8, at: fixtureAt(2.8), marker: 'resumed' }],
+    );
+    expect(resumed.map((turn) => turn.role)).toEqual(['divider', 'divider', 'user', 'assistant']);
+    expect((resumed[0]!.items[0] as Extract<ChatItem, { kind: 'event' }>).folded).toBeUndefined();
+    const switched = buildTurns(
+      [e.user('u2', 3, PROMPT)],
+      [switchEvent(), { id: 8, at: fixtureAt(2.8), marker: 'switched_to', cause: 'resume' }],
+    );
+    expect(switched.map((turn) => turn.role)).toEqual(['divider', 'divider', 'user']);
+    const replied = buildTurns(
+      [e.assistant('a2', 3, 'Back on it', 'm2'), e.user('u2', 4, PROMPT)],
+      [switchEvent()],
+    );
+    expect(replied.map((turn) => turn.role)).toEqual(['divider', 'assistant', 'user']);
+  });
 });
 
 describe('a withdrawn account switch marker', () => {

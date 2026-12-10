@@ -138,8 +138,13 @@ export function buildTurns(
       };
       open('divider', item, event.at);
       waitingCommand = null;
-      if (event.marker === 'account_switch')
-        foldInto = event.continue_sha256 ? { item, digest: event.continue_sha256 } : null;
+      // Only a user record right after the switch marker can be its continue
+      // message: any later marker (a Resume, a native switch) ends the chance,
+      // so a message the owner typed then is never hidden.
+      foldInto =
+        event.marker === 'account_switch' && event.continue_sha256
+          ? { item, digest: event.continue_sha256 }
+          : null;
     }
   };
 
@@ -159,7 +164,12 @@ export function buildTurns(
           }
           open('user', messageItem(entry), entry.at);
           waitingCommand = null;
-        } else if (
+          break;
+        }
+        // Claude answers the continue message after it, so a reply first means
+        // the next user record is the owner's own.
+        foldInto = null;
+        if (
           last?.kind === 'message' &&
           last.role === 'assistant' &&
           entry.message_id !== null &&
@@ -175,6 +185,7 @@ export function buildTurns(
       }
       case 'tool_call':
       case 'tool_result': {
+        foldInto = null;
         // A result whose call is waiting joins that call, wherever its group
         // is, so no group opens for it.
         const waiting = entry.kind === 'tool_result' ? calls.get(entry.tool_id) : undefined;
