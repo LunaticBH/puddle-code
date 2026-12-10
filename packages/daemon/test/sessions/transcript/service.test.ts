@@ -398,6 +398,25 @@ describe('TranscriptService', () => {
     expect(page.events.at(-1)!.at).toBe('2026-12-06T11:00:59.000Z');
   });
 
+  it('keeps the newest fifty events when a withdrawn switch sits among them (K3)', async () => {
+    await writeTranscript(2);
+    const at = (index: number) =>
+      new Date(Date.parse('2026-12-06T11:00:00.000Z') + index * 1000).toISOString();
+    for (let index = 0; index < 60; index += 1) recordAt(SESSION, 'resumed', {}, at(index));
+    recordAt(SESSION, 'migrated', { from_account: 1, to_account: 2 }, at(60));
+    const withdrawn = events
+      .list(SESSION)
+      .filter(({ type }) => type === 'migrated')
+      .at(-1)!.id;
+    recordAt(SESSION, 'migration_withdrawn', { migrated: withdrawn }, at(61));
+    const page = await new TranscriptService(deps()).page(SESSION, {});
+    // A page with fifty events lists every newer one, so the browser can tell
+    // a withdrawn marker from one that is only older than the page.
+    expect(page.events).toHaveLength(50);
+    expect(page.events[0]!.at).toBe(at(10));
+    expect(page.events.at(-1)!.at).toBe(at(59));
+  });
+
   it('keeps all fifty events and eight copies beside a page that fills its entry budget', async () => {
     const builder = new ClaudeTranscriptBuilder(REF);
     for (let index = 0; index < 30; index += 1) builder.user(`${index} ${'y'.repeat(56 * 1024)}`);
@@ -812,6 +831,22 @@ describe('EventStore.listTypes', () => {
     expect(events.listTypes(SESSION, ['resumed'], { limit: 0 })).toEqual([]);
     expect(events.listTypes(SESSION, [], { limit: 10 })).toEqual([]);
     expect(TRANSCRIPT_EVENT_TYPES).toContain('migrated');
+  });
+
+  it('leaves out only the rows a withdrawal names by an integer id (K3)', () => {
+    const withdrawn = { type: 'migrated', by: 'migration_withdrawn', field: 'migrated' };
+    recordAt(SESSION, 'migrated', {}, '2026-12-06T10:00:01.000Z');
+    recordAt(SESSION, 'migrated', {}, '2026-12-06T10:00:02.000Z');
+    const [kept, taken] = events.list(SESSION);
+    recordAt(SESSION, 'migration_withdrawn', { migrated: taken!.id }, '2026-12-06T10:00:03.000Z');
+    // Malformed withdrawals name nothing, and never hide every row.
+    recordAt(SESSION, 'migration_withdrawn', {}, '2026-12-06T10:00:04.000Z');
+    recordAt(SESSION, 'migration_withdrawn', { migrated: 'x' }, '2026-12-06T10:00:05.000Z');
+    recordAt(SESSION, 'migration_withdrawn', null, '2026-12-06T10:00:06.000Z');
+    expect(
+      events.listTypes(SESSION, ['migrated'], { limit: 10, withdrawn }).map((row) => row.id),
+    ).toEqual([kept!.id]);
+    expect(events.listTypes(SESSION, ['migrated'], { limit: 10 })).toHaveLength(2);
   });
 
   it('caps a large limit at its own bound', () => {

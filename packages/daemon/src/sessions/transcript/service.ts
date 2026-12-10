@@ -57,6 +57,9 @@ export const TRANSCRIPT_EVENT_TYPES = Object.freeze([
   'migration_withdrawn',
 ] as const);
 
+/** The event types a page shows as markers. */
+const MARKER_TYPES = TRANSCRIPT_EVENT_TYPES.filter((type) => type !== 'migration_withdrawn');
+
 /** A continue message's SHA-256 digest, as the `migrated` event records it. */
 const DIGEST = /^[0-9a-f]{64}$/;
 
@@ -418,10 +421,12 @@ export class TranscriptService {
       if (!times.length) return [];
       since = new Date(Math.min(...times)).toISOString();
     }
-    const rows = this.deps.events.listTypes(sessionId, TRANSCRIPT_EVENT_TYPES, {
+    // A withdrawn marker and its withdrawal take no place on the page (K3).
+    const rows = this.deps.events.listTypes(sessionId, MARKER_TYPES, {
       since,
       limit: TRANSCRIPT_SERVICE_LIMITS.events,
       newest: newest || page.tail !== null,
+      withdrawn: { type: 'migrated', by: 'migration_withdrawn', field: 'migrated' },
     });
     const labels = new Map<number, string | null>();
     const label = (value: unknown): string | null => {
@@ -433,16 +438,7 @@ export class TranscriptService {
         );
       return labels.get(value) ?? null;
     };
-    const withdrawn = new Set<unknown>();
-    for (const row of rows)
-      if (row.type === 'migration_withdrawn' && row.payload && typeof row.payload === 'object')
-        withdrawn.add((row.payload as Record<string, unknown>).migrated);
-    return rows
-      .filter(
-        (row) =>
-          row.type !== 'migration_withdrawn' && !(row.type === 'migrated' && withdrawn.has(row.id)),
-      )
-      .map((row) => toEvent(row, label));
+    return rows.map((row) => toEvent(row, label));
   }
 }
 

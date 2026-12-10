@@ -89,11 +89,22 @@ export class EventStore {
    * (ISO times, compared as text like `created_at`). The oldest `limit` rows
    * by default, the newest with `newest`, always returned oldest first. A
    * payload that does not parse comes back as null.
+   *
+   * `withdrawn` leaves out rows of type `type` whose id a later row of type
+   * `by` names in its payload field `field` (an account switch marker taken
+   * back, 28.67), before the limit applies, so a page still holds `limit`
+   * shown rows when there are that many.
    */
   listTypes(
     sessionId: string,
     types: readonly string[],
-    options: { since?: string; until?: string; limit: number; newest?: boolean },
+    options: {
+      since?: string;
+      until?: string;
+      limit: number;
+      newest?: boolean;
+      withdrawn?: { type: string; by: string; field: string };
+    },
   ): EventRow[] {
     const limit = Math.min(Math.max(Math.floor(options.limit), 0), EventStore.LIST_TYPES_MAX);
     const kinds = types.slice(0, 32);
@@ -107,6 +118,16 @@ export class EventStore {
     if (options.until !== undefined) {
       where.push(`created_at < ?`);
       params.push(options.until);
+    }
+    if (options.withdrawn !== undefined && /^[a-z_]+$/.test(options.withdrawn.field)) {
+      // Only integer ids: a NULL in the list would make IN unknown, which drops every row.
+      const path = `$.${options.withdrawn.field}`;
+      where.push(
+        `NOT (type = ? AND id IN (SELECT json_extract(payload, ?) FROM events
+        WHERE session_id = ? AND type = ? AND json_valid(payload)
+        AND json_type(payload, ?) = 'integer'))`,
+      );
+      params.push(options.withdrawn.type, path, sessionId, options.withdrawn.by, path);
     }
     const order = options.newest ? 'DESC' : 'ASC';
     const rows = this.db
