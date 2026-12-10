@@ -1,8 +1,10 @@
+import type { RuntimeAttention } from '@puddle/shared';
 import type { AccountStore } from '../../db/stores/accounts.js';
-import type { AutoContinueStore } from '../../db/stores/auto-continue.js';
+import type { AutoContinueOutcome, AutoContinueStore } from '../../db/stores/auto-continue.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
 import { canContinueElsewhere } from '../notification-content.js';
+import { RUNTIME_ATTENTION_MAX_AGE_MS } from '../../runtime/controller/notifications.js';
 import { WRAP_UP_MAX_MS } from './auto-continue.js';
 
 /**
@@ -26,22 +28,40 @@ import { WRAP_UP_MAX_MS } from './auto-continue.js';
  * freshness rule, which drops a held alert that became stale, never sends it
  * late. A restart keeps the decision (it is in `auto_continue_attempts`) but not
  * the reason's wording, which then comes from the outcome alone.
+ *
+ * A switch stops the first owner, and that stop clears its attention and its
+ * limit, so a switch that fails after its stop leaves no pending alert to
+ * deliver. The alerts this class held are therefore remembered in memory
+ * (`released`): one whose attention is gone is delivered once with the reason
+ * when its limit's decision is a refusal or a failure, and forgotten when the
+ * switch worked or the alert turned stale. A restart forgets them, so it never
+ * sends one twice.
  */
 export type LimitAlert =
   { kind: 'now' } | { kind: 'hold' } | { kind: 'drop' } | { kind: 'reason'; body: string };
 
+/** A held alert whose attention is gone, to deliver once with its reason. */
+export interface ReleasedLimitAlert {
+  runtimeId: string;
+  sessionId: string;
+  attention: RuntimeAttention;
+  body: string;
+}
+
 export interface LimitAlertDeps {
-  store: Pick<AutoContinueStore, 'openLimit'>;
+  store: Pick<AutoContinueStore, 'openLimit' | 'outcome'>;
   sessions: Pick<SessionStore, 'get'>;
   accounts: Pick<AccountStore, 'get' | 'list'>;
   profiles: Pick<ProfileStore, 'getSettings'>;
   /** Whether the switch watch still follows the session's latest switch (K2). */
   watching?(sessionId: string): boolean;
+  /** Asks the notifier to look again, once a decision may release a held alert. */
+  wake?(): void;
   now?: () => number;
 }
 
-/** Reasons kept in memory, by limit. Enough for every limit a pass decides. */
-const KEPT_REASONS = 256;
+/** Reasons and held alerts kept in memory, by limit. Enough for every limit a pass decides. */
+const KEPT = 256;
 
 const NOW: LimitAlert = Object.freeze({ kind: 'now' });
 const HOLD: LimitAlert = Object.freeze({ kind: 'hold' });
@@ -50,20 +70,28 @@ const DROP: LimitAlert = Object.freeze({ kind: 'drop' });
 const REFUSED = 'Usage limit reached. Puddle did not move it to another account.';
 const FAILED = 'Usage limit reached. The move to another account did not work.';
 
+interface Held {
+  runtimeId: string;
+  sessionId: string;
+  limitId: string;
+  attention: RuntimeAttention;
+}
+
 export class LimitAlerts {
   private readonly reasons = new Map<string, string>();
+  private readonly held = new Map<string, Held>();
 
   constructor(private readonly deps: LimitAlertDeps) {}
 
   /** The wording of a refusal or failure, from automatic continue or the switch watch. */
   explain(row: { runtimeId: string; limitId: string }, detail: string): void {
-    const key = keyOf(row);
-    this.reasons.delete(key);
-    this.reasons.set(key, detail);
-    while (this.reasons.size > KEPT_REASONS) this.reasons.delete(this.reasons.keys().next().value!);
+    remember(this.reasons, keyOf(row), detail);
+    // The decision is recorded right after, in the same turn: the notifier's
+    // pass starts later and reads it.
+    if (this.held.has(keyOf(row))) this.deps.wake?.();
   }
 
-  alert(row: { runtimeId: string; sessionId: string }): LimitAlert {
+  alert(row: { runtimeId: string; sessionId: string; attention?: RuntimeAttention }): LimitAlert {
     let limit;
     try {
       limit = this.deps.store.openLimit(row.runtimeId, row.sessionId);
@@ -71,10 +99,79 @@ export class LimitAlerts {
       return NOW;
     }
     if (!limit || limit.source === 'screen') return NOW;
-    const reason = this.reasons.get(keyOf({ runtimeId: row.runtimeId, limitId: limit.limitId }));
-    switch (limit.outcome) {
+    const key = keyOf({ runtimeId: row.runtimeId, limitId: limit.limitId });
+    const decided = this.decided(key, limit.outcome, row.sessionId, limit.observedAt);
+    if (decided !== null) {
+      // The pending alert itself is delivered, dropped or claimed from here on.
+      if (decided.kind !== 'hold') this.held.delete(key);
+      else if (row.attention) this.hold(key, row, limit.limitId, row.attention);
+      return decided;
+    }
+    // Undecided, or switching: held only where automatic continue can act.
+    try {
+      const account = this.deps.accounts.get(limit.accountId);
+      if (!this.deps.profiles.getSettings(account.profile_id).autoContinue) return NOW;
+      if (!canContinueElsewhere(this.deps.sessions.get(row.sessionId), this.deps.accounts))
+        return NOW;
+    } catch {
+      return NOW;
+    }
+    if (!this.within(limit.observedAt)) return NOW;
+    if (row.attention) this.hold(key, row, limit.limitId, row.attention);
+    return HOLD;
+  }
+
+  /**
+   * The held alerts whose attention is no longer pending (a switch's stop
+   * cleared it), delivered once with their reason when their limit was refused
+   * or the switch failed. Each is forgotten as it is returned, and forgotten
+   * without delivery when the switch worked or the alert turned stale.
+   */
+  released(pending: (runtimeId: string, attentionId: string) => boolean): ReleasedLimitAlert[] {
+    const out: ReleasedLimitAlert[] = [];
+    for (const [key, held] of [...this.held]) {
+      if (!this.fresh(held.attention.created_at)) {
+        this.held.delete(key);
+        continue;
+      }
+      let outcome: AutoContinueOutcome | null;
+      try {
+        if (pending(held.runtimeId, held.attention.id)) continue;
+        outcome = this.deps.store.outcome(held)?.outcome ?? null;
+      } catch {
+        continue;
+      }
+      const decided = this.decided(key, outcome, held.sessionId, null);
+      if (decided === null || decided.kind === 'hold') continue;
+      this.held.delete(key);
+      if (decided.kind === 'reason')
+        out.push({
+          runtimeId: held.runtimeId,
+          sessionId: held.sessionId,
+          attention: held.attention,
+          body: decided.body,
+        });
+    }
+    return out;
+  }
+
+  /**
+   * What a recorded decision means for the alert, or null while there is none
+   * (undecided or switching). `observedAt` bounds a switched limit's wait for
+   * the switch watch, null when the limit itself is gone.
+   */
+  private decided(
+    key: string,
+    outcome: AutoContinueOutcome | null,
+    sessionId: string,
+    observedAt: string | null,
+  ): LimitAlert | null {
+    const reason = this.reasons.get(key);
+    switch (outcome) {
       case 'switched':
-        return this.deps.watching?.(row.sessionId) && this.within(limit.observedAt) ? HOLD : DROP;
+        return this.deps.watching?.(sessionId) && (observedAt === null || this.within(observedAt))
+          ? HOLD
+          : DROP;
       case 'failed':
         return { kind: 'reason', body: reason ? `Usage limit reached. ${reason}` : FAILED };
       case 'invalid_template':
@@ -87,25 +184,45 @@ export class LimitAlerts {
       case 'expired':
         return NOW;
       default:
-        break;
+        return null;
     }
-    // Undecided, or switching: held only where automatic continue can act.
-    try {
-      const account = this.deps.accounts.get(limit.accountId);
-      if (!this.deps.profiles.getSettings(account.profile_id).autoContinue) return NOW;
-      if (!canContinueElsewhere(this.deps.sessions.get(row.sessionId), this.deps.accounts))
-        return NOW;
-    } catch {
-      return NOW;
-    }
-    return this.within(limit.observedAt) ? HOLD : NOW;
+  }
+
+  private hold(
+    key: string,
+    row: { runtimeId: string; sessionId: string },
+    limitId: string,
+    attention: RuntimeAttention,
+  ): void {
+    remember(this.held, key, {
+      runtimeId: row.runtimeId,
+      sessionId: row.sessionId,
+      limitId,
+      attention,
+    });
+  }
+
+  private time(): number {
+    return this.deps.now?.() ?? Date.now();
   }
 
   /** Inside the hold's bound, the wrap-up limit from the limit's observation. */
   private within(observedAt: string): boolean {
-    const age = (this.deps.now?.() ?? Date.now()) - Date.parse(observedAt);
+    const age = this.time() - Date.parse(observedAt);
     return Number.isFinite(age) && age <= WRAP_UP_MAX_MS;
   }
+
+  /** Inside the notifier's freshness rule, from the attention's creation. */
+  private fresh(createdAt: string): boolean {
+    const age = this.time() - Date.parse(createdAt);
+    return Number.isFinite(age) && age >= 0 && age <= RUNTIME_ATTENTION_MAX_AGE_MS;
+  }
+}
+
+function remember<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > KEPT) map.delete(map.keys().next().value!);
 }
 
 const keyOf = (row: { runtimeId: string; limitId: string }) =>

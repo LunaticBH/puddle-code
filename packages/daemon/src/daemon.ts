@@ -869,6 +869,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       accounts,
       profiles,
       watching: (id) => service.switchWatched(id),
+      // A decision may release a held alert a switch's stop cleared.
+      wake: () => runtimeNotifications.wake(),
     });
     const runtimeNotifications = new RuntimeNotifications({
       store: runtimeReconciler.attention,
@@ -885,7 +887,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           runtimeTerminals.notificationOutput(session.id, row.attention.id),
         ),
       emit: (event) => service.emit('agent-notification', event),
-      limitAlert: (row) => limitAlerts.alert(row),
+      limitAlerts,
     });
     failedStartup.push(() => runtimeNotifications.close());
     // Auto-continue (SPEC §5): moves a session at its usage limit to another account

@@ -49,6 +49,18 @@ export class RuntimeAttentionStore {
     }));
   }
 
+  /** Whether this exact attention is still the owner's undelivered condition. */
+  isPending(runtimeId: string, attentionId: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM runtime_attention WHERE runtime_id = ? AND event_id = ?
+      AND (delivered_id IS NULL OR delivered_id != event_id)`,
+        )
+        .get(runtimeId, attentionId) !== undefined
+    );
+  }
+
   /** Commit before emitting: a lost delivery is never automatically repeated. */
   claim(row: PendingRuntimeAttention): boolean {
     return (

@@ -11,7 +11,7 @@ import {
   notificationSnippet,
   notificationTitle,
 } from '../../sessions/notification-content.js';
-import type { LimitAlert } from '../../sessions/migration/limit-alert.js';
+import type { LimitAlert, LimitAlerts } from '../../sessions/migration/limit-alert.js';
 import type { RuntimeReconciler } from './reconcile.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 
@@ -37,9 +37,10 @@ export class RuntimeNotifications {
       content(session: Session, row: PendingRuntimeAttention): Promise<NotificationContent>;
       /**
        * What a usage limit's notification does while automatic continue decides
-       * it (`limit-alert.ts`). Absent: every notification goes out as it comes.
+       * it, and the held ones a switch's stop cleared that are now to be told
+       * (`limit-alert.ts`). Absent: every notification goes out as it comes.
        */
-      limitAlert?(row: { runtimeId: string; sessionId: string }): LimitAlert;
+      limitAlerts?: Pick<LimitAlerts, 'alert' | 'released'>;
       emit(event: AgentNotification): void;
     },
   ) {
@@ -141,7 +142,7 @@ export class RuntimeNotifications {
         // A held alert that became stale is dropped, never sent late.
         const alert: LimitAlert = this.stale(row)
           ? { kind: 'now' }
-          : (this.deps.limitAlert?.(row) ?? { kind: 'now' });
+          : (this.deps.limitAlerts?.alert(row) ?? { kind: 'now' });
         if (alert.kind === 'hold') continue;
         if (alert.kind === 'drop') {
           this.deps.store.claim(row);
@@ -194,6 +195,45 @@ export class RuntimeNotifications {
     );
     const failed = results.find((result) => result.status === 'rejected');
     if (failed?.status === 'rejected') throw failed.reason;
+    this.release();
+  }
+
+  /**
+   * Held limit alerts whose attention a switch's stop cleared, told once with
+   * the reason when the switch was refused or failed (`limit-alert.ts`). No row
+   * is left to claim, so the hold's memory is the claim, and a restart forgets it.
+   */
+  private release(): void {
+    const released = this.deps.limitAlerts?.released((runtimeId, attentionId) =>
+      this.deps.store.isPending(runtimeId, attentionId),
+    );
+    for (const alert of released ?? []) {
+      if (this.closed || this.paused) return;
+      let session: Session;
+      try {
+        session = this.deps.sessions.get(alert.sessionId);
+      } catch {
+        continue;
+      }
+      if (session.status === 'archived') continue;
+      this.deps.emit({
+        t: 'agent-notification',
+        id: alert.attention.id,
+        session: session.id,
+        reason: alert.attention.reason,
+        content: {
+          title: notificationTitle(session),
+          body: notificationSnippet(alert.body),
+          project: session.project_id,
+          session: session.id,
+        },
+      });
+    }
+  }
+
+  /** Looks again soon: a decision may have released a held limit alert. */
+  wake(): void {
+    this.schedule();
   }
 
   /** Do not claim or deliver attention while maintenance checkpoints application state. */

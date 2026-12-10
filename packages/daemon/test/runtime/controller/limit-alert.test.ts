@@ -37,6 +37,8 @@ function limited(
     /** How long ago the attention and the limit were observed. */
     attentionAgoMs?: number;
     limitAgoMs?: number;
+    /** The hold's clock, for an alert that turns stale while held. */
+    now?: () => number;
   } = {},
 ) {
   const f = runtimeDatabase('interactive');
@@ -89,6 +91,7 @@ function limited(
     accounts,
     profiles: f.profiles,
     watching: (id) => watched.has(id),
+    ...(options.now ? { now: options.now } : {}),
   });
   const emitted: AgentNotification[] = [];
   entry.notifier = new RuntimeNotifications({
@@ -104,7 +107,7 @@ function limited(
       project: session.project_id,
       session: session.id,
     }),
-    limitAlert: (attention) => alerts.alert(attention),
+    limitAlerts: alerts,
     emit: (event) => emitted.push(event),
   });
   const flush = () => entry.notifier!.flush();
@@ -205,6 +208,74 @@ describe('the limit notification while automatic continue decides', () => {
     const { emitted, flush } = limited({ limitAgoMs: WRAP_UP_MAX_MS + MINUTE });
     await flush();
     expect(emitted.map((event) => event.content?.body)).toEqual([LIMIT_NOTIFICATION_BODY]);
+  });
+
+  it('tells a failure after the stop cleared the held alert, once, with the reason', async () => {
+    const { f, store, row, alerts, emitted, flush, pending } = limited();
+    await flush();
+    expect(pending()).toBe(1);
+    store.claim(row, 'switching', 2);
+    // The switch stopped the first owner, which clears its attention and its limit.
+    f.reconciler.attention.observe(f.binding.runtime_id, 2, f.session.id, null);
+    f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null);
+    await flush();
+    expect(emitted).toEqual([]);
+    // The launch on the other account failed after the stop.
+    alerts.explain(row, 'The move failed.');
+    store.settle(row, 'failed');
+    await flush();
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.session).toBe(f.session.id);
+    expect(emitted[0]!.content!.body).toBe('Usage limit reached. The move failed.');
+    await flush();
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('tells a target that ended at once after the stop cleared the alert (K2)', async () => {
+    const { f, store, row, alerts, watched, emitted, flush } = limited();
+    await flush();
+    store.claim(row, 'switching', 2);
+    f.reconciler.attention.observe(f.binding.runtime_id, 2, f.session.id, null);
+    f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null);
+    store.settle(row, 'switched');
+    watched.add(f.session.id);
+    await flush();
+    expect(emitted).toEqual([]);
+    alerts.explain(row, 'The other account ended right after it started.');
+    store.fail(row);
+    watched.clear();
+    await flush();
+    expect(emitted.map((event) => event.content?.body)).toEqual([
+      'Usage limit reached. The other account ended right after it started.',
+    ]);
+  });
+
+  it('forgets a held alert the stop cleared once its switch worked', async () => {
+    const { f, store, row, emitted, flush } = limited();
+    await flush();
+    store.claim(row, 'switching', 2);
+    f.reconciler.attention.observe(f.binding.runtime_id, 2, f.session.id, null);
+    store.settle(row, 'switched');
+    await flush();
+    store.fail(row);
+    await flush();
+    expect(emitted).toEqual([]);
+  });
+
+  it('never tells a cleared held alert older than five minutes', async () => {
+    const clock = { late: 0 };
+    const { f, store, row, alerts, emitted, flush } = limited({
+      attentionAgoMs: 4 * MINUTE,
+      now: () => Date.now() + clock.late,
+    });
+    await flush();
+    store.claim(row, 'switching', 2);
+    f.reconciler.attention.observe(f.binding.runtime_id, 2, f.session.id, null);
+    alerts.explain(row, 'The move failed.');
+    store.settle(row, 'failed');
+    clock.late = 2 * MINUTE;
+    await flush();
+    expect(emitted).toEqual([]);
   });
 
   it('leaves an ordinary waiting notification alone', async () => {
