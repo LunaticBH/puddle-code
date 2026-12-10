@@ -44,12 +44,10 @@ try {
   await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
   // Every session's dialog reads "Continue on", whether or not it is at its usage limit.
   assert.equal((await dialog.getByRole('heading').innerText()).trim(), 'Continue on personal?');
-  // The last turn is an unanswered message, so the switch sends the continue message (28.66).
-  const line = dialog.locator('[data-migration-continue="continues"]');
-  assert.equal(
-    (await line.innerText()).trim(),
-    'Continues the interrupted turn by sending “Continue.”',
-  );
+  // The last turn is an unanswered message, but Switch anyway stops the running turn, so
+  // nothing is sent (28.66, K1 review).
+  const line = dialog.locator('[data-migration-continue="waits"]');
+  assert.equal((await line.innerText()).trim(), 'The running turn is stopped, so nothing is sent.');
   const busy = dialog.locator('[data-preflight-busy]');
   assert.match(await busy.innerText(), /A turn is in progress\. Switching interrupts it/);
   const stopping = dialog.locator('[data-preflight-stopping] li');
@@ -201,6 +199,41 @@ try {
     { account_id: 2, expected_preflight: fingerprint('e') },
   ]);
   assert.deepEqual(errors, []);
+
+  // Stopped at its limit, the transcript ends on the limit's error row after the owner's
+  // message: the switch continues the turn. A message the host would refuse warns instead.
+  dialog = await openDialog(rows.nth(4));
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+  assert.equal(
+    (await dialog.locator('[data-migration-continue="continues"]').innerText()).trim(),
+    'Continues the interrupted turn by sending “Continue.”',
+  );
+  // Measured once the opening animation, which scales the dialog, has ended.
+  await page.waitForTimeout(300);
+  const limitHeight = (await dialog.boundingBox()).height;
+  await page.evaluate(() => window.migrationPreflightFixture.setContinueMessage('-p go'));
+  const refused = dialog.locator('[data-migration-continue="refused"]');
+  assert.equal(
+    (await refused.innerText()).trim(),
+    'Switching is refused until the continue message is changed in Settings.',
+  );
+  const refusedHeight = (await dialog.boundingBox()).height;
+  assert.equal(
+    refusedHeight,
+    limitHeight,
+    `The warning changed the height: ${limitHeight} then ${refusedHeight} px`,
+  );
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    await page.waitForTimeout(150);
+    if (process.env.SCREENSHOT_DIR)
+      await page.screenshot({
+        path: join(process.env.SCREENSHOT_DIR, `migrate-continue-refused-${theme}.png`),
+      });
+  }
+  await page.evaluate(() => window.migrationPreflightFixture.setContinueMessage('Continue.'));
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
 
   // A host from before the preflight: no preflight read and no fingerprint.
   const old = await browser.newPage({ viewport: { width: 900, height: 700 } });

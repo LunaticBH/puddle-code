@@ -53,6 +53,31 @@ it('projects the open limit of the selected owner onto its session', () => {
   expect(f.sessions.get(f.session.id)).not.toHaveProperty('limit_reached_at');
 });
 
+it('names the source of the limit it projects, and none without one (K1 review)', () => {
+  const f = fixture();
+  expect(f.sessions.limitSource(f.session.id)).toBeNull();
+  for (const source of ['screen', 'status_row', 'hook'] as const) {
+    f.reconciler.limits.observe(
+      f.binding.runtime_id,
+      f.session.id,
+      limitOn(f.binding.active_segment_id!, source),
+    );
+    expect(f.sessions.limitSource(f.session.id)).toBe(source);
+    f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null);
+    expect(f.sessions.limitSource(f.session.id)).toBeNull();
+  }
+  // The same rule as the projection: a stop request hides it.
+  f.reconciler.limits.observe(
+    f.binding.runtime_id,
+    f.session.id,
+    limitOn(f.binding.active_segment_id!, 'hook'),
+  );
+  f.runtimes.requestStop(f.binding.runtime_id, f.session.id, f.binding.active_segment_id!);
+  expect(reachedAt(f)).toBeUndefined();
+  expect(f.sessions.limitSource(f.session.id)).toBeNull();
+  expect(f.sessions.limitSource('no-such-session')).toBeNull();
+});
+
 it.each(['interrupted', 'failed'])(
   'ignores an open row whose owner ended without a final state (%s)',
   (state) => {

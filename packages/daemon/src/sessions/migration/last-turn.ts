@@ -10,10 +10,11 @@ import type { TranscriptService } from '../transcript/service.js';
 
 /**
  * A switch by hand continues an interrupted turn (SPEC §5, "Continue prompt").
- * The daemon decides before anything stops: the profile's continue message is
- * the launch prompt when the session's owner recorded a usage limit, or when
- * the conversation's last turn is unanswered. A turn that finished cleanly, or
- * a transcript that cannot be read in time, sends nothing.
+ * The daemon decides before anything stops (`manualContinuePrompt`): the
+ * profile's continue message is the launch prompt when the conversation's last
+ * turn is unanswered, or when the transcript cannot say and the owner recorded
+ * a usage limit from its hook or status row. A running turn, or one that
+ * finished cleanly, sends nothing.
  *
  * Assumption (fact 11, never observed on a real account): Claude Code 2.1.303
  * submits a positional prompt given after `--resume <ref>` as a user turn.
@@ -77,19 +78,32 @@ export async function boundedLastTurn(
 
 type Dependencies = Pick<SessionServiceDeps, 'sessions' | 'projects' | 'profiles' | 'lastTurn'>;
 
-/** The continue message a switch by hand sends, or undefined for none. */
+/**
+ * The continue message a switch by hand sends, or undefined for none. In order:
+ *
+ * - A running turn sends nothing. Switch anyway stops it as a deliberate stop
+ *   would, and the review the owner confirmed bound `busy` in its fingerprint,
+ *   so this answer and the dialog's agree whenever the switch goes ahead.
+ * - The transcript, when it can say, decides: an unanswered turn sends, a
+ *   finished one never does, even at a recorded limit.
+ * - When it cannot say, a limit from the hook or the status row sends. A plain
+ *   screen match never does: it can come from a reply that quotes the banner,
+ *   as automatic continue knows (`AutoContinueStore`).
+ */
 export async function manualContinuePrompt(
   deps: Dependencies,
   id: string,
 ): Promise<string | undefined> {
   const session: Session = deps.sessions.get(id);
-  if (session.kind !== 'agent') return undefined;
-  // The open limit of the owner serving this placement, on the session's own
-  // account. Read before the stop, whose stop request hides it.
-  if (!session.limit_reached_at) {
-    const reader = deps.lastTurn;
-    if (!reader) return undefined;
-    if ((await boundedLastTurn(() => reader(id))) !== 'unanswered') return undefined;
+  if (session.kind !== 'agent' || session.status === 'running') return undefined;
+  const reader = deps.lastTurn;
+  const turn = reader ? await boundedLastTurn(() => reader(id)) : 'unknown';
+  if (turn === 'settled') return undefined;
+  if (turn === 'unknown') {
+    // The open limit of the owner serving this placement, on the session's own
+    // account, read after the wait and before the stop, whose request hides it.
+    const source = deps.sessions.limitSource(id);
+    if (source === null || source === 'screen') return undefined;
   }
   // Read now, not before the wait: the setting may have changed meanwhile.
   const profileId = deps.projects.get(deps.sessions.get(id).project_id).profile_id;

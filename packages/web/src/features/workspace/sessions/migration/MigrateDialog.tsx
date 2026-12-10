@@ -79,10 +79,6 @@ export function MigrateDialog({
         parity?.accounts.find((account) => account.account_id === target.id),
       )
     : null;
-  // From 28.66 the switch continues an interrupted turn (SPEC §5). The line is
-  // reserved from the first frame, so the dialog never grows when it answers.
-  const continues = manualContinueSupported(version.data?.protocol);
-  const line = useContinueLine(session, target.profile_id, continues);
   const [changed, setChanged] = useState(false);
   const state = migrationReviewState(host, {
     hasData: query.data !== undefined,
@@ -90,6 +86,16 @@ export function MigrateDialog({
     fetching: query.isFetching,
     error: query.isError,
   });
+  // From 28.66 the switch continues an interrupted turn (SPEC §5). The line is
+  // reserved from the first frame, so the dialog never grows when it answers.
+  // A running turn decides it, and only the review read in this opening says so.
+  const continues = manualContinueSupported(version.data?.protocol);
+  const line = useContinueLine(
+    session,
+    target.profile_id,
+    continues,
+    state.review === 'fresh' && query.data ? query.data.busy : null,
+  );
   const review = supported && query.data ? preflightReview(query.data) : null;
   const ready = state.ready;
   const checkedAt = query.dataUpdatedAt
@@ -137,7 +143,11 @@ export function MigrateDialog({
         {(host === 'checking' || continues) && (
           // One line whatever it says, and empty until it is known.
           <p
-            className="truncate text-xs text-fg-muted"
+            className={
+              line?.state === 'refused'
+                ? 'truncate text-xs text-warning'
+                : 'truncate text-xs text-fg-muted'
+            }
             title={line?.text}
             aria-hidden={line ? undefined : true}
             data-migration-continue={line?.state ?? 'unknown'}

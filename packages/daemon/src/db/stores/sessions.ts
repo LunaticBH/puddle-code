@@ -5,6 +5,7 @@ import {
   agentModelSchema,
   type AgentEffort,
   type AgentModel,
+  type RuntimeLimitSource,
   type Session,
   type SessionStatus,
 } from '@puddle/shared';
@@ -130,8 +131,8 @@ function toSession(r: Row): Session {
  * owner was lost or never persisted a final state, even after a deliberate stop,
  * so interrupted and failed owners and owners with a stop request never count.
  */
-const LIMIT_REACHED_AT = `
-  (SELECT l.observed_at FROM terminal_placements tp
+const openLimit = (column: string) => `
+  (SELECT ${column} FROM terminal_placements tp
     JOIN runtime_bindings rb ON rb.runtime_id = tp.runtime_id
     JOIN runtime_limits l ON l.runtime_id = rb.runtime_id AND l.cleared_at IS NULL
     WHERE tp.session_id = s.id AND s.kind = 'agent' AND s.status != 'archived'
@@ -140,6 +141,7 @@ const LIMIT_REACHED_AT = `
       AND rb.state IN ('prepared', 'running', 'exited')
       AND NOT EXISTS (SELECT 1 FROM runtime_stop_requests q WHERE q.runtime_id = rb.runtime_id)
     LIMIT 1)`;
+const LIMIT_REACHED_AT = openLimit('l.observed_at');
 
 const SESSION_SELECT = `
   SELECT s.*,
@@ -211,6 +213,18 @@ export class SessionStore {
     const row = this.db.prepare(`${SESSION_SELECT} WHERE s.id = ?`).get(id) as Row | undefined;
     if (!row) throw ApiError.notFound('session', id);
     return toSession(row);
+  }
+
+  /**
+   * Where the limit `limit_reached_at` shows came from, or null when the
+   * session shows none. The same row as the projection, so `screen` here is
+   * the plain screen match automatic continue never acts on.
+   */
+  limitSource(id: string): RuntimeLimitSource | null {
+    const row = this.db
+      .prepare(`SELECT ${openLimit('l.source')} AS source FROM sessions s WHERE s.id = ?`)
+      .get(id) as { source: RuntimeLimitSource | null } | undefined;
+    return row?.source ?? null;
   }
 
   /** Private launch bookkeeping, never a change to runtime or worktree ownership. */

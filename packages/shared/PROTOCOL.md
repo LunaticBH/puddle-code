@@ -76,10 +76,11 @@ older daemon applies without the check.
 
 Application **28.66** changes what `POST /api/sessions/:id/migrate` does, not its shapes. A
 switch by hand now sends the profile's continue message (`autoContinueTemplate`, "Continue." by
-default) as the resumed agent's first message when the session's owner recorded a usage limit
-(`limit_reached_at`) or when the newest transcript page's last entry on the active chain is a
-user message, a tool result or an API error row (`lastTurnState`). After a turn that finished
-cleanly, or when the transcript cannot be read within two seconds, it sends nothing, as before.
+default) as the resumed agent's first message when the newest transcript page's last entry on
+the active chain is a user message, a tool result or an API error row (`lastTurnState`), or, when
+the page cannot say, when the session shows a limit from the owner's hook or status row. A
+running turn, a turn that finished cleanly, a plain screen match or a transcript that cannot be
+read within two seconds sends nothing, as before.
 The message is checked before anything stops with the codes automatic continue already answers
 (`400 invalid_continue_prompt`, `400 prompt_too_long`, `409 migration_unsupported`). No request,
 reply or event schema changes. The minor exists so a web client can tell, before the owner

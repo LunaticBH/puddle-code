@@ -119,7 +119,8 @@ export interface SessionServiceDeps {
   loginAnswers?: Pick<LoginAnswers, 'fresh' | 'check' | 'clear'>;
   /**
    * The last turn of a session's conversation, for a switch by hand (SPEC §5,
-   * "Continue prompt"); absent → only a recorded usage limit sends the message.
+   * "Continue prompt"); absent → only a usage limit from the hook or the status
+   * row sends the message.
    */
   lastTurn?: LastTurnReader;
   /** Session shell hooks (SPEC §4); absent → no cwd hook, history still isolated via env. */
@@ -1343,7 +1344,8 @@ export class SessionService extends EventEmitter {
       refuseInterruption?: boolean;
       /**
        * A switch by hand (the route): with no `prompt`, send the profile's continue
-       * message when the session stopped at a limit or over an unanswered turn.
+       * message when the session stopped over an unanswered turn or at a limit
+       * (`manualContinuePrompt`), never while a turn runs.
        */
       continueInterrupted?: boolean;
     } = {},

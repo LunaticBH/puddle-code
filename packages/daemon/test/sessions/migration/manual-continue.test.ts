@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LastTurnState, Session } from '@puddle/shared';
+import type { LastTurnState, RuntimeLimitSource, Session } from '@puddle/shared';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import type { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
 import { boundedLastTurn, LAST_TURN_WAIT_MS } from '../../../src/sessions/migration/last-turn.js';
@@ -25,14 +25,19 @@ afterEach(() => {
 async function setup(
   options: {
     lastTurn?: (id: string) => Promise<LastTurnState>;
-    limit?: boolean;
+    /** The source of the owner's open limit, none when absent. */
+    limit?: RuntimeLimitSource;
     template?: string;
   } = {},
 ) {
   const base = fakeAdapter();
   const adapter: AgentAdapter = { ...base, migrateSession: async () => {} };
   const launch = vi.fn<RuntimeLauncher['launch']>(async () => {});
-  const lastTurn = vi.fn(options.lastTurn ?? (async () => 'settled' as const));
+  // With a limit and no transcript answer given, the transcript cannot say.
+  const lastTurn = vi.fn(
+    options.lastTurn ??
+      (async (): Promise<LastTurnState> => (options.limit ? 'unknown' : 'settled')),
+  );
   const f = fixture({
     adapter,
     runtimeLauncher: { launch } as unknown as RuntimeLauncher,
@@ -62,9 +67,13 @@ async function setup(
   f.stores.sessions.setStatus(session.id, 'waiting_input');
   // The owner's open limit, as the session store projects it from runtime_limits.
   if (options.limit) {
+    const source = options.limit;
     const get = f.stores.sessions.get.bind(f.stores.sessions);
     vi.spyOn(f.stores.sessions, 'get').mockImplementation((id: string): Session =>
       id === session.id ? { ...get(id), limit_reached_at: '2026-12-10T08:00:00.000Z' } : get(id),
+    );
+    vi.spyOn(f.stores.sessions, 'limitSource').mockImplementation((id: string) =>
+      id === session.id ? source : null,
     );
   }
   const kill = vi.spyOn(f.service, 'kill').mockImplementation(async (id) => {
@@ -81,14 +90,56 @@ const sent = (launch: ReturnType<typeof vi.fn<RuntimeLauncher['launch']>>, call 
   launch.mock.calls[call]![2]?.provider?.prompt;
 
 describe('the continue message on a switch by hand', () => {
-  it('sends the default message once when the owner recorded a usage limit', async () => {
-    const { f, session, target, launch, kill, lastTurn } = await setup({ limit: true });
+  it('sends the default message once at a hook or status-row limit the transcript cannot settle', async () => {
+    for (const limit of ['hook', 'status_row'] as const) {
+      const { f, session, target, launch, kill, lastTurn } = await setup({ limit });
+      await f.service.migrate(session.id, target.id, () => true, manual);
+      expect(kill).toHaveBeenCalledOnce();
+      expect(launch).toHaveBeenCalledOnce();
+      expect(sent(launch)).toBe('Continue.');
+      // The transcript is read first and could not say, so the limit decides.
+      expect(lastTurn).toHaveBeenCalledExactlyOnceWith(session.id);
+      expect(f.service.get(session.id).account_id).toBe(target.id);
+    }
+  });
+
+  it('sends nothing at a recorded limit when the last turn finished (K1 review)', async () => {
+    for (const limit of ['hook', 'status_row', 'screen'] as const) {
+      const { f, session, target, launch } = await setup({
+        limit,
+        lastTurn: async () => 'settled',
+      });
+      await f.service.migrate(session.id, target.id, () => true, manual);
+      expect(launch).toHaveBeenCalledOnce();
+      expect(sent(launch)).toBeUndefined();
+    }
+  });
+
+  it('never lets a plain screen match decide (K1 review)', async () => {
+    // A reply that quotes the limit banner leaves a screen row open over a
+    // settled chat. An unreadable transcript then sends nothing either.
+    const unknown = await setup({ limit: 'screen', lastTurn: async () => 'unknown' });
+    await unknown.f.service.migrate(unknown.session.id, unknown.target.id, () => true, manual);
+    expect(unknown.launch).toHaveBeenCalledOnce();
+    expect(sent(unknown.launch)).toBeUndefined();
+    // A real interruption is in the transcript, which decides.
+    const open = await setup({ limit: 'screen', lastTurn: async () => 'unanswered' });
+    await open.f.service.migrate(open.session.id, open.target.id, () => true, manual);
+    expect(sent(open.launch)).toBe('Continue.');
+  });
+
+  it('sends nothing and reads nothing while a turn is running (K1 review)', async () => {
+    const { f, session, target, launch, kill, lastTurn } = await setup({
+      limit: 'hook',
+      lastTurn: async () => 'unanswered',
+    });
+    // Switch anyway stops the running turn, as a deliberate stop does.
+    f.stores.sessions.setStatus(session.id, 'running');
     await f.service.migrate(session.id, target.id, () => true, manual);
+    expect(lastTurn).not.toHaveBeenCalled();
     expect(kill).toHaveBeenCalledOnce();
     expect(launch).toHaveBeenCalledOnce();
-    expect(sent(launch)).toBe('Continue.');
-    // The limit decides it: the transcript is not read.
-    expect(lastTurn).not.toHaveBeenCalled();
+    expect(sent(launch)).toBeUndefined();
     expect(f.service.get(session.id).account_id).toBe(target.id);
   });
 
@@ -125,18 +176,18 @@ describe('the continue message on a switch by hand', () => {
   });
 
   it("sends the owner's own message, and none when it is blank", async () => {
-    const own = await setup({ limit: true, template: 'Keep going.' });
+    const own = await setup({ limit: 'hook', template: 'Keep going.' });
     await own.f.service.migrate(own.session.id, own.target.id, () => true, manual);
     expect(sent(own.launch)).toBe('Keep going.');
 
-    const blank = await setup({ limit: true, template: '  ' });
+    const blank = await setup({ limit: 'hook', template: '  ' });
     await blank.f.service.migrate(blank.session.id, blank.target.id, () => true, manual);
     expect(sent(blank.launch)).toBeUndefined();
   });
 
   it('reads a stored retired default as the default', async () => {
     const { f, session, target, launch } = await setup({
-      limit: true,
+      limit: 'hook',
       template:
         'This session moved to another account because the previous one reached its usage limit. Continue from where you stopped.',
     });
@@ -145,7 +196,7 @@ describe('the continue message on a switch by hand', () => {
   });
 
   it('refuses a message that starts with a dash before stopping anything', async () => {
-    const { f, session, target, launch, kill } = await setup({ limit: true, template: '-p go' });
+    const { f, session, target, launch, kill } = await setup({ limit: 'hook', template: '-p go' });
     await expect(
       f.service.migrate(session.id, target.id, () => true, manual),
     ).rejects.toMatchObject({ status: 400, code: 'invalid_continue_prompt' });
@@ -158,7 +209,7 @@ describe('the continue message on a switch by hand', () => {
   });
 
   it('never sends it when the switch fails and the session resumes on its source', async () => {
-    const { f, session, target, launch } = await setup({ limit: true });
+    const { f, session, target, launch } = await setup({ limit: 'hook' });
     launch.mockImplementationOnce(async () => {
       throw new Error('refused before intent');
     });

@@ -429,7 +429,7 @@
 // exit after a Shut down that stopped the daemon, and the frontend review optional
 // `connector_kept`, a Windows connector another process serves, left running.
 // 28.66: `POST /api/sessions/:id/migrate` sends the profile's continue message when the session
-// stopped at a usage limit or over an unanswered turn. No request or reply shape changes.
+// stopped over an unanswered turn, or at a limit the transcript cannot settle. No shape changes.
 export const PROTOCOL_VERSION = { major: 28, minor: 66 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */

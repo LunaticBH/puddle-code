@@ -524,6 +524,32 @@ On a host with application 28.66 or later, the "Continue on <account>?" dialog s
 - Web `continue-line.test.ts` (5 tests, new): failed first on the missing module, then passed with `review-state`, `targets` and `migration-preflight` (26 tests) on Windows and Linux.
 - Browser, `migration-preflight.mjs` and `perf-dialogs.mjs` in headless Chromium in WSL, both themes. With the preflight and transcript held, the line's marker was `unknown`, then `waits` for the quiet session and `continues` for the busy one. The quiet session kept 307.95 px throughout, the busy session's second opening kept 446.5 px, and the session at its limit showed `continues` at once, read no transcript and kept 307.95 px. A host at 28.41 read no transcript. The dark busy and light limit screenshots were looked at: the line sits in muted text under the description, above "Checked at".
 
+### K1 review fixes
+
+A review of K1 found four things. All four held when checked against the code, and all are fixed.
+
+- A plain screen match decided a switch by hand. `limit_reached_at` includes rows a reply that quotes the limit banner leaves open, which automatic continue never acts on. The daemon now reads the transcript first and lets it decide when it can. Only when it cannot say does a limit decide, and only one from the owner's hook or status row (`SessionStore.limitSource`). A finished turn now sends nothing even at a hook limit.
+- The "finished turn sends nothing" path was never decided on transcript evidence. A new `last-turn-transcript.test.ts` reads synthetic Claude JSONL files through the real transcript service and Claude's chat hooks. The owner tests now write a Claude-shaped transcript into the shared store, so their unanswered and finished cases are decided by it.
+- A forced switch of a running turn sent "Continue." or nothing depending on the instant. A session that is running when the switch is decided now gets nothing, and the dialog says "The running turn is stopped, so nothing is sent." The review's fingerprint binds `busy`, so the two agree whenever the switch goes ahead. K1's report that a busy switch sent nothing was wrong: it sent the message whenever the newest record was the user's or a tool result.
+- The dialog promised a message the host would refuse. It now runs the leading-dash check and shows, in the warning colour and the same single row, "Switching is refused until the continue message is changed in Settings." The Windows command-line check is not repeated in the browser.
+
+The dialog no longer reads `limit_reached_at`, since the page cannot tell a screen match from the others. It decides from the review's `busy` and the transcript, and stays empty when the transcript cannot say. No wire shape changed and no protocol minor was taken.
+
+Run on this Windows 11 machine and in the WSL clone:
+
+- Daemon `manual-continue.test.ts`, 15 tests: three new cases (a finished turn at a hook, status-row or screen limit, a screen limit over an unreadable transcript, a running turn) failed first with "Continue." sent, and the limit case, now required to read the transcript first, failed with the transcript unread. All passed after the fix.
+- Daemon `last-turn-transcript.test.ts` (9 tests, new, added to the Windows gate list): settled after a reply or a reply quoting the banner, unanswered after a user message, a tool result or an API error row, decided by the complete lines before a trailing partial line, unknown for a file with only an unfinished line, a missing file, a missing ref, an unsupported agent or a page with no turn. It passed at once, since it covers code K1 already had.
+- Daemon `session-limit.test.ts`: a new case for `limitSource` with each source and a stop request.
+- Daemon `auto-continue-owner.test.ts`, real daemon, real owners and the fake `claude`: three cases by hand. A hook limit over a transcript that cannot say launched `--resume <ref> Continue.`, an API error row after the owner's message without a limit launched `--resume <ref> Continue.`, and a finished reply launched exactly `--resume <ref>`. With the finished-turn rule removed from the daemon, the finished case failed with "expected 'Continue.' to be undefined", so it is decided by the transcript.
+- With `limit.test`, `notification-limit`, `owner`, `continue-prompt`, `auto-continue-coordinator` and the migration `service` test: 172 passed on Windows in 105 s, 168 passed and 4 skipped (the existing Windows-only cases) on Linux.
+- Web `continue-line.test.ts` (7 tests): five failed first, then passed with `migration-preflight`, `review-state` and `targets` (28 tests) on both. `@puddle/shared`: 638 passed and 17 skipped on Windows, 590 passed and 65 skipped on Linux.
+- Typecheck and lint exit 0 on both.
+- Browser, headless Chromium in WSL, both themes. `migration-preflight.mjs`: the busy session reads `waits`, the session at its limit reads `continues` from its transcript, and with a refused message the warning keeps the dialog's height. `perf-dialogs.mjs`: every opening holds the line at `unknown` until its reads answer. Then the quiet and busy sessions read `waits` and the session at its limit `continues`, after one transcript read. The quiet session kept 307.95 px, the busy session's second opening 446.5 px and the session at its limit 307.95 px. `perf-focus.mjs` and `shutdown.mjs` passed. The light limit, the dark busy and both refused screenshots were looked at: the refused line is one row in the warning colour above "Checked at". `perf-popups.mjs`, run last, medians for mount and settle in milliseconds: Settings 58 and 104, New agent 31 and 92, Layouts 16 and 96, the host menu 24 and 98.
+
+Assumed about Claude Code, as in K1b: that 2.1.303 submits a positional prompt after `--resume <ref>` (fact 11), and that at a usage limit the last record it writes is an API error row or the owner's own message. If neither holds and the transcript shows a finished reply, a switch by hand at a limit sends nothing and the chat waits for the owner, as before K1.
+
+Not tested: a real screen match from model output, a real running turn interrupted by a switch, and the Windows command-line refusal shown in the browser (it is not checked there).
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

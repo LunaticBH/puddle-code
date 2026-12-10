@@ -430,6 +430,7 @@ async function switchesByHand(kind: 'limit' | 'unanswered' | 'settled') {
         await waitFor(() => !!f.sessions.get(session.id).limit_reached_at, 10_000);
       } else await nativeTurn(h, { event: 'turn_complete' });
       await waitFor(() => f.sessions.get(session.id).status !== 'running', 10_000);
+      expect(f.sessions.limitSource(session.id)).toBe(kind === 'limit' ? 'hook' : null);
 
       // The conversation as Claude would leave it, in the shared store.
       const chat = new ClaudeTranscriptBuilder(session.id);

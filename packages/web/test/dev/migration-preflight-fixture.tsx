@@ -152,17 +152,20 @@ const preflights = new Map<string, MigrationPreflight[]>(
 );
 /**
  * Each session's newest transcript page: the busy one ends on the owner's unanswered message, the
- * others on a reply. The session stopped at its limit is decided by its limit, never read.
+ * one stopped at its limit on the limit's API error row after his message, the others on a reply.
+ * The line reads the page for every session: a session's limit alone never decides it (K1 review).
  */
 const transcripts = new Map(
   sessions.map((session, index) => [
     session.id,
     index === 0
       ? [chatEntry.user('u1', 0, 'Train it for 50 epochs')]
-      : [
-          chatEntry.user('u1', 0, 'Fix the build'),
-          chatEntry.assistant('a1', 1, 'Fixed and pushed.', 'm1'),
-        ],
+      : index === 4
+        ? [chatEntry.user('u1', 0, 'Fix the build'), chatEntry.error('e1', 1)]
+        : [
+            chatEntry.user('u1', 0, 'Fix the build'),
+            chatEntry.assistant('a1', 1, 'Fixed and pushed.', 'm1'),
+          ],
   ]),
 );
 /** The preflight each session currently answers: the first until a migration finds it changed. */
@@ -209,6 +212,12 @@ export function mountMigrationPreflightFixture() {
     client.setQueryData(['profile-parity', profile.id, 'claude-code'], parity);
   // What a login or an account change does to that report: marked stale, still held.
   const staleParity = () => markProfileParityStale(client, profile.id);
+  // A continue message the host would refuse, as an older host may have stored (K1 review).
+  // Only after an opening has read the profile's settings into the cache.
+  const setContinueMessage = (text: string) =>
+    client.setQueryData(['profile-settings', profile.id], (old: object | undefined) =>
+      old ? { ...old, autoContinueTemplate: text } : old,
+    );
   // The session's next preflight answer, as if a background command started since.
   const advance = (id: string) =>
     current.set(id, Math.min(current.get(id)! + 1, preflights.get(id)!.length - 1));
@@ -316,6 +325,7 @@ export function mountMigrationPreflightFixture() {
     hold,
     warmParity,
     staleParity,
+    setContinueMessage,
     advance,
   };
 }
