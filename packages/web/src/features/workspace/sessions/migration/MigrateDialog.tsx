@@ -26,6 +26,7 @@ import {
   preflightTerminalLabel,
 } from './preflight';
 import { MIGRATION_REVIEW_KEEP_MS, migrationReviewState } from './review-state';
+import { manualContinueSupported, useContinueLine } from './continue-line';
 
 /**
  * Confirms a move to another account of the same agent (SPEC §5). Mounted only while open.
@@ -35,7 +36,8 @@ import { MIGRATION_REVIEW_KEEP_MS, migrationReviewState } from './review-state';
  * last review at once, marked as being checked again, and enables the move only on the review
  * it reads itself. From 28.44 it also shows the target's remaining capacity when the profile
  * parity report is already cached, read under a minute ago and not marked stale since. It never
- * reads one, and capacity never gates the move.
+ * reads one, and capacity never gates the move. From 28.66 one quiet line says whether the
+ * switch continues the interrupted turn (`continue-line.ts`).
  */
 export function MigrateDialog({
   session,
@@ -77,6 +79,10 @@ export function MigrateDialog({
         parity?.accounts.find((account) => account.account_id === target.id),
       )
     : null;
+  // From 28.66 the switch continues an interrupted turn (SPEC §5). The line is
+  // reserved from the first frame, so the dialog never grows when it answers.
+  const continues = manualContinueSupported(version.data?.protocol);
+  const line = useContinueLine(session, target.profile_id, continues);
   const [changed, setChanged] = useState(false);
   const state = migrationReviewState(host, {
     hasData: query.data !== undefined,
@@ -128,6 +134,17 @@ export function MigrateDialog({
             running it is stopped first, then resumed on the new account.
           </DialogDescription>
         </DialogHeader>
+        {(host === 'checking' || continues) && (
+          // One line whatever it says, and empty until it is known.
+          <p
+            className="truncate text-xs text-fg-muted"
+            title={line?.text}
+            aria-hidden={line ? undefined : true}
+            data-migration-continue={line?.state ?? 'unknown'}
+          >
+            {line?.text ?? ' '}
+          </p>
+        )}
         {capacity && (
           <p
             className={capacity.tone === 'warning' ? 'text-sm text-warning' : 'text-sm'}

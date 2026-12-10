@@ -67,6 +67,7 @@ Past releases: see docs/changelogs/.
 
 - Believe a Windows host control or launcher pipe only once it proves it can read the home, so a squatter on the pipe never receives the frontend's launcher secret or a host request; Windows frontends also stop over their launcher pipe, entry points no longer search the current directory for programmes, and the CLI exits cleanly on Windows after its output drains.
 
+- Say in the "Continue on <account>?" dialog, in one quiet line kept from the opening, whether the switch will continue the interrupted turn and with which message, or that the last turn finished and nothing is sent (protocol 28.66).
 - Show why the host refused a continue message in Settings, Sessions beside its Save button instead of in a toast, in room kept for it so the field never moves, and clear it on the next edit.
 
 #### Fixed

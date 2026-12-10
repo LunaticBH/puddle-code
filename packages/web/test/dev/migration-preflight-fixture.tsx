@@ -16,13 +16,15 @@ import { installBrowserTransport } from '../../src/lib/transport/browser-transpo
 import { markProfileParityStale } from '../../src/lib/queries/parity-queries';
 import { tokenStore } from '../../src/lib/transport/auth';
 import { previewRequest } from '../../src/dev/preview/requests';
+import { chatEntry, previewTranscriptReply } from '../../src/dev/preview/chat';
 import { profile, project, repo, version } from '../../src/dev/preview/data';
 import '../../src/styles/app.css';
 import '../../src/features/workspace/sessions/session-sidebar.css';
 
 /**
- * Synthetic data only: two accounts of one agent and four agent sessions on the first, each
- * with its own migration preflight. `?protocol=28.41` serves a host from before the preflight.
+ * Synthetic data only: two accounts of one agent and five agent sessions on the first, each
+ * with its own migration preflight and newest transcript page, the fifth stopped at its usage
+ * limit. `hold()` holds transcript pages back with the preflights. `?protocol=28.41` serves a host from before the preflight.
  * Every non-GET request is recorded in `requests`, and a migration answers like the daemon.
  * The profile parity report gives `personal` 62 percent left, and each read is recorded.
  */
@@ -38,7 +40,12 @@ const accounts = ['work', 'personal'].map((label, index) =>
     created_at: profile.created_at,
   }),
 );
-const agentSession = (index: number, title: string, status: 'running' | 'waiting_input') =>
+const agentSession = (
+  index: number,
+  title: string,
+  status: 'running' | 'waiting_input',
+  limitReachedAt?: string,
+) =>
   sessionSchema.parse({
     id: `00000000-0000-4000-8000-0000000002${index}0`,
     project_id: project.id,
@@ -49,7 +56,8 @@ const agentSession = (index: number, title: string, status: 'running' | 'waiting
     separate_branch: true,
     kind: 'agent',
     agent_type: 'claude-code',
-    agent_session_ref: null,
+    agent_session_ref: `preview-ref-${index}`,
+    ...(limitReachedAt ? { limit_reached_at: limitReachedAt } : {}),
     title,
     status,
     skip_permissions: false,
@@ -62,6 +70,7 @@ const sessions = [
   agentSession(2, 'Idle and quiet', 'waiting_input'),
   agentSession(3, 'Processes not checked', 'waiting_input'),
   agentSession(4, 'Changes after review', 'waiting_input'),
+  agentSession(5, 'Stopped at its limit', 'waiting_input', '2026-12-10T08:00:00.000Z'),
 ];
 const parityAccount = (id: number, label: string, remaining: number) => ({
   account_id: id,
@@ -135,9 +144,25 @@ const preflights = new Map<string, MigrationPreflight[]>(
         fingerprint: fingerprint('e'),
       },
     ],
+    [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('f') }],
   ].map((answers, index) => [
     sessions[index]!.id,
     answers.map((answer) => migrationPreflightSchema.parse(answer)),
+  ]),
+);
+/**
+ * Each session's newest transcript page: the busy one ends on the owner's unanswered message, the
+ * others on a reply. The session stopped at its limit is decided by its limit, never read.
+ */
+const transcripts = new Map(
+  sessions.map((session, index) => [
+    session.id,
+    index === 0
+      ? [chatEntry.user('u1', 0, 'Train it for 50 epochs')]
+      : [
+          chatEntry.user('u1', 0, 'Fix the build'),
+          chatEntry.assistant('a1', 1, 'Fixed and pushed.', 'm1'),
+        ],
   ]),
 );
 /** The preflight each session currently answers: the first until a migration finds it changed. */
@@ -154,6 +179,7 @@ export function mountMigrationPreflightFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
   const requests: RecordedRequest[] = [];
   const preflightReads: string[] = [];
+  const transcriptReads: string[] = [];
   const parityReads: string[] = [];
   // When each parity read was made (performance.now()), so a long run can tell a read the
   // one-minute cache allowed from one it should have shared.
@@ -209,6 +235,15 @@ export function mountMigrationPreflightFixture() {
         preflightReads.push(preflight[1]!);
         if (state.held) await state.held;
         return Response.json(preflightOf(preflight[1]!));
+      }
+      const transcript = /^\/api\/sessions\/([^/?]+)\/transcript(?:\?(.*))?$/.exec(path);
+      if (method === 'GET' && transcript) {
+        transcriptReads.push(transcript[1]!);
+        if (state.held) await state.held;
+        return previewTranscriptReply(
+          transcripts.get(transcript[1]!) ?? [],
+          new URLSearchParams(transcript[2] ?? ''),
+        );
       }
       const migrate = /^\/api\/sessions\/([^/]+)\/migrate$/.exec(path);
       if (method === 'POST' && migrate) {
@@ -274,6 +309,7 @@ export function mountMigrationPreflightFixture() {
     sessions: sessions.map((session) => session.id),
     requests,
     preflightReads,
+    transcriptReads,
     parityReads,
     parityReadTimes,
     state,

@@ -517,6 +517,13 @@ Run on this Windows 11 machine and in the WSL clone:
 
 Assumed about Claude Code: that 2.1.303 submits a positional prompt given after `--resume <ref>` (fact 11). If it does not, a switch by hand at a limit behaves as before: the chat waits for the owner. That the last record Claude writes at a usage limit is an API error row or the user's own message is also assumed. The limit field covers the case either way when the owner's turn hook reported it.
 
+### K1c: the dialog says whether the switch continues
+
+On a host with application 28.66 or later, the "Continue on <account>?" dialog shows one quiet line above the check: "Continues the interrupted turn by sending “Continue.”", "The last turn finished, so nothing is sent." or, for a blank message, that nothing is sent. It decides with the session's `limit_reached_at` or `lastTurnState` over the newest transcript page, read once per opening. Its room is kept empty while the read is held.
+
+- Web `continue-line.test.ts` (5 tests, new): failed first on the missing module, then passed with `review-state`, `targets` and `migration-preflight` (26 tests) on Windows and Linux.
+- Browser, `migration-preflight.mjs` and `perf-dialogs.mjs` in headless Chromium in WSL, both themes. With the preflight and transcript held, the line's marker was `unknown`, then `waits` for the quiet session and `continues` for the busy one. The quiet session kept 307.95 px throughout, the busy session's second opening kept 446.5 px, and the session at its limit showed `continues` at once, read no transcript and kept 307.95 px. A host at 28.41 read no transcript. The dark busy and light limit screenshots were looked at: the line sits in muted text under the description, above "Checked at".
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

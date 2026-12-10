@@ -84,7 +84,9 @@ The message is checked before anything stops with the codes automatic continue a
 (`400 invalid_continue_prompt`, `400 prompt_too_long`, `409 migration_unsupported`). No request,
 reply or event schema changes. The minor exists so a web client can tell, before the owner
 confirms, whether the switch will continue the interrupted turn: a host before 28.66 never sends
-the message on this route. No runtime, database or remote-framing version changes.
+the message on this route. The web gates the dialog's line on `MANUAL_CONTINUE_FEATURE`
+(`workspace/sessions/migration/continue-line.ts`). No runtime, database or remote-framing version
+changes.
 
 Application **28.65** adds an optional `supervisor_left` boolean to `frontendStatusSchema`
 (`GET /frontend/status`). A CLI sets it, beside `stopped_on_request`, when its last Shut down

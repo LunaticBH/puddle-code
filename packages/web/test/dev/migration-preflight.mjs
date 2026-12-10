@@ -44,6 +44,12 @@ try {
   await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
   // Every session's dialog reads "Continue on", whether or not it is at its usage limit.
   assert.equal((await dialog.getByRole('heading').innerText()).trim(), 'Continue on personal?');
+  // The last turn is an unanswered message, so the switch sends the continue message (28.66).
+  const line = dialog.locator('[data-migration-continue="continues"]');
+  assert.equal(
+    (await line.innerText()).trim(),
+    'Continues the interrupted turn by sending “Continue.”',
+  );
   const busy = dialog.locator('[data-preflight-busy]');
   assert.match(await busy.innerText(), /A turn is in progress\. Switching interrupts it/);
   const stopping = dialog.locator('[data-preflight-stopping] li');
@@ -153,6 +159,10 @@ try {
   dialog = await openDialog(rows.nth(1));
   await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
   assert.match(await dialog.innerText(), /Nothing else is running in this session/);
+  await dialog
+    .locator('[data-migration-continue="waits"]')
+    .filter({ hasText: 'The last turn finished, so nothing is sent.' })
+    .waitFor();
   assert.equal(await dialog.locator('[data-preflight-busy]').count(), 0);
   assert.equal(await dialog.getByRole('button', { name: 'Switch anyway' }).count(), 0);
   await dialog.getByRole('button', { name: 'Cancel' }).waitFor();
@@ -211,6 +221,11 @@ try {
     parity: window.migrationPreflightFixture.parityReads,
   }));
   assert.deepEqual(oldState.reads, []);
+  assert.equal(
+    await old.evaluate(() => window.migrationPreflightFixture.transcriptReads.length),
+    0,
+    'An older host is not asked for the last turn',
+  );
   assert.deepEqual(oldState.parity, [], 'An older host is not asked for capacity');
   assert.deepEqual(
     oldState.requests.map((request) => request.body),

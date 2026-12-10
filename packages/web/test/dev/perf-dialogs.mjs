@@ -107,6 +107,8 @@ function arm(page, title) {
   }, title);
 }
 
+const continueLine = (dialog) =>
+  dialog.locator('[data-migration-continue]').getAttribute('data-migration-continue');
 const height = (dialog) => dialog.evaluate((node) => node.getBoundingClientRect().height);
 
 /** The New agent dialog in the workspace preview, with its worktree read held. */
@@ -236,6 +238,7 @@ async function continueOn(scheme) {
           ? await review.getAttribute('data-migration-preflight')
           : null,
         enabled: (await confirm(dialog).count()) ? await confirm(dialog).isEnabled() : null,
+        line: await continueLine(dialog),
       };
       if (shots)
         await page.screenshot({
@@ -244,7 +247,11 @@ async function continueOn(scheme) {
       await page.evaluate(() => window.__releasePreflight());
       await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
       await page.waitForTimeout(300);
-      const loaded = { height: await height(dialog), enabled: await confirm(dialog).isEnabled() };
+      const loaded = {
+        height: await height(dialog),
+        enabled: await confirm(dialog).isEnabled(),
+        line: await continueLine(dialog),
+      };
       if (shots)
         await page.screenshot({
           path: join(shots, `dialog-continue-${name}-${opening}-loaded-${scheme}.png`),
@@ -253,8 +260,12 @@ async function continueOn(scheme) {
         `${scheme} Continue on, ${name} session, ${opening} opening: mount ${Math.round(mount)} ` +
           `ms with its preflight held, ${pending.check}, review ${pending.review ?? 'reserved'}, ` +
           `height ${pending.height} then ${loaded.height} px, move enabled ${pending.enabled} ` +
-          `then ${loaded.enabled}`,
+          `then ${loaded.enabled}, continue line ${pending.line} then ${loaded.line}`,
       );
+      // The continue line keeps its place while the transcript read is held, then says
+      // whether the switch continues the interrupted turn (28.66).
+      assert.equal(pending.line, 'unknown', 'the continue line answered before its read');
+      assert.equal(loaded.line, name === 'busy' ? 'continues' : 'waits');
       assert.ok(mount !== null && mount <= MOUNT_BUDGET, `Continue on mounted in ${mount} ms`);
       assert.equal(pending.check, index === 0 ? 'checking' : 'rechecking');
       // The kept review is shown on the second opening, never before a first answer.
@@ -276,6 +287,37 @@ async function continueOn(scheme) {
       1,
       `the ${name} openings differ in height: ${heights.join(' ')}`,
     );
+  }
+  // A session stopped at its usage limit needs no transcript read: the line answers at once.
+  {
+    await page.evaluate(
+      () => (window.__releasePreflight = window.migrationPreflightFixture.hold()),
+    );
+    const reads = await page.evaluate(
+      () => window.migrationPreflightFixture.transcriptReads.length,
+    );
+    const dialog = await open(rows.nth(4));
+    await page.waitForTimeout(300);
+    const pending = { height: await height(dialog), line: await continueLine(dialog) };
+    await page.evaluate(() => window.__releasePreflight());
+    await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+    await page.waitForTimeout(300);
+    const loaded = { height: await height(dialog), line: await continueLine(dialog) };
+    console.log(
+      `${scheme} Continue on, session at its limit: continue line ${pending.line} then ` +
+        `${loaded.line}, height ${pending.height} then ${loaded.height} px`,
+    );
+    assert.equal(pending.line, 'continues', 'the limit line waited for a read');
+    assert.equal(loaded.line, 'continues');
+    assert.equal(loaded.height, pending.height, 'the Continue on dialog changed height');
+    assert.equal(
+      await page.evaluate(() => window.migrationPreflightFixture.transcriptReads.length),
+      reads,
+      'the limit session read its transcript',
+    );
+    if (shots) await page.screenshot({ path: join(shots, `dialog-continue-limit-${scheme}.png`) });
+    await cancel(dialog).click();
+    await dialog.waitFor({ state: 'detached' });
   }
   const fixture = await page.evaluate(() => ({
     parity: window.migrationPreflightFixture.parityReads.length,
