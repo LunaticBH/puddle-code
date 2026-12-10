@@ -998,3 +998,4 @@ Taken 2026-12-05.
 2026-12-10, K6:
 
 - The K4 review's window timer ended its watch only through a wall-clock comparison with 1 ms of margin. A wall clock stepped back left the watch alive with no second timer. The timer's firing now ends the window by itself.
+- The K5 review fixes said entering a switch refreshes nothing. The first status event a page saw for a session still refreshed when it entered a switch. It no longer does.

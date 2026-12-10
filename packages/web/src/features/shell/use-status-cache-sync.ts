@@ -34,9 +34,12 @@ export function statusShownChanged(
   const previous = statuses.get(event.session);
   if (previous === remembered) return false;
   statuses.set(event.session, remembered);
-  // Entering a switch on the shown status changes nothing the counts read.
-  if (previous === shown) return false;
   if (statuses.size > REMEMBERED_STATUSES) statuses.delete(statuses.keys().next().value!);
+  // Entering a switch on the shown status changes nothing the counts read.
+  // Nor does a switch the page sees first: the catalogue it loaded holds the
+  // status from before the switch (K6).
+  if (previous === shown || (previous === undefined && event.account_switching !== undefined))
+    return false;
   return true;
 }
 

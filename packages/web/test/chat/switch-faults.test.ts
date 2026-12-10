@@ -257,6 +257,25 @@ describe('the status shown during a switch (confirmed 10, unverified 0)', () => 
     expect(statusShownChanged(statuses, { session: 's1', status: 'waiting_input' })).toBe(false);
   });
 
+  it('does not refresh when the first event a page sees enters a switch (K6)', () => {
+    // The catalogue the page loaded already holds the status from before it.
+    const statuses = new Map<string, string>();
+    const entering = {
+      session: 's1',
+      status: 'waiting_input',
+      account_switching: 'waiting_input',
+    } as const;
+    expect(statusShownChanged(statuses, entering)).toBe(false);
+    expect(statusShownChanged(statuses, { session: 's1', ...switching })).toBe(false);
+    // The end still refreshes exactly once.
+    expect(statusShownChanged(statuses, { session: 's1', status: 'waiting_input' })).toBe(true);
+    expect(statusShownChanged(statuses, { session: 's1', status: 'waiting_input' })).toBe(false);
+    // Remembering a held entry still keeps the bound.
+    for (let index = 0; index < 2100; index++)
+      statusShownChanged(statuses, { ...entering, session: `h${index}` });
+    expect(statuses.size).toBeLessThanOrEqual(2048);
+  });
+
   it('counts dashboard sessions by their shown status', () => {
     const rows = [
       { status: 'exited', account_switching: 'waiting_input' },
