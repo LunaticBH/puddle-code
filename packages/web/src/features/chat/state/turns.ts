@@ -327,7 +327,7 @@ export function buildTurns(
  * continue message: its text parts joined, trimmed. Null for a message with
  * anything else in it, or whose text the page cut, which never folds.
  */
-function continueDigest(entry: EntryOf<'message'>): string | null {
+export function continueDigest(entry: EntryOf<'message'>): string | null {
   if (entry.branch === true) return null;
   const texts: string[] = [];
   for (const part of entry.parts) {

@@ -29,7 +29,8 @@ import { browserScope } from '../../../lib/transport/browser-transport';
  *
  * The ids of user entries this window's messages matched are kept (bounded),
  * so the chat never takes a message the owner sent from here for Puddle's own
- * continue message (`turns.ts`).
+ * continue message (`turns.ts`). One in a fold position is also pinned in
+ * local storage (`own-pins.ts`, K6), so it outlasts this list.
  */
 
 export const PENDING_LIMITS = Object.freeze({
@@ -341,18 +342,20 @@ export function matchPending(
 }
 
 /**
- * The user entries this window sent: the ids it remembered (`rememberOwn`)
- * and those its pending messages match now, before that match is stored, so
- * no render folds a record this window sent even once.
+ * The user entries this window sent: the ids it remembered (`rememberOwn`),
+ * those pinned in a fold position (`own-pins.ts`, K6) and those its pending
+ * messages match now, before that match is stored, so no render folds a
+ * record this window sent even once.
  */
 export function ownEntries(
   remembered: readonly string[],
   pending: readonly PendingMessage[],
   entries: readonly TranscriptEntry[],
+  pinned: readonly string[] = [],
 ): ReadonlySet<string> {
   const now = matchPending(pending, entries).entries;
-  if (remembered.length === 0 && now.length === 0) return NO_IDS;
-  return new Set([...remembered, ...now]);
+  if (remembered.length === 0 && now.length === 0 && pinned.length === 0) return NO_IDS;
+  return new Set([...remembered, ...pinned, ...now]);
 }
 
 /** Adds matched entry ids to the remembered ones, keeping the newest `ownIds`. */

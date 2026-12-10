@@ -999,3 +999,4 @@ Taken 2026-12-05.
 
 - The K4 review's window timer ended its watch only through a wall-clock comparison with 1 ms of margin. A wall clock stepped back left the watch alive with no second timer. The timer's firing now ends the window by itself.
 - The K5 review fixes said entering a switch refreshes nothing. The first status event a page saw for a session still refreshed when it entered a switch. It no longer does.
+- The K5 review fixes said a message sent from this window's chat never folds. That held only while its id stayed among the newest 32 in session storage. 32 later sends, an app restart or a tab moved to another window let it fold. Such a record is now pinned once per marker in local storage, at most 256 per host.

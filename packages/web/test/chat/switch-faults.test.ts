@@ -11,6 +11,14 @@ import {
   rememberOwn,
   PENDING_LIMITS,
 } from '../../src/features/chat/composer/pending';
+import {
+  addPins,
+  foldPins,
+  loadPins,
+  OWN_PIN_LIMIT,
+  pinnedEntries,
+  storePins,
+} from '../../src/features/chat/composer/own-pins';
 import { markerTitle, markerView } from '../../src/features/chat/marker-view';
 import {
   buildTurns,
@@ -130,6 +138,67 @@ describe('a message the owner typed that equals the continue message (confirmed 
     expect(many).toHaveLength(PENDING_LIMITS.ownIds);
     expect(many.at(-1)).toBe(`x${PENDING_LIMITS.ownIds + 4}`);
     expect(rememberOwn(many, [])).toBe(many);
+  });
+
+  // K6: the 32 remembered ids age out, and session storage is lost when the
+  // app restarts or the tab moves to another window. The record in the fold
+  // position keeps its own protection, one per marker, in local storage.
+  it('never folds a record this window sent, after 32 later sends or in a new window (K6)', () => {
+    const session = 'abcdef12-3456-7890-abcd-ef1234567890';
+    const message = createPending({
+      id: 'p1',
+      text: PROMPT,
+      now: NOW,
+      status: 'waiting_input',
+      entries: [e.user('u1', 1, 'Fix the build')],
+      atEnd: true,
+      newestAt: fixtureAt(1),
+    })!;
+    const entries = [e.user('u1', 1, 'Fix the build'), e.user('u2', 4, PROMPT)];
+    const events = [switchEvent()];
+    // Pinned while the record is still known as this window's own.
+    const found = foldPins(entries, events, ownEntries([], [message], entries));
+    expect(found).toEqual([{ marker: 7, entry: 'u2' }]);
+    const pins = addPins([], session, found);
+    expect(addPins(pins, session, found)).toBe(pins);
+    // 32 later sends push its id out of the remembered list.
+    let many = rememberOwn([], ['u2']);
+    for (let index = 0; index < PENDING_LIMITS.ownIds; index++)
+      many = rememberOwn(many, [`x${index}`]);
+    expect(many).not.toContain('u2');
+    const folded = (own: ReadonlySet<string>) =>
+      eventItem(buildTurns(entries, events, own).find((turn) => turn.role === 'divider')!.items[0])
+        .folded;
+    expect(folded(ownEntries(many, [], entries))?.id).toBe('u2');
+    expect(folded(ownEntries(many, [], entries, pinnedEntries(pins, session)))).toBeUndefined();
+    // A new window or an app restart has no session storage, only the pins.
+    const backing = new Map<string, string>();
+    const storage = () =>
+      ({
+        getItem: (key: string) => backing.get(key) ?? null,
+        setItem: (key: string, value: string) => backing.set(key, value),
+        removeItem: (key: string) => backing.delete(key),
+      }) as unknown as Storage;
+    storePins(pins, storage);
+    const loaded = pinnedEntries(loadPins(storage), session);
+    expect(folded(ownEntries([], [], entries, loaded))).toBeUndefined();
+    // Another session's pins protect nothing here.
+    expect(pinnedEntries(loadPins(storage), 'other')).toEqual([]);
+    // A record that is not in a fold position is never pinned.
+    expect(
+      foldPins(entries, [switchEvent({ continue_sha256: undefined })], new Set(['u2'])),
+    ).toEqual([]);
+    expect(foldPins(entries, events, new Set(['u1']))).toEqual([]);
+  });
+
+  it('keeps one pin per marker and at most OWN_PIN_LIMIT, oldest dropped (K6)', () => {
+    let pins = addPins([], 's', [{ marker: 1, entry: 'a' }]);
+    expect(addPins(pins, 's', [{ marker: 1, entry: 'b' }])).toBe(pins);
+    for (let marker = 2; marker <= OWN_PIN_LIMIT + 1; marker++)
+      pins = addPins(pins, 's', [{ marker, entry: `e${marker}` }]);
+    expect(pins).toHaveLength(OWN_PIN_LIMIT);
+    expect(pinnedEntries(pins, 's')).not.toContain('a');
+    expect(pinnedEntries(pins, 's').at(-1)).toBe(`e${OWN_PIN_LIMIT + 1}`);
   });
 });
 

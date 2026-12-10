@@ -710,6 +710,31 @@ Run on this Windows 11 machine and in the WSL clone:
 
 Not tested: the held fallback's end through a real daemon and page together (the test drives `statusShownChanged` with the event sequence the daemon sends), the phone views in a browser (no phone check covers a switch), and a real switch on a real account.
 
+### K6: review of the K4 and K5 fix commits
+
+A review of the commits that fixed the K4 and K5 findings reported three faults. Each was checked against the code at `0b413f29` and each held. None loses or sends a message twice. No protocol change, no new request, no new polling timer.
+
+- **The fallback's window timer.** The one timer set for the model fallback's second launch called `evaluate`, which ended the watch only when the wall clock read more than two minutes since the launch returned. The timer runs on the monotonic clock with 1 ms of margin, so a timer that fired a little early by the wall clock, or a wall clock stepped back during the window, left the watch alive with no second timer, and the switch stayed shown with Send blocked. The timer's firing now marks the watch expired, and `evaluate` ends an expired watch whatever the wall clock reads. A pause still holds that end until its release, and the stale-closure guard (the watch must still be the one set) stays.
+- **The owner's own message after its id leaves the list.** The window kept the newest 32 ids of its own matched records in session storage. A message the owner typed that equals the continue text, sent within two minutes of a marker with its digest whose target wrote nothing, folded under the marker once 32 later sends dropped its id, or once session storage was gone (an app restart, a tab moved to another window). Such a record is now pinned once per marker in local storage under the transport's scope (`composer/own-pins.ts`): session id, the marker's audit row number and the entry id. A pin is written when the chat first sees the record as the window's own in that position, from the list as stored then, so another window's pins are kept. A later send never displaces it. The bound is at most 256 pins per host, the oldest dropped past that, and each pin needs the owner to have typed the exact continue text within two minutes of a switch or Resume that sent it. Local storage belongs to the frontend's origin, so a frontend on another port starts without them.
+- **The first status event of a switch.** When the first status event the page saw for a session was the one entering a switch, `statusShownChanged` returned true and the dashboard refetched the catalogue, which could then count the old owner's `exited` for the whole switch. A missing entry with `account_switching` set now counts as unchanged, since the catalogue the page loaded holds the status from before the switch. The end of the switch still refreshes exactly once, and the remembered-status bound now applies on every path that adds an entry.
+
+Failing first:
+
+- Daemon `switch-watch.test.ts` "ends the second launch's watch when its timer fires, whatever the wall clock reads (K6)", with the wall clock stepped back a minute, once unpaused and once paused: on Linux `unpaused: expected undefined to be 'none'`. Its first draft awaited the verdict and hit the 60 s test timeout, so it was rewritten to read the answer after the event loop settles, with no real wait.
+- Web `switch-faults.test.ts` "never folds a record this window sent, after 32 later sends or in a new window (K6)": first the missing module, then, with the pin helpers in place and `ownEntries` not yet reading pins, `expected { id: 'u2', … } to be undefined` at the pinned assertion. "keeps one pin per marker and at most OWN_PIN_LIMIT, oldest dropped (K6)" tests the helper and passed when written.
+- Web `switch-faults.test.ts` "does not refresh when the first event a page sees enters a switch (K6)": `expected true to be false` on the entering event. It also checks that the end refreshes once and that 2100 held sessions leave at most 2048 remembered.
+
+Run on this Windows 11 machine and in the WSL clone:
+
+- Daemon `switch-watch`, `failed-switch`, `switch-hold` and `launch-options-fallback` (every test importer of `switch-watch.ts`): 4 files, 70 passed on Windows and on Linux.
+- Web, every file under `test/chat/` (the importers of `pending.ts`, `use-pending.ts`, `turns.ts`, `use-status-cache-sync.ts` and `ChatPane.tsx` among them), `components/overlay-motion.test.ts` and `mobile/session-labels.test.ts`: 34 files, 372 passed on Windows and on Linux.
+- Typecheck and lint exit 0 on both (gate lists daemon 393, cli 72, connector 10, cli e2e 4, windowsHide 101 test calls left, unchanged).
+- Browser, headless in WSL, both themes: `chat-switch.mjs` passed. Screenshots looked at: `switch-typed` shows the owner's "Continue." as a bubble under "Moved from Work to Home", and `switch-resumed` shows "Resumed" with no "Continue." bubble. `chat-composer` passed, `perf-focus` read 5 6 5 6 5 requests per focus with 0 shell renders, and `perf-popups` last: medians mount/settle Settings 56/105, New agent 28/94, Layouts 14/100, host menu 19/103 ms.
+
+Cost: no timer and no request. The chat reads the pin list once when it opens and writes it only when a new pin is due. Each transcript change checks the window's own records against the markers that carry a digest, usually none.
+
+Not tested: the timer through a real daemon clock or a real wall-clock step (the test injects the clock), a real app restart or tab move with a pinned message (the test passes a fresh storage), a second window with the chat open while the first sends (it reads the pin only when its chat opens again, by reading the code), the terminal tab (never pinned, unchanged), and a real switch on a real account.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

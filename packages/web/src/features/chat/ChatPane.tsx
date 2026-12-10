@@ -123,8 +123,8 @@ export function ChatPane({
     const text = next.text;
     if (text !== null) setAnnouncement((current) => ({ text, count: current.count + 1 }));
   }, [snapshot]);
-  // Messages sent from this window never fold into a continue marker (K5).
-  const own = useOwnEntries(session.id, CHAT_TERM, snapshot.entries);
+  // Messages sent from this window never fold into a continue marker (K5, K6).
+  const own = useOwnEntries(session.id, CHAT_TERM, snapshot.entries, snapshot.events);
   const turns = useMemo(
     () => buildTurns(snapshot.entries, snapshot.events, own),
     [snapshot.entries, snapshot.events, own],

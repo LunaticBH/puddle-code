@@ -2,6 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { SessionStatus, TranscriptEntry, TranscriptEvent } from '@puddle/shared';
 import { keyedStore } from './keyed-store';
 import {
+  addPins,
+  foldPins,
+  loadPins,
+  pinnedEntries,
+  pinsKey,
+  storePins,
+  type OwnPin,
+} from './own-pins';
+import {
   PENDING_LIMITS,
   createPending,
   loadOwn,
@@ -36,20 +45,29 @@ const ownStore = keyedStore<readonly string[]>(
   (key, value) => storeOwn(key, value),
 );
 
+/** This browser's pins on its own records in a fold position, per host (K6). */
+const pinStore = keyedStore<readonly OwnPin[]>(
+  () => loadPins(),
+  (_key, value) => storePins(value),
+);
+
 /**
  * The user entries this window sent itself on a session's terminal, which the
  * chat never folds into a continue message marker (K5, `turns.ts`): those
- * its messages matched, and those its pending messages match now. It reads
- * the same window-wide stores as the composer, so it adds no request, no
- * timer and no render beyond theirs.
+ * its messages matched, those pinned in a fold position (K6) and those its
+ * pending messages match now. A record of its own seen in a fold position is
+ * pinned once. It reads the same window-wide stores as the composer, so it
+ * adds no request and no timer.
  */
 export function useOwnEntries(
   session: string,
   term: string,
   entries: readonly TranscriptEntry[],
+  events: readonly TranscriptEvent[] = NO_EVENTS,
 ): ReadonlySet<string> {
   const key = pendingKey(session, term);
   const own = ownKey(session, term);
+  const pins = pinsKey();
   const pending = useSyncExternalStore(
     useCallback((listener: () => void) => pendingStore.subscribe(key, listener), [key]),
     () => pendingStore.get(key),
@@ -58,10 +76,24 @@ export function useOwnEntries(
     useCallback((listener: () => void) => ownStore.subscribe(own, listener), [own]),
     () => ownStore.get(own),
   );
-  const next = useMemo(
-    () => ownEntries(remembered, pending, entries),
-    [remembered, pending, entries],
+  const pinList = useSyncExternalStore(
+    useCallback((listener: () => void) => pinStore.subscribe(pins, listener), [pins]),
+    () => pinStore.get(pins),
   );
+  const pinned = useMemo(() => pinnedEntries(pinList, session), [pinList, session]);
+  const next = useMemo(
+    () => ownEntries(remembered, pending, entries, pinned),
+    [remembered, pending, entries, pinned],
+  );
+  // Pinned while the record is still known as this window's, from the list
+  // as stored now, so a pin another window wrote is kept.
+  useEffect(() => {
+    const found = foldPins(entries, events, next);
+    if (found.length === 0) return;
+    const cached = pinStore.get(pins);
+    if (addPins(cached, session, found) === cached) return;
+    pinStore.set(pins, addPins(loadPins(), session, found));
+  }, [entries, events, next, session, pins]);
   // The same members keep the same set, so the chat's turns are not rebuilt
   // when a send or a match changes nothing they read.
   const kept = useRef(next);
