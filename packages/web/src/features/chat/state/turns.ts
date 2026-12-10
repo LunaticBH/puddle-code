@@ -104,11 +104,14 @@ const time = (at: string | null) => (at === null ? Number.NaN : Date.parse(at));
  * How long after its marker a user record can still be the continue message
  * Puddle sent (K5). The message is the launch's own prompt, which Claude
  * writes as it starts, before its first reply (assumed, never seen on a real
- * account). The daemon gives a switch's target two minutes from its start to
- * be ready before it calls the switch failed (`SWITCH_WATCH_WINDOW_MS`), so a
- * launch that works writes it well inside this window, and a later record is
- * taken for the owner's. Both times are the host's, so the browser's clock
- * never matters. Past the window the record shows as a bubble, the safe side.
+ * account). The daemon gives a switch's target two minutes from its own start
+ * to be ready before it calls the switch failed (`SWITCH_WATCH_WINDOW_MS`).
+ * The marker is recorded before that launch is prepared, so a target that
+ * starts slowly and still counts as ready can write the message after this
+ * window: it then shows as the owner's bubble. That is the safe side, and the
+ * window is not widened for it, since a wider one could hide more of the
+ * owner's own messages. Both times are the host's, so the browser's clock
+ * never matters.
  */
 export const CONTINUE_FOLD_WINDOW_MS = 2 * 60_000;
 

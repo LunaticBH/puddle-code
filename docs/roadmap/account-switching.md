@@ -987,3 +987,10 @@ Taken 2026-12-05.
 - "Not delivered before the move" is said only when no user record the page could not match sits between the send and the marker. Otherwise the message turns overdue as before. F16 assumed an unmatched message was undelivered.
 - The window title's count, the tab title's status and the dashboard's counts read the shown status. The host's catalogue aggregate still counts the stored status, so a refresh during a switch for another reason shows the old owner's stop.
 - At the oldest edge of a loaded page, a continue message whose marker falls just before the page shows as a bubble until the older page loads. Fixing it needs the page to carry an event before its first entry, a daemon query change, so it stays a known limit.
+
+2026-12-10, K5 review fixes:
+
+- K5 said a launch that works writes the continue message well inside two minutes of its marker. It need not: the marker comes before the target's launch is prepared, and the switch watch's two minutes run from the target's own start. A slow target that still counts as ready can write the message later, and it then shows as the owner's bubble. The window stays at two minutes, since a wider one could hide more of the owner's messages. Whether a real start ever comes that late is open for the real-account run.
+- K5's catalogue refresh on a shown-status change alone missed the end of a held model fallback, which ends with one status event on the status it held after the switch's `sessions-changed` read the stored `exited`. The first status event without `account_switching` now refreshes once.
+- The phone's session picker and session dialogue still read the stored status, though K3 said they kept the shown one. They now read it too.
+- "A message typed in this window never folds" covers only messages sent from this window's chat. A "Continue." typed into the same session's terminal tab, or in a second window, within two minutes of a marker that carries a digest can still fold. It is delivered once and the marker's tooltip quotes it.

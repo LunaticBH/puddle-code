@@ -20,15 +20,22 @@ const REMEMBERED_STATUSES = 2048;
  * session keeps the status it showed at the decision (28.67, `shownStatus`),
  * so the old owner's stop and the new one's start ask for no refresh, and the
  * dashboard's counts stay as they were until the switch's own
- * `sessions-changed`.
+ * `sessions-changed`. The event that ends a switch refreshes too, even on the
+ * status it held: a held model fallback (K4) ends with a status event alone,
+ * after the switch's `sessions-changed` read the stored `exited` (K5 review).
  */
 export function statusShownChanged(
   statuses: Map<string, string>,
   event: Pick<StatusEvent, 'session' | 'status' | 'account_switching'>,
 ): boolean {
   const shown = shownStatus(event);
-  if (statuses.get(event.session) === shown) return false;
-  statuses.set(event.session, shown);
+  // A held status is remembered with a mark, so its end is a change.
+  const remembered = event.account_switching === undefined ? shown : `${shown} held`;
+  const previous = statuses.get(event.session);
+  if (previous === remembered) return false;
+  statuses.set(event.session, remembered);
+  // Entering a switch on the shown status changes nothing the counts read.
+  if (previous === shown) return false;
   if (statuses.size > REMEMBERED_STATUSES) statuses.delete(statuses.keys().next().value!);
   return true;
 }

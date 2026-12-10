@@ -693,6 +693,23 @@ Assumed about Claude Code, never seen on a real account: the positional prompt o
 
 Not tested: a real switch or Resume on a real account, a second window typing the continue text right after a switch (the remaining case above, by reading only), the owner tests through a real daemon (`owner.test.ts`, `auto-continue-owner.test.ts`: the only daemon change is a field on the `resumed` event), the Windows e2e archives (not rebuilt, no e2e file covers switching), and a page older than 28.68 against a newer daemon (the schema strips the field, read and covered by a shared case).
 
+### K5 review fixes
+
+A review of K5 reported four findings. Each was checked against the code at `1a8d81e0` and each held.
+
+- **Dashboard counts after a held model fallback.** The switch's own `sessions-changed` can come while the stored status is `exited` (the K4 hold starts there), and the hold then ends with one status event on the status it held. K5 refreshed the catalogue only when the shown status changed, so nothing refetched and the card kept the wrong count. `statusShownChanged` now remembers whether the last event was held, and the first event without `account_switching` refreshes once, even on the same status. Entering a switch still refreshes nothing. No new request beyond that one refetch per switch, no timer.
+- **The phone.** The session dialogue's line under the title and the session picker's option read the stored status beside a glyph that read the shown one. Both now come from `mobile/session-labels.ts`, which reads `shownStatus`.
+- **CHANGELOG wording.** It said a typed "Continue." is never hidden. Only a message sent from this window's chat, or written more than two minutes after the switch, is sure to show. A "Continue." typed into the same session's terminal tab, or in a second window, within two minutes of a marker that carries a digest can still fold. It is delivered once and the marker's tooltip quotes it. The line now says only what holds.
+- **The fold window's comment.** It said a working launch writes the message well inside two minutes of its marker. The marker comes before the target's launch is prepared, and the switch watch's two minutes run from the target's own start, so a slow target that still counts as ready can write it later. It then shows as the owner's bubble, the safe side. The window is not widened. The comment, SPEC and a dated deviation in `docs/roadmap/account-switching.md` say so. Whether a real start comes that late is open for the real-account run.
+
+Run on this Windows 11 machine and in the WSL clone:
+
+- Web `switch-faults.test.ts` "refreshes the catalogue once when a switch ends on the status it held" failed first (`expected false to be true` on the plain `waiting_input` after the held ones). New `mobile/session-labels.test.ts` failed first with the helpers reading `session.status` (`Expected "Fix the parser · waiting_input"`, `Received "Fix the parser · exited"`). With the fixes, those two, `chat/account-switch.test.ts` and `mobile/phone-chat.test.ts` (every test importer of a changed module): 4 files, 39 passed on Windows and on Linux.
+- Typecheck and lint exit 0 on both (gate lists daemon 393, cli 72, connector 10, cli e2e 4, windowsHide 101 test calls left, unchanged).
+- Browser, headless in WSL, both themes: `chat-switch.mjs` passed ("Resume folds its kept message, typed Continue shows"). Screenshots looked at: `switch-resumed` shows "Moved from Work to Home", then "Resumed" and Claude's reply, with no "Continue." bubble. `switch-typed` shows the owner's "Continue." as a bubble after the marker. `chat-markers`, `chat-composer`, `perf-dialogs`, `perf-focus` (requests per focus 5 6 5 6 5, shell renders 0) and `shutdown` passed, and `perf-popups` last: medians mount/settle Settings 58/101, New agent 28/99, Layouts 15/93, host menu 22/102 ms.
+
+Not tested: the held fallback's end through a real daemon and page together (the test drives `statusShownChanged` with the event sequence the daemon sends), the phone views in a browser (no phone check covers a switch), and a real switch on a real account.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

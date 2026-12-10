@@ -12,6 +12,7 @@ import { TerminalViewToggle } from '../workspace/panes/TerminalViewToggle';
 import { Composer } from './Composer';
 import { PhoneReview } from './PhoneReview';
 import { phoneComposerSendsMessages, phoneShowsReconnecting } from './phone-chat';
+import { phoneSessionOption } from './session-labels';
 import '../remote/remote.css';
 
 /** The phone chat's reading position is its own, apart from any desktop pane's (C15). */
@@ -66,8 +67,7 @@ export function LocalPhonePane({
           <option value="">Choose session</option>
           {sessions.map((session) => (
             <option key={session.id} value={session.id}>
-              {session.title ?? session.agent_title ?? session.osc_title ?? session.id.slice(0, 8)}{' '}
-              · {session.status}
+              {phoneSessionOption(session)}
             </option>
           ))}
         </select>

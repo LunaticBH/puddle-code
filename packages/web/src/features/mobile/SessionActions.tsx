@@ -16,6 +16,7 @@ import { Label } from '../../components/ui/label';
 import { SessionGlyph } from '../status/SessionGlyph';
 import { sessionLifecycle } from '../workspace/sessions/lifecycle';
 import { shownStatus } from '../workspace/sessions/shown-status';
+import { phoneSessionDescription } from './session-labels';
 
 export function SessionActions({
   session,
@@ -63,10 +64,7 @@ export function SessionActions({
             />
             {sessionDisplayName(session)}
           </DialogTitle>
-          <DialogDescription>
-            {session.status.replace('_', ' ')}
-            {session.agent_type ? ` · ${session.agent_type}` : ' · terminal'}
-          </DialogDescription>
+          <DialogDescription>{phoneSessionDescription(session)}</DialogDescription>
         </DialogHeader>
         <div className="space-y-1 overflow-hidden font-mono text-xs text-fg-muted">
           <p>{session.branch}</p>

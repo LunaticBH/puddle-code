@@ -240,6 +240,23 @@ describe('the status shown during a switch (confirmed 10, unverified 0)', () => 
     expect(statusShownChanged(statuses, { session: 's1', status: 'running' })).toBe(true);
   });
 
+  it('refreshes the catalogue once when a switch ends on the status it held (K5 review)', () => {
+    // A held model fallback: the switch's own `sessions-changed` came while the
+    // stored status was `exited`, and the hold ends with one status event.
+    const statuses = new Map<string, string>();
+    expect(statusShownChanged(statuses, { session: 's1', status: 'waiting_input' })).toBe(true);
+    expect(statusShownChanged(statuses, { session: 's1', ...switching })).toBe(false);
+    expect(
+      statusShownChanged(statuses, {
+        session: 's1',
+        status: 'waiting_input',
+        account_switching: 'waiting_input',
+      }),
+    ).toBe(false);
+    expect(statusShownChanged(statuses, { session: 's1', status: 'waiting_input' })).toBe(true);
+    expect(statusShownChanged(statuses, { session: 's1', status: 'waiting_input' })).toBe(false);
+  });
+
   it('counts dashboard sessions by their shown status', () => {
     const rows = [
       { status: 'exited', account_switching: 'waiting_input' },
