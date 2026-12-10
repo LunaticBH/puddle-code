@@ -39,6 +39,8 @@ export function usePendingMessages(
   entries: readonly TranscriptEntry[],
   status: SessionStatus,
   events: readonly TranscriptEvent[] = NO_EVENTS,
+  /** An account switch runs (28.67): the messages pending now were sent before it. */
+  switching = false,
 ) {
   const key = pendingKey(session, term);
   const pending = useSyncExternalStore(
@@ -54,12 +56,13 @@ export function usePendingMessages(
     const result = matchPending(pendingStore.get(key), entries);
     if (result.matched.length > 0) commit(result.pending);
   }, [key, entries, commit]);
-  // An account switch marker newer than a send offers that message back (F16).
+  // A message pending when a switch began is offered back once its marker
+  // arrives (F16).
   useEffect(() => {
     const before = pendingStore.get(key);
-    const next = observeSwitches(before, events);
+    const next = observeSwitches(before, events, switching);
     if (!next.every((message, index) => message === before[index])) commit(next);
-  }, [key, events, commit]);
+  }, [key, events, switching, commit]);
   useEffect(() => {
     const before = pendingStore.get(key);
     const next = observeStatus(before, status, Date.now());

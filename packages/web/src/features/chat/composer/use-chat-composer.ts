@@ -87,6 +87,7 @@ export function useChatComposer({
     entries,
     switching ? 'starting' : session.status,
     events,
+    switching,
   );
   const [focused, setFocused] = useState(false);
   const [busy, setBusy] = useState(false);

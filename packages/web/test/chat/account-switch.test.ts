@@ -344,13 +344,15 @@ describe('a message the switch overtook (F16)', () => {
   it('is offered back as soon as a newer marker arrives, not after 30 s', () => {
     const message = sent();
     expect(message.switchedAt).toBe(fixtureAt(0.5));
-    const waiting = observeStatus([message], 'waiting_input', NOW);
+    // The switch began while it was pending: the window saw account_switching.
+    const waiting = observeSwitches(observeStatus([message], 'waiting_input', NOW), [], true);
+    expect(waiting[0]!.overtaken).toBe(true);
     expect(nextOverdue(waiting, NOW)).toBe(NOW + 30_000);
     // The marker shown at the send, and one older than the newest record, decide nothing.
-    expect(observeSwitches(waiting, [switchEvent({ id: 1, at: fixtureAt(0.5) })])[0]).toBe(
+    expect(observeSwitches(waiting, [switchEvent({ id: 1, at: fixtureAt(0.5) })], false)[0]).toBe(
       waiting[0],
     );
-    const moved = observeSwitches(waiting, [switchEvent({ id: 3, at: fixtureAt(2) })]);
+    const moved = observeSwitches(waiting, [switchEvent({ id: 3, at: fixtureAt(2) })], false);
     expect(pendingState(moved[0]!, NOW)).toBe('moved');
     expect(PENDING_TEXT.moved).toBe('Not delivered before the move. Send again?');
     expect(nextOverdue(moved, NOW)).toBeNull();
@@ -361,7 +363,24 @@ describe('a message the switch overtook (F16)', () => {
 
   it('ignores other markers', () => {
     const message = sent();
-    const kept = observeSwitches([message], [{ id: 4, at: fixtureAt(3), marker: 'resumed' }]);
-    expect(kept[0]).toBe(message);
+    const overtaken = observeSwitches([message], [], true);
+    const kept = observeSwitches(
+      overtaken,
+      [{ id: 4, at: fixtureAt(3), marker: 'resumed' }],
+      false,
+    );
+    expect(kept[0]).toBe(overtaken[0]);
+  });
+
+  // K3 review: the marker is recorded before the target's launch, so a page
+  // can fetch it after the owner already sent to the new owner. A message
+  // sent after the switch ended (no switch seen while it was pending) is
+  // never offered back, so a click cannot make Claude receive it twice.
+  it('is not offered back when it was sent after the switch ended', () => {
+    const message = sent();
+    const later = observeSwitches([message], [switchEvent({ id: 3, at: fixtureAt(2) })], false);
+    expect(later[0]).toBe(message);
+    expect(pendingState(later[0]!, NOW)).not.toBe('moved');
+    expect(matchPending(later, [e.user('u9', 9, 'And the tests')]).matched).toEqual(['p1']);
   });
 });

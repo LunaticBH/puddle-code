@@ -19,8 +19,8 @@ import { browserScope } from '../../../lib/transport/browser-transport';
  * If it does not, the bubble turns overdue after 30 s and the owner checks
  * the terminal, which loses nothing.
  *
- * An account switch (F16, 28.67): a message that is still pending when an
- * account switch marker newer than its send appears never reached Claude
+ * An account switch (F16, 28.67): a message that was pending when the switch
+ * began, and still is when that switch's marker appears, never reached Claude
  * before the old owner stopped. It says so at once and offers its text back,
  * instead of turning overdue. It is never sent again by itself.
  */
@@ -57,6 +57,12 @@ const pendingSchema = z.object({
   waitingSince: z.number().finite().nullable(),
   /** The newest account switch marker's host time shown at the send (F16). */
   switchedAt: z.string().max(64).optional(),
+  /**
+   * An account switch was seen in progress while this message was pending,
+   * so it was sent before that switch began (F16). Send waits during a switch,
+   * so a message sent after one ended never carries it.
+   */
+  overtaken: z.boolean().optional(),
   /** An account switch came after the send, and the transcript does not hold it (F16). */
   moved: z.boolean().optional(),
 });
@@ -229,18 +235,24 @@ function newestSwitch(events: readonly TranscriptEvent[]): string | null {
 }
 
 /**
- * Marks the pending messages an account switch overtook (F16): an account
- * switch marker newer than both the newest record at the send and the newest
- * marker shown then. Unchanged messages keep their objects.
+ * Marks the pending messages an account switch overtook (F16). While a switch
+ * runs (`switching`), every pending message is marked `overtaken`: it was sent
+ * before the switch began, since Send waits during one. An overtaken message
+ * is `moved` once an account switch marker newer than both the newest record
+ * at the send and the newest marker shown then arrives. A message sent after
+ * a switch ended is never moved, even when that switch's marker reaches the
+ * page only after the send (the marker is recorded before the target's
+ * launch). Unchanged messages keep their objects.
  */
 export function observeSwitches(
   pending: readonly PendingMessage[],
   events: readonly TranscriptEvent[],
+  switching: boolean,
 ): PendingMessage[] {
   const latest = timeOf(newestSwitch(events));
-  if (latest === null) return [...pending];
-  return pending.map((message) => {
-    if (message.moved === true) return message;
+  return pending.map((input) => {
+    const message = switching && input.overtaken !== true ? { ...input, overtaken: true } : input;
+    if (latest === null || message.moved === true || message.overtaken !== true) return message;
     const baseline = timeOf(message.baselineAt);
     const shown = timeOf(message.switchedAt ?? null);
     if ((baseline !== null && latest <= baseline) || (shown !== null && latest <= shown))
