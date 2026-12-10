@@ -107,6 +107,19 @@ export class LaunchOptionsFallback {
     this.evaluate(id, watch);
   }
 
+  /**
+   * Whether an early exit of the session's bound launch may still make this
+   * launch again: the watch is bound and inside its window (`switch-hold.ts`).
+   */
+  armed(id: string): boolean {
+    const watch = this.watches.get(id);
+    return (
+      !this.closed &&
+      watch?.boundAt !== undefined &&
+      this.now() - watch.boundAt <= FALLBACK_WINDOW_MS
+    );
+  }
+
   /** The resume failed: the migration's own error handling applies. */
   disarm(id: string): void {
     this.watches.delete(id);

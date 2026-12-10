@@ -326,6 +326,7 @@ packages/daemon/test/sessions/migration/preflight-owner.test.ts
 packages/daemon/test/sessions/migration/preflight-ps.test.ts
 packages/daemon/test/sessions/migration/preflight.test.ts
 packages/daemon/test/sessions/migration/service.test.ts
+packages/daemon/test/sessions/migration/switch-hold.test.ts
 packages/daemon/test/sessions/migration/switch-permissions.test.ts
 packages/daemon/test/sessions/migration/switch-watch.test.ts
 packages/daemon/test/sessions/migration/switching-state.test.ts

@@ -967,3 +967,10 @@ Taken 2026-12-05.
 - An undecided limit no longer holds its notification until it turns stale. It is held only while automatic continue still lists that exact limit as its own to decide, and only until 30 seconds before the five-minute freshness rule. A turn still wrapping up then gets the plain alert, as before K3. A switch in progress still holds it to the end.
 - The continue message folds only when it directly follows the switch marker. A later Resume or native switch marker, or a reply from Claude, ends the chance. The daemon does not withdraw the digest when a target ends at once: a Resume records its own marker, which is enough.
 - A pending message is offered back only when the window saw the switch begin while it was pending. A message sent after the switch ended is never offered back, even when the marker arrives after the send.
+
+2026-12-10, K4 (faults between the switch fixes, daemon side):
+
+- The in-progress state no longer ends at the first launch's bind when the model fallback launches again. It lasts until the switch watch's verdict on that launch, in memory only.
+- A failed switch's marker keeps the move but loses its continue digest: the daemon drops it when `switch_failed` names the marker. The K3 note above holds for a Resume, but a failed target that wrote the message is now shown plainly.
+- A later switch by hand counts a continue message a failed switch kept as an unanswered turn when the transcript cannot say. K2 said a later switch drops it.
+- After the model fallback's launch failed, the message is kept only when the session provably did not start again.

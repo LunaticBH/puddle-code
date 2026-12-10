@@ -60,6 +60,7 @@ import { SwitchWatch } from './migration/switch-watch.js';
 import type { ConversationActivityReader } from './migration/activity.js';
 import { migrateSessionAccount } from './migration/service.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
+import { SwitchHold } from './migration/switch-hold.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
 import { agentSettingsOf, checkAgentSettings } from './agent-settings.js';
 import { carryAccountState, type CarryOutcome } from './migration/carry.js';
@@ -299,6 +300,8 @@ export class SessionService extends EventEmitter {
    * its switch was decided (28.67). Memory only: a restart never leaves one set.
    */
   private readonly switching = new Map<string, SessionStatus>();
+  /** A switch kept shown across the model fallback's launch (K4). */
+  private readonly switchHold: SwitchHold;
 
   constructor(private readonly deps: SessionServiceDeps) {
     super();
@@ -340,18 +343,28 @@ export class SessionService extends EventEmitter {
       // fallback's notice waits for its verdict (SPEC §5).
       resume: (sessionId) => {
         const watched = this.switchWatch.relaunching(sessionId);
+        // The switch stays shown until this launch's verdict (K4).
+        if (watched && this.switchHold.relaunching(sessionId, this.switching.get(sessionId)))
+          this.announceHeld(sessionId);
         const launch = this.lifecycleAdmission.run(() =>
           this.lifecycleMutex.run('native-conversation-switch', () => this.resumeCore(sessionId)),
         );
         if (!watched) return launch;
+        const settle = () => {
+          if (this.switchHold.settled(sessionId)) this.announceHeld(sessionId);
+        };
         return launch.then(
           async () => {
             const verdict = this.switchWatch.verdict(sessionId);
             this.switchWatch.rebind(sessionId);
-            return (await verdict) === 'failed' ? FALLBACK_REPORTED : undefined;
+            const failed = (await verdict) === 'failed';
+            settle();
+            return failed ? FALLBACK_REPORTED : undefined;
           },
           (error: unknown) => {
-            if (this.switchWatch.relaunchFailed(sessionId)) return FALLBACK_REPORTED;
+            const reported = this.switchWatch.relaunchFailed(sessionId);
+            settle();
+            if (reported) return FALLBACK_REPORTED;
             throw error;
           },
         );
@@ -367,15 +380,25 @@ export class SessionService extends EventEmitter {
       ...(deps.conversationActivity ? { activitySince: deps.conversationActivity } : {}),
       notice: (event) => this.emit('notice', event),
     });
+    this.switchHold = new SwitchHold({
+      fallbackArmed: (id) => this.launchOptionsFallback.armed(id),
+      watching: (id) => this.switchWatch.watching(id),
+    });
+    // Registered before the gateway's, so an exit the model fallback acts on
+    // goes out with the switch still shown (K4).
     this.on('status', (event: StatusEvent) => {
+      if (event.status === 'exited') this.switchHold.exited(event.session);
       this.launchOptionsFallback.observe(event);
       this.switchWatch.observe(event);
+      // A hold this ends needs no announcement: the gateway sends this status next.
+      this.switchHold.sweep(event.session);
     });
     // The reconciler's change after an owner's binding finishes, which publishes
     // no second status when the agent's exit already published `exited`.
     this.on('sessions-changed', () => {
       this.launchOptionsFallback.changed();
       this.switchWatch.changed();
+      for (const id of this.switchHold.sweep()) this.announceHeld(id);
     });
     this.on('session-switched', (event: SessionSwitchEvent) => this.switchWatch.switched(event));
     this.on('status', (event: StatusEvent) => {
@@ -428,6 +451,7 @@ export class SessionService extends EventEmitter {
     this.shuttingDown = true;
     this.launchOptionsFallback.close();
     this.switchWatch.close();
+    this.switchHold.close();
     this.lifecycleAdmission.close();
     this.identity.beginShutdown();
     this.legacy.beginShutdown();
@@ -1548,7 +1572,7 @@ export class SessionService extends EventEmitter {
 
   /** The status a session with an account switch in progress shows (28.67), or undefined. */
   accountSwitching(id: string): SessionStatus | undefined {
-    return this.switching.get(id);
+    return this.switching.get(id) ?? this.switchHold.shown(id);
   }
 
   /**
@@ -1573,6 +1597,8 @@ export class SessionService extends EventEmitter {
     } finally {
       this.switching.delete(id);
       try {
+        // The model fallback may still launch again in this switch (K4).
+        this.switchHold.ended(id, decided.status, this.deps.sessions.get(id).status);
         this.announceSwitch(id);
         this.emit('sessions-changed', {
           projectIds: [this.deps.sessions.get(id).project_id],
@@ -1583,9 +1609,19 @@ export class SessionService extends EventEmitter {
     }
   }
 
+  /** A held switch started or ended outside `whileSwitching` (K4). */
+  private announceHeld(id: string): void {
+    if (this.shuttingDown) return;
+    try {
+      this.announceSwitch(id);
+    } catch {
+      // The session went away: nothing to announce.
+    }
+  }
+
   private announceSwitch(id: string): void {
     const session = this.withComputed(this.deps.sessions.get(id));
-    const shown = this.switching.get(id);
+    const shown = this.accountSwitching(id);
     this.emit('account-switch', {
       session: id,
       status: session.status,
@@ -2205,7 +2241,7 @@ export class SessionService extends EventEmitter {
       };
     }
     if (session.status === 'archived') return session;
-    const switching = this.switching.get(session.id);
+    const switching = this.accountSwitching(session.id);
     if (switching !== undefined) session = { ...session, account_switching: switching };
     // Held in daemon memory only, never stored: the reconciler checks that its
     // owner still serves this placement on the same segment.

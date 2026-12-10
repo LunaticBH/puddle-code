@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LastTurnState } from '@puddle/shared';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import type { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
-import type { NoticeEvent } from '../../../src/sessions/service.js';
+import type { AccountSwitchEvent, NoticeEvent } from '../../../src/sessions/service.js';
+import { SWITCH_WATCH_WINDOW_MS } from '../../../src/sessions/migration/switch-watch.js';
 import type { ConversationActivity } from '../../../src/sessions/migration/activity.js';
 import { fakeAdapter, fixture } from '../../helpers/daemon-fixtures.js';
 
@@ -426,6 +427,144 @@ describe('a switch whose target does not start', () => {
     f.stores.sessions.setStatus(session.id, 'exited');
     await f.service.resume(session.id, { continuePending: true });
     expect(sent(2)).toBeUndefined();
+  });
+
+  describe("the switch's shown state across the model fallback (K4)", () => {
+    /** Each status as a later listener (the gateway) sees it, with the switch shown. */
+    async function watched(options: { exitDuringLaunch?: boolean } = {}) {
+      const s = await setup();
+      const { f, session, target, launch } = s;
+      f.stores.sessions.setLaunchOptions(session.id, { model: 'sonnet', effort: null });
+      const seen: Array<[string, string | undefined]> = [];
+      f.service.on('status', (event: { session: string; status: string }) =>
+        seen.push([event.status, f.service.accountSwitching(event.session)]),
+      );
+      const switches: AccountSwitchEvent[] = [];
+      f.service.on('account-switch', (event: AccountSwitchEvent) => switches.push(event));
+      if (options.exitDuringLaunch) {
+        // An independent owner's launch publishes no `running` of its own.
+        vi.spyOn(f.stores.runtimes, 'usesExternalTerminals').mockReturnValue(true);
+        // The second launch's owner starts.
+        launch.mockImplementation(async (_id, _command, launchOptions) => {
+          launchOptions?.beforeLaunch?.(RELEASE);
+          launchOptions?.beforeIntent?.();
+          f.stores.sessions.setStatus(session.id, 'starting');
+        });
+        launch.mockImplementationOnce(async (_id, _command, launchOptions) => {
+          launchOptions?.beforeLaunch?.(RELEASE);
+          launchOptions?.beforeIntent?.();
+          s.exits();
+        });
+      }
+      const failed = vi.fn();
+      await f.service.migrate(session.id, target.id, () => true, { prompt: 'Continue.', failed });
+      return { ...s, seen, switches, failed };
+    }
+    const shown = (s: Awaited<ReturnType<typeof watched>>) =>
+      s.f.service.get(s.session.id).account_switching;
+    const ready = (s: Awaited<ReturnType<typeof watched>>) =>
+      s.f.service.emit('status', {
+        session: s.session.id,
+        status: 'waiting_input',
+        last_activity_at: null,
+      });
+
+    it('is kept from the first exit until the second launch is ready', async () => {
+      const s = await watched();
+      expect(shown(s)).toBeUndefined();
+      s.exits();
+      // The gateway sends the exit with the switch still shown.
+      expect(s.seen.at(-1)).toEqual(['exited', 'waiting_input']);
+      await vi.waitFor(() => expect(s.launch).toHaveBeenCalledTimes(2));
+      expect(shown(s)).toBe('waiting_input');
+      await settled();
+      expect(shown(s)).toBe('waiting_input');
+      ready(s);
+      await vi.waitFor(() => expect(shown(s)).toBeUndefined());
+      expect(s.switches.at(-1)).not.toHaveProperty('account_switching');
+      // No status went out without the switch between the first exit and readiness.
+      const between = s.seen.slice(
+        s.seen.findIndex(([status]) => status === 'exited'),
+        s.seen.findIndex(([status]) => status === 'waiting_input'),
+      );
+      expect(between.length).toBeGreaterThan(0);
+      expect(between.every(([, switching]) => switching === 'waiting_input')).toBe(true);
+    });
+
+    it('is kept when the target ended during the switch itself', async () => {
+      const s = await watched({ exitDuringLaunch: true });
+      await vi.waitFor(() => expect(s.launch).toHaveBeenCalledTimes(2));
+      expect(shown(s)).toBe('waiting_input');
+      // The switch's own end was announced with the switch still shown.
+      expect(s.switches.at(-1)).toMatchObject({ account_switching: 'waiting_input' });
+      ready(s);
+      await vi.waitFor(() => expect(shown(s)).toBeUndefined());
+    });
+
+    it('ends when the second launch also ends at once', async () => {
+      const s = await watched();
+      s.exits();
+      await vi.waitFor(() => expect(s.launch).toHaveBeenCalledTimes(2));
+      s.exits();
+      await vi.waitFor(() => expect(s.failed).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(shown(s)).toBeUndefined());
+      expect(s.switches.at(-1)).toMatchObject({ status: 'exited' });
+      expect(s.switches.at(-1)).not.toHaveProperty('account_switching');
+    });
+
+    it('ends when the second launch is refused or unconfirmed', async () => {
+      for (const afterIntent of [false, true]) {
+        const s = await watched();
+        s.launch.mockImplementationOnce(async (_id, _command, options) => {
+          options?.beforeLaunch?.(RELEASE);
+          if (afterIntent) options?.beforeIntent?.();
+          throw new Error(afterIntent ? 'runtime_launch_unconfirmed' : 'admission refused');
+        });
+        s.exits();
+        await vi.waitFor(() => expect(s.failed).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(shown(s), String(afterIntent)).toBeUndefined());
+        expect(s.switches.at(-1)).not.toHaveProperty('account_switching');
+      }
+    });
+
+    it('ends at once when the fallback does not launch again', async () => {
+      // The stored choice changed meanwhile: the fallback leaves the exit alone,
+      // and the switch watch reports the plain failed switch.
+      const s = await watched();
+      s.f.stores.sessions.setLaunchOptions(s.session.id, { model: 'opus', effort: null });
+      s.exits();
+      expect(s.seen.at(-1)).toEqual(['exited', undefined]);
+      expect(shown(s)).toBeUndefined();
+    });
+
+    it('is not taken once the fallback window has passed', async () => {
+      const s = await watched();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(Date.now() + SWITCH_WATCH_WINDOW_MS + 1000);
+        s.exits();
+        expect(s.seen.at(-1)).toEqual(['exited', undefined]);
+        expect(shown(s)).toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ends when the session is archived, and at shutdown', async () => {
+      const a = await watched();
+      a.exits();
+      await vi.waitFor(() => expect(a.launch).toHaveBeenCalledTimes(2));
+      expect(shown(a)).toBe('waiting_input');
+      await a.f.service.archive(a.session.id);
+      await vi.waitFor(() => expect(a.f.service.accountSwitching(a.session.id)).toBeUndefined());
+
+      const b = await watched();
+      b.exits();
+      await vi.waitFor(() => expect(b.launch).toHaveBeenCalledTimes(2));
+      expect(shown(b)).toBe('waiting_input');
+      b.f.service.beginShutdown();
+      expect(b.f.service.accountSwitching(b.session.id)).toBeUndefined();
+    });
   });
 
   it("says the model fallback's own notice once its second launch is ready", async () => {
