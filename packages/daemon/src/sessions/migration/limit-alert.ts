@@ -13,11 +13,12 @@ import { WRAP_UP_MAX_MS } from './auto-continue.js';
  *
  * - `now`: delivered as before. Automatic continue is off, the session has no
  *   other account to move to, the limit is a plain screen match (never acted
- *   on), the decision was recorded as disabled or expired, or the hold reached
- *   its bound.
- * - `hold`: neither claimed nor delivered yet. The limit is undecided, the
- *   switch is running, or it switched and the switch watch (K2) still follows
- *   the target's start.
+ *   on), the decision was recorded as disabled or expired, the coordinator
+ *   would not decide this limit, or the hold reached its bound.
+ * - `hold`: neither claimed nor delivered yet. The limit is undecided and the
+ *   coordinator still lists it (`isPending`), with at least 30 seconds left
+ *   before the freshness rule, the switch is running, or it switched and the
+ *   switch watch (K2) still follows the target's start.
  * - `drop`: the switch worked. The account switch marker in the chat is the
  *   only trace.
  * - `reason`: automatic continue refused or the switch failed. Delivered once,
@@ -49,7 +50,7 @@ export interface ReleasedLimitAlert {
 }
 
 export interface LimitAlertDeps {
-  store: Pick<AutoContinueStore, 'openLimit' | 'outcome'>;
+  store: Pick<AutoContinueStore, 'openLimit' | 'outcome' | 'isPending'>;
   sessions: Pick<SessionStore, 'get'>;
   accounts: Pick<AccountStore, 'get' | 'list'>;
   profiles: Pick<ProfileStore, 'getSettings'>;
@@ -62,6 +63,12 @@ export interface LimitAlertDeps {
 
 /** Reasons and held alerts kept in memory, by limit. Enough for every limit a pass decides. */
 const KEPT = 256;
+
+/**
+ * An undecided alert is delivered plain once it is this close to the
+ * freshness rule. The notifier looks again every second while one is held.
+ */
+const UNDECIDED_MARGIN_MS = 30_000;
 
 const NOW: LimitAlert = Object.freeze({ kind: 'now' });
 const HOLD: LimitAlert = Object.freeze({ kind: 'hold' });
@@ -108,6 +115,19 @@ export class LimitAlerts {
       return decided;
     }
     // Undecided, or switching: held only where automatic continue can act.
+    // Undecided, it is held only while the coordinator would still decide this
+    // exact limit (its own eligibility), and never into the last half minute
+    // before the freshness rule: a long wrap-up then gets the alert plain,
+    // as before, instead of none at all.
+    if (limit.outcome === null) {
+      try {
+        if (!this.deps.store.isPending({ runtimeId: row.runtimeId, limitId: limit.limitId }))
+          return NOW;
+      } catch {
+        return NOW;
+      }
+      if (row.attention && !this.holdable(row.attention.created_at)) return NOW;
+    }
     try {
       const account = this.deps.accounts.get(limit.accountId);
       if (!this.deps.profiles.getSettings(account.profile_id).autoContinue) return NOW;
@@ -210,6 +230,12 @@ export class LimitAlerts {
   private within(observedAt: string): boolean {
     const age = this.time() - Date.parse(observedAt);
     return Number.isFinite(age) && age <= WRAP_UP_MAX_MS;
+  }
+
+  /** Early enough to hold an undecided alert and still deliver it fresh. */
+  private holdable(createdAt: string): boolean {
+    const age = this.time() - Date.parse(createdAt);
+    return Number.isFinite(age) && age <= RUNTIME_ATTENTION_MAX_AGE_MS - UNDECIDED_MARGIN_MS;
   }
 
   /** Inside the notifier's freshness rule, from the attention's creation. */

@@ -278,6 +278,44 @@ describe('the limit notification while automatic continue decides', () => {
     expect(emitted).toEqual([]);
   });
 
+  // K3 review: the hold follows automatic continue's own eligibility, so it
+  // never holds a limit the coordinator will not decide.
+  it('goes out at once for a limit automatic continue will not decide', async () => {
+    const { f, emitted, flush } = limited();
+    // The session row names another account than the owner's binding, which
+    // the coordinator never acts on.
+    const other = new AccountStore(f.db).list().find((account) => account.label === 'second')!;
+    f.db.prepare('UPDATE sessions SET account_id = ? WHERE id = ?').run(other.id, f.session.id);
+    await flush();
+    // The session projection no longer shows that limit, so the wording is the
+    // plain waiting one: what matters is that it went out, not held.
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('goes out, plain, before an undecided held alert would turn stale', async () => {
+    const clock = { late: 0 };
+    const { emitted, flush, pending } = limited({
+      attentionAgoMs: 4 * MINUTE,
+      now: () => Date.now() + clock.late,
+    });
+    await flush();
+    expect(emitted).toEqual([]);
+    expect(pending()).toBe(1);
+    // Automatic continue still waits for a long turn to wrap up.
+    clock.late = MINUTE - 20_000;
+    await flush();
+    expect(emitted.map((event) => event.content?.body)).toEqual([LIMIT_NOTIFICATION_BODY]);
+  });
+
+  it('goes out at once when a held limit is recorded as expired', async () => {
+    const { store, row, emitted, flush } = limited();
+    await flush();
+    expect(emitted).toEqual([]);
+    store.claim(row, 'expired');
+    await flush();
+    expect(emitted.map((event) => event.content?.body)).toEqual([LIMIT_NOTIFICATION_BODY]);
+  });
+
   it('leaves an ordinary waiting notification alone', async () => {
     const { f, emitted, flush } = limited();
     // The limit cleared (a new turn), so this attention is not about it.
