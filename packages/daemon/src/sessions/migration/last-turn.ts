@@ -1,0 +1,98 @@
+import {
+  continueTemplate,
+  LAST_TURN_ENTRIES,
+  lastTurnState,
+  type LastTurnState,
+  type Session,
+} from '@puddle/shared';
+import type { SessionServiceDeps } from '../service.js';
+import type { TranscriptService } from '../transcript/service.js';
+
+/**
+ * A switch by hand continues an interrupted turn (SPEC §5, "Continue prompt").
+ * The daemon decides before anything stops: the profile's continue message is
+ * the launch prompt when the session's owner recorded a usage limit, or when
+ * the conversation's last turn is unanswered. A turn that finished cleanly, or
+ * a transcript that cannot be read in time, sends nothing.
+ *
+ * Assumption (fact 11, never observed on a real account): Claude Code 2.1.303
+ * submits a positional prompt given after `--resume <ref>` as a user turn.
+ * Automatic continue relies on the same.
+ */
+
+/**
+ * How long a switch by hand waits for the last turn. The read runs inside the
+ * lifecycle lock, so every other create, Resume and stop waits at most this
+ * long behind it. A read still running then answers `unknown`, which sends
+ * nothing, and finishes in its transcript slot without holding the lock.
+ */
+export const LAST_TURN_WAIT_MS = 2000;
+
+/** The last turn of a session's conversation. */
+export type LastTurnReader = (sessionId: string) => Promise<LastTurnState>;
+
+/**
+ * The last turn from the newest transcript page of at most `LAST_TURN_ENTRIES`
+ * entries, built by the transcript service: under the profiles folder only,
+ * from the file's tail (at most 8 MiB of backward scan and 8 MiB of reading for
+ * the page, 1 MiB each for its tail, `pages.ts`), and in one of its bounded
+ * slots. A page still waiting for an unfinished line is `unknown`.
+ */
+export function transcriptLastTurn(transcripts: Pick<TranscriptService, 'page'>): LastTurnReader {
+  return async (sessionId) => {
+    const page = await transcripts.page(sessionId, { limit: LAST_TURN_ENTRIES });
+    return page.pending ? 'unknown' : lastTurnState(page.entries);
+  };
+}
+
+interface Timers {
+  setTimeout(fire: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const realTimers: Timers = {
+  setTimeout: (fire, ms) => {
+    const timer = setTimeout(fire, ms);
+    timer.unref();
+    return timer;
+  },
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/** `read`'s answer, or `unknown` when it fails or does not answer within `LAST_TURN_WAIT_MS`. */
+export async function boundedLastTurn(
+  read: () => Promise<LastTurnState>,
+  timers: Timers = realTimers,
+): Promise<LastTurnState> {
+  let handle: unknown;
+  const late = new Promise<LastTurnState>((resolve) => {
+    handle = timers.setTimeout(() => resolve('unknown'), LAST_TURN_WAIT_MS);
+  });
+  try {
+    return await Promise.race([read().catch((): LastTurnState => 'unknown'), late]);
+  } finally {
+    timers.clearTimeout(handle);
+  }
+}
+
+type Dependencies = Pick<SessionServiceDeps, 'sessions' | 'projects' | 'profiles' | 'lastTurn'>;
+
+/** The continue message a switch by hand sends, or undefined for none. */
+export async function manualContinuePrompt(
+  deps: Dependencies,
+  id: string,
+): Promise<string | undefined> {
+  const session: Session = deps.sessions.get(id);
+  if (session.kind !== 'agent') return undefined;
+  // The open limit of the owner serving this placement, on the session's own
+  // account. Read before the stop, whose stop request hides it.
+  if (!session.limit_reached_at) {
+    const reader = deps.lastTurn;
+    if (!reader) return undefined;
+    if ((await boundedLastTurn(() => reader(id))) !== 'unanswered') return undefined;
+  }
+  // Read now, not before the wait: the setting may have changed meanwhile.
+  const profileId = deps.projects.get(deps.sessions.get(id).project_id).profile_id;
+  const template = continueTemplate(deps.profiles.getSettings(profileId).autoContinueTemplate);
+  return template.trim() ? template : undefined;
+}

@@ -104,6 +104,7 @@ import { RuntimeNotifications } from './runtime/controller/notifications.js';
 import { agentContinueRefusal } from './sessions/migration/windows-continue.js';
 import { AutoContinueStore } from './db/stores/auto-continue.js';
 import { AutoContinue } from './sessions/migration/auto-continue.js';
+import { transcriptLastTurn } from './sessions/migration/last-turn.js';
 import { selectContinueTarget } from './sessions/migration/target.js';
 import { RuntimeServiceCleanup } from './runtime/lifecycle/service-cleanup.js';
 import { RuntimeServiceCleanupStore } from './db/stores/runtime-service-cleanup.js';
@@ -502,6 +503,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       preLaunch: new AccountPreLaunch({ paths, profiles, sessions, runtimes, sharedConfig }),
       accountPaths: paths,
       loginAnswers,
+      // A switch by hand reads the conversation's last turn (SPEC §5). The
+      // transcript service is built below, before any request is served.
+      lastTurn: (id) => transcriptLastTurn(transcripts)(id),
       shellHooks,
       statusQuietMs: opts.statusQuietMs,
     });

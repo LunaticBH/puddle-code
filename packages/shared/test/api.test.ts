@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.65 for the Windows supervisor left after Shut down', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 65 });
+  it('declares protocol 28.66 for the continue message on a switch by hand', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 66 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

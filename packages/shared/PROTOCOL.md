@@ -74,6 +74,18 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.66** changes what `POST /api/sessions/:id/migrate` does, not its shapes. A
+switch by hand now sends the profile's continue message (`autoContinueTemplate`, "Continue." by
+default) as the resumed agent's first message when the session's owner recorded a usage limit
+(`limit_reached_at`) or when the newest transcript page's last entry on the active chain is a
+user message, a tool result or an API error row (`lastTurnState`). After a turn that finished
+cleanly, or when the transcript cannot be read within two seconds, it sends nothing, as before.
+The message is checked before anything stops with the codes automatic continue already answers
+(`400 invalid_continue_prompt`, `400 prompt_too_long`, `409 migration_unsupported`). No request,
+reply or event schema changes. The minor exists so a web client can tell, before the owner
+confirms, whether the switch will continue the interrupted turn: a host before 28.66 never sends
+the message on this route. No runtime, database or remote-framing version changes.
+
 Application **28.65** adds an optional `supervisor_left` boolean to `frontendStatusSchema`
 (`GET /frontend/status`). A CLI sets it, beside `stopped_on_request`, when its last Shut down
 proved a Windows daemon stopped but not the exit of the home's resident supervisor, and clears

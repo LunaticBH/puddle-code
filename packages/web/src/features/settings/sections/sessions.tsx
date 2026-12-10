@@ -562,7 +562,7 @@ export function SessionsSection() {
                 key={`${profileId}:auto-continue`}
                 id="auto-continue-template"
                 label="Continue on another account"
-                description="Sent as your message when auto-continue moves a session at its usage limit, and shown in the chat. It cannot start with a dash."
+                description="Sent as your message, and shown in the chat, when a session that stopped mid-turn moves to another account: by auto-continue at a usage limit, or with Continue on. It cannot start with a dash."
                 initial={continueTemplate(settings.data.autoContinueTemplate)}
                 defaultText={DEFAULT_AUTO_CONTINUE_TEMPLATE}
                 onSave={saveContinueTemplate}

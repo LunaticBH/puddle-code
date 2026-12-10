@@ -402,3 +402,67 @@ it('records the limit and leaves the session alone while auto-continue is off', 
     { agentType: 'runtime-continue-test', path: (home) => fakeClaude(home) },
   );
 }, 90_000);
+
+/**
+ * K1: a switch by hand through the route, with auto-continue off. At a limit
+ * the daemon sends the profile's continue message, exactly as automatic
+ * continue does. After a turn that finished cleanly it sends nothing. The
+ * fixture's transcript is not a chat transcript, so only the limit decides.
+ */
+async function switchesByHand(atLimit: boolean) {
+  await liveMigration(
+    async (h) => {
+      const { f, fetchJson, request, target, session } = h;
+      expectFakeClaudeFirst(f.home);
+      const original = f.runtimes.ownerOf(session.id)!;
+      if (atLimit) {
+        await failTurnAtLimit(h);
+        // Auto-continue is off: it records the limit as decided and does nothing.
+        await waitFor(() => attempts(h).length > 0, 30_000);
+        expect(attempts(h)).toEqual([{ outcome: 'disabled', target_account_id: null }]);
+        await waitFor(() => !!f.sessions.get(session.id).limit_reached_at, 10_000);
+      } else await nativeTurn(h, { event: 'turn_complete' });
+      await waitFor(() => f.sessions.get(session.id).status !== 'running', 10_000);
+
+      const preflight = await fetchJson(`/api/sessions/${session.id}/migrate/preflight`);
+      expect(preflight.ok, JSON.stringify(preflight.value)).toBe(true);
+      const answer = await fetchJson(`/api/sessions/${session.id}/migrate`, 'POST', {
+        account_id: target.id,
+        expected_preflight: (preflight.value as { fingerprint: string }).fingerprint,
+      });
+      expect(answer.status, JSON.stringify(answer.value)).toBe(200);
+      expect(f.sessions.get(session.id).account_id).toBe(target.id);
+      await waitFor(() => f.runtimes.ownerOf(session.id)?.runtime_id !== original.runtime_id);
+      const replacement = f.runtimes.ownerOf(session.id)!;
+      const expected = atLimit ? ['--resume', session.id, 'Continue.'] : ['--resume', session.id];
+      const provider = (
+        readRuntimeJson(join(runtimeDirectory(f.home, replacement.runtime_id), 'launch.json')) as {
+          provider: Record<string, unknown>;
+        }
+      ).provider;
+      expect(provider).toMatchObject({ config_dir: target.config_dir, resume_ref: session.id });
+      expect(provider.prompt).toBe(atLimit ? 'Continue.' : undefined);
+      await waitFor(() => existsSync(join(target.config_dir, `${session.id}.launch-args.json`)));
+      expect(readRuntimeJson(join(target.config_dir, `${session.id}.launch-args.json`))).toEqual({
+        args: expected,
+        resumed: true,
+      });
+      if (WINDOWS) {
+        // The fake itself received exactly these arguments through the real launch.
+        await waitFor(() => launches(f.home).length === 2, 20_000);
+        expect(launches(f.home)).toEqual([['-i'], expected]);
+      }
+      expect(f.events.list(session.id).filter(({ type }) => type === 'migrated')).toHaveLength(1);
+      await request(`/api/sessions/${session.id}/kill`);
+    },
+    { agentType: 'runtime-continue-test', path: (home) => fakeClaude(home) },
+  );
+}
+
+it('continues the turn a limit interrupted when the session is moved by hand', async () => {
+  await switchesByHand(true);
+}, 90_000);
+
+it('sends nothing when a session whose last turn finished is moved by hand', async () => {
+  await switchesByHand(false);
+}, 90_000);

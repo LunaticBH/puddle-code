@@ -258,6 +258,8 @@ export function fixture(
     secondAgent?: boolean;
     /** Kept login answers for the guard before a launch (D4); absent → checked live each time. */
     loginAnswers?: SessionServiceDeps['loginAnswers'];
+    /** The conversation's last turn, for a switch by hand (K1); absent → never read. */
+    lastTurn?: SessionServiceDeps['lastTurn'];
   } = {},
 ): Fixture {
   const paths = resolvePaths(mkdtempSync(join(tmpdir(), 'puddle-home-')));
@@ -349,6 +351,7 @@ export function fixture(
     statusQuietMs: opts.quietMs ?? 150,
     titleRefreshMs: opts.titleRefreshMs,
     ...(opts.loginAnswers ? { loginAnswers: opts.loginAnswers } : {}),
+    ...(opts.lastTurn ? { lastTurn: opts.lastTurn } : {}),
   });
 
   const repoPath = initRepo();

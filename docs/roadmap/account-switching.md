@@ -924,3 +924,9 @@ Taken 2026-12-05.
 
 - Section 3 named the default continue message "This session moved to another account because the previous one reached its usage limit. Continue from where you stopped." The model then commented on the move, and the owner saw that sentence in the chat as his own message. The default is now "Continue.", what a person types after a limit.
 - Reset to default saves the default's text, so a profile can hold the old default literally. Such a value is read as the default (`continueTemplate` in `@puddle/shared`) rather than rewritten in place: reading needs no database or settings migration, and a synced copy from an older host reads the same way. Only that exact text is treated so.
+
+2026-12-10, K1 (integration branch, a switch by hand continues the interrupted turn):
+
+- Section 3 said the manual path sends no prompt. A chat that stopped at a limit then sat idle after Continue on, with the owner's last message unanswered. The daemon now sends the continue message on a switch by hand when the session's owner recorded a limit or the last turn on the conversation's active chain is unanswered (a user message, a tool result or an API error row). It sends nothing after a turn that finished. No request field: the route asks for it, and auto-continue still passes its own message.
+- The last turn is read from the newest transcript page (16 entries) through the transcript service, bounded to two seconds inside the lifecycle lock. An unreadable or slow transcript sends nothing.
+- The decision needs no wire shape, but the dialog must not promise a continuation an older host would not send, so application 28.66 marks the behaviour (no schema change). The dialog derives its line from the session row it already has and the transcript route it already uses.

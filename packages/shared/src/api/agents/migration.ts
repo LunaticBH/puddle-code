@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { runtimeTerminalSchema } from '../../runtime/protocol.js';
+import type { TranscriptEntry } from './transcript.js';
 
 export const MIGRATION_PREFLIGHT_LIMITS = { processes: 64, command: 200 } as const;
 
@@ -46,3 +47,39 @@ export const migrationPreflightSchema = z
     message: 'processes is null exactly when a reason is given',
   });
 export type MigrationPreflight = z.infer<typeof migrationPreflightSchema>;
+
+/**
+ * What the newest entries of a conversation say about its last turn (SPEC §5,
+ * "Continue prompt"): `unanswered` when the last record on the active chain is
+ * the user's (a message or a tool result the agent has not answered) or an API
+ * error row, `settled` when it is the agent's own (a reply or a tool call) or
+ * the user's deliberate stop, and `unknown` when nothing on the page says.
+ * The daemon and the Continue on dialog decide by this one rule.
+ */
+export type LastTurnState = 'unanswered' | 'settled' | 'unknown';
+
+/** Entries of the newest transcript page `lastTurnState` reads. */
+export const LAST_TURN_ENTRIES = 16;
+
+export function lastTurnState(entries: readonly TranscriptEntry[]): LastTurnState {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    // A rewound branch's records are not the conversation's last turn.
+    if (entry.branch === true) continue;
+    switch (entry.kind) {
+      case 'message':
+        return entry.role === 'user' ? 'unanswered' : 'settled';
+      case 'tool_result':
+      case 'error':
+        return 'unanswered';
+      case 'tool_call':
+      case 'marker':
+      case 'command':
+        return 'settled';
+      default:
+        // A notice, an unknown record or one too large to read says nothing.
+        continue;
+    }
+  }
+  return 'unknown';
+}

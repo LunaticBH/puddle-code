@@ -503,6 +503,20 @@ Run on this Windows 11 machine and in the WSL clone:
 
 Assumed about Claude Code: that 2.1.303 submits a positional prompt given after `--resume <ref>` as a user turn (fact 11, never observed on a real account). The wording change is safe either way: if the prompt is not submitted, no message at all reaches the model.
 
+### K1b: a switch by hand continues the interrupted turn
+
+`POST /api/sessions/:id/migrate` now sends the profile's continue message when the session's owner recorded a usage limit (`limit_reached_at`, read before the stop) or when the newest transcript page's last entry on the active chain is a user message, a tool result or an API error row. A reply, a tool call, a command or marker, an unknown state, or a read that fails or takes more than two seconds sends nothing. The read holds the lifecycle lock for at most those two seconds. Application 28.66 marks the behaviour, with no schema change.
+
+Run on this Windows 11 machine and in the WSL clone:
+
+- `@puddle/shared`: 638 passed and 17 skipped on Windows, 590 passed and 65 skipped on Linux (the skips are the existing platform cases). The new `last-turn.test.ts` (4 tests) failed first on the missing `lastTurnState`.
+- Daemon `manual-continue.test.ts` (12 tests, new, added to the Windows gate list): passed on both. Six failed first, with no prompt sent: the limit, the unanswered turn, the owner's own and blank messages, the stored old default, the dash refusal (which then stopped nothing, kill and launch never called) and the failed switch (the source resume carries no prompt). The clean turn, the unreadable transcript, the call without the route's option and the three bounded-read cases use an injected timer, never a real wait.
+- Daemon `auto-continue-owner.test.ts`, real daemon, real owners and the fake `claude`, with two new cases through the route with auto-continue off: at a limit the target owner launched with `--resume <ref> Continue.`, after a finished turn with exactly `--resume <ref>`. On Windows the fake itself recorded those arguments (npm shim form). 7 passed on Windows in 70 s, 5 passed and 2 skipped (Windows only) on Linux. With the route's option turned off the limit case failed on Linux with `expected undefined to be 'Continue.'`.
+- The other importers: `continue-prompt`, `service`, `switch-permissions`, `task-carry`, `owner`, `launch-options-fallback` and `auto-continue-coordinator` passed on Windows (148 tests with `manual-continue`). On Linux those plus `launch-options`, `pre-launch`, `integration/e2e`, `catalogue-work` and `conversation-catalogue`: 221 passed and 3 skipped.
+- Typecheck and lint exit 0 on both.
+
+Assumed about Claude Code: that 2.1.303 submits a positional prompt given after `--resume <ref>` (fact 11). If it does not, a switch by hand at a limit behaves as before: the chat waits for the owner. That the last record Claude writes at a usage limit is an API error row or the user's own message is also assumed. The limit field covers the case either way when the owner's turn hook reported it.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

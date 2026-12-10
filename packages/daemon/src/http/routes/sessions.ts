@@ -132,8 +132,10 @@ export function sessionRoutes(deps: {
       .post('/:id/migrate', async (c) => {
         const body = await parseBody(c, migrateSessionRequestSchema);
         return c.json(
+          // A switch by hand continues a turn a limit interrupted (SPEC §5).
           await deps.service.migrate(c.req.param('id'), body.account_id, requestAuthority(c), {
             expectedPreflight: body.expected_preflight,
+            continueInterrupted: true,
           }),
         );
       })

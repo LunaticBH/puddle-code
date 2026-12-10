@@ -57,6 +57,7 @@ import { SessionIdentity } from './identity.js';
 import { LegacySessionOwner } from './legacy/owner.js';
 import { LaunchOptionsFallback } from './migration/launch-options.js';
 import { migrateSessionAccount } from './migration/service.js';
+import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
 import { agentSettingsOf, checkAgentSettings } from './agent-settings.js';
 import { carryAccountState, type CarryOutcome } from './migration/carry.js';
@@ -116,6 +117,11 @@ export interface SessionServiceDeps {
   accountPaths?: Pick<PuddlePaths, 'profilesDir'>;
   /** Kept login answers for the guard before a launch (D4); absent → checked live each time. */
   loginAnswers?: Pick<LoginAnswers, 'fresh' | 'check' | 'clear'>;
+  /**
+   * The last turn of a session's conversation, for a switch by hand (SPEC §5,
+   * "Continue prompt"); absent → only a recorded usage limit sends the message.
+   */
+  lastTurn?: LastTurnReader;
   /** Session shell hooks (SPEC §4); absent → no cwd hook, history still isolated via env. */
   shellHooks?: ShellHooks;
   /** waiting_input quiet window; overridable for tests. */
@@ -1331,15 +1337,26 @@ export class SessionService extends EventEmitter {
     options: {
       /** The reviewed preflight fingerprint, rechecked before anything stops. */
       expectedPreflight?: string;
-      /** The continue prompt for the resumed agent. The manual route sends none. */
+      /** The continue prompt for the resumed agent, from auto-continue. */
       prompt?: string;
       /** Auto-continue: also refuse when the recomputed preflight shows anything to interrupt. */
       refuseInterruption?: boolean;
+      /**
+       * A switch by hand (the route): with no `prompt`, send the profile's continue
+       * message when the session stopped at a limit or over an unanswered turn.
+       */
+      continueInterrupted?: boolean;
     } = {},
   ): Promise<Session> {
+    const { continueInterrupted, ...switchOptions } = options;
     await this.lifecycleAdmission.run(() =>
-      this.lifecycleMutex.run('native-conversation-switch', () =>
-        migrateSessionAccount(
+      this.lifecycleMutex.run('native-conversation-switch', async () => {
+        // Decided inside the lock, before the switch validates the prompt and
+        // stops anything. The transcript read is bounded (`LAST_TURN_WAIT_MS`).
+        const prompt =
+          switchOptions.prompt ??
+          (continueInterrupted ? await manualContinuePrompt(this.deps, id) : undefined);
+        return migrateSessionAccount(
           this.deps,
           id,
           targetAccountId,
@@ -1374,9 +1391,9 @@ export class SessionService extends EventEmitter {
             carryAccountState: (ref, source, target, adapter) =>
               this.carryAccountState(id, ref, source, target, adapter),
           },
-          options,
-        ),
-      ),
+          { ...switchOptions, ...(prompt === undefined ? {} : { prompt }) },
+        );
+      }),
     );
     return this.get(id);
   }
