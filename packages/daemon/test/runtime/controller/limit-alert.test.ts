@@ -397,6 +397,45 @@ describe('the limit notification while automatic continue decides', () => {
     expect(stale.emitted).toHaveLength(0);
   });
 
+  // K4 review: the held alert is the same attention whichever limit is open
+  // when it goes out, so a plain delivery forgets it under every limit.
+  it('never tells a held alert again once it went out plain after its limit closed', async () => {
+    const { f, store, row, alerts, emitted, flush, pending } = limited();
+    await flush();
+    expect(emitted).toEqual([]);
+    // The switch fails while the attention is still pending...
+    store.claim(row, 'switching', 2);
+    alerts.explain(row, 'The move failed.');
+    store.settle(row, 'failed');
+    // ...and the limit closes before the next pass, so that pass finds no
+    // open limit and delivers the attention plain.
+    f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null);
+    await flush();
+    await flush();
+    expect(pending()).toBe(0);
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('never tells a held alert again once it went out under a newer limit', async () => {
+    const { f, store, row, alerts, emitted, flush } = limited();
+    await flush();
+    store.claim(row, 'switching', 2);
+    alerts.explain(row, 'The move failed.');
+    store.settle(row, 'failed');
+    // A newer limit opens on the same attention, then closes, and the
+    // attention goes out plain.
+    const newer = randomUUID();
+    f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, {
+      id: newer,
+      segment_id: f.binding.active_segment_id!,
+      observed_at: new Date().toISOString(),
+      source: 'screen',
+    });
+    await flush();
+    await flush();
+    expect(emitted).toHaveLength(1);
+  });
+
   it('keeps a held alert a pause interrupted, and tells it once after the pause', async () => {
     const { f, store, row, alerts, emitted, flush, pending } = limited();
     await flush();

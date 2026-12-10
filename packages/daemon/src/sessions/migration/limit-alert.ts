@@ -99,34 +99,47 @@ export class LimitAlerts {
   }
 
   alert(row: { runtimeId: string; sessionId: string; attention?: RuntimeAttention }): LimitAlert {
+    const { alert, key, limitId } = this.assess(row);
+    // The pending alert itself is delivered, dropped or claimed from here on,
+    // or held under its current limit only. An earlier hold of the same
+    // attention is forgotten under every limit, so `released` never tells it
+    // again once the limit it was held under closed or was replaced (K4).
+    if (key !== undefined && alert.kind !== 'hold') this.held.delete(key);
+    if (row.attention)
+      this.forget(row.runtimeId, row.attention.id, alert.kind === 'hold' ? key : undefined);
+    if (alert.kind === 'hold' && key !== undefined && limitId !== undefined && row.attention)
+      this.hold(key, row, limitId, row.attention);
+    return alert;
+  }
+
+  private assess(row: { runtimeId: string; sessionId: string; attention?: RuntimeAttention }): {
+    alert: LimitAlert;
+    key?: string;
+    limitId?: string;
+  } {
     let limit;
     try {
       limit = this.deps.store.openLimit(row.runtimeId, row.sessionId);
     } catch {
-      return NOW;
+      return { alert: NOW };
     }
-    if (!limit || limit.source === 'screen') return NOW;
+    if (!limit || limit.source === 'screen') return { alert: NOW };
     const key = keyOf({ runtimeId: row.runtimeId, limitId: limit.limitId });
     const decided = this.decided(key, limit.outcome, row.sessionId, limit.observedAt);
-    if (decided !== null) {
-      // The pending alert itself is delivered, dropped or claimed from here on.
-      if (decided.kind !== 'hold') this.held.delete(key);
-      else if (row.attention) this.hold(key, row, limit.limitId, row.attention);
-      return decided;
-    }
+    if (decided !== null) return { alert: decided, key, limitId: limit.limitId };
     // Undecided, or switching: held only where automatic continue can act.
     // Undecided, it is held only while the coordinator would still decide this
     // exact limit (its own eligibility), and never into the last half minute
     // before the freshness rule: a long wrap-up then gets the alert plain,
     // as before, instead of none at all.
-    if (!this.holds(row, limit)) {
-      // Delivered plain by the pending path, which claims it: an earlier hold
-      // is forgotten, so `released` never tells the same limit again (K4).
-      this.held.delete(key);
-      return NOW;
-    }
-    if (row.attention) this.hold(key, row, limit.limitId, row.attention);
-    return HOLD;
+    return { alert: this.holds(row, limit) ? HOLD : NOW, key, limitId: limit.limitId };
+  }
+
+  /** Forgets the held entries of one attention, except the one under `keep`. */
+  private forget(runtimeId: string, attentionId: string, keep: string | undefined): void {
+    for (const [key, held] of [...this.held])
+      if (key !== keep && held.runtimeId === runtimeId && held.attention.id === attentionId)
+        this.held.delete(key);
   }
 
   /** Whether an undecided or switching limit's alert may still be held. */
