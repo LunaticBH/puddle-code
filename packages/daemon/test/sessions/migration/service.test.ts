@@ -1001,7 +1001,13 @@ describe('a switch never leaves the session stopped', () => {
       expect(f.operations.resume.mock.calls[1]![6]).toBeUndefined();
       expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
       expect(f.undoCarry).toHaveBeenCalledTimes(1);
-      expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual(['killed', 'resumed']);
+      // K3: the marker was recorded before the target's launch, and is withdrawn.
+      expect(f.events.list(f.session.id).map(({ type }) => type)).toEqual([
+        'killed',
+        'migrated',
+        'migration_withdrawn',
+        'resumed',
+      ]);
     } finally {
       await f.close();
     }

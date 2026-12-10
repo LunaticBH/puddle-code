@@ -38,8 +38,9 @@ export class EventStore {
     return () => this.listeners.delete(listener);
   }
 
-  record(sessionId: string, type: string, payload?: unknown): void {
-    this.db
+  /** Records one event and returns its row id. */
+  record(sessionId: string, type: string, payload?: unknown): number {
+    const { lastInsertRowid } = this.db
       .prepare(`INSERT INTO events (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`)
       .run(
         sessionId,
@@ -48,6 +49,7 @@ export class EventStore {
         new Date().toISOString(),
       );
     this.recorded(sessionId, type);
+    return Number(lastInsertRowid);
   }
 
   /** Claim one exact automatic lifecycle action before dispatch, without replay. */

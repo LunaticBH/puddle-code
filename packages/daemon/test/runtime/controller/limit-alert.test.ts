@@ -1,0 +1,217 @@
+import { randomUUID } from 'node:crypto';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AgentNotification, NotificationContent } from '@puddle/shared';
+import { AccountStore } from '../../../src/db/stores/accounts.js';
+import { AutoContinueStore } from '../../../src/db/stores/auto-continue.js';
+import { RuntimeNotifications } from '../../../src/runtime/controller/notifications.js';
+import { WRAP_UP_MAX_MS } from '../../../src/sessions/migration/auto-continue.js';
+import { LimitAlerts } from '../../../src/sessions/migration/limit-alert.js';
+import { LIMIT_NOTIFICATION_BODY } from '../../../src/sessions/notification-content.js';
+import { runtimeDatabase } from '../../helpers/runtime-database.js';
+
+/**
+ * K3 (continuity fix F6 b): the usage limit notification (desktop, live web and
+ * phone push, all one `agent-notification`) is held while automatic continue
+ * decides that limit, dropped when it switched, and delivered once with the
+ * reason when it refused or failed. With automatic continue off, or no other
+ * account to move to, it goes out at once as before. A held alert keeps the
+ * five-minute freshness rule: one that becomes stale is dropped, never sent.
+ */
+
+type Fixture = ReturnType<typeof runtimeDatabase>;
+const open: Array<{ f: Fixture; notifier?: RuntimeNotifications }> = [];
+afterEach(async () => {
+  for (const { f, notifier } of open.splice(0)) {
+    notifier?.close();
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
+const MINUTE = 60_000;
+
+function limited(
+  options: {
+    autoContinue?: boolean;
+    secondAccount?: boolean;
+    /** How long ago the attention and the limit were observed. */
+    attentionAgoMs?: number;
+    limitAgoMs?: number;
+  } = {},
+) {
+  const f = runtimeDatabase('interactive');
+  const entry: { f: Fixture; notifier?: RuntimeNotifications } = { f };
+  open.push(entry);
+  const accounts = new AccountStore(f.db);
+  if (options.secondAccount ?? true)
+    accounts.create({
+      profile_id: f.profile.id,
+      agent_type: f.account!.agent_type,
+      label: 'second',
+      config_dir: `${f.home}-second`,
+      skip_permissions_default: false,
+    });
+  if (options.autoContinue ?? true) f.profiles.patchSettings(f.profile.id, { autoContinue: true });
+  f.db
+    .prepare("UPDATE runtime_bindings SET state = 'running' WHERE runtime_id = ?")
+    .run(f.binding.runtime_id);
+  f.sessions.setStatus(f.session.id, 'waiting_input');
+  const segment = f.binding.active_segment_id!;
+  const ago = (ms = 0) => new Date(Date.now() - ms).toISOString();
+  const limitId = randomUUID();
+  f.db.transaction(() => {
+    f.reconciler.attention.observe(f.binding.runtime_id, 1, f.session.id, {
+      id: randomUUID(),
+      segment_id: segment,
+      reason: 'waiting_input',
+      created_at: ago(options.attentionAgoMs),
+    });
+    f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, {
+      id: limitId,
+      segment_id: segment,
+      observed_at: ago(options.limitAgoMs),
+      source: 'hook',
+    });
+  })();
+  const store = new AutoContinueStore(f.db);
+  const row = {
+    runtimeId: f.binding.runtime_id,
+    limitId,
+    sessionId: f.session.id,
+    accountId: f.account!.id,
+    source: 'hook' as const,
+    observedAt: ago(options.limitAgoMs),
+  };
+  const watched = new Set<string>();
+  const alerts = new LimitAlerts({
+    store,
+    sessions: f.sessions,
+    accounts,
+    profiles: f.profiles,
+    watching: (id) => watched.has(id),
+  });
+  const emitted: AgentNotification[] = [];
+  entry.notifier = new RuntimeNotifications({
+    store: f.reconciler.attention,
+    runtimes: f.runtimes,
+    sessions: f.sessions,
+    accounts,
+    reconciler: f.reconciler,
+    ready: () => true,
+    content: async (session): Promise<NotificationContent> => ({
+      title: 'Fix the build',
+      body: session.limit_reached_at ? LIMIT_NOTIFICATION_BODY : 'Waiting for your input',
+      project: session.project_id,
+      session: session.id,
+    }),
+    limitAlert: (attention) => alerts.alert(attention),
+    emit: (event) => emitted.push(event),
+  });
+  const flush = () => entry.notifier!.flush();
+  const pending = () => f.reconciler.attention.pending().length;
+  return { f, store, row, alerts, watched, emitted, flush, pending };
+}
+
+describe('the limit notification while automatic continue decides', () => {
+  it('goes out at once, as before, when automatic continue is off', async () => {
+    const { emitted, flush, pending } = limited({ autoContinue: false });
+    await flush();
+    expect(emitted.map((event) => event.content?.body)).toEqual([LIMIT_NOTIFICATION_BODY]);
+    expect(pending()).toBe(0);
+  });
+
+  it('goes out at once when there is no other account to move to', async () => {
+    const { emitted, flush } = limited({ secondAccount: false });
+    await flush();
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('is held, unclaimed, while the limit is undecided or switching', async () => {
+    const { store, row, emitted, flush, pending } = limited();
+    await flush();
+    expect(emitted).toEqual([]);
+    expect(pending()).toBe(1);
+    expect(store.claim(row, 'switching', 2)).toBe(true);
+    await flush();
+    expect(emitted).toEqual([]);
+    expect(pending()).toBe(1);
+  });
+
+  it('is dropped once the switch worked: the chat marker is the only trace', async () => {
+    const { store, row, emitted, flush, pending } = limited();
+    store.claim(row, 'switching', 2);
+    store.settle(row, 'switched');
+    await flush();
+    expect(emitted).toEqual([]);
+    expect(pending()).toBe(0);
+  });
+
+  it('waits for the switch watch before dropping, and tells a failure it reported', async () => {
+    const { f, store, row, alerts, watched, emitted, flush, pending } = limited();
+    store.claim(row, 'switching', 2);
+    store.settle(row, 'switched');
+    watched.add(f.session.id);
+    await flush();
+    expect(emitted).toEqual([]);
+    expect(pending()).toBe(1);
+    // The target ended at once (K2): the watch records the attempt failed.
+    alerts.explain(row, 'The other account ended right after it started.');
+    store.fail(row);
+    watched.clear();
+    // The session moved on meanwhile: it no longer waits on the first owner.
+    f.sessions.setStatus(f.session.id, 'exited');
+    await flush();
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.content!.body).toContain(
+      'Usage limit reached. The other account ended right after it started.',
+    );
+    expect(emitted[0]!.content!.body).not.toContain('Choose Continue on');
+    await flush();
+    expect(emitted).toHaveLength(1);
+  });
+
+  it('is delivered once with the reason when automatic continue refused', async () => {
+    const { store, row, alerts, emitted, flush } = limited();
+    alerts.explain(row, 'No other account is signed in with capacity left.');
+    store.claim(row, 'no_target');
+    await flush();
+    await flush();
+    expect(emitted).toHaveLength(1);
+    const body = emitted[0]!.content!.body;
+    expect(body).toMatch(
+      /^Usage limit reached\. Puddle did not move it to another account\. No other account is signed in with capacity left\./,
+    );
+    expect(body.length).toBeLessThanOrEqual(256);
+  });
+
+  it('names a reason from the outcome alone after a restart lost the wording', async () => {
+    const { store, row, emitted, flush } = limited();
+    store.claim(row, 'blocked');
+    await flush();
+    expect(emitted[0]!.content!.body).toContain('Puddle did not move it');
+  });
+
+  it('is dropped, never sent late, once a held alert is older than five minutes', async () => {
+    const { store, row, emitted, flush, pending } = limited({ attentionAgoMs: 6 * MINUTE });
+    await flush();
+    expect(emitted).toEqual([]);
+    expect(pending()).toBe(0);
+    store.claim(row, 'no_target');
+    await flush();
+    expect(emitted).toEqual([]);
+  });
+
+  it('stops holding once the wrap-up bound has passed since the limit', async () => {
+    const { emitted, flush } = limited({ limitAgoMs: WRAP_UP_MAX_MS + MINUTE });
+    await flush();
+    expect(emitted.map((event) => event.content?.body)).toEqual([LIMIT_NOTIFICATION_BODY]);
+  });
+
+  it('leaves an ordinary waiting notification alone', async () => {
+    const { f, emitted, flush } = limited();
+    // The limit cleared (a new turn), so this attention is not about it.
+    f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null);
+    await flush();
+    expect(emitted.map((event) => event.content?.body)).toEqual(['Waiting for your input']);
+  });
+});

@@ -104,6 +104,7 @@ import { RuntimeNotifications } from './runtime/controller/notifications.js';
 import { agentContinueRefusal } from './sessions/migration/windows-continue.js';
 import { AutoContinueStore } from './db/stores/auto-continue.js';
 import { AutoContinue } from './sessions/migration/auto-continue.js';
+import { LimitAlerts } from './sessions/migration/limit-alert.js';
 import { transcriptLastTurn } from './sessions/migration/last-turn.js';
 import { transcriptActivity } from './sessions/migration/activity.js';
 import { selectContinueTarget } from './sessions/migration/target.js';
@@ -859,6 +860,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimeReconciler.settled(id) &&
       (!!runtimeConnections.get(id) ||
         !['prepared', 'running'].includes(runtimes.get(id)?.state ?? ''));
+    const autoContinueStore = new AutoContinueStore(db);
+    // The usage limit alert waits while automatic continue decides that limit,
+    // and then says what happened (SPEC §5, "Auto-continue").
+    const limitAlerts = new LimitAlerts({
+      store: autoContinueStore,
+      sessions,
+      accounts,
+      profiles,
+      watching: (id) => service.switchWatched(id),
+    });
     const runtimeNotifications = new RuntimeNotifications({
       store: runtimeReconciler.attention,
       runtimes,
@@ -874,12 +885,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           runtimeTerminals.notificationOutput(session.id, row.attention.id),
         ),
       emit: (event) => service.emit('agent-notification', event),
+      limitAlert: (row) => limitAlerts.alert(row),
     });
     failedStartup.push(() => runtimeNotifications.close());
     // Auto-continue (SPEC §5): moves a session at its usage limit to another account
     // of the profile, only while the profile's autoContinue setting is on.
     const autoContinue = new AutoContinue({
-      store: new AutoContinueStore(db),
+      store: autoContinueStore,
       sessions,
       accounts,
       profiles,
@@ -894,6 +906,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       migrate: (id, target, authorised, options) =>
         service.migrate(id, target, authorised, options),
       notice: (event) => service.emit('notice', event),
+      explain: (row, detail) => limitAlerts.explain(row, detail),
       // Windows: what the agent's resume launch would refuse, so automatic
       // continue never stops a session it then cannot start on the target.
       ...(process.platform === 'win32'

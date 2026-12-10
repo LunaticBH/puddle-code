@@ -31,6 +31,7 @@ export const NEW_CONVERSATION_WINDOW_MS = 60_000;
 export type SwitchVerdict = 'ready' | 'failed' | 'none';
 
 interface Watch {
+  session: string;
   from: number;
   to: number | null;
   prompt: string | undefined;
@@ -124,6 +125,7 @@ export class SwitchWatch {
     const row = this.deps.sessions.get(id);
     this.end(id, 'none');
     this.watches.set(id, {
+      session: id,
       from: options.from,
       to: row.account_id,
       prompt: options.prompt?.trim() ? options.prompt : undefined,
@@ -180,6 +182,17 @@ export class SwitchWatch {
     const watch = this.watches.get(id);
     if (!watch || this.closed) return Promise.resolve('none');
     return new Promise((resolve) => watch.waiters.push(resolve));
+  }
+
+  /**
+   * Whether a switch of `id` is still watched or its failure is being decided,
+   * so the held limit notification waits for the verdict (`limit-alert.ts`).
+   */
+  watching(id: string): boolean {
+    if (this.closed) return false;
+    if (this.watches.has(id)) return true;
+    for (const watch of this.deciding) if (watch.session === id) return true;
+    return false;
   }
 
   /** The launch failed: the switch's own error handling applies. */

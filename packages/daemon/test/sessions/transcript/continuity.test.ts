@@ -352,7 +352,8 @@ describe.skipIf(!linkable)('continuity across switches', () => {
         checkLoggedIn: async () => undefined,
         kill: async () => f.sessions.get(f.session.id),
         resume: async () => {
-          // The resume runs on the target account, before `migrated` is recorded.
+          // The resume runs on the target account, after `migrated` is recorded
+          // (K3: the marker comes before the first record the target writes).
           expect(f.sessions.get(f.session.id).account_id).toBe(otherAccount);
           await new Promise((resolve) => setTimeout(resolve, 20));
           heardAtResume.push(...followed.heard);
@@ -360,7 +361,7 @@ describe.skipIf(!linkable)('continuity across switches', () => {
       },
     );
     stopSeeing();
-    expect(heardAtResume).toEqual([]);
+    expect(heardAtResume).toEqual([{ type: 'marked' }]);
     expect(seen.filter(({ type }) => type === 'migrated')).toEqual([
       { type: 'migrated', account: otherAccount },
     ]);

@@ -44,13 +44,21 @@ export const TRANSCRIPT_SERVICE_LIMITS = Object.freeze({
   labelChars: 64,
 });
 
-/** The audit event types a page shows as markers (section 3.4). */
+/**
+ * The audit event types a page shows as markers (section 3.4), and
+ * `migration_withdrawn`, which takes back the `migrated` marker of a switch
+ * whose session went back to its account (K3). It is never a marker itself.
+ */
 export const TRANSCRIPT_EVENT_TYPES = Object.freeze([
   'native_switched_to',
   'native_switched_away',
   'migrated',
   'resumed',
+  'migration_withdrawn',
 ] as const);
+
+/** A continue message's SHA-256 digest, as the `migrated` event records it. */
+const DIGEST = /^[0-9a-f]{64}$/;
 
 export type TranscriptServiceErrorCode =
   | 'transcript_unsupported'
@@ -425,7 +433,16 @@ export class TranscriptService {
         );
       return labels.get(value) ?? null;
     };
-    return rows.map((row) => toEvent(row, label));
+    const withdrawn = new Set<unknown>();
+    for (const row of rows)
+      if (row.type === 'migration_withdrawn' && row.payload && typeof row.payload === 'object')
+        withdrawn.add((row.payload as Record<string, unknown>).migrated);
+    return rows
+      .filter(
+        (row) =>
+          row.type !== 'migration_withdrawn' && !(row.type === 'migrated' && withdrawn.has(row.id)),
+      )
+      .map((row) => toEvent(row, label));
   }
 }
 
@@ -453,6 +470,9 @@ function toEvent(row: EventRow, label: (value: unknown) => string | null): Trans
         marker: 'account_switch',
         from: label(payload.from_account),
         to: label(payload.to_account),
+        ...(typeof payload.prompt_sha256 === 'string' && DIGEST.test(payload.prompt_sha256)
+          ? { continue_sha256: payload.prompt_sha256 }
+          : {}),
       };
     default:
       return { id: row.id, at, marker: 'resumed' };

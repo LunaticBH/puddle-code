@@ -145,6 +145,17 @@ export interface StatusEvent {
   last_activity_at: string | null;
 }
 
+/**
+ * An account switch began or ended (28.67, continuity fix F6). The gateway
+ * sends it as a status message: the session's current status, with
+ * `account_switching` while the switch is in progress and without it once it
+ * ended. A separate event, so the daemon's own status listeners never see a
+ * status twice.
+ */
+export interface AccountSwitchEvent extends StatusEvent {
+  account_switching?: SessionStatus;
+}
+
 /** A failure the user must see, relayed to every client as a toast (SPEC §4). */
 export interface NoticeEvent {
   level: 'error' | 'warning';
@@ -281,6 +292,11 @@ export class SessionService extends EventEmitter {
   private readonly preflights: MigrationPreflights;
   private readonly launchOptionsFallback: LaunchOptionsFallback;
   private readonly switchWatch: SwitchWatch;
+  /**
+   * Sessions with an account switch in progress, and the status each had when
+   * its switch was decided (28.67). Memory only: a restart never leaves one set.
+   */
+  private readonly switching = new Map<string, SessionStatus>();
 
   constructor(private readonly deps: SessionServiceDeps) {
     super();
@@ -1454,61 +1470,116 @@ export class SessionService extends EventEmitter {
   ): Promise<Session> {
     const { continueInterrupted, failed, ...switchOptions } = options;
     await this.lifecycleAdmission.run(() =>
-      this.lifecycleMutex.run('native-conversation-switch', async () => {
-        // Decided inside the lock, before the switch validates the prompt and
-        // stops anything. The transcript read is bounded (`LAST_TURN_WAIT_MS`).
-        const prompt =
-          switchOptions.prompt ??
-          (continueInterrupted ? await manualContinuePrompt(this.deps, id) : undefined);
-        return migrateSessionAccount(
-          this.deps,
-          id,
-          targetAccountId,
-          authorised,
-          {
-            checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
-            prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
-            checkLaunch: (account, adapter, ref, prompt) =>
-              this.checkWindowsResume(id, account, adapter, ref, prompt),
-            kill: (sessionId, check) => this.kill(sessionId, check),
-            // The model fallback watches this launch (SPEC §5, "Model and effort"),
-            // and on the target the switch watch does ("A switch that does not start").
-            resume: async (session, account, adapter, profile, ref, beforeLaunch, prompt) => {
-              this.launchOptionsFallback.arm(id, prompt);
-              if (session.account_id !== null && account.id !== session.account_id)
-                this.switchWatch.arm(id, {
-                  from: session.account_id,
-                  prompt,
-                  ...(failed ? { failed } : {}),
-                });
-              try {
-                const result = await this.resumeSpawn(session, account, adapter, profile, ref, {
-                  interruptedNote: false,
-                  prompt,
-                  beforeLaunch,
-                  // The legacy backend runs the same guard just before its spawn,
-                  // which tells the switch a failure after it may have started.
-                  beforeLegacySpawn: () => beforeLaunch(),
-                });
-                this.launchOptionsFallback.bind(id);
-                this.switchWatch.bind(id);
-                return result;
-              } catch (error) {
-                this.launchOptionsFallback.disarm(id);
-                this.switchWatch.disarm(id);
-                throw error;
-              }
+      this.lifecycleMutex.run('native-conversation-switch', () =>
+        this.whileSwitching(id, async () => {
+          // Decided inside the lock, before the switch validates the prompt and
+          // stops anything. The transcript read is bounded (`LAST_TURN_WAIT_MS`).
+          const prompt =
+            switchOptions.prompt ??
+            (continueInterrupted ? await manualContinuePrompt(this.deps, id) : undefined);
+          return migrateSessionAccount(
+            this.deps,
+            id,
+            targetAccountId,
+            authorised,
+            {
+              checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
+              prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
+              checkLaunch: (account, adapter, ref, prompt) =>
+                this.checkWindowsResume(id, account, adapter, ref, prompt),
+              kill: (sessionId, check) => this.kill(sessionId, check),
+              // The model fallback watches this launch (SPEC §5, "Model and effort"),
+              // and on the target the switch watch does ("A switch that does not start").
+              resume: async (session, account, adapter, profile, ref, beforeLaunch, prompt) => {
+                this.launchOptionsFallback.arm(id, prompt);
+                if (session.account_id !== null && account.id !== session.account_id)
+                  this.switchWatch.arm(id, {
+                    from: session.account_id,
+                    prompt,
+                    ...(failed ? { failed } : {}),
+                  });
+                try {
+                  const result = await this.resumeSpawn(session, account, adapter, profile, ref, {
+                    interruptedNote: false,
+                    prompt,
+                    beforeLaunch,
+                    // The legacy backend runs the same guard just before its spawn,
+                    // which tells the switch a failure after it may have started.
+                    beforeLegacySpawn: () => beforeLaunch(),
+                  });
+                  this.launchOptionsFallback.bind(id);
+                  this.switchWatch.bind(id);
+                  return result;
+                } catch (error) {
+                  this.launchOptionsFallback.disarm(id);
+                  this.switchWatch.disarm(id);
+                  throw error;
+                }
+              },
+              preflight: (sessionId, state, stateReadAtMs) =>
+                this.preflights.review(sessionId, state, stateReadAtMs),
+              carryAccountState: (ref, source, target, adapter) =>
+                this.carryAccountState(id, ref, source, target, adapter),
             },
-            preflight: (sessionId, state, stateReadAtMs) =>
-              this.preflights.review(sessionId, state, stateReadAtMs),
-            carryAccountState: (ref, source, target, adapter) =>
-              this.carryAccountState(id, ref, source, target, adapter),
-          },
-          { ...switchOptions, ...(prompt === undefined ? {} : { prompt }) },
-        );
-      }),
+            { ...switchOptions, ...(prompt === undefined ? {} : { prompt }) },
+          );
+        }),
+      ),
     );
     return this.get(id);
+  }
+
+  /** Whether the switch watch still follows the session's latest switch (K2). */
+  switchWatched(id: string): boolean {
+    return this.switchWatch.watching(id);
+  }
+
+  /** The status a session with an account switch in progress shows (28.67), or undefined. */
+  accountSwitching(id: string): SessionStatus | undefined {
+    return this.switching.get(id);
+  }
+
+  /**
+   * Runs one account switch with its in-progress state set (28.67, continuity
+   * fix F6): from the decision, inside the lifecycle lock, until the switch
+   * returns with the new owner bound or throws on any of its failure paths,
+   * the resume on the original account included. Its end is announced with the
+   * session's current status, then `sessions-changed` (F22), so the account
+   * label and capacity are right at once.
+   */
+  private async whileSwitching(id: string, run: () => Promise<void>): Promise<void> {
+    let decided: Session;
+    try {
+      decided = this.withComputed(this.deps.sessions.get(id));
+    } catch {
+      return run();
+    }
+    this.switching.set(id, decided.status);
+    this.announceSwitch(id);
+    try {
+      await run();
+    } finally {
+      this.switching.delete(id);
+      try {
+        this.announceSwitch(id);
+        this.emit('sessions-changed', {
+          projectIds: [this.deps.sessions.get(id).project_id],
+        });
+      } catch {
+        // The session went away: nothing to announce.
+      }
+    }
+  }
+
+  private announceSwitch(id: string): void {
+    const session = this.withComputed(this.deps.sessions.get(id));
+    const shown = this.switching.get(id);
+    this.emit('account-switch', {
+      session: id,
+      status: session.status,
+      last_activity_at: session.last_activity_at,
+      ...(shown === undefined ? {} : { account_switching: shown }),
+    } satisfies AccountSwitchEvent);
   }
 
   /**
@@ -2122,6 +2193,8 @@ export class SessionService extends EventEmitter {
       };
     }
     if (session.status === 'archived') return session;
+    const switching = this.switching.get(session.id);
+    if (switching !== undefined) session = { ...session, account_switching: switching };
     // Held in daemon memory only, never stored: the reconciler checks that its
     // owner still serves this placement on the same segment.
     const pending_prompt =

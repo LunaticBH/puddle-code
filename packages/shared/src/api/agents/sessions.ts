@@ -167,6 +167,15 @@ export const sessionSchema = z.object({
    * placement. Remote devices never receive it before roadmap chat-mode C33.
    */
   pending_prompt: sessionPromptSchema.nullable().optional(),
+  /**
+   * Computed on read (28.67): an account switch, by hand or automatic, is in
+   * progress, from its decision until the new owner is bound or the switch
+   * failed. Its value is the status the session had when the switch was
+   * decided, which pages show meanwhile instead of the stop and start of the
+   * switch. Held in daemon memory only, so a restart never leaves it set.
+   * Absent means no switch is in progress, as on an older daemon.
+   */
+  account_switching: sessionStatusSchema.optional(),
   /** Computed on read: the worktree dir is gone; the session can only be archived. */
   worktree_missing: z.boolean().optional(),
   /**

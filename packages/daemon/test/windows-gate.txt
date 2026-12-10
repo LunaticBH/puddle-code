@@ -214,6 +214,7 @@ packages/daemon/test/runtime/controller/checkpoint.test.ts
 packages/daemon/test/runtime/controller/console-reap.test.ts
 packages/daemon/test/runtime/controller/controls.test.ts
 packages/daemon/test/runtime/controller/launch-readiness.test.ts
+packages/daemon/test/runtime/controller/limit-alert.test.ts
 packages/daemon/test/runtime/controller/notification-delivery.test.ts
 packages/daemon/test/runtime/controller/notifications.test.ts
 packages/daemon/test/runtime/controller/placement-binding.test.ts
@@ -327,6 +328,7 @@ packages/daemon/test/sessions/migration/preflight.test.ts
 packages/daemon/test/sessions/migration/service.test.ts
 packages/daemon/test/sessions/migration/switch-permissions.test.ts
 packages/daemon/test/sessions/migration/switch-watch.test.ts
+packages/daemon/test/sessions/migration/switching-state.test.ts
 packages/daemon/test/sessions/migration/task-carry.test.ts
 packages/daemon/test/sessions/migration/windows-consoles.test.ts
 packages/daemon/test/sessions/migration/windows-continue.test.ts
@@ -387,3 +389,4 @@ packages/daemon/test/worktrees/windows-git.test.ts
 packages/daemon/test/worktrees/windows-removal.test.ts
 packages/daemon/test/worktrees/worktree-prune.test.ts
 packages/daemon/test/worktrees/worktrees.test.ts
+packages/daemon/test/ws/account-switch.test.ts

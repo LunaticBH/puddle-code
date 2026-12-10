@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   continuePromptRefusal,
@@ -303,6 +304,7 @@ export async function migrateSessionAccount(
   }
   let rollback: (() => Promise<void>) | null = null;
   let carried: AccountStateCarry | null = null;
+  let marker: number | undefined;
   const canRollback = () => {
     try {
       return (
@@ -447,6 +449,18 @@ export async function migrateSessionAccount(
         throw changed();
       if (release === undefined) legacySpawn = true;
     };
+    // The chat's account switch marker, recorded before the launch so it comes
+    // before the first record the target writes. It carries the digest of the
+    // continue message, never its text, so the chat can fold that message into
+    // the marker (SPEC §5). Withdrawn below if the session goes back.
+    const continued = prompt?.trim();
+    marker = deps.events.record(id, 'migrated', {
+      from_account: source.id,
+      to_account: target.id,
+      ...(continued
+        ? { prompt_sha256: createHash('sha256').update(continued, 'utf8').digest('hex') }
+        : {}),
+    });
     await operations.resume(
       session,
       verifiedTarget,
@@ -500,9 +514,16 @@ export async function migrateSessionAccount(
     // Stopped here and nothing started on the target: continue on the source,
     // without the prompt. A session that was not running is not started, and a
     // launch on the target that may have started is left as it is.
+    // Back on its account, the session did not switch: the chat drops the marker.
+    if (marker !== undefined && onSource) {
+      try {
+        deps.events.record(id, 'migration_withdrawn', { migrated: marker });
+      } catch {
+        /* The session went away: there is no chat to correct. */
+      }
+    }
     if (stopped && !mayRun) await resumeOnSource(error, sourceResume);
     throw error;
   }
-  deps.events.record(id, 'migrated', { from_account: source.id, to_account: target.id });
   deps.onboarding.watch(id, project.repo_id, session.worktree_path);
 }

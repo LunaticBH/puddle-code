@@ -80,6 +80,11 @@ export interface AutoContinueDeps {
     },
   ): Promise<unknown>;
   notice(event: NoticeEvent): void;
+  /**
+   * The wording of a refusal or failure for the held limit notification
+   * (`limit-alert.ts`), which is delivered once with it.
+   */
+  explain?(row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>, detail: string): void;
   now?: () => number;
   pollMs?: number;
   /**
@@ -283,11 +288,13 @@ export class AutoContinue {
         ...(prompt !== undefined ? { prompt } : {}),
         refuseInterruption: true,
         // Nothing is tried again: the next limit decides afresh, under the guards.
-        failed: () => this.deps.store.fail(row),
+        failed: () => {
+          this.deps.explain?.(row, 'The other account ended right after it started.');
+          this.deps.store.fail(row);
+        },
       });
       this.deps.store.settle(row, 'switched');
     } catch (error) {
-      this.deps.store.settle(row, 'failed');
       // ApiError messages are fixed text. Anything else may hold a path or output.
       const reason =
         error instanceof ApiError && error.code === 'migration_review_changed'
@@ -295,6 +302,8 @@ export class AutoContinue {
           : error instanceof ApiError
             ? error.message
             : 'The move failed.';
+      this.deps.explain?.(row, reason);
+      this.deps.store.settle(row, 'failed');
       this.notify(this.currentOr(session), 'Auto-continue could not move the session', reason);
     }
     return 'decided';
@@ -311,9 +320,12 @@ export class AutoContinue {
     outcome: AutoContinueOutcome,
     detail: string,
   ): Decision {
-    // The claim comes first, so a restart never repeats the notice.
-    if (this.deps.store.claim(row, outcome, null, new Date(this.now())))
+    // The claim comes first, so a restart never repeats the notice. The held
+    // limit notification learns why in the same turn, before it can be read.
+    if (this.deps.store.claim(row, outcome, null, new Date(this.now()))) {
+      this.deps.explain?.(row, detail);
       this.notify(session, 'Auto-continue did not switch', detail);
+    }
     return 'decided';
   }
 

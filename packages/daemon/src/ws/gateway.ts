@@ -22,6 +22,7 @@ import type {
   SessionService,
   SessionSwitchEvent,
   StatusEvent,
+  AccountSwitchEvent,
 } from '../sessions/service.js';
 import type {
   ConversationCatalogue,
@@ -158,12 +159,28 @@ export class WsGateway {
     deps.service.on('status', (e: StatusEvent) => {
       // A session that starts running is polled at once, not after its idle interval.
       deps.transcripts?.wake(e.session);
+      // An account switch in progress (28.67) rides on every status meanwhile.
+      const switching = deps.service.accountSwitching?.(e.session);
       for (const ws of this.statusSubs) {
         this.send(ws, {
           t: 'status',
           session: e.session,
           status: e.status,
           last_activity_at: e.last_activity_at,
+          ...(switching === undefined ? {} : { account_switching: switching }),
+        });
+      }
+    });
+    // An account switch began or ended (28.67): a status message with the
+    // session's current status, without `account_switching` once it ended.
+    deps.service.on('account-switch', (e: AccountSwitchEvent) => {
+      for (const ws of this.statusSubs) {
+        this.send(ws, {
+          t: 'status',
+          session: e.session,
+          status: e.status,
+          last_activity_at: e.last_activity_at,
+          ...(e.account_switching === undefined ? {} : { account_switching: e.account_switching }),
         });
       }
     });

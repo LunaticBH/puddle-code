@@ -6,7 +6,12 @@ import type {
 import type { RuntimeStore } from '../../db/stores/runtimes.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
-import { limitNotificationBody, notificationTitle } from '../../sessions/notification-content.js';
+import {
+  limitNotificationBody,
+  notificationSnippet,
+  notificationTitle,
+} from '../../sessions/notification-content.js';
+import type { LimitAlert } from '../../sessions/migration/limit-alert.js';
 import type { RuntimeReconciler } from './reconcile.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 
@@ -30,6 +35,11 @@ export class RuntimeNotifications {
       reconciler: RuntimeReconciler;
       ready(runtimeId: string): boolean;
       content(session: Session, row: PendingRuntimeAttention): Promise<NotificationContent>;
+      /**
+       * What a usage limit's notification does while automatic continue decides
+       * it (`limit-alert.ts`). Absent: every notification goes out as it comes.
+       */
+      limitAlert?(row: { runtimeId: string; sessionId: string }): LimitAlert;
       emit(event: AgentNotification): void;
     },
   ) {
@@ -99,6 +109,22 @@ export class RuntimeNotifications {
     return session.status === row.attention.reason ? session : null;
   }
 
+  /**
+   * The session a held limit alert with a reason is delivered for: its attention
+   * is still fresh and the session is not archived. The owner may have changed,
+   * since a failed switch resumes the session or leaves it on the target.
+   */
+  private held(row: PendingRuntimeAttention): Session | null {
+    if (this.stale(row)) return null;
+    const session = this.deps.sessions.get(row.sessionId);
+    return session.status === 'archived' ? null : session;
+  }
+
+  private stale(row: PendingRuntimeAttention): boolean {
+    const age = Date.now() - Date.parse(row.attention.created_at);
+    return !(age >= 0 && age <= RUNTIME_ATTENTION_MAX_AGE_MS);
+  }
+
   private async drain(): Promise<void> {
     let pending = this.deps.store.pending(this.after);
     if (!pending.length && this.after) {
@@ -112,14 +138,32 @@ export class RuntimeNotifications {
       while (!this.closed && !this.paused && index < pending.length) {
         const row = pending[index++]!;
         if (!this.deps.ready(row.runtimeId)) continue;
-        const session = this.current(row);
+        // A held alert that became stale is dropped, never sent late.
+        const alert: LimitAlert = this.stale(row)
+          ? { kind: 'now' }
+          : (this.deps.limitAlert?.(row) ?? { kind: 'now' });
+        if (alert.kind === 'hold') continue;
+        if (alert.kind === 'drop') {
+          this.deps.store.claim(row);
+          continue;
+        }
+        const pick = () => (alert.kind === 'reason' ? this.held(row) : this.current(row));
+        const session = pick();
         if (!session) {
           this.deps.store.claim(row);
           continue;
         }
         let content: NotificationContent;
         try {
-          content = await this.deps.content(session, row);
+          content =
+            alert.kind === 'reason'
+              ? {
+                  title: notificationTitle(session),
+                  body: notificationSnippet(alert.body),
+                  project: session.project_id,
+                  session: session.id,
+                }
+              : await this.deps.content(session, row);
         } catch {
           content = {
             title: notificationTitle(session),
@@ -134,7 +178,7 @@ export class RuntimeNotifications {
         }
         if (this.closed || this.paused) return;
         if (!this.deps.ready(row.runtimeId)) continue;
-        const current = this.current(row);
+        const current = pick();
         if (!this.deps.store.claim(row) || !current) continue;
         this.deps.emit({
           t: 'agent-notification',

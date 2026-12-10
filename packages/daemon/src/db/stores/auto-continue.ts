@@ -159,6 +159,54 @@ export class AutoContinueStore {
     return row.n;
   }
 
+  /**
+   * The owner's open limit for the session, newest first, with the decision
+   * recorded for it (null while undecided), for the limit notification
+   * (`limit-alert.ts`). Screen matches are included: the caller never holds
+   * their alert. The account comes from the owner's binding, since a migrated
+   * session row names its new account.
+   */
+  openLimit(
+    runtimeId: string,
+    sessionId: string,
+  ): {
+    limitId: string;
+    source: RuntimeLimitSource;
+    observedAt: string;
+    accountId: number;
+    outcome: AutoContinueOutcome | null;
+  } | null {
+    const row = this.db
+      .prepare(
+        `SELECT l.limit_id, l.source, l.observed_at, rb.account_id, a.outcome
+        FROM runtime_limits l
+        JOIN runtime_bindings rb ON rb.runtime_id = l.runtime_id
+        LEFT JOIN auto_continue_attempts a
+          ON a.runtime_id = l.runtime_id AND a.limit_id = l.limit_id
+        WHERE l.runtime_id = ? AND l.session_id = ? AND l.cleared_at IS NULL
+          AND rb.account_id IS NOT NULL
+        ORDER BY l.observed_at DESC LIMIT 1`,
+      )
+      .get(runtimeId, sessionId) as
+      | {
+          limit_id: string;
+          source: RuntimeLimitSource;
+          observed_at: string;
+          account_id: number;
+          outcome: AutoContinueOutcome | null;
+        }
+      | undefined;
+    return row
+      ? {
+          limitId: row.limit_id,
+          source: row.source,
+          observedAt: row.observed_at,
+          accountId: row.account_id,
+          outcome: row.outcome,
+        }
+      : null;
+  }
+
   /** The decision recorded for a limit, for tests and inspection. */
   outcome(row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>): {
     outcome: AutoContinueOutcome;

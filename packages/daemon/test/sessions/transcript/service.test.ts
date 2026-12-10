@@ -333,6 +333,40 @@ describe('TranscriptService', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('gives an account switch the digest of its continue message and drops a withdrawn one (K3)', async () => {
+    await writeTranscript(3);
+    const digest = 'a'.repeat(64);
+    recordAt(
+      SESSION,
+      'migrated',
+      { from_account: 1, to_account: 2, prompt_sha256: digest },
+      '2026-12-06T10:00:02.500Z',
+    );
+    recordAt(
+      SESSION,
+      'migrated',
+      { from_account: 2, to_account: 1, prompt_sha256: 'not a digest' },
+      '2026-12-06T10:00:03.500Z',
+    );
+    recordAt(SESSION, 'migrated', { from_account: 1, to_account: 2 }, '2026-12-06T10:00:04.000Z');
+    const withdrawn = events
+      .list(SESSION)
+      .filter(({ type }) => type === 'migrated')
+      .at(-1)!.id;
+    recordAt(SESSION, 'migration_withdrawn', { migrated: withdrawn }, '2026-12-06T10:00:04.500Z');
+    const page = await new TranscriptService(deps()).page(SESSION, {});
+    expect(page.events.map(({ id: _id, ...event }) => event)).toEqual([
+      {
+        at: '2026-12-06T10:00:02.500Z',
+        marker: 'account_switch',
+        from: 'work',
+        to: 'home',
+        continue_sha256: digest,
+      },
+      { at: '2026-12-06T10:00:03.500Z', marker: 'account_switch', from: 'home', to: 'work' },
+    ]);
+  });
+
   it('keeps events older than an earlier page off the newest page', async () => {
     await writeTranscript(10);
     recordAt(SESSION, 'resumed', {}, '2026-12-06T10:00:01.500Z');

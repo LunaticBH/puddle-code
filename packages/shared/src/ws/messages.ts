@@ -145,6 +145,11 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
     session: z.string(),
     status: sessionStatusSchema,
     last_activity_at: z.string().nullable(),
+    /**
+     * The session's `account_switching` (28.67), present only while a switch is
+     * in progress. A message without it says no switch is in progress.
+     */
+    account_switching: sessionStatusSchema.optional(),
   }),
   z.object({
     t: z.literal('renamed'),

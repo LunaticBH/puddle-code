@@ -430,7 +430,9 @@
 // `connector_kept`, a Windows connector another process serves, left running.
 // 28.66: `POST /api/sessions/:id/migrate` sends the profile's continue message when the session
 // stopped over an unanswered turn, or at a limit the transcript cannot settle. No shape changes.
-export const PROTOCOL_VERSION = { major: 28, minor: 66 } as const;
+// 28.67: an account switch in progress, as optional `account_switching` on session rows and
+// status messages, and optional `continue_sha256` on the chat's account switch marker.
+export const PROTOCOL_VERSION = { major: 28, minor: 67 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

@@ -1,5 +1,6 @@
 export * from './protocol.js';
 export * from './notifications.js';
+export * from './sha256.js';
 export * from './notification-title.js';
 export * from './project-abbrev.js';
 export * from './api/common.js';

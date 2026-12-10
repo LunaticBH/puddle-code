@@ -74,6 +74,24 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.67** adds three optional fields for an account switch that should look as if it
+never happened. `sessionSchema` and the WS `status` message gain `account_switching`, a session
+status: present only while a switch by hand or by automatic continue runs, from its decision
+until the new owner is bound, and set to the status the session showed at that decision. The
+daemon keeps it in memory only, so a restart never leaves it set. A switch announces the start
+and the end with `status` messages, which pass the profile filter like any status message, and
+ends with `sessions-changed`. The account switch marker of `transcriptEventSchema` gains
+`continue_sha256`, the lowercase SHA-256 hex digest of the trimmed continue message, never its
+text. The daemon records the `migrated` event before the target's launch, and records
+`migration_withdrawn` naming it when the session goes back to its account, which the
+transcript page leaves out with the marker it names. Every parser of these shapes is a plain
+`z.object` that strips unknown keys, so an older web client or CLI never receives a value its
+schema refuses, and a newer web client reads their absence from an older daemon as no switch in
+progress and no digest, showing the chat as before. A connector before 28.67 strips the status
+field on the way to a phone. The limit notification is held while automatic continue decides,
+which changes what the notifier sends, not its shapes. The connector policy and profile filter
+need no change. No runtime, database or remote-framing version changes.
+
 Application **28.66** changes what `POST /api/sessions/:id/migrate` does, not its shapes. A
 switch by hand now sends the profile's continue message (`autoContinueTemplate`, "Continue." by
 default) as the resumed agent's first message when the newest transcript page's last entry on
