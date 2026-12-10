@@ -334,7 +334,14 @@ export class AutoContinue {
     const offer = canContinueElsewhere(session, this.deps.accounts)
       ? ' Choose Continue on… to move it yourself.'
       : '';
-    this.deps.notice({ level: 'warning', title, detail: detail + offer, session: session.id });
+    // The reason alone, for the chat's limit banner, which offers the action itself.
+    this.deps.notice({
+      level: 'warning',
+      title,
+      detail: detail + offer,
+      session: session.id,
+      auto_continue_reason: detail,
+    });
   }
 
   private currentOr(session: Session): Session {

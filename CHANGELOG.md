@@ -49,6 +49,8 @@ Past releases: see docs/changelogs/.
 
 - Keep an account switch quiet on hosts with application 28.67 or later: while it runs, the session keeps its status in the sidebar, tabs, phone and chat, offers no Resume and no "Not running", Send waits with your draft kept, and the limit banner says the chat is moving to another account. The continue message folds into the "Continued on <account>" marker instead of showing as your message, and a message sent from the chat that the switch overtook says "Not delivered before the move. Send again?" at once, never sent again by itself.
 
+- Say in the chat's limit banner why automatic continue did not move the session, for example that no other account has capacity left or that switching would end running commands, beside Continue on (application 28.67, from the reason the daemon now adds to its notice).
+
 #### Changed
 
 - Open dialogs, popovers, menus, selects and tooltips in 90 ms and close them in 60 ms, half the earlier time, and remove the blur behind dialogs and behind the chat's header and composer, which cost most of the frames of an opening dialog on slow graphics. The host peek overlay also loses its blur and sits on a translucent ground, and its reminder on returning to the window fades out in 60 ms on macOS. Reduced motion is unchanged.

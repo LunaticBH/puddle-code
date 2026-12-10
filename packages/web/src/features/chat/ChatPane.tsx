@@ -41,6 +41,8 @@ import { useActivityClock, useChatLaunch, usePromptWaited } from './use-chat-act
 import { StatusLine } from './StatusLine';
 import { AttentionBanner } from './AttentionBanner';
 import { LimitBanner } from './LimitBanner';
+import { limitRefusal } from './limit-refusal';
+import { useLimitRefusal } from './use-limit-refusal';
 import { shownStatus } from '../workspace/sessions/shown-status';
 import { PromptCard } from './prompts/PromptCard';
 import { ChatHeader } from './header/ChatHeader';
@@ -418,6 +420,7 @@ export function ChatPane({
   // The card's answer record: a notice replacing a prompt this window sent an
   // answer for shows the running line (batch 8 re-check).
   const sentPrompt = useSentPromptId(session.id);
+  const refusal = useLimitRefusal(session.id);
   const promptWaited = usePromptWaited(session.pending_prompt, session.status, sentPrompt);
   const now = Date.now();
   // An account switch in progress (28.67) shows the status it was decided at.
@@ -427,6 +430,7 @@ export function ChatPane({
     switching,
     readOnly,
     limitReachedAt: session.limit_reached_at ?? null,
+    limitRefusal: limitRefusal(refusal, session.limit_reached_at ?? null),
     tail: snapshot.tail,
     nativeSync: session.native_sync,
     // Absent (unknown) and null (none open) both leave the other rows to decide.

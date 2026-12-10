@@ -269,6 +269,7 @@ describe('auto-continue coordinator', () => {
         title: 'Auto-continue did not switch',
         detail:
           '2 background commands are still running. Switching would end them. Choose Continue on… to move it yourself.',
+        auto_continue_reason: '2 background commands are still running. Switching would end them.',
         session: f.session.id,
       },
     ]);
@@ -403,6 +404,8 @@ describe('auto-continue coordinator', () => {
         title: 'Auto-continue could not move the session',
         detail:
           'Something started running before the switch, so nothing was stopped. Choose Continue on… to move it yourself.',
+        auto_continue_reason:
+          'Something started running before the switch, so nothing was stopped.',
         session: f.session.id,
       },
     ]);
@@ -473,6 +476,8 @@ describe('auto-continue coordinator', () => {
         title: 'Auto-continue could not move the session',
         detail:
           'The other account cannot see this conversation yet. The switch was not done and the session continues on the original account. Choose Continue on… to move it yourself.',
+        auto_continue_reason:
+          'The other account cannot see this conversation yet. The switch was not done and the session continues on the original account.',
         session: f.session.id,
       },
     ]);

@@ -25,6 +25,7 @@ import { selectProfile } from '../../src/features/profile/profile-store';
 import { chatEntry, fixtureAt, previewTranscriptReply } from '../../src/dev/preview/chat';
 import { acquireChatStore } from '../../src/features/chat/queries';
 import { createPending, pendingKey, storePending } from '../../src/features/chat/composer/pending';
+import { recordLimitRefusal } from '../../src/features/chat/limit-refusal';
 import { ChatPane } from '../../src/features/chat/ChatPane';
 import { ChatFrameShell } from '../../src/features/chat/frame-shell';
 import { holdFramesConversation, type FramesFixture } from './chat-frames-fixture';
@@ -154,6 +155,8 @@ function ChatFixture({
         conversation.withdraw?.();
         changed();
       },
+      /** The daemon's notice that automatic continue did not move the session (K3). */
+      refused: (reason: string) => recordLimitRefusal(chatSession.id, reason),
       /** Sets what the `?states` conversation's tail reports, then hints (C17). */
       tail: (patch: StatesTail) => {
         conversation.setTail?.(patch);

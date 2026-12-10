@@ -83,6 +83,25 @@ describe('28.67 shapes', () => {
     ).toBe(false);
   });
 
+  it('carries why automatic continue did not move a session on its notice, optionally', () => {
+    const notice = {
+      t: 'notice',
+      level: 'warning',
+      title: 'Auto-continue did not switch',
+      detail: 'No other account is signed in with capacity left.',
+      session: session.id,
+    } as const;
+    expect(wsServerMessageSchema.parse(notice)).toEqual(notice);
+    const reason = 'No other account is signed in with capacity left.';
+    expect(wsServerMessageSchema.parse({ ...notice, auto_continue_reason: reason })).toEqual({
+      ...notice,
+      auto_continue_reason: reason,
+    });
+    expect(
+      wsServerMessageSchema.safeParse({ ...notice, auto_continue_reason: 'x'.repeat(501) }).success,
+    ).toBe(false);
+  });
+
   it('carries the continue message digest on an account switch marker, never its text', () => {
     const marker = {
       id: 3,

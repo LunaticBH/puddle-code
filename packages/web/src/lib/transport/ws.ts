@@ -8,6 +8,7 @@ import {
   type WsClientMessage,
   type WsServerMessage,
 } from '@puddle/shared';
+import { recordLimitRefusal } from '../../features/chat/limit-refusal';
 import { clearToken, tokenStore } from './auth';
 import { browserTransport, type FrontendSocket } from './browser-transport';
 
@@ -759,6 +760,9 @@ export class WsManager {
       // because the user needs to see them, and they arrive whichever tab is
       // open. `detail` is the process's own last output, shown verbatim.
       case 'notice':
+        // Why automatic continue did not move a session (28.67), for its limit banner.
+        if (msg.session !== undefined && msg.auto_continue_reason !== undefined)
+          recordLimitRefusal(msg.session, msg.auto_continue_reason);
         (msg.level === 'warning' ? toast.warning : toast.error)(msg.title, {
           ...(msg.detail !== undefined ? { description: msg.detail } : {}),
           duration: 12_000, // long enough to read an error and act on it

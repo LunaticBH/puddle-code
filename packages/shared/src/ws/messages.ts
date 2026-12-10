@@ -177,6 +177,13 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
     detail: z.string().optional(),
     session: z.string().optional(),
     term: z.string().optional(),
+    /**
+     * Why automatic continue did not move `session` at its usage limit (28.67):
+     * the refusal or failure on its own, without the notice's advice, so the
+     * chat's limit banner can say it. Absent on every other notice and from
+     * older daemons.
+     */
+    auto_continue_reason: z.string().max(500).optional(),
   }),
   z.object({
     t: z.literal('account'),

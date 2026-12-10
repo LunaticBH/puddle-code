@@ -48,6 +48,7 @@ export const CHAT_ACTIVITY_TEXT = Object.freeze({
   prompt: CHAT_SEND_TEXT.prompt,
   limit: 'Usage limit reached.',
   moving: 'The chat is moving to another account.',
+  notMoved: 'Puddle did not move the chat to another account.',
 });
 
 /**
@@ -92,6 +93,11 @@ export interface ChatActivityInput {
    * chat is moving. Absent reads as false.
    */
   switching?: boolean;
+  /**
+   * Why automatic continue did not move the session at this limit (28.67),
+   * already matched to it (`limit-refusal.ts`), or null. Absent reads as null.
+   */
+  limitRefusal?: string | null;
 }
 
 export type ChatActivityLine =
@@ -111,6 +117,8 @@ export interface ChatLimit {
    * `switch` otherwise. The banner then names no action.
    */
   moving?: 'limit' | 'switch';
+  /** Why automatic continue did not move the session at this limit (28.67). */
+  refused?: string;
 }
 
 export interface ChatActivity {
@@ -191,9 +199,12 @@ export function chatActivity(input: ChatActivityInput): ChatActivity {
   if (status === 'archived') return NOTHING;
   const known = usageLimit(input);
   const switching = input.switching === true;
+  const refused = input.limitRefusal ?? null;
   const limit: ChatLimit | null = switching
     ? { resetsAt: known?.resetsAt ?? null, moving: known === null ? 'switch' : 'limit' }
-    : known;
+    : known !== null && refused !== null
+      ? { ...known, refused }
+      : known;
   const openTools = tail?.open_tools ?? [];
   const result = (
     line: ChatActivityLine | null,
@@ -379,6 +390,13 @@ export function attentionText(attention: ChatAttention): string {
 export function limitText(limit: ChatLimit, now: number, timeZone?: string): string {
   if (limit.moving === 'switch') return CHAT_ACTIVITY_TEXT.moving;
   if (limit.moving === 'limit') return `${CHAT_ACTIVITY_TEXT.limit} ${CHAT_ACTIVITY_TEXT.moving}`;
+  const text = resetText(limit, now, timeZone);
+  return limit.refused === undefined
+    ? text
+    : `${text} ${CHAT_ACTIVITY_TEXT.notMoved} ${limit.refused}`;
+}
+
+function resetText(limit: ChatLimit, now: number, timeZone?: string): string {
   const resets = time(limit.resetsAt);
   if (resets === null) return CHAT_ACTIVITY_TEXT.limit;
   const zone = timeZone === undefined ? {} : { timeZone };

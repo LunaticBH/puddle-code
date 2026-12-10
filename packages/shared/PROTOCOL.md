@@ -88,7 +88,9 @@ transcript page leaves out with the marker it names. Every parser of these shape
 `z.object` that strips unknown keys, so an older web client or CLI never receives a value its
 schema refuses, and a newer web client reads their absence from an older daemon as no switch in
 progress and no digest, showing the chat as before. A connector before 28.67 strips the status
-field on the way to a phone. The limit notification is held while automatic continue decides,
+field on the way to a phone. The WS `notice` of a limit automatic continue refused or failed to move gains
+`auto_continue_reason` (at most 500 characters), the reason without the notice's advice, which
+the chat's limit banner shows. The limit notification is held while automatic continue decides,
 which changes what the notifier sends, not its shapes. The connector policy and profile filter
 need no change. No runtime, database or remote-framing version changes.
 

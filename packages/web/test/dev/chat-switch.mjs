@@ -8,7 +8,7 @@ import { chromium } from '@playwright/test';
 // switch runs the chat keeps its line, offers no Resume and no "Not running", Send waits with the
 // draft kept, and the limit banner says the chat is moving with no button. After the switch the
 // marker names "Home", the continue message is folded into it (no bubble), and the pending message
-// is offered back at once. A refused switch leaves the ordinary banner with Continue on. Synthetic
+// is offered back at once. A refused switch's banner says why and offers Continue on. Synthetic
 // data only. Runs in light and dark. Set SCREENSHOT_DIR to keep a picture of each state per theme.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
@@ -111,20 +111,28 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
 
-    // Refused: the session never moved, the ordinary banner offers Continue on.
+    // Refused: the session never moved. The banner says why and offers Continue on.
     const refused = await open(theme);
-    await refused.call('update', { limit_reached_at: LIMIT });
+    await refused.call('update', { limit_reached_at: new Date(Date.now() - 60_000).toISOString() });
     const banner = refused.page.locator('[data-chat-limit]');
     await banner.locator('[data-chat-limit-action]').waitFor();
     assert.equal(
       (await banner.locator('span').first().textContent()).trim(),
       'Usage limit reached.',
     );
+    const reason = 'No other account is signed in with capacity left.';
+    await refused.call('refused', reason);
+    await banner.filter({ hasText: reason }).waitFor();
+    assert.equal(
+      (await banner.locator('span').first().textContent()).trim(),
+      `Usage limit reached. Puddle did not move the chat to another account. ${reason}`,
+    );
+    assert.equal(await banner.locator('[data-chat-limit-action]').count(), 1);
     assert.equal(await banner.getAttribute('data-chat-limit-moving'), null);
     await shot(refused.page, `switch-refused-${theme}`);
     assert.deepEqual(refused.errors, []);
     await refused.context.close();
-    console.log(`chat switch ${theme}: moving banner, folded marker, message offered back`);
+    console.log(`chat switch ${theme}: moving banner, folded marker, message offered back, reason`);
   }
 } finally {
   await browser.close();

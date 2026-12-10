@@ -141,3 +141,27 @@ it('reaches a remote lease for its own profile’s sessions only', () => {
     },
   ]);
 });
+
+it('carries why automatic continue did not move a session on its notice, to its own profile', () => {
+  const f = fixture();
+  const remote = f.subscriber(f.authority.create(f.one.profile.id).token);
+  const reason = 'No other account is signed in with capacity left.';
+  for (const { session } of [f.one, f.two])
+    f.service.emit('notice', {
+      level: 'warning',
+      title: 'Auto-continue did not switch',
+      detail: `${reason} Choose Continue on… to move it yourself.`,
+      session: session.id,
+      auto_continue_reason: reason,
+    });
+  expect(remote()).toEqual([
+    {
+      t: 'notice',
+      level: 'warning',
+      title: 'Auto-continue did not switch',
+      detail: `${reason} Choose Continue on… to move it yourself.`,
+      session: f.one.session.id,
+      auto_continue_reason: reason,
+    },
+  ]);
+});

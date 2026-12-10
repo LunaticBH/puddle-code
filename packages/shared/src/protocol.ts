@@ -431,7 +431,8 @@
 // 28.66: `POST /api/sessions/:id/migrate` sends the profile's continue message when the session
 // stopped over an unanswered turn, or at a limit the transcript cannot settle. No shape changes.
 // 28.67: an account switch in progress, as optional `account_switching` on session rows and
-// status messages, and optional `continue_sha256` on the chat's account switch marker.
+// status messages, optional `continue_sha256` on the chat's account switch marker, and optional
+// `auto_continue_reason` on the notice of a limit automatic continue did not move.
 export const PROTOCOL_VERSION = { major: 28, minor: 67 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */

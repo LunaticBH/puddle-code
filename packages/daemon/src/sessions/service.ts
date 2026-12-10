@@ -163,6 +163,8 @@ export interface NoticeEvent {
   detail?: string;
   session?: string;
   term?: string;
+  /** Why automatic continue did not move `session` at its limit (28.67), without advice. */
+  auto_continue_reason?: string;
 }
 
 export interface RenameEvent {

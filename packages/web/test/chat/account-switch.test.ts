@@ -25,6 +25,13 @@ import {
   pendingState,
 } from '../../src/features/chat/composer/pending';
 import { PENDING_TEXT } from '../../src/features/chat/composer/PendingMessages';
+import {
+  clearLimitRefusals,
+  limitRefusal,
+  limitRefusalOf,
+  recordLimitRefusal,
+  subscribeLimitRefusals,
+} from '../../src/features/chat/limit-refusal';
 import { markerTitle, markerView } from '../../src/features/chat/marker-view';
 import { ChatStore, type ChatPageQuery } from '../../src/features/chat/state/chat-store';
 import { buildTurns, type ChatItem } from '../../src/features/chat/state/turns';
@@ -149,6 +156,48 @@ describe('a session during an account switch', () => {
     // The banner already says it, so the composer does not repeat it.
     expect(reasonExplained(CHAT_SEND_TEXT.switching, limited)).toBe(true);
     expect(chatActivity({ ...base, status: 'exited' }).line).toEqual({ kind: 'stopped' });
+  });
+});
+
+describe('a limit automatic continue did not move', () => {
+  const reason = 'No other account is signed in with capacity left.';
+  const LIMIT = '2026-12-07T11:58:00.000Z';
+
+  it('keeps the newest reason per session, for its own limit only', () => {
+    clearLimitRefusals();
+    const seen: string[] = [];
+    const stop = subscribeLimitRefusals(() => seen.push('changed'));
+    recordLimitRefusal('s', 'Older reason.', Date.parse(LIMIT) + 1000);
+    recordLimitRefusal('s', reason, Date.parse(LIMIT) + 2000);
+    stop();
+    expect(seen).toEqual(['changed', 'changed']);
+    expect(limitRefusal(limitRefusalOf('s'), LIMIT)).toBe(reason);
+    // No limit, another session, or a reason from before a later limit: none.
+    expect(limitRefusal(limitRefusalOf('s'), null)).toBeNull();
+    expect(limitRefusal(limitRefusalOf('other'), LIMIT)).toBeNull();
+    expect(limitRefusal(limitRefusalOf('s'), '2026-12-07T12:30:00.000Z')).toBeNull();
+    // A host clock a little ahead of this one still counts.
+    recordLimitRefusal('t', reason, Date.parse(LIMIT) - 60_000);
+    expect(limitRefusal(limitRefusalOf('t'), LIMIT)).toBe(reason);
+    clearLimitRefusals();
+  });
+
+  it('says why in the limit banner, which still offers Continue on', () => {
+    const activity = chatActivity({ ...base, limitReachedAt: LIMIT, limitRefusal: reason });
+    expect(activity.limit).toEqual({ resetsAt: null, refused: reason });
+    expect(limitText(activity.limit!, NOW)).toBe(
+      `Usage limit reached. Puddle did not move the chat to another account. ${reason}`,
+    );
+    // While a switch runs it is not shown: the chat is moving.
+    const moving = chatActivity({
+      ...base,
+      limitReachedAt: LIMIT,
+      limitRefusal: reason,
+      switching: true,
+    });
+    expect(moving.limit).toEqual({ resetsAt: null, moving: 'limit' });
+    // Without a limit there is no banner to carry it.
+    expect(chatActivity({ ...base, limitRefusal: reason }).limit).toBeNull();
   });
 });
 

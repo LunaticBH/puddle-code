@@ -285,6 +285,39 @@ describe('WsManager', () => {
     }
   });
 
+  it('keeps why automatic continue did not move a session for its limit banner (28.67)', async () => {
+    const ws = await manager();
+    // The module registry the manager was loaded from, so this is its store.
+    const { toast } = await import('sonner');
+    const { limitRefusalOf } = await import('../../../src/features/chat/limit-refusal');
+    const shown = vi.spyOn(toast, 'warning').mockReturnValue('fixture');
+    try {
+      ws.onStatus(() => undefined);
+      const socket = FakeWebSocket.instances[0]!;
+      socket.emit('open', {});
+      socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+      const notice = {
+        t: 'notice',
+        level: 'warning',
+        title: 'Auto-continue did not switch',
+        detail: 'Both accounts are at their limit. Choose Continue on… to move it yourself.',
+        session: 'session-1',
+      };
+      socket.emit('message', { data: JSON.stringify(notice) });
+      expect(limitRefusalOf('session-1')).toBeNull();
+      socket.emit('message', {
+        data: JSON.stringify({
+          ...notice,
+          auto_continue_reason: 'Both accounts are at their limit.',
+        }),
+      });
+      expect(limitRefusalOf('session-1')?.reason).toBe('Both accounts are at their limit.');
+      expect(shown).toHaveBeenCalledTimes(2);
+    } finally {
+      shown.mockRestore();
+    }
+  });
+
   it('routes host update invalidations and removes disposed listeners', async () => {
     const ws = await manager();
     const changed = vi.fn();

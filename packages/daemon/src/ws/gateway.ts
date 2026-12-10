@@ -205,6 +205,9 @@ export class WsGateway {
           ...(e.detail !== undefined ? { detail: e.detail } : {}),
           ...(e.session !== undefined ? { session: e.session } : {}),
           ...(e.term !== undefined ? { term: e.term } : {}),
+          ...(e.auto_continue_reason !== undefined
+            ? { auto_continue_reason: e.auto_continue_reason.slice(0, 500) }
+            : {}),
         });
       }
     });

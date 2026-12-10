@@ -952,3 +952,12 @@ Taken 2026-12-05.
 - The model fallback's second launch is now part of the same switch. The earlier entry said the fallback keeps the early exit of a session with a stored model or effort. It still acts first, but when its launch also ends at once the switch is reported as failed, once, and the fallback's notice is not raised.
 - The kept message is consumed just before durable launch intent (the launcher's new `beforeIntent` step), after the provider's runtime check and the launcher's own refusals, not inside the launch guard.
 - A daemon restart inside the two-minute window still forgets the watch. Persisting it would let a restarted daemon keep a message the target answered while the daemon was away, which breaks "never send a prompt twice", so the gap is named in SPEC §5 and left for the real-account run.
+
+2026-12-10, K3:
+
+- The switch in progress is held in daemon memory, not stored, so a restart never leaves a session marked as moving. It rides on the ordinary status messages, with no new message type and no poll.
+- The limit notification's hold is bounded by the wrap-up limit, but the five-minute freshness rule decides first, so a refusal later than five minutes after the limit sends nothing. A late alert is worse than none.
+- A refused switch's reason goes into the notification and the existing notice, and the notice carries it alone as `auto_continue_reason` for the chat's limit banner. The session row gets no outcome field, so a window opened after the notice shows the ordinary banner.
+- A switch stops the first owner, which clears its attention and limit, so a held limit alert would have vanished when the switch failed after its stop. The held alerts are also kept in daemon memory and told once from there.
+- The `migrated` event is now recorded before the target's launch, so the chat's marker precedes the first record the target writes. A switch that ends back on the source records `migration_withdrawn` instead of deleting the audit row.
+- The chat folds the continue message by digest, never by text on the wire. It relies on Claude Code writing the positional prompt unchanged as its first user record after `--resume`, which has not been seen on a real account.
