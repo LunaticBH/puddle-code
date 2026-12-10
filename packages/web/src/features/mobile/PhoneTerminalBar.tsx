@@ -17,6 +17,7 @@ import {
   appearanceColourStyle,
 } from '../../lib/appearance/appearance-colours';
 import { SessionGlyph } from '../status/SessionGlyph';
+import { shownStatus } from '../workspace/sessions/shown-status';
 
 export function PhoneTerminalBar({
   session,
@@ -75,7 +76,7 @@ export function PhoneTerminalBar({
                   className="min-h-11 gap-2"
                 >
                   <SessionGlyph
-                    status={entry.status}
+                    status={shownStatus(entry)}
                     kind={entry.kind}
                     agentType={entry.agent_type}
                     detectedAgentType={entry.detected_agent_type}

@@ -1,0 +1,131 @@
+/* global window, document */
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { chromium } from '@playwright/test';
+
+// A quiet automatic switch (K3, protocol 28.67), on the chat fixture's `?switch` conversation: a
+// usage limit on "Work" with one message sent from the chat that Claude never received. While the
+// switch runs the chat keeps its line, offers no Resume and no "Not running", Send waits with the
+// draft kept, and the limit banner says the chat is moving with no button. After the switch the
+// marker names "Home", the continue message is folded into it (no bubble), and the pending message
+// is offered back at once. A refused switch leaves the ordinary banner with Continue on. Synthetic
+// data only. Runs in light and dark. Set SCREENSHOT_DIR to keep a picture of each state per theme.
+const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
+const shots = process.env.SCREENSHOT_DIR;
+const browser = await chromium.launch({ headless: true });
+const LIMIT = '2026-12-07T10:00:00.000Z';
+
+async function open(theme) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(new URL('/test/dev/chat-fixture.html?switch', base).href);
+  await page
+    .locator('[data-chat-pane][data-chat-status="ready"]')
+    .waitFor()
+    .catch((error) => {
+      throw new Error(`The chat did not load: ${errors.join('; ') || error.message}`);
+    });
+  const call = (name, ...args) =>
+    page.evaluate(([method, rest]) => window.chatFixture[method](...rest), [name, args]);
+  await call('theme', theme);
+  return { context, page, errors, call };
+}
+
+const shot = async (page, name) => {
+  if (!shots) return;
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(shots, `${name}.png`) });
+};
+
+try {
+  for (const theme of ['light', 'dark']) {
+    const { context, page, errors, call } = await open(theme);
+    const limit = page.locator('[data-chat-limit]');
+    const pending = page.locator('[data-chat-pending-item]');
+
+    // The limit, while automatic continue decides: the ordinary banner.
+    await call('update', { limit_reached_at: LIMIT });
+    await limit.locator('[data-chat-limit-action]').waitFor();
+    await pending.waitFor();
+
+    // The switch runs: the old owner has stopped, the session keeps "waiting".
+    await page.locator('[data-chat-composer-field]').fill('A draft typed during the move');
+    await call('update', { status: 'exited', account_switching: 'waiting_input' });
+    await limit.filter({ hasText: 'The chat is moving to another account.' }).waitFor();
+    assert.equal(
+      (await limit.locator('span').first().textContent()).trim(),
+      'Usage limit reached. The chat is moving to another account.',
+    );
+    assert.equal(await limit.getAttribute('data-chat-limit-moving'), 'limit');
+    assert.equal(await limit.locator('button').count(), 0, 'No button while it moves');
+    assert.equal(await page.locator('[data-chat-resume]').count(), 0, 'No Resume while it moves');
+    assert.equal(await page.getByText('Not running').count(), 0, 'No "Not running" while it moves');
+    assert.equal(await page.locator('[data-chat-attention]').count(), 0);
+    // Send waits, the draft stays, and the banner already says why.
+    assert.equal(await page.locator('[data-chat-send]').isDisabled(), true);
+    assert.equal(
+      await page.locator('[data-chat-composer-field]').inputValue(),
+      'A draft typed during the move',
+    );
+    assert.equal(await page.locator('[data-chat-send-reason]').count(), 0);
+    await shot(page, `switch-during-${theme}`);
+
+    // The switch worked: one marker naming the account, no bubble for the continue message.
+    await call('switched');
+    await call('update', {
+      status: 'running',
+      account_switching: undefined,
+      limit_reached_at: null,
+    });
+    const marker = page.locator('[data-chat-marker="account"]');
+    await marker.waitFor();
+    assert.equal(await marker.count(), 1);
+    assert.equal((await marker.textContent()).trim(), 'Continued on Home');
+    assert.match(await marker.getAttribute('title'), /Puddle sent “Continue\.”/);
+    const users = await page
+      .locator('[data-chat-turn-role="user"]')
+      .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
+    assert.ok(
+      users.every((text) => !text.includes('Continue.')),
+      'The continue message is not shown as the owner',
+    );
+    await page.getByText('The shared parts now live in one module.').waitFor();
+    assert.equal(await limit.count(), 0);
+    // The message the switch overtook is offered back at once, and never sent by itself.
+    await page.locator('[data-chat-pending-state="moved"]').waitFor();
+    assert.equal(
+      (await pending.locator('p span').first().textContent()).trim(),
+      'Not delivered before the move. Send again?',
+    );
+    await shot(page, `switch-after-${theme}`);
+    await page.locator('[data-chat-put-back]').click();
+    await page.waitForFunction(() =>
+      document
+        .querySelector('[data-chat-composer-field]')
+        ?.value.startsWith('And keep the old file names.'),
+    );
+    assert.equal(await pending.count(), 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+
+    // Refused: the session never moved, the ordinary banner offers Continue on.
+    const refused = await open(theme);
+    await refused.call('update', { limit_reached_at: LIMIT });
+    const banner = refused.page.locator('[data-chat-limit]');
+    await banner.locator('[data-chat-limit-action]').waitFor();
+    assert.equal(
+      (await banner.locator('span').first().textContent()).trim(),
+      'Usage limit reached.',
+    );
+    assert.equal(await banner.getAttribute('data-chat-limit-moving'), null);
+    await shot(refused.page, `switch-refused-${theme}`);
+    assert.deepEqual(refused.errors, []);
+    await refused.context.close();
+    console.log(`chat switch ${theme}: moving banner, folded marker, message offered back`);
+  }
+} finally {
+  await browser.close();
+}

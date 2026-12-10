@@ -56,6 +56,7 @@ import {
   encodeTabTransfer,
   hasNativeTabTransfer,
 } from '../tabs/tab-transfer';
+import { shownStatus } from '../sessions/shown-status';
 
 type TerminalRef = Extract<TabRef, { type: 'terminal' }>;
 
@@ -632,7 +633,7 @@ function PaneTab({
           {/* One glyph for both facts: which agent, in the status colour. */}
           {session && (
             <SessionGlyph
-              status={session.status}
+              status={shownStatus(session)}
               kind={session.kind}
               agentType={session.agent_type}
               detectedAgentType={session.detected_agent_type}

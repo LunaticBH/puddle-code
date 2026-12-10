@@ -1,4 +1,9 @@
-import type { TranscriptEntry, TranscriptEvent, TranscriptMessagePart } from '@puddle/shared';
+import {
+  sha256Hex,
+  type TranscriptEntry,
+  type TranscriptEvent,
+  type TranscriptMessagePart,
+} from '@puddle/shared';
 
 /**
  * Folds transcript entries into the turns the chat shows (chat-mode C8,
@@ -17,6 +22,10 @@ import type { TranscriptEntry, TranscriptEvent, TranscriptMessagePart } from '@p
  *   at the place of the first one, even when they are not consecutive.
  * - Placement events become dividers at their time, before the first entry
  *   that is later.
+ * - An account switch marker that carries its continue message's digest
+ *   (28.67) folds the first user message after it into the marker when that
+ *   message's text has the same digest: Puddle sent it, not the owner. Any
+ *   other first user message shows as it is, and so does every later one.
  *
  * Every entry appears exactly once, and entries never change order: grouping
  * only puts a result beside its call and an output beside its command.
@@ -66,7 +75,13 @@ export type ChatItem =
   | { kind: 'error'; id: string; entry: EntryOf<'error'> }
   | { kind: 'notice'; id: string; entry: EntryOf<'notice'> }
   | { kind: 'oversized'; id: string; entry: EntryOf<'oversized'> }
-  | { kind: 'event'; id: string; event: TranscriptEvent };
+  | {
+      kind: 'event';
+      id: string;
+      event: TranscriptEvent;
+      /** The continue message the switch sent, folded into its marker (28.67). */
+      folded?: EntryOf<'message'>;
+    };
 
 export interface ChatTurn {
   /** The id of the turn's first item, stable while that item stays in the window. */
@@ -93,6 +108,9 @@ export function buildTurns(
   let unknowns = new Map<string, Extract<ChatItem, { kind: 'unknown' }>>();
   /** The newest named command still waiting for its output. */
   let waitingCommand: Extract<ChatItem, { kind: 'command' }> | null = null;
+  /** An account switch marker whose continue message may follow. */
+  // Asserted, like `turn`: the event flush below reassigns it.
+  let foldInto = null as { item: Extract<ChatItem, { kind: 'event' }>; digest: string } | null;
 
   const open = (role: ChatTurn['role'], first: ChatItem, at: string | null) => {
     turn = { id: first.id, role, at, items: [first] };
@@ -113,8 +131,15 @@ export function buildTurns(
       (Number.isNaN(until) || time(pendingEvents[0]!.at) < until)
     ) {
       const event = pendingEvents.shift()!;
-      open('divider', { kind: 'event', id: `e${event.id}`, event }, event.at);
+      const item: Extract<ChatItem, { kind: 'event' }> = {
+        kind: 'event',
+        id: `e${event.id}`,
+        event,
+      };
+      open('divider', item, event.at);
       waitingCommand = null;
+      if (event.marker === 'account_switch')
+        foldInto = event.continue_sha256 ? { item, digest: event.continue_sha256 } : null;
     }
   };
 
@@ -125,6 +150,13 @@ export function buildTurns(
       case 'message': {
         const last = lastItem();
         if (entry.role === 'user') {
+          const marker = foldInto;
+          foldInto = null;
+          if (marker && continueDigest(entry) === marker.digest) {
+            marker.item.folded = entry;
+            waitingCommand = null;
+            break;
+          }
           open('user', messageItem(entry), entry.at);
           waitingCommand = null;
         } else if (
@@ -244,6 +276,22 @@ export function buildTurns(
   }
   flushEvents(Number.NaN);
   return turns;
+}
+
+/**
+ * The digest of a user message's whole text, as the daemon takes it of the
+ * continue message: its text parts joined, trimmed. Null for a message with
+ * anything else in it, or whose text the page cut, which never folds.
+ */
+function continueDigest(entry: EntryOf<'message'>): string | null {
+  if (entry.branch === true) return null;
+  const texts: string[] = [];
+  for (const part of entry.parts) {
+    if (part.type !== 'text' || part.cut) return null;
+    texts.push(part.text);
+  }
+  const text = texts.join('\n').trim();
+  return text === '' ? null : sha256Hex(text);
 }
 
 function messageItem(entry: EntryOf<'message'>): Extract<ChatItem, { kind: 'message' }> {

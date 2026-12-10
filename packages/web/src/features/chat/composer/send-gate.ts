@@ -16,6 +16,7 @@ import { PENDING_LIMITS } from './pending';
 
 export const CHAT_SEND_TEXT = Object.freeze({
   reconnecting: 'Reconnecting. Your draft stays here.',
+  switching: 'The chat is moving to another account. Your draft stays here.',
   starting: 'Claude is starting.',
   stopped: 'Claude is not running.',
   prompt: 'Claude is asking for permission in the terminal.',
@@ -56,6 +57,12 @@ export interface ChatSendGateInput {
    * Claude's composer, and the send's own fresh read decides at the write.
    */
   waitingInTerminal: boolean;
+  /**
+   * An account switch runs (28.67). Send waits, and the draft stays in the
+   * field, whatever the old owner's stop or the new one's start reports.
+   * Absent reads as false.
+   */
+  switching?: boolean;
 }
 
 export interface ChatSendGate {
@@ -82,6 +89,7 @@ const blocked = (
 export function chatSendGate(input: ChatSendGateInput): ChatSendGate {
   const { status } = input;
   if (input.readOnly || status === 'archived') return blocked(null, [], 'hidden');
+  if (input.switching) return blocked(CHAT_SEND_TEXT.switching);
   if (status === 'exited' || status === 'interrupted')
     return blocked(CHAT_SEND_TEXT.stopped, [], 'resume');
   if (status === 'starting') return blocked(CHAT_SEND_TEXT.starting);

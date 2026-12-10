@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import type { SessionStatus, TranscriptEntry } from '@puddle/shared';
+import type { SessionStatus, TranscriptEntry, TranscriptEvent } from '@puddle/shared';
 import { keyedStore } from './keyed-store';
 import {
   PENDING_LIMITS,
@@ -8,6 +8,7 @@ import {
   matchPending,
   nextOverdue,
   observeStatus,
+  observeSwitches,
   pendingKey,
   putBack,
   storePending,
@@ -18,6 +19,8 @@ import {
  * One pending list per key for the whole window, so two chat views of one
  * session add to and remove from the same list (`keyed-store.ts`).
  */
+const NO_EVENTS: readonly TranscriptEvent[] = [];
+
 const pendingStore = keyedStore<PendingMessage[]>(
   (key) => loadPending(key),
   (key, value) => storePending(key, value),
@@ -35,6 +38,7 @@ export function usePendingMessages(
   term: string,
   entries: readonly TranscriptEntry[],
   status: SessionStatus,
+  events: readonly TranscriptEvent[] = NO_EVENTS,
 ) {
   const key = pendingKey(session, term);
   const pending = useSyncExternalStore(
@@ -50,6 +54,12 @@ export function usePendingMessages(
     const result = matchPending(pendingStore.get(key), entries);
     if (result.matched.length > 0) commit(result.pending);
   }, [key, entries, commit]);
+  // An account switch marker newer than a send offers that message back (F16).
+  useEffect(() => {
+    const before = pendingStore.get(key);
+    const next = observeSwitches(before, events);
+    if (!next.every((message, index) => message === before[index])) commit(next);
+  }, [key, events, commit]);
   useEffect(() => {
     const before = pendingStore.get(key);
     const next = observeStatus(before, status, Date.now());

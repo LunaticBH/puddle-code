@@ -1,15 +1,20 @@
 import type { Session } from '@puddle/shared';
+import { shownStatus } from './shown-status';
 
-/** Session eligibility only; callers retain transport, pending and presentation state. */
+/**
+ * Session eligibility only; callers retain transport, pending and presentation
+ * state. While an account switch runs (28.67) the session reads by the status
+ * it had when the switch was decided, and is never offered Resume: Puddle is
+ * already starting it on the other account.
+ */
 export function sessionLifecycle(
   session: Pick<Session, 'status' | 'worktree_missing' | 'conversation_missing'> &
-    Partial<Pick<Session, 'kind'>>,
+    Partial<Pick<Session, 'kind' | 'account_switching'>>,
 ) {
-  const live =
-    session.status === 'starting' ||
-    session.status === 'running' ||
-    session.status === 'waiting_input';
-  const archived = session.status === 'archived';
+  const status = shownStatus(session);
+  const switching = session.account_switching !== undefined;
+  const live = status === 'starting' || status === 'running' || status === 'waiting_input';
+  const archived = status === 'archived';
   const resumeUnavailable = session.worktree_missing
     ? 'Worktree directory is gone — resume unavailable'
     : session.conversation_missing
@@ -20,7 +25,8 @@ export function sessionLifecycle(
     archived,
     resumable:
       session.kind !== 'huddle' &&
-      (session.status === 'exited' || session.status === 'interrupted') &&
+      !switching &&
+      (status === 'exited' || status === 'interrupted') &&
       !resumeUnavailable,
     resumeUnavailable,
   };

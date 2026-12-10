@@ -23,6 +23,11 @@ export interface StatusEvent {
   session: string;
   status: SessionStatus;
   last_activity_at: string | null;
+  /**
+   * An account switch in progress (28.67): the status the session showed when
+   * the switch was decided. Absent when none runs, or from an older host.
+   */
+  account_switching?: SessionStatus;
 }
 
 export interface RenameEvent {
@@ -677,6 +682,9 @@ export class WsManager {
             session: msg.session,
             status: msg.status,
             last_activity_at: msg.last_activity_at,
+            ...(msg.account_switching === undefined
+              ? {}
+              : { account_switching: msg.account_switching }),
           });
         }
         break;

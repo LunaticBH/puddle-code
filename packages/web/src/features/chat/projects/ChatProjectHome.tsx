@@ -13,6 +13,7 @@ import {
   SessionContextMenu,
 } from '../../workspace/sessions/SessionActions';
 import { chatList, chatMatches } from './chat-projects';
+import { shownStatus } from '../../workspace/sessions/shown-status';
 
 /**
  * A chat project's home (chat-mode C32), shown in an empty pane of the
@@ -138,7 +139,7 @@ function ChatRow({
           className="group relative flex items-center gap-3 rounded-[var(--ui-radius)] px-3 py-2.5 transition-colors hover:bg-elevated focus-visible:bg-elevated"
         >
           <SessionGlyph
-            status={session.status}
+            status={shownStatus(session)}
             kind={session.kind}
             agentType={session.agent_type}
             detectedAgentType={session.detected_agent_type}

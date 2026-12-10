@@ -645,7 +645,7 @@ export class ChatStore {
     if (added.length > 0 || moved) this.countPage(page, added, current.entries.at(-1));
     let next: ChatStoreSnapshot = {
       ...current,
-      ...mergedMeta(current, page),
+      ...mergedMeta(page.tail === null ? current : withoutWithdrawn(current, page), page),
       error: null,
       entries: [...current.entries, ...added],
       newer: page.newer ?? current.newer,
@@ -809,6 +809,30 @@ function sortEvents(events: readonly TranscriptEvent[]): TranscriptEvent[] {
   return [...byId.values()]
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id)
     .slice(-CHAT_WINDOW_LIMITS.maxEvents);
+}
+
+/** The most events the host attaches to one page (`TRANSCRIPT_SERVICE_LIMITS.events`). */
+const PAGE_EVENTS = 50;
+
+/**
+ * A page that reaches the end carries the placement's newest events with no
+ * lower bound (C12), so it lists every account switch marker from its oldest
+ * event on. One shown before and missing now was withdrawn: its switch ended
+ * with the session back on its account (28.67). Only account switch markers
+ * are dropped, so nothing else a page left out is lost.
+ */
+function withoutWithdrawn(
+  current: ChatStoreSnapshot,
+  page: TranscriptPageResponse,
+): ChatStoreSnapshot {
+  const floor =
+    page.events.length >= PAGE_EVENTS ? Date.parse(page.events[0]!.at) : Number.NEGATIVE_INFINITY;
+  const listed = new Set(page.events.map((event) => event.id));
+  const events = current.events.filter(
+    (event) =>
+      event.marker !== 'account_switch' || listed.has(event.id) || Date.parse(event.at) < floor,
+  );
+  return events.length === current.events.length ? current : { ...current, events };
 }
 
 /** What a later page adds to the window's page-level fields. */

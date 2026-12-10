@@ -47,6 +47,7 @@ export const CHAT_ACTIVITY_TEXT = Object.freeze({
   permission: CHAT_SEND_TEXT.permission,
   prompt: CHAT_SEND_TEXT.prompt,
   limit: 'Usage limit reached.',
+  moving: 'The chat is moving to another account.',
 });
 
 /**
@@ -84,6 +85,13 @@ export interface ChatActivityInput {
   /** The draft guard's latest reading, null before the first or while not ready. */
   guard: TuiDraft['state'] | null;
   now: number;
+  /**
+   * An account switch runs (28.67), and `status` is the one the session had
+   * when it was decided. The old owner's stop and the new one's start are not
+   * shown: no waiting banner, no "Not running", and the limit banner says the
+   * chat is moving. Absent reads as false.
+   */
+  switching?: boolean;
 }
 
 export type ChatActivityLine =
@@ -98,6 +106,11 @@ export type ChatAttention = 'waiting' | 'permission' | 'prompt';
 
 export interface ChatLimit {
   resetsAt: string | null;
+  /**
+   * An account switch runs (28.67): `limit` when a usage limit is known,
+   * `switch` otherwise. The banner then names no action.
+   */
+  moving?: 'limit' | 'switch';
 }
 
 export interface ChatActivity {
@@ -135,6 +148,7 @@ export function launchWaits(input: ChatActivityInput): boolean {
   const { launch } = input;
   return (
     !input.readOnly &&
+    input.switching !== true &&
     live(input.status) &&
     launch !== null &&
     !launch.settled &&
@@ -175,7 +189,11 @@ function usageLimit(input: ChatActivityInput): ChatLimit | null {
 export function chatActivity(input: ChatActivityInput): ChatActivity {
   const { status, tail } = input;
   if (status === 'archived') return NOTHING;
-  const limit = usageLimit(input);
+  const known = usageLimit(input);
+  const switching = input.switching === true;
+  const limit: ChatLimit | null = switching
+    ? { resetsAt: known?.resetsAt ?? null, moving: known === null ? 'switch' : 'limit' }
+    : known;
   const openTools = tail?.open_tools ?? [];
   const result = (
     line: ChatActivityLine | null,
@@ -194,6 +212,7 @@ export function chatActivity(input: ChatActivityInput): ChatActivity {
   if (launchWaits(input)) return result(null, 'waiting');
   if (
     !input.readOnly &&
+    !switching &&
     status === 'waiting_input' &&
     input.guard === 'unknown' &&
     !input.pendingPrompt &&
@@ -224,7 +243,8 @@ export function chatActivity(input: ChatActivityInput): ChatActivity {
       if (openTools.length > 0) return result(null, 'permission');
       return result(null);
     default:
-      return result({ kind: 'stopped' });
+      // A switch decided after the agent exited starts it on the other account.
+      return result(switching ? null : { kind: 'stopped' });
   }
 }
 
@@ -357,6 +377,8 @@ export function attentionText(attention: ChatAttention): string {
  * `quotaLimits.resetsAt`, which the daemon turns into this ISO time.
  */
 export function limitText(limit: ChatLimit, now: number, timeZone?: string): string {
+  if (limit.moving === 'switch') return CHAT_ACTIVITY_TEXT.moving;
+  if (limit.moving === 'limit') return `${CHAT_ACTIVITY_TEXT.limit} ${CHAT_ACTIVITY_TEXT.moving}`;
   const resets = time(limit.resetsAt);
   if (resets === null) return CHAT_ACTIVITY_TEXT.limit;
   const zone = timeZone === undefined ? {} : { timeZone };
@@ -402,6 +424,7 @@ export function reasonExplained(reason: string, activity: ChatActivity): boolean
     default:
       break;
   }
+  if (activity.limit?.moving !== undefined) return reason === CHAT_SEND_TEXT.switching;
   if (activity.line?.kind === 'starting') return reason === CHAT_SEND_TEXT.starting;
   if (activity.line?.kind === 'stopped') return reason === CHAT_SEND_TEXT.stopped;
   return false;
@@ -415,7 +438,13 @@ export function reasonExplained(reason: string, activity: ChatActivity): boolean
 export function nextActivityChange(input: ChatActivityInput): number | null {
   const waits: number[] = [];
   const { launch } = input;
-  if (!input.readOnly && live(input.status) && launch !== null && !launch.settled) {
+  if (
+    !input.readOnly &&
+    input.switching !== true &&
+    live(input.status) &&
+    launch !== null &&
+    !launch.settled
+  ) {
     const left = CHAT_ACTIVITY_LIMITS.unsettledMs - (input.now - launch.at);
     if (left > 0) waits.push(left);
   }

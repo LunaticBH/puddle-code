@@ -9,6 +9,7 @@ import { useSessionTitleRenderer } from '../../../profile/use-session-title';
 import { SessionGlyph } from '../../../status/SessionGlyph';
 import { SessionActionsEllipsis, SessionContextMenu } from '../SessionActions';
 import type { SidebarSessionSelection } from './types';
+import { shownStatus } from '../shown-status';
 
 /** Which hover drives a session row's marquees: the row itself (`group`). */
 const ROW_MARQUEE = 'group-hover:[transform:translateX(var(--tail))]';
@@ -93,7 +94,7 @@ export function SessionRow({
           )}
         >
           <SessionGlyph
-            status={session.status}
+            status={shownStatus(session)}
             kind={session.kind}
             agentType={session.agent_type}
             detectedAgentType={session.detected_agent_type}

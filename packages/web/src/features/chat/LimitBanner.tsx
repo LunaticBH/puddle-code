@@ -15,8 +15,10 @@ import { limitText, type ChatLimit } from './activity';
  * menu would offer first (`migration/targets.ts`). The action opens the same
  * `MigrateDialog` as the menu: the same placement continues on the other
  * account, so the chat keeps its history. Without a signed-in target the
- * banner names no action. Unconfirmed (R15): the whole continue path on a
- * real session, the owner's first priority.
+ * banner names no action. While an account switch runs (28.67) it says the
+ * chat is moving to another account and names no action either: Puddle is
+ * already doing it. Unconfirmed (R15): the whole continue path on a real
+ * session, the owner's first priority.
  */
 export function LimitBanner({
   session,
@@ -30,10 +32,12 @@ export function LimitBanner({
   const profileId = useCurrentProfileId();
   const accounts = useAccounts(profileId ?? undefined);
   const [moving, setMoving] = useState<Account | null>(null);
-  const target = firstMigrationTarget(accounts.data ?? [], session);
+  const target =
+    limit.moving === undefined ? firstMigrationTarget(accounts.data ?? [], session) : null;
   return (
     <div
       data-chat-limit
+      data-chat-limit-moving={limit.moving}
       className="island-outline flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-elevated/85 px-3 py-2 text-xs text-fg"
     >
       <Gauge aria-hidden="true" className="size-3.5 shrink-0 text-warning" />

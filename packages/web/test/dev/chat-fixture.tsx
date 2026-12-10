@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   accountSchema,
+  sha256Hex,
   transcriptPageSchema,
   type Session,
   type TranscriptEntry,
@@ -23,6 +24,7 @@ import { chatSession, profile } from '../../src/dev/preview/data';
 import { selectProfile } from '../../src/features/profile/profile-store';
 import { chatEntry, fixtureAt, previewTranscriptReply } from '../../src/dev/preview/chat';
 import { acquireChatStore } from '../../src/features/chat/queries';
+import { createPending, pendingKey, storePending } from '../../src/features/chat/composer/pending';
 import { ChatPane } from '../../src/features/chat/ChatPane';
 import { ChatFrameShell } from '../../src/features/chat/frame-shell';
 import { holdFramesConversation, type FramesFixture } from './chat-frames-fixture';
@@ -52,6 +54,11 @@ import '../../src/styles/app.css';
  * (C18). `?old` as well stands for a host before 28.49. With `?frames` it
  * reads fenced HTML and SVG and artifact links (C19), and `?shell` as well
  * loads the frames through `/preview.html`, as the remote app must.
+ * With `?switch` it reads a short conversation at a usage limit on "Work",
+ * with one message sent from the chat still pending (28.67, K3): `update`
+ * sets `account_switching`, `switched` records the account switch marker
+ * with the continue message's digest and that message after it, and
+ * `withdraw` takes the marker back, as the daemon does.
  */
 function ChatFixture({
   initial,
@@ -137,6 +144,16 @@ function ChatFixture({
           ...patch,
           last_activity_at: new Date().toISOString(),
         })),
+      /** Records an automatic switch to "Home" and its continue message, then hints (K3). */
+      switched: () => {
+        conversation.switched?.();
+        changed();
+      },
+      /** Takes the switch's marker back, then hints (K3). */
+      withdraw: () => {
+        conversation.withdraw?.();
+        changed();
+      },
       /** Sets what the `?states` conversation's tail reports, then hints (C17). */
       tail: (patch: StatesTail) => {
         conversation.setTail?.(patch);
@@ -166,6 +183,10 @@ interface LongConversation {
   mark?(): void;
   /** Overrides the tail of end-reaching pages (the states conversation only). */
   setTail?(patch: StatesTail): void;
+  /** Records an automatic switch and its continue message (the switch conversation only). */
+  switched?(): void;
+  /** Takes the newest account switch marker back (the switch conversation only). */
+  withdraw?(): void;
   requests: ChatPageQuery[];
 }
 
@@ -654,6 +675,81 @@ function holdStatesConversation(): LongConversation {
   };
 }
 
+/** The continue message of the `?switch` conversation, as the profile sends it. */
+const SWITCH_PROMPT = 'Continue.';
+
+/**
+ * A short conversation at a usage limit on "Work" (K3), with one message the
+ * owner sent from the chat while the limited turn ended, which Claude never
+ * received: its record waits in session storage before the pane mounts.
+ * `switched` records the account switch marker with the digest of the
+ * continue message, then that message and Claude's reply on "Home", as an
+ * automatic switch leaves them.
+ */
+function holdSwitchConversation(): LongConversation {
+  const entries: TranscriptEntry[] = [
+    chatEntry.user('wq0', 0, 'Refactor the session list into smaller pieces.'),
+    chatEntry.assistant('wa1', 1, 'I split it into a row, a group and a rail.', 'msg-w1'),
+    chatEntry.user('wq2', 2, 'Now move the shared parts into one module.'),
+    chatEntry.error('we3', 3),
+  ];
+  const events: TranscriptEvent[] = [];
+  const pending = createPending({
+    id: 'switch-pending',
+    text: 'And keep the old file names.',
+    now: Date.now(),
+    status: 'running',
+    entries,
+    events,
+    atEnd: true,
+    newestAt: entries.at(-1)!.at,
+  });
+  if (pending) storePending(pendingKey(chatSession.id, 'agent'), [pending]);
+  const requests: ChatPageQuery[] = [];
+  acquireChatStore(chatSession.id, async (query) => {
+    requests.push(query);
+    const search = new URLSearchParams();
+    if (query.before !== undefined) search.set('before', query.before);
+    if (query.after !== undefined) search.set('after', query.after);
+    search.set('limit', String(query.limit));
+    const reply = previewTranscriptReply(entries, search, events);
+    const body = await reply.json();
+    if (!reply.ok) throw Object.assign(new Error('Fixture refusal'), { status: reply.status });
+    return transcriptPageSchema.parse({
+      ...body,
+      agent_session_ref: chatSession.agent_session_ref,
+    });
+  });
+  return {
+    requests,
+    append: () => undefined,
+    replace: () => undefined,
+    switched: () => {
+      events.push({
+        id: events.length + 1,
+        at: fixtureAt(entries.length - 0.5),
+        marker: 'account_switch',
+        from: 'Work',
+        to: 'Home',
+        continue_sha256: sha256Hex(SWITCH_PROMPT),
+      });
+      const line = entries.length;
+      entries.push(
+        chatEntry.user(`wq${line}`, line, SWITCH_PROMPT),
+        chatEntry.assistant(
+          `wa${line + 1}`,
+          line + 1,
+          'The shared parts now live in one module.',
+          `msg-w${line + 1}`,
+        ),
+      );
+    },
+    withdraw: () => {
+      events.pop();
+    },
+  };
+}
+
 /** Two accounts of Claude Code and one of another agent, for "Continue on…" (C17). */
 const statesAccounts = [
   ['Work', 'claude-code', true],
@@ -787,7 +883,7 @@ export function mountChatFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
   const search = new URLSearchParams(window.location.search);
   const live = search.has('live') ? liveSocket() : null;
-  const states = search.has('states');
+  const states = search.has('states') || search.has('switch');
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
@@ -813,6 +909,7 @@ export function mountChatFixture() {
     ['growing', holdGrowingConversation],
     ['code', holdCodeConversation],
     ['states', holdStatesConversation],
+    ['switch', holdSwitchConversation],
     ['subagent', holdSubagentConversation],
     [
       'frames',

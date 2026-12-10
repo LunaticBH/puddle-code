@@ -7,6 +7,7 @@ export const PENDING_TEXT: Record<PendingState, string> = {
   sending: 'Sending',
   queued: 'Queued',
   overdue: 'Not seen in the conversation yet. Check the terminal.',
+  moved: 'Not delivered before the move. Send again?',
 };
 
 /**
@@ -34,7 +35,7 @@ export function PendingMessages({ composer }: { composer: ChatComposerState }) {
             </div>
             <p className="flex flex-wrap items-center justify-end gap-x-3 text-xs text-fg-muted">
               <span>{PENDING_TEXT[state]}</span>
-              {state === 'overdue' ? (
+              {state === 'overdue' || state === 'moved' ? (
                 <button
                   type="button"
                   data-chat-put-back

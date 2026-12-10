@@ -35,6 +35,7 @@ import { setCountDragImage, useArchiveDrop } from './drag';
 import { PROJECT_MIME, ProjectMenuBody } from './project-controls';
 import type { ProjectHeaderActions, SessionGroup, SidebarSessionSelection } from './types';
 import { beginProjectWindowDrag, canDragProjectWindow } from '../../../windows/drag/project-drag';
+import { shownStatus } from '../shown-status';
 
 /** The collapsed rail's archive target: an icon at the rail's foot. */
 function RailArchiveTarget({
@@ -175,7 +176,7 @@ function CollapsedSessionDot({
                   12px icon in a 16px one, which is what made the marks swim in
                   their chips. */}
               <SessionGlyph
-                status={session.status}
+                status={shownStatus(session)}
                 kind={session.kind}
                 agentType={session.agent_type}
                 detectedAgentType={session.detected_agent_type}

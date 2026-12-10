@@ -41,6 +41,7 @@ import { useActivityClock, useChatLaunch, usePromptWaited } from './use-chat-act
 import { StatusLine } from './StatusLine';
 import { AttentionBanner } from './AttentionBanner';
 import { LimitBanner } from './LimitBanner';
+import { shownStatus } from '../workspace/sessions/shown-status';
 import { PromptCard } from './prompts/PromptCard';
 import { ChatHeader } from './header/ChatHeader';
 import { promptCalls } from './prompts/prompt-card';
@@ -419,8 +420,11 @@ export function ChatPane({
   const sentPrompt = useSentPromptId(session.id);
   const promptWaited = usePromptWaited(session.pending_prompt, session.status, sentPrompt);
   const now = Date.now();
+  // An account switch in progress (28.67) shows the status it was decided at.
+  const switching = session.account_switching !== undefined;
   const activityInput: ChatActivityInput = {
-    status: session.status,
+    status: shownStatus(session),
+    switching,
     readOnly,
     limitReachedAt: session.limit_reached_at ?? null,
     tail: snapshot.tail,
@@ -445,6 +449,8 @@ export function ChatPane({
     waitingInTerminal: launchWaits(activityInput),
     attachments,
     defaultsOffered: agentSettings && !readOnly,
+    switching,
+    events: snapshot.events,
   });
   const withGuard = { ...activityInput, guard: composer.guard?.state ?? null };
   const activity = chatActivity(withGuard);

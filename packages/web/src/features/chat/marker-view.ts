@@ -18,7 +18,12 @@ export interface MarkerView {
   text: string;
   /** When it happened, for the tooltip, or null when the transcript gave no time. */
   at: string | null;
+  /** More for the tooltip: the continue message a switch sent (28.67). */
+  detail?: string;
 }
+
+/** The most characters of a folded continue message the tooltip quotes. */
+const FOLDED_CHARS = 120;
 
 const causeText = (cause: 'clear' | 'resume' | 'fork' | null) =>
   cause === null ? '' : ` after /${cause}`;
@@ -59,6 +64,13 @@ function eventGlyph(event: TranscriptEvent): MarkerGlyph {
  * other item, which keeps its ordinary line.
  */
 export function markerView(item: ChatItem): MarkerView | null {
+  if (item.kind === 'event' && item.folded && item.event.marker === 'account_switch')
+    return {
+      glyph: 'account',
+      text: `Continued on ${item.event.to ?? 'another account'}`,
+      at: item.event.at,
+      detail: foldedDetail(item.folded),
+    };
   if (item.kind === 'event')
     return { glyph: eventGlyph(item.event), text: eventText(item.event), at: item.event.at };
   if (item.kind === 'marker' && item.entry.marker === 'compaction')
@@ -70,6 +82,20 @@ export function markerView(item: ChatItem): MarkerView | null {
       at: item.entry.at,
     };
   return null;
+}
+
+/**
+ * The tooltip line of a switch that sent its continue message (28.67): the
+ * message as Claude received it, on one line and cut at a bound.
+ */
+function foldedDetail(entry: Extract<ChatItem, { kind: 'message' }>['entries'][number]): string {
+  const text = entry.parts
+    .map((part) => (part.type === 'text' ? part.text : ''))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const shown = text.length > FOLDED_CHARS ? `${text.slice(0, FOLDED_CHARS - 1)}…` : text;
+  return `Puddle sent “${shown}”`;
 }
 
 /** Whether a turn is a divider whose items all show as markers. */
@@ -101,8 +127,10 @@ export function conflictCopiesNote(copies: readonly string[], truncated: boolean
  * an ISO time from the transcript or the audit trail.
  */
 export function markerTitle(view: MarkerView): string | null {
-  if (view.at === null) return null;
-  const time = Date.parse(view.at);
-  if (Number.isNaN(time)) return null;
-  return new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  const time = view.at === null ? Number.NaN : Date.parse(view.at);
+  const when = Number.isNaN(time)
+    ? null
+    : new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  if (view.detail === undefined) return when;
+  return when === null ? view.detail : `${when}\n${view.detail}`;
 }

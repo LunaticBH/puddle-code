@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { SessionStatus, TranscriptEntry } from '@puddle/shared';
+import type { SessionStatus, TranscriptEntry, TranscriptEvent } from '@puddle/shared';
 import { browserScope } from '../../../lib/transport/browser-transport';
 
 /**
@@ -18,6 +18,11 @@ import { browserScope } from '../../../lib/transport/browser-transport';
  * user record with the same text, rather than a "Pasted text" placeholder.
  * If it does not, the bubble turns overdue after 30 s and the owner checks
  * the terminal, which loses nothing.
+ *
+ * An account switch (F16, 28.67): a message that is still pending when an
+ * account switch marker newer than its send appears never reached Claude
+ * before the old owner stopped. It says so at once and offers its text back,
+ * instead of turning overdue. It is never sent again by itself.
  */
 
 export const PENDING_LIMITS = Object.freeze({
@@ -50,11 +55,15 @@ const pendingSchema = z.object({
   seen: z.array(z.string().max(256)).max(PENDING_LIMITS.seenIds),
   /** When Claude was first seen waiting (or stopped) since the send or its last turn. */
   waitingSince: z.number().finite().nullable(),
+  /** The newest account switch marker's host time shown at the send (F16). */
+  switchedAt: z.string().max(64).optional(),
+  /** An account switch came after the send, and the transcript does not hold it (F16). */
+  moved: z.boolean().optional(),
 });
 export type PendingMessage = z.infer<typeof pendingSchema>;
 const pendingListSchema = z.array(pendingSchema).max(PENDING_LIMITS.count);
 
-export type PendingState = 'sending' | 'queued' | 'overdue';
+export type PendingState = 'sending' | 'queued' | 'overdue' | 'moved';
 
 const sessionStore = () => sessionStorage;
 
@@ -150,6 +159,7 @@ export function createPending({
   now,
   status,
   entries,
+  events = [],
   atEnd,
   newestAt,
   after,
@@ -159,6 +169,8 @@ export function createPending({
   now: number;
   status: SessionStatus;
   entries: readonly TranscriptEntry[];
+  /** The placement events shown at the send. */
+  events?: readonly TranscriptEvent[];
   /** The entries shown reach the transcript's end. */
   atEnd: boolean;
   /** The host time of the transcript's newest record, or null. */
@@ -187,6 +199,7 @@ export function createPending({
     strict = true;
   }
   const queued = status === 'running';
+  const switchedAt = newestSwitch(events);
   return {
     id,
     ...message,
@@ -196,7 +209,44 @@ export function createPending({
     ...(strict ? { strict } : {}),
     seen: seen.slice(-PENDING_LIMITS.seenIds),
     waitingSince: waits(status) ? now : null,
+    ...(switchedAt === null ? {} : { switchedAt }),
   };
+}
+
+/** The host time of the newest account switch marker, or null. */
+function newestSwitch(events: readonly TranscriptEvent[]): string | null {
+  let newest: string | null = null;
+  let newestTime = Number.NEGATIVE_INFINITY;
+  for (const event of events) {
+    if (event.marker !== 'account_switch') continue;
+    const at = timeOf(event.at);
+    if (at !== null && at > newestTime) {
+      newestTime = at;
+      newest = event.at;
+    }
+  }
+  return newest;
+}
+
+/**
+ * Marks the pending messages an account switch overtook (F16): an account
+ * switch marker newer than both the newest record at the send and the newest
+ * marker shown then. Unchanged messages keep their objects.
+ */
+export function observeSwitches(
+  pending: readonly PendingMessage[],
+  events: readonly TranscriptEvent[],
+): PendingMessage[] {
+  const latest = timeOf(newestSwitch(events));
+  if (latest === null) return [...pending];
+  return pending.map((message) => {
+    if (message.moved === true) return message;
+    const baseline = timeOf(message.baselineAt);
+    const shown = timeOf(message.switchedAt ?? null);
+    if ((baseline !== null && latest <= baseline) || (shown !== null && latest <= shown))
+      return message;
+    return { ...message, moved: true };
+  });
 }
 
 /** Claude is not working: a message it took would have reached the transcript by now. */
@@ -253,6 +303,7 @@ export function observeStatus(
 }
 
 export function pendingState(message: PendingMessage, now: number): PendingState {
+  if (message.moved === true) return 'moved';
   if (message.waitingSince !== null && now - message.waitingSince >= PENDING_LIMITS.overdueMs)
     return 'overdue';
   return message.queued ? 'queued' : 'sending';
@@ -262,7 +313,7 @@ export function pendingState(message: PendingMessage, now: number): PendingState
 export function nextOverdue(pending: readonly PendingMessage[], now: number): number | null {
   let next: number | null = null;
   for (const message of pending) {
-    if (message.waitingSince === null) continue;
+    if (message.waitingSince === null || message.moved === true) continue;
     const due = message.waitingSince + PENDING_LIMITS.overdueMs;
     if (due > now && (next === null || due < next)) next = due;
   }

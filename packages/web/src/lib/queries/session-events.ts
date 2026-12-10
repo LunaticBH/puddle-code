@@ -12,12 +12,24 @@ function patchSessions(client: QueryClient, patch: (session: Session) => Session
   }
 }
 
+/**
+ * A `status` push. Each one says whether an account switch runs (28.67), so
+ * its absence ends one: the cached row keeps `account_switching` only while
+ * the newest status carries it.
+ */
 export function applySessionStatus(client: QueryClient, event: StatusEvent): void {
-  patchSessions(client, (session) =>
-    session.id === event.session
-      ? { ...session, status: event.status, last_activity_at: event.last_activity_at }
-      : session,
-  );
+  patchSessions(client, (session) => {
+    if (session.id !== event.session) return session;
+    const { account_switching: _ended, ...rest } = session;
+    return {
+      ...rest,
+      status: event.status,
+      last_activity_at: event.last_activity_at,
+      ...(event.account_switching === undefined
+        ? {}
+        : { account_switching: event.account_switching }),
+    };
+  });
 }
 
 /**

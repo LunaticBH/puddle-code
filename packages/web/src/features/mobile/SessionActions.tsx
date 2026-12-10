@@ -15,6 +15,7 @@ import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { SessionGlyph } from '../status/SessionGlyph';
 import { sessionLifecycle } from '../workspace/sessions/lifecycle';
+import { shownStatus } from '../workspace/sessions/shown-status';
 
 export function SessionActions({
   session,
@@ -55,7 +56,7 @@ export function SessionActions({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <SessionGlyph
-              status={session.status}
+              status={shownStatus(session)}
               kind={session.kind}
               agentType={session.agent_type}
               detectedAgentType={session.detected_agent_type}

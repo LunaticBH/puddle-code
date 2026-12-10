@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { Session, TranscriptEntry, TranscriptTail } from '@puddle/shared';
+import type { Session, TranscriptEntry, TranscriptEvent, TranscriptTail } from '@puddle/shared';
 import { resumeRefusal } from '../header/agent-settings';
 import {
   sendTerminalInput,
@@ -26,6 +26,7 @@ const TERM = 'agent';
  * multi-line message whole, so a send is one write.
  */
 const INTERRUPT = '\x1b';
+const NO_EVENTS: readonly TranscriptEvent[] = [];
 
 /**
  * Everything the chat's composer needs (chat-mode C16b, roadmap 3.8): the
@@ -47,6 +48,8 @@ export function useChatComposer({
   waitingInTerminal = false,
   attachments = false,
   defaultsOffered = false,
+  switching = false,
+  events = NO_EVENTS,
 }: {
   session: Session;
   readOnly: boolean;
@@ -62,6 +65,10 @@ export function useChatComposer({
   attachments?: boolean;
   /** The chat header offers "Use defaults" for a stored model and effort (28.54, C29). */
   defaultsOffered?: boolean;
+  /** An account switch runs (28.67): Send waits and the draft stays. */
+  switching?: boolean;
+  /** The placement events shown, whose account switch markers end pending messages (F16). */
+  events?: readonly TranscriptEvent[];
 }) {
   const client = useQueryClient();
   const ready = useTerminalInputReady(session.id, TERM);
@@ -72,7 +79,15 @@ export function useChatComposer({
     enabled: attachments && !readOnly,
     insert: draft.insert,
   });
-  const pending = usePendingMessages(session.id, TERM, entries, session.status);
+  // A switch counts as a start for the pending messages: their wait for the
+  // transcript restarts, and the switch's marker decides them (F16).
+  const pending = usePendingMessages(
+    session.id,
+    TERM,
+    entries,
+    switching ? 'starting' : session.status,
+    events,
+  );
   const [focused, setFocused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -86,7 +101,8 @@ export function useChatComposer({
     poll: focused || draft.draft !== '',
     // While Claude waits, or a launch has not settled, an unplaced screen may be
     // a dialog: read until it clears (C17).
-    pollUnknown: (session.status === 'waiting_input' || waitingInTerminal) && !readOnly,
+    pollUnknown:
+      (session.status === 'waiting_input' || waitingInTerminal) && !readOnly && !switching,
     changeKey: `${session.status}\n${entries.length}\n${tail?.last_at ?? ''}\n${openTools}`,
   });
   /**
@@ -103,6 +119,7 @@ export function useChatComposer({
       guard: current,
       sendAfterDraft: current?.state === 'draft' && after !== null && current.text === after,
       waitingInTerminal,
+      switching,
     });
   const gate = gateFor(guard);
   const problem = messageProblem(draft.draft);
@@ -110,8 +127,26 @@ export function useChatComposer({
 
   // The latest values for the send, which awaits the guard.
   const newestAt = tail?.last_at ?? null;
-  const latest = useRef({ gateFor, guard, session, entries, atEnd, newestAt, full: pending.full });
-  latest.current = { gateFor, guard, session, entries, atEnd, newestAt, full: pending.full };
+  const latest = useRef({
+    gateFor,
+    guard,
+    session,
+    entries,
+    events,
+    atEnd,
+    newestAt,
+    full: pending.full,
+  });
+  latest.current = {
+    gateFor,
+    guard,
+    session,
+    entries,
+    events,
+    atEnd,
+    newestAt,
+    full: pending.full,
+  };
 
   const send = useCallback(
     async (after: string | null = null) => {
@@ -131,6 +166,7 @@ export function useChatComposer({
           text,
           status: now.session.status,
           entries: now.entries,
+          events: now.events,
           atEnd: now.atEnd,
           newestAt: now.newestAt,
           ...(after === null ? {} : { after }),
