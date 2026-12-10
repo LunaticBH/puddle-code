@@ -524,6 +524,43 @@ describe('the switch watch', () => {
       expect(f.failed).not.toHaveBeenCalled();
     });
 
+    // K6: the timer runs on the monotonic clock, the window check on the wall
+    // clock. A timer that fires a millisecond early, or a wall clock stepped
+    // back, must still end the watch, since no second timer follows.
+    it("ends the second launch's watch when its timer fires, whatever the wall clock reads (K6)", async () => {
+      for (const paused of [false, true]) {
+        const f = setup({ choice: true });
+        f.arm();
+        f.watch.bind(id);
+        f.watch.relaunching(id);
+        f.status('exited');
+        const verdict = f.watch.verdict(id);
+        f.select('r-second');
+        f.status('starting');
+        f.watch.rebind(id);
+        f.status('running');
+        let answered: SwitchVerdict | undefined;
+        void verdict.then((value) => (answered = value));
+        // The wall clock reads inside the window: stepped back by a minute.
+        f.advance(-60_000);
+        const release = paused ? f.watch.pause() : undefined;
+        f.timers[0]!.run();
+        await settled();
+        if (release) {
+          // A pause holds the decision until its release.
+          expect(answered, 'paused').toBeUndefined();
+          expect(f.watch.watching(id)).toBe(true);
+          release();
+          await settled();
+        }
+        expect(answered, paused ? 'paused' : 'unpaused').toBe<SwitchVerdict>('none');
+        expect(f.watch.watching(id)).toBe(false);
+        expect(f.notices).toEqual([]);
+        expect(f.failed).not.toHaveBeenCalled();
+        expect(f.timers).toHaveLength(1);
+      }
+    });
+
     it("cancels the second launch's timer on every other end", async () => {
       const ends: Array<[string, (f: ReturnType<typeof setup>) => void]> = [
         ['ready', (f) => f.status('waiting_input')],

@@ -994,3 +994,7 @@ Taken 2026-12-05.
 - K5's catalogue refresh on a shown-status change alone missed the end of a held model fallback, which ends with one status event on the status it held after the switch's `sessions-changed` read the stored `exited`. The first status event without `account_switching` now refreshes once.
 - The phone's session picker and session dialogue still read the stored status, though K3 said they kept the shown one. They now read it too.
 - "A message typed in this window never folds" covers only messages sent from this window's chat. A "Continue." typed into the same session's terminal tab, or in a second window, within two minutes of a marker that carries a digest can still fold. It is delivered once and the marker's tooltip quotes it.
+
+2026-12-10, K6:
+
+- The K4 review's window timer ended its watch only through a wall-clock comparison with 1 ms of margin. A wall clock stepped back left the watch alive with no second timer. The timer's firing now ends the window by itself.

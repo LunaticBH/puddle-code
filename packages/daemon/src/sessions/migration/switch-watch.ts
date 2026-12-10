@@ -54,6 +54,8 @@ interface Watch {
   mayHaveLaunched?: boolean;
   /** Cancels the second launch's one-shot window timer. */
   cancel?: () => void;
+  /** That timer fired: the window is over, whatever the wall clock reads (K6). */
+  expired?: boolean;
   waiters: Array<(verdict: SwitchVerdict) => void>;
 }
 
@@ -169,9 +171,15 @@ export class SwitchWatch {
     // shown until then. A launch that runs and never waits for input sends no
     // further event, so one timer ends its watch at the window (K4 review).
     // It runs only during that launch's window and is cancelled at every end.
+    // Its firing itself ends the window: the timer runs on the monotonic
+    // clock, and a wall clock stepped back would otherwise read inside the
+    // window with no second timer to follow (K6). A pause still holds the
+    // decision, and its release looks again.
     if (watch.relaunched && !watch.cancel)
       watch.cancel = (this.deps.schedule ?? defaultSchedule)(() => {
-        if (this.watches.get(id) === watch) this.evaluate(id, watch);
+        if (this.watches.get(id) !== watch) return;
+        watch.expired = true;
+        this.evaluate(id, watch);
       }, SWITCH_WATCH_WINDOW_MS + 1);
     this.evaluate(id, watch);
   }
@@ -309,7 +317,8 @@ export class SwitchWatch {
 
   private evaluate(id: string, watch: Watch): void {
     if (watch.boundAt === undefined || this.paused || this.closed) return;
-    if (this.now() - watch.boundAt > SWITCH_WATCH_WINDOW_MS) return this.end(id, 'none');
+    if (watch.expired || this.now() - watch.boundAt > SWITCH_WATCH_WINDOW_MS)
+      return this.end(id, 'none');
     let row;
     try {
       row = this.deps.sessions.get(id);
