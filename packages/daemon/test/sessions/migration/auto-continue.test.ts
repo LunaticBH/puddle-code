@@ -102,6 +102,8 @@ interface FakeAccount {
   usage?: string[];
   /** Status line snapshot written to `puddle-status.json`. */
   snapshot?: { ageMs: number; windows: Record<string, { used: number; resetsInMs: number }> };
+  /** The account opted in to running without permission prompts. */
+  skip?: boolean;
 }
 
 function profile(): string {
@@ -160,7 +162,7 @@ function account(profileId: string, label: string, fake: FakeAccount = {}): Acco
     agent_type: 'claude-code',
     label,
     config_dir: dir,
-    skip_permissions_default: false,
+    skip_permissions_default: fake.skip ?? false,
   });
 }
 
@@ -502,5 +504,91 @@ describe('auto-continue target selection', () => {
 
     expect(result).toEqual({ target: null, reason: 'not_installed', candidates: [] });
     expect(calls(other)).toEqual([]);
+  });
+});
+
+/**
+ * K12: a session that runs without permission prompts continues only on an
+ * account that would run it the same way, or the continued turn stalls at the
+ * first prompt with nobody there to answer it.
+ */
+describe('auto-continue target selection for a session without prompts', () => {
+  const prompts = (id: number) => ({
+    account_id: id,
+    outcome: 'prompts',
+    remaining_percentage: null,
+    usage_source: null,
+  });
+
+  it('considers only accounts that run without prompts, and never starts Claude for the others', async () => {
+    const p = profile();
+    profiles.patchSettings(p, { allowSkipPermissions: true });
+    const source = account(p, 'source', { skip: true });
+    const asks = account(p, 'asks', { usage: ['Current session: 1% used'] });
+    const unattended = account(p, 'unattended', {
+      skip: true,
+      usage: ['Current session: 60% used'],
+    });
+
+    const result = await selectContinueTarget(deps(), source.id, { skipPermissions: true });
+
+    expect(result.target?.account_id).toBe(unattended.id);
+    expect(result.candidates.find((c) => c.account_id === asks.id)).toEqual(prompts(asks.id));
+    expect(calls(asks)).toEqual([]);
+  });
+
+  it('answers with its own reason when no account runs without prompts', async () => {
+    const p = profile();
+    profiles.patchSettings(p, { allowSkipPermissions: true });
+    const source = account(p, 'source', { skip: true });
+    const asks = account(p, 'asks', { usage: ['Current session: 1% used'] });
+
+    const result = await selectContinueTarget(deps(), source.id, { skipPermissions: true });
+
+    expect(result).toEqual({
+      target: null,
+      reason: 'no_unattended',
+      candidates: [prompts(asks.id)],
+    });
+    expect(calls(asks)).toEqual([]);
+  });
+
+  it('needs the profile gate as well as the account opt-in', async () => {
+    const p = profile();
+    const source = account(p, 'source', { skip: true });
+    const opted = account(p, 'opted', { skip: true, usage: ['Current session: 1% used'] });
+
+    const result = await selectContinueTarget(deps(), source.id, { skipPermissions: true });
+
+    expect(result).toEqual({
+      target: null,
+      reason: 'no_unattended',
+      candidates: [prompts(opted.id)],
+    });
+    expect(calls(opted)).toEqual([]);
+  });
+
+  it('keeps the old reason when an account without prompts is there but cannot take it', async () => {
+    const p = profile();
+    profiles.patchSettings(p, { allowSkipPermissions: true });
+    const source = account(p, 'source', { skip: true });
+    account(p, 'out', { skip: true, loggedIn: false });
+
+    const result = await selectContinueTarget(deps(), source.id, { skipPermissions: true });
+
+    expect(result.target).toBeNull();
+    expect(result.reason).toBe('no_eligible');
+  });
+
+  it('still chooses by capacity alone for a session with prompts', async () => {
+    const p = profile();
+    profiles.patchSettings(p, { allowSkipPermissions: true });
+    const source = account(p, 'source');
+    const asks = account(p, 'asks', { usage: ['Current session: 1% used'] });
+    account(p, 'unattended', { skip: true, usage: ['Current session: 60% used'] });
+
+    const result = await selectContinueTarget(deps(), source.id, { skipPermissions: false });
+
+    expect(result.target?.account_id).toBe(asks.id);
   });
 });

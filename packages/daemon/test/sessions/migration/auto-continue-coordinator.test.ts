@@ -86,7 +86,7 @@ function setup(settings: Record<string, unknown> = { autoContinue: true }) {
     profiles: f.profiles,
     reconciler: f.reconciler,
     ready: vi.fn((_id: string) => true),
-    selectTarget: vi.fn(async (_id: number) => selected),
+    selectTarget: vi.fn(async (_id: number, _options: { skipPermissions: boolean }) => selected),
     preflight: vi.fn(async (_id: string) => nothing()),
     migrate: vi.fn<AutoContinueDeps['migrate']>(async () => {}),
     notice: (event: NoticeEvent) => notices.push(event),
@@ -145,7 +145,7 @@ describe('auto-continue coordinator', () => {
       expect(f.decision(limit)).toEqual({ outcome: 'switching', target_account_id: f.target.id });
     });
     await f.start().flush();
-    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id);
+    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id, { skipPermissions: false });
     expect(f.deps.migrate).toHaveBeenCalledTimes(1);
     const [id, target, authorised, options] = f.deps.migrate.mock.calls[0]!;
     expect(id).toBe(f.session.id);
@@ -155,6 +155,7 @@ describe('auto-continue coordinator', () => {
       expectedPreflight: 'f'.repeat(64),
       prompt: 'Continue.',
       refuseInterruption: true,
+      keepPermissions: true,
       failed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');
@@ -386,6 +387,49 @@ describe('auto-continue coordinator', () => {
     expect(f.decision(limit)?.outcome).toBe('no_target');
     expect(f.notices).toHaveLength(1);
     expect(f.notices[0]!.detail).toMatch(/No other account is signed in with capacity left/);
+  });
+
+  it('asks for a target without prompts when the session runs without them (K12)', async () => {
+    const f = setup();
+    f.sessions.setSkipPermissions(f.session.id, true);
+    f.limit();
+    await f.start().flush();
+    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id, { skipPermissions: true });
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    expect(f.deps.migrate.mock.calls[0]![3]).toMatchObject({ keepPermissions: true });
+  });
+
+  it('refuses with its own reason when no account runs without prompts, with one notice (K12)', async () => {
+    const f = setup();
+    f.sessions.setSkipPermissions(f.session.id, true);
+    const limit = f.limit();
+    f.deps.selectTarget.mockResolvedValue({
+      target: null,
+      reason: 'no_unattended',
+      candidates: [
+        {
+          account_id: f.target.id,
+          outcome: 'prompts',
+          remaining_percentage: null,
+          usage_source: null,
+        },
+      ],
+    });
+    const explain = vi.fn();
+    const coordinator = f.start({ explain });
+    await coordinator.flush();
+    await coordinator.flush();
+    const reason =
+      'This session runs without permission prompts, and no other account that does is signed in with capacity left.';
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('no_target');
+    expect(explain).toHaveBeenCalledTimes(1);
+    expect(explain.mock.calls[0]![1]).toBe(reason);
+    expect(f.notices).toHaveLength(1);
+    expect(f.notices[0]).toMatchObject({
+      title: 'Auto-continue did not switch',
+      auto_continue_reason: reason,
+    });
   });
 
   it('reports a failed move once and leaves the session to its owner', async () => {
@@ -749,6 +793,7 @@ describe('auto-continue on a Windows host', () => {
       expectedPreflight: expect.any(String),
       prompt: 'Continue.',
       refuseInterruption: true,
+      keepPermissions: true,
       failed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');

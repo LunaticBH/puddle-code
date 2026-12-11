@@ -11,6 +11,7 @@ import {
 import { isBinaryAvailable } from '../../agents/binary.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import { applyRetentionFloorLogged } from '../../agents/accounts/retention.js';
+import { skipPermitted } from '../skip-permissions.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { RuntimeLimitStore } from '../../db/stores/runtime-limits.js';
@@ -31,6 +32,11 @@ import type { PuddlePaths } from '../../paths.js';
  *
  * Nothing here writes the stored login flag: a missing binary reads as logged
  * out, so this module checks the binary first and reports, never corrects.
+ *
+ * A session that runs without permission prompts continues only on an account
+ * that would run it the same way (K12): the others read `prompts` before any
+ * check starts the agent there, and with no target left the answer is
+ * `no_unattended`. Nothing here turns the skip on for an account.
  */
 
 export { SNAPSHOT_FRESH_MS } from '../../agents/accounts/account-checks.js';
@@ -47,7 +53,9 @@ export type ContinueCandidateOutcome =
   | 'usage_unknown'
   | 'check_failed'
   | 'exhausted'
-  | 'recently_limited';
+  | 'recently_limited'
+  /** The session runs without permission prompts, and this account would ask. */
+  | 'prompts';
 
 export interface ContinueCandidate {
   account_id: number;
@@ -60,7 +68,7 @@ export interface ContinueCandidate {
 
 export interface ContinueTargetSelection {
   target: ContinueCandidate | null;
-  reason: 'selected' | 'not_installed' | 'no_candidates' | 'no_eligible';
+  reason: 'selected' | 'not_installed' | 'no_candidates' | 'no_eligible' | 'no_unattended';
   /** Every other account of the profile and agent, in account order. */
   candidates: ContinueCandidate[];
 }
@@ -74,9 +82,19 @@ export interface ContinueTargetDeps {
   now?: () => number;
 }
 
+export interface ContinueTargetOptions {
+  /**
+   * The limited session runs without permission prompts (its stored flag, which
+   * every launch writes back as it used it). Only accounts that would run it
+   * the same way are candidates.
+   */
+  skipPermissions?: boolean;
+}
+
 export async function selectContinueTarget(
   deps: ContinueTargetDeps,
   sourceAccountId: number,
+  options: ContinueTargetOptions = {},
 ): Promise<ContinueTargetSelection> {
   const source = deps.accounts.get(sourceAccountId);
   const others = deps.accounts
@@ -91,13 +109,21 @@ export async function selectContinueTarget(
     source.profile_id,
     new Date(now - RECENT_LIMIT_MS).toISOString(),
   );
-  const { transcriptRetentionDays } = deps.profiles.getSettings(source.profile_id);
+  const settings = deps.profiles.getSettings(source.profile_id);
   const candidates = await mapBounded(others, CHECK_CONCURRENCY, async (account) => {
+    // Before any check: the login check and /usage start the agent there.
+    if (options.skipPermissions && !skipPermitted(adapter, settings, account))
+      return {
+        account_id: account.id,
+        outcome: 'prompts',
+        remaining_percentage: null,
+        usage_source: null,
+      } satisfies ContinueCandidate;
     try {
       return await evaluate(deps, adapter, account, {
         now,
         recentlyLimited: recentlyLimited.has(account.id),
-        retentionDays: transcriptRetentionDays,
+        retentionDays: settings.transcriptRetentionDays,
       });
     } catch (error) {
       // Adapter hooks may throw. That candidate fails closed and the others
@@ -117,7 +143,12 @@ export async function selectContinueTarget(
     if (candidate.outcome !== 'eligible') continue;
     if (!best || candidate.remaining_percentage! > best.remaining_percentage!) best = candidate;
   }
-  if (!best) return { target: null, reason: 'no_eligible', candidates };
+  if (!best) {
+    // Named whenever the permission mode left an account out, which the
+    // ordinary reason ("no account with capacity") would not explain.
+    const prompted = candidates.some((candidate) => candidate.outcome === 'prompts');
+    return { target: null, reason: prompted ? 'no_unattended' : 'no_eligible', candidates };
+  }
   best.outcome = 'selected';
   return { target: best, reason: 'selected', candidates };
 }

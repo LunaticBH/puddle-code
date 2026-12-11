@@ -91,3 +91,71 @@ describe('a refused switch and the permission mode', () => {
     });
   });
 });
+
+/**
+ * K12: an automatic switch (`keepPermissions`) never moves a session that
+ * runs without permission prompts to an account that would ask, and never
+ * turns the skip on for an account that did not opt in. A switch by hand keeps
+ * moving it with prompts on, as the dialog says.
+ */
+describe('an automatic switch and the permission mode', () => {
+  const kept = { keepPermissions: true } as const;
+
+  it('refuses a target that would ask, before anything stops', async () => {
+    const { f, session, target, launch } = await setup(true);
+    await expect(f.service.migrate(session.id, target.id, () => true, kept)).rejects.toMatchObject({
+      status: 409,
+      code: 'migration_prompts',
+    });
+    expect(f.service.kill).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+    expect(f.service.get(session.id)).toMatchObject({
+      account_id: f.ids.account,
+      skip_permissions: true,
+      status: 'waiting_input',
+    });
+    expect(f.stores.accounts.get(target.id).skip_permissions_default).toBe(false);
+  });
+
+  it('refuses when the profile no longer permits it, even on an account that opted in', async () => {
+    const { f, session, target, launch } = await setup(true);
+    f.stores.accounts.setSkipPermissionsDefault(target.id, true);
+    f.stores.profiles.patchSettings(f.ids.profile, { allowSkipPermissions: false });
+    await expect(f.service.migrate(session.id, target.id, () => true, kept)).rejects.toMatchObject({
+      code: 'migration_prompts',
+    });
+    expect(f.service.kill).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+    expect(f.service.get(session.id).account_id).toBe(f.ids.account);
+  });
+
+  it('carries the skip to a target that opted in', async () => {
+    const { f, session, target, launch } = await setup(true);
+    f.stores.accounts.setSkipPermissionsDefault(target.id, true);
+    launch.mockReset();
+    launch.mockResolvedValue(undefined);
+    await f.service.migrate(session.id, target.id, () => true, kept);
+    expect(launch).toHaveBeenCalledOnce();
+    expect(launch.mock.calls[0]![2]?.provider).toMatchObject({
+      config_dir: target.config_dir,
+      skip_permissions: true,
+    });
+    expect(f.service.get(session.id)).toMatchObject({
+      account_id: target.id,
+      skip_permissions: true,
+    });
+  });
+
+  it('moves a session that runs with prompts to any target', async () => {
+    const { f, session, target, launch } = await setup(true);
+    f.stores.sessions.setSkipPermissions(session.id, false);
+    launch.mockReset();
+    launch.mockResolvedValue(undefined);
+    await f.service.migrate(session.id, target.id, () => true, kept);
+    expect(launch).toHaveBeenCalledOnce();
+    expect(f.service.get(session.id)).toMatchObject({
+      account_id: target.id,
+      skip_permissions: false,
+    });
+  });
+});

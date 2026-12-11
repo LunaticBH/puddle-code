@@ -891,10 +891,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       profiles,
       reconciler: runtimeReconciler,
       ready: ownerSettled,
-      selectTarget: (accountId) =>
+      selectTarget: (accountId, options) =>
         selectContinueTarget(
           { accounts, adapters, profiles, limits: runtimeReconciler.limits, paths },
           accountId,
+          options,
         ),
       preflight: (id) => service.migrationPreflight(id, () => true),
       migrate: (id, target, authorised, options) =>

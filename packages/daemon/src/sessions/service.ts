@@ -62,6 +62,7 @@ import { migrateSessionAccount } from './migration/service.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { SwitchHold } from './migration/switch-hold.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
+import { skipPermitted } from './skip-permissions.js';
 import { agentSettingsOf, checkAgentSettings } from './agent-settings.js';
 import { carryAccountState, type CarryOutcome } from './migration/carry.js';
 import type { PuddlePaths } from '../paths.js';
@@ -1501,6 +1502,8 @@ export class SessionService extends EventEmitter {
       prompt?: string;
       /** Auto-continue: also refuse when the recomputed preflight shows anything to interrupt. */
       refuseInterruption?: boolean;
+      /** Auto-continue: refuse a target that would ask for permissions the session skips (K12). */
+      keepPermissions?: boolean;
       /**
        * A switch by hand (the route): with no `prompt`, send the profile's continue
        * message when the session stopped over an unanswered turn or at a limit
@@ -2051,8 +2054,7 @@ export class SessionService extends EventEmitter {
   ): boolean {
     if (requested !== true) return false;
     if (!adapter.capabilities.skipPermissions) return false;
-    const settings = this.deps.profiles.getSettings(profileId);
-    return settings.allowSkipPermissions === true && account.skip_permissions_default;
+    return skipPermitted(adapter, this.deps.profiles.getSettings(profileId), account);
   }
 
   capturedEnv(id: string): SessionEnvResponse {

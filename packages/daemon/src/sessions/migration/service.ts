@@ -12,6 +12,7 @@ import { assertBinaryAvailable } from '../../agents/binary.js';
 import { ApiError } from '../../http/errors.js';
 import type { RuntimeSelectedRelease } from '../../runtime/lifecycle/launcher.js';
 import type { SessionServiceDeps } from '../service.js';
+import { skipPermitted } from '../skip-permissions.js';
 import { assertWindowsPromptFits } from '../windows-prompt.js';
 import { adoptForSwitch, assertStoreLinkable, wait } from './adoption.js';
 import type { CarryOutcome } from './carry.js';
@@ -143,9 +144,16 @@ export async function migrateSessionAccount(
      * processes the fingerprint leaves out included. Needs `expectedPreflight`.
      */
     refuseInterruption?: boolean;
+    /**
+     * Auto-continue (K12): a session that runs without permission prompts moves
+     * only to an account that would run it the same way. Checked before anything
+     * stops and again at every later check, the launch guard included. It never
+     * turns the skip on for an account that did not opt in.
+     */
+    keepPermissions?: boolean;
   } = {},
 ): Promise<void> {
-  const { expectedPreflight, prompt, refuseInterruption } = options;
+  const { expectedPreflight, prompt, refuseInterruption, keepPermissions } = options;
   const platform = deps.platform ?? process.platform;
   const changed = () =>
     ApiError.conflict('session_changed', 'The session or account changed during migration.');
@@ -220,12 +228,27 @@ export async function migrateSessionAccount(
       `${adapter.displayName} cannot migrate this conversation to another account`,
     );
 
+  // The session's stored flag says how its current launch ran: every launch
+  // writes back the skip it actually used (`resumeSpawn`), so this snapshot is
+  // what the switch must keep, even after the target's launch turned it off.
+  const keepsPermissions = () => {
+    if (!keepPermissions || !session.skip_permissions) return;
+    const settings = deps.profiles.getSettings(project.profile_id);
+    if (!skipPermitted(adapter, settings, deps.accounts.get(target.id)))
+      throw ApiError.conflict(
+        'migration_prompts',
+        'The other account would ask for permissions this session runs without, so it was not moved.',
+      );
+  };
+  keepsPermissions();
+
   const owner = deps.runtimes?.ownerOf(id);
   const selected = deps.runtimes?.selectedOwner(id)?.runtime_id ?? null;
   if (owner && (owner.active_session_id !== id || owner.account_id !== source.id)) throw changed();
   let expectedAccount = source.id;
   const check = (stopped = false) => {
     authority();
+    keepsPermissions();
     const current = deps.sessions.get(id);
     const account = deps.accounts.get(target.id);
     if (

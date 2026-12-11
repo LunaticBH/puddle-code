@@ -18,7 +18,7 @@ import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { canContinueElsewhere } from '../notification-content.js';
 import type { NoticeEvent } from '../service.js';
 import { preflightInterrupts } from './service.js';
-import type { ContinueTargetSelection } from './target.js';
+import type { ContinueTargetOptions, ContinueTargetSelection } from './target.js';
 
 /**
  * The auto-continue coordinator (SPEC §5, "Auto-continue"). It reads the usage
@@ -34,6 +34,12 @@ import type { ContinueTargetSelection } from './target.js';
  * is decided once. The claim
  * is written before anything acts, so a restart never repeats a switch or a
  * notice. A refusal emits one notice and leaves the session alone.
+ *
+ * A session that runs without permission prompts moves only to an account
+ * that would run it the same way (K12), or the continued turn would stall at
+ * the first prompt with nobody there. Without one it is refused like any
+ * other missing target, and the migration checks it again before it stops
+ * anything (`keepPermissions`).
  */
 
 /** A limit older than this is not acted on, as attention (`notifications.ts`). */
@@ -61,7 +67,10 @@ export interface AutoContinueDeps {
   };
   /** Whether the owner's observations are settled, as for notifications. */
   ready(runtimeId: string): boolean;
-  selectTarget(sourceAccountId: number): Promise<ContinueTargetSelection>;
+  selectTarget(
+    sourceAccountId: number,
+    options: ContinueTargetOptions,
+  ): Promise<ContinueTargetSelection>;
   preflight(sessionId: string): Promise<MigrationPreflight>;
   migrate(
     sessionId: string,
@@ -71,6 +80,8 @@ export interface AutoContinueDeps {
       expectedPreflight: string;
       prompt?: string;
       refuseInterruption: true;
+      /** Never move a session that runs without permission prompts to one that asks (K12). */
+      keepPermissions: true;
       /**
        * Called once when the target could not start after all (the switch
        * watch, K2), before or after the migration returned. Its notice is the
@@ -269,7 +280,11 @@ export class AutoContinue {
 
     let selection: ContinueTargetSelection;
     try {
-      selection = await this.deps.selectTarget(account.id);
+      // The session's stored flag is how its launch ran. The unattended turn
+      // must not stall at a prompt on the other account (K12).
+      selection = await this.deps.selectTarget(account.id, {
+        skipPermissions: session.skip_permissions,
+      });
     } catch {
       selection = { target: null, reason: 'no_eligible', candidates: [] };
     }
@@ -287,6 +302,7 @@ export class AutoContinue {
         expectedPreflight: preflight.fingerprint,
         ...(prompt !== undefined ? { prompt } : {}),
         refuseInterruption: true,
+        keepPermissions: true,
         // Nothing is tried again: the next limit decides afresh, under the guards.
         failed: () => {
           this.deps.explain?.(row, 'The other account ended right after it started.');
@@ -402,6 +418,8 @@ function noTarget(reason: ContinueTargetSelection['reason']): string {
       return 'The agent is not installed on this host.';
     case 'no_candidates':
       return 'The profile has no other account of this agent.';
+    case 'no_unattended':
+      return 'This session runs without permission prompts, and no other account that does is signed in with capacity left.';
     default:
       return 'No other account is signed in with capacity left.';
   }
