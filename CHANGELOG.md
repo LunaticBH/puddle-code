@@ -51,6 +51,8 @@ Past releases: see docs/changelogs/.
 
 - Say in the chat's limit banner why automatic continue did not move the session, for example that no other account has capacity left or that switching would end running commands, beside Continue on (application 28.67, from the reason the daemon now adds to its notice).
 
+- Say in the Continue on dialog, for a session that runs without permission prompts, whether it keeps running without them on the other account, and warn before you confirm when prompts will return because that account did not opt in or the profile no longer allows it.
+
 #### Changed
 
 - Open dialogs, popovers, menus, selects and tooltips in 90 ms and close them in 60 ms, half the earlier time, and remove the blur behind dialogs and behind the chat's header and composer, which cost most of the frames of an opening dialog on slow graphics. The host peek overlay also loses its blur and sits on a translucent ground, and its reminder on returning to the window fades out in 60 ms on macOS. Reduced motion is unchanged.

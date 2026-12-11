@@ -22,9 +22,10 @@ import '../../src/styles/app.css';
 import '../../src/features/workspace/sessions/session-sidebar.css';
 
 /**
- * Synthetic data only: two accounts of one agent and five agent sessions on the first, each
+ * Synthetic data only: two accounts of one agent and six agent sessions on the first, each
  * with its own migration preflight and newest transcript page, the fifth stopped at its usage
- * limit. `hold()` holds transcript pages back with the preflights. `?protocol=28.41` serves a host from before the preflight.
+ * limit and the sixth running without permission prompts (K12), which `personal` did not opt in
+ * to. `hold()` holds transcript pages back with the preflights. `?protocol=28.41` serves a host from before the preflight.
  * Every non-GET request is recorded in `requests`, and a migration answers like the daemon.
  * The profile parity report gives `personal` 62 percent left, and each read is recorded.
  */
@@ -45,6 +46,7 @@ const agentSession = (
   title: string,
   status: 'running' | 'waiting_input',
   limitReachedAt?: string,
+  skipPermissions = false,
 ) =>
   sessionSchema.parse({
     id: `00000000-0000-4000-8000-0000000002${index}0`,
@@ -60,7 +62,7 @@ const agentSession = (
     ...(limitReachedAt ? { limit_reached_at: limitReachedAt } : {}),
     title,
     status,
-    skip_permissions: false,
+    skip_permissions: skipPermissions,
     created_at: profile.created_at,
     updated_at: profile.created_at,
     last_activity_at: profile.created_at,
@@ -71,6 +73,7 @@ const sessions = [
   agentSession(3, 'Processes not checked', 'waiting_input'),
   agentSession(4, 'Changes after review', 'waiting_input'),
   agentSession(5, 'Stopped at its limit', 'waiting_input', '2026-12-10T08:00:00.000Z'),
+  agentSession(6, 'Runs without prompts', 'waiting_input', undefined, true),
 ];
 const parityAccount = (id: number, label: string, remaining: number) => ({
   account_id: id,
@@ -145,6 +148,7 @@ const preflights = new Map<string, MigrationPreflight[]>(
       },
     ],
     [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('f') }],
+    [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('1') }],
   ].map((answers, index) => [
     sessions[index]!.id,
     answers.map((answer) => migrationPreflightSchema.parse(answer)),
@@ -218,6 +222,19 @@ export function mountMigrationPreflightFixture() {
     client.setQueryData(['profile-settings', profile.id], (old: object | undefined) =>
       old ? { ...old, autoContinueTemplate: text } : old,
     );
+  // K12: `personal` opts in to running without prompts and the profile gate is set to `gate`,
+  // as the account and settings queries would answer after those changes.
+  const allowSkip = (gate = true) => {
+    client.setQueryData(['accounts', profile.id], (old: typeof accounts | undefined) =>
+      (old ?? accounts).map((account) =>
+        account.label === 'personal' ? { ...account, skip_permissions_default: true } : account,
+      ),
+    );
+    client.setQueryData(['profile-settings', profile.id], (old: object | undefined) => ({
+      ...old,
+      allowSkipPermissions: gate,
+    }));
+  };
   // The session's next preflight answer, as if a background command started since.
   const advance = (id: string) =>
     current.set(id, Math.min(current.get(id)! + 1, preflights.get(id)!.length - 1));
@@ -326,6 +343,7 @@ export function mountMigrationPreflightFixture() {
     warmParity,
     staleParity,
     setContinueMessage,
+    allowSkip,
     advance,
   };
 }

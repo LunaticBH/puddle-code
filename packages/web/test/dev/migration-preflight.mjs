@@ -235,6 +235,92 @@ try {
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await dialog.waitFor({ state: 'detached' });
 
+  // K12: a session that runs without permission prompts, moving to an account that did not opt
+  // in, is told before any read answers that prompts return. Sessions with prompts get no line.
+  assert.equal(
+    await page.locator('[data-migration-permissions]').count(),
+    0,
+    'No permission line outside the dialog',
+  );
+  await page.evaluate(() => {
+    window.releaseK12 = window.migrationPreflightFixture.hold();
+  });
+  dialog = await openDialog(rows.nth(5));
+  const prompts = dialog.locator('[data-migration-permissions="prompts"]');
+  assert.equal(
+    (await prompts.innerText()).trim(),
+    'Permission prompts return on personal, which does not skip them.',
+  );
+  assert.equal(
+    await dialog.locator('[data-migration-preflight="fresh"]').count(),
+    0,
+    'The line is there while the check is still held',
+  );
+  // Measured once the opening animation, which scales the dialog, has ended.
+  await page.waitForTimeout(300);
+  const heldHeight = (await dialog.boundingBox()).height;
+  await page.evaluate(() => window.releaseK12());
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+  await dialog
+    .locator('[data-migration-continue="waits"]')
+    .filter({ hasText: 'The last turn finished, so nothing is sent.' })
+    .waitFor();
+  assert.equal(await prompts.count(), 1, 'The line stays once the check answers');
+  const freshHeight = (await dialog.boundingBox()).height;
+  assert.equal(
+    freshHeight,
+    heldHeight,
+    `The answers changed the height: ${heldHeight} then ${freshHeight} px`,
+  );
+  console.log(`K12 permission line: height ${heldHeight} then ${freshHeight} px`);
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    await page.waitForTimeout(150);
+    const colours = await prompts.evaluate((element) => ({
+      ink: getComputedStyle(element).color,
+      warning: (() => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--warning)';
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      })(),
+    }));
+    assert.equal(colours.ink, colours.warning, `${theme}: the line uses the warning token`);
+    if (process.env.SCREENSHOT_DIR)
+      await page.screenshot({
+        path: join(process.env.SCREENSHOT_DIR, `migrate-permissions-${theme}.png`),
+      });
+  }
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  // A session with prompts moving to the same account: no line at all.
+  dialog = await openDialog(rows.nth(1));
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+  assert.equal(await dialog.locator('[data-migration-permissions]').count(), 0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  // `personal` opts in but the profile gate is closed: prompts return, and the line names the
+  // gate rather than the account.
+  await page.evaluate(() => window.migrationPreflightFixture.allowSkip(false));
+  dialog = await openDialog(rows.nth(5));
+  assert.equal(
+    (await dialog.locator('[data-migration-permissions="prompts"]').innerText()).trim(),
+    'Permission prompts return on personal, since this profile no longer allows skipping them.',
+  );
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  // Once `personal` opts in under an open gate, the line says the session stays without prompts.
+  await page.evaluate(() => window.migrationPreflightFixture.allowSkip());
+  dialog = await openDialog(rows.nth(5));
+  assert.equal(
+    (await dialog.locator('[data-migration-permissions="kept"]').innerText()).trim(),
+    'Continues without permission prompts.',
+  );
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
+
   // A host from before the preflight: no preflight read and no fingerprint.
   const old = await browser.newPage({ viewport: { width: 900, height: 700 } });
   old.on('pageerror', (error) => errors.push(error.message));

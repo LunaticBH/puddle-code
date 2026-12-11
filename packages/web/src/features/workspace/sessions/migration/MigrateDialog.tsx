@@ -27,6 +27,7 @@ import {
 } from './preflight';
 import { MIGRATION_REVIEW_KEEP_MS, migrationReviewState } from './review-state';
 import { manualContinueSupported, useContinueLine } from './continue-line';
+import { usePermissionLine } from './permission-line';
 
 /**
  * Confirms a move to another account of the same agent (SPEC §5). Mounted only while open.
@@ -37,7 +38,8 @@ import { manualContinueSupported, useContinueLine } from './continue-line';
  * it reads itself. From 28.44 it also shows the target's remaining capacity when the profile
  * parity report is already cached, read under a minute ago and not marked stale since. It never
  * reads one, and capacity never gates the move. From 28.66 one quiet line says whether the
- * switch continues the interrupted turn (`continue-line.ts`).
+ * switch continues the interrupted turn (`continue-line.ts`). For a session that runs without
+ * permission prompts, another says whether that stays so on the target (`permission-line.ts`).
  */
 export function MigrateDialog({
   session,
@@ -96,6 +98,9 @@ export function MigrateDialog({
     continues,
     state.review === 'fresh' && query.data ? query.data.busy : null,
   );
+  // K12: whether a session that runs without permission prompts keeps doing so on the target.
+  // Known from the first frame when the target did not opt in, on every host version.
+  const permission = usePermissionLine(session, target);
   const review = supported && query.data ? preflightReview(query.data) : null;
   const ready = state.ready;
   const checkedAt = query.dataUpdatedAt
@@ -153,6 +158,19 @@ export function MigrateDialog({
             data-migration-continue={line?.state ?? 'unknown'}
           >
             {line?.text ?? ' '}
+          </p>
+        )}
+        {permission && (
+          // One line, empty at its full height while the profile gate is unread. It wraps
+          // rather than truncates, since touch screens have no tooltip.
+          <p
+            className={
+              permission.state === 'prompts' ? 'text-xs text-warning' : 'text-xs text-fg-muted'
+            }
+            aria-hidden={permission.state === 'unknown' ? true : undefined}
+            data-migration-permissions={permission.state}
+          >
+            {permission.text || ' '}
           </p>
         )}
         {capacity && (
