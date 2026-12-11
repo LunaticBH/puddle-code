@@ -146,9 +146,9 @@ export async function migrateSessionAccount(
     refuseInterruption?: boolean;
     /**
      * Auto-continue (K12): a session that runs without permission prompts moves
-     * only to an account that would run it the same way. Checked before anything
-     * stops and again at every later check, the launch guard included. It never
-     * turns the skip on for an account that did not opt in.
+     * only to an account that would run it the same way. Checked at every check
+     * before the source stops, the stop queue's own included, and not after it.
+     * It never turns the skip on for an account that did not opt in.
      */
     keepPermissions?: boolean;
   } = {},
@@ -248,7 +248,11 @@ export async function migrateSessionAccount(
   let expectedAccount = source.id;
   const check = (stopped = false) => {
     authority();
-    keepsPermissions();
+    // Only before the source stops. Once it has, a gate closed since then puts
+    // prompts back on every account, the source included, so refusing would
+    // only send the session back to the account at its limit. A cleared opt-in
+    // on the target is still refused below, as any account change is.
+    if (!stopped) keepsPermissions();
     const current = deps.sessions.get(id);
     const account = deps.accounts.get(target.id);
     if (

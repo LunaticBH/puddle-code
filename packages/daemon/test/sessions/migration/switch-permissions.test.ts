@@ -146,6 +146,33 @@ describe('an automatic switch and the permission mode', () => {
     });
   });
 
+  it('finishes the move when the profile gate closes after the source stopped', async () => {
+    const { f, session, target, launch } = await setup(true);
+    f.stores.accounts.setSkipPermissionsDefault(target.id, true);
+    launch.mockReset();
+    launch.mockResolvedValue(undefined);
+    // The owner closes the gate while the stop runs, after the last pre-stop
+    // check. Prompts now return on every account, so refusing here would only
+    // leave the session stopped.
+    vi.mocked(f.service.kill).mockImplementation(async (id) => {
+      f.stores.sessions.setStatus(id, 'exited');
+      f.stores.profiles.patchSettings(f.ids.profile, { allowSkipPermissions: false });
+      return f.service.get(id);
+    });
+    await f.service.migrate(session.id, target.id, () => true, kept);
+    expect(f.service.kill).toHaveBeenCalledOnce();
+    expect(launch).toHaveBeenCalledOnce();
+    expect(launch.mock.calls[0]![2]?.provider).toMatchObject({
+      config_dir: target.config_dir,
+      skip_permissions: false,
+    });
+    expect(f.service.get(session.id)).toMatchObject({
+      account_id: target.id,
+      skip_permissions: false,
+    });
+    expect(f.stores.accounts.get(target.id).skip_permissions_default).toBe(true);
+  });
+
   it('moves a session that runs with prompts to any target', async () => {
     const { f, session, target, launch } = await setup(true);
     f.stores.sessions.setSkipPermissions(session.id, false);
