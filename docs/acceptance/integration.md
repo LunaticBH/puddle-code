@@ -844,6 +844,21 @@ Left: grant retirement still does not wait. A busy retirement keeps its fence an
 
 Not tested: a daemon start, removal or restoration beside a real owner whose ledger hold lasts longer than 5 s (the tests inject that). What the supervisor or `puddle launch` does after a daemon start refused at the end of its wait. A real `puddle remove daemon`, purge or restoration on a real host. Contention on a retirement, on the purge's empty-ledger check and on a first initialisation (argued above, not run). The exclusion check after the guard's wait is tested with a spy on `requireHeld`, not with a real host update recorded during the wait. `0acd7b3a` alone was not run separately. It changes no file of `0fb9a7be`, and its tests passed in the tree that holds both.
 
+#### K10 review fixes
+
+One finding, real and fixed. The removal guard set its `controlling` flag before the wait, and `requireController` checked only that flag and `requireHeld`. During the wait it therefore passed with no `daemon-controller` claim held and no `runtime-controller.json` written. That check is the precondition for the destructive removal steps (service unregistration, the Windows service steps, purge and restoration). No product path runs a step beside the acquisition, since each awaits `acquireController` first, so no user could meet it. It was a latent hole, so the CHANGELOG is unchanged.
+
+The fix keeps the reservation and the ownership apart. `controlling` still refuses a second acquisition and release of the guard from the first attempt. A new `owned` flag is set only once the controller is held and returned, and cleared on its release. `requireController` needs both. SPEC's host memory admission paragraph says so.
+
+Failing first, on Windows: the contention case "refuses a second controller and release of the guard while the first one waits" now also asserts, inside the injected wait, that `requireController` throws `does not own`. Against the old guard it failed with `expected [Function] to throw an error`. After the fix all 5 cases pass.
+
+Gates after the fix:
+
+- Windows: typecheck and lint exit 0 (gate lists unchanged, daemon 401, cli 73, connector 10, cli e2e 4). The five daemon gate files that reach the guard (`host/removal/controller-contention`, `runtimes`, `startup`, `windows/guard-windows`, `windows/service`) passed, 35 tests.
+- Linux: typecheck and lint exit 0. Every daemon test file that imports the guard or a removal module, 28 files: 26 passed and 2 skipped (the Windows-only files), 236 tests passed. `adoption.test.ts` and `cleanup-handoff.test.ts` once more, both passed. The whole daemon project was not run again: the change is confined to the guard, and every importer of it ran.
+
+Not tested by the review fix: a guarded step started concurrently with the acquisition in product code, since none exists. The whole daemon project in shards after this fix.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

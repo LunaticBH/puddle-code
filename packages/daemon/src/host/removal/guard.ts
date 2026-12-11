@@ -30,7 +30,10 @@ export interface HostRemovalGuardOptions {
 /** Retain exclusion across supervisor shutdown, offline disposition and final file handling. */
 export class HostRemovalGuard {
   private active = true;
+  /** Reserved from the first attempt: refuses a second acquisition and release. */
   private controlling = false;
+  /** Set only once the controller claim is held and returned. */
+  private owned = false;
   private readonly canonicalHome: string;
   /** Windows only: the seams every Windows removal step reaches through. */
   readonly windows: ResolvedWindowsRemovalSeams | null;
@@ -142,9 +145,11 @@ export class HostRemovalGuard {
   /**
    * Removal may retain live owners, and one may be writing its memory grant
    * at this moment, so a busy ledger is waited out for a bounded time. The
-   * guard counts as controlling from the first attempt, so neither a second
+   * guard reserves the controller from the first attempt, so neither a second
    * controller nor release of the guard can start during that wait, and its
    * exclusion is checked again after the wait before the controller is used.
+   * The reservation is not ownership: requireController passes only once the
+   * claim is held and returned.
    */
   async acquireController(
     timing: HostMemoryContentionTiming = {},
@@ -169,12 +174,14 @@ export class HostRemovalGuard {
       }
       throw error;
     }
+    this.owned = true;
     let released = false;
     return {
       record: controller.record,
       release: () => {
         if (released) return;
         released = true;
+        this.owned = false;
         try {
           controller.release();
         } finally {
@@ -186,7 +193,8 @@ export class HostRemovalGuard {
 
   requireController(): void {
     this.requireHeld();
-    if (!this.controlling) throw new Error('Host removal does not own the runtime controller');
+    if (!this.controlling || !this.owned)
+      throw new Error('Host removal does not own the runtime controller');
   }
 
   release(): void {

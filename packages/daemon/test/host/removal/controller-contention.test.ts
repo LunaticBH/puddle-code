@@ -90,6 +90,9 @@ it('refuses a second controller and release of the guard while the first one wai
   f.hold();
   let second: Promise<unknown> | undefined;
   const wait = vi.fn(async () => {
+    // Waiting reserves the controller but does not own it: no claim is held
+    // yet, so no guarded removal step may pass its controller check.
+    expect(() => f.guard.requireController()).toThrow(/does not own/);
     second = f.guard.acquireController();
     expect(() => f.guard.release()).toThrow(/Drain the removal controller/);
     f.release();

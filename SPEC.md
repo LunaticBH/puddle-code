@@ -189,8 +189,10 @@ that wait refuses at once, before writing anything more. Every controller start
 for up to five seconds. Its ledger check comes before the controller claim and
 writes nothing once the ledger is sealed. A first initialisation writes, but only
 under the creation and controller claims with no launch recorded, when no other
-process can have the ledger open. Removal counts as holding the controller from
-its first attempt and checks its exclusion again after the wait. Grant retirement
+process can have the ledger open. Removal reserves the controller from its first
+attempt, so a second acquisition and release of its exclusion are refused during
+the wait, but its guarded steps pass their controller check only once the claim
+is held. It checks its exclusion again after the wait. Grant retirement
 does not wait. A busy retirement leaves its fence and grant in place, and owner
 discovery's backoff, the service cleanup queue, the next collection pass or the
 automatic huddle recovery coordinator retires it again. A huddle recovery asked
