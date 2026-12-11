@@ -6,6 +6,7 @@ import {
   matchPending,
   observeStatus,
   observeSwitches,
+  ownClaims,
   ownEntries,
   pendingState,
   rememberOwn,
@@ -189,6 +190,45 @@ describe('a message the owner typed that equals the continue message (confirmed 
       foldPins(entries, [switchEvent({ continue_sha256: undefined })], new Set(['u2'])),
     ).toEqual([]);
     expect(foldPins(entries, events, new Set(['u1']))).toEqual([]);
+  });
+
+  // K6 review: a message the switch overtook was sent before the switch began
+  // and is never sent again, so a record with its text after the marker is
+  // Puddle's continue message. It is neither this window's own nor pinned.
+  it("never takes Puddle's continue record for a message the switch overtook (K6 review)", () => {
+    const sent = createPending({
+      id: 'p1',
+      text: PROMPT,
+      now: NOW,
+      status: 'running',
+      entries: [e.user('u1', 1, 'Fix the build')],
+      atEnd: true,
+      newestAt: fixtureAt(1),
+    })!;
+    const overtaken = observeSwitches([sent], [], true, []);
+    expect(overtaken[0]!.overtaken).toBe(true);
+    const events = [switchEvent()];
+    const entries = [e.user('u1', 1, 'Fix the build'), e.user('u2', 4, PROMPT)];
+    // The bubble still leaves, as before.
+    expect(matchPending(overtaken, entries).matched).toEqual(['p1']);
+    const own = ownEntries([], overtaken, entries, [], events);
+    expect(own.has('u2')).toBe(false);
+    expect(foldPins(entries, events, own)).toEqual([]);
+    const divider = buildTurns(entries, events, own).find((turn) => turn.role === 'divider')!;
+    expect(eventItem(divider.items[0]).folded?.id).toBe('u2');
+    // Remembered from the same claims, so a later render cannot pin it either.
+    expect(ownClaims(overtaken, entries, events)).toEqual([]);
+    // A record before the marker may be it, and stays its own.
+    const before = [e.user('u1', 1, 'Fix the build'), e.user('u2', 2, PROMPT)];
+    expect(ownClaims(overtaken, before, events)).toEqual(['u2']);
+    // A record without a time cannot be placed: it stays its own.
+    const timeless = [e.user('u1', 1, 'Fix the build'), e.user('u2', 4, PROMPT, { at: null })];
+    expect(ownClaims(overtaken, timeless, events)).toEqual(['u2']);
+    // A message sent after the switch ended still claims its record and is pinned.
+    expect(ownClaims([sent], entries, events)).toEqual(['u2']);
+    expect(foldPins(entries, events, ownEntries([], [sent], entries, [], events))).toEqual([
+      { marker: 7, entry: 'u2' },
+    ]);
   });
 
   it('keeps one pin per marker and at most OWN_PIN_LIMIT, oldest dropped (K6)', () => {

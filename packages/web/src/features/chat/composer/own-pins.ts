@@ -18,6 +18,8 @@ import { CONTINUE_FOLD_WINDOW_MS, continueDigest } from '../state/turns';
  * the oldest dropped past that. Each pin needs the owner to have typed the
  * exact continue text within two minutes of a switch or Resume that sent it.
  * A pin is written once, when such a record is first seen as this window's.
+ * A record a message overtaken by a switch matched after that switch's
+ * marker is never this window's (`ownClaims`).
  */
 
 export const OWN_PIN_LIMIT = 256;

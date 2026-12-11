@@ -19,6 +19,7 @@ import {
   nextOverdue,
   observeStatus,
   observeSwitches,
+  ownClaims,
   ownEntries,
   ownKey,
   pendingKey,
@@ -82,8 +83,8 @@ export function useOwnEntries(
   );
   const pinned = useMemo(() => pinnedEntries(pinList, session), [pinList, session]);
   const next = useMemo(
-    () => ownEntries(remembered, pending, entries, pinned),
-    [remembered, pending, entries, pinned],
+    () => ownEntries(remembered, pending, entries, pinned, events),
+    [remembered, pending, entries, pinned, events],
   );
   // Pinned while the record is still known as this window's, from the list
   // as stored now, so a pin another window wrote is kept.
@@ -136,14 +137,17 @@ export function usePendingMessages(
   const commit = useCallback((next: PendingMessage[]) => pendingStore.set(key, next), [key]);
 
   useEffect(() => {
-    const result = matchPending(pendingStore.get(key), entries);
+    const current = pendingStore.get(key);
+    const result = matchPending(current, entries);
     if (result.matched.length === 0) return;
-    // Remembered before the bubble goes, so the record never folds (K5).
+    // Remembered before the bubble goes, so the record never folds (K5). A
+    // record after the marker of a switch that overtook the message is
+    // Puddle's continue message, never remembered as its own (K6 review).
     const before = ownStore.get(own);
-    const next = rememberOwn(before, result.entries);
+    const next = rememberOwn(before, ownClaims(current, entries, events));
     if (next !== before) ownStore.set(own, next);
     commit(result.pending);
-  }, [key, own, entries, commit]);
+  }, [key, own, entries, events, commit]);
   // A message pending when a switch began is offered back once its marker
   // arrives (F16), unless a record before the marker may be it (K5).
   useEffect(() => {

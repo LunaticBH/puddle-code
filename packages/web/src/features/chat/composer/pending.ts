@@ -318,10 +318,23 @@ export function matchPending(
   pending: readonly PendingMessage[],
   entries: readonly TranscriptEntry[],
 ): { pending: PendingMessage[]; matched: string[]; entries: string[] } {
-  if (pending.length === 0) return { pending: [], matched: [], entries: [] };
+  const claims = claimPending(pending, entries);
+  const claimedBy = new Set(claims.map((claim) => claim.message));
+  return {
+    pending: pending.filter((message) => !claimedBy.has(message)),
+    matched: claims.map((claim) => claim.message.id),
+    entries: claims.map((claim) => claim.entry.id),
+  };
+}
+
+/** Each pending message with the user entry that answers it, oldest first. */
+function claimPending(
+  pending: readonly PendingMessage[],
+  entries: readonly TranscriptEntry[],
+): Array<{ message: PendingMessage; entry: TranscriptEntry }> {
+  const claims: Array<{ message: PendingMessage; entry: TranscriptEntry }> = [];
+  if (pending.length === 0) return claims;
   const claimed = new Set<string>();
-  const kept: PendingMessage[] = [];
-  const matched: string[] = [];
   for (const message of pending) {
     const baseline = timeOf(message.baselineAt);
     const found = entries.find((entry) => {
@@ -335,25 +348,51 @@ export function matchPending(
     });
     if (found) {
       claimed.add(found.id);
-      matched.push(message.id);
-    } else kept.push(message);
+      claims.push({ message, entry: found });
+    }
   }
-  return { pending: kept, matched, entries: [...claimed] };
+  return claims;
+}
+
+/**
+ * The entries the pending messages match that are this window's own (K6
+ * review). A message an account switch overtook was sent before the switch
+ * began and is never sent again, and the old owner stops before the switch's
+ * marker is recorded. A record with its text written after the newest
+ * account switch marker is therefore Puddle's continue message, or one typed
+ * elsewhere, and not this message: it still removes the bubble, as before,
+ * but is not remembered or pinned as the window's own. A record without a
+ * time cannot be placed and stays its own, the safe side.
+ */
+export function ownClaims(
+  pending: readonly PendingMessage[],
+  entries: readonly TranscriptEntry[],
+  events: readonly TranscriptEvent[],
+): string[] {
+  const marker = timeOf(newestSwitch(events));
+  return claimPending(pending, entries)
+    .filter(({ message, entry }) => {
+      if (message.overtaken !== true || marker === null) return true;
+      const at = timeOf(entry.at);
+      return at === null || at <= marker;
+    })
+    .map(({ entry }) => entry.id);
 }
 
 /**
  * The user entries this window sent: the ids it remembered (`rememberOwn`),
  * those pinned in a fold position (`own-pins.ts`, K6) and those its pending
- * messages match now, before that match is stored, so no render folds a
- * record this window sent even once.
+ * messages match now (`ownClaims`), before that match is stored, so no
+ * render folds a record this window sent even once.
  */
 export function ownEntries(
   remembered: readonly string[],
   pending: readonly PendingMessage[],
   entries: readonly TranscriptEntry[],
   pinned: readonly string[] = [],
+  events: readonly TranscriptEvent[] = [],
 ): ReadonlySet<string> {
-  const now = matchPending(pending, entries).entries;
+  const now = ownClaims(pending, entries, events);
   if (remembered.length === 0 && now.length === 0 && pinned.length === 0) return NO_IDS;
   return new Set([...remembered, ...pinned, ...now]);
 }
