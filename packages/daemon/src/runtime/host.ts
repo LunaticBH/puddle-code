@@ -32,6 +32,7 @@ import { readRuntimeFrames, writeRuntimeFrame } from './transport/framing.js';
 import { RuntimeRequestQueue } from './transport/requests.js';
 import { RuntimeLaunchAuthority } from './transport/launch-authority.js';
 import { runtimeJsonRetainedBytes } from './transport/encoding.js';
+import { reserveWhenAdmitted } from './resources/admission-wait.js';
 import { RuntimeBufferBudget } from './resources/budget.js';
 import { readRuntimeController } from './ownership/storage.js';
 import { RuntimeOwnerMemory } from './resources/host/owner.js';
@@ -917,7 +918,7 @@ export class RuntimeHost {
           fail('invalid_request', 'This runtime has no native turn source');
           return;
         }
-        const release = this.readWork.reserve(RUNTIME_READ_WORK_BYTES);
+        const release = await reserveWhenAdmitted(this.readWork, RUNTIME_READ_WORK_BYTES);
         if (!release) {
           fail('busy', 'Native turn read capacity unavailable');
           return;
@@ -963,7 +964,7 @@ export class RuntimeHost {
         this.persistState();
         break;
       case 'snapshot': {
-        const release = this.readWork.reserve(RUNTIME_READ_WORK_BYTES);
+        const release = await reserveWhenAdmitted(this.readWork, RUNTIME_READ_WORK_BYTES);
         if (!release) {
           fail('busy', 'Runtime snapshot memory capacity is exhausted');
           return;
@@ -990,7 +991,7 @@ export class RuntimeHost {
         }
       }
       case 'segment-snapshot': {
-        const release = this.readWork.reserve(RUNTIME_READ_WORK_BYTES);
+        const release = await reserveWhenAdmitted(this.readWork, RUNTIME_READ_WORK_BYTES);
         if (!release) {
           fail('busy', 'Runtime snapshot memory capacity is exhausted');
           return;
