@@ -3887,3 +3887,39 @@ Grepped `listWindowsProcesses`, `windowsProcessTree` and `TerminalProcessReader`
   and `http` files 398, the 17 cli gate files that import a changed module 220 passed and 1
   skipped, and `connection/connect` with `host/shutdown/windows-start` 9 passed and 5 skipped.
   `connection/frontend` fails without these changes too (a POSIX home check, not in the gate).
+
+#### K8 gates (2026-12-11, at the part B commit)
+
+- Windows (Node 24.14.1): `pnpm typecheck` and `pnpm lint` pass (gate lists: daemon 396, cli 73,
+  connector 10, cli e2e 4). The whole `@puddle/shared` project: 74 files passed and 1 skipped,
+  656 tests passed and 17 skipped. `security/windows-acl.test.ts` and `windows-security.test.ts`,
+  which had timed out on this machine since a Windows update, both passed (40 tests in 98 s run
+  alone). Whether the ACL bound raised to 30 s is why is not established.
+  `pty/windows-pty-teardown` alone: 24 passed. `notebooks/kernel-windows-tree` three times: 16
+  passed each time (196 s, 166 s and 155 s). `pnpm build` and both development archives rebuilt
+  (`puddled-v0.5.11-win32-x64.zip` and `upgrade/puddled-v0.5.12-win32-x64.zip`). The e2e files,
+  one at a time: `windows-local` passed (90 s), `windows-shutdown` passed (106 s),
+  `windows-upgrade` passed (77 s) and `windows-removal` passed (125 s).
+- Linux (Ubuntu 24.04 under WSL2): typecheck and lint pass. The changed and new test files with
+  the out-of-gate CLI importers (`connection/frontend`, `connection/connect`,
+  `auth/connection-migration`, `installation/install-script`, `standalone-installer`, `upgrade`,
+  `transport/posix-invariance`, `connection/selected-start`) and `launch-fence`: 19 passed, 1
+  skipped, 193 tests passed and 19 skipped. The other 48 daemon files that import a changed module:
+  43 passed and 5 skipped (556 tests passed, 63 skipped). The other 14 cli importers: 10 passed and
+  4 skipped (144 passed, 53 skipped).
+- Afterwards the WSL leak clean found no leaked fixture and no node process, and the Windows
+  process table held no `node.exe`, `powershell.exe`, `puddle-conpty.exe`, `puddle-hidden.exe` or
+  `conhost.exe` naming a temporary directory or this worktree.
+
+#### Not tested
+
+- The stall cannot be produced on demand, so no test here starts a real programme slowly enough to
+  pass an old bound. The new bounds were checked with injected clocks, fake helpers that greet late
+  or never answer, and tiny bounds. Its cause is not established.
+- No real agent session ran, and no real install, upgrade or start through Task Scheduler or WMI.
+  The e2e files use the session seam (`PUDDLE_TEST_WINDOWS_SUPERVISION=session`) with temporary
+  homes.
+- A supervisor whose entry reading is slow on a real logon, and a second launch made while the
+  first supervisor is still starting, were not exercised. The single-instance pipe that prevents a
+  second serving supervisor is covered by its existing tests only.
+- Node 22.21.1, other Windows builds and machines without a resident antivirus were not tried.
