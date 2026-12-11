@@ -362,9 +362,30 @@ export class RuntimeAgent {
       lifecycle.agent_session_ref,
       lifecycle.event === 'session_end',
     );
+    this.startedIdle(lifecycle);
     this.observers.lifecycle(lifecycle);
     this.publish();
     return true;
+  }
+
+  /**
+   * K15: the agent's own start of an interactive launch that carried no prompt,
+   * with its turn control ready (no turn of its own pending, no input typed),
+   * means it waits at its prompt. Until a status hook speaks only the screen
+   * sets the status, and a resumed agent idle at its prompt fires no status
+   * hook, so without this a switch that sent nothing left the session
+   * `running`. Only before the first status signal, which then decides.
+   */
+  private startedIdle(lifecycle: RuntimeLifecycle): void {
+    if (
+      lifecycle.event !== 'session_start' ||
+      this.signalled ||
+      this.launch.provider?.mode !== 'interactive' ||
+      this.launch.provider.prompt !== undefined ||
+      this.resource?.control?.ready !== true
+    )
+      return;
+    this.signalStatus('waiting_input', false);
   }
 
   private signalStatus(state: 'working' | 'waiting_input', newWork: boolean): void {
