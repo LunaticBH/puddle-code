@@ -56,9 +56,9 @@ export async function reserveRuntimeLaunchMemory(
     } catch (error) {
       if ((error as { code?: string }).code !== 'SQLITE_BUSY' || now() >= deadline) throw error;
       contended = true;
-      if (cancelled()) throw new Error('Runtime launch admission was cancelled');
+      if (cancelled()) throw new Error('Runtime launch admission was cancelled', { cause: error });
       await wait(LAUNCH_MEMORY_RETRY_MS);
-      if (cancelled()) throw new Error('Runtime launch admission was cancelled');
+      if (cancelled()) throw new Error('Runtime launch admission was cancelled', { cause: error });
     }
   }
 }
