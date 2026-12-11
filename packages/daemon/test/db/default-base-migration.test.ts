@@ -83,6 +83,7 @@ it('clears every legacy repository default once while preserving settings and pl
       history_pending: 0,
       agent_model: null,
       agent_effort: null,
+      continue_pending: null,
     })),
   );
   expect(() => db.prepare("UPDATE sessions SET agent_mode = 'unknown'").run()).toThrow(/CHECK/);
