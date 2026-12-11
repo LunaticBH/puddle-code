@@ -287,8 +287,9 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    itself contained only has to be restarted. The waits that depend on these starts follow from
    them. The CLI waits 95 s for a supervisor to answer (the entry reading and two stalled starts,
    30 s before), the daemon waits 80 s for a runtime owner it started to come up (15 s and the entry
-   reading and one stalled start, 15 s before, 15 s still off Windows), the supervisor's owner start
-   answers within 90 s (60 s before, inside the daemon's 120 s bound on a supervisor's answer), the
+   reading and one stalled start, 15 s before, 15 s still off Windows), the daemon waits 90 s for
+   the supervisor's answer to an owner start (60 s before, below the supervisor's own 120 s bound
+   for answering a request, so the supervisor does not enforce the 90 s), the
    CLI waits 150 s for a daemon it started or installed (20 s and 60 s before), and the CLI's start
    helper runs for at most 200 s (120 s before). `icacls` and `whoami` now have 30 s (10 s before)
    and the boot read through `reg.exe` 30 s (3 s before). A longer wait cannot start a second

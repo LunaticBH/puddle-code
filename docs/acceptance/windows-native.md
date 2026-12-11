@@ -3813,8 +3813,11 @@ Grepped `listWindowsProcesses`, `windowsProcessTree` and `TerminalProcessReader`
 - The two polls, `sessions/terminal-agent-monitor.ts` (through `TerminalProcessReader` and
   `readProcessSnapshot`, every 3 s) and `ports/scanner.ts` (`listListenersWin32`): no deadline of
   their own, and each skips a round while its previous one is pending. A slow table now delays
-  that round's answer instead of failing it after 8 s. No UI waits on either: the agent icon and
-  the port list update when the round ends.
+  that round's answer instead of failing it after 8 s. The agent icon updates when its round ends.
+  The port scanner is not only a poll (corrected in the review fixes below):
+  `GET /api/sessions/:id/ports` awaits `scanner.scan`, which hands a pending scan to every caller,
+  so that request waits on a slow table for up to the start bound plus the query bound (38 s)
+  where it failed after 8 s before. The proxy's port check (`hasPort`) waits the same way.
 - The connector does not read the table.
 - Ran for part A on Windows (Node 24.14.1): `shared` `processes/windows-process-table` (16 passed,
   the real PowerShell worker included) and `daemon` `sessions/migration/windows-processes` (8).
@@ -3849,7 +3852,7 @@ Grepped `listWindowsProcesses`, `windowsProcessTree` and `TerminalProcessReader`
 | Entry job reading | `pty/entry-job.ts` | 5 s in all | 30 s start, then 5 s answer | the helper's start was seen at 9.0 s |
 | CLI waits for a supervisor | `shared/src/node/windows-supervisor-start.ts` `WINDOWS_SUPERVISOR_WAIT_MS` | 30 s | 95 s | the entry reading (35 s) and two stalled starts (its own node and the helper's) |
 | Daemon waits for an owner it started | `runtime/lifecycle/launcher.ts`, `runtimeReadyWaitMs` | 15 s | 80 s on Windows, 15 s elsewhere | 15 s and the entry reading and one stalled start |
-| Supervisor answers `start-runtime` | `runtime/lifecycle/windows.ts` `WINDOWS_RUNTIME_START_ANSWER_MS` | 60 s | 90 s | inside the daemon's 120 s bound on a supervisor's answer (`SUPERVISOR_ANSWER_MS`) |
+| Daemon waits for the supervisor's `start-runtime` answer | `runtime/lifecycle/windows.ts` `WINDOWS_RUNTIME_START_ANSWER_MS` | 60 s | 90 s | below the supervisor's own 120 s bound for answering a request (`supervision/windows/supervisor.ts` `SUPERVISOR_ANSWER_MS`) |
 | CLI waits for a daemon it installed | `cli/.../windows/install.ts` | 60 s | 150 s (`WINDOWS_DAEMON_READY_MS`) | the supervisor's ready step and the daemon's own start, each with stalls |
 | CLI waits for a daemon it upgraded | `cli/.../windows/upgrade.ts` | 60 s | 150 s | as above |
 | CLI waits for a daemon it started (launch, upgrade inspection, restore) | `cli/.../host/start.ts` `defaultStartWaitMs`, `connection/frontend.ts` | 20 s | 150 s on Windows when no wait is named, 20 s elsewhere | as above. A wait the caller names (a test seam) is kept |
@@ -3923,3 +3926,24 @@ Grepped `listWindowsProcesses`, `windowsProcessTree` and `TerminalProcessReader`
   first supervisor is still starting, were not exercised. The single-instance pipe that prevents a
   second serving supervisor is covered by its existing tests only.
 - Node 22.21.1, other Windows builds and machines without a resident antivirus were not tried.
+
+#### K8 review fixes (2026-12-11)
+
+An independent review of K8 (`e08ba703..282fc000`) reported two findings. Both held and both were
+documentation errors. No code changed.
+
+- The 90 s and 120 s `start-runtime` bounds were given to the wrong side. SPEC, decision 8 of
+  docs/windows.md and the table above said the supervisor answers `start-runtime` within 90 s. In
+  the code, 90 s (`WINDOWS_RUNTIME_START_ANSWER_MS`) is how long the daemon waits as the client, and
+  120 s (`SUPERVISOR_ANSWER_MS`) is the supervisor's own socket bound for answering. A supervisor
+  that answers after 100 s is inside its own bound while the daemon has already read the start as
+  `unavailable`. All three places now say the daemon waits 90 s, below the supervisor's 120 s.
+- The caller review said no UI waits on the port scanner. `GET /api/sessions/:id/ports` awaits
+  `scanner.scan`, and so does the proxy's `hasPort`, so both wait on a slow table for up to 38 s
+  (start plus query) where they failed after 8 s before. The note above is corrected. The route was
+  given no deadline of its own: the port chips are a background query that keeps its last result
+  while a request is pending, no dialog waits on it, and a short route deadline would answer "no
+  ports" for a port that is listening.
+- Gates after these fixes: `pnpm typecheck` and `pnpm lint` pass on Windows (Node 24.14.1) and on
+  Linux (Ubuntu 24.04 under WSL2). No test was added or run, since no code changed. The K8 gates
+  above still describe the code.
