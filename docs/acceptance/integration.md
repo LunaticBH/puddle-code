@@ -873,6 +873,15 @@ Not tested by the review fix: a guarded step started concurrently with the acqui
 
 Not tested: other Linux file systems or kernels with fine-grained (multigrain) timestamps, and macOS.
 
+#### K11 review fixes
+
+A review of `07cc7e6a` found two faults in the new wait. Both held against the code.
+
+- The wait and the assertion used `ctimeNs`, but the cache's fingerprint uses `ctimeMs`, a double that cannot hold steps under about 0.24 us near today's epoch. On NTFS, whose change time has 100 ns steps, a probe and a rewrite a few hundred nanoseconds after the cached stamp could move `ctimeNs` and leave `ctimeMs` equal, so the usage assertion could still fail. The wait now compares the probe's `ctimeMs` with the cached `ctimeMs`, and the test asserts that `dev`, `ino`, `size` and `mtimeMs` are unchanged and that `ctimeMs` moved: exactly the fields the cache compares. This cannot be made to fail on demand, because it needs the rewrite to land within one double step of the cached stamp, so there is no failing run to show.
+- The wait was bounded by 1000 tries of `setTimeout(1)`, which on Windows timers can take about 16 s and would hit the test's 5 s timeout before its own message. It is now bounded by 2 s of elapsed time and fails with "the file system change time did not advance within 2 s".
+
+Runs after the fixes: Linux, the file alone 20 of 20 passed. Windows, the file alone (it is on the daemon gate list) 5 of 5 passed. Only this test file changed, and no other test imports it. Typecheck and lint pass on both.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.

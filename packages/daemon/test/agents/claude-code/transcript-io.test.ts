@@ -64,21 +64,26 @@ const row = (tokens: number, text = 'synthetic') =>
   }) + '\n';
 
 /**
- * Wait until the file system stamps change times later than `ctimeNs`. Linux
- * stamps ctime from a coarse clock (4 ms ticks at HZ=250), so a rewrite in the
- * same tick as the cached observation leaves every stat field unchanged and no
- * stat-based identity can see it. A probe file outside the transcript tree shows
- * when the clock has moved on: bounded, with no fixed sleep.
+ * Wait until the file system stamps change times whose `ctimeMs` is later than
+ * the cached one. Linux stamps ctime from a coarse clock (4 ms ticks at HZ=250),
+ * so a rewrite in the same tick as the cached observation leaves every stat
+ * field unchanged and no stat-based identity can see it. The usage cache keys on
+ * `ctimeMs`, a double that cannot hold steps under about 0.24 us near today's
+ * epoch, so a finer NTFS step can move `ctimeNs` and still leave `ctimeMs`
+ * equal: compare the field the cache compares. A probe file outside the
+ * transcript tree shows when the clock has moved on. The wait is bounded by
+ * elapsed time, well inside the test timeout, with no fixed sleep.
  */
-async function changeClockPassed(dir: string, ctimeNs: bigint) {
+async function changeClockPassed(dir: string, ctimeMs: number) {
   const probe = join(dir, 'change-clock-probe');
+  const deadline = Date.now() + 2000;
   try {
-    for (let attempt = 0; attempt < 1000; attempt++) {
+    for (let attempt = 0; Date.now() < deadline; attempt++) {
       await writeFile(probe, String(attempt));
-      if ((await stat(probe, { bigint: true })).ctimeNs > ctimeNs) return;
+      if ((await stat(probe)).ctimeMs > ctimeMs) return;
       await new Promise((resolve) => setTimeout(resolve, 1));
     }
-    throw new Error('the file system change time did not advance');
+    throw new Error('the file system change time did not advance within 2 s');
   } finally {
     await rm(probe, { force: true });
   }
@@ -149,18 +154,20 @@ it('invalidates replacement, same-size rewrite, truncation, append and deleted-f
   await utimes(replacement, before.atime, before.mtime);
   await rename(replacement, f.file);
   expect(await claudeUsage(f.home)).toMatchObject({ input_tokens: 9 });
-  const cached = await stat(f.file, { bigint: true });
-  await changeClockPassed(f.home, cached.ctimeNs);
+  const cached = await stat(f.file);
+  await changeClockPassed(f.home, cached.ctimeMs);
   await writeFile(f.file, row(5));
   await utimes(f.file, before.atime, before.mtime);
-  // A same-size rewrite with its mtime restored: only the change time can show it.
-  const rewritten = await stat(f.file, { bigint: true });
-  expect([rewritten.ino, rewritten.size, rewritten.mtimeNs]).toEqual([
+  // A same-size rewrite with its mtime restored: only the change time can show
+  // it, and it must show in the very field the cache's fingerprint uses.
+  const rewritten = await stat(f.file);
+  expect([rewritten.dev, rewritten.ino, rewritten.size, rewritten.mtimeMs]).toEqual([
+    cached.dev,
     cached.ino,
     cached.size,
-    cached.mtimeNs,
+    cached.mtimeMs,
   ]);
-  expect(rewritten.ctimeNs).toBeGreaterThan(cached.ctimeNs);
+  expect(rewritten.ctimeMs).toBeGreaterThan(cached.ctimeMs);
   expect(await claudeUsage(f.home)).toMatchObject({ input_tokens: 5 });
   await appendFile(f.file, row(2).slice(0, -5));
   expect(await claudeUsage(f.home)).toMatchObject({ input_tokens: 5, message_count: 1 });
