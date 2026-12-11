@@ -63,6 +63,27 @@ const row = (tokens: number, text = 'synthetic') =>
     message: { content: text, usage: { input_tokens: tokens, output_tokens: 2 } },
   }) + '\n';
 
+/**
+ * Wait until the file system stamps change times later than `ctimeNs`. Linux
+ * stamps ctime from a coarse clock (4 ms ticks at HZ=250), so a rewrite in the
+ * same tick as the cached observation leaves every stat field unchanged and no
+ * stat-based identity can see it. A probe file outside the transcript tree shows
+ * when the clock has moved on: bounded, with no fixed sleep.
+ */
+async function changeClockPassed(dir: string, ctimeNs: bigint) {
+  const probe = join(dir, 'change-clock-probe');
+  try {
+    for (let attempt = 0; attempt < 1000; attempt++) {
+      await writeFile(probe, String(attempt));
+      if ((await stat(probe, { bigint: true })).ctimeNs > ctimeNs) return;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    throw new Error('the file system change time did not advance');
+  } finally {
+    await rm(probe, { force: true });
+  }
+}
+
 it('bounds cwd discovery to prefixes and preserves canonical cwd/newest-match selection', async () => {
   const f = await fixture();
   const worktree = join(f.home, 'worktree');
@@ -128,8 +149,18 @@ it('invalidates replacement, same-size rewrite, truncation, append and deleted-f
   await utimes(replacement, before.atime, before.mtime);
   await rename(replacement, f.file);
   expect(await claudeUsage(f.home)).toMatchObject({ input_tokens: 9 });
+  const cached = await stat(f.file, { bigint: true });
+  await changeClockPassed(f.home, cached.ctimeNs);
   await writeFile(f.file, row(5));
   await utimes(f.file, before.atime, before.mtime);
+  // A same-size rewrite with its mtime restored: only the change time can show it.
+  const rewritten = await stat(f.file, { bigint: true });
+  expect([rewritten.ino, rewritten.size, rewritten.mtimeNs]).toEqual([
+    cached.ino,
+    cached.size,
+    cached.mtimeNs,
+  ]);
+  expect(rewritten.ctimeNs).toBeGreaterThan(cached.ctimeNs);
   expect(await claudeUsage(f.home)).toMatchObject({ input_tokens: 5 });
   await appendFile(f.file, row(2).slice(0, -5));
   expect(await claudeUsage(f.home)).toMatchObject({ input_tokens: 5, message_count: 1 });

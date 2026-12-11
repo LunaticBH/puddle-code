@@ -859,6 +859,20 @@ Gates after the fix:
 
 Not tested by the review fix: a guarded step started concurrently with the acquisition in product code, since none exists. The whole daemon project in shards after this fix.
 
+### K11: the usage cache test and a coarse change clock
+
+**The fault.** `agents/claude-code/transcript-io.test.ts`, "invalidates replacement, same-size rewrite, truncation, append and deleted-file observations", failed on Linux at its same-size rewrite step: usage stayed 9 instead of 5. Test and code are upstream's (`d68d577c`).
+
+**Cause, by evidence.** The usage cache keys each file on `dev:ino:size:mtimeMs:ctimeMs`. Temporary logging (removed) recorded every one of those fields, in nanoseconds, after the cached read and after the rewrite with its mtime restored. Ten runs alone on Linux at `e8895bda`: 6 failed. In each failing run all five fields were identical before and after. In each passing run only ctime differed, by about 4 ms. A probe rewriting a file in a tight loop showed WSL2's ext4 (kernel 6.6.87.2, `CONFIG_HZ=250`) stamping ctime in steps of 4.159 ms, with 158 rewrites sharing a stamp. The evidence file's guess is confirmed: when the rename that the cache observed and the later rewrite fall in one tick of the kernel's coarse clock, no stat field can tell them apart.
+
+**Decision: the test.** ctime is the strongest identity stat offers, and only the kernel sets it. Seeing a same-size, mtime-restored rewrite inside one tick would need a content hash of every transcript on every poll, which CLAUDE.md's bounded, reuse-unchanged discovery forbids. Claude transcripts are append-only, and any later append changes the size, so a wrong figure cannot outlive the next write. The product is unchanged and so is the CHANGELOG.
+
+**The fix.** Before the rewrite the test waits until a probe file outside the transcript tree is stamped later than the cached ctime (at most 1000 one-millisecond steps, failing loudly past that, no fixed sleep). It then asserts that the rewrite kept inode, size and mtime and moved only ctime, before asserting the new usage. The assertion is stronger than before and no longer depends on timing.
+
+**Runs.** Linux, file alone after the fix: 21 of 21 passed (one sync run and 20 in a row). Windows: NTFS ChangeTime reaches Node as `ctime` in 100 ns units, and the same probe saw no two rewrites share a stamp (steps of 1 to 3 ms). The file passed alone 11 of 11 on Windows, was not on the Windows gate list before and is now. Only this test file changed, so no other test imports it. Typecheck and lint pass on both.
+
+Not tested: other Linux file systems or kernels with fine-grained (multigrain) timestamps, and macOS.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
