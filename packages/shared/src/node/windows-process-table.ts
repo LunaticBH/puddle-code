@@ -14,6 +14,18 @@ import { system32Path } from './environment.js';
  * first call, which starts the worker, takes 400-470 ms; warm calls take
  * 75-110 ms. Concurrent calls share one query, results are reused for
  * 250 ms, and an idle worker exits after 30 s.
+ *
+ * Starting the worker and answering a query have separate bounds. Measured
+ * on 2026-12-10 on a Windows 11 build 26300 machine with 32 logical cores:
+ * on a quiet machine PowerShell wrote its first output 467 to 542 ms after
+ * it was started and a first query took 620 to 720 ms more. While tests
+ * wrote and ran newly built executables beside it, starting any programme
+ * sometimes stalled (cmd.exe up to 5.1 s, PowerShell's first output up to
+ * 16.2 s), while the query itself never took longer and a worker that was
+ * already running never took more than 1.5 s. The cause of the stall is not
+ * established. So the worker writes a ready line once its setup has run,
+ * and a query's bound counts only from the moment it was written to a ready
+ * worker.
  */
 
 export interface WindowsProcess {
@@ -35,13 +47,37 @@ export interface WindowsProcess {
   readonly executablePath?: string | null;
 }
 
+/**
+ * How long a new worker may take to write its ready line, after which it is
+ * stopped and the next call starts another. Starting a programme on Windows
+ * was seen to stall for up to 16.2 s (see above), so this allows such a
+ * stall with margin. It is spent only while a worker starts: no worker is
+ * started ahead of a query, nor kept for longer than before.
+ */
+export const WINDOWS_PROCESS_TABLE_START_MS = 30_000;
+
+/**
+ * How long one query to a ready worker may take, counted from the moment it
+ * was written, after which the worker is replaced. A first query took at
+ * most 720 ms and a running worker at most 1.5 s in the measurements above.
+ */
+export const WINDOWS_PROCESS_TABLE_QUERY_MS = 8_000;
+
 export interface WindowsProcessTableOptions {
   /** The worker to run; Windows PowerShell 5.1 by default. Tests substitute a fake. */
   worker?: { file: string; args: readonly string[] };
   /** How long a result is reused; 250 ms by default. */
   cacheMs?: number;
-  /** Per-query bound, after which the worker is replaced; 8 s by default. */
+  /**
+   * Bound on one query, counted from when it was written to a ready worker,
+   * after which the worker is replaced; WINDOWS_PROCESS_TABLE_QUERY_MS by default.
+   */
   timeoutMs?: number;
+  /**
+   * Bound on a new worker's start, up to its ready line, after which it is
+   * stopped and replaced on the next call; WINDOWS_PROCESS_TABLE_START_MS by default.
+   */
+  startTimeoutMs?: number;
   /** Idle time before the worker exits; 30 s by default. */
   idleMs?: number;
   /** Bound on one answer; 16 MiB by default. */
@@ -58,9 +94,22 @@ const POWERSHELL_ARGS = [
   '-',
 ];
 
-const SETUP =
-  "$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'; " +
-  '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false\n';
+/**
+ * The worker's setup, then its ready line. The marker carries the worker's
+ * random token and is assembled from parts, so its text never appears in
+ * what the worker is sent and nothing else can be taken for it.
+ */
+function setup(token: string): string {
+  return (
+    "$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'; " +
+    '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; ' +
+    `[Console]::Out.Write('__PUDDLE_PROCESS_TABLE_READY_' + '${token}' + '__' + [char]10); ` +
+    '[Console]::Out.Flush()\n'
+  );
+}
+
+/** The ready line a worker with `token` writes once its setup has run. */
+const readyLine = (token: string) => `__PUDDLE_PROCESS_TABLE_READY_${token}__\n`;
 
 /** One line: compact JSON (or `{"error": …}`), then a newline, the marker and a newline. */
 function query(marker: string): string {
@@ -102,13 +151,17 @@ export class WindowsProcessTable {
         args: POWERSHELL_ARGS,
       },
       cacheMs: options.cacheMs ?? 250,
-      timeoutMs: options.timeoutMs ?? 8_000,
+      timeoutMs: options.timeoutMs ?? WINDOWS_PROCESS_TABLE_QUERY_MS,
+      startTimeoutMs: options.startTimeoutMs ?? WINDOWS_PROCESS_TABLE_START_MS,
       idleMs: options.idleMs ?? 30_000,
       maxOutputBytes: options.maxOutputBytes ?? 16 * 1024 * 1024,
     };
   }
 
-  /** Every process, as one snapshot. Rejects when the query fails or times out. */
+  /**
+   * Every process, as one snapshot. Rejects when the worker does not start
+   * in time, or the query fails or times out.
+   */
   async list(options: WindowsProcessListOptions = {}): Promise<WindowsProcess[]> {
     const since = performance.now();
     for (;;) {
@@ -161,7 +214,7 @@ export class WindowsProcessTable {
   }
 
   private start(): TableWorker {
-    const worker = new TableWorker(this.options.worker, () => {
+    const worker = new TableWorker(this.options.worker, this.options.startTimeoutMs, () => {
       if (this.worker === worker) this.worker = null;
     });
     this.worker = worker;
@@ -359,6 +412,10 @@ export function windowsDescendantsOf(
 }
 
 interface PendingQuery {
+  /** Written to the worker: false while it waits for the worker to be ready. */
+  sent: boolean;
+  timeoutMs: number;
+  marker: string;
   end: string;
   text: string;
   bytes: number;
@@ -369,8 +426,11 @@ interface PendingQuery {
 
 /**
  * The worker process. Its handles hold the event loop only while a query is
- * outstanding, so an idle worker never keeps the host process alive; when
- * the host exits, PowerShell reads end-of-file on stdin and exits too.
+ * outstanding, including one waiting for the worker to be ready, so an idle
+ * worker never keeps the host process alive; when the host exits,
+ * PowerShell reads end-of-file on stdin and exits too. A query is written
+ * only once the worker has written its ready line, and its bound counts from
+ * then; the start has its own bound.
  */
 class TableWorker {
   dead = false;
@@ -379,9 +439,16 @@ class TableWorker {
   private sequence = 0;
   private stderr = '';
   private pending: PendingQuery | null = null;
+  private ready = false;
+  /** What the worker wrote before its ready line, its tail only. */
+  private startup = '';
+  private readonly startupDecoder = new StringDecoder('utf8');
+  private startTimer: NodeJS.Timeout | null;
+  private queryTimer: NodeJS.Timeout | null = null;
 
   constructor(
     spec: { file: string; args: readonly string[] },
+    private readonly startTimeoutMs: number,
     private readonly onExit: () => void,
   ) {
     this.child = spawn(spec.file, [...spec.args], {
@@ -397,7 +464,8 @@ class TableWorker {
     });
     this.child.on('error', (err) => this.exited(err.message));
     this.child.on('exit', (code) => this.exited(`exit code ${code}`));
-    this.child.stdin!.write(SETUP);
+    this.startTimer = setTimeout(() => this.startFailed(), startTimeoutMs);
+    this.child.stdin!.write(setup(this.token));
     this.reference(false);
   }
 
@@ -406,18 +474,18 @@ class TableWorker {
     if (this.pending) return Promise.reject(new Error('The process table worker is busy'));
     const marker = `__PUDDLE_PROCESS_TABLE_END_${this.token}_${++this.sequence}__`;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending?.settle(new Error(`The process table query timed out after ${timeoutMs} ms`));
-        this.stop();
-      }, timeoutMs);
       this.pending = {
+        sent: false,
+        timeoutMs,
+        marker,
         end: `\n${marker}\n`,
         text: '',
         bytes: 0,
         maxBytes,
         decoder: new StringDecoder('utf8'),
         settle: (error, body) => {
-          clearTimeout(timer);
+          if (this.queryTimer) clearTimeout(this.queryTimer);
+          this.queryTimer = null;
           this.pending = null;
           this.reference(false);
           if (error) reject(error);
@@ -425,7 +493,7 @@ class TableWorker {
         },
       };
       this.reference(true);
-      this.child.stdin!.write(query(marker));
+      if (this.ready) this.send();
     });
   }
 
@@ -434,9 +502,53 @@ class TableWorker {
     this.exited('stopped');
   }
 
-  private receive(chunk: Buffer): void {
+  /** Writes the waiting query to the ready worker; its bound starts now. */
+  private send(): void {
     const pending = this.pending;
-    if (!pending) return; // nothing is expected between queries
+    if (!pending || pending.sent) return;
+    pending.sent = true;
+    this.queryTimer = setTimeout(() => {
+      this.pending?.settle(
+        new Error(`The process table query timed out after ${pending.timeoutMs} ms`),
+      );
+      this.stop();
+    }, pending.timeoutMs);
+    this.child.stdin!.write(query(pending.marker));
+  }
+
+  private startFailed(): void {
+    this.startTimer = null;
+    if (this.ready || this.dead) return;
+    const detail = this.stderr.trim();
+    this.pending?.settle(
+      new Error(
+        `The process table worker did not start within ${this.startTimeoutMs} ms` +
+          (detail ? `: ${detail}` : ''),
+      ),
+    );
+    this.stop();
+  }
+
+  private receive(chunk: Buffer): void {
+    if (!this.ready) {
+      const line = readyLine(this.token);
+      // The line may straddle chunks: search from just before the new text.
+      const from = Math.max(0, this.startup.length - line.length);
+      this.startup += this.startupDecoder.write(chunk);
+      if (this.startup.indexOf(line, from) === -1) {
+        this.startup = this.startup.slice(-2 * line.length);
+        return;
+      }
+      // Nothing else is expected before the first query is written.
+      this.ready = true;
+      this.startup = '';
+      if (this.startTimer) clearTimeout(this.startTimer);
+      this.startTimer = null;
+      this.send();
+      return;
+    }
+    const pending = this.pending;
+    if (!pending?.sent) return; // nothing is expected between queries
     pending.bytes += chunk.length;
     if (pending.bytes > pending.maxBytes) {
       pending.settle(new Error(`The process table answer exceeded ${pending.maxBytes} bytes`));
@@ -453,6 +565,8 @@ class TableWorker {
   private exited(reason: string): void {
     if (this.dead) return;
     this.dead = true;
+    if (this.startTimer) clearTimeout(this.startTimer);
+    this.startTimer = null;
     this.reference(false);
     const detail = this.stderr.trim();
     this.pending?.settle(
@@ -461,12 +575,18 @@ class TableWorker {
     this.onExit();
   }
 
+  /**
+   * The child and its pipes, and the start bound while a query waits for the
+   * worker to be ready: held only while a query is outstanding.
+   */
   private reference(on: boolean): void {
     const handles = [this.child, this.child.stdin, this.child.stdout, this.child.stderr];
     for (const handle of handles as Array<{ ref?: () => void; unref?: () => void } | null>) {
       if (on) handle?.ref?.();
       else handle?.unref?.();
     }
+    if (on && !this.ready) this.startTimer?.ref();
+    else this.startTimer?.unref();
   }
 }
 

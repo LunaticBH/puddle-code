@@ -11,13 +11,17 @@ import {
 
 /**
  * A stand-in for the PowerShell worker that speaks the same protocol: it
- * answers each query line carrying an end marker. The first row's pid counts
- * queries and its ppid is the worker's own pid, so tests can see coalescing,
- * caching and restarts.
+ * writes the ready line its setup line asks for, then answers each query
+ * line carrying an end marker. The first row's pid counts queries and its
+ * ppid is the worker's own pid, so tests can see coalescing, caching and
+ * restarts. A stalled start is played by reading nothing for `startMs`
+ * (`never-ready-once`: for ever, in the first worker only): what the table
+ * writes meanwhile waits in the pipe, as it would for a PowerShell that has
+ * not yet started.
  */
 const FAKE_WORKER = `
 const { existsSync, writeFileSync } = require('node:fs');
-const [mode, flag] = process.argv.slice(2);
+const [mode, flag, startMs] = process.argv.slice(2);
 let queries = 0;
 let buffer = '';
 const once = () => {
@@ -26,16 +30,21 @@ const once = () => {
   return true;
 };
 process.stdin.setEncoding('utf8');
-process.stdin.on('data', (data) => {
-  buffer += data;
-  let end;
-  while ((end = buffer.indexOf('\\n')) !== -1) {
-    const line = buffer.slice(0, end);
-    buffer = buffer.slice(end + 1);
-    const marker = /'(__PUDDLE_PROCESS_TABLE_END_[0-9a-f]+_\\d+__)'/.exec(line);
-    if (marker) answer(marker[1]);
-  }
-});
+const read = () =>
+  process.stdin.on('data', (data) => {
+    buffer += data;
+    let end;
+    while ((end = buffer.indexOf('\\n')) !== -1) {
+      const line = buffer.slice(0, end);
+      buffer = buffer.slice(end + 1);
+      const ready = /'__PUDDLE_PROCESS_TABLE_READY_' \\+ '([0-9a-f]+)' \\+ '__'/.exec(line);
+      if (ready) process.stdout.write('__PUDDLE_PROCESS_TABLE_READY_' + ready[1] + '__\\n');
+      const marker = /'(__PUDDLE_PROCESS_TABLE_END_[0-9a-f]+_\\d+__)'/.exec(line);
+      if (marker) answer(marker[1]);
+    }
+  });
+if (mode === 'never-ready-once' && once()) setInterval(() => {}, 1000);
+else setTimeout(read, Number(startMs ?? 0));
 function answer(marker) {
   queries++;
   if (mode === 'hang' || (mode === 'hang-once' && once())) return;
@@ -67,10 +76,13 @@ afterEach(() => {
 });
 afterAll(() => rmSync(fixtures, { recursive: true, force: true }));
 
-function fake(mode: string, options: Omit<WindowsProcessTableOptions, 'worker'> = {}) {
+function fake(mode: string, options: Omit<WindowsProcessTableOptions, 'worker'> = {}, startMs = 0) {
   const flag = join(fixtures, `${mode}-${Math.random().toString(16).slice(2)}`);
   const table = new WindowsProcessTable({
-    worker: { file: process.execPath, args: [join(fixtures, 'worker.cjs'), mode, flag] },
+    worker: {
+      file: process.execPath,
+      args: [join(fixtures, 'worker.cjs'), mode, flag, String(startMs)],
+    },
     ...options,
   });
   tables.push(table);
@@ -139,6 +151,54 @@ describe('Windows process table protocol', () => {
     await expect(table.list()).rejects.toThrow(/timed out after 300 ms/);
     const [first] = await table.list();
     expect(first?.pid).toBe(1); // a fresh worker's first query
+  });
+
+  it('bounds a query from when it reached a ready worker, not from the start', async () => {
+    // The start stalls for longer than the query bound; the query still answers.
+    const { table } = fake('ok', { timeoutMs: 150, startTimeoutMs: 5_000 }, 400);
+    const before = process.getActiveResourcesInfo().filter((kind) => kind === 'ProcessWrap');
+    const started = performance.now();
+    const pending = table.list();
+    await delay(100);
+    // Still starting, with a request waiting: the worker holds the event loop.
+    expect(process.getActiveResourcesInfo().filter((kind) => kind === 'ProcessWrap').length).toBe(
+      before.length + 1,
+    );
+    const [first] = await pending;
+    expect(performance.now() - started).toBeGreaterThanOrEqual(380);
+    expect(first?.pid).toBe(1);
+    expect(process.getActiveResourcesInfo().filter((kind) => kind === 'ProcessWrap')).toEqual(
+      before,
+    );
+  });
+
+  it('gives callers waiting behind a starting worker the one answer', async () => {
+    const { table } = fake('ok', { timeoutMs: 150, startTimeoutMs: 5_000 }, 300);
+    const first = table.list();
+    await delay(50);
+    const all = await Promise.all([first, table.list(), table.list()]);
+    expect(all.map((processes) => processes[0]?.pid)).toEqual([1, 1, 1]);
+  });
+
+  it('stops a worker that does not start in time and starts another on the next call', async () => {
+    const { table } = fake('never-ready-once', { timeoutMs: 5_000, startTimeoutMs: 300 });
+    const started = performance.now();
+    await expect(table.list()).rejects.toThrow(
+      /^The process table worker did not start within 300 ms$/,
+    );
+    const took = performance.now() - started;
+    expect(took).toBeGreaterThanOrEqual(280);
+    expect(took).toBeLessThan(4_000);
+    const [first] = await table.list();
+    expect(first?.pid).toBe(1); // a fresh worker's first query
+  });
+
+  it('still bounds a query that hangs on a worker that started slowly', async () => {
+    const { table } = fake('hang-once', { timeoutMs: 300, startTimeoutMs: 5_000 }, 200);
+    const started = performance.now();
+    await expect(table.list()).rejects.toThrow(/^The process table query timed out after 300 ms$/);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(480);
+    expect((await table.list())[0]?.pid).toBe(1);
   });
 
   it('restarts after the worker dies', async () => {

@@ -263,6 +263,21 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    before it starts any ordinary child and every later check uses that reading
    (`pty/entry-job.ts`): the supervisor before its pipe, its helper and re-adoption, an owner before
    its boot read (`reg.exe`). A check that finds no reading taken treats the job as unknown.
+   **Starting a programme can stall.** Measured on 2026-12-10 and 2026-12-11 on a Windows 11 build
+   26300 machine (32 logical cores, a resident antivirus, Node 24.14.1): on a quiet machine
+   `cmd.exe /c exit` took 83 to 117 ms, the ConPTY helper's `job` verb 114 to 146 ms and
+   PowerShell's first output 467 to 542 ms. While tests wrote and ran executables that did not
+   exist a moment before, the same starts took up to 5070 ms, 9016 ms and 16194 ms, in 17 of 28
+   rounds at least one start took longer than 2.4 s, and a query to a PowerShell that had started
+   never took longer than before (590 to 710 ms for the first). An install or an upgrade writes new
+   executables, so a first start after one is where this is likeliest. The cause is not
+   established. So the process table worker writes a ready line (carrying its random token) once
+   its setup has run, its start has its own bound of 30 s, and a query's 8 s bound counts from the
+   moment the query was written to a ready worker. A call made while the worker starts waits for
+   it, and a worker that does not start in time is stopped and replaced on the next call, as a
+   timed-out one is. Nothing starts the worker ahead of a query or keeps it longer than its 30 s
+   idle exit. The switch's process check allows the start bound, the query bound twice and a
+   second (47 s), so a slow but working table never stops an automatic switch.
 9. **Executables.** Lookup honours `PATHEXT` and uses absolute `PATH` entries only: a bare name is
    never looked up in the working directory, and one missing from `PATH` is refused rather than
    spawned. A relative path with a directory part names a file in the command's working directory.

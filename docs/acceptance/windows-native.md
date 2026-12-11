@@ -3748,3 +3748,75 @@ under S4-10, S4-11 and S4-12 remain.
 - Not checked: a real session started under the fixed supervisor (the real-account run is the
   first), a supervisor started by its logon task or through WMI by the launcher, Node 22.21.1,
   and a home under the user profile (the scratch home is under the temporary directory).
+
+### K8 Start-up bounds that survive a stalled process start (2026-12-11)
+
+- What was wrong: `daemon/test/notebooks/kernel-windows-tree.test.ts` failed about one run in
+  three with `The process table query timed out after 8000 ms`, and the same error once ended the
+  `windows-upgrade` e2e file. A temporary diagnostic (not committed) showed a new worker on its
+  first query that had written nothing at all in 8 s. Timing each phase on this machine
+  (Windows 11 build 26300, 32 logical cores, a resident antivirus, Node 24.14.1) showed that the
+  START of a programme sometimes stalls, whichever programme it is, while a query to a worker that
+  has started never slowed:
+
+  | | `cmd.exe /c exit` | the shipped .NET helper, `job` verb | PowerShell first output | then the first query | then a second query |
+  |---|---|---|---|---|---|
+  | quiet, 12 rounds | 83 to 117 ms | 114 to 146 ms | 467 to 542 ms | +620 to 720 ms | +290 to 310 ms |
+  | beside the test, 28 rounds | up to 5070 ms | up to 9016 ms | up to 16194 ms | +590 to 710 ms | +280 to 330 ms |
+
+  Beside the test, 17 of 28 rounds had at least one start slower than 2.4 s. A watcher that kept
+  one worker running for 14 minutes never saw an answer slower than 1.5 s. One that started a new
+  worker for every query saw 4 to 18.7 s again and again. The stalls came while tests wrote and
+  ran executables that did not exist a moment before, which an install or an upgrade also does.
+  The cause is not established (an antivirus scan of a new executable is a candidate only).
+
+#### Part A: the process table worker
+
+- Built: the worker writes a ready line once its setup has run. The line carries the worker's
+  random token, assembled in PowerShell from parts so its text never appears in what the worker
+  is sent. A query is written only to a ready worker and its bound (8 s,
+  `WINDOWS_PROCESS_TABLE_QUERY_MS`) counts from then. The start has its own bound (30 s,
+  `WINDOWS_PROCESS_TABLE_START_MS`, option `startTimeoutMs`). A call made while the worker starts
+  waits for it, then sends. The errors say `did not start within N ms` (with the stderr tail) or
+  `query timed out after N ms`, and a worker that did not start is stopped and replaced on the next
+  call. One query at a time, `fresh`, the 250 ms reuse, the 30 s idle exit and `maxOutputBytes`
+  are unchanged. The worker's handles, and now its start bound, hold the event loop only while a
+  query is outstanding, one waiting for the start included. No worker is started ahead of a query.
+  Both bounds are exported from `@puddle/shared/node/platform`. The switch's process check
+  (`sessions/migration/windows-processes.ts`) now bounds its read at the start bound plus twice the
+  query bound plus a second (47 s, was 17 s), from those constants instead of a private copy.
+- Failing first, on Windows: against the old worker the four new protocol tests failed, three with
+  `The process table query timed out after 150 ms` or the slow start counted against the query
+  bound (376 ms measured against the 480 ms a correct bound needs), and the start-bound one with
+  no start error at all (it waited out the query bound). The read-bound test failed with
+  `did not answer within 17000 ms`, and the slow-start read was refused at 17000 ms.
+- `windowsProcessOwnerSid` (one PowerShell per call, 30 s) is left as it is.
+
+#### Callers of the table with a deadline of their own
+
+Grepped `listWindowsProcesses`, `windowsProcessTree` and `TerminalProcessReader` across
+`packages/daemon/src`, `packages/cli/src`, `packages/connector/src` and `packages/shared/src`.
+
+- `sessions/migration/windows-processes.ts`: 17 s, now 47 s (above). Its callers are the account
+  switch's review dialog (opened at once in its pending state, so a slow table shows as a longer
+  pending review, not a slower dialog) and the one check per ended limited turn.
+- `agents/claude-code/jobs/launch.ts`: its 3 s and 5 s deadlines bound Claude's own job daemon,
+  not the table. No change.
+- `notebooks/kernel-bridge.ts`, `agents/codex/lifecycle/stop.ts`, `pty/console-reap.ts`,
+  `pty/own-console.ts`, `shared/src/node/processes.ts`, the supervisor's owner start and
+  re-adoption (`supervision/windows/owners.ts`), its daemon and connector services
+  (`daemon.ts`, `connector.ts`), the Windows shutdown and removal seams, `stopWindowsSupervisor`,
+  the CLI's `registry.ts` (`puddle list` and `kill`) and `transport/tunnel.ts`: no deadline of
+  their own around the table. They used to fail after 8 s when a new worker stalled and now wait
+  for it, up to the start bound plus the query bound. A daemon shutdown's stops still share their
+  one overall bound.
+- The two polls, `sessions/terminal-agent-monitor.ts` (through `TerminalProcessReader` and
+  `readProcessSnapshot`, every 3 s) and `ports/scanner.ts` (`listListenersWin32`): no deadline of
+  their own, and each skips a round while its previous one is pending. A slow table now delays
+  that round's answer instead of failing it after 8 s. No UI waits on either: the agent icon and
+  the port list update when the round ends.
+- The connector does not read the table.
+- Ran for part A on Windows (Node 24.14.1): `shared` `processes/windows-process-table` (16 passed,
+  the real PowerShell worker included) and `daemon` `sessions/migration/windows-processes` (8).
+  `pnpm typecheck` and `pnpm lint` pass. On Linux (Ubuntu 24.04 under WSL2): the process table
+  file with `platform/windows-supervisor-start` (35 passed, 3 skipped) and `windows-processes` (8).

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { WindowsProcess } from '@puddle/shared/node/platform';
+import {
+  WINDOWS_PROCESS_TABLE_QUERY_MS,
+  WINDOWS_PROCESS_TABLE_START_MS,
+  type WindowsProcess,
+} from '@puddle/shared/node/platform';
 import {
   WINDOWS_READ_TIMEOUT_MS,
   readWindowsProcessTable,
@@ -130,12 +134,35 @@ describe('readWindowsProcessTable', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const list = vi.fn(() => new Promise<WindowsProcess[]>(() => {}));
     const read = readWindowsProcessTable({ list });
-    const outcome = expect(read).rejects.toThrow(/did not answer within 17000 ms/);
+    const outcome = expect(read).rejects.toThrow(/did not answer within 47000 ms/);
     await vi.advanceTimersByTimeAsync(WINDOWS_READ_TIMEOUT_MS - 1);
     await vi.advanceTimersByTimeAsync(1);
     await outcome;
-    // The worker's own 8 s bound twice, for an earlier query and this one, and a second.
-    expect(WINDOWS_READ_TIMEOUT_MS).toBe(17_000);
+    // The worker's start bound, its query bound twice (an earlier query and
+    // this one), and a second: the table's own exported bounds.
+    expect(WINDOWS_READ_TIMEOUT_MS).toBe(
+      WINDOWS_PROCESS_TABLE_START_MS + 2 * WINDOWS_PROCESS_TABLE_QUERY_MS + 1_000,
+    );
+    expect(WINDOWS_READ_TIMEOUT_MS).toBe(47_000);
+  });
+
+  it('does not refuse a read whose worker started slowly behind another query', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // A port scan started the worker, which took its whole start bound and
+    // query bound; this fresh read then had its own query.
+    const answeredAt = WINDOWS_PROCESS_TABLE_START_MS + 2 * WINDOWS_PROCESS_TABLE_QUERY_MS + 500;
+    const list = vi.fn(
+      () =>
+        new Promise<WindowsProcess[]>((resolve) =>
+          setTimeout(
+            () => resolve([windowsProcess(30, 1, 'node.exe', 'node a.js', NOW - 5_000)]),
+            answeredAt,
+          ),
+        ),
+    );
+    const read = readWindowsProcessTable({ list, now: () => NOW });
+    await vi.advanceTimersByTimeAsync(answeredAt);
+    expect((await read).get(30)).toMatchObject({ elapsed: 5 });
   });
 
   it("does not refuse a read that waited behind another caller's slow query", async () => {

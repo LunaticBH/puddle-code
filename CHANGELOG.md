@@ -206,6 +206,7 @@ Past releases: see docs/changelogs/.
 - Stop showing a failed account switch as "Continued on" in the chat: its marker keeps the move but no longer folds in a continue message the other account wrote before it ended, so that message shows as sent with no reply after it.
 - Keep a chat shown as moving to another account while Puddle starts it once more without its stored model or effort, instead of showing it stopped with Resume in the middle of the switch. The chat stops showing the move once that start is ready, fails or has run for two minutes.
 - On Windows hosts, let the resident supervisor start sessions again. It read its job only after starting a child of its own, after which it read as in a job (seen with Node 24), so it reported itself contained and every agent and terminal session was refused. The supervisor, and a runtime that runs without one, now read the job they were started in before they start anything.
+- On Windows hosts, stop failing a process check (and with it an automatic account switch) when Windows is slow to start the hidden PowerShell that reads the process table: its start now has its own 30 s bound and each query keeps its 8 s.
 
 ### Runtime
 

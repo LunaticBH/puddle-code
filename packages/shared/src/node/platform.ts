@@ -59,6 +59,8 @@ export {
   windowsDescendantsOf,
   windowsProcessOwnerSid,
   windowsProcessTree,
+  WINDOWS_PROCESS_TABLE_QUERY_MS,
+  WINDOWS_PROCESS_TABLE_START_MS,
   WindowsProcessTable,
   type ProcessTreeRoot,
   type WindowsProcess,

@@ -1,5 +1,7 @@
 import {
   listWindowsProcesses,
+  WINDOWS_PROCESS_TABLE_QUERY_MS,
+  WINDOWS_PROCESS_TABLE_START_MS,
   type WindowsProcess,
   type WindowsProcessListOptions,
 } from '@puddle/shared/node/platform';
@@ -19,17 +21,17 @@ import type { ProcessRow } from './preflight.js';
  * callers.
  */
 
-/** The shared worker's own bound on one query, after which it replaces itself. */
-const WORKER_QUERY_MS = 8_000;
-
 /**
  * A read that takes longer is reported as `inspection_failed`. A fresh
  * snapshot may first wait for one query another caller already started (the
- * worker answers one at a time), so the bound is the worker's own bound
- * twice, and a second for the hand-over: a slow but working table is never
- * mistaken for a failure. The worker's own bounds end any query sooner.
+ * worker answers one at a time), and the worker may have had to start
+ * first, so the bound is the worker's start bound, its query bound twice,
+ * and a second for the hand-over: a slow but working table is never
+ * mistaken for a failure. The worker's own bounds end any start or query
+ * sooner.
  */
-export const WINDOWS_READ_TIMEOUT_MS = 2 * WORKER_QUERY_MS + 1_000;
+export const WINDOWS_READ_TIMEOUT_MS =
+  WINDOWS_PROCESS_TABLE_START_MS + 2 * WINDOWS_PROCESS_TABLE_QUERY_MS + 1_000;
 
 /**
  * Console hosts are part of how Windows runs a console programme, not work
@@ -78,7 +80,7 @@ export interface WindowsReadOptions {
  * started before the owner state the caller already holds. Rejects when the
  * worker fails or does not answer within the bound, waiting behind an
  * earlier query included. A late answer still fills the worker's short
- * cache, and the worker's own 8 s bound ends a query that hangs.
+ * cache, and the worker's own bounds end a start or a query that hangs.
  */
 export function readWindowsProcessTable(
   options: WindowsReadOptions = {},
