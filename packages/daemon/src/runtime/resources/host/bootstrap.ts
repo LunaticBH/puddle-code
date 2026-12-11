@@ -27,12 +27,14 @@ export interface LaunchMemoryTiming {
  *
  * Owners open the same ledger with no busy timeout and write their own grants
  * whenever their buffers grow or trim, so a launch can meet SQLITE_BUSY from
- * an unrelated owner. That refusal leaves the ledger unchanged (a busy
- * BEGIN, read or COMMIT is rolled back), so it is waited out for a bounded
- * time, like an owner's own startup admission, rather than refusing the
- * launch. Every other error, definitive exhaustion included, refuses at once.
- * After a contended attempt an existing exact grant for this single-use launch
- * is observed as this launch's own, never written again.
+ * an unrelated owner. It is waited out for a bounded time, like an owner's
+ * own startup admission, rather than refusing the launch. A busy attempt is
+ * treated as possibly committed, as RuntimeHostAllowance treats its own
+ * grant changes: after one, an existing exact grant for this single-use
+ * launch is observed as this launch's own, never written again, and the
+ * write is retried only while no grant exists. Never reuse this loop for a
+ * compare-and-set whose earlier revision is not zero. Every other error,
+ * definitive exhaustion included, refuses at once.
  */
 export async function reserveRuntimeLaunchMemory(
   home: string,

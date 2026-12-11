@@ -179,9 +179,10 @@ across reboot, so each open pins the current device for subsequent checks rather
 than comparing it with the historical seal's device number. Opening never rewrites
 the seal or discards grants. Launch admission reserves essential state before dispatch. Every
 process opens the ledger without a busy timeout, so a launch can meet another owner's
-grant write. A busy open, read or commit leaves the ledger unchanged, so the launch
-waits it out for up to five seconds instead of refusing, and observes an exact grant
-for its own single-use launch rather than writing it again. Every other failure,
+grant write. A busy attempt is treated as possibly committed, as an owner's own
+grant changes are. The launch waits for up to five seconds instead of refusing. After
+a busy attempt it observes an exact grant for its own single-use launch rather than
+writing again, and it retries only while no grant exists. Every other failure,
 definitive exhaustion included, still refuses at once. A launcher that closes during
 that wait refuses at once, before writing anything more. Each owner
 shares its cached grant across terminal history/screens, checkpoint work, transport
