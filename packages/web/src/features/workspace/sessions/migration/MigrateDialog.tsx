@@ -152,12 +152,15 @@ export function MigrateDialog({
           </DialogDescription>
         </DialogHeader>
         {(host === 'checking' || continues) && (
-          // One line whatever it says, and empty until it is known.
+          // Two lines whatever it says, and empty until it is known, so the dialog keeps its
+          // height while it is read. It wraps rather than truncating after a few words (K15):
+          // what a switch does to a running turn must be readable on a touch screen, which has
+          // no tooltip. Only a long continue message is clamped.
           <p
             className={
               line?.state === 'refused'
-                ? 'truncate text-xs text-warning'
-                : 'truncate text-xs text-fg-muted'
+                ? 'line-clamp-2 min-h-[2lh] break-words text-xs text-warning'
+                : 'line-clamp-2 min-h-[2lh] break-words text-xs text-fg-muted'
             }
             title={line?.text}
             aria-hidden={line ? undefined : true}

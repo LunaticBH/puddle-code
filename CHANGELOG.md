@@ -75,7 +75,7 @@ Past releases: see docs/changelogs/.
 
 - Say in the "Continue on <account>?" dialog, in one quiet line kept from the opening, whether the switch will continue the interrupted turn and with which message, that nothing is sent because the turn finished or is running, or that the continue message would be refused (protocol 28.66).
 - Show why the host refused a continue message in Settings, Sessions beside its Save button instead of in a toast, in room kept for it so the field never moves, and clear it on the next edit.
-- Say in the "Continue on <account>?" dialog on hosts with application 28.69 or later that a running turn is stopped and then continued on the other account with the continue message, instead of "The last turn finished" while a command still ran.
+- Say in the "Continue on <account>?" dialog on hosts with application 28.69 or later that a running turn is stopped and then continued on the other account with the continue message, instead of "The last turn finished" while a command still ran. The line now wraps, so it reads whole on a phone.
 
 #### Fixed
 

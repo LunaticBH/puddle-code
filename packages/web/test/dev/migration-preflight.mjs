@@ -130,6 +130,15 @@ try {
       `fits at phone width: ${JSON.stringify(box)}`,
     );
   }
+  // What the switch does to the running turn is read whole on a touch screen, which has no
+  // tooltip: the line wraps rather than truncates (K15).
+  assert.ok(
+    await line.evaluate(
+      (node) =>
+        node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1,
+    ),
+    'the whole continue line is shown at phone width',
+  );
   await page.setViewportSize({ width: 900, height: 700 });
 
   await wait.click();
