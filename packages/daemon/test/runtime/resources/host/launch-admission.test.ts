@@ -1,0 +1,130 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, expect, it, vi } from 'vitest';
+import { reserveRuntimeLaunchMemory } from '../../../../src/runtime/resources/host/bootstrap.js';
+import { HostMemoryLedger } from '../../../../src/runtime/resources/host/ledger.js';
+import { runtimeEssentialMemoryBytes } from '../../../../src/runtime/resources/host/policy.js';
+import { memoryPaths } from '../../../../src/runtime/resources/host/storage.js';
+
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+  for (const close of cleanup.splice(0).reverse()) close();
+});
+
+const LAUNCH_BYTES = 4096;
+
+/**
+ * A sealed ledger plus a second SQLite connection standing in for another
+ * owner's grant write: while it holds the database, every other open or
+ * write sees SQLITE_BUSY, exactly as the daemon does when an owner grows or
+ * trims its grant at the moment of a launch.
+ */
+function fixture() {
+  // mkdtemp creates the private (0o700) home the ledger requires on POSIX.
+  const home = mkdtempSync(join(tmpdir(), 'puddle-launch-admission-'));
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+  HostMemoryLedger.open(home, 1024 * 1024 * 1024).close();
+  const writer = new Database(memoryPaths(home, false)!.database, { timeout: 0 });
+  cleanup.push(() => writer.close());
+  const read = (owner: ReturnType<typeof identity>) => {
+    const ledger = HostMemoryLedger.openExisting(home)!;
+    try {
+      return ledger.readGrant(owner);
+    } finally {
+      ledger.close();
+    }
+  };
+  return {
+    home,
+    hold: () => writer.exec('BEGIN EXCLUSIVE'),
+    release: () => writer.exec('COMMIT'),
+    read,
+  };
+}
+
+function identity() {
+  return { runtime_id: randomUUID(), incarnation: randomUUID(), launch_id: randomUUID() };
+}
+
+it('waits for another writer to leave the ledger instead of refusing the launch', async () => {
+  const f = fixture();
+  const owner = identity();
+  f.hold();
+  // The injected wait is the only lateness: it ends the other writer's hold.
+  const wait = vi.fn(async () => f.release());
+  await reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait });
+  expect(wait).toHaveBeenCalledOnce();
+  expect(f.read(owner)).toEqual({
+    revision: 1,
+    bytes: runtimeEssentialMemoryBytes(LAUNCH_BYTES),
+  });
+});
+
+it('refuses once its bounded wait ends while the ledger stays held, writing nothing', async () => {
+  const f = fixture();
+  const owner = identity();
+  f.hold();
+  let clock = 0;
+  const wait = vi.fn(async (ms: number) => {
+    clock += ms;
+  });
+  await expect(
+    reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait, now: () => clock }),
+  ).rejects.toMatchObject({ code: 'SQLITE_BUSY' });
+  expect(wait).toHaveBeenCalled();
+  expect(clock).toBeGreaterThanOrEqual(5000);
+  f.release();
+  expect(f.read(owner)).toBeNull();
+});
+
+it('refuses definitive exhaustion at once, without waiting', async () => {
+  const f = fixture();
+  const neighbour = identity();
+  const ledger = HostMemoryLedger.openExisting(f.home)!;
+  try {
+    expect(ledger.compareGrant(neighbour, 0, ledger.capacityBytes)).not.toBeNull();
+  } finally {
+    ledger.close();
+  }
+  const wait = vi.fn(async () => {});
+  await expect(
+    reserveRuntimeLaunchMemory(f.home, identity(), LAUNCH_BYTES, { wait }),
+  ).rejects.toThrow('Host runtime memory capacity is exhausted');
+  expect(wait).not.toHaveBeenCalled();
+});
+
+it('observes, never repeats, a grant that exists for this launch after a contended attempt', async () => {
+  const f = fixture();
+  const owner = identity();
+  const essential = runtimeEssentialMemoryBytes(LAUNCH_BYTES);
+  f.hold();
+  const wait = vi.fn(async () => {
+    f.release();
+    // Stand-in for an attempt whose commit landed although it reported BUSY.
+    const ledger = HostMemoryLedger.openExisting(f.home)!;
+    try {
+      ledger.compareGrant(owner, 0, essential);
+    } finally {
+      ledger.close();
+    }
+  });
+  await reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait });
+  expect(f.read(owner)).toEqual({ revision: 1, bytes: essential });
+});
+
+it('still refuses a grant that already existed before its first attempt', async () => {
+  const f = fixture();
+  const owner = identity();
+  const ledger = HostMemoryLedger.openExisting(f.home)!;
+  try {
+    ledger.compareGrant(owner, 0, runtimeEssentialMemoryBytes(LAUNCH_BYTES));
+  } finally {
+    ledger.close();
+  }
+  await expect(reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES)).rejects.toThrow(
+    'Runtime memory admission already exists',
+  );
+});

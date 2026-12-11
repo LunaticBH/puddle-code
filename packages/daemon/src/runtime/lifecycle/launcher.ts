@@ -449,7 +449,7 @@ export class RuntimeLauncher {
       });
       recorded = true;
       try {
-        reserveRuntimeLaunchMemory(this.deps.home, identity, launchBytes);
+        await reserveRuntimeLaunchMemory(this.deps.home, identity, launchBytes);
       } catch {
         throw new ApiError(
           503,
@@ -457,6 +457,9 @@ export class RuntimeLauncher {
           'Host memory admission is unavailable for a new runtime. Existing runtimes continue running.',
         );
       }
+      // Admission may have waited for another owner's ledger write: a launcher
+      // closed meanwhile dispatches nothing, and the finally retires the intent.
+      if (this.closed) throw new ApiError(503, 'host_maintenance', 'Runtime launcher is closing');
       // After this point an uncertain response must preserve intent and never try
       // another backend. The same launch claim also prevents premature retirement.
       try {

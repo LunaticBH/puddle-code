@@ -7,7 +7,9 @@ import { expect, it, vi } from 'vitest';
 import { runtimeLaunchSchema } from '@puddle/shared';
 import { HostUpdatePause } from '../../../src/updates/maintenance/pause.js';
 import { RuntimeLauncher } from '../../../src/runtime/lifecycle/launcher.js';
+import Database from 'better-sqlite3';
 import { HostMemoryLedger } from '../../../src/runtime/resources/host/ledger.js';
+import { memoryPaths } from '../../../src/runtime/resources/host/storage.js';
 import { ProjectStore } from '../../../src/db/stores/projects.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { once } from 'node:events';
@@ -138,6 +140,54 @@ it('refuses exhausted host memory before dispatch and retires the unlaunched int
     await f.close();
   }
 });
+
+// Windows: POSIX only. Dispatch goes through the launchd kind, which needs a numeric
+// host user; launch-admission.test.ts covers the same ledger wait on Windows.
+it.skipIf(process.platform === 'win32')(
+  'waits out another owner holding the memory ledger instead of refusing the launch',
+  async () => {
+    const run = vi.fn<CompilationCommandRunner>(async (command) => {
+      const launch = runtimeLaunchSchema.parse(
+        readRuntimeJson(join(dirname(command.args[2]!), 'launch.json')),
+      );
+      const ledger = HostMemoryLedger.openExisting(f.home)!;
+      try {
+        expect(ledger.readGrant(launch.identity)?.revision).toBe(1);
+      } finally {
+        ledger.close();
+      }
+      void f.launcher.close(); // End an intentionally unconfirmed fake dispatch.
+      return { exitCode: 0, stdout: '', stderr: '' };
+    });
+    const f = fixture(run);
+    // Another owner's grant write in progress: every other ledger open is SQLITE_BUSY.
+    const writer = new Database(memoryPaths(f.home, false)!.database, { timeout: 0 });
+    try {
+      writer.exec('BEGIN EXCLUSIVE');
+      let settled = false;
+      const launched = f.launcher.launch(f.session.id, () => f.launch.main);
+      launched.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      // Intent and the first, refused, admission attempt run in one synchronous
+      // step: once the placement shows a prepared owner, that attempt has met the
+      // held ledger, and the launch is waiting rather than refused.
+      await vi.waitFor(
+        () => {
+          if (!settled) expect(f.runtimes.ownerOf(f.session.id)?.state).toBe('prepared');
+        },
+        { timeout: 4000, interval: 5 },
+      );
+      writer.exec('COMMIT');
+      await expect(launched).rejects.toMatchObject({ code: 'runtime_launch_unconfirmed' });
+      expect(run).toHaveBeenCalledOnce();
+    } finally {
+      writer.close();
+      await f.close();
+    }
+  },
+);
 
 it('checks the reviewed release and authority before writing replacement intent', async () => {
   const run = vi.fn<CompilationCommandRunner>();

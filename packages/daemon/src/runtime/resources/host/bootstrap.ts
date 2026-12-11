@@ -1,5 +1,4 @@
-import type { RuntimeIdentity } from '@puddle/shared';
-import { HostMemoryLedger } from './ledger.js';
+import { HostMemoryLedger, type HostMemoryIdentity } from './ledger.js';
 import { initialHostMemoryCapacity, runtimeEssentialMemoryBytes } from './policy.js';
 
 /** Must run before taking daemon-controller; initialisation proves no older launches exist. */
@@ -7,19 +6,70 @@ export function initialiseRuntimeMemory(home: string): void {
   HostMemoryLedger.initialise(home, initialHostMemoryCapacity()).close();
 }
 
-/** Launch intent is durable first; admission is durable before any process dispatch. */
-export function reserveRuntimeLaunchMemory(
+/** How long a launch waits for another writer to leave the zero-wait ledger. */
+export const LAUNCH_MEMORY_CONTENTION_MS = 5000;
+const LAUNCH_MEMORY_RETRY_MS = 25;
+
+export interface LaunchMemoryTiming {
+  /** Injected lateness for tests; defaults to a timer. */
+  wait?: (ms: number) => Promise<void>;
+  /** Injected clock for tests; defaults to `performance.now`. */
+  now?: () => number;
+}
+
+/**
+ * Launch intent is durable first; admission is durable before any process dispatch.
+ *
+ * Owners open the same ledger with no busy timeout and write their own grants
+ * whenever their buffers grow or trim, so a launch can meet SQLITE_BUSY from
+ * an unrelated owner. That refusal leaves the ledger unchanged (a busy
+ * BEGIN, read or COMMIT is rolled back), so it is waited out for a bounded
+ * time, like an owner's own startup admission, rather than refusing the
+ * launch. Every other error, definitive exhaustion included, refuses at once.
+ * After a contended attempt an existing exact grant for this single-use launch
+ * is observed as this launch's own, never written again.
+ */
+export async function reserveRuntimeLaunchMemory(
   home: string,
-  identity: RuntimeIdentity,
+  identity: HostMemoryIdentity,
   launchBytes: number,
+  timing: LaunchMemoryTiming = {},
+): Promise<void> {
+  const essential = runtimeEssentialMemoryBytes(launchBytes);
+  const now = timing.now ?? (() => performance.now());
+  const wait =
+    timing.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const deadline = now() + LAUNCH_MEMORY_CONTENTION_MS;
+  let contended = false;
+  for (;;) {
+    try {
+      reserveOnce(home, identity, essential, contended);
+      return;
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'SQLITE_BUSY' || now() >= deadline) throw error;
+      contended = true;
+      await wait(LAUNCH_MEMORY_RETRY_MS);
+    }
+  }
+}
+
+function reserveOnce(
+  home: string,
+  identity: HostMemoryIdentity,
+  essential: number,
+  contended: boolean,
 ): void {
   const ledger = HostMemoryLedger.openExisting(home);
   if (!ledger) throw new Error('Host runtime memory accounting is not initialised');
   try {
     // A launch id is single-use. Existing credit can only be observed/recovered
     // by its owner, never overwritten by another dispatch attempt.
-    if (ledger.readGrant(identity)) throw new Error('Runtime memory admission already exists');
-    if (!ledger.compareGrant(identity, 0, runtimeEssentialMemoryBytes(launchBytes)))
+    const existing = ledger.readGrant(identity);
+    if (existing) {
+      if (contended && existing.revision === 1 && existing.bytes === essential) return;
+      throw new Error('Runtime memory admission already exists');
+    }
+    if (!ledger.compareGrant(identity, 0, essential))
       throw new Error('Host runtime memory capacity is exhausted');
   } finally {
     ledger.close();

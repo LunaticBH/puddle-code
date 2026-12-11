@@ -188,7 +188,7 @@ export async function launchHuddleOwner(
     });
     recorded = true;
     try {
-      reserveRuntimeLaunchMemory(deps.home, identity, bytes);
+      await reserveRuntimeLaunchMemory(deps.home, identity, bytes);
     } catch {
       throw new ApiError(
         503,
