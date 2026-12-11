@@ -248,7 +248,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
-- Show a session as waiting for input once a resume or account switch that sent nothing has started, instead of running until the next message: the agent's own start hook, with no prompt given and nothing typed, now sets the status.
+- Show a session as waiting for input once a resume or account switch that sent nothing has started, instead of running until the next message: the agent's own start hook, with no prompt given and nothing typed, now sets the status. That wait raises no "Waiting for your input" alert.
 - Keep the user's settings when installing Claude turn hooks at launch: a missing `hooks` key or `settings.json` no longer fails the launch, and the file is replaced atomically.
 - Refuse a junction or symbolic link at a Windows host claim or memory ledger file, including one put there between the check and the open, by requiring the opened file to be the one observed.
 - Initialise runtime memory accounting and write runtime records on Windows hosts: atomic writers skip the directory flush Windows refuses, and the memory ledger's seal records the exact 64-bit NTFS file id (as a decimal string, since such ids exceed JavaScript's safe-integer range), so a replaced ledger at a nearby file id is still refused.

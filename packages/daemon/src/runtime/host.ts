@@ -249,6 +249,8 @@ export class RuntimeHost {
       let command = host.launch.main;
       if (host.launch.provider) {
         let lastStatus: string | undefined;
+        // The current wait follows no work: the start of a launch that sent nothing.
+        let lastQuiet = false;
         const providerLaunch = {
           ...host.launch,
           main: {
@@ -322,11 +324,14 @@ export class RuntimeHost {
               }
               host.persistState();
             },
-            state: (agent) => {
+            state: (agent, quiet) => {
               host.event({ t: 'agent-state', cursor: ++host.eventCursor, agent });
-              if (agent.status !== lastStatus) {
+              // K15 review: a quiet wait raises no attention. A status hook that
+              // then says the agent waits does, although the status is the same.
+              if (agent.status !== lastStatus || (lastQuiet && !quiet)) {
                 lastStatus = agent.status;
-                if (agent.status === 'waiting_input' && !host.expectedExit)
+                lastQuiet = quiet;
+                if (agent.status === 'waiting_input' && !host.expectedExit && !quiet)
                   host.attention.waiting(host.segments.state().current.id);
                 else host.attention.clear();
               }

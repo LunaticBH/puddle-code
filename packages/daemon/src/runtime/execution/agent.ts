@@ -42,7 +42,11 @@ interface AgentObservers {
   screen?(): Promise<string>;
   writeInput(data: string): void;
   lifecycle(signal: RuntimeLifecycle): void;
-  state(state: RuntimeAgentState): void;
+  /**
+   * The agent's state changed. `quiet` marks a wait that follows no work (the
+   * start of a launch that sent nothing, K15 review), which raises no attention.
+   */
+  state(state: RuntimeAgentState, quiet: boolean): void;
   collision(ref: string): void;
 }
 
@@ -57,6 +61,8 @@ export class RuntimeAgent {
   private lifecycleUnavailable = false;
   private nativeSync: RuntimeAgentState['native_sync'] = 'fallback';
   private status: RuntimeAgentState['status'] = 'starting';
+  /** `status` is the quiet wait at the start of a launch that sent nothing. */
+  private quiet = false;
   private ref: string | null = null;
   private signalled = false;
   private limit: RuntimeLimitSource | null = null;
@@ -374,7 +380,9 @@ export class RuntimeAgent {
    * means it waits at its prompt. Until a status hook speaks only the screen
    * sets the status, and a resumed agent idle at its prompt fires no status
    * hook, so without this a switch that sent nothing left the session
-   * `running`. Only before the first status signal, which then decides.
+   * `running`. Only before the first status signal, which then decides. The
+   * wait follows no work, so it is quiet: it raises no "Waiting for your input"
+   * (K15 review), and a status hook that later says the agent waits does.
    */
   private startedIdle(lifecycle: RuntimeLifecycle): void {
     if (
@@ -385,7 +393,9 @@ export class RuntimeAgent {
       this.resource?.control?.ready !== true
     )
       return;
-    this.signalStatus('waiting_input', false);
+    this.signalled = true;
+    // A wait the screen already reported keeps whatever it raised.
+    if (this.status !== 'waiting_input') this.setStatus('waiting_input', true);
   }
 
   private signalStatus(state: 'working' | 'waiting_input', newWork: boolean): void {
@@ -427,13 +437,14 @@ export class RuntimeAgent {
     this.limit = null;
     this.observers.limit?.(null);
   }
-  private setStatus(status: RuntimeAgentState['status']): void {
-    if (this.closed || this.status === status) return;
+  private setStatus(status: RuntimeAgentState['status'], quiet = false): void {
+    if (this.closed || (this.status === status && this.quiet === quiet)) return;
     this.status = status;
+    this.quiet = quiet;
     this.publish();
   }
   private publish(): void {
-    if (!this.closed) this.observers.state(this.state());
+    if (!this.closed) this.observers.state(this.state(), this.quiet);
   }
 
   async close(reason: 'stop' | 'detach' = 'stop'): Promise<void> {
