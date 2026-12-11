@@ -80,7 +80,10 @@ export async function boundedLastTurn<T extends string = LastTurnState>(
   }
 }
 
-type Dependencies = Pick<SessionServiceDeps, 'sessions' | 'projects' | 'profiles' | 'lastTurn'>;
+type Dependencies = Pick<
+  SessionServiceDeps,
+  'sessions' | 'projects' | 'profiles' | 'lastTurn' | 'runtimeTurnIdle'
+>;
 
 /**
  * The continue message a switch by hand sends, or undefined for none. In order:
@@ -91,7 +94,10 @@ type Dependencies = Pick<SessionServiceDeps, 'sessions' | 'projects' | 'profiles
  *   status still reads `running`.
  * - When it cannot say (no deciding entry, an unfinished line, a failed read or
  *   one past `LAST_TURN_WAIT_MS`), a running turn sends (K15: the switch stops
- *   it and continues it on the other account), as does a limit from the hook
+ *   it and continues it on the other account), unless the owner serving the
+ *   session says its turn control is idle (`runtimeTurnIdle`, K15 review: an
+ *   owner started before the start-time wait can keep a stale `running` over
+ *   an agent idle at its prompt). So does a limit from the hook
  *   or the status row, and a continue message a failed switch kept. A plain
  *   screen match never does: it can come from a reply that quotes the banner,
  *   as automatic continue knows (`AutoContinueStore`).
@@ -109,7 +115,10 @@ export async function manualContinuePrompt(
   const turn = reader ? await boundedLastTurn(() => reader(id)) : 'unknown';
   if (turn === 'settled') return undefined;
   const session: Session = deps.sessions.get(id);
-  if (turn === 'unknown' && session.status !== 'running' && !keptMessage(deps, id)) {
+  // Read with the status, after the wait: both come from the owner's last
+  // inspected state.
+  const running = session.status === 'running' && deps.runtimeTurnIdle?.(id) !== true;
+  if (turn === 'unknown' && !running && !keptMessage(deps, id)) {
     // The open limit of the owner serving this placement, on the session's own
     // account, read after the wait and before the stop, whose request hides it.
     const source = deps.sessions.limitSource(id);

@@ -107,6 +107,11 @@ export interface SessionServiceDeps {
   runtimeTerminalAgent?: (sessionId: string) => string | null;
   /** The serving owner's open prompt (chat-mode C23): undefined is unknown, null is none. */
   runtimePendingPrompt?: (sessionId: string) => SessionPrompt | null | undefined;
+  /**
+   * The serving owner says no turn is open (K15 review, `runtimeTurnIdle`).
+   * False is never evidence either way; absent → never said.
+   */
+  runtimeTurnIdle?: (sessionId: string) => boolean;
   conversations: ConversationStore;
   events: EventStore;
   worktrees: WorktreeManager;

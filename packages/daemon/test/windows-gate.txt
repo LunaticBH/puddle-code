@@ -236,6 +236,7 @@ packages/daemon/test/runtime/controller/switch-settled.test.ts
 packages/daemon/test/runtime/controller/terminal-buffers.test.ts
 packages/daemon/test/runtime/controller/terminal-gateway.test.ts
 packages/daemon/test/runtime/controller/terminal-view.test.ts
+packages/daemon/test/runtime/controller/turn-idle.test.ts
 packages/daemon/test/runtime/daemon-adoption.test.ts
 packages/daemon/test/runtime/execution/agent-capacity.test.ts
 packages/daemon/test/runtime/execution/agent.test.ts

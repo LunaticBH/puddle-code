@@ -283,6 +283,7 @@ describe('a last turn that does not answer within two seconds (K4)', () => {
     limit: RuntimeLimitSource | null,
     kept: string | null = null,
     status: Session['status'] = 'exited',
+    turnIdle?: boolean,
   ) {
     const session = { id: 's', kind: 'agent', status, project_id: 'p' } as Session;
     const deps = {
@@ -290,6 +291,7 @@ describe('a last turn that does not answer within two seconds (K4)', () => {
       projects: { get: () => ({ profile_id: 'profile' }) },
       profiles: { getSettings: () => ({}) },
       lastTurn: () => new Promise<LastTurnState>(() => {}),
+      ...(turnIdle === undefined ? {} : { runtimeTurnIdle: () => turnIdle }),
     } as unknown as Parameters<typeof manualContinuePrompt>[0];
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -318,6 +320,18 @@ describe('a last turn that does not answer within two seconds (K4)', () => {
   it('sends the message while a turn runs (K15)', async () => {
     expect(await overSlowRead(null, null, 'running')).toBe('Continue.');
     expect(await overSlowRead(null, null, 'waiting_input')).toBeUndefined();
+  });
+
+  // K15 review: an owner started before 263ac2d2 can keep a stale `running`
+  // over an agent idle at its prompt. When the page cannot say, the owner's own
+  // word that its turn control is idle outweighs that status.
+  it('sends nothing over a stale running status the owner reports idle (K15 review)', async () => {
+    expect(await overSlowRead(null, null, 'running', true)).toBeUndefined();
+    // No such word (no owner, no native turn events, a turn open) keeps the rule.
+    expect(await overSlowRead(null, null, 'running', false)).toBe('Continue.');
+    // Other evidence still sends.
+    expect(await overSlowRead('hook', null, 'running', true)).toBe('Continue.');
+    expect(await overSlowRead(null, 'Continue.', 'running', true)).toBe('Continue.');
   });
 });
 

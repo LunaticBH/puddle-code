@@ -102,6 +102,7 @@ import { RuntimeConnections } from './runtime/transport/connections.js';
 import { RuntimeReconciler } from './runtime/controller/reconcile.js';
 import { RuntimeNotifications } from './runtime/controller/notifications.js';
 import { runtimeSwitchSettled } from './runtime/controller/switch-settled.js';
+import { runtimeTurnIdle } from './runtime/controller/turn-idle.js';
 import { agentContinueRefusal } from './sessions/migration/windows-continue.js';
 import { AutoContinueStore } from './db/stores/auto-continue.js';
 import { AutoContinue } from './sessions/migration/auto-continue.js';
@@ -470,6 +471,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimeLauncher,
       runtimeTerminalAgent: (id) => runtimeTerminals.detectedAgent(id),
       runtimePendingPrompt: (id) => runtimeReconciler.prompts.pending(id),
+      runtimeTurnIdle: (id) => runtimeTurnIdle({ runtimes, connections: runtimeConnections }, id),
       runtimeShellHooks: (id) => readRuntimeShellHooks(runtimeDirectory(paths.home, id)),
       runtimePriorRefs: (id) => runtimePriorRefs(paths.home, runtimes, id),
       runtimeSwitchSettled: (id, open) =>
