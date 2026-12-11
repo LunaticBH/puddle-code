@@ -3727,3 +3727,24 @@ under S4-10, S4-11 and S4-12 remain.
 - Not tested: the healthy case is still the coordinator's check with a built archive on a scratch
   home, not done by this package. No archive was rebuilt and no e2e file was run, since the change
   is one call in the composition that the unit test exercises.
+
+#### K7 healthy case on a built archive (2026-12-10)
+
+- What was checked: the supervisor programme of a built development archive, started outside every
+  job, on an empty scratch home that holds no release, so it has no daemon to start. The chain is
+  the launch's own: a node process created through WMI with a hidden window (in no job), its
+  ordinary child, then the supervisor as that child's detached child, as `startDetached` starts
+  it. The check asks `status` once, reads from outside whether the processes are in a job
+  (`IsProcessInJob` on a query handle), sends `shutdown` and confirms the process has gone.
+- Before the fix (the archive of `a53ebd97`): `contained true`, and the log line that the
+  supervisor runs in a job that would end its owners, 270 ms after it started.
+- After the fix (the archive of `75f134bc`): `contained false`, and no such log line. The
+  supervisor then logged that the scratch home selects no release, as expected, and stopped on
+  the request. No process was left.
+- Also seen in both runs: read from outside a few seconds after its start, the supervisor itself
+  is in a job, and so are its ordinary children and its node ancestors. A WMI-created process
+  that has started no ordinary child is in none. This is the observation the entry reading
+  rests on. Its cause is still not established.
+- Not checked: a real session started under the fixed supervisor (the real-account run is the
+  first), a supervisor started by its logon task or through WMI by the launcher, Node 22.21.1,
+  and a home under the user profile (the scratch home is under the temporary directory).
