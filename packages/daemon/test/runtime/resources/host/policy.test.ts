@@ -55,10 +55,10 @@ it('preserves the sealed host capacity and identity when bootstrap policy change
   }
 });
 
-it('durably admits essential launch capacity without overwriting an earlier dispatch', () => {
+it('durably admits essential launch capacity without overwriting an earlier dispatch', async () => {
   const { home, identity } = fixture(128 * MIB);
-  reserveRuntimeLaunchMemory(home, identity, 1024);
-  expect(() => reserveRuntimeLaunchMemory(home, identity, 2048)).toThrow('already exists');
+  await reserveRuntimeLaunchMemory(home, identity, 1024);
+  await expect(reserveRuntimeLaunchMemory(home, identity, 2048)).rejects.toThrow('already exists');
   const ledger = HostMemoryLedger.openExisting(home)!;
   try {
     expect(ledger.readGrant(identity)).toEqual({
@@ -70,9 +70,9 @@ it('durably admits essential launch capacity without overwriting an earlier disp
   }
 });
 
-it('refuses new launch capacity without inserting a partial grant', () => {
+it('refuses new launch capacity without inserting a partial grant', async () => {
   const { home, identity } = fixture(40 * MIB);
-  expect(() => reserveRuntimeLaunchMemory(home, identity, 1024)).toThrow('exhausted');
+  await expect(reserveRuntimeLaunchMemory(home, identity, 1024)).rejects.toThrow('exhausted');
   const ledger = HostMemoryLedger.openExisting(home)!;
   try {
     ledger.requireEmpty();
