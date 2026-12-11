@@ -744,6 +744,14 @@ export interface AgentAdapter {
    * Absent → every descendant process is an ordinary process.
    */
   mcpServerCommands?(account: Account, worktree: string): Promise<McpServerCommand[]>;
+  /**
+   * Whether a process is the agent's own shell wrapper around a command it
+   * runs (K15). The migration preflight leaves a wrapper out of the list
+   * when the command it runs is listed below it, and shows a chain of
+   * wrappers once, so each real command is one row. The fingerprint still
+   * binds every row. Absent → every process is listed.
+   */
+  shellWrapper?(command: string): boolean;
   /** Phase 7: render the conversation as text for cross-agent hand-off. */
   exportTranscript?(ref: string, account: Account, worktree: string): Promise<string>;
 }

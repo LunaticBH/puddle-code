@@ -32,6 +32,7 @@ import { claudeSharedConfig } from './shared-config.js';
 import { installStatusHooks } from './hooks.js';
 import { launchSettingsArgs } from './launch-settings.js';
 import { claudeMcpServerCommands } from './mcp-commands.js';
+import { isClaudeShellWrapper } from './shell-wrapper.js';
 import { CLAUDE_CONNECTORS_URL, listClaudeConnectors } from './connectors.js';
 import { applyClaudeRetentionFloor, readClaudeRetention } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
@@ -317,6 +318,8 @@ export const claudeCode: AgentAdapter = {
   },
 
   mcpServerCommands: claudeMcpServerCommands,
+
+  shellWrapper: isClaudeShellWrapper,
 
   async hasConversation(ref, account) {
     if (

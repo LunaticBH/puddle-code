@@ -185,6 +185,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- List each command once in the "Continue on <account>?" dialog: Claude Code's Bash wrapper shell and its fork no longer show as extra rows beside the command they run, and a wrapper whose command has not started shows once.
 - Report a logged-out Claude account as logged out when comparing accounts or choosing where to continue. Claude Code 2.1.303 exits 1 from `claude auth status` when logged out, and Puddle read every non-zero exit as a failed check.
 - Merge an account's conversation directory into the shared store recursively, so its `memory/` and subagent transcripts are no longer deleted when another account already shares the same project, and keep both copies of a file that differs, renaming the incoming one with the account label.
 - Link an account to the shared conversation store before merging its directory in, so the agent's writes during the merge land in the shared copy and a merge that fails is finished at the next startup instead of splitting the conversation.

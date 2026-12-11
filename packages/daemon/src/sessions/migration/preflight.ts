@@ -68,6 +68,8 @@ export interface PreflightInput {
    * time of this call when absent.
    */
   stateReadAtMs?: number;
+  /** The agent's own shell wrapper rows (`AgentAdapter.shellWrapper`), when it names them. */
+  wrapper?: (command: string) => boolean;
 }
 
 /**
@@ -201,6 +203,8 @@ interface Listed extends MigrationPreflightProcess {
   long: boolean;
   /** The unredacted command, hashed into the fingerprint and never sent. */
   raw: string;
+  /** The nearest listed process above this one, null at the top of a walk. */
+  above: number | null;
 }
 
 type Inventory = { processes: Listed[] } | { reason: NonNullable<MigrationPreflight['reason']> };
@@ -336,13 +340,13 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
     }
     // Its descendants, and what else is on its console (an orphan whose
     // launcher exited), with what those started.
-    const stack = [
-      ...tops.map((row) => ({ row, mcp: false, unread: false })),
-      ...members(root.pid!).map((entry) => ({ ...entry, mcp: false })),
+    const stack: Array<{ row: ProcessRow; mcp: boolean; unread: boolean; above: number | null }> = [
+      ...tops.map((row) => ({ row, mcp: false, unread: false, above: null })),
+      ...members(root.pid!).map((entry) => ({ ...entry, mcp: false, above: null })),
     ].reverse();
     while (stack.length) {
       if (++visits > MAX_VISITS) return { reason: 'inspection_failed' };
-      const { row, mcp: inherited, unread } = stack.pop()!;
+      const { row, mcp: inherited, unread, above } = stack.pop()!;
       if (seen.has(row.pid)) continue;
       seen.add(row.pid);
       if (unread) {
@@ -355,6 +359,7 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
           long: row.elapsed === null || row.elapsed >= young,
           // Its pid and the helper's creation time: the same on the recheck.
           raw: row.command,
+          above,
         });
         continue;
       }
@@ -369,8 +374,10 @@ async function inventory(input: PreflightInput, options: PreflightOptions): Prom
         elapsed_seconds: row.elapsed,
         long: row.elapsed === null || row.elapsed >= young,
         raw: row.command,
+        above,
       });
-      for (const child of below(row).reverse()) stack.push({ row: child, mcp, unread: false });
+      for (const child of below(row).reverse())
+        stack.push({ row: child, mcp, unread: false, above: row.pid });
     }
   }
   // The consoles are exact: an orphan elsewhere is no reason to refuse. Only
@@ -457,6 +464,36 @@ async function unattributedOrphan(
 }
 
 /**
+ * The rows the dialog shows (K15): each of the agent's shell wrappers goes
+ * when a listed process below it is not a wrapper, which is the command it
+ * runs, or when the process just above it is a wrapper too, which is a fork
+ * of it. A chain of wrappers alone shows once, at its top, so nothing the
+ * stop would end disappears without a row. Without a predicate every row
+ * stays. Linear in the rows, and nothing is read.
+ */
+function collapseWrappers(listed: Listed[], wrapper?: (command: string) => boolean): Listed[] {
+  if (!wrapper) return listed;
+  const wrapped = new Set(listed.filter((entry) => wrapper(entry.raw)).map((entry) => entry.pid));
+  if (wrapped.size === 0) return listed;
+  const abovePid = new Map(listed.map((entry) => [entry.pid, entry.above]));
+  // Every wrapper above a listed command, through any wrappers between them.
+  const covered = new Set<number>();
+  for (const entry of listed) {
+    if (wrapped.has(entry.pid)) continue;
+    let up = entry.above;
+    while (up !== null && wrapped.has(up) && !covered.has(up)) {
+      covered.add(up);
+      up = abovePid.get(up) ?? null;
+    }
+  }
+  return listed.filter(
+    (entry) =>
+      !wrapped.has(entry.pid) ||
+      (!covered.has(entry.pid) && (entry.above === null || !wrapped.has(entry.above))),
+  );
+}
+
+/**
  * What stopping the session's owner would interrupt (SPEC §5). The fingerprint
  * binds the owner, its live terminals, whether a turn is running and the
  * long-lived non-MCP processes, so short-lived tool and helper children do not
@@ -501,10 +538,11 @@ export async function computeMigrationPreflight(
           .sort((a, b) => a.pid - b.pid) ?? null,
     }),
   );
+  const shownRows = listed ? collapseWrappers(listed, input.wrapper) : null;
   return {
     busy,
     processes:
-      listed
+      shownRows
         ?.slice(0, MIGRATION_PREFLIGHT_LIMITS.processes)
         .map(({ pid, term, command, kind, elapsed_seconds }) => ({
           pid,
@@ -513,7 +551,7 @@ export async function computeMigrationPreflight(
           kind,
           elapsed_seconds,
         })) ?? null,
-    omitted: listed ? Math.max(0, listed.length - MIGRATION_PREFLIGHT_LIMITS.processes) : 0,
+    omitted: shownRows ? Math.max(0, shownRows.length - MIGRATION_PREFLIGHT_LIMITS.processes) : 0,
     reason: 'reason' in found ? found.reason : null,
     fingerprint,
   };
@@ -571,10 +609,12 @@ export class MigrationPreflights {
     stateReadAtMs = Date.now(),
   ): Promise<MigrationPreflight> {
     let mcp: McpServerCommand[] = [];
+    let wrapper: ((command: string) => boolean) | undefined;
     const before = this.deps.sessions.get(id);
     if (before.account_id !== null && before.agent_type !== null) {
       try {
         const adapter = this.deps.adapters.get(before.agent_type);
+        wrapper = adapter.shellWrapper?.bind(adapter);
         const account = this.deps.accounts.get(before.account_id);
         mcp = (await adapter.mcpServerCommands?.(account, before.worktree_path)) ?? [];
       } catch {
@@ -588,6 +628,7 @@ export class MigrationPreflights {
         state,
         mcp,
         stateReadAtMs,
+        wrapper,
       },
       this.options,
     );
