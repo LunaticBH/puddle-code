@@ -1,4 +1,5 @@
 import { hostShutdownRestoreResultSchema, type HostShutdownRestoreResult } from '@puddle/shared';
+import { WINDOWS_DAEMON_READY_MS } from '@puddle/shared/node/platform';
 import { windowsOps } from '../../host/windows/ops.js';
 import { hostPaths } from '../../paths.js';
 import type { Transport } from '../../transport/transport.js';
@@ -10,32 +11,49 @@ type ConnectorRestore = HostShutdownRestoreResult['connector_restore'];
 export type OnConnectorRestore = (restore: ConnectorRestore) => void;
 
 /** Trusted OS/SSH request only; readiness, not an exit code, establishes a usable daemon. */
-export function startInstalledDaemon(transport: Transport, timeoutMs = 20_000, logger?: Logger) {
-  return startSelectedDaemon(transport, () => waitForStartedDaemon(transport, timeoutMs), logger);
+export function startInstalledDaemon(transport: Transport, timeoutMs?: number, logger?: Logger) {
+  return startSelectedDaemon(
+    transport,
+    (waitMs) => waitForStartedDaemon(transport, waitMs),
+    timeoutMs,
+    logger,
+  );
 }
 
 /** Starting an older selected service is separate from approving its replacement. */
 export function startInstalledDaemonForInspection(
   transport: Transport,
-  timeoutMs = 20_000,
+  timeoutMs?: number,
   logger?: Logger,
   onConnectorRestore?: OnConnectorRestore,
 ) {
   return startSelectedDaemon(
     transport,
-    () => waitForInspectedDaemon(transport, timeoutMs),
+    (waitMs) => waitForInspectedDaemon(transport, waitMs),
+    timeoutMs,
     logger,
     onConnectorRestore,
   );
 }
 
+/** How long a started daemon is awaited when the caller names no wait of its own. */
+export function defaultStartWaitMs(transport: Transport): number {
+  return transport.hostPlatform === 'win32' ? WINDOWS_DAEMON_READY_MS : 20_000;
+}
+
 async function startSelectedDaemon<T>(
   transport: Transport,
-  observe: () => Promise<T>,
+  observe: (waitMs: number) => Promise<T>,
+  timeoutMs: number | undefined,
   logger?: Logger,
   onConnectorRestore?: OnConnectorRestore,
 ): Promise<T> {
   const windows = windowsOps(transport);
+  // A Windows daemon comes up only after its supervisor's ready step and its
+  // own start, each of which may wait out a stalled programme start
+  // (docs/windows.md, decision 8), so its default wait is
+  // WINDOWS_DAEMON_READY_MS. An explicit wait is a caller's (or a test's) own.
+  const waitMs = timeoutMs ?? defaultStartWaitMs(transport);
   try {
     // Windows: the same helper mode, as argv to the selected release's node.exe.
     // Shut down keeps no connector journal there, so there is no restore to read.
@@ -57,7 +75,7 @@ async function startSelectedDaemon<T>(
     // through authenticated readiness; never retry startup or fall back to install.
   }
   try {
-    return await observe();
+    return await observe(waitMs);
   } catch (error) {
     if (!(error instanceof CliError) || error.code !== 'daemon_start_timeout') throw error;
     throw new CliError(

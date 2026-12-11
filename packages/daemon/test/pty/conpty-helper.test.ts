@@ -400,6 +400,56 @@ describe('ConptyHelper', () => {
       }),
     ).toBeNull();
   });
+
+  it('with a start bound, waits for a helper that is slow to start, then bounds its answer', async () => {
+    const worker = (mode: string) => ({ file: process.execPath, args: [fake, mode] });
+    // It greets after 400 ms, later than the 150 ms answer bound: used.
+    expect(
+      await inheritedJob({ worker: worker('slow-start'), startMs: 5_000, answerMs: 150 }),
+    ).toEqual({ inJob: false, killOnClose: false, breakawayAllowed: false });
+    // Without one, the answer bound counts from the start, as before.
+    expect(await inheritedJob({ worker: worker('slow-start'), answerMs: 150 })).toBeNull();
+    // The answer still has its own bound once the helper has greeted.
+    const started = Date.now();
+    expect(
+      await inheritedJob({ worker: worker('silent-job'), startMs: 5_000, answerMs: 200 }),
+    ).toBeNull();
+    expect(Date.now() - started).toBeLessThan(4_000);
+  });
+
+  it('says why a reading is unknown: no start, no answer, or nothing it could show', async () => {
+    const worker = (mode: string) => ({ file: process.execPath, args: [fake, mode] });
+    const why = async (options: Parameters<typeof inheritedJob>[0]) => {
+      const reasons: string[] = [];
+      const job = await inheritedJob({ ...options, unknown: (reason) => reasons.push(reason) });
+      return { job, reasons };
+    };
+    expect(await why({ worker: worker('mute'), startMs: 300, answerMs: 5_000 })).toEqual({
+      job: null,
+      reasons: ['not-started'],
+    });
+    expect(await why({ worker: worker('fail'), startMs: 5_000 })).toEqual({
+      job: null,
+      reasons: ['not-started'],
+    });
+    expect(await why({ worker: worker('stale'), startMs: 5_000 })).toEqual({
+      job: null,
+      reasons: ['not-started'],
+    });
+    expect(await why({ worker: worker('silent-job'), startMs: 5_000, answerMs: 200 })).toEqual({
+      job: null,
+      reasons: ['not-answered'],
+    });
+    expect(await why({ worker: worker('unknown-job'), startMs: 5_000 })).toEqual({
+      job: null,
+      reasons: ['not-shown'],
+    });
+    // An answer that shows a job is no unknown, kill-on-close or not.
+    expect(await why({ worker: worker('serve'), startMs: 5_000 })).toEqual({
+      job: { inJob: true, killOnClose: true, breakawayAllowed: false },
+      reasons: [],
+    });
+  });
 });
 
 describe.skipIf(process.platform !== 'win32')('the ConPTY helper on Windows', () => {

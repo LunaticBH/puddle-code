@@ -3820,3 +3820,70 @@ Grepped `listWindowsProcesses`, `windowsProcessTree` and `TerminalProcessReader`
   the real PowerShell worker included) and `daemon` `sessions/migration/windows-processes` (8).
   `pnpm typecheck` and `pnpm lint` pass. On Linux (Ubuntu 24.04 under WSL2): the process table
   file with `platform/windows-supervisor-start` (35 passed, 3 skipped) and `windows-processes` (8).
+
+#### Part B: the entry job reading and the other start-up waits
+
+- Built: the bounds live in `shared/src/node/windows-start-bounds.ts` (exported from
+  `@puddle/shared/node/platform`). `WINDOWS_START_STALL_MS` is 30 s, the longest start any of these
+  waits allows for (the worst seen was 16194 ms).
+- Entry job reading (`daemon/src/pty/entry-job.ts`, `pty/conpty-jobs.ts`): the helper has 30 s to
+  start (its greeting) and then 5 s to answer the `job` verb (35 s in all, `WINDOWS_ENTRY_JOB_MS`,
+  was 5 s in all). The reading records why it is unknown: `not-started` (spawn failure, exit or
+  error before the greeting, a wrong greeting, or no greeting in time), `not-answered` (no answer
+  in time after the greeting, or an exit) or `not-shown` (an answer that does not show the job).
+  It still fails closed: every unknown counts as contained. The supervisor's log names the reason,
+  and a `host_session` owner's refusal reads `Runtime job is unknown (the job helper did not start
+  within 30000 ms), so it may end with its launcher`. There is no second reading and no retry: a
+  retry would double the longest entry that every waiter below must allow for, and a supervisor
+  that counts itself contained is put right by a restart.
+- What prevents a double start: a supervisor serves only while it holds the home's private
+  `supervisor` pipe (`supervision/windows/supervisor.ts`). One that finds the pipe held asks the
+  holder, exits 0 when the holder proves it reads this home (or cannot be reached), and exits 1 for
+  a foreign holder. Before it listens it takes only the entry reading. So a CLI wait that runs out
+  while a slow supervisor is still starting can lead to a second process start (the start order
+  ends an attempt with an uncertain outcome and starts nothing else in that attempt, but a later
+  launch may try again), never to two serving supervisors.
+
+| Wait | Where | Before | After | Why |
+|---|---|---|---|---|
+| Entry job reading | `pty/entry-job.ts` | 5 s in all | 30 s start, then 5 s answer | the helper's start was seen at 9.0 s |
+| CLI waits for a supervisor | `shared/src/node/windows-supervisor-start.ts` `WINDOWS_SUPERVISOR_WAIT_MS` | 30 s | 95 s | the entry reading (35 s) and two stalled starts (its own node and the helper's) |
+| Daemon waits for an owner it started | `runtime/lifecycle/launcher.ts`, `runtimeReadyWaitMs` | 15 s | 80 s on Windows, 15 s elsewhere | 15 s and the entry reading and one stalled start |
+| Supervisor answers `start-runtime` | `runtime/lifecycle/windows.ts` `WINDOWS_RUNTIME_START_ANSWER_MS` | 60 s | 90 s | inside the daemon's 120 s bound on a supervisor's answer (`SUPERVISOR_ANSWER_MS`) |
+| CLI waits for a daemon it installed | `cli/.../windows/install.ts` | 60 s | 150 s (`WINDOWS_DAEMON_READY_MS`) | the supervisor's ready step and the daemon's own start, each with stalls |
+| CLI waits for a daemon it upgraded | `cli/.../windows/upgrade.ts` | 60 s | 150 s | as above |
+| CLI waits for a daemon it started (launch, upgrade inspection, restore) | `cli/.../host/start.ts` `defaultStartWaitMs`, `connection/frontend.ts` | 20 s | 150 s on Windows when no wait is named, 20 s elsewhere | as above. A wait the caller names (a test seam) is kept |
+| The CLI's start helper process | `cli/.../windows/install.ts` `START_DAEMON_HELPER_MS` | 120 s | 200 s | its own start, one PowerShell call (60 s) and the supervisor wait |
+| `icacls` and `whoami` | `shared/src/node/windows-acl.ts` `WINDOWS_ACL_COMMAND_MS` | 10 s | 30 s | a timeout fails the install or the home check |
+| Boot read through `reg.exe` | `shared/src/node/installation/boot.ts` `WINDOWS_BOOT_QUERY_MS` | 3 s | 30 s | a timeout fails the owner's boot read. The macOS 3 s read is unchanged |
+
+- Swept and left (every Windows-only bound under 20 s around a process start):
+  - `windows-arch.ts` `reg.exe` (10 s): a timeout falls back on PowerShell (30 s) and then the
+    environment, so it never fails an operation.
+  - `windows-tasks` `PUDDLE_TASK_WAIT_MS` (5 s): a started task that has not run by then ends the
+    attempt as uncertain, which starts nothing else, and the supervisor it started still comes up
+    and is found by the next look. Raising it would also need its 60 s PowerShell bound raised.
+  - The ConPTY helper's start bound for PTYs and the supervisor's `created()` (15 s): it covers the
+    measured 9.0 s and sits on the path of every PTY. A start slower than 15 s gives a null
+    `created()`, which can make a Shut down inspection refuse rather than guess (risk kept).
+  - Pipe probes (2 to 5 s) and poll intervals: not process starts.
+  - The daemon's own `host/startup/windows.ts` uses `startWindowsSupervisor`'s default, now 95 s.
+- Failing first, on Windows, each against the code before its change:
+  `shared` `platform/windows-start-bounds` (all 5 failed: the constants were undefined, and the
+  supervisor that came up at stall plus entry was `did not answer in time` at 30 s).
+  `daemon` `pty/conpty-helper` (the slow-start helper read `null` instead of its job, and the
+  reasons were `[]`). `pty/entry-job` (4 failed: no `unknown()`, the old refusal message, the old
+  call arguments). `supervision/windows/main` (the log held no reason).
+  `daemon` `runtime/lifecycle/windows-waits` (the constants were undefined).
+  `cli` `installation/windows-start-waits` (the daemon was awaited for 20000 instead of 150000 ms,
+  and `START_DAEMON_HELPER_MS` was undefined). Its test that a named wait is kept guards a first
+  version of this change, which raised every Windows wait to 150 s and so turned
+  `connection/windows-launch`'s 500 ms seam into 150 s (that file then timed out at 20 s).
+- Ran for part B on Windows: `conpty-helper` 32 passed, `entry-job` with `main` and
+  `windows-lifetime` 19, `windows-waits` 3, `windows-start-waits` 4, the 17 daemon `pty` and
+  `supervision` files that import a changed module 200, the 9 `runtime` files 57 passed and 13
+  skipped with `runtime/lifecycle/launch-fence` failing 3 (it fails the same 3 without these changes
+  and is not in the Windows gate: its fixture drives a POSIX service manager), the 28 `sessions`
+  and `http` files 398, the 17 cli gate files that import a changed module 220 passed and 1
+  skipped, and `connection/connect` with `host/shutdown/windows-start` 9 passed and 5 skipped.
+  `connection/frontend` fails without these changes too (a POSIX home check, not in the gate).

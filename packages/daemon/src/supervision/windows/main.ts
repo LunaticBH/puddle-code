@@ -9,7 +9,7 @@ import {
   windowsHomeProblem,
 } from '@puddle/shared/node/platform';
 import { sharedConptyJobs } from '../../pty/conpty-jobs.js';
-import { takeEntryJob } from '../../pty/entry-job.js';
+import { describeEntryJobUnknown, entryJobUnknown, takeEntryJob } from '../../pty/entry-job.js';
 import {
   CONNECTOR_RECHECK_MS,
   connectorExitIsClean,
@@ -60,6 +60,11 @@ export async function runWindowsSupervisor(options: RunWindowsSupervisorOptions)
       // A full disk must not stop supervision.
     }
   };
+  // An unknown reading counts as contained below. Say why, so a helper that
+  // did not start in time is told from a job that kills on close.
+  const unknown = await entryJobUnknown();
+  if (unknown !== null)
+    log(`the job this supervisor was started in is unknown: ${describeEntryJobUnknown(unknown)}`);
   const helper = sharedConptyJobs();
   const owners = new WindowsOwners({
     home,

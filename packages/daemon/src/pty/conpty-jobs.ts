@@ -258,8 +258,14 @@ export interface InheritedJob {
 }
 
 /**
+ * Why a job reading is unknown (`inheritedJob`): the helper did not start,
+ * did not answer once started, or answered without a job it could show.
+ */
+export type InheritedJobUnknown = 'not-started' | 'not-answered' | 'not-shown';
+
+/**
  * The job this process was started in, or null when that is unknown: the
- * helper could not start or answer within `answerMs` (5 s by default), or
+ * helper could not start or answer within its bounds (`answerMs`, 5 s by default), or
  * could not show that what it read is this process's job. Whoever asks must
  * treat null as unknown, never as "no job".
  *
@@ -283,9 +289,24 @@ export interface InheritedJob {
  * 22.21.1 does the same, is not established. So a process takes this
  * reading once at its entry, before any ordinary child, and reuses it
  * (entry-job.ts); nothing else should call this.
+ *
+ * With `startMs`, the helper has that long to start and greet and then
+ * `answerMs` to answer, since starting a programme on Windows can stall for
+ * seconds while the answer itself never slowed (docs/windows.md, decision 8).
+ * Without it, `answerMs` bounds both together. Whenever the answer is null,
+ * `unknown` is told why: the helper did not start (it could not be started,
+ * exited or greeted as another version first, or did not greet within its
+ * start bound), did not answer after it greeted, or answered without a job
+ * it could show is this process's. An answer that shows a job, however it
+ * kills, is never unknown.
  */
 export function inheritedJob(
-  options: { worker?: { file: string; args: readonly string[] }; answerMs?: number } = {},
+  options: {
+    worker?: { file: string; args: readonly string[] };
+    startMs?: number;
+    answerMs?: number;
+    unknown?: (why: InheritedJobUnknown) => void;
+  } = {},
 ): Promise<InheritedJob | null> {
   const worker = options.worker ?? { file: conptyHelperPath(), args: [] };
   const answerMs = options.answerMs ?? 5_000;
@@ -297,12 +318,13 @@ export function inheritedJob(
       stdio: ['pipe', 'pipe', 'ignore'],
     });
   } catch {
+    options.unknown?.('not-started');
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
     let greeted = false;
     let settled = false;
-    const finish = (answer: InheritedJob | null) => {
+    const finish = (answer: InheritedJob | null, why: InheritedJobUnknown) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -310,19 +332,25 @@ export function inheritedJob(
       child.stdin!.end();
       // It exits once its input closes; one that does not answer is stopped.
       if (answer === null && child.exitCode === null) child.kill();
+      if (answer === null) options.unknown?.(why);
       resolve(answer);
     };
-    const timer = setTimeout(() => finish(null), answerMs);
-    child.on('error', () => finish(null));
-    child.on('exit', () => finish(null));
+    const silent = () => (greeted ? 'not-answered' : 'not-started');
+    let timer = setTimeout(() => finish(null, silent()), options.startMs ?? answerMs);
+    child.on('error', () => finish(null, silent()));
+    child.on('exit', () => finish(null, silent()));
     child.stdin!.on('error', () => {});
     child.stdout!.on('error', () => {});
     const lines = createInterface({ input: child.stdout! });
     lines.on('line', (line) => {
       if (!greeted) {
         greeted = line === CONPTY_HELPER_GREETING;
-        if (greeted) child.stdin!.write(`1 job ${process.pid}\n`);
-        else finish(null);
+        if (!greeted) return finish(null, 'not-started');
+        if (options.startMs !== undefined) {
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(null, 'not-answered'), answerMs);
+        }
+        child.stdin!.write(`1 job ${process.pid}\n`);
         return;
       }
       const match = /^1 ok ([01]) ([01]) ([01])$/.exec(line);
@@ -334,6 +362,7 @@ export function inheritedJob(
               breakawayAllowed: match[3] === '1',
             }
           : null,
+        'not-shown',
       );
     });
   });

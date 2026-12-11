@@ -207,6 +207,7 @@ Past releases: see docs/changelogs/.
 - Keep a chat shown as moving to another account while Puddle starts it once more without its stored model or effort, instead of showing it stopped with Resume in the middle of the switch. The chat stops showing the move once that start is ready, fails or has run for two minutes.
 - On Windows hosts, let the resident supervisor start sessions again. It read its job only after starting a child of its own, after which it read as in a job (seen with Node 24), so it reported itself contained and every agent and terminal session was refused. The supervisor, and a runtime that runs without one, now read the job they were started in before they start anything.
 - On Windows hosts, stop failing a process check (and with it an automatic account switch) when Windows is slow to start the hidden PowerShell that reads the process table: its start now has its own 30 s bound and each query keeps its 8 s.
+- On Windows hosts, stop refusing sessions, and stop failing a launch, an install or an upgrade, when Windows is slow to start a programme: the supervisor's job reading gives its helper 30 s to start, and the waits for a supervisor (95 s), a runtime owner (80 s) and a started daemon (150 s) allow for such a start. The supervisor's log now says why its job was unknown.
 
 ### Runtime
 

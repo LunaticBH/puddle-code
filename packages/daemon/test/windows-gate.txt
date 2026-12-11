@@ -264,6 +264,7 @@ packages/daemon/test/runtime/lifecycle/windows-huddles.test.ts
 packages/daemon/test/runtime/lifecycle/windows-kind.test.ts
 packages/daemon/test/runtime/lifecycle/windows-launch.test.ts
 packages/daemon/test/runtime/lifecycle/windows-lifetime.test.ts
+packages/daemon/test/runtime/lifecycle/windows-waits.test.ts
 packages/daemon/test/runtime/ownership/claims.test.ts
 packages/daemon/test/runtime/ownership/store.test.ts
 packages/daemon/test/runtime/resources/allowance.test.ts

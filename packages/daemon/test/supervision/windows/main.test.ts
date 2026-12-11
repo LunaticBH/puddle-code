@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   order: [] as string[],
   reads: 0,
   answer: undefined as undefined | ((job: InheritedJob | null) => void),
+  unknown: undefined as undefined | ((why: 'not-started' | 'not-answered' | 'not-shown') => void),
+  logs: [] as string[],
   deps: undefined as undefined | SupervisorDeps,
 }));
 
@@ -21,7 +23,7 @@ vi.mock('node:fs', async (original) => ({
   ...(await original<typeof import('node:fs')>()),
   mkdirSync: () => void state.order.push('mkdir logs'),
   closeSync: () => {},
-  appendFileSync: () => {},
+  appendFileSync: (_file: string, line: string) => void state.logs.push(line),
 }));
 
 vi.mock('@puddle/shared/node', async (original) => ({
@@ -42,7 +44,8 @@ vi.mock('@puddle/shared/node/platform', async (original) => ({
 
 vi.mock('../../../src/pty/conpty-jobs.js', async (original) => ({
   ...(await original<typeof import('../../../src/pty/conpty-jobs.js')>()),
-  inheritedJob: () => {
+  inheritedJob: (options: { unknown?: typeof state.unknown }) => {
+    state.unknown = options.unknown;
     state.reads += 1;
     state.order.push('read job');
     return new Promise<InheritedJob | null>((resolve) => (state.answer = resolve));
@@ -132,5 +135,25 @@ describe('runWindowsSupervisor', () => {
     await expect(state.deps!.contained()).resolves.toBe(false);
     await expect(state.deps!.contained()).resolves.toBe(false);
     expect(state.reads).toBe(1);
+    expect(state.logs.join('')).not.toContain('is unknown');
+  });
+
+  it('counts a helper that never answered as contained, and logs why', async () => {
+    // A fresh process: its own entry reading.
+    vi.resetModules();
+    Object.assign(state, { order: [], reads: 0, logs: [], deps: undefined });
+    const fresh = await import('../../../src/supervision/windows/main.js');
+    const running = fresh.runWindowsSupervisor({ home });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.order).toEqual(['read job']);
+    // The reader gives up: the helper did not start within its bound.
+    state.unknown!('not-started');
+    state.answer!(null);
+    expect(await running).toBe(0);
+    await expect(state.deps!.contained()).resolves.toBe(true);
+    expect(state.reads).toBe(1);
+    expect(state.logs.join('')).toContain(
+      'the job this supervisor was started in is unknown: the job helper did not start within 30000 ms',
+    );
   });
 });

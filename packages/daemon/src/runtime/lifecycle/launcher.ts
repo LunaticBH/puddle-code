@@ -37,7 +37,7 @@ import { pinRuntimeShellHooks } from '../execution/shell-hooks.js';
 import type { ShellHooks } from '../../pty/shell-hooks.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
 import { selectRuntimeSupervisor } from './lifetime.js';
-import type { WindowsSupervisorClient } from './windows.js';
+import { runtimeReadyWaitMs, type WindowsSupervisorClient } from './windows.js';
 import { reserveRuntimeLaunchMemory } from '../resources/host/bootstrap.js';
 import { acquireHuddleRecoverySource } from '../huddle/recovery/source.js';
 import { resolveHuddleRuntimeRelease } from '../huddle/control/release.js';
@@ -465,7 +465,8 @@ export class RuntimeLauncher {
       } catch {
         // A supervisor may have accepted the job before its reply was lost.
       }
-      const deadline = Date.now() + 15_000;
+      const deadline =
+        Date.now() + runtimeReadyWaitMs(this.configuration.platform ?? process.platform);
       let delay = 50;
       while (!this.closed) {
         await this.deps.connections.connectOwner(identity.runtime_id);

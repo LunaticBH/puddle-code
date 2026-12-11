@@ -1,5 +1,8 @@
 import type { HostInspection, SupervisorRuntime } from '@puddle/shared';
-import type { SupervisorServiceAnswer } from '@puddle/shared/node/platform';
+import {
+  WINDOWS_DAEMON_READY_MS,
+  type SupervisorServiceAnswer,
+} from '@puddle/shared/node/platform';
 import { CliError, type Logger, silentLogger } from '../../types.js';
 import type { HostPipeState } from './pipes.js';
 
@@ -109,7 +112,12 @@ export interface WindowsUpgradeResult {
   generation: string;
 }
 
-const READY_MS = 60_000;
+/**
+ * How long a started daemon may take to answer: WINDOWS_DAEMON_READY_MS,
+ * which allows its supervisor's ready step and its own start to stall
+ * (docs/windows.md, decision 8). It was 60 s.
+ */
+const READY_MS = WINDOWS_DAEMON_READY_MS;
 const STOP_MS = 30_000;
 
 /** States in which an owner holds work: anything but `exited`. */

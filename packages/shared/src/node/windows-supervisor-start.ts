@@ -5,6 +5,7 @@ import { realpathSync } from 'node:fs';
 import { getEnv } from './environment.js';
 import { isPidAlive } from './processes.js';
 import { listWindowsProcesses, type WindowsProcess } from './windows-process-table.js';
+import { WINDOWS_ENTRY_JOB_MS, WINDOWS_START_STALL_MS } from './windows-start-bounds.js';
 import {
   daemonEnvironment,
   supervisorRequest,
@@ -143,7 +144,7 @@ export interface StartSupervisorOptions extends WindowsTaskOptions {
   env?: NodeJS.ProcessEnv;
   /** For the test seam: the temporary directory (os.tmpdir() by default). */
   temp?: string;
-  /** How long each way may take to bring the supervisor's pipe up; 30 s by default. */
+  /** How long each way may take to bring the supervisor's pipe up; WINDOWS_SUPERVISOR_WAIT_MS by default. */
   waitMs?: number;
   /** The supervisor's and a detached child's working directory; the user's home by default. */
   workingDirectory?: string;
@@ -160,7 +161,16 @@ export interface StartSupervisorOptions extends WindowsTaskOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-const SUPERVISOR_WAIT_MS = 30_000;
+/**
+ * How long each way may take to bring the supervisor's pipe up. The
+ * supervisor listens only once it has its entry job reading, which may take
+ * WINDOWS_ENTRY_JOB_MS before it gives up, and its own process start and its
+ * private home check (whoami, icacls, PowerShell) may each stall as well
+ * (docs/windows.md, decision 8): those two starts at the full stall bound
+ * and the whole entry reading. Spent only while no supervisor answers: one
+ * that comes up sooner ends the wait at once.
+ */
+export const WINDOWS_SUPERVISOR_WAIT_MS = WINDOWS_ENTRY_JOB_MS + 2 * WINDOWS_START_STALL_MS;
 
 /** Until a proven supervisor answers (true) or `waitMs` passes (false). */
 export async function waitForWindowsSupervisor(
@@ -216,7 +226,7 @@ export async function startWindowsSupervisor(
   const env = opts.env ?? process.env;
   const log = opts.log ?? (() => {});
   const request = opts.request ?? supervisorRequest;
-  const waitMs = opts.waitMs ?? SUPERVISOR_WAIT_MS;
+  const waitMs = opts.waitMs ?? WINDOWS_SUPERVISOR_WAIT_MS;
   const up = () => waitForWindowsSupervisor(home, waitMs, opts);
   const answer = (await request(home, 'status')).kind;
   if (answer === 'proven') return 'running';

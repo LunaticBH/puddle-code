@@ -55,6 +55,13 @@ export {
   type ResolveSpawnOptions,
 } from './windows-spawn.js';
 export {
+  WINDOWS_DAEMON_READY_MS,
+  WINDOWS_ENTRY_JOB_ANSWER_MS,
+  WINDOWS_ENTRY_JOB_MS,
+  WINDOWS_ENTRY_JOB_START_MS,
+  WINDOWS_START_STALL_MS,
+} from './windows-start-bounds.js';
+export {
   listWindowsProcesses,
   windowsDescendantsOf,
   windowsProcessOwnerSid,
@@ -90,6 +97,7 @@ export {
   inspectWindowsDirectory,
   parseSddl,
   readCurrentWindowsUserSid,
+  WINDOWS_ACL_COMMAND_MS,
   trustedOwners,
   windowsAclProblem,
   type WindowsDirectoryInspection,
@@ -136,6 +144,7 @@ export {
   SupervisorStartError,
   testSupervision,
   waitForWindowsSupervisor,
+  WINDOWS_SUPERVISOR_WAIT_MS,
   type StartSupervisorOptions,
   type StopSupervisorOptions,
   type SupervisionTestMode,

@@ -278,6 +278,25 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    timed-out one is. Nothing starts the worker ahead of a query or keeps it longer than its 30 s
    idle exit. The switch's process check allows the start bound, the query bound twice and a
    second (47 s), so a slow but working table never stops an automatic switch.
+   **Start-up waits allow for such a stall** (2026-12-11, `shared/src/node/windows-start-bounds.ts`).
+   Each start that one of Puddle's own waits depends on may take up to 30 s. The entry job reading
+   gives the helper 30 s to start and then 5 s to answer (35 s in all, 5 s in all before). A helper
+   that did not start, did not answer or could not show the job still counts as contained, and the
+   supervisor's log says which of the three it was. The reading is not taken again: a second
+   reading would double the longest entry every waiter must allow for, and a supervisor that counts
+   itself contained only has to be restarted. The waits that depend on these starts follow from
+   them. The CLI waits 95 s for a supervisor to answer (the entry reading and two stalled starts,
+   30 s before), the daemon waits 80 s for a runtime owner it started to come up (15 s and the entry
+   reading and one stalled start, 15 s before, 15 s still off Windows), the supervisor's owner start
+   answers within 90 s (60 s before, inside the daemon's 120 s bound on a supervisor's answer), the
+   CLI waits 150 s for a daemon it started or installed (20 s and 60 s before), and the CLI's start
+   helper runs for at most 200 s (120 s before). `icacls` and `whoami` now have 30 s (10 s before)
+   and the boot read through `reg.exe` 30 s (3 s before). A longer wait cannot start a second
+   supervisor that serves: a supervisor serves only while it holds its private pipe, and one that
+   finds the pipe held by a proven supervisor exits. Three short bounds stay. The architecture read
+   through `reg.exe` (10 s) falls back on PowerShell and then the environment. The wait for Task
+   Scheduler's answer (5 s) ends the attempt as uncertain, which starts nothing else. The ConPTY
+   helper's 15 s start bound covers its measured 9.0 s and sits on the path of every PTY.
 9. **Executables.** Lookup honours `PATHEXT` and uses absolute `PATH` entries only: a bare name is
    never looked up in the working directory, and one missing from `PATH` is refused rather than
    spawned. A relative path with a directory part names a file in the command's working directory.

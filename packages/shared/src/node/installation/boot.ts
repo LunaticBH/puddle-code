@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { constants, openSync, readSync, closeSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { system32Path } from '../environment.js';
+import { WINDOWS_START_STALL_MS } from '../windows-start-bounds.js';
 
 const execute = promisify(execFile);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -23,9 +24,18 @@ const WINDOWS_BOOT_KEYS = {
  */
 export type WindowsRegistryQuery = (key: string, value: string) => Promise<string>;
 
+/**
+ * Bound on one `reg.exe query` of the boot identity. A Windows runtime
+ * owner's launch and its start fail without the identity, and starting a
+ * programme on Windows was seen to stall for up to 16.2 s (docs/windows.md,
+ * decision 8), so the bound allows a stalled start. It was 3 s. The macOS
+ * read keeps its own 3 s.
+ */
+export const WINDOWS_BOOT_QUERY_MS = WINDOWS_START_STALL_MS;
+
 const queryRegistry: WindowsRegistryQuery = async (key, value) => {
   const result = await execute(system32Path('reg.exe'), ['query', key, '/v', value, '/reg:64'], {
-    timeout: 3000,
+    timeout: WINDOWS_BOOT_QUERY_MS,
     maxBuffer: 4096,
     encoding: 'utf8',
     windowsHide: true,

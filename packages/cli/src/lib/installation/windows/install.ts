@@ -36,6 +36,9 @@ import {
   windowsHomeProblem,
   windowsHostArch,
   windowsInstallLayout,
+  WINDOWS_DAEMON_READY_MS,
+  WINDOWS_START_STALL_MS,
+  WINDOWS_SUPERVISOR_WAIT_MS,
   WindowsInstallLockBusyError,
   WindowsSelectorError,
   type SelectedGeneration,
@@ -158,7 +161,16 @@ export interface WindowsInstallResult {
 }
 
 export const VALID_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$/;
-const READY_MS = 60_000;
+
+/**
+ * How long the start helper (`host-update.mjs --start-daemon`) may run: its
+ * own start, which may stall (docs/windows.md, decision 8), one Task
+ * Scheduler or WMI call (its PowerShell has 60 s), then the wait for the
+ * supervisor's pipe, and margin. It returns as soon as the supervisor
+ * answers. It was 120 s.
+ */
+export const START_DAEMON_HELPER_MS =
+  WINDOWS_START_STALL_MS + 60_000 + WINDOWS_SUPERVISOR_WAIT_MS + 15_000;
 
 export async function installWindowsDaemon(
   opts: WindowsInstallOptions,
@@ -244,7 +256,7 @@ export async function installWindowsDaemon(
   const selected = readSelector(home, 'current');
   // One start, never repeated: an uncertain one is observed, not retried.
   await (seams.startDaemon ?? startSelectedDaemon)(home, selected).catch(() => {});
-  await waitForProvenDaemon(home, seams, seams.readyMs ?? READY_MS);
+  await waitForProvenDaemon(home, seams, seams.readyMs ?? WINDOWS_DAEMON_READY_MS);
   logger.info(`installed puddled ${version} under ${home} (supervisor: ${result.supervision})`);
   return { ...result, started: true };
 }
@@ -840,7 +852,7 @@ export function startSelectedDaemon(home: string, selected: SelectedGeneration):
     execFile(
       join(selected.path, 'bin', 'node.exe'),
       [join(selected.path, 'daemon', 'host-update.mjs'), '--home', home, '--start-daemon'],
-      { windowsHide: true, timeout: 120_000, maxBuffer: 1024 * 1024 },
+      { windowsHide: true, timeout: START_DAEMON_HELPER_MS, maxBuffer: 1024 * 1024 },
       (error, _stdout, stderr) =>
         error ? reject(new Error(String(stderr).trim() || error.message)) : resolve(),
     );

@@ -1,6 +1,16 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { win32 } from 'node:path';
 import { system32Path } from './environment.js';
+import { WINDOWS_START_STALL_MS } from './windows-start-bounds.js';
+
+/**
+ * Bound on icacls and whoami, which the private home check, the install and
+ * the supervisor's task registration run and fail without. Each answers in
+ * well under a second once started, but starting a programme on Windows was
+ * seen to stall for up to 16.2 s (docs/windows.md, decision 8), so the bound
+ * allows a stalled start. It was 10 s.
+ */
+export const WINDOWS_ACL_COMMAND_MS = WINDOWS_START_STALL_MS;
 
 /**
  * Windows ACLs of the Puddle home (docs/windows.md, decision 2). Mode bits
@@ -217,7 +227,7 @@ export const windowsAclTools: WindowsAclTools = {
   icacls(path, args) {
     execFileSync(system32Path('icacls.exe'), [path, ...args], {
       windowsHide: true,
-      timeout: 10_000,
+      timeout: WINDOWS_ACL_COMMAND_MS,
       stdio: 'ignore',
     });
   },
@@ -281,7 +291,7 @@ export function restrictWindowsDirectory(
 export function currentWindowsUserSid(): string {
   const output = execFileSync(system32Path('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
     windowsHide: true,
-    timeout: 10_000,
+    timeout: WINDOWS_ACL_COMMAND_MS,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
   });
@@ -294,7 +304,7 @@ export function readCurrentWindowsUserSid(): Promise<string> {
     execFile(
       system32Path('whoami.exe'),
       ['/user', '/fo', 'csv', '/nh'],
-      { windowsHide: true, timeout: 10_000, encoding: 'utf8' },
+      { windowsHide: true, timeout: WINDOWS_ACL_COMMAND_MS, encoding: 'utf8' },
       (error, stdout) => {
         if (error) return reject(error);
         try {

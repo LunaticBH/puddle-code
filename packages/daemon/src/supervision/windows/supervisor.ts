@@ -87,7 +87,7 @@ export interface SupervisorServices {
 /** How long a connection may take to send its request. */
 const REQUEST_MS = 15_000;
 /** How long a request may take to be answered (a stop waits for the owner and its reap). */
-const ANSWER_MS = 120_000;
+export const SUPERVISOR_ANSWER_MS = 120_000;
 
 export class WindowsSupervisor {
   private server: Server | undefined;
@@ -248,7 +248,7 @@ export class WindowsSupervisor {
             ? supervisorRequestV2Schema.safeParse(value)
             : supervisorRequestSchema.safeParse(value);
         if (!request.success) return error('invalid_request');
-        socket.setTimeout(ANSWER_MS);
+        socket.setTimeout(SUPERVISOR_ANSWER_MS);
         void this.handle(request.data).then(
           (extra) => answer(this.state(challenge, extra, version)),
           (failure: unknown) => {

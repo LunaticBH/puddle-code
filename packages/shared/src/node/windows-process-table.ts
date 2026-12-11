@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { win32 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { system32Path } from './environment.js';
+import { WINDOWS_START_STALL_MS } from './windows-start-bounds.js';
 
 /**
  * The Windows replacement for `ps` (docs/windows.md, decision 8): one
@@ -54,7 +55,7 @@ export interface WindowsProcess {
  * stall with margin. It is spent only while a worker starts: no worker is
  * started ahead of a query, nor kept for longer than before.
  */
-export const WINDOWS_PROCESS_TABLE_START_MS = 30_000;
+export const WINDOWS_PROCESS_TABLE_START_MS = WINDOWS_START_STALL_MS;
 
 /**
  * How long one query to a ready worker may take, counted from the moment it

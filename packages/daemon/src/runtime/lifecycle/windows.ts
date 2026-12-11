@@ -1,6 +1,8 @@
 import type { SupervisorResponse } from '@puddle/shared';
 import {
   supervisorRequest,
+  WINDOWS_ENTRY_JOB_MS,
+  WINDOWS_START_STALL_MS,
   type SupervisorAnswer,
   type SupervisorRequestOptions,
 } from '@puddle/shared/node/platform';
@@ -27,11 +29,30 @@ const ask: WindowsSupervisorClient = (home, verb, options) =>
 /**
  * A `start-runtime` is answered only once the supervisor's serial launch queue
  * reaches this owner, and each launch before it queries the process table
- * (up to 8 s), so a restored window or an auto-resume can queue several. The
- * 5 s client default would turn an accepted, queued start into `unavailable`.
- * It stays below the supervisor's 120 s answering bound.
+ * (8 s per query, and up to 30 s more when the table's worker has to start,
+ * since starting a programme on Windows was seen to stall for up to 16.2 s:
+ * docs/windows.md, decision 8), so a restored window or an auto-resume can
+ * queue several. The 5 s client default would turn an accepted, queued start
+ * into `unavailable`. It stays below the supervisor's 120 s answering bound.
+ * It was 60 s.
  */
-const START_TIMEOUT_MS = 60_000;
+export const WINDOWS_RUNTIME_START_ANSWER_MS = 90_000;
+
+/** How long a launch waits, after its one dispatch, for its owner to be adopted (POSIX). */
+export const RUNTIME_READY_WAIT_MS = 15_000;
+
+/**
+ * The launch's readiness wait on `platform`: RUNTIME_READY_WAIT_MS, and on
+ * Windows also an owner's entry job reading (a `host_session` owner takes
+ * it first, up to WINDOWS_ENTRY_JOB_MS) and one stalled start for its boot
+ * read through reg.exe. The wait ends as soon as the owner is adopted, and
+ * at its end the launch is reported unconfirmed, never dispatched again.
+ */
+export function runtimeReadyWaitMs(platform: NodeJS.Platform): number {
+  return platform === 'win32'
+    ? RUNTIME_READY_WAIT_MS + WINDOWS_ENTRY_JOB_MS + WINDOWS_START_STALL_MS
+    : RUNTIME_READY_WAIT_MS;
+}
 
 /** A `stop-runtime` waits for the owner's graceful stop (20 s), its end by handle and the reap. */
 const STOP_TIMEOUT_MS = 60_000;
@@ -75,7 +96,7 @@ export async function startWindowsRuntime(
 ): Promise<void> {
   const answer = await client(home, 'start-runtime', {
     runtimeId: id,
-    timeoutMs: START_TIMEOUT_MS,
+    timeoutMs: WINDOWS_RUNTIME_START_ANSWER_MS,
   });
   const reply = proven(answer);
   if (!reply) throw new Error(`The Windows supervisor is ${answer.kind}`);

@@ -13,7 +13,10 @@ import { hostPaths } from '../paths.js';
 import type { Transport } from '../transport/transport.js';
 import { CliError, type CliEvent, type Logger, silentLogger } from '../types.js';
 import { hasPersistentHostInstallation } from '../installation/host/presence.js';
-import { startInstalledDaemonForInspection } from '../installation/host/start.js';
+import {
+  defaultStartWaitMs,
+  startInstalledDaemonForInspection,
+} from '../installation/host/start.js';
 import { upgradeDaemon } from '../installation/upgrade.js';
 import { windowsOps, type WindowsHostOps } from '../host/windows/ops.js';
 
@@ -73,7 +76,10 @@ export async function ensureDaemon(
     logger?: Logger;
     /** SSH-only recovery for hosts that reap a detached nohup child. */
     attachedFallback?: () => Promise<DaemonEndpoint>;
-    /** Test seam; normal launches use five seconds with a fallback, twenty without. */
+    /**
+     * Test seam; normal launches use five seconds with a fallback, twenty
+     * without, and on a Windows host the longer wait of defaultStartWaitMs.
+     */
     startTimeoutMs?: number;
     noUpgrade?: boolean;
     confirmDaemonUpgrade?: ConfirmDaemonUpgrade;
@@ -82,7 +88,8 @@ export async function ensureDaemon(
 ): Promise<DaemonEndpoint> {
   const logger = opts.logger ?? silentLogger;
   const startTimeoutMs =
-    opts.startTimeoutMs ?? (opts.attachedFallback === undefined ? 20_000 : 5_000);
+    opts.startTimeoutMs ??
+    (opts.attachedFallback === undefined ? defaultStartWaitMs(transport) : 5_000);
   let mismatch: CliError | undefined;
   try {
     const authority = await acquireAuthority(transport);

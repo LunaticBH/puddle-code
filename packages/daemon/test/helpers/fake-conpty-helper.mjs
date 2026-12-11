@@ -10,8 +10,10 @@
 // `quit-after-track` exits once it has answered its first claim; `slow-scan`
 // never answers a scan; `no-console` answers `console` as an executable built
 // before that verb does (`error usage`); `slow-console` holds what a
-// `console` names but never answers it. Given a second argument, every
-// request line received is appended to that file.
+// `console` names but never answers it; `slow-start` greets only after
+// 400 ms, as a helper whose start stalled, and answers a `job` with no job; `silent-job` greets but never
+// answers a `job`. Given a second argument, every request line received is
+// appended to that file.
 //
 // A track answers by pid: below 1000 `ok` (created at the window's end,
 // running in the console host 7000, created at the window's start), from
@@ -42,7 +44,13 @@ if (mode === 'fail') {
 }
 if (mode === 'mute') {
   setInterval(() => {}, 1e9);
+} else if (mode === 'slow-start') {
+  setTimeout(serve, 400);
 } else {
+  serve();
+}
+
+function serve() {
   process.stdout.write(mode === 'stale' ? 'ready 2\n' : 'ready 3\n');
   const held = new Map();
   createInterface({ input: process.stdin }).on('line', (line) => {
@@ -118,7 +126,8 @@ if (mode === 'mute') {
       else reply(Number(args[0]) === process.ppid ? 'ok 1700000000000' : 'unknown');
     } else if (verb === 'job') {
       if (args.length !== 1 || !/^[1-9][0-9]*$/.test(args[0])) reply('error usage');
-      else reply(mode === 'unknown-job' ? 'unknown' : 'ok 1 1 0');
+      else if (mode === 'slow-start') reply('ok 0 0 0');
+      else if (mode !== 'silent-job') reply(mode === 'unknown-job' ? 'unknown' : 'ok 1 1 0');
     } else if (verb === 'classify') {
       const items = args.slice(1).flatMap((key) => {
         const [pid, created] = key.split('@').map(Number);
