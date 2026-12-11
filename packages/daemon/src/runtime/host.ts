@@ -32,7 +32,7 @@ import { readRuntimeFrames, writeRuntimeFrame } from './transport/framing.js';
 import { RuntimeRequestQueue } from './transport/requests.js';
 import { RuntimeLaunchAuthority } from './transport/launch-authority.js';
 import { runtimeJsonRetainedBytes } from './transport/encoding.js';
-import { reserveWhenAdmitted } from './resources/admission-wait.js';
+import { ReadAdmissionWindow, reserveWhenAdmitted } from './resources/admission-wait.js';
 import { RuntimeBufferBudget } from './resources/budget.js';
 import { readRuntimeController } from './ownership/storage.js';
 import { RuntimeOwnerMemory } from './resources/host/owner.js';
@@ -668,6 +668,7 @@ export class RuntimeHost {
       () => !socket.destroyed,
       () => socket.destroy(),
     );
+    const reads = new ReadAdmissionWindow(() => requests.depth);
     let frames = 0;
     const stop = readRuntimeFrames(
       socket,
@@ -678,7 +679,7 @@ export class RuntimeHost {
         if (
           !requests.enqueue(bytes, async () => {
             try {
-              await this.handle(socket, request, first);
+              await this.handle(socket, request, first, reads);
             } catch (error) {
               this.reply(socket, {
                 t: 'error',
@@ -719,7 +720,12 @@ export class RuntimeHost {
     );
   }
 
-  private async handle(socket: Socket, request: RuntimeRequest, first: boolean): Promise<void> {
+  private async handle(
+    socket: Socket,
+    request: RuntimeRequest,
+    first: boolean,
+    reads: ReadAdmissionWindow,
+  ): Promise<void> {
     const fail = (code: Extract<RuntimeResponse, { t: 'error' }>['code'], message: string) =>
       this.reply(socket, { t: 'error', id: request.id, code, message });
     // Before the controller check, as `hello` is: neither needs a controller.
@@ -918,7 +924,7 @@ export class RuntimeHost {
           fail('invalid_request', 'This runtime has no native turn source');
           return;
         }
-        const release = await reserveWhenAdmitted(this.readWork, RUNTIME_READ_WORK_BYTES);
+        const release = await reserveWhenAdmitted(this.readWork, RUNTIME_READ_WORK_BYTES, reads);
         if (!release) {
           fail('busy', 'Native turn read capacity unavailable');
           return;
@@ -964,12 +970,18 @@ export class RuntimeHost {
         this.persistState();
         break;
       case 'snapshot': {
-        const release = await reserveWhenAdmitted(this.readWork, RUNTIME_READ_WORK_BYTES);
+        const release = await reserveWhenAdmitted(this.readWork, RUNTIME_READ_WORK_BYTES, reads);
         if (!release) {
           fail('busy', 'Runtime snapshot memory capacity is exhausted');
           return;
         }
         try {
+          // Admission may have waited: a controller replaced meanwhile gets no
+          // snapshot, and the cursor below is taken only after this check.
+          if (this.owner !== owner || !this.authorised(owner.id, owner.epoch)) {
+            fail('fenced', 'Runtime controller is no longer current');
+            return;
+          }
           // Capture before awaiting the emulator's existing write queue. Later
           // output is already streamed with a higher cursor and must be buffered
           // by the attaching reader until this snapshot arrives.
@@ -991,7 +1003,7 @@ export class RuntimeHost {
         }
       }
       case 'segment-snapshot': {
-        const release = await reserveWhenAdmitted(this.readWork, RUNTIME_READ_WORK_BYTES);
+        const release = await reserveWhenAdmitted(this.readWork, RUNTIME_READ_WORK_BYTES, reads);
         if (!release) {
           fail('busy', 'Runtime snapshot memory capacity is exhausted');
           return;

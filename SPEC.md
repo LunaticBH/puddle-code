@@ -201,7 +201,11 @@ grant before spending. Definitive exhaustion still refuses admission. This neith
 replays terminal input nor expands the existing work queues or memory limits. An
 owner's terminal snapshot, history checkpoint and native-turn reads yield the same
 way, for up to five seconds, when their read workspace meets an unresolved grant
-change, so another owner's ledger write no longer refuses a viewer's attach.
+change, so another owner's ledger write no longer refuses a viewer's attach. The five
+seconds are shared by all the reads queued on one controller connection, because
+input, resize and stop wait behind them: a read that finds the bound spent refuses
+at once, and a read that begins with nothing else queued starts a fresh bound. A
+snapshot rechecks its controller after that wait, before it captures its cursor.
 
 Concurrent canonical-screen readers share one pending serialisation only at the
 same ordered input boundary. Each reader retains its own bounded metadata
