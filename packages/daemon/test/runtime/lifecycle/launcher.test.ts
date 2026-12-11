@@ -16,7 +16,11 @@ import { once } from 'node:events';
 import { RuntimeConnections } from '../../../src/runtime/transport/connections.js';
 import { retireMissingRuntime } from '../../../src/runtime/ownership/discovery.js';
 import { removeRuntimeService } from '../../../src/runtime/lifecycle/supervisor.js';
-import { readRuntimeJson, runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
+import {
+  acquireRuntimeController,
+  readRuntimeJson,
+  runtimeDirectory,
+} from '../../../src/runtime/ownership/storage.js';
 import { readRuntimeShellHooks } from '../../../src/runtime/execution/shell-hooks.js';
 import type { CompilationCommandRunner } from '../../../src/compilation/process.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
@@ -34,10 +38,16 @@ function fixture(run: CompilationCommandRunner, installed = false) {
   const f = runtimeDatabase();
   f.runtimes.finish(f.binding.runtime_id, 'exited', () => {});
   f.controller.release();
-  const connections = new RuntimeConnections(f.home, f.runtimes, {
-    connected: (id, client) => f.reconciler.attach(id, client),
-    missing: (id) => f.reconciler.retire(id),
-  });
+  const connections = new RuntimeConnections(
+    f.home,
+    f.runtimes,
+    {
+      connected: (id, client) => f.reconciler.attach(id, client),
+      missing: (id) => f.reconciler.retire(id),
+    },
+    // No owner is running yet, so nothing can be writing the memory ledger.
+    acquireRuntimeController(f.home),
+  );
   const launcher = new RuntimeLauncher(
     {
       ...f,

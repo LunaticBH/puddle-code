@@ -11,7 +11,10 @@ import { atomicPrivateJson } from '@puddle/shared/node';
 import { HuddlePlacements } from '../../../src/db/stores/huddle/placements.js';
 import { RuntimeReconciler } from '../../../src/runtime/controller/reconcile.js';
 import { RuntimeConnections } from '../../../src/runtime/transport/connections.js';
-import { runtimeDirectory } from '../../../src/runtime/ownership/storage.js';
+import {
+  acquireRuntimeControllerWhenAvailable,
+  runtimeDirectory,
+} from '../../../src/runtime/ownership/storage.js';
 import { HuddleRevisionStore } from '../../../src/runtime/huddle/state/revisions.js';
 import { runtimeDatabase } from '../runtime-database.js';
 import { launchOwner, launchOwnerWhenAvailable, waitForOwner } from '../runtime-fixture.js';
@@ -151,8 +154,10 @@ export async function huddleControllerFixture(
         await reconciler.close();
       },
       async replace() {
+        // As the daemon does: owners may be writing the memory ledger right now.
+        const controller = await acquireRuntimeControllerWhenAvailable(base.home);
         reconciler = new RuntimeReconciler({ ...base, home: base.home });
-        connections = new RuntimeConnections(base.home, base.runtimes, handlers());
+        connections = new RuntimeConnections(base.home, base.runtimes, handlers(), controller);
         await attach();
       },
       async run() {

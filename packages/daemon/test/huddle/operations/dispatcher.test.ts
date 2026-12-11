@@ -4,7 +4,10 @@ import { expect, it, vi } from 'vitest';
 import { agentOwnerFixture } from '../../helpers/huddle/agent-owner.js';
 import { HuddleAgentDispatcher } from '../../../src/huddle/operations/dispatch/service.js';
 import { resolveHuddleAgent } from '../../../src/huddle/execution/agents.js';
-import { readRuntimeJson } from '../../../src/runtime/ownership/storage.js';
+import {
+  acquireRuntimeControllerWhenAvailable,
+  readRuntimeJson,
+} from '../../../src/runtime/ownership/storage.js';
 import {
   RuntimeConnectionLost,
   RuntimeRequestRejected,
@@ -191,11 +194,18 @@ it('replaces both controller connections and reconciliation while owners finish 
     await f.dispatcher.close();
     await f.reconciler.close();
     await f.connections.close();
+    // As the daemon does: owners may be writing the memory ledger right now.
+    const controller = await acquireRuntimeControllerWhenAvailable(f.home);
     reconciler = new RuntimeReconciler(f);
-    connections = new RuntimeConnections(f.home, f.runtimes, {
-      connected: (id, client) => reconciler!.attach(id, client),
-      huddleConnected: (id, client) => reconciler!.attachHuddle(id, client),
-    });
+    connections = new RuntimeConnections(
+      f.home,
+      f.runtimes,
+      {
+        connected: (id, client) => reconciler!.attach(id, client),
+        huddleConnected: (id, client) => reconciler!.attachHuddle(id, client),
+      },
+      controller,
+    );
     await connections.connect();
     const turns = new HuddleAgentTurns(
       new RuntimeProgrammeTurns(f.runtimes, connections, reconciler, new ProgrammeTurnStore(f.db)),

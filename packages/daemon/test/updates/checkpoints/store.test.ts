@@ -94,7 +94,13 @@ it('rechecks accepted dispatch at commit and bounds the inventory before seriali
 it('retains controller ownership when the drained checkpoint callback fails', async () => {
   const f = runtimeDatabase();
   f.controller.release();
-  const connections = new RuntimeConnections(f.home, f.runtimes);
+  const connections = new RuntimeConnections(
+    f.home,
+    f.runtimes,
+    {},
+    // No owner was launched, so nothing can be writing the memory ledger.
+    acquireRuntimeController(f.home),
+  );
   try {
     await expect(
       connections.close(() => {

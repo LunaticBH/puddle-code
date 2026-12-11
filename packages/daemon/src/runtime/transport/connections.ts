@@ -3,7 +3,7 @@ import type { RuntimeBinding, RuntimeStore } from '../../db/stores/runtimes.js';
 import type { RuntimeIdentity, RuntimeControllerRecord } from '@puddle/shared';
 import { connectRuntimeOwner } from '../ownership/discovery.js';
 import type { RuntimeClient } from './client.js';
-import { acquireRuntimeController } from '../ownership/storage.js';
+import type { acquireRuntimeController } from '../ownership/storage.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { connectHuddleOwner } from '../huddle/controller/discovery.js';
 import type { HuddleOwnerClient } from '../huddle/transport/client.js';
@@ -48,7 +48,9 @@ export class RuntimeConnections extends EventEmitter {
       huddleMissing?: (id: string) => Promise<boolean>;
     } = {},
     // Offline maintenance acquires ownership before opening the application database.
-    private readonly controller = acquireRuntimeController(home),
+    // Callers take it with acquireRuntimeControllerWhenAvailable: live owners
+    // may be writing the memory ledger when a controller starts beside them.
+    private readonly controller: ReturnType<typeof acquireRuntimeController>,
   ) {
     super();
   }

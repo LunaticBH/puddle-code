@@ -8,7 +8,10 @@ import {
   RuntimeConnectionLost,
   RuntimeRequestRejected,
 } from '../../../src/runtime/transport/client.js';
-import { readRuntimeJson } from '../../../src/runtime/ownership/storage.js';
+import {
+  acquireRuntimeControllerWhenAvailable,
+  readRuntimeJson,
+} from '../../../src/runtime/ownership/storage.js';
 import { RuntimeReconciler } from '../../../src/runtime/controller/reconcile.js';
 import { RuntimeConnections } from '../../../src/runtime/transport/connections.js';
 import { programmeOwnerFixture } from '../../helpers/runtime/programme-owner.js';
@@ -44,10 +47,17 @@ it('adopts an accepted huddle turn after controller replacement without replayin
     expect(sent).toHaveBeenCalledTimes(1);
     await f.reconciler.close();
     await f.connections.close();
+    // As the daemon does: owners may be writing the memory ledger right now.
+    const ownership = await acquireRuntimeControllerWhenAvailable(f.home);
     reconciler = new RuntimeReconciler(f);
-    replacement = new RuntimeConnections(f.home, f.runtimes, {
-      connected: (id, client) => reconciler!.attach(id, client),
-    });
+    replacement = new RuntimeConnections(
+      f.home,
+      f.runtimes,
+      {
+        connected: (id, client) => reconciler!.attach(id, client),
+      },
+      ownership,
+    );
     // The synthetic source huddle has no transport; adopt only the real agent owner.
     await replacement.connectOwner(f.binding.runtime_id);
     const observe = () => new HuddleTurnStore(f.db).bind(f.huddle, input, () => true).observe();

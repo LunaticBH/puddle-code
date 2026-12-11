@@ -4,10 +4,8 @@ import type { RuntimeBinding, RuntimeStore } from '../../../src/db/stores/runtim
 import type { RuntimeClient } from '../../../src/runtime/transport/client.js';
 import { RuntimeConnections } from '../../../src/runtime/transport/connections.js';
 import { connectRuntimeOwner } from '../../../src/runtime/ownership/discovery.js';
-import { acquireRuntimeController } from '../../../src/runtime/ownership/storage.js';
 
 vi.mock('../../../src/runtime/ownership/discovery.js', () => ({ connectRuntimeOwner: vi.fn() }));
-vi.mock('../../../src/runtime/ownership/storage.js', () => ({ acquireRuntimeController: vi.fn() }));
 
 it('attaches a new launch without waiting for unrelated owners and coalesces its own probes', async () => {
   const bindings = Array.from(
@@ -26,7 +24,6 @@ it('attaches a new launch without waiting for unrelated owners and coalesces its
     get: (id: string) => bindings.find((binding) => binding.runtime_id === id) ?? null,
   } as RuntimeStore;
   const release = vi.fn();
-  vi.mocked(acquireRuntimeController).mockReturnValue({ record: {}, release } as never);
   let unblock!: () => void;
   const blocked = new Promise<void>((resolve) => {
     unblock = resolve;
@@ -45,7 +42,10 @@ it('attaches a new launch without waiting for unrelated owners and coalesces its
     return clients[index]!;
   });
   const connected = vi.fn();
-  const connections = new RuntimeConnections('/unused', store, { connected });
+  const connections = new RuntimeConnections('/unused', store, { connected }, {
+    record: {},
+    release,
+  } as never);
   const scan = connections.connect();
   try {
     await vi.waitFor(() => expect(connectRuntimeOwner).toHaveBeenCalledTimes(4));

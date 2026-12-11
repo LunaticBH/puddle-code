@@ -7,7 +7,10 @@ import { HuddleAgentTurns } from '../../../../src/huddle/operations/turns/servic
 import { HuddleTurnStore } from '../../../../src/huddle/operations/turns/store.js';
 import { AccountStore } from '../../../../src/db/stores/accounts.js';
 import { RuntimeConnectionLost } from '../../../../src/runtime/transport/client.js';
-import { readRuntimeJson } from '../../../../src/runtime/ownership/storage.js';
+import {
+  acquireRuntimeControllerWhenAvailable,
+  readRuntimeJson,
+} from '../../../../src/runtime/ownership/storage.js';
 import { RuntimeConnections } from '../../../../src/runtime/transport/connections.js';
 import { RuntimeReconciler } from '../../../../src/runtime/controller/reconcile.js';
 import { RuntimeProgrammeTurns } from '../../../../src/runtime/controller/programme-turns.js';
@@ -174,13 +177,20 @@ it('adopts spawn readiness with new controller connections and reconciliation wi
     await f.reconciler.close();
     await f.connections.close();
     observe.mockRestore();
+    // As the daemon does: owners may be writing the memory ledger right now.
+    const controller = await acquireRuntimeControllerWhenAvailable(f.home);
     reconciler = new RuntimeReconciler(f);
-    connections = new RuntimeConnections(f.home, f.runtimes, {
-      connected: (id, client) => reconciler!.attach(id, client),
-      missing: (id) => reconciler!.retire(id),
-      huddleConnected: (id, client) => reconciler!.attachHuddle(id, client),
-      huddleMissing: (id) => reconciler!.retire(id),
-    });
+    connections = new RuntimeConnections(
+      f.home,
+      f.runtimes,
+      {
+        connected: (id, client) => reconciler!.attach(id, client),
+        missing: (id) => reconciler!.retire(id),
+        huddleConnected: (id, client) => reconciler!.attachHuddle(id, client),
+        huddleMissing: (id) => reconciler!.retire(id),
+      },
+      controller,
+    );
     await connections.connect();
     controls = new RuntimeControls(f.runtimes, connections, reconciler);
     const nativeTurns = new RuntimeProgrammeTurns(

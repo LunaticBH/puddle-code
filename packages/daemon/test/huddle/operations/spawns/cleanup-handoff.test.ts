@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { acquireRuntimeControllerWhenAvailable } from '../../../../src/runtime/ownership/storage.js';
 import { spawnDispatcherFixture } from '../../../helpers/huddle/spawn-dispatch.js';
 import { HuddleAgentDispatcher } from '../../../../src/huddle/operations/dispatch/service.js';
 import { HuddleAgentSpawns } from '../../../../src/huddle/operations/spawns/service.js';
@@ -32,13 +33,20 @@ it('adopts pending cleanup with fresh controller connections and confirms Stop w
     await f.reconciler.close();
     expect(f.runtimes.get(agent.runtimeId)?.state).toBe('running');
     expect(f.owner.child.exitCode).toBeNull();
+    // As the daemon does: owners may be writing the memory ledger right now.
+    const controller = await acquireRuntimeControllerWhenAvailable(f.home);
     reconciler = new RuntimeReconciler(f);
-    connections = new RuntimeConnections(f.home, f.runtimes, {
-      connected: (id, client) => reconciler!.attach(id, client),
-      missing: (id) => reconciler!.retire(id),
-      huddleConnected: (id, client) => reconciler!.attachHuddle(id, client),
-      huddleMissing: (id) => reconciler!.retire(id),
-    });
+    connections = new RuntimeConnections(
+      f.home,
+      f.runtimes,
+      {
+        connected: (id, client) => reconciler!.attach(id, client),
+        missing: (id) => reconciler!.retire(id),
+        huddleConnected: (id, client) => reconciler!.attachHuddle(id, client),
+        huddleMissing: (id) => reconciler!.retire(id),
+      },
+      controller,
+    );
     await connections.connect();
     controls = new RuntimeControls(f.runtimes, connections, reconciler);
     const nativeTurns = new RuntimeProgrammeTurns(
