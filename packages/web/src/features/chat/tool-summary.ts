@@ -17,12 +17,14 @@ export const TOOL_TEXT = Object.freeze({
   input: 'Input',
   result: 'Result',
   noResult: 'No result yet.',
+  stoppedResult: 'It stopped before it wrote a result.',
   emptyResult: 'No output.',
   noCall: 'The call is in an earlier part of the conversation.',
   aTool: 'A tool',
 });
 
-export type ToolState = 'running' | 'done' | 'failed' | 'interrupted';
+/** `stopped`: no result, and something later ended it (K15). */
+export type ToolState = 'running' | 'done' | 'failed' | 'interrupted' | 'stopped';
 
 export interface ToolLabel {
   /** One line naming what the tool did. */
@@ -120,9 +122,9 @@ export function toolLabel(call: ToolCall | null): ToolLabel {
   return { text: summary ? `${name} ${summary}` : name, title: null };
 }
 
-/** Where a call stands: still waiting for its result, done, failed or interrupted. */
+/** Where a call stands: still waiting for its result, done, failed, interrupted or stopped. */
 export function toolState(tool: ChatTool): ToolState {
-  if (tool.result === null) return 'running';
+  if (tool.result === null) return tool.stopped ? 'stopped' : 'running';
   if (tool.result.interrupted) return 'interrupted';
   return tool.result.is_error ? 'failed' : 'done';
 }
@@ -195,6 +197,7 @@ const STATE_SUFFIX: Record<ToolState, string> = {
   done: '',
   failed: '. Failed',
   interrupted: '. Interrupted',
+  stopped: '. Stopped',
 };
 
 /**

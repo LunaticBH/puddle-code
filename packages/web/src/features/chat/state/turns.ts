@@ -22,6 +22,11 @@ import {
  *   at the place of the first one, even when they are not consecutive.
  * - Placement events become dividers at their time, before the first entry
  *   that is later.
+ * - A call with no result is `stopped` once anything but its own response,
+ *   a result, a notice or a record the reader does not know follows it (K15):
+ *   a new turn, a placement event, an error, an interruption, or a record of
+ *   another response. Claude Code writes nothing else while a command runs, so
+ *   the command ended without a result. Only a call nothing ended runs.
  * - An account switch marker that carries its continue message's digest
  *   (28.67), or a Resume marker that carries the digest of the kept message it
  *   sent (28.68), folds the first user message after it into the marker when
@@ -46,6 +51,12 @@ export interface ChatTool {
   result: EntryOf<'tool_result'> | null;
   /** The subagent this call ran, from its result once known. */
   agent_id: string | null;
+  /**
+   * Set on a call with no result that something later ended (K15): a new
+   * turn, a placement event, an error, an interruption, or a record of
+   * another response. Its command no longer runs.
+   */
+  stopped?: true;
 }
 
 export type ChatItem =
@@ -139,6 +150,25 @@ export function buildTurns(
     at: number;
   } | null;
 
+  /**
+   * Calls with no result yet, across turns: a compaction opens a divider but
+   * says nothing about a running command, so its call keeps waiting.
+   */
+  const unanswered = new Map<string, ChatTool>();
+
+  /**
+   * Marks the calls still waiting as stopped (K15): all of them, or with
+   * `response`, those of another response than it.
+   */
+  const stopWaiting = (response?: string | null) => {
+    if (response === null) return;
+    for (const [toolId, tool] of unanswered) {
+      const own = tool.call?.message_id ?? null;
+      if (response !== undefined && (own === null || own === response)) continue;
+      tool.stopped = true;
+      unanswered.delete(toolId);
+    }
+  };
   const open = (role: ChatTurn['role'], first: ChatItem, at: string | null) => {
     turn = { id: first.id, role, at, items: [first] };
     turns.push(turn);
@@ -163,6 +193,9 @@ export function buildTurns(
         id: `e${event.id}`,
         event,
       };
+      // A switch or a Resume replaced the process, and a native switch began
+      // another conversation, so nothing from before still runs.
+      stopWaiting();
       open('divider', item, event.at);
       waitingCommand = null;
       // Only a user record right after a marker that sent a continue message
@@ -183,6 +216,8 @@ export function buildTurns(
       case 'message': {
         const last = lastItem();
         if (entry.role === 'user') {
+          // Claude Code writes the next prompt only once the turn ended.
+          stopWaiting();
           const marker = foldInto;
           foldInto = null;
           if (
@@ -202,6 +237,7 @@ export function buildTurns(
         // Claude answers the continue message after it, so a reply first means
         // the next user record is the owner's own.
         foldInto = null;
+        stopWaiting(entry.message_id);
         if (
           last?.kind === 'message' &&
           last.role === 'assistant' &&
@@ -219,9 +255,11 @@ export function buildTurns(
       case 'tool_call':
       case 'tool_result': {
         foldInto = null;
+        if (entry.kind === 'tool_call') stopWaiting(entry.message_id);
         // A result whose call is waiting joins that call, wherever its group
         // is, so no group opens for it.
         const waiting = entry.kind === 'tool_result' ? calls.get(entry.tool_id) : undefined;
+        if (entry.kind === 'tool_result') unanswered.delete(entry.tool_id);
         if (entry.kind === 'tool_result' && waiting && waiting.result === null) {
           waiting.result = entry;
           waiting.agent_id ??= entry.agent_id;
@@ -241,12 +279,15 @@ export function buildTurns(
           };
           group.tools.push(tool);
           calls.set(entry.tool_id, tool);
+          unanswered.set(entry.tool_id, tool);
         } else
           group.tools.push({ id: entry.id, call: null, result: entry, agent_id: entry.agent_id });
         break;
       }
       case 'command': {
         if (entry.name !== null) {
+          // A command the owner typed: the turn before it ended.
+          stopWaiting();
           const item: Extract<ChatItem, { kind: 'command' }> = {
             kind: 'command',
             id: entry.id,
@@ -288,7 +329,11 @@ export function buildTurns(
         )
           current.items.push(item);
         else if (entry.marker === 'compact_summary') open('divider', item, entry.at);
-        else reply(item, entry.at);
+        else {
+          // An interruption or a native switch ends whatever was running.
+          stopWaiting();
+          reply(item, entry.at);
+        }
         break;
       }
       case 'unknown': {
@@ -312,6 +357,10 @@ export function buildTurns(
         break;
       }
       case 'error':
+        // The model's request failed, so no command of the turn still runs.
+        stopWaiting();
+        reply({ kind: entry.kind, id: entry.id, entry }, entry.at);
+        break;
       case 'notice':
       case 'oversized':
         reply({ kind: entry.kind, id: entry.id, entry } as ChatItem, entry.at);

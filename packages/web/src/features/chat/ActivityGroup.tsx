@@ -16,6 +16,7 @@ const STATE_TEXT = {
   done: null,
   failed: 'Failed',
   interrupted: 'Interrupted',
+  stopped: 'Stopped',
 } as const;
 
 /**
@@ -80,7 +81,9 @@ function ToolDetails({ tool, itemId }: { tool: ChatTool; itemId?: string }) {
           {result.cut ? <CutLine /> : null}
         </>
       ) : (
-        <p className="text-fg-muted">{TOOL_TEXT.noResult}</p>
+        <p className="text-fg-muted">
+          {state === 'stopped' ? TOOL_TEXT.stoppedResult : TOOL_TEXT.noResult}
+        </p>
       )}
       {/* A subagent's own conversation, below what it returned (C18). */}
       <SubagentGroup tool={tool} />

@@ -28,6 +28,7 @@ export const SUBAGENT_TEXT = Object.freeze({
   unavailable: 'The subagent’s conversation is not on this host. The terminal shows what it did.',
   failed: 'The subagent’s conversation could not be loaded.',
   pending: 'The subagent’s conversation can be opened once it finishes.',
+  stopped: 'The subagent stopped before it returned. The terminal shows what it did.',
   missing: 'The result names no subagent conversation.',
   unsupported: 'Update the host to read the subagent’s conversation here.',
   earlier: 'Show earlier messages',
@@ -39,11 +40,12 @@ export const SUBAGENT_TEXT = Object.freeze({
  * What a call offers of its subagent's conversation:
  * - `open`: the result named the subagent and the host pages it,
  * - `pending`: no result yet, so no agent id,
+ * - `stopped`: no result, and something later ended the call (K15),
  * - `missing`: a result that names no subagent,
  * - `unsupported`: a host older than 28.49,
  * - `none`: not a subagent call, or a call inside a subagent.
  */
-export type SubagentOffer = 'open' | 'pending' | 'missing' | 'unsupported' | 'none';
+export type SubagentOffer = 'open' | 'pending' | 'stopped' | 'missing' | 'unsupported' | 'none';
 
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
 
@@ -56,7 +58,8 @@ function isSubagentCall(tool: ChatTool): boolean {
 export function subagentOffer(tool: ChatTool, supported: boolean, nested: boolean): SubagentOffer {
   if (nested || !isSubagentCall(tool)) return 'none';
   if (tool.agent_id !== null) return supported ? 'open' : 'unsupported';
-  return tool.result === null ? 'pending' : 'missing';
+  if (tool.result !== null) return 'missing';
+  return tool.stopped ? 'stopped' : 'pending';
 }
 
 /**

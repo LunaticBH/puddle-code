@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 // socket behind the real WebSocket manager. Every kind shows in transcript order as one quiet
 // line with a glyph and its time in the tooltip, with no border or fill, brightening on hover. The
 // conflict copy note names the kept copy. A `/clear` recorded with no new line arrives with one
-// pull and shows last. Set SCREENSHOT_DIR to keep one picture per theme and width.
+// pull and shows last. A command the switch cut short reads as stopped (K15). Set SCREENSHOT_DIR to keep one picture per theme and width.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const expected = [
@@ -63,6 +63,14 @@ try {
       'user',
       'assistant',
     ]);
+    // A command the account switch cut short reads as stopped in the existing quiet line, and
+    // the host's tail, which still lists it open, raises no permission banner (K15).
+    const cut = page.locator('[data-chat-tool="mt3"]');
+    assert.equal(await cut.getAttribute('data-chat-tool-state'), 'stopped');
+    assert.match(await cut.textContent(), /sleep 40\. Stopped/);
+    assert.equal(await page.locator('[data-chat-attention]').count(), 0);
+    assert.equal(await page.locator('[data-chat-status-line="tool"]').count(), 0);
+
     // Accounts by label only, and the summary text stays out of the line.
     assert.equal(await page.getByText('Synthetic summary').count(), 0);
 

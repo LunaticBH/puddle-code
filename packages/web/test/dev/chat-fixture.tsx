@@ -382,6 +382,9 @@ function holdMarkerConversation(): LongConversation {
       entries.push(chatEntry.marker('mk-summary', line, 'compact_summary', 'Synthetic summary'));
     else if (line % 2 === 0) entries.push(chatEntry.user(`mq${line}`, line, `Question ${line}`));
     else entries.push(chatEntry.assistant(`ma${line}`, line, `Answer ${line}.`, `msg-ma${line}`));
+    // A command the account switch cut short (K15): no result ever follows it.
+    if (line === 3)
+      entries.push(chatEntry.toolCall('mt3', line, 'toolu-mt3', 'Bash', 'sleep 40', 'msg-ma3'));
   }
   const events: TranscriptEvent[] = [
     { id: 1, at: fixtureAt(-1), marker: 'switched_from', cause: 'resume' },

@@ -130,7 +130,8 @@ export function secondaryLine(item: ChatItem): string {
       for (const tool of item.tools) {
         const name = tool.call?.name ?? 'a tool';
         if (!names.includes(name)) names.push(name);
-        if (tool.call && tool.result === null && !running.includes(name)) running.push(name);
+        if (tool.call && tool.result === null && !tool.stopped && !running.includes(name))
+          running.push(name);
       }
       const used = `Used ${namesList(names)}`;
       return running.length > 0 ? `${used}. Running ${namesList(running)}` : used;

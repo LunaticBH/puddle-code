@@ -7,6 +7,7 @@ import { useChatTranscript } from './queries';
 import type { TranscriptHintSource } from './state/live';
 import { chatAnnouncement, type ChatAnnounceState } from './announce';
 import { buildTurns } from './state/turns';
+import { liveTail } from './stopped-tools';
 import { MessageList } from './MessageList';
 import { ChatSubagentContext, type ChatSubagentScope } from './SubagentGroup';
 import { CHAT_PANE_TEXT, chatPaneNotice, enteringItems, showsNewer } from './presentation';
@@ -130,6 +131,11 @@ export function ChatPane({
     [snapshot.entries, snapshot.events, own],
   );
   const cursors = useMemo(() => itemCursors(turns), [turns]);
+  // The working line and the permission banner name only calls live now (K15).
+  const shownTail = useMemo(
+    () => liveTail(snapshot.tail, turns, snapshot.events),
+    [snapshot.tail, turns, snapshot.events],
+  );
   // Subagent conversations inside their calls pull when this one moves on (C18).
   const subagentScope = useMemo<ChatSubagentScope>(
     () => ({
@@ -434,7 +440,7 @@ export function ChatPane({
     readOnly,
     limitReachedAt: session.limit_reached_at ?? null,
     limitRefusal: limitRefusal(refusal, session.limit_reached_at ?? null),
-    tail: snapshot.tail,
+    tail: shownTail,
     nativeSync: session.native_sync,
     // Absent (unknown) and null (none open) both leave the other rows to decide.
     pendingPrompt: session.pending_prompt != null,

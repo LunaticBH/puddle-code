@@ -79,6 +79,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Show a command that an account switch, a Resume or any later record cut short as "Stopped" in the chat, and keep its stale call out of the "Running" line and the permission banner.
 - Group identical WebSocket errors into a single notification.
 - Keep an SSH frontend running when its tunnel reconnects and its SSH-attached daemon fails to restart. The reconnect now tries again instead of ending the frontend.
 - Fit terminal grids when a workspace divider drag ends so Codex and other terminal apps keep their screen stable while the divider moves.
