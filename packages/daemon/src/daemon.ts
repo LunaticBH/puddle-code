@@ -101,6 +101,7 @@ import { resolveInstalledRuntimeRelease } from './runtime/lifecycle/release.js';
 import { RuntimeConnections } from './runtime/transport/connections.js';
 import { RuntimeReconciler } from './runtime/controller/reconcile.js';
 import { RuntimeNotifications } from './runtime/controller/notifications.js';
+import { runtimeSwitchSettled } from './runtime/controller/switch-settled.js';
 import { agentContinueRefusal } from './sessions/migration/windows-continue.js';
 import { AutoContinueStore } from './db/stores/auto-continue.js';
 import { AutoContinue } from './sessions/migration/auto-continue.js';
@@ -471,21 +472,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimePendingPrompt: (id) => runtimeReconciler.prompts.pending(id),
       runtimeShellHooks: (id) => readRuntimeShellHooks(runtimeDirectory(paths.home, id)),
       runtimePriorRefs: (id) => runtimePriorRefs(paths.home, runtimes, id),
-      runtimeSwitchSettled: async (id) => {
-        await runtimeReconciler.refresh(id);
-        const client = runtimeConnections.get(id);
-        if (!client || runtimeReconciler.pendingIds().includes(id)) return false;
-        // The state cached before bind-placement still names the old segment.
-        // Read the owner's acknowledged binding before starting another owner.
-        const reply = await client.request({ t: 'inspect' });
-        const current = runtimes.get(id);
-        return (
-          reply.t === 'state' &&
-          !!current &&
-          reply.state.binding?.session_id === current.active_session_id &&
-          reply.state.binding.segment_id === current.active_segment_id
-        );
-      },
+      runtimeSwitchSettled: (id, open) =>
+        runtimeSwitchSettled(
+          { reconciler: runtimeReconciler, connections: runtimeConnections, runtimes },
+          id,
+          open,
+        ),
       runtimeProgrammeTurns,
       storage,
       storagePaths,

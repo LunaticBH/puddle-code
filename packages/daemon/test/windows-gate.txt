@@ -228,6 +228,7 @@ packages/daemon/test/runtime/controller/reconcile.test.ts
 packages/daemon/test/runtime/controller/recovery.test.ts
 packages/daemon/test/runtime/controller/session-limit.test.ts
 packages/daemon/test/runtime/controller/session-refs.test.ts
+packages/daemon/test/runtime/controller/switch-settled.test.ts
 packages/daemon/test/runtime/controller/terminal-buffers.test.ts
 packages/daemon/test/runtime/controller/terminal-gateway.test.ts
 packages/daemon/test/runtime/controller/terminal-view.test.ts

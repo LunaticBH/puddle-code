@@ -85,6 +85,25 @@ it('waits for placement acknowledgement and rechecks source identity after that 
   expect(resume).not.toHaveBeenCalled();
   expect(f.deps.events.list('source')).toHaveLength(0);
 });
+it('records no intent when the new conversation changed owner during the settled wait', async () => {
+  const f = fixture();
+  let owner = 'owner';
+  f.deps.runtimes = {
+    ownerOf: (id: string) => (id === 'target' ? { runtime_id: owner } : null),
+  } as never;
+  const open = () => true;
+  f.deps.runtimeSwitchSettled = vi.fn(async (_id: string, passed: () => boolean) => {
+    expect(passed).toBe(open);
+    owner = 'replacement';
+    return true;
+  });
+  const resume = vi.fn();
+  await expect(preserveNativeSource(f.deps, f.event, resume, open)).rejects.toThrow(
+    'has not confirmed its runtime placement',
+  );
+  expect(resume).not.toHaveBeenCalled();
+  expect(f.deps.events.list('source')).toHaveLength(0);
+});
 it('does not relaunch on resume, conflict, shutdown or a foreign fork parent', async () => {
   const f = fixture();
   const resume = vi.fn();

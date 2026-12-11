@@ -16,7 +16,13 @@ export async function preserveNativeSource(
   if (event.cause === 'fork' && target.parent_conversation_id !== source.conversation_id) return;
   const owner = deps.runtimes?.ownerOf(target.id);
   if (owner) {
-    if (!deps.runtimeSwitchSettled || !(await deps.runtimeSwitchSettled(owner.runtime_id)))
+    // The settled check may wait for the reconciler's own retries. The new
+    // conversation's owner is read again after it, before any intent.
+    if (
+      !deps.runtimeSwitchSettled ||
+      !(await deps.runtimeSwitchSettled(owner.runtime_id, open)) ||
+      deps.runtimes?.ownerOf(target.id)?.runtime_id !== owner.runtime_id
+    )
       throw new Error('The new conversation has not confirmed its runtime placement');
   }
   const guard = () => {

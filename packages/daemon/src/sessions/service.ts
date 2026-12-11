@@ -99,7 +99,8 @@ export interface SessionServiceDeps {
   /** Test seam for the migration preflight's platform and process table. */
   migrationPreflight?: PreflightOptions;
   runtimeShellHooks?: (runtimeId: string) => ShellHooks | null;
-  runtimeSwitchSettled?: (runtimeId: string) => Promise<boolean>;
+  /** Bounded wait for a switched runtime to confirm its placement; false once `open` is. */
+  runtimeSwitchSettled?: (runtimeId: string, open: () => boolean) => Promise<boolean>;
   runtimePriorRefs?: (sessionId: string) => ReadonlySet<string> | undefined;
   runtimeProgrammeTurns?: RuntimeProgrammeTurns;
   runtimeTerminalAgent?: (sessionId: string) => string | null;
