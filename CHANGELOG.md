@@ -51,7 +51,7 @@ Past releases: see docs/changelogs/.
 
 - Say in the chat's limit banner why automatic continue did not move the session, for example that no other account has capacity left or that switching would end running commands, beside Continue on (application 28.67, from the reason the daemon now adds to its notice).
 
-- Say in the Continue on dialog, for a session that runs without permission prompts, whether it keeps running without them on the other account, and warn before you confirm when prompts will return because that account did not opt in or the profile no longer allows it.
+- Say in the Continue on dialog, for a session that runs without permission prompts, whether it keeps running without them on the other account, and warn before you confirm when prompts will return because that account did not opt in or the profile no longer allows it, or say when that could not be checked.
 
 #### Changed
 

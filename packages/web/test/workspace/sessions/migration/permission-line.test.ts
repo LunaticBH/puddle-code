@@ -42,4 +42,19 @@ describe('the permission line of the Continue on dialog', () => {
   it('stays unknown while the gate is unread for a target that opted in', () => {
     expect(permissionLine({ ...skips, allowed: null })).toEqual({ state: 'unknown', text: '' });
   });
+
+  it('says it could not check when the gate cannot be read', () => {
+    // K12 review: a failed settings read must not leave the row empty for good.
+    expect(permissionLine({ ...skips, allowed: null, unread: true })).toEqual({
+      state: 'unchecked',
+      text: 'Could not check whether permission prompts return on personal.',
+    });
+    // A target that did not opt in needs no gate to know prompts return.
+    expect(permissionLine({ ...skips, targetOptedIn: false, allowed: null, unread: true })).toEqual(
+      {
+        state: 'prompts',
+        text: 'Permission prompts return on personal, which does not skip them.',
+      },
+    );
+  });
 });

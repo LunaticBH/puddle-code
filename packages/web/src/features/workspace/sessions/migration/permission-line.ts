@@ -2,8 +2,11 @@ import type { Account, Session } from '@puddle/shared';
 import { useProfileSettings } from '../../../../lib/queries/queries';
 
 export interface PermissionLine {
-  /** `prompts` is a warning. `unknown` keeps the line's room empty until the gate is read. */
-  state: 'kept' | 'prompts' | 'unknown';
+  /**
+   * `prompts` is a warning. `unknown` keeps the line's room empty until the
+   * gate is read. `unchecked` says, muted, that the gate could not be read.
+   */
+  state: 'kept' | 'prompts' | 'unknown' | 'unchecked';
   text: string;
 }
 
@@ -14,11 +17,13 @@ export interface PermissionLine {
  * switch turns prompts on. A session with prompts gets no line. The account's
  * opt-in is known at once, so a target that did not opt in warns from the
  * first frame. `allowed` is the profile gate, null while it is unread.
+ * `unread` means its read failed, so the line says it could not check.
  */
 export function permissionLine(input: {
   sessionSkips: boolean;
   targetOptedIn: boolean;
   allowed: boolean | null;
+  unread?: boolean;
   label: string;
 }): PermissionLine | null {
   if (!input.sessionSkips) return null;
@@ -33,7 +38,13 @@ export function permissionLine(input: {
       state: 'prompts',
       text: `Permission prompts return on ${input.label}, since this profile no longer allows skipping them.`,
     };
-  if (input.allowed === null) return { state: 'unknown', text: '' };
+  if (input.allowed === null)
+    return input.unread
+      ? {
+          state: 'unchecked',
+          text: `Could not check whether permission prompts return on ${input.label}.`,
+        }
+      : { state: 'unknown', text: '' };
   return { state: 'kept', text: 'Continues without permission prompts.' };
 }
 
@@ -49,6 +60,7 @@ export function usePermissionLine(session: Session, target: Account): Permission
     sessionSkips: session.skip_permissions,
     targetOptedIn: target.skip_permissions_default,
     allowed: settings.data ? settings.data.allowSkipPermissions === true : null,
+    unread: settings.isError,
     label: target.label,
   });
 }

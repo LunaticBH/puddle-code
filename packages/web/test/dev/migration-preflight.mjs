@@ -320,6 +320,37 @@ try {
   );
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await dialog.waitFor({ state: 'detached' });
+  // K12 review: when the profile gate cannot be read, the line says so, muted, rather than
+  // staying an empty row.
+  await page.evaluate(() => window.migrationPreflightFixture.failSettings());
+  dialog = await openDialog(rows.nth(5));
+  const unchecked = dialog.locator('[data-migration-permissions="unchecked"]');
+  assert.equal(
+    (await unchecked.innerText()).trim(),
+    'Could not check whether permission prompts return on personal.',
+  );
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    await page.waitForTimeout(150);
+    const colours = await unchecked.evaluate((element) => ({
+      ink: getComputedStyle(element).color,
+      muted: (() => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--text-muted)';
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      })(),
+    }));
+    assert.equal(colours.ink, colours.muted, `${theme}: the unchecked line is muted`);
+    if (process.env.SCREENSHOT_DIR)
+      await page.screenshot({
+        path: join(process.env.SCREENSHOT_DIR, `migrate-permissions-unchecked-${theme}.png`),
+      });
+  }
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
 
   // A host from before the preflight: no preflight read and no fingerprint.
   const old = await browser.newPage({ viewport: { width: 900, height: 700 } });

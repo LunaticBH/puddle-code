@@ -200,6 +200,8 @@ export function mountMigrationPreflightFixture() {
   const state = {
     versionFails: new URLSearchParams(location.search).get('version') === 'fail',
     held: null as Promise<void> | null,
+    // K12 review: the profile settings read answers 500 while set.
+    settingsFail: false,
   };
   const hold = () => {
     let release = () => undefined as void;
@@ -235,6 +237,12 @@ export function mountMigrationPreflightFixture() {
       allowSkipPermissions: gate,
     }));
   };
+  // K12 review: the profile's settings are dropped from the cache and every later read fails,
+  // so the dialog cannot tell whether the gate is open.
+  const failSettings = () => {
+    state.settingsFail = true;
+    client.removeQueries({ queryKey: ['profile-settings', profile.id] });
+  };
   // The session's next preflight answer, as if a background command started since.
   const advance = (id: string) =>
     current.set(id, Math.min(current.get(id)! + 1, preflights.get(id)!.length - 1));
@@ -242,6 +250,11 @@ export function mountMigrationPreflightFixture() {
     scope: 'ui-preview',
     request: async (method, path, body) => {
       if (method === 'GET' && path.startsWith('/api/accounts')) return Response.json(accounts);
+      if (method === 'GET' && path === `/api/profiles/${profile.id}/settings` && state.settingsFail)
+        return Response.json(
+          { error: { code: 'internal', message: 'The settings could not be read' } },
+          { status: 500 },
+        );
       if (method === 'GET' && path === '/api/version') {
         if (state.versionFails) {
           return Response.json(
@@ -344,6 +357,7 @@ export function mountMigrationPreflightFixture() {
     staleParity,
     setContinueMessage,
     allowSkip,
+    failSettings,
     advance,
   };
 }
