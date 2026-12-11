@@ -999,8 +999,9 @@ Taken 2026-12-05.
 
 - The K4 review's window timer ended its watch only through a wall-clock comparison with 1 ms of margin. A wall clock stepped back left the watch alive with no second timer. The timer's firing now ends the window by itself.
 - The K5 review fixes said entering a switch refreshes nothing. The first status event a page saw for a session still refreshed when it entered a switch. It no longer does.
-- The K5 review fixes said a message sent from this window's chat never folds. That held only while its id stayed among the newest 32 in session storage. 32 later sends, an app restart or a tab moved to another window let it fold. Such a record is now pinned once per marker in local storage, at most 256 per host.
+- The K5 review fixes said a message sent from this window's chat never folds. That held only while its id stayed among the newest 32 in session storage. 32 later sends, an app restart or a tab moved to another window let it fold. Such a record is now pinned once per marker in local storage, at most 256 per frontend origin.
 
 2026-12-10, K6 review:
 
 - K6 pinned every record the window took as its own in a fold position. A message pending since before a switch began could claim Puddle's continue message written after the marker, and the pin then showed Puddle's message as the owner's for good. A record after the newest account switch marker that a message overtaken by the switch matched is no longer taken as the window's own, so it is neither remembered nor pinned and folds as Puddle's.
+- K6 said the pins hold "per host" and survive an app restart. Local storage belongs to the frontend's origin, and the desktop app takes each host's port afresh when it starts. A host served on another port after a restart starts without its pins, and every host an origin serves over time shares its 256. The CHANGELOG, SPEC and the acceptance record now say so. Moving the pins into the client's local-sync file would cover it and is left for later.

@@ -14,12 +14,15 @@ import { CONTINUE_FOLD_WINDOW_MS, continueDigest } from '../state/turns';
  * A record this window sent that has the marker's digest and was written
  * within the fold window after it is pinned here, once per marker, in local
  * storage under the transport's scope. A later send never displaces it: only
- * the number of such markers counts, at most `OWN_PIN_LIMIT` for this host,
- * the oldest dropped past that. Each pin needs the owner to have typed the
- * exact continue text within two minutes of a switch or Resume that sent it.
- * A pin is written once, when such a record is first seen as this window's.
- * A record a message overtaken by a switch matched after that switch's
- * marker is never this window's (`ownClaims`).
+ * the number of such markers counts, at most `OWN_PIN_LIMIT` for the
+ * frontend's origin, the oldest dropped past that. Local storage belongs to
+ * that origin: a local transport has no scope of its own, so every host the
+ * origin serves over time shares the list, and a host the desktop app serves
+ * on another port after a restart starts without its pins. Each pin needs
+ * the owner to have typed the exact continue text within two minutes of a
+ * switch or Resume that sent it. A pin is written once, when such a record is
+ * first seen as this window's. A record a message overtaken by a switch
+ * matched after that switch's marker is never this window's (`ownClaims`).
  */
 
 export const OWN_PIN_LIMIT = 256;

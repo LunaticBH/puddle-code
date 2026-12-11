@@ -46,7 +46,7 @@ const ownStore = keyedStore<readonly string[]>(
   (key, value) => storeOwn(key, value),
 );
 
-/** This browser's pins on its own records in a fold position, per host (K6). */
+/** This browser's pins on its own records in a fold position, per frontend origin (K6). */
 const pinStore = keyedStore<readonly OwnPin[]>(
   () => loadPins(),
   (_key, value) => storePins(value),
