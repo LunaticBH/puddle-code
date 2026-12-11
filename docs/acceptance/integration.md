@@ -752,6 +752,43 @@ Run on this Windows 11 machine and in the WSL clone:
 
 Not tested: an overtaken message whose marker the chat's window has dropped (`eventsInWindow`) when its claim arrives, which then counts as the window's own as before and can be pinned, a real app restart on another port, and a real switch on a real account.
 
+## The original chat after an offline native switch (2026-12-11)
+
+### K9: a resume refused by another owner's memory ledger write
+
+This record sits here rather than in `persistent-runtimes.md` because the fault was found by this branch's gates and K1 to K8 are recorded here. `persistent-runtimes.md` stays the upstream foundation record.
+
+**The fault.** In `runtime/lifecycle/agent-launch.test.ts` the original placement of an agent whose conversation was replaced by an offline `clear` stayed `exited` with no owner, or was resumed but never replayed to its viewer. At `64345d12`, the file run alone on Linux failed 18 of 31 runs (3 of 4 before any diagnostic, the rest with temporary logging, which shifts the timing): 8 at line 125 (never resumed) and 10 at the replay of the original session.
+
+**What the product promises.** SPEC §4 (Native conversation lifecycle) says that after a native creation the service records one source-resume intent and resumes the saved original in an independent runtime. So the test asserts promised behaviour, and the fix is in the product. No owner-visible decision changed.
+
+**The mechanism, from traces.** Every process opens the host memory ledger with `busy_timeout=0`, and a live owner writes its own grant whenever its buffers grow or trim (about 50 MiB for each snapshot, returned a second later).
+
+- The resume that wins: the boot flush hands the captured `clear` switch to `preserveNativeSource`, the placement check passes, the intent `native_source_resume_requested` is recorded once, and `RuntimeLauncher.start` reserves the launch's memory while no owner is writing. The new owner starts and the viewer's replay arrives.
+- Ordering A (line 125): the reservation's ledger open ran in the same millisecond as the first owner's grant write (in one trace the first owner's CAS started at ...220 and the daemon's open threw `database is locked` at ...221). `reserveRuntimeLaunchMemory` threw, the launch was refused as `runtime_memory_unavailable`, and since the intent was already recorded once, nothing tried again. The line that made the difference was the single, unretried open in `resources/host/bootstrap.ts`. 6 of 6 traced runs of this kind showed it.
+- Ordering B (replay): the resume succeeded, but the new owner's first snapshot needed its grant to grow while the first owner trimmed its own. The CAS threw SQLITE_BUSY, the owner answered `busy` ("Runtime snapshot memory capacity is exhausted"), and the daemon invalidated the view and closed the whole socket with 1012. A browser reconnects. The test does not, so it waited out. 4 of 4 traced runs of this kind showed the owner's busy refusal, 3 with the owner's CAS busy in the ledger trace.
+
+**Which commit widened it.** Established: both zero-wait paths come from upstream `24dc38e9` (2026-11-04), before `a53ebd97`, which the evidence file shows already failing 3 of 11. Not established: which K commit raised the rate. No bisect was run. Inferred only: the race is a window of a few milliseconds between two processes, so any change to the timing of the boot path between the switch flush and the reservation changes the odds. The K commits touch the session service's status and switch handling, not the ledger.
+
+**The fix.** Two commits, no protocol or wire change.
+
+- `63841979` (daemon): launch admission waits out SQLITE_BUSY for up to 5 s, in 25 ms steps, as an owner's own startup admission already did. A busy open, read or commit leaves the ledger unchanged, so this repeats no write. After a contended attempt an exact grant for the same single-use launch is observed, not written again. Exhaustion and every other error still refuse at once, and a launcher closed during the wait dispatches nothing. The huddle launcher shares it and already rechecks its authority after it. `c77c96f6` made the two existing policy tests await the now asynchronous admission (missed in the first commit's gate run, so `63841979` alone fails `policy.test.ts`).
+- `09e51c6f` (runtime): an owner's snapshot, segment-snapshot and native-turn reads use the allowance's existing `waitForAdmission`, which waits only while a grant change is unresolved and refuses definitive exhaustion at once, bounded at 5 s inside the 15 s request timeout.
+
+Failing first:
+
+- `resources/host/launch-admission.test.ts`, which holds the ledger with a second SQLite connection and ends the hold from the injected wait: "waits for another writer…", "refuses once its bounded wait ends…" and "observes, never repeats…" failed with `SqliteError: database is locked` against the old code. The other two (exhaustion and an earlier grant) failed only because the old function threw synchronously.
+- `lifecycle/launcher.test.ts` "waits out another owner holding the memory ledger instead of refusing the launch": against the old admission, `expected code 'runtime_launch_unconfirmed'`, received `runtime_memory_unavailable`. It releases the ledger once the placement shows a prepared owner, which happens in the same synchronous step as the first refused attempt. Skipped on Windows, as its neighbours are: dispatch goes through the launchd kind, which needs a numeric user. `launch-admission.test.ts` covers the wait on Windows.
+- `resources/admission-wait.test.ts` "yields while a grant change meets another writer, then admits the read": `expected null to be type of 'function'` with the old single reservation. Fake timers and an injected clock, no real wait.
+
+Run after the fix:
+
+- Linux: the original file alone 16 times (4, then 6 and 6), 16 passed, each about 13 s. The new tests with `launcher`, `host`, `spawn-admission` and `launch-fence`: 6 files, 39 passed. The whole daemon project in four shards: shard 1 152 files passed, shard 3 151, shard 4 151. Shard 2 failed first on `policy.test.ts` (fixed in `c77c96f6`), the known `huddle/authoring/executable.test.ts` and `updates/continuity/legacy-transition.test.ts`, and once on `huddle/triggers/completions/execution.test.ts` ("Huddle adoption observation timed out" at line 112, waiting 10 s for the second completed execution). Rerun, shard 2 failed only on the two known files. `completions/execution.test.ts` then passed 9 of 9 alone. Its one failure is not explained: it reads native turns from an owner, one of the reads that now may wait, but a wait is bounded at 5 s and ends in the same refusal as before.
+- Windows: every Windows gate file that imports a changed module directly or through the runtime fixture bundle (45 files) plus the two new ones: 47 files passed in 8 batches. `agent-launch.test.ts` is skipped on Windows (its fixture stops the daemon with SIGTERM) and is not on the gate list. The Windows boot and resume path uses the same launcher, ledger and owner code, so it had the same hazard and has the same fix.
+- Typecheck and lint exit 0 on both (gate lists daemon 398, cli 73, connector 10, cli e2e 4, windowsHide 101 test calls left).
+
+Not tested: a real `claude`, a real offline `/clear` on a real account, the Windows `agent-launch` flow end to end, a ledger held for longer than 5 s by a stuck process (the tests inject that), and the browser's reconnect after a refused snapshot.
+
 ## Not tested
 
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
