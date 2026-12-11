@@ -26,7 +26,11 @@ import {
   preflightTerminalLabel,
 } from './preflight';
 import { MIGRATION_REVIEW_KEEP_MS, migrationReviewState } from './review-state';
-import { manualContinueSupported, useContinueLine } from './continue-line';
+import {
+  manualContinueSupported,
+  runningContinueSupported,
+  useContinueLine,
+} from './continue-line';
 import { usePermissionLine } from './permission-line';
 
 /**
@@ -92,11 +96,13 @@ export function MigrateDialog({
   // reserved from the first frame, so the dialog never grows when it answers.
   // A running turn decides it, and only the review read in this opening says so.
   const continues = manualContinueSupported(version.data?.protocol);
+  // From 28.69 a running turn is continued on the target too (K15).
   const line = useContinueLine(
     session,
     target.profile_id,
     continues,
     state.review === 'fresh' && query.data ? query.data.busy : null,
+    { label: target.label, running: runningContinueSupported(version.data?.protocol) },
   );
   // K12: whether a session that runs without permission prompts keeps doing so on the target.
   // Known from the first frame when the target did not opt in, on every host version.

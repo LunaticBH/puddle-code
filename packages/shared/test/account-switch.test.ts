@@ -132,7 +132,8 @@ describe('28.67 shapes', () => {
  */
 describe('28.68 shapes', () => {
   it('takes the next protocol minor', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 68 });
+    expect(PROTOCOL_VERSION.major).toBe(28);
+    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(68);
   });
 
   it('carries the continue message digest on a resumed marker, optionally and never its text', () => {

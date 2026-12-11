@@ -74,6 +74,20 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.69** changes what `POST /api/sessions/:id/migrate` does, not its shapes (K15). A
+switch by hand also sends the profile's continue message when the last entry on the active chain
+of the newest transcript page is a tool call with no result after it (`lastTurnState` answers
+`in_flight`), whatever the session's status says, and when the page cannot say while the
+session's status is `running`. The switch stops that turn and continues it on the other account.
+A last entry that is a reply still sends nothing, even while the status reads `running`. Before
+28.69 a running turn and a tool call with no result sent nothing. The message is checked before
+anything stops with the same codes as before. `LastTurnState` is a TypeScript type and never on
+the wire. No request, reply or event schema changes. The minor exists so a web client can tell,
+before the owner confirms, that the switch will continue a running turn: the web gates the
+dialog's wording on `RUNNING_CONTINUE_FEATURE` (`workspace/sessions/migration/continue-line.ts`),
+and says for an older host that the running turn is stopped and nothing is sent. No runtime,
+database or remote-framing version changes.
+
 Application **28.68** adds an optional `continue_sha256` to the `resumed` marker of
 `transcriptEventSchema`, the lowercase SHA-256 hex digest of the trimmed continue message, never
 its text. Only the explicit Resume that sends the continue message a failed switch kept sets it.

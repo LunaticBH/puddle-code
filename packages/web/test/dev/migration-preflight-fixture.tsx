@@ -155,7 +155,7 @@ const preflights = new Map<string, MigrationPreflight[]>(
   ]),
 );
 /**
- * Each session's newest transcript page: the busy one ends on the owner's unanswered message, the
+ * Each session's newest transcript page: the busy one ends on a Bash call with no result, the
  * one stopped at its limit on the limit's API error row after his message, the others on a reply.
  * The line reads the page for every session: a session's limit alone never decides it (K1 review).
  */
@@ -163,7 +163,11 @@ const transcripts = new Map(
   sessions.map((session, index) => [
     session.id,
     index === 0
-      ? [chatEntry.user('u1', 0, 'Train it for 50 epochs')]
+      ? [
+          chatEntry.user('u1', 0, 'Train it for 50 epochs'),
+          // K15: a command still running, its call with no result yet.
+          chatEntry.toolCall('t1', 1, 'toolu-train', 'Bash', 'python train.py', 'm1'),
+        ]
       : index === 4
         ? [chatEntry.user('u1', 0, 'Fix the build'), chatEntry.error('e1', 1)]
         : [

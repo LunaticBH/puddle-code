@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lastTurnState, type TranscriptEntry } from '../src/index.js';
+import { lastTurnState, PROTOCOL_VERSION, type TranscriptEntry } from '../src/index.js';
 
 /** One entry of a newest page, with the fields every entry carries. */
 function entry(fields: Record<string, unknown>, branch: boolean | null = false): TranscriptEntry {
@@ -47,10 +47,29 @@ describe('the last turn of a transcript page (SPEC §5, manual continue)', () =>
     expect(lastTurnState([user, apiError])).toBe('unanswered');
   });
 
-  it('reads a reply, a pending tool call or a deliberate interruption as settled', () => {
+  it('reads a reply or a deliberate interruption as settled', () => {
     expect(lastTurnState([user, reply])).toBe('settled');
-    expect(lastTurnState([user, toolCall])).toBe('settled');
     expect(lastTurnState([user, interrupted])).toBe('settled');
+    expect(lastTurnState([user, toolCall, interrupted])).toBe('settled');
+  });
+
+  // K15: on 2026-12-11 a switch during a running 40 second Bash call was told
+  // "The last turn finished". A call with no result is still running (or
+  // waiting at its permission prompt), so its turn is in flight.
+  it('reads a tool call with no result after it as in flight (K15)', () => {
+    expect(lastTurnState([user, toolCall])).toBe('in_flight');
+    expect(lastTurnState([user, reply, toolCall])).toBe('in_flight');
+    // Parallel calls: the newest call has no result yet.
+    const second = entry({ kind: 'tool_call', tool_id: 't2', name: 'Read' });
+    expect(lastTurnState([user, toolCall, second])).toBe('in_flight');
+    // Records that say nothing about the turn do not end it.
+    expect(lastTurnState([user, toolCall, notice, oversized])).toBe('in_flight');
+    // Once the result is written the turn waits for the agent's answer.
+    expect(lastTurnState([user, toolCall, toolResult])).toBe('unanswered');
+  });
+
+  it('takes the protocol minor that continues a running turn on a switch by hand (28.69)', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 69 });
   });
 
   it('skips entries off the active chain and entries that say nothing about the turn', () => {

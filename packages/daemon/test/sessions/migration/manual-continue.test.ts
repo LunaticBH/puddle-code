@@ -132,19 +132,59 @@ describe('the continue message on a switch by hand', () => {
     expect(sent(open.launch)).toBe('Continue.');
   });
 
-  it('sends nothing and reads nothing while a turn is running (K1 review)', async () => {
-    const { f, session, target, launch, kill, lastTurn } = await setup({
-      limit: 'hook',
-      lastTurn: async () => 'unanswered',
-    });
-    // Switch anyway stops the running turn, as a deliberate stop does.
+  // K15 (a decision for the owner, docs/acceptance/integration.md): a switch
+  // by hand while a turn runs stops it and continues it on the other account,
+  // as an interrupted turn is. Before K15 a running turn sent nothing.
+  it('continues a running turn on the other account (K15)', async () => {
+    for (const turn of ['unanswered', 'in_flight', 'unknown'] as const) {
+      const { f, session, target, launch, kill, lastTurn } = await setup({
+        lastTurn: async () => turn,
+      });
+      f.stores.sessions.setStatus(session.id, 'running');
+      await f.service.migrate(session.id, target.id, () => true, manual);
+      expect(lastTurn).toHaveBeenCalledExactlyOnceWith(session.id);
+      expect(kill).toHaveBeenCalledOnce();
+      expect(launch).toHaveBeenCalledOnce();
+      expect(sent(launch)).toBe('Continue.');
+      expect(f.service.get(session.id).account_id).toBe(target.id);
+    }
+  });
+
+  it('sends nothing for a running status over a finished reply (K15)', async () => {
+    // The transcript decides when it can: a status that stayed running after
+    // the turn ended (an owner from before K15 after a Resume) never sends.
+    const { f, session, target, launch } = await setup({ lastTurn: async () => 'settled' });
     f.stores.sessions.setStatus(session.id, 'running');
     await f.service.migrate(session.id, target.id, () => true, manual);
-    expect(lastTurn).not.toHaveBeenCalled();
-    expect(kill).toHaveBeenCalledOnce();
     expect(launch).toHaveBeenCalledOnce();
     expect(sent(launch)).toBeUndefined();
-    expect(f.service.get(session.id).account_id).toBe(target.id);
+  });
+
+  it('continues a tool call with no result whatever the status says (K15)', async () => {
+    // On 2026-12-11 the status stayed waiting_input from the permission prompt
+    // while the approved command ran. The transcript decides, not the status.
+    for (const status of ['waiting_input', 'running', 'exited'] as const) {
+      const { f, session, target, launch } = await setup({ lastTurn: async () => 'in_flight' });
+      f.stores.sessions.setStatus(session.id, status);
+      await f.service.migrate(session.id, target.id, () => true, manual);
+      expect(sent(launch)).toBe('Continue.');
+    }
+  });
+
+  it('sends nothing for a running turn when the message is blank, and refuses a bad one (K15)', async () => {
+    const blank = await setup({ lastTurn: async () => 'in_flight', template: '  ' });
+    blank.f.stores.sessions.setStatus(blank.session.id, 'running');
+    await blank.f.service.migrate(blank.session.id, blank.target.id, () => true, manual);
+    expect(blank.launch).toHaveBeenCalledOnce();
+    expect(sent(blank.launch)).toBeUndefined();
+
+    const bad = await setup({ lastTurn: async () => 'in_flight', template: '-p go' });
+    bad.f.stores.sessions.setStatus(bad.session.id, 'running');
+    await expect(
+      bad.f.service.migrate(bad.session.id, bad.target.id, () => true, manual),
+    ).rejects.toMatchObject({ status: 400, code: 'invalid_continue_prompt' });
+    expect(bad.kill).not.toHaveBeenCalled();
+    expect(bad.launch).not.toHaveBeenCalled();
   });
 
   it('sends it over an unanswered last turn', async () => {
@@ -239,8 +279,12 @@ describe('the continue message on a switch by hand', () => {
 
 describe('a last turn that does not answer within two seconds (K4)', () => {
   /** The prompt `manualContinuePrompt` chooses over a read that never answers. */
-  async function overSlowRead(limit: RuntimeLimitSource | null, kept: string | null = null) {
-    const session = { id: 's', kind: 'agent', status: 'exited', project_id: 'p' } as Session;
+  async function overSlowRead(
+    limit: RuntimeLimitSource | null,
+    kept: string | null = null,
+    status: Session['status'] = 'exited',
+  ) {
+    const session = { id: 's', kind: 'agent', status, project_id: 'p' } as Session;
     const deps = {
       sessions: { get: () => session, limitSource: () => limit, pendingContinue: () => kept },
       projects: { get: () => ({ profile_id: 'profile' }) },
@@ -269,6 +313,11 @@ describe('a last turn that does not answer within two seconds (K4)', () => {
 
   it('sends the message over a continue message a failed switch kept', async () => {
     expect(await overSlowRead(null, 'Continue.')).toBe('Continue.');
+  });
+
+  it('sends the message while a turn runs (K15)', async () => {
+    expect(await overSlowRead(null, null, 'running')).toBe('Continue.');
+    expect(await overSlowRead(null, null, 'waiting_input')).toBeUndefined();
   });
 });
 

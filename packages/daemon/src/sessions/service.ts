@@ -1506,8 +1506,9 @@ export class SessionService extends EventEmitter {
       keepPermissions?: boolean;
       /**
        * A switch by hand (the route): with no `prompt`, send the profile's continue
-       * message when the session stopped over an unanswered turn or at a limit
-       * (`manualContinuePrompt`), never while a turn runs.
+       * message when the session stopped over an unanswered turn or at a limit,
+       * or a turn is still in flight (`manualContinuePrompt`, K15), never after
+       * a turn that finished.
        */
       continueInterrupted?: boolean;
       /** Called once when the target could not start after all (`SwitchWatch`). */

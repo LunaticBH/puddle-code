@@ -75,6 +75,7 @@ Past releases: see docs/changelogs/.
 
 - Say in the "Continue on <account>?" dialog, in one quiet line kept from the opening, whether the switch will continue the interrupted turn and with which message, that nothing is sent because the turn finished or is running, or that the continue message would be refused (protocol 28.66).
 - Show why the host refused a continue message in Settings, Sessions beside its Save button instead of in a toast, in room kept for it so the field never moves, and clear it on the next edit.
+- Say in the "Continue on <account>?" dialog on hosts with application 28.69 or later that a running turn is stopped and then continued on the other account with the continue message, instead of "The last turn finished" while a command still ran.
 
 #### Fixed
 
@@ -179,6 +180,7 @@ Past releases: see docs/changelogs/.
 - Hold a session's usage limit notification while automatic continue decides that limit (protocol 28.67): a switch that works sends none, a refused or failed one sends it once with the reason and without asking you to switch by hand, and one held past five minutes is dropped, never sent late. With automatic continue off, no other account to move to, a limit automatic continue will not act on, or a turn still wrapping up near five minutes, it goes out as before.
 - Say on session rows and status messages while an account switch runs (`account_switching`, protocol 28.67), from its decision until the other account's owner is bound or the switch ends any other way, and refresh the session list when it ends. A restart never leaves it set.
 - Record the account switch marker before the other account's launch with the digest of the continue message, never its text, and take the marker back when the session stays on its account (protocol 28.67).
+- Continue a running turn on the other account when a session is moved by hand during it (protocol 28.69): the switch stops the turn and sends the profile's continue message, as it does for an interrupted turn. A tool call with no result counts as running whatever the session's status says, so a command approved at a permission prompt is continued too. A turn whose last record is a finished reply still sends nothing.
 
 #### Fixed
 

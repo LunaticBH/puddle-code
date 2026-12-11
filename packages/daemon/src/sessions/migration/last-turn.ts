@@ -12,9 +12,9 @@ import type { TranscriptService } from '../transcript/service.js';
  * A switch by hand continues an interrupted turn (SPEC §5, "Continue prompt").
  * The daemon decides before anything stops (`manualContinuePrompt`): the
  * profile's continue message is the launch prompt when the conversation's last
- * turn is unanswered, or when the transcript cannot say and the owner recorded
- * a usage limit from its hook or status row. A running turn, or one that
- * finished cleanly, sends nothing.
+ * turn is unanswered or in flight, or when the transcript cannot say and a turn
+ * runs or the owner recorded a usage limit from its hook or status row. A turn
+ * that finished cleanly sends nothing.
  *
  * Assumption (fact 11, never observed on a real account): Claude Code 2.1.303
  * submits a positional prompt given after `--resume <ref>` as a user turn.
@@ -85,34 +85,38 @@ type Dependencies = Pick<SessionServiceDeps, 'sessions' | 'projects' | 'profiles
 /**
  * The continue message a switch by hand sends, or undefined for none. In order:
  *
- * - A running turn sends nothing. Switch anyway stops it as a deliberate stop
- *   would, and the review the owner confirmed bound `busy` in its fingerprint,
- *   so this answer and the dialog's agree whenever the switch goes ahead.
- * - The transcript, when it can say, decides: an unanswered turn sends, a
- *   finished one never does, even at a recorded limit.
+ * - The transcript, when it can say, decides: an unanswered turn sends, and so
+ *   does one in flight (a tool call with no result, K15), whatever the status
+ *   says. A finished one never does, even at a recorded limit or while the
+ *   status still reads `running`.
  * - When it cannot say (no deciding entry, an unfinished line, a failed read or
- *   one past `LAST_TURN_WAIT_MS`), a limit from the hook or the status row
- *   sends, and so does a continue message a failed switch kept. A plain screen
- *   match never does: it can come from a reply that quotes the banner, as
- *   automatic continue knows (`AutoContinueStore`).
+ *   one past `LAST_TURN_WAIT_MS`), a running turn sends (K15: the switch stops
+ *   it and continues it on the other account), as does a limit from the hook
+ *   or the status row, and a continue message a failed switch kept. A plain
+ *   screen match never does: it can come from a reply that quotes the banner,
+ *   as automatic continue knows (`AutoContinueStore`).
+ *
+ * The status is read after the wait, as the template is. The review the owner
+ * confirmed bound `busy` in its fingerprint, so a turn that started since the
+ * review refuses the switch before anything stops.
  */
 export async function manualContinuePrompt(
   deps: Dependencies,
   id: string,
 ): Promise<string | undefined> {
-  const session: Session = deps.sessions.get(id);
-  if (session.kind !== 'agent' || session.status === 'running') return undefined;
+  if (deps.sessions.get(id).kind !== 'agent') return undefined;
   const reader = deps.lastTurn;
   const turn = reader ? await boundedLastTurn(() => reader(id)) : 'unknown';
   if (turn === 'settled') return undefined;
-  if (turn === 'unknown' && !keptMessage(deps, id)) {
+  const session: Session = deps.sessions.get(id);
+  if (turn === 'unknown' && session.status !== 'running' && !keptMessage(deps, id)) {
     // The open limit of the owner serving this placement, on the session's own
     // account, read after the wait and before the stop, whose request hides it.
     const source = deps.sessions.limitSource(id);
     if (source === null || source === 'screen') return undefined;
   }
   // Read now, not before the wait: the setting may have changed meanwhile.
-  const profileId = deps.projects.get(deps.sessions.get(id).project_id).profile_id;
+  const profileId = deps.projects.get(session.project_id).profile_id;
   const template = continueTemplate(deps.profiles.getSettings(profileId).autoContinueTemplate);
   return template.trim() ? template : undefined;
 }

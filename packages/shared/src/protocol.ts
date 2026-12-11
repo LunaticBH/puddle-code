@@ -435,7 +435,9 @@
 // `auto_continue_reason` on the notice of a limit automatic continue did not move.
 // 28.68: optional `continue_sha256` on the chat's `resumed` marker, set by a Resume that sent
 // the continue message a failed switch kept.
-export const PROTOCOL_VERSION = { major: 28, minor: 68 } as const;
+// 28.69: `POST /api/sessions/:id/migrate` also continues a running turn, and one whose newest
+// record is a tool call with no result. No shape changes.
+export const PROTOCOL_VERSION = { major: 28, minor: 69 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

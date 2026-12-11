@@ -52,11 +52,13 @@ export type MigrationPreflight = z.infer<typeof migrationPreflightSchema>;
  * What the newest entries of a conversation say about its last turn (SPEC §5,
  * "Continue prompt"): `unanswered` when the last record on the active chain is
  * the user's (a message or a tool result the agent has not answered) or an API
- * error row, `settled` when it is the agent's own (a reply or a tool call) or
- * the user's deliberate stop, and `unknown` when nothing on the page says.
- * The daemon and the Continue on dialog decide by this one rule.
+ * error row, `in_flight` when it is a tool call with no result after it (the
+ * call still runs or waits at its permission prompt, K15), `settled` when it is
+ * the agent's reply, a command or a marker such as the user's deliberate stop,
+ * and `unknown` when nothing on the page says. The daemon and the Continue on
+ * dialog decide by this one rule.
  */
-export type LastTurnState = 'unanswered' | 'settled' | 'unknown';
+export type LastTurnState = 'unanswered' | 'in_flight' | 'settled' | 'unknown';
 
 /** Entries of the newest transcript page `lastTurnState` reads. */
 export const LAST_TURN_ENTRIES = 16;
@@ -73,6 +75,7 @@ export function lastTurnState(entries: readonly TranscriptEntry[]): LastTurnStat
       case 'error':
         return 'unanswered';
       case 'tool_call':
+        return 'in_flight';
       case 'marker':
       case 'command':
         return 'settled';

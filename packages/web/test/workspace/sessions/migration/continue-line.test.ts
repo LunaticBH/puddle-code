@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   continueLine,
   manualContinueSupported,
+  runningContinueSupported,
 } from '../../../../src/features/workspace/sessions/migration/continue-line';
 
 /**
@@ -60,6 +61,14 @@ describe('the continue line of the Continue on dialog', () => {
     );
   });
 
+  it('says on an older host that a running tool call is stopped with nothing sent (K15)', () => {
+    // A host before 28.69 reads a call with no result as finished.
+    expect(continueLine({ ...base, turn: 'in_flight' })).toEqual({
+      state: 'waits',
+      text: 'The running turn is stopped, so nothing is sent.',
+    });
+  });
+
   it('warns before the confirm when the host would refuse the message', () => {
     expect(continueLine({ ...base, turn: 'unanswered', template: '-p go' })).toEqual({
       state: 'refused',
@@ -67,5 +76,84 @@ describe('the continue line of the Continue on dialog', () => {
     });
     // A refused message that would not be sent does not matter.
     expect(continueLine({ ...base, turn: 'settled', template: '-p go' })?.state).toBe('waits');
+  });
+});
+
+/**
+ * K15: from 28.69 a switch by hand also continues a running turn, and one whose
+ * newest record is a tool call with no result, on the other account. The line
+ * says so in plain words before the owner confirms.
+ */
+describe('the continue line on a host that continues a running turn (28.69)', () => {
+  const base = {
+    busy: false,
+    turn: 'unknown' as const,
+    template: 'Continue.',
+    running: true,
+    to: 'a',
+  };
+  const continued = 'The running turn is stopped, then continued on a by sending “Continue.”';
+
+  it('needs a host on 28.69 or later', () => {
+    expect(runningContinueSupported({ major: 28, minor: 69 })).toBe(true);
+    expect(runningContinueSupported({ major: 28, minor: 68 })).toBe(false);
+    expect(runningContinueSupported(undefined)).toBe(false);
+  });
+
+  it('continues a tool call with no result, whatever the status says', () => {
+    for (const busy of [false, true])
+      expect(continueLine({ ...base, busy, turn: 'in_flight' })).toEqual({
+        state: 'continues',
+        text: continued,
+      });
+  });
+
+  it('continues a running turn the transcript cannot settle', () => {
+    for (const turn of ['unanswered', 'unknown'] as const)
+      expect(continueLine({ ...base, busy: true, turn })).toEqual({
+        state: 'continues',
+        text: continued,
+      });
+  });
+
+  it('keeps the interrupted wording for a stopped turn', () => {
+    expect(continueLine({ ...base, turn: 'unanswered' })?.text).toBe(
+      'Continues the interrupted turn by sending “Continue.”',
+    );
+  });
+
+  it('sends nothing after a finished turn, even while the status reads running', () => {
+    expect(continueLine({ ...base, turn: 'settled' })).toEqual({
+      state: 'waits',
+      text: 'The last turn finished, so nothing is sent.',
+    });
+    expect(continueLine({ ...base, busy: true, turn: 'settled' })).toEqual({
+      state: 'waits',
+      text: 'The last reply finished, so nothing is sent.',
+    });
+  });
+
+  it('says nothing until the review, the turn and the message are known', () => {
+    expect(continueLine(base)).toBeNull();
+    expect(continueLine({ ...base, busy: true, turn: 'pending' })).toBeNull();
+    expect(continueLine({ ...base, turn: 'in_flight', busy: null })).toBeNull();
+    expect(continueLine({ ...base, turn: 'in_flight', template: null })).toBeNull();
+  });
+
+  it('says a blank message sends nothing, and warns of one the host refuses', () => {
+    expect(continueLine({ ...base, turn: 'in_flight', template: ' ' })).toEqual({
+      state: 'waits',
+      text: 'The running turn is stopped. The continue message is blank, so nothing is sent.',
+    });
+    expect(continueLine({ ...base, busy: true, turn: 'unknown', template: '-p go' })).toEqual({
+      state: 'refused',
+      text: 'Switching is refused until the continue message is changed in Settings.',
+    });
+  });
+
+  it('names the other account when the target has no label', () => {
+    expect(continueLine({ ...base, turn: 'in_flight', to: undefined })?.text).toBe(
+      'The running turn is stopped, then continued on the other account by sending “Continue.”',
+    );
   });
 });

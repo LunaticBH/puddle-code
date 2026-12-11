@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.68 for the continue digest on a Resume that sends a kept message', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 68 });
+  it('declares protocol 28.69 for continuing a running turn on a switch by hand', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 69 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

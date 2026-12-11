@@ -44,10 +44,13 @@ try {
   await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
   // Every session's dialog reads "Continue on", whether or not it is at its usage limit.
   assert.equal((await dialog.getByRole('heading').innerText()).trim(), 'Continue on personal?');
-  // The last turn is an unanswered message, but Switch anyway stops the running turn, so
-  // nothing is sent (28.66, K1 review).
-  const line = dialog.locator('[data-migration-continue="waits"]');
-  assert.equal((await line.innerText()).trim(), 'The running turn is stopped, so nothing is sent.');
+  // The last turn is a Bash call with no result: Switch anyway stops the running turn and
+  // continues it on the other account with the continue message (28.69, K15).
+  const line = dialog.locator('[data-migration-continue="continues"]');
+  assert.equal(
+    (await line.innerText()).trim(),
+    'The running turn is stopped, then continued on personal by sending “Continue.”',
+  );
   const busy = dialog.locator('[data-preflight-busy]');
   assert.match(await busy.innerText(), /A turn is in progress\. Switching interrupts it/);
   const stopping = dialog.locator('[data-preflight-stopping] li');
@@ -381,6 +384,25 @@ try {
     oldState.requests.map((request) => request.body),
     [{ account_id: 2 }],
   );
+
+  // A host from before 28.69 sends nothing for a running turn, and the line says so (K15).
+  const prior = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  prior.on('pageerror', (error) => errors.push(error.message));
+  prior.setDefaultTimeout(10000);
+  await prior.goto(`${fixture}?protocol=28.68`);
+  const priorRow = prior.locator('[data-session-hover]').nth(0);
+  await priorRow.hover();
+  await priorRow.getByRole('button', { name: 'Session actions' }).click();
+  await prior.getByRole('menuitem', { name: /Continue on/ }).click();
+  await prior.getByRole('menuitem', { name: 'personal' }).click();
+  const priorDialog = prior.getByRole('dialog');
+  await priorDialog.locator('[data-migration-preflight="fresh"]').waitFor();
+  assert.equal(
+    (await priorDialog.locator('[data-migration-continue="waits"]').innerText()).trim(),
+    'The running turn is stopped, so nothing is sent.',
+  );
+  await priorDialog.getByRole('button', { name: 'Wait' }).click();
+  await priorDialog.waitFor({ state: 'detached' });
 
   // A failed version read is not an older host: no confirm until Refresh reads the version.
   const failed = await browser.newPage({ viewport: { width: 900, height: 700 } });
