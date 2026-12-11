@@ -53,15 +53,24 @@ export type MigrationPreflight = z.infer<typeof migrationPreflightSchema>;
  * "Continue prompt"): `unanswered` when the last record on the active chain is
  * the user's (a message or a tool result the agent has not answered) or an API
  * error row, `in_flight` when it is a tool call with no result after it (the
- * call still runs or waits at its permission prompt, K15), `settled` when it is
- * the agent's reply, a command or a marker such as the user's deliberate stop,
- * and `unknown` when nothing on the page says. The daemon and the Continue on
- * dialog decide by this one rule.
+ * call still runs or waits at its permission prompt, K15) or the agent's reply
+ * whose response stopped to call a tool (`TOOL_CALL_STOP_REASON`: the call's
+ * record is still to come, or was too large to read), `settled` when it is any
+ * other reply of the agent, a command or a marker such as the user's
+ * deliberate stop, and `unknown` when nothing on the page says. The daemon and
+ * the Continue on dialog decide by this one rule.
  */
 export type LastTurnState = 'unanswered' | 'in_flight' | 'settled' | 'unknown';
 
 /** Entries of the newest transcript page `lastTurnState` reads. */
 export const LAST_TURN_ENTRIES = 16;
+
+/**
+ * The `stop_reason` of a reply whose response goes on to a tool call. The
+ * transcript entry carries the model's own stop reason, which an agent writes
+ * on every record of a response (K15 review). A missing one settles, as before.
+ */
+export const TOOL_CALL_STOP_REASON = 'tool_use';
 
 export function lastTurnState(entries: readonly TranscriptEntry[]): LastTurnState {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -70,7 +79,8 @@ export function lastTurnState(entries: readonly TranscriptEntry[]): LastTurnStat
     if (entry.branch === true) continue;
     switch (entry.kind) {
       case 'message':
-        return entry.role === 'user' ? 'unanswered' : 'settled';
+        if (entry.role === 'user') return 'unanswered';
+        return entry.stop_reason === TOOL_CALL_STOP_REASON ? 'in_flight' : 'settled';
       case 'tool_result':
       case 'error':
         return 'unanswered';

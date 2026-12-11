@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { lastTurnState, type TranscriptEntry } from '@puddle/shared';
+import { lastTurnState, type Session, type TranscriptEntry } from '@puddle/shared';
 import { projectClaudeLine } from '../../../src/agents/claude-code/transcript/project.js';
+import { manualContinuePrompt } from '../../../src/sessions/migration/last-turn.js';
 import type { TranscriptLine } from '../../../src/sessions/transcript/lines.js';
 import {
   ClaudeTranscriptBuilder,
   textBlock,
+  thinkingBlock,
   toolResultBlock,
   toolUseBlock,
   type ClaudeRecord,
@@ -89,5 +91,57 @@ describe('the last turn of a running Bash call (K15)', () => {
     t.toolResult(toolResultBlock('toolu_run', ''), call.uuid as string);
     t.assistant([textBlock('Wrote the canary file.')], { messageId: 'msg_done' });
     expect(lastTurnState(entries(t.records))).toBe('settled');
+  });
+});
+
+/**
+ * K15 review: Claude Code writes each content block of a response as its own
+ * record, and each record carries the response's stop reason (the recorded
+ * transcript format of 2026-12-06: 20,704 of 20,707 assistant records have one,
+ * even when more records of the same response follow). Before a large Write is
+ * on the page, the newest record is the response's thinking or text.
+ */
+describe('a response that has not yet written its tool call (K15 review)', () => {
+  function splitTurn() {
+    const t = new ClaudeTranscriptBuilder();
+    t.user('Write the canary file.');
+    t.assistant([thinkingBlock('The file is long, write it in one call.')], {
+      messageId: 'msg_split',
+      stopReason: 'tool_use',
+    });
+    t.assistant([textBlock('I will write the file now.')], {
+      messageId: 'msg_split',
+      stopReason: 'tool_use',
+    });
+    return t;
+  }
+
+  /** The continue message a switch by hand sends over this page, with the session `status`. */
+  async function sent(page: TranscriptEntry[], status: Session['status']) {
+    const session = { id: 's', kind: 'agent', status, project_id: 'p' } as Session;
+    return manualContinuePrompt(
+      {
+        sessions: { get: () => session, limitSource: () => null, pendingContinue: () => null },
+        projects: { get: () => ({ profile_id: 'profile' }) },
+        profiles: { getSettings: () => ({}) },
+        lastTurn: async () => lastTurnState(page),
+      } as unknown as Parameters<typeof manualContinuePrompt>[0],
+      's',
+    );
+  }
+
+  it('is in flight while the tool call is still to come', async () => {
+    const page = entries(splitTurn().records);
+    expect(page.at(-1)).toMatchObject({ kind: 'message', role: 'assistant' });
+    expect(lastTurnState(page)).toBe('in_flight');
+    expect(await sent(page, 'running')).toBe('Continue.');
+  });
+
+  it('still sends nothing after a reply that ended its turn', async () => {
+    const t = splitTurn();
+    t.assistant([textBlock('Done.')], { messageId: 'msg_end' });
+    const page = entries(t.records);
+    expect(lastTurnState(page)).toBe('settled');
+    expect(await sent(page, 'running')).toBeUndefined();
   });
 });

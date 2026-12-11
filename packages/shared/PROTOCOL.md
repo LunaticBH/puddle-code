@@ -76,8 +76,8 @@ older daemon applies without the check.
 
 Application **28.69** changes what `POST /api/sessions/:id/migrate` does, not its shapes (K15). A
 switch by hand also sends the profile's continue message when the last entry on the active chain
-of the newest transcript page is a tool call with no result after it (`lastTurnState` answers
-`in_flight`), whatever the session's status says, and when the page cannot say while the
+of the newest transcript page is a tool call with no result after it, or a reply whose
+`stop_reason` is `tool_use` (`lastTurnState` answers `in_flight`), whatever the session's status says, and when the page cannot say while the
 session's status is `running`. The switch stops that turn and continues it on the other account.
 A last entry that is a reply still sends nothing, even while the status reads `running`. Before
 28.69 a running turn and a tool call with no result sent nothing. The message is checked before

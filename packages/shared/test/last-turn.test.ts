@@ -68,6 +68,27 @@ describe('the last turn of a transcript page (SPEC §5, manual continue)', () =>
     expect(lastTurnState([user, toolCall, toolResult])).toBe('unanswered');
   });
 
+  // K15 review: Claude Code writes each block of a response as its own record,
+  // and every record carries the response's stop reason (recorded format,
+  // 2026-12-06). A text or thinking record whose response stopped to call a
+  // tool is not the turn's last word: the call is still to come, or its record
+  // was too large to read.
+  it('reads a reply that stopped to call a tool as in flight (K15 review)', () => {
+    const thinking = entry({
+      kind: 'message',
+      role: 'assistant',
+      parts: [{ type: 'thinking', text: 'Plan the write', bytes: 14, cut: false }],
+      stop_reason: 'tool_use',
+    });
+    const text = entry({ ...reply, stop_reason: 'tool_use' });
+    expect(lastTurnState([user, thinking])).toBe('in_flight');
+    expect(lastTurnState([user, thinking, text])).toBe('in_flight');
+    expect(lastTurnState([user, text, oversized])).toBe('in_flight');
+    // A response that ended its turn is still the agent's last word.
+    expect(lastTurnState([user, entry({ ...reply, stop_reason: 'end_turn' })])).toBe('settled');
+    expect(lastTurnState([user, entry({ ...reply, stop_reason: null })])).toBe('settled');
+  });
+
   it('takes the protocol minor that continues a running turn on a switch by hand (28.69)', () => {
     expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 69 });
   });
