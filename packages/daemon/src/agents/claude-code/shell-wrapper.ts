@@ -3,10 +3,11 @@
  * Claude Code runs a call as `bash -c -l "source <config>/shell-snapshots/
  * snapshot-bash-<id>.sh && eval '<command>' ..."`, and bash may fork itself
  * once more before the command runs, so the migration dialog listed the
- * wrapper, its fork and the command as three rows. The shape was read from
- * the process list of the run that found this (Claude Code 2.1.x on Linux);
- * the Windows form, with Git Bash's quoted path and backslashes, is assumed
- * from how that host records a command line.
+ * wrapper, its fork and the command as several rows. The run that found
+ * this (Claude Code 2.1.303 on Windows, 2026-12-11) showed only the start of
+ * each row, `bash -c "source .../shell-snapshots/snapshot-bash-...`, cut by
+ * the dialog. The rest of the command line, the `ps` form and Git Bash's
+ * quoted path are assumed from how each host records a command line.
  *
  * True only for a bash, zsh or sh whose options include `-c` and whose script
  * starts by sourcing a file under a `shell-snapshots` directory named
