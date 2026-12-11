@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import type { RuntimeSupervisor } from '@puddle/shared';
 import { runCompilationCommand, type CompilationCommandRunner } from '../../compilation/process.js';
 import { createWindowsProcess, type WindowsTaskOptions } from '@puddle/shared/node/platform';
-import { inheritedJob, type InheritedJob } from '../../pty/conpty-jobs.js';
+import type { InheritedJob } from '../../pty/conpty-jobs.js';
+import { entryJob } from '../../pty/entry-job.js';
 import { windowsCommandLine } from '../../pty/pty-spawn.js';
 
 /** Seams of a Windows detached dispatch; production asks WMI. */
@@ -101,15 +102,19 @@ export async function requireIndependentProcessGroup(
  * job's last handle closes, which is how a launcher's end would take the
  * owner with it (libuv's own job for every non-detached child, a terminal's
  * or a CI runner's job). The ConPTY helper, started detached, reads the job
- * this process was started in (conpty-jobs.ts, `inheritedJob`). It fails
- * closed: an unknown answer (no helper, no answer, or a job the helper cannot
- * show is this process's) refuses, as a kill-on-close job does. Only one job
- * is read, so this proves no more than that job's lifetime, as the process
- * group check proves no more than separation from the launching group.
- * Windows only; the job reader is injectable for tests.
+ * this process was started in (conpty-jobs.ts, `inheritedJob`), and the
+ * owner's entry takes that reading before it starts any child
+ * (pty/entry-job.ts, runtime/index.ts): this check uses it, never a later
+ * read, which an owner that has run `reg.exe` for its boot read could get
+ * wrong. It fails closed: an unknown answer (no reading taken at the entry,
+ * no helper, no answer, or a job the helper cannot show is this process's)
+ * refuses, as a kill-on-close job does. Only one job is read, so this proves
+ * no more than that job's lifetime, as the process group check proves no
+ * more than separation from the launching group. Windows only; the job
+ * reader is injectable for tests.
  */
 export async function requireNoKillOnCloseJob(
-  readJob: () => Promise<InheritedJob | null> = () => inheritedJob(),
+  readJob: () => Promise<InheritedJob | null> = entryJob,
 ): Promise<void> {
   const job = await readJob();
   if (job === null) throw new Error('Runtime job is unknown, so it may end with its launcher');

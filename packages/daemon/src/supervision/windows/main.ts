@@ -8,7 +8,8 @@ import {
   supervisorRequest,
   windowsHomeProblem,
 } from '@puddle/shared/node/platform';
-import { inheritedJob, sharedConptyJobs } from '../../pty/conpty-jobs.js';
+import { sharedConptyJobs } from '../../pty/conpty-jobs.js';
+import { entryJob, takeEntryJob } from '../../pty/entry-job.js';
 import {
   CONNECTOR_RECHECK_MS,
   connectorExitIsClean,
@@ -44,6 +45,10 @@ export async function runWindowsSupervisor(options: RunWindowsSupervisorOptions)
     console.error(problem);
     return 2;
   }
+  // The job this supervisor was started in, read before anything here may
+  // start a child (pty/entry-job.ts): the pipe path's ACL check, the shared
+  // helper, re-adoption. `contained` below uses this reading.
+  await takeEntryJob();
   const logs = join(home, 'logs');
   mkdirSync(logs, { recursive: true });
   const logFile = join(logs, 'supervisor.log');
@@ -87,8 +92,11 @@ export async function runWindowsSupervisor(options: RunWindowsSupervisorOptions)
     log,
     listen: (onConnection) => listenPrivate(ipcPath(home, 'supervisor'), onConnection),
     holder: async () => (await supervisorRequest(home, 'status')).kind,
+    // Unknown counts as contained: a helper that cannot start or answer, or
+    // a job it cannot show is this process's (the parent's libuv job of a
+    // supervisor started as an ordinary child of another node process).
     contained: async () => {
-      const job = await inheritedJob();
+      const job = await entryJob();
       return job === null || job.killOnClose;
     },
     created: () => helper.created(),

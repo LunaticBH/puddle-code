@@ -8,6 +8,7 @@ import {
 } from '@puddle/shared';
 import { disableCurrentDirectorySearch } from '@puddle/shared/node/platform';
 import { RuntimeHost } from './host.js';
+import { takeOwnerEntryJob } from './lifecycle/lifetime.js';
 import { HuddleOwner } from './huddle/owner.js';
 import { readRuntimeJson, runtimeDirectory } from './ownership/storage.js';
 import { join } from 'node:path';
@@ -45,6 +46,9 @@ if (process.argv.length === 3 && process.argv[2] === '--runtime-capabilities') {
     typeof launch === 'object' && launch !== null && 'role' in launch && launch.role === 'huddle';
   if (typeof launch === 'object' && launch !== null && 'role' in launch && !huddle)
     throw new Error('Unsupported runtime role');
+  // Windows `host_session`: the job this owner was started in, read before it
+  // starts any child (its boot read runs `reg.exe`), for its lifetime check.
+  await takeOwnerEntryJob(launch);
   // One stop path for SIGTERM, SIGINT and the runtime `shutdown` request, which
   // Windows needs because a signal there terminates the process outright.
   const stopAndExit = (owner: { stop(): Promise<void> }) => {

@@ -173,6 +173,49 @@ describe('the Windows supervisor core', () => {
     expect(calls).toContain(`stop ${id}`);
   });
 
+  it('settles its job before it listens, asks its creation time or adopts', async () => {
+    // A process that has started an ordinary child can itself read as in a
+    // job afterwards (docs/windows.md, decision 8), so the job it inherited
+    // is read before anything here may start one: the pipe (ipcPath may run
+    // PowerShell), the helper behind `created` and re-adoption.
+    const home = freshHome();
+    const order: string[] = [];
+    let settle!: (contained: boolean) => void;
+    const { control } = owners({ adopt: async () => void order.push('adopt') });
+    const made = new WindowsSupervisor({
+      pid: 1234,
+      log: () => {},
+      listen: (onConnection) => {
+        order.push('listen');
+        return listenPrivate(ipcPath(home, 'supervisor'), onConnection);
+      },
+      holder: async () => (await supervisorRequest(home, 'status')).kind,
+      contained: () => {
+        order.push('contained');
+        return new Promise<boolean>((resolve) => (settle = resolve));
+      },
+      created: async () => {
+        order.push('created');
+        return 1_700_000_000_000;
+      },
+      proof: (challenge) => ipcProof(home, 'supervisor', challenge),
+      owners: control,
+    });
+    supervisors.push(made);
+    void made.run();
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+    expect(order).toEqual(['contained']);
+    settle(false);
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if ((await supervisorRequest(home, 'status')).kind === 'proven') break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(order).toEqual(['contained', 'listen', 'created', 'adopt']);
+    expect(await supervisorRequest(home, 'status')).toMatchObject({
+      reply: { contained: false },
+    });
+  });
+
   it('relays starts and stops with their runtime', async () => {
     const home = freshHome();
     const { control, calls } = owners();

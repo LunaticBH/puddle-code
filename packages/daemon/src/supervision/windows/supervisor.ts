@@ -63,7 +63,10 @@ export interface SupervisorDeps {
   holder(): Promise<SupervisorAnswer['kind']>;
   /**
    * Whether this process runs in a job that would end its owners with it:
-   * one that kills on close, or one its helper cannot show is safe.
+   * one that kills on close, or one its helper cannot show is safe. Asked
+   * once, first, and settled before any other dependency is used, so it
+   * reads the job this process was started in (main.ts takes that reading
+   * at its entry, pty/entry-job.ts).
    */
   contained(): Promise<boolean>;
   /** This process's creation time, as Windows records it; null when unknown. */
@@ -100,15 +103,18 @@ export class WindowsSupervisor {
 
   /** Resolves with the supervisor's exit status. */
   async run(): Promise<number> {
+    // First, before anything here may start a child (the pipe, the helper
+    // behind `created`, re-adoption): a process that has started an ordinary
+    // child can read as in a job of its own afterwards (`contained`).
+    const contained = await this.deps.contained().catch(() => true);
+    // A shutdown meanwhile has already settled the exit: never serve after it.
+    if (this.closing) return this.done;
     const listened = await this.listen();
     if (typeof listened === 'number') return listened;
     this.server = listened;
     this.deps.log(`supervisor started (pid ${this.deps.pid})`);
     this.ready = (async () => {
-      const [contained, created] = await Promise.all([
-        this.deps.contained().catch(() => true),
-        this.deps.created().catch(() => null),
-      ]);
+      const created = await this.deps.created().catch(() => null);
       this.contained = contained;
       this.created = created;
       if (contained) {

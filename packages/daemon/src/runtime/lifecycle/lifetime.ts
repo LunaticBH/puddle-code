@@ -3,6 +3,7 @@ import { readHostBootIdentity } from '@puddle/shared/node/host-control';
 import type { CompilationCommandRunner } from '../../compilation/process.js';
 import { inspectHostServiceManager } from '../../host/supervision/inspection.js';
 import { readSupervisorMarker } from '../../host/supervision/marker.js';
+import { takeEntryJob } from '../../pty/entry-job.js';
 import { requireIndependentProcessGroup, requireNoKillOnCloseJob } from './process.js';
 import { selectWindowsSupervisor, type WindowsSupervisorClient } from './windows.js';
 
@@ -42,6 +43,33 @@ export interface RuntimeLifetimeChecks {
   readBootIdentity?: () => Promise<string | null>;
   /** Windows `host_session` only: refuses a kill-on-close job (process.ts). */
   requireNoKillOnCloseJob?: () => Promise<void>;
+}
+
+/**
+ * Whether an owner's entry takes its job reading (pty/entry-job.ts) before
+ * anything else: a Windows `host_session` owner, whose job check
+ * (requireNoKillOnCloseJob) uses it. `launch` is its `launch.json` as read,
+ * unvalidated; anything else takes none, and a later check then refuses.
+ */
+export function ownerTakesEntryJob(
+  launch: unknown,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return (
+    platform === 'win32' &&
+    typeof launch === 'object' &&
+    launch !== null &&
+    'lifetime' in launch &&
+    launch.lifetime === 'host_session'
+  );
+}
+
+/** An owner entry's first step: takes its job reading when ownerTakesEntryJob says so. */
+export async function takeOwnerEntryJob(
+  launch: unknown,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  if (ownerTakesEntryJob(launch, platform)) await takeEntryJob();
 }
 
 /** Validate before consuming launch intent or starting any provider/PTY. */

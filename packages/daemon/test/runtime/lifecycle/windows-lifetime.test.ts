@@ -9,7 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RUNTIME_PROTOCOL_VERSION } from '@puddle/shared';
 import { compileConptyHelper } from '../../../scripts/build-conpty-helper.mjs';
 import { conptyHelperPath } from '../../../src/pty/conpty-helper-path.js';
-import { prepareRuntimeLifetime } from '../../../src/runtime/lifecycle/lifetime.js';
+import { takeEntryJob } from '../../../src/pty/entry-job.js';
+import {
+  ownerTakesEntryJob,
+  prepareRuntimeLifetime,
+} from '../../../src/runtime/lifecycle/lifetime.js';
 import * as processChecks from '../../../src/runtime/lifecycle/process.js';
 import { requireNoKillOnCloseJob } from '../../../src/runtime/lifecycle/process.js';
 import { resolveInstalledRuntimeRelease } from '../../../src/runtime/lifecycle/release.js';
@@ -63,6 +67,22 @@ describe('requireNoKillOnCloseJob', () => {
         breakawayAllowed: true,
       })),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('ownerTakesEntryJob', () => {
+  it('takes the entry reading for a Windows host-session owner, and for nothing else', () => {
+    const boot = '0f1e2d3c-4b5a-8978-8796-a5b4c3d2e1f0';
+    expect(ownerTakesEntryJob({ boot_id: boot, lifetime: 'host_session' }, 'win32')).toBe(true);
+    expect(
+      ownerTakesEntryJob({ role: 'huddle', boot_id: boot, lifetime: 'host_session' }, 'win32'),
+    ).toBe(true);
+    for (const platform of ['linux', 'darwin'] as const) {
+      expect(ownerTakesEntryJob({ boot_id: boot, lifetime: 'host_session' }, platform)).toBe(false);
+    }
+    for (const launch of [{ lifetime: 'service' }, {}, null, 'host_session', []]) {
+      expect(ownerTakesEntryJob(launch, 'win32')).toBe(false);
+    }
   });
 });
 
@@ -208,15 +228,28 @@ describe.skipIf(process.platform !== 'win32')('requireNoKillOnCloseJob on Window
   const dist = (path: string) =>
     pathToFileURL(fileURLToPath(new URL(`../../../dist/${path}`, import.meta.url))).href;
 
-  function probe(): string {
+  /**
+   * The probe takes its entry reading as an owner's entry does
+   * (runtime/index.ts), then checks. `child` starts an ordinary libuv child
+   * first and waits for its exit, as an owner's boot read (`reg.exe`) does
+   * before the check: after it, the probe checks with the reading taken at
+   * its entry, before that child.
+   */
+  function probe(order: 'entry' | 'entry-then-child'): string {
     const dir = temporary('puddle-job-probe-');
     const file = join(dir, 'probe.mjs');
     writeFileSync(
       file,
       [
+        `const { execFileSync } = await import('node:child_process');`,
         `const { setConptyHelperPathForTests } = await import(${JSON.stringify(dist('pty/conpty-helper-path.js'))});`,
+        `const { takeEntryJob } = await import(${JSON.stringify(dist('pty/entry-job.js'))});`,
         `const { requireNoKillOnCloseJob } = await import(${JSON.stringify(dist('runtime/lifecycle/process.js'))});`,
         'setConptyHelperPathForTests(process.argv[2]);',
+        'await takeEntryJob();',
+        order === 'entry-then-child'
+          ? "execFileSync(process.execPath, ['-e', ''], { windowsHide: true, stdio: 'ignore' });"
+          : '',
         'try {',
         '  await requireNoKillOnCloseJob();',
         "  process.stdout.write('passed\\n');",
@@ -235,8 +268,11 @@ describe.skipIf(process.platform !== 'win32')('requireNoKillOnCloseJob on Window
     });
   }
 
-  async function answer(mode: 'kill-on-close' | 'breakaway-ok'): Promise<string> {
-    const child = spawn(host(), [mode, process.execPath, probe(), conptyHelperPath()], {
+  async function answer(
+    mode: 'kill-on-close' | 'breakaway-ok',
+    order: Parameters<typeof probe>[0] = 'entry',
+  ): Promise<string> {
+    const child = spawn(host(), [mode, process.execPath, probe(order), conptyHelperPath()], {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -253,11 +289,19 @@ describe.skipIf(process.platform !== 'win32')('requireNoKillOnCloseJob on Window
     // This worker is a non-detached child of vitest's main process: libuv's
     // kill-on-close job, which its children leave silently, so its own job
     // reads as one that kills on close, or as unknown.
+    await takeEntryJob();
     await expect(requireNoKillOnCloseJob()).rejects.toThrow(/job/);
     expect(await answer('kill-on-close')).toMatch(/^refused: Runtime is in a job that ends it/);
+    expect(await answer('kill-on-close', 'entry-then-child')).toMatch(
+      /^refused: Runtime is in a job that ends it/,
+    );
   }, 60_000);
 
   it('passes in a job that keeps its children and does not kill on close', async () => {
     expect(await answer('breakaway-ok')).toBe('passed');
+  }, 60_000);
+
+  it('still passes there once it has started an ordinary child, from its entry reading', async () => {
+    expect(await answer('breakaway-ok', 'entry-then-child')).toBe('passed');
   }, 60_000);
 });

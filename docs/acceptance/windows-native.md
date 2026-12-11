@@ -3647,3 +3647,58 @@ Not covered: no real logon task was exported, deleted or registered, and nothing
 Task Scheduler. Every e2e home is supervised through the session seam. No published release was
 downloaded: the archives were development zips built on this machine. The manual steps listed
 under S4-10, S4-11 and S4-12 remain.
+
+### K7 The supervisor and a host-session owner read their job at entry (2026-12-10)
+
+- What was wrong: the first real launch on this machine outside the test harness (a development
+  archive whose `bin\node.exe` is Node 24.14.1 with libuv 1.51.0, Windows 11 build 26300) logged,
+  150 ms after the supervisor started, that it runs in a job that would end its owners. Its status
+  answered `contained: true`, so `selectWindowsSupervisor` refused every session launch. The
+  supervisor asked its `job` question together with `created()`, which starts the shared ConPTY
+  helper as an ordinary child. The coordinator's probes (not run by this package) showed a node
+  process outside every job reading `1 ok 0 0 0` before its first ordinary child and `1 unknown`
+  after it: the process itself in a job, the detached helper in none. The cause is not
+  established, nor whether Node 22.21.1 does the same. The supervisor read `unknown` as contained.
+- The other readers. `runtime/lifecycle/process.ts` (`requireNoKillOnCloseJob`, a `host_session`
+  owner's lifetime check) read the job inside `prepareRuntimeLifetime`, after the boot read, which
+  runs `reg.exe` as an ordinary child: on a host where the above holds, every `host_session` owner
+  (a Windows home with no supervisor) would refuse to start. Fixed the same way. The daemon's
+  detached dispatch (`dispatchDetachedRuntime`) reads no job: it creates the owner through WMI.
+  The daemon itself reads no job. `runtime/lifecycle/windows.ts` and
+  `host/shutdown/windows/review.ts` only read the supervisor's reported `contained`, so they were
+  wrong only while the supervisor was. The CLI reads neither.
+- Built: `daemon/src/pty/entry-job.ts` holds one reading per process, taken at its entry and
+  reused. A check that finds none taken gets unknown and fails closed, and never reads late.
+  `supervision/windows/main.ts` takes it before it composes anything, and `WindowsSupervisor.run`
+  settles `contained()` before it listens, asks `created()` or re-adopts, so the order holds in the
+  class too. `runtime/index.ts` and the test fixture's owner entry (`runtime-provider-owner.ts`)
+  take it before anything else for a Windows `host_session` launch (`takeOwnerEntryJob`), and
+  `requireNoKillOnCloseJob` uses that reading by default. The meaning of `contained` is unchanged:
+  a kill-on-close job, a job that will not say, a supervisor started as an ordinary libuv child of
+  another node process (whose detached helper falls out of that job and answers unknown), and a
+  helper that cannot start or answer all read contained. The comment above `inheritedJob` and
+  docs/windows.md (decision 8) now say what was observed. No protocol change.
+- Failing first, on Windows: the new supervisor ordering test failed with the order
+  `listen, contained, created` where only `contained` was expected. `entry-job.test.ts` failed to
+  import, then with the module present but `requireNoKillOnCloseJob` unchanged, its default read a
+  job of its own (the stand-in reader answered no job, so the check passed with nothing taken).
+- Ran on Windows (Node 24.14.1): `pty/entry-job` (4), `runtime/lifecycle/windows-lifetime` (11,
+  including the real job host: an entry reading taken before an ordinary child still passes in a
+  breakaway-ok job and still refuses in a kill-on-close one), `supervision/windows/supervisor` (8),
+  `supervisor-v2` (6), `supervisor-windows` (4), `supervised-daemon-windows` and `owners` (26),
+  `runtime/windows-daemon` (8 passed, 1 skipped, including the `host_session` owner through the real
+  daemon, which failed with `runtime_launch_unconfirmed` until the fixture's owner entry took its
+  reading too), `runtime/lifecycle/lifetime`, `windows-kind`, `windows-launch`, `launcher` and
+  `runtime/daemon-adoption` (32 passed, 12 skipped), `pty/conpty-helper` and `conpty-helper-exe`
+  (50), `pty/windows-pty-teardown` (24). After `pnpm build` and a rebuilt development archive, the
+  e2e files `windows-local` (1) and `windows-shutdown` (1). `pnpm typecheck` and `pnpm lint` pass.
+  `pty/entry-job.test.ts` joins the daemon gate (394 files).
+- Ran on Linux (Ubuntu 24.04 under WSL2): the six changed or new unit files (58 passed, 3
+  skipped), `runtime/lifecycle/launcher`, `runtime/daemon-adoption` and
+  `runtime/lifecycle/terminal-launch` (13), typecheck and lint.
+- Not tested: the healthy case. Every test here runs from a shell that is itself in a job, so none
+  can show a supervisor started outside every job reading `ok 0 0 0`. Under the job host's
+  breakaway-ok job a late read after an ordinary child also passed in a one-off run, so the job host
+  does not reproduce the fault either. The coordinator checks the healthy case with a built archive
+  on a scratch home: not done by this package. Not run: macOS, the Windows removal and upgrade e2e
+  files, the whole suite, and Node 22.21.1.

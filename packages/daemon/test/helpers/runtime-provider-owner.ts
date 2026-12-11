@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { atomicPrivateJson } from '@puddle/shared/node';
 import { AdapterRegistry } from '../../src/agents/registry.js';
 import { RuntimeHost } from '../../src/runtime/host.js';
+import { takeOwnerEntryJob } from '../../src/runtime/lifecycle/lifetime.js';
+import { readRuntimeJson, runtimeDirectory } from '../../src/runtime/ownership/storage.js';
 import { RuntimeJournal } from '../../src/runtime/state/journal.js';
 import { RuntimeLimitState } from '../../src/runtime/state/limit.js';
 import {
@@ -15,6 +17,16 @@ import { runtimeMigrationTestAdapter } from './runtime-migration-adapter.js';
 import { runtimeContinueTestAdapter } from './runtime-continue-adapter.js';
 
 const args = process.argv.slice(2);
+// As the real entry (runtime/index.ts): a Windows host-session owner reads its
+// job before it starts any child. A launch it cannot read is left to
+// RuntimeHost.start to refuse, as before.
+let launch: unknown = null;
+try {
+  launch = readRuntimeJson(join(runtimeDirectory(args[1]!, args[3]!), 'launch.json'));
+} catch {
+  // Refused below.
+}
+await takeOwnerEntryJob(launch);
 // The fixture records host.limitCondition() after every change, so tests can
 // read the condition even after the owner process has exited.
 let started: RuntimeHost | null = null;

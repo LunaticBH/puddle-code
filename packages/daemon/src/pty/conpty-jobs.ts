@@ -273,6 +273,16 @@ export interface InheritedJob {
  * (closing it ends this process too); this process's own job when its job
  * allows breakaway openly; otherwise unknown. Only one job is read, so a
  * kill-on-close job further up the chain is missed. Windows only.
+ *
+ * The helper reads this process's job when asked, not when it starts. A
+ * process can be in a job after its own first ordinary libuv child even
+ * though it was started in none: observed on 2026-12-10 with Node 24.14.1
+ * (libuv 1.51.0) on Windows 11 build 26300, where a node process outside
+ * every job read `ok 0 0 0` before that child and `unknown` after it (the
+ * process in a job, the detached helper in none). Why, and whether Node
+ * 22.21.1 does the same, is not established. So a process takes this
+ * reading once at its entry, before any ordinary child, and reuses it
+ * (entry-job.ts); nothing else should call this.
  */
 export function inheritedJob(
   options: { worker?: { file: string; args: readonly string[] }; answerMs?: number } = {},

@@ -251,6 +251,18 @@ daemon\windows-supervisor.mjs --home <home>`; it relays the supervisor's status,
    vouch for. On shutdown, compile and notebook stops start together with the PTY teardown, and the
    remaining waits (PTY teardowns, agents' lifecycle stops, compile and notebook stops) share one
    bound, so a Windows stop finishes within about 15 s, inside the supervisor's 20 s grace.
+   **A process's job is read once, at its entry.** The resident supervisor (`contained`) and a
+   `host_session` owner (its lifetime check) ask the helper's `job` verb which job they were
+   started in. The helper is started detached and reads the caller's job when it is asked. It lands
+   in the caller's job only when that job keeps its children, and it answers unknown when it cannot
+   show the caller's job, which counts as contained. A process that has started an ordinary libuv
+   child can itself be in a job afterwards although it was started in none: on 2026-12-10, with
+   Node 24.14.1 (libuv 1.51.0) on Windows 11 build 26300, a node process outside every job read
+   `ok 0 0 0` before its first ordinary child and `unknown` after it. The cause is not established,
+   nor whether Node 22.21.1 does the same. So each of these processes takes the reading at its entry
+   before it starts any ordinary child and every later check uses that reading
+   (`pty/entry-job.ts`): the supervisor before its pipe, its helper and re-adoption, an owner before
+   its boot read (`reg.exe`). A check that finds no reading taken treats the job as unknown.
 9. **Executables.** Lookup honours `PATHEXT` and uses absolute `PATH` entries only: a bare name is
    never looked up in the working directory, and one missing from `PATH` is refused rather than
    spawned. A relative path with a directory part names a file in the command's working directory.
