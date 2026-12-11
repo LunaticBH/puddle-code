@@ -63,7 +63,7 @@ it.runIf(process.platform === 'darwin' && process.env.PUDDLE_TEST_RUNTIME_SUPERV
         maxOutputBytes: 64 * 1024,
       });
     let guard = HostRemovalGuard.acquire(home);
-    let controller: ReturnType<typeof guard.acquireController> | undefined;
+    let controller: Awaited<ReturnType<typeof guard.acquireController>> | undefined;
     const cleanup = async () => {
       for (const job of jobs) {
         if (!(await serviceIsRemoved(home, job.target, nativeRun)))
@@ -134,7 +134,7 @@ it.runIf(process.platform === 'darwin' && process.env.PUDDLE_TEST_RUNTIME_SUPERV
       });
       await expect(resumed.stop('daemon')).rejects.toThrow('already attempted');
       await resumed.observe('daemon', 'stop');
-      controller = guard.acquireController();
+      controller = await guard.acquireController();
       await resumed.unregister('daemon');
       expect(resumed.read().actions.map(({ state }) => state)).toEqual(['finished', 'finished']);
       expect(resumed.read().services[0]!.review).toEqual(review);

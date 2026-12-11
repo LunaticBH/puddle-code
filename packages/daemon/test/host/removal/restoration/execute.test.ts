@@ -27,7 +27,7 @@ async function fixture() {
   const id = operation.read().id;
   expect(inspectHostRemoval(f.home)).toEqual({ state: 'removing', id });
   await operation.stop('daemon');
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   await operation.unregister('daemon');
   const releaseClaims = () => {
     controller.release();
@@ -57,7 +57,7 @@ it('inspects recorded progress and restores under fresh exclusion without exposi
     expect(f.commands.some(({ args }) => args.includes('start'))).toBe(false);
     expect(existsSync(join(f.home, 'puddle.db'))).toBe(false);
     const guard = HostRemovalGuard.acquire(f.home);
-    guard.acquireController().release();
+    (await guard.acquireController()).release();
     guard.release();
   } finally {
     f.close();
@@ -85,7 +85,7 @@ it.each(['identity', 'release', 'authority', 'missing-resume'] as const)(
       expect(inspectHostRemoval(f.home)).toEqual({ state: 'removed', id: f.id });
       expect(existsSync(f.file)).toBe(false);
       const guard = HostRemovalGuard.acquire(f.home);
-      guard.acquireController().release();
+      (await guard.acquireController()).release();
       guard.release();
     } finally {
       f.close();

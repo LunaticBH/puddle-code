@@ -123,7 +123,7 @@ it('retains the outer removal guard after offline runtime handling and failed re
         f.home,
         async (removal) => {
           guard.requireController();
-          expect(() => guard.acquireController()).toThrow(/already owns/);
+          await expect(guard.acquireController()).rejects.toThrow(/already owns/);
           const review = await removal.review(() => true);
           if (fail) throw new Error('Review cancelled');
           await removal.apply(review, 'retain', () => true);
@@ -138,7 +138,7 @@ it('retains the outer removal guard after offline runtime handling and failed re
         expect(() => acquireHostClaim(f.home, scope)).toThrow(/owns/);
       expect(() => acquireInstallationLock(f.home)).toThrow(/installer/);
       // The runtime phase drains and releases only its controller claim.
-      const controller = guard.acquireController();
+      const controller = await guard.acquireController();
       controller.release();
     }
   } finally {

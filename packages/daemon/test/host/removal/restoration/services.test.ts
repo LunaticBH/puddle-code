@@ -17,7 +17,7 @@ async function removed(kind: 'launchd' | 'systemd' = 'launchd') {
       f.options,
     );
     await operation.stop('daemon');
-    const controller = f.guard.acquireController();
+    const controller = await f.guard.acquireController();
     try {
       await operation.unregister('daemon');
     } catch (error) {
@@ -246,7 +246,7 @@ it('bounds restoration history across a later removal and rejects stale restorat
     );
     await expect(first.handoff()).rejects.toThrow();
     await operation.stop('daemon');
-    const controller = f.guard.acquireController();
+    const controller = await f.guard.acquireController();
     try {
       await operation.unregister('daemon');
       const second = new HostRemovalServiceRestore(f.guard, operation, f.options);

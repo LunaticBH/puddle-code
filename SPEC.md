@@ -184,7 +184,17 @@ grant changes are. The launch waits for up to five seconds instead of refusing. 
 a busy attempt it observes an exact grant for its own single-use launch rather than
 writing again, and it retries only while no grant exists. Every other failure,
 definitive exhaustion included, still refuses at once. A launcher that closes during
-that wait refuses at once, before writing anything more. Each owner
+that wait refuses at once, before writing anything more. Every controller start
+(daemon boot, offline removal, purge and service restoration) waits the same way
+for up to five seconds. Its ledger check comes before the controller claim and
+writes nothing once the ledger is sealed. A first initialisation writes, but only
+under the creation and controller claims with no launch recorded, when no other
+process can have the ledger open. Removal counts as holding the controller from
+its first attempt and checks its exclusion again after the wait. Grant retirement
+does not wait. A busy retirement leaves its fence and grant in place, and owner
+discovery's backoff, the service cleanup queue, the next collection pass or the
+automatic huddle recovery coordinator retires it again. A huddle recovery asked
+for by hand or at startup that meets it is refused before any intent. Each owner
 shares its cached grant across terminal history/screens, checkpoint work, transport
 and provider bridge buffers. Idle spare returns use bounded retries. New launches
 can be refused without stopping existing runtimes. Exact retirement reclaims a

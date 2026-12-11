@@ -19,7 +19,7 @@ it('runs pinned removal inspection, explicit restoration and ordinary startup th
     );
     const id = operation.read().id;
     await operation.stop('daemon');
-    const controller = f.guard.acquireController();
+    const controller = await f.guard.acquireController();
     try {
       await operation.unregister('daemon');
     } finally {

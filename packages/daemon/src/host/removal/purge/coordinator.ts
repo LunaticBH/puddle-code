@@ -37,7 +37,7 @@ async function withPurge<T>(
   action: (guard: HostRemovalGuard, current: () => void, boot: string) => Promise<T>,
 ): Promise<T> {
   const guard = HostRemovalGuard.acquire(home);
-  let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+  let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
   try {
     const current = () => {
       guard.requireHeld();
@@ -45,7 +45,7 @@ async function withPurge<T>(
         throw new Error('Purge authority or selected release changed');
     };
     current();
-    controller = guard.acquireController();
+    controller = await guard.acquireController();
     const boot = await (options.bootIdentity ?? readHostBootIdentity)();
     if (!boot) throw new Error('Kernel boot identity is unavailable; purge remains blocked');
     current();

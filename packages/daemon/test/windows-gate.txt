@@ -75,6 +75,7 @@ packages/daemon/test/host/lifecycle/admission.test.ts
 packages/daemon/test/host/lifecycle/background.test.ts
 packages/daemon/test/host/lifecycle/shutdown.test.ts
 packages/daemon/test/host/posix-invariance.test.ts
+packages/daemon/test/host/removal/controller-contention.test.ts
 packages/daemon/test/host/removal/runtimes.test.ts
 packages/daemon/test/host/removal/startup.test.ts
 packages/daemon/test/host/removal/windows/guard-windows.test.ts
@@ -267,6 +268,7 @@ packages/daemon/test/runtime/lifecycle/windows-launch.test.ts
 packages/daemon/test/runtime/lifecycle/windows-lifetime.test.ts
 packages/daemon/test/runtime/lifecycle/windows-waits.test.ts
 packages/daemon/test/runtime/ownership/claims.test.ts
+packages/daemon/test/runtime/ownership/controller-contention.test.ts
 packages/daemon/test/runtime/ownership/store.test.ts
 packages/daemon/test/runtime/resources/admission-wait.test.ts
 packages/daemon/test/runtime/resources/allowance.test.ts

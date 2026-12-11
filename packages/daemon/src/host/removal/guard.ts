@@ -9,7 +9,11 @@ import { requireEndedUpdateWorker } from '../../updates/worker/lifetime.js';
 import { readUpdateWorker } from '../../updates/worker/supervisor.js';
 import { requireEndedUpdateRecoveryWorkers } from '../../updates/recovery/worker/records.js';
 import { acquireInstallationLockFor } from '../installation/lock.js';
-import { acquireRuntimeController } from '../../runtime/ownership/storage.js';
+import {
+  acquireRuntimeController,
+  acquireRuntimeControllerWhenAvailable,
+} from '../../runtime/ownership/storage.js';
+import type { HostMemoryContentionTiming } from '../../runtime/resources/host/contention.js';
 import {
   resolveWindowsRemovalSeams,
   type ResolvedWindowsRemovalSeams,
@@ -135,11 +139,36 @@ export class HostRemovalGuard {
     };
   }
 
-  acquireController(): ReturnType<typeof acquireRuntimeController> {
+  /**
+   * Removal may retain live owners, and one may be writing its memory grant
+   * at this moment, so a busy ledger is waited out for a bounded time. The
+   * guard counts as controlling from the first attempt, so neither a second
+   * controller nor release of the guard can start during that wait, and its
+   * exclusion is checked again after the wait before the controller is used.
+   */
+  async acquireController(
+    timing: HostMemoryContentionTiming = {},
+  ): Promise<ReturnType<typeof acquireRuntimeController>> {
     this.requireHeld();
     if (this.controlling) throw new Error('Host removal already owns the controller');
-    const controller = acquireRuntimeController(this.home);
     this.controlling = true;
+    let controller: ReturnType<typeof acquireRuntimeController>;
+    try {
+      controller = await acquireRuntimeControllerWhenAvailable(this.home, timing);
+    } catch (error) {
+      this.controlling = false;
+      throw error;
+    }
+    try {
+      this.requireHeld();
+    } catch (error) {
+      try {
+        controller.release();
+      } finally {
+        this.controlling = false;
+      }
+      throw error;
+    }
     let released = false;
     return {
       record: controller.record,

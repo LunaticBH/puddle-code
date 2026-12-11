@@ -25,14 +25,14 @@ export async function withRemovalRuntimes<T>(
   held?: HostRemovalGuard,
 ): Promise<T> {
   const guard = held ?? HostRemovalGuard.acquire(home);
-  let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+  let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
   let db: ReturnType<typeof openDatabase> | undefined;
   let connections: RuntimeConnections | undefined;
   let reconciler: RuntimeReconciler | undefined;
   let controls: RuntimeControls | undefined;
   try {
     guard.requireHeld(home);
-    controller = guard.acquireController();
+    controller = await guard.acquireController();
     const file = join(home, 'puddle.db');
     requireOwnedDatabase(file);
     db = openDatabase(file, { migrate: false });

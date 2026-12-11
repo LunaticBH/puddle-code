@@ -13,7 +13,7 @@ it('never treats an exited database row as proof that its owner or delayed launc
     .prepare("UPDATE runtime_bindings SET state = 'exited' WHERE runtime_id = ?")
     .run(runtime.binding.runtime_id);
   const f = removalInstallationFixture('systemd', runtime.home);
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   let owner: ReturnType<typeof acquireHostClaim> | undefined = acquireHostClaim(
     runtime.home,
     `runtime:${runtime.binding.runtime_id}`,

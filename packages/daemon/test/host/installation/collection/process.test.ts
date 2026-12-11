@@ -18,7 +18,7 @@ import { removalInstallationFixture } from '../../../helpers/removal-service.js'
 it('reacquires crashed process claims and resumes an exact quarantine after SIGKILL', async () => {
   const f = removalInstallationFixture();
   let guard = f.guard;
-  let controller = guard.acquireController();
+  let controller = await guard.acquireController();
   try {
     collectionRelease(f.home, '0.4.0~abc123');
     const release = collectionRelease(f.home, '0.3.9~abc123');
@@ -37,7 +37,7 @@ import { HostRemovalGuard } from './packages/daemon/src/host/removal/guard.ts';
 import { executeReleaseCollection } from './packages/daemon/src/host/installation/collection/execute.ts';
 const [home, id, quarantine] = process.argv.slice(2);
 const guard = HostRemovalGuard.acquire(home);
-guard.acquireController();
+await guard.acquireController();
 await executeReleaseCollection(guard, { releaseReferences: () => [], get: () => null }, id, () => {
   if (existsSync(quarantine)) process.kill(process.pid, 'SIGKILL');
   return true;
@@ -73,7 +73,7 @@ throw new Error('Expected the fixture to crash after quarantine');`,
     expect(existsSync(release.path)).toBe(false);
     expect(existsSync(join(quarantine, '.puddle-stage.json'))).toBe(true);
     guard = HostRemovalGuard.acquire(f.home);
-    controller = guard.acquireController();
+    controller = await guard.acquireController();
     expect(inspectReleaseCollection(guard)?.actions[0]?.state).toBe('started');
     expect((await executeReleaseCollection(guard, runtimes, plan.id, () => true)).complete).toBe(
       true,

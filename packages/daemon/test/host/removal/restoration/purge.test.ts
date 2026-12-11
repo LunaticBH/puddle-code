@@ -147,7 +147,7 @@ it.each([
 it('observes a lost marker completion write without republishing definitions or appending to an old plan', async () => {
   const f = await purged();
   const guard = HostRemovalGuard.acquire(f.home);
-  const controller = guard.acquireController();
+  const controller = await guard.acquireController();
   try {
     const purge = await preparePurgedRestoration(guard, f.id, () => true, f.options.bootIdentity);
     const operation = HostRemovalServiceOperation.open(guard, f.options);

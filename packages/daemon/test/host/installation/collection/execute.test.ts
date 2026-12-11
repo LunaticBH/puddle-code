@@ -29,12 +29,12 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-function fixture() {
+async function fixture() {
   const f = removalInstallationFixture();
   collectionRelease(f.home, '0.4.0~abc123');
   const release = collectionRelease(f.home, '0.3.9~abc123');
   let guard = f.guard;
-  let controller = guard.acquireController();
+  let controller = await guard.acquireController();
   cleanups.push(() => {
     controller.release();
     guard.release();
@@ -46,11 +46,11 @@ function fixture() {
     get guard() {
       return guard;
     },
-    reopen() {
+    async reopen() {
       controller.release();
       guard.release();
       guard = HostRemovalGuard.acquire(f.home);
-      controller = guard.acquireController();
+      controller = await guard.acquireController();
     },
     async prepare() {
       const review = await reviewReleaseCollection(guard, runtimes, () => true);
@@ -64,7 +64,7 @@ function fixture() {
 
 describe('durable release collection', () => {
   it('collects verified old unused releases while preserving selectors, recent/unknown trees and linked user data', async () => {
-    const f = fixture();
+    const f = await fixture();
     const recent = collectionRelease(f.home, '0.4.1~abc123', false);
     const unknown = collectionRelease(f.home, '0.3.8~abc123');
     unlinkSync(join(unknown.path, '.puddle-stage.json'));
@@ -92,7 +92,7 @@ describe('durable release collection', () => {
   });
 
   it('rejects a stale review before accepting a plan', async () => {
-    const f = fixture();
+    const f = await fixture();
     const review = await reviewReleaseCollection(f.guard, runtimes, () => true);
     collectionRelease(f.home, '0.3.8~abc123');
     await expect(
@@ -103,7 +103,7 @@ describe('durable release collection', () => {
   });
 
   it('rechecks new references before the first rename and permits explicit continuation after they disappear', async () => {
-    const f = fixture();
+    const f = await fixture();
     const plan = await f.prepare();
     symlinkSync(f.release, join(f.home, 'bin/runtime-current'));
     await expect(executeReleaseCollection(f.guard, runtimes, plan.id, () => true)).rejects.toThrow(
@@ -112,7 +112,7 @@ describe('durable release collection', () => {
     expect(existsSync(f.release)).toBe(true);
     expect(inspectReleaseCollection(f.guard)?.actions[0]?.state).toBe('started');
     unlinkSync(join(f.home, 'bin/runtime-current'));
-    f.reopen();
+    await f.reopen();
     expect((await executeReleaseCollection(f.guard, runtimes, plan.id, () => true)).complete).toBe(
       true,
     );
@@ -121,7 +121,7 @@ describe('durable release collection', () => {
   it.each([false, true])(
     'recovers a failed intent write (durably written: %s) without losing the original tree',
     async (written) => {
-      const f = fixture();
+      const f = await fixture();
       const plan = await f.prepare();
       const write: typeof atomicPrivateJson = (path, value, options) => {
         if (hostReleaseCollectionSchema.parse(value).actions[0]?.state === 'started') {
@@ -134,7 +134,7 @@ describe('durable release collection', () => {
         executeReleaseCollection(f.guard, runtimes, plan.id, () => true, { write }),
       ).rejects.toThrow('lost intent write');
       expect(existsSync(f.release)).toBe(true);
-      f.reopen();
+      await f.reopen();
       expect(
         (await executeReleaseCollection(f.guard, runtimes, plan.id, () => true)).complete,
       ).toBe(true);
@@ -142,7 +142,7 @@ describe('durable release collection', () => {
   );
 
   it('recovers a crash after the atomic quarantine rename and before any deletion', async () => {
-    const f = fixture();
+    const f = await fixture();
     const plan = await f.prepare();
     const write: typeof atomicPrivateJson = (path, value, options) => {
       atomicPrivateJson(path, value, options);
@@ -155,7 +155,7 @@ describe('durable release collection', () => {
       executeReleaseCollection(f.guard, runtimes, plan.id, () => true, { write }),
     ).rejects.toThrow('interrupted after rename');
     expect(existsSync(join(f.quarantine(plan.id), '.puddle-stage.json'))).toBe(true);
-    f.reopen();
+    await f.reopen();
     expect((await executeReleaseCollection(f.guard, runtimes, plan.id, () => true)).complete).toBe(
       true,
     );
@@ -164,7 +164,7 @@ describe('durable release collection', () => {
   it.each([false, true])(
     'recovers a lost completion write (durably written: %s) from absence',
     async (written) => {
-      const f = fixture();
+      const f = await fixture();
       const plan = await f.prepare();
       const write: typeof atomicPrivateJson = (path, value, options) => {
         if (hostReleaseCollectionSchema.parse(value).actions[0]?.state === 'finished') {
@@ -177,7 +177,7 @@ describe('durable release collection', () => {
         executeReleaseCollection(f.guard, runtimes, plan.id, () => true, { write }),
       ).rejects.toThrow('lost completion write');
       expect(existsSync(f.release)).toBe(false);
-      f.reopen();
+      await f.reopen();
       expect(
         (await executeReleaseCollection(f.guard, runtimes, plan.id, () => true)).complete,
       ).toBe(true);
@@ -185,7 +185,7 @@ describe('durable release collection', () => {
   );
 
   it('resumes a bounded partial deletion after reacquiring exclusion and blocks a new reference to the detached source', async () => {
-    const f = fixture();
+    const f = await fixture();
     for (let i = 0; i < 600; i++)
       writeFileSync(join(f.release, `file-${i}`), 'fixture', { mode: 0o600 });
     const plan = await f.prepare();
@@ -195,7 +195,7 @@ describe('durable release collection', () => {
     expect(existsSync(f.release)).toBe(false);
     expect(existsSync(f.quarantine(plan.id))).toBe(true);
     expect(inspectReleaseCollection(f.guard)?.actions[0]?.state).toBe('started');
-    f.reopen();
+    await f.reopen();
     symlinkSync(f.release, join(f.home, 'bin/runtime-current'));
     await expect(
       executeReleaseCollection(f.guard, runtimes, plan.id, () => true),
@@ -208,7 +208,7 @@ describe('durable release collection', () => {
   });
 
   it('does not collect a replaced quarantined inode', async () => {
-    const f = fixture();
+    const f = await fixture();
     for (let i = 0; i < 520; i++)
       writeFileSync(join(f.release, `file-${i}`), 'fixture', { mode: 0o600 });
     const plan = await f.prepare();
@@ -224,7 +224,7 @@ describe('durable release collection', () => {
   });
 
   it('retains a generation whose receipt changed after acceptance', async () => {
-    const f = fixture();
+    const f = await fixture();
     const plan = await f.prepare();
     collectionRelease(f.home, '0.3.9~abc123');
     await expect(executeReleaseCollection(f.guard, runtimes, plan.id, () => true)).rejects.toThrow(
@@ -234,7 +234,7 @@ describe('durable release collection', () => {
   });
 
   it('keeps writer exclusion through execution and checks authority before every effect', async () => {
-    const f = fixture();
+    const f = await fixture();
     const plan = await f.prepare();
     let checks = 0;
     const authorised = () => {
@@ -253,7 +253,7 @@ describe('durable release collection', () => {
   });
 
   it('rejects an unknown quarantine directory and never deletes its contents', async () => {
-    const f = fixture();
+    const f = await fixture();
     const plan = await f.prepare();
     const unknown = join(f.home, 'bin/.collection/unknown');
     mkdirSync(unknown, { recursive: true, mode: 0o700 });
@@ -266,7 +266,7 @@ describe('durable release collection', () => {
   });
 
   it('refuses to replace an unfinished operation and validates serial persisted intent', async () => {
-    const f = fixture();
+    const f = await fixture();
     collectionRelease(f.home, '0.3.8~abc123');
     const plan = await f.prepare();
     await expect(f.prepare()).rejects.toThrow('existing release collection');
@@ -280,7 +280,7 @@ describe('durable release collection', () => {
   });
 
   it('caps the accepted batch, retains bounded history and requires a new review for later candidates', async () => {
-    const f = fixture();
+    const f = await fixture();
     for (let i = 0; i < 32; i++) collectionRelease(f.home, `0.3.${i}~def456`);
     const first = await f.prepare();
     expect(first.releases).toHaveLength(32);

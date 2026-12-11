@@ -13,7 +13,7 @@ it.each(['systemd', 'launchd'] as const)(
   'stops and unregisters the reviewed %s service under retained exclusion',
   async (kind) => {
     const f = removalServiceFixture(kind);
-    let controller: ReturnType<typeof f.guard.acquireController> | undefined;
+    let controller: Awaited<ReturnType<typeof f.guard.acquireController>> | undefined;
     try {
       const run: typeof f.run = async (command) => {
         for (const scope of ['host-update-coordinator', 'host-update-execution'])
@@ -33,7 +33,7 @@ it.each(['systemd', 'launchd'] as const)(
       await expect(
         unregisterRemovalService(f.guard, review, () => true, vi.fn(), run),
       ).rejects.toThrow(/controller/);
-      controller = f.guard.acquireController();
+      controller = await f.guard.acquireController();
       expect(() => f.guard.release()).toThrow(/Drain/);
       const unregister = vi.fn();
       await unregisterRemovalService(f.guard, review, () => true, unregister, run);
@@ -105,7 +105,7 @@ it('records an idle launchd unload before its only mutation', async () => {
 
 it('requires exact disabled/failed systemd cleanup before deleting the source', async () => {
   const f = removalServiceFixture('systemd', false);
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   f.state.failed = true;
   try {
     const review = await reviewRemovalService(f.guard, f.target, 'daemon', null, {
@@ -135,7 +135,7 @@ it.each(['authority', 'source', 'running', 'fragment'] as const)(
   'refuses changed %s before deleting a service definition',
   async (change) => {
     const f = removalServiceFixture('systemd', false);
-    const controller = f.guard.acquireController();
+    const controller = await f.guard.acquireController();
     try {
       const review = await reviewRemovalService(f.guard, f.target, 'daemon', null, {
         userHome: f.home,
@@ -159,7 +159,7 @@ it.each(['authority', 'source', 'running', 'fragment'] as const)(
 
 it('preserves a definition edited during disable and refuses a lost disable reply', async () => {
   const f = removalServiceFixture('systemd', false);
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   try {
     const review = await reviewRemovalService(f.guard, f.target, 'daemon', null, {
       userHome: f.home,
@@ -200,7 +200,7 @@ it('preserves a definition edited during disable and refuses a lost disable repl
 
 it('does not claim unregistration when the manager disappears after unlink', async () => {
   const f = removalServiceFixture('launchd', false);
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   f.state.registered = false;
   try {
     const review = await reviewRemovalService(f.guard, f.target, 'daemon', null, {

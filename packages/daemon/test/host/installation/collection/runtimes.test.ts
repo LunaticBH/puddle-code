@@ -13,7 +13,7 @@ it('pages real SQLite bindings and retains ended owners, their helper Node and c
   const runtime = runtimeDatabase();
   runtime.controller.release();
   const f = removalInstallationFixture('systemd', runtime.home);
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   try {
     const owner = collectionRelease(f.home, '0.4.1~abc123');
     const helper = collectionRelease(f.home, '0.4.2~abc123');

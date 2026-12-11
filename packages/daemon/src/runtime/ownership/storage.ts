@@ -14,6 +14,10 @@ import {
 } from '@puddle/shared/node';
 import { acquireHostClaim } from '../../security/claims.js';
 import { initialiseRuntimeMemory } from '../resources/host/bootstrap.js';
+import {
+  waitOutHostMemoryContention,
+  type HostMemoryContentionTiming,
+} from '../resources/host/contention.js';
 
 export function runtimeDirectory(home: string, id: string): string {
   runtimeIdentitySchema.shape.runtime_id.parse(id);
@@ -34,23 +38,32 @@ export function readRuntimeController(home: string): RuntimeControllerRecord {
   return runtimeControllerSchema.parse(readRuntimeJson(join(home, 'runtime-controller.json')));
 }
 
-/** A surviving owner may briefly hold the ledger writer during daemon replacement. */
-export async function acquireRuntimeControllerWhenAvailable(home: string) {
-  const deadline = performance.now() + 5000;
-  for (;;) {
-    try {
-      return acquireRuntimeController(home);
-    } catch (error) {
-      // Do not retry another daemon's ownership, invalid metadata or filesystem
-      // failures. SQLITE_BUSY is a definite refusal before controller publication.
-      if ((error as { code?: string }).code !== 'SQLITE_BUSY' || performance.now() >= deadline)
-        throw error;
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
-    }
-  }
+/**
+ * Every product controller start (daemon boot, offline removal and restoration)
+ * comes here. A surviving owner may briefly hold the ledger writer during daemon
+ * replacement, so a busy ledger is waited out for a bounded time. SQLITE_BUSY
+ * can come only from the ledger check, which runs before the controller claim
+ * and writes nothing once the ledger is sealed. A first initialisation writes,
+ * but under the creation and controller claims with no launch recorded, when no
+ * other process can have the ledger open. Another daemon's ownership, invalid
+ * metadata and filesystem failures still refuse at once.
+ */
+export function acquireRuntimeControllerWhenAvailable(
+  home: string,
+  timing: HostMemoryContentionTiming = {},
+) {
+  return waitOutHostMemoryContention(
+    () => acquireRuntimeController(home),
+    'Runtime controller acquisition was cancelled',
+    timing,
+  );
 }
 
-/** Held for the daemon's lifetime; the kernel releases the claim after a crash. */
+/**
+ * Held for the daemon's lifetime; the kernel releases the claim after a crash.
+ * This does not wait for a busy ledger: product callers use the waiting form
+ * above, and tests may call this only where no owner can be writing.
+ */
 export function acquireRuntimeController(home: string) {
   initialiseRuntimeMemory(home);
   const claim = acquireHostClaim(home, 'daemon-controller');

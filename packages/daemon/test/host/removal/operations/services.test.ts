@@ -55,7 +55,7 @@ it('cancels only an unattempted removal and preserves the latest cancelled priva
 it('retains reviewed private sources and resumes only unstarted work under a new guard', async () => {
   const f = fixture();
   let replacement: HostRemovalGuard | undefined;
-  let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+  let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
   try {
     const review = await f.review();
     const operation = await HostRemovalServiceOperation.prepare(f.guard, [review], f.options);
@@ -74,7 +74,7 @@ it('retains reviewed private sources and resumes only unstarted work under a new
     replacement = HostRemovalGuard.acquire(f.home);
     const resumed = HostRemovalServiceOperation.open(replacement, f.options);
     await expect(resumed.stop('daemon')).rejects.toThrow('already attempted');
-    controller = replacement.acquireController();
+    controller = await replacement.acquireController();
     await resumed.unregister('daemon');
     expect(resumed.read().actions.map(({ state }) => state)).toEqual(['finished', 'finished']);
     expect(existsSync(f.file)).toBe(false);
@@ -135,7 +135,7 @@ it.each(['before-intent', 'after-intent', 'before-finish', 'after-finish'] as co
 
 it('observes a lost reload after unlink without repeating unregistration', async () => {
   const f = fixture('systemd');
-  let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+  let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
   try {
     const operation = await HostRemovalServiceOperation.prepare(f.guard, [await f.review()], {
       ...f.options,
@@ -146,7 +146,7 @@ it('observes a lost reload after unlink without repeating unregistration', async
       },
     });
     await operation.stop('daemon');
-    controller = f.guard.acquireController();
+    controller = await f.guard.acquireController();
     await expect(operation.unregister('daemon')).rejects.toThrow('reload reply lost');
     expect(existsSync(f.file)).toBe(false);
     const resumed = HostRemovalServiceOperation.open(f.guard, f.options);

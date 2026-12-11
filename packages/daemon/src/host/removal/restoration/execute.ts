@@ -30,11 +30,11 @@ export async function restoreRemovedHostServices(
     ...(options.platform ? { platform: options.platform } : {}),
     ...(options.windows ? { windows: options.windows } : {}),
   });
-  let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+  let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
   try {
     if (guard.selectedRelease() !== release)
       throw new Error('Service restoration must use the selected release');
-    controller = guard.acquireController();
+    controller = await guard.acquireController();
     const status = inspectHostRemoval(home);
     if (status.state === 'restored' && status.id === id)
       throw new Error('Service restoration was already handed off');

@@ -50,7 +50,7 @@ it('reviews and retains both owner kinds offline, then stops the reviewed huddle
     expect(readFileSync(join(f.home, 'entered'), 'utf8')).toBe('x');
     expect(existsSync(join(f.directory, 'huddle.sqlite'))).toBe(true);
     const guard = HostRemovalGuard.acquire(f.home);
-    const controller = guard.acquireController();
+    const controller = await guard.acquireController();
     const run = vi.fn(async () => {
       throw new Error('No registered service exists in this fixture');
     });

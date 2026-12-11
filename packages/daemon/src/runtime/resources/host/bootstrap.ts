@@ -1,26 +1,17 @@
 import { HostMemoryLedger, type HostMemoryIdentity } from './ledger.js';
 import { initialHostMemoryCapacity, runtimeEssentialMemoryBytes } from './policy.js';
+import { waitOutHostMemoryContention, type HostMemoryContentionTiming } from './contention.js';
 
 /** Must run before taking daemon-controller; initialisation proves no older launches exist. */
 export function initialiseRuntimeMemory(home: string): void {
   HostMemoryLedger.initialise(home, initialHostMemoryCapacity()).close();
 }
 
-/** How long a launch waits for another writer to leave the zero-wait ledger. */
-export const LAUNCH_MEMORY_CONTENTION_MS = 5000;
-const LAUNCH_MEMORY_RETRY_MS = 25;
-
-export interface LaunchMemoryTiming {
-  /** Injected lateness for tests; defaults to a timer. */
-  wait?: (ms: number) => Promise<void>;
-  /** Injected clock for tests; defaults to `performance.now`. */
-  now?: () => number;
-  /**
-   * True once the launcher is closing: a contended launch then refuses at
-   * once instead of waiting out its bound. Nothing has been written by then.
-   */
-  cancelled?: () => boolean;
-}
+/**
+ * `cancelled` is true once the launcher is closing: a contended launch then
+ * refuses at once instead of waiting out its bound.
+ */
+export type LaunchMemoryTiming = HostMemoryContentionTiming;
 
 /**
  * Launch intent is durable first; admission is durable before any process dispatch.
@@ -43,24 +34,11 @@ export async function reserveRuntimeLaunchMemory(
   timing: LaunchMemoryTiming = {},
 ): Promise<void> {
   const essential = runtimeEssentialMemoryBytes(launchBytes);
-  const now = timing.now ?? (() => performance.now());
-  const wait =
-    timing.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const cancelled = timing.cancelled ?? (() => false);
-  const deadline = now() + LAUNCH_MEMORY_CONTENTION_MS;
-  let contended = false;
-  for (;;) {
-    try {
-      reserveOnce(home, identity, essential, contended);
-      return;
-    } catch (error) {
-      if ((error as { code?: string }).code !== 'SQLITE_BUSY' || now() >= deadline) throw error;
-      contended = true;
-      if (cancelled()) throw new Error('Runtime launch admission was cancelled', { cause: error });
-      await wait(LAUNCH_MEMORY_RETRY_MS);
-      if (cancelled()) throw new Error('Runtime launch admission was cancelled', { cause: error });
-    }
-  }
+  await waitOutHostMemoryContention(
+    (contended) => reserveOnce(home, identity, essential, contended),
+    'Runtime launch admission was cancelled',
+    timing,
+  );
 }
 
 function reserveOnce(

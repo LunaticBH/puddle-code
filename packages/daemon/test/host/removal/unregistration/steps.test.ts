@@ -11,7 +11,7 @@ it.each(['disable', 'reset-failed', 'daemon-reload'])(
   async (lost) => {
     const f = fixture('systemd');
     let guard = f.guard;
-    let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+    let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
     try {
       const operation = await HostRemovalServiceOperation.prepare(guard, [await f.review()], {
         ...f.options,
@@ -23,14 +23,14 @@ it.each(['disable', 'reset-failed', 'daemon-reload'])(
       });
       await operation.stop('daemon');
       f.state.failed = true;
-      controller = guard.acquireController();
+      controller = await guard.acquireController();
       await expect(operation.unregister('daemon')).rejects.toThrow('Lost command reply');
       expect(operation.unregistrationState('daemon')).toBe('started');
       controller.release();
       controller = undefined;
       guard.release();
       guard = HostRemovalGuard.acquire(f.home);
-      controller = guard.acquireController();
+      controller = await guard.acquireController();
       const resumed = HostRemovalServiceOperation.open(guard, f.options);
       await resumed.continueUnregistration('daemon');
       expect(resumed.unregistrationState('daemon')).toBe('finished');
@@ -50,7 +50,7 @@ it.each(['before-delete-intent', 'before-delete-finish', 'after-delete-finish'])
   'continues only unattempted steps after storage fails %s',
   async (failure) => {
     const f = fixture('systemd');
-    let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+    let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
     try {
       let failed = false;
       const operation = await HostRemovalServiceOperation.prepare(f.guard, [await f.review()], {
@@ -68,7 +68,7 @@ it.each(['before-delete-intent', 'before-delete-finish', 'after-delete-finish'])
         },
       });
       await operation.stop('daemon');
-      controller = f.guard.acquireController();
+      controller = await f.guard.acquireController();
       await expect(operation.unregister('daemon')).rejects.toThrow(/Storage/);
       expect(existsSync(f.file)).toBe(failure.endsWith('intent'));
       expect(f.commands.filter(({ args }) => args[1] === 'daemon-reload')).toHaveLength(0);
@@ -92,7 +92,7 @@ it.each(['disable', 'reset-failed', 'daemon-reload'])(
   'does not repeat a consumed %s command whose effect cannot be confirmed',
   async (lost) => {
     const f = fixture('systemd');
-    let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+    let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
     try {
       let attempts = 0;
       const operation = await HostRemovalServiceOperation.prepare(f.guard, [await f.review()], {
@@ -107,7 +107,7 @@ it.each(['disable', 'reset-failed', 'daemon-reload'])(
       });
       await operation.stop('daemon');
       f.state.failed = true;
-      controller = f.guard.acquireController();
+      controller = await f.guard.acquireController();
       await expect(operation.unregister('daemon')).rejects.toThrow('before effect');
       const count = f.commands.length;
       const resumed = HostRemovalServiceOperation.open(f.guard, f.options);
@@ -130,7 +130,7 @@ it.each(['enabled', 'running', 'source', 'authority'])(
   'refuses changed %s evidence before dispatching remaining steps',
   async (change) => {
     const f = fixture('systemd');
-    let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+    let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
     try {
       const operation = await HostRemovalServiceOperation.prepare(f.guard, [await f.review()], {
         ...f.options,
@@ -145,7 +145,7 @@ it.each(['enabled', 'running', 'source', 'authority'])(
         },
       });
       await operation.stop('daemon');
-      controller = f.guard.acquireController();
+      controller = await f.guard.acquireController();
       await expect(operation.unregister('daemon')).rejects.toThrow('Storage');
       expect(
         operation.read().actions.find(({ action }) => action === 'unregister-reset-daemon')!.state,
@@ -172,7 +172,7 @@ it.each(['enabled', 'running', 'source', 'authority'])(
 
 it('retains older coarse attempts as observation-only and rejects mixed or reordered plans', async () => {
   const f = fixture('systemd');
-  let controller: ReturnType<HostRemovalGuard['acquireController']> | undefined;
+  let controller: Awaited<ReturnType<HostRemovalGuard['acquireController']>> | undefined;
   try {
     const operation = await HostRemovalServiceOperation.prepare(
       f.guard,
@@ -180,7 +180,7 @@ it('retains older coarse attempts as observation-only and rejects mixed or reord
       f.options,
     );
     await operation.stop('daemon');
-    controller = f.guard.acquireController();
+    controller = await f.guard.acquireController();
     const original = operation.read();
     for (const actions of [
       original.actions.toReversed(),

@@ -23,7 +23,7 @@ const empty = { releaseReferences: () => [], get: () => null };
 
 it('ignores owned Finder metadata in the release directory without changing the review', async () => {
   const f = fixture();
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   try {
     const unused = collectionRelease(f.home, '0.4.1~abc123');
     const before = await reviewReleaseCollection(f.guard, empty, () => true);
@@ -43,7 +43,7 @@ it.each(['unknown-file', 'directory', 'symlink', 'writable-file', 'runtime-metad
   'does not ignore %s evidence as Finder metadata',
   async (kind) => {
     const f = fixture();
-    const controller = f.guard.acquireController();
+    const controller = await f.guard.acquireController();
     try {
       const unused = collectionRelease(f.home, '0.4.1~abc123');
       const metadata = join(f.home, 'bin/versions/.DS_Store');
@@ -69,7 +69,7 @@ it.each(['unknown-file', 'directory', 'symlink', 'writable-file', 'runtime-metad
 
 it('excludes update ledger writers for the whole asynchronous review and releases that claim afterwards', async () => {
   const f = fixture();
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   try {
     let checks = 0;
     await reviewReleaseCollection(f.guard, empty, () => {
@@ -86,7 +86,7 @@ it('excludes update ledger writers for the whole asynchronous review and release
 
 it('reviews old unreferenced generations while retaining both selectors, recent stages and unverified releases', async () => {
   const f = fixture();
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   try {
     const selected = collectionRelease(f.home, '0.4.0~abc123');
     const runtime = collectionRelease(f.home, '0.4.1~abc123');
@@ -131,7 +131,7 @@ it('reviews old unreferenced generations while retaining both selectors, recent 
 
 it('retains update receipts and workers/recovery jobs even after their operation leaves bounded history', async () => {
   const f = fixture();
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   try {
     const staged = collectionRelease(f.home, '0.4.1~abc123');
     const workerRelease = collectionRelease(f.home, '0.4.2~abc123');
@@ -214,7 +214,7 @@ it.each(['cancelled', 'purged'])(
   'retains the release of a %s removal after the selector changes',
   async (archive) => {
     const f = fixture();
-    const controller = f.guard.acquireController();
+    const controller = await f.guard.acquireController();
     try {
       const original = collectionRelease(f.home, '0.4.0~abc123');
       const operation = await HostRemovalServiceOperation.prepare(
@@ -254,7 +254,7 @@ it.each([
   'controller',
 ])('refuses a collection review with unknown or changed %s evidence', async (kind) => {
   const f = fixture();
-  const controller = f.guard.acquireController();
+  const controller = await f.guard.acquireController();
   try {
     const release = collectionRelease(f.home, '0.4.1~abc123');
     if (kind === 'runtime')

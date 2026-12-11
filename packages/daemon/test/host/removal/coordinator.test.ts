@@ -89,7 +89,7 @@ it.each(['identity', 'impact', 'authority', 'remote'] as const)(
       expect(existsSync(f.file)).toBe(true);
       expect(inspectHostRemovalResult(f.home)).toBeNull();
       const guard = HostRemovalGuard.acquire(f.home);
-      guard.acquireController().release();
+      (await guard.acquireController()).release();
       guard.release();
     } finally {
       f.close();
