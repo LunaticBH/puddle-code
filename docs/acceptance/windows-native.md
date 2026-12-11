@@ -3702,3 +3702,28 @@ under S4-10, S4-11 and S4-12 remain.
   does not reproduce the fault either. The coordinator checks the healthy case with a built archive
   on a scratch home: not done by this package. Not run: macOS, the Windows removal and upgrade e2e
   files, the whole suite, and Node 22.21.1.
+
+#### K7 review fixes
+
+- Finding: nothing tested that `main.ts` takes the entry reading before its own composition can
+  start a child. The class-level test covers `WindowsSupervisor.run` only. Real. Moving the early
+  take below the composition, or adding a spawning step above it, would bring the field failure
+  back with no test failing.
+- Built: `supervision/windows/main.test.ts` runs `runWindowsSupervisor` with stand-ins for every
+  collaborator (the job reader, the shared helper, the pipe, the log, the owners, the services and
+  the supervisor class) that record when they are used. It holds the reading pending and requires
+  that nothing else is used until it settles, then that `contained` answers that one reading (not
+  contained, outside every job) and never reads again. It runs on every OS and starts no process.
+  `contained` in `main.ts` now calls `takeEntryJob()`, which returns the reading already taken,
+  so a moved take still reads first in `run()` rather than answering null and refusing every
+  session. No behaviour change on the current order.
+- Checked against a mutation, on Windows: with the take moved below `sharedConptyJobs()` the test
+  failed with the order `mkdir logs, open log, shared helper, read job`. Restored before the commit.
+- Ran on Windows (Node 24.14.1): `supervision/windows/main` (1), `supervisor` (8), `supervisor-v2`
+  (6), `supervisor-windows` (4), `supervised-daemon-windows` (3) and `pty/entry-job` (4), all
+  passed. `pnpm typecheck` and `pnpm lint` pass. `main.test.ts` joins the daemon gate (395 files).
+- Ran on Linux (Ubuntu 24.04 under WSL2): `main`, `supervisor`, `supervisor-v2` and `entry-job`
+  (19 passed), typecheck and lint.
+- Not tested: the healthy case is still the coordinator's check with a built archive on a scratch
+  home, not done by this package. No archive was rebuilt and no e2e file was run, since the change
+  is one call in the composition that the unit test exercises.

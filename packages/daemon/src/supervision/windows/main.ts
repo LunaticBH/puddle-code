@@ -9,7 +9,7 @@ import {
   windowsHomeProblem,
 } from '@puddle/shared/node/platform';
 import { sharedConptyJobs } from '../../pty/conpty-jobs.js';
-import { entryJob, takeEntryJob } from '../../pty/entry-job.js';
+import { takeEntryJob } from '../../pty/entry-job.js';
 import {
   CONNECTOR_RECHECK_MS,
   connectorExitIsClean,
@@ -95,8 +95,11 @@ export async function runWindowsSupervisor(options: RunWindowsSupervisorOptions)
     // Unknown counts as contained: a helper that cannot start or answer, or
     // a job it cannot show is this process's (the parent's libuv job of a
     // supervisor started as an ordinary child of another node process).
+    // takeEntryJob answers the reading taken above. Should that take ever
+    // move, this still reads first in run(), before it listens or starts
+    // the helper behind `created` (supervisor.test.ts pins that order).
     contained: async () => {
-      const job = await entryJob();
+      const job = await takeEntryJob();
       return job === null || job.killOnClose;
     },
     created: () => helper.created(),
