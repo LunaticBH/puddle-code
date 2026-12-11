@@ -80,6 +80,34 @@ it('refuses once its bounded wait ends while the ledger stays held, writing noth
   expect(f.read(owner)).toBeNull();
 });
 
+it('stops waiting at once when its launcher closes, writing nothing', async () => {
+  const f = fixture();
+  const owner = identity();
+  f.hold();
+  let closed = false;
+  // The first wait is where the launcher closes; no second attempt may follow.
+  const wait = vi.fn(async () => {
+    closed = true;
+  });
+  await expect(
+    reserveRuntimeLaunchMemory(f.home, owner, LAUNCH_BYTES, { wait, cancelled: () => closed }),
+  ).rejects.toThrow('Runtime launch admission was cancelled');
+  expect(wait).toHaveBeenCalledOnce();
+  f.release();
+  expect(f.read(owner)).toBeNull();
+});
+
+it('does not wait at all when its launcher is already closed at the first contention', async () => {
+  const f = fixture();
+  f.hold();
+  const wait = vi.fn(async () => {});
+  await expect(
+    reserveRuntimeLaunchMemory(f.home, identity(), LAUNCH_BYTES, { wait, cancelled: () => true }),
+  ).rejects.toThrow('Runtime launch admission was cancelled');
+  expect(wait).not.toHaveBeenCalled();
+  f.release();
+});
+
 it('refuses definitive exhaustion at once, without waiting', async () => {
   const f = fixture();
   const neighbour = identity();

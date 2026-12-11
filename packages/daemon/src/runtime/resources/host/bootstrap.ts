@@ -15,6 +15,11 @@ export interface LaunchMemoryTiming {
   wait?: (ms: number) => Promise<void>;
   /** Injected clock for tests; defaults to `performance.now`. */
   now?: () => number;
+  /**
+   * True once the launcher is closing: a contended launch then refuses at
+   * once instead of waiting out its bound. Nothing has been written by then.
+   */
+  cancelled?: () => boolean;
 }
 
 /**
@@ -39,6 +44,7 @@ export async function reserveRuntimeLaunchMemory(
   const now = timing.now ?? (() => performance.now());
   const wait =
     timing.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const cancelled = timing.cancelled ?? (() => false);
   const deadline = now() + LAUNCH_MEMORY_CONTENTION_MS;
   let contended = false;
   for (;;) {
@@ -48,7 +54,9 @@ export async function reserveRuntimeLaunchMemory(
     } catch (error) {
       if ((error as { code?: string }).code !== 'SQLITE_BUSY' || now() >= deadline) throw error;
       contended = true;
+      if (cancelled()) throw new Error('Runtime launch admission was cancelled');
       await wait(LAUNCH_MEMORY_RETRY_MS);
+      if (cancelled()) throw new Error('Runtime launch admission was cancelled');
     }
   }
 }

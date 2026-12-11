@@ -449,8 +449,14 @@ export class RuntimeLauncher {
       });
       recorded = true;
       try {
-        await reserveRuntimeLaunchMemory(this.deps.home, identity, launchBytes);
+        // A launcher that closes during a contended wait refuses at once rather
+        // than holding shutdown for the rest of the bound. A maintenance pause
+        // does not: it drains admitted launches, and this one is admitted.
+        await reserveRuntimeLaunchMemory(this.deps.home, identity, launchBytes, {
+          cancelled: () => this.closed,
+        });
       } catch {
+        if (this.closed) throw new ApiError(503, 'host_maintenance', 'Runtime launcher is closing');
         throw new ApiError(
           503,
           'runtime_memory_unavailable',

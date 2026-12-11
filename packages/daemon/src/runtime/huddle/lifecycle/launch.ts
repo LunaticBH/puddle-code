@@ -188,8 +188,9 @@ export async function launchHuddleOwner(
     });
     recorded = true;
     try {
-      await reserveRuntimeLaunchMemory(deps.home, identity, bytes);
+      await reserveRuntimeLaunchMemory(deps.home, identity, bytes, { cancelled: closed });
     } catch {
+      requireAuthority();
       throw new ApiError(
         503,
         'runtime_memory_unavailable',

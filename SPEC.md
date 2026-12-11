@@ -182,7 +182,8 @@ process opens the ledger without a busy timeout, so a launch can meet another ow
 grant write. A busy open, read or commit leaves the ledger unchanged, so the launch
 waits it out for up to five seconds instead of refusing, and observes an exact grant
 for its own single-use launch rather than writing it again. Every other failure,
-definitive exhaustion included, still refuses at once. Each owner
+definitive exhaustion included, still refuses at once. A launcher that closes during
+that wait refuses at once, before writing anything more. Each owner
 shares its cached grant across terminal history/screens, checkpoint work, transport
 and provider bridge buffers. Idle spare returns use bounded retries. New launches
 can be refused without stopping existing runtimes. Exact retirement reclaims a

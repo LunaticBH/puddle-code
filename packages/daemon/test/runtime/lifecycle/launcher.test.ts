@@ -189,6 +189,36 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+// Windows: POSIX only, for the same launchd-kind reason as the test above;
+// launch-admission.test.ts covers the cancelled wait itself on Windows.
+it.skipIf(process.platform === 'win32')(
+  'stops a contended memory wait at once when the launcher closes, dispatching nothing',
+  async () => {
+    const run = vi.fn<CompilationCommandRunner>();
+    const f = fixture(run);
+    const writer = new Database(memoryPaths(f.home, false)!.database, { timeout: 0 });
+    try {
+      writer.exec('BEGIN EXCLUSIVE');
+      const launched = f.launcher.launch(f.session.id, () => f.launch.main);
+      launched.catch(() => {});
+      await vi.waitFor(() => expect(f.runtimes.ownerOf(f.session.id)?.state).toBe('prepared'), {
+        timeout: 4000,
+        interval: 5,
+      });
+      // The ledger stays held: only the close can end the wait early.
+      const started = performance.now();
+      await f.launcher.close();
+      expect(performance.now() - started).toBeLessThan(2000);
+      await expect(launched).rejects.toMatchObject({ code: 'host_maintenance' });
+      expect(run).not.toHaveBeenCalled();
+      writer.exec('COMMIT');
+    } finally {
+      writer.close();
+      await f.close();
+    }
+  },
+);
+
 it('checks the reviewed release and authority before writing replacement intent', async () => {
   const run = vi.fn<CompilationCommandRunner>();
   const f = fixture(run, true);
