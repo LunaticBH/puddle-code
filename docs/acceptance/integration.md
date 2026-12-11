@@ -882,8 +882,41 @@ A review of `07cc7e6a` found two faults in the new wait. Both held against the c
 
 Runs after the fixes: Linux, the file alone 20 of 20 passed. Windows, the file alone (it is on the daemon gate list) 5 of 5 passed. Only this test file changed, and no other test imports it. Typecheck and lint pass on both.
 
+### Whole runs after K1 to K11
+
+In the WSL clone, three whole runs (typecheck, lint, build, the whole test run in four parts, then `pnpm test:e2e`):
+
+- At `4e692c64`: the four known failures (`web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` with 2 tests, `e2e/updates/frontend-inspection.test.ts`) and two new ones. `db/huddle-migration.test.ts` listed its expected rows without the `continue_pending` column of migration 057. The test was corrected in `64345d12`. `runtime/lifecycle/agent-launch.test.ts` was the lost resume that K9 fixes.
+- At `7bc0c532`: 8,825 tests passed and 6 failed in 5 files. The known four, `huddle/controller/adoption.test.ts` and `agents/claude-code/transcript-io.test.ts`. These two became K10 and K11. `agent-launch` passed.
+- At `ca29c2af`: typecheck, lint and build exit 0. 8,837 tests passed and 4 failed in 3 files, all known. `pnpm test:e2e`: 26 passed and 1 failed, the known one. `adoption`, `transcript-io` and `agent-launch` passed. No node process was left running.
+
+Browser, headless Chromium in the WSL clone at `7bc0c532`, both themes. K10 and K11 change no web file, so these were not run again:
+
+- Fifteen scripts passed: `chat-switch`, `chat-markers`, `chat-composer`, `chat-states`, `chat-phone`, `chat-window`, `continue-message`, `chat-settings`, `migration-preflight`, `session-limit`, `profile-usage`, `shutdown`, `perf-focus`, `perf-dialogs` and `perf-popups`. Two screenshots were looked at.
+- `perf-focus.mjs`: 5, 6, 5, 6 and 5 requests per focus and no shell render.
+- `perf-popups.mjs`, run last. Medians for mount and settle in milliseconds: Settings 66 and 105, New agent 28 and 96, Layouts 14 and 99, the host menu 21 and 102. All are within their budgets.
+
+On this Windows 11 machine at `ca29c2af`, on 2026-12-11:
+
+- Typecheck, lint and build exit 0. Both development archives were built again.
+- `@puddle/shared`: 656 tests passed. The CLI gate list (73 files): 696 passed. The connector: 56 passed. Script self-tests: 31 passed. The four end-to-end files passed (`windows-local`, `windows-removal`, `windows-shutdown`, `windows-upgrade`).
+- The daemon gate list (402 files, three parts) was not green in any whole run. It ran twice, and its second part a third time. Every part was slow: 1,612, 1,547 and 1,864 seconds in the first run, 1,521, 1,444 and 1,821 in the second, 1,359 for the third run of part two. The last clean run, on 2026-12-09, took 396 to 587 seconds a part.
+- First run: 3,529 tests passed and 20 failed in 15 files. `huddle/triggers/git/read`, `runtime/execution/codex`, `runtime/execution/windows-gemini-opencode-owner`, `runtime/lifecycle/default-launch`, `runtime/resources/host/ledger`, `sessions/migration/last-turn-transcript`, `agents/codex/lifecycle/native-observation`, `huddle/triggers/git/cancellation`, `huddle/triggers/git/watches`, `pty/conpty-helper`, `host/lifecycle/shutdown`, `huddle/triggers/custom/worker`, `huddle/triggers/git/state`, `notebooks/kernel-windows-tree` and `sessions/migration/owner`. One test of `pty/windows-pty-teardown.test.ts` failed as well.
+- Second run: 3,540 passed and 9 failed in 7 files. `compilation/compilation-windows-tree`, `runtime/resources/host/ledger`, `runtime/execution/codex-native-turns`, `huddle/triggers/custom/worker`, `huddle/triggers/git/reconcile`, `runtime/execution/turn-control` and `sessions/migration/owner`. The teardown file passed (24 tests).
+- Third run of part two: 1,318 passed and 6 failed in 4 files. `huddle/triggers/git/cancellation`, `huddle/triggers/git/watches`, `pty/conpty-helper` and `runtime/execution/headless-native-turns`.
+- The failures are test time limits and cut-off waits: a `git init` that was ended, a 60 second test limit, a child process that did not start within 5 seconds, a wait that gave up. Three files failed in both whole runs (`ledger`, `custom/worker`, `sessions/migration/owner`). Neither they nor the sources they test changed since `a53ebd97`.
+- Each of the 20 files that failed in any of the three runs was then run alone, twice. 19 passed both times. `runtime/execution/codex.test.ts` failed once of the two, at the line that expects a large reply to be held back while the host memory is taken.
+- That file was then run alone on `a53ebd97` and on `ca29c2af`, alternating: 2 of 32 runs failed on `a53ebd97` and 3 of 32 on `ca29c2af`, all at the same line. So the failure is older than K1 to K11. Its cause is not established.
+- The slowness is the machine's and is there on `a53ebd97` too. Part two was run on `a53ebd97` in another worktree, right before the third run at this tip. The import step took 756 seconds summed over 128 files there and 1,000 seconds over 134 files here. In the clean runs of 2026-12-09 it took 114 to 176 seconds. Only the timing of that run is used. Its pass and fail counts are not, because that worktree's `better-sqlite3` module was built for another Node and did not load.
+- A load sample was taken every 20 seconds through all of it. The machine used 8 to 16 percent of its 32 logical processors on average, free memory never fell under 31 GB and disk time averaged 1 to 3 percent. In each part the test processes used about one processor for the first minutes and then about a quarter of one, while the antivirus service rose to between 0.8 and 1.0 of one processor and stayed there. Two minutes after a run ended the antivirus service used nothing. A test file started right after a part waited about three minutes in its import step (192 and 169 seconds) with the antivirus service at one full processor. The same file started twenty minutes after a run imported in 6 seconds and passed in 115.
+- What the antivirus service works on is not known. Windows installed two updates on 2026-12-10, and no whole Windows run has been clean since. That is a coincidence in time, not a shown cause. Windows' drive optimiser also started whenever the machine went idle and was cancelled each time. The test file ran fast with it running, so it is not shown to matter.
+- No Puddle process was left running after any run, and the window watcher logged no new window.
+
+The build for the real-account run was made again at `ca29c2af`. Its supervisor was probed on a scratch home: it reports that it can start sessions (`contained` false), its shutdown is proven and nothing is left running.
+
 ## Not tested
 
+- No whole run of the Windows daemon gate list was green at `ca29c2af`. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
 - Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
 - Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
 - Tests that `chat-mode` added are on the Windows gate lists where a file was already listed, plus `limit-owner.test.ts`, the migration carry and chat project route tests, the twelve switching files of W1, `preflight-owner.test.ts` since W2, and since W9 `shared-links` (its three case tests skipped on Windows), `runtime/execution/limit`, `auto-continue`, `auto-continue-owner` and `owner`. The rest of its daemon, CLI and web tests have not been run on Windows.
