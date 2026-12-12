@@ -1073,7 +1073,7 @@ Not tested, in addition to the list above.
 - Nothing here has been seen on a real account. Every run used fixtures, fake accounts and fake `.claude.json` files.
 - The shape `projects[<folder>].hasTrustDialogAccepted` is unverified until the next real run. No real `.claude.json` was read, by rule. If the shape differs, every read is "asks": the dialog says the question will be asked, and the automatic switch refuses.
 - How Claude Code 2.1.303 writes the key on Windows (separators, drive letter case) is not known. The match is loose on Windows for that reason. The key is copied as the source wrote it.
-- That Claude Code on the target really skips the question once the value is set, and whether it keeps the value when it next writes the file, was not seen.
+- That Claude Code on the target really skips the question once the value is set was seen on 2026-12-12 (see "Real accounts after K16"). Whether it keeps the value when it next writes the file was not seen.
 - The `.mcp.json` server approvals and other answers kept per folder are not carried and were not tested.
 - A target made busy by an agent started outside Puddle is not detected.
 
@@ -1097,14 +1097,28 @@ No wire shape changed: `no_trusted_capacity` is daemon-internal and only its not
 
 **Not tested.**
 
-- Still nothing on a real account. The walk-up rule, like the shape, is assumed and unverified.
+- The shape and the exact-folder carry were seen on a real account on 2026-12-12 (see "Real accounts after K16"). The walk-up rule is still assumed and unverified.
 - Which key Claude Code writes when the owner answers in a linked worktree under `~/.puddle/worktrees` is not known. If it is the repository's key, the carry finds nothing for such a session and says "asks" until a real run shows the key.
 - The return to the source after a carry that answered "asks" after the stop was tested with a fake owner only.
 
+### Whole runs after K12, K15 and K16
+
+In the WSL clone at `3d96cb21` (typecheck, lint, build, the whole test run in four parts, then `pnpm test:e2e`): typecheck, lint and build exit 0. 9,011 tests passed and 4 failed in 3 files, all known (`web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` with 2). `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`. No node process was left running. The whole Windows daemon gate list was not run at this tip.
+
+### Real accounts after K16 (2026-12-12)
+
+A throwaway test home on this Windows machine with two signed-in Claude subscriptions (`a` and `b`, in different organisations), Claude Code 2.1.303, this build at `3d96cb21` as 0.5.13. Conversation text was test canaries only. Automatic continue stayed off.
+
+- K16, PASS. A fresh git repository was registered as a project. A session on `b` sharing its folder stopped at Claude Code's trust question, and the preflight for `a` answered `asks`. After `b` answered yes, it answered `carried`, and the dialog said so. A switch to `a` with nothing sent opened the folder on `a` with no question and reached `waiting_input` 4.7 s after the click. Back on `b`, the planted word was recalled. This shows on a real file that the `.claude.json` shape and the Windows key format K16 reads are the ones Claude Code writes, and that Claude Code skips the question once the value is set.
+- For a session in a linked worktree under the test home's `.puddle\worktrees`, both accounts already trusted the folder: Claude Code asked neither, and the preflight answered `trusted`. Why is not known. Neither account had answered there.
+- K15 (e) seen: after a resume that sent nothing, the status settled at `waiting_input` within about a second.
+- A real Claude Code limit was seen, unplanned. Puddle's first message on a new session ran on `b`'s default model and hit its full weekly Fable window: "You've reached your Fable limit. /model to switch models." Puddle set `limit_reached_at` 3.7 s after creation and offered "Continue on a". That limit applies to one model. Target selection takes the smallest remaining value over every window, so it reads `b` as exhausted even for a Haiku session that `b` can still run, and the banner offers another account where `/model` on the same account would do. Not fixed. Recorded as a finding for a later package.
+- Not run on real accounts: a switch during a running turn (K15 a to d) and the automatic path with a new folder. Both need a turn answered on an account that was at 99% of its week.
+
 ## Not tested
 
-- No whole run of the Windows daemon gate list was green at `ca29c2af`. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
-- Nothing was run against a real `claude`, a signed-in account or the owner's own Puddle home on this branch.
+- No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
+- The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
 - K12 ran only with fake accounts and the fake `claude`. That Claude Code 2.1.303 with `--dangerously-skip-permissions` really asks nothing on an account that opted in, and asks on one that did not, was not seen. A session whose flag a switch by hand already turned off before K12 stays with prompts: nothing turns it back on. The dialog's lines were seen only in the preview with synthetic accounts. The wider daemon importer runs listed above were made once, at the daemon commit, and not repeated after the dialog was finished, which changed no daemon file.
 - Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
 - Tests that `chat-mode` added are on the Windows gate lists where a file was already listed, plus `limit-owner.test.ts`, the migration carry and chat project route tests, the twelve switching files of W1, `preflight-owner.test.ts` since W2, and since W9 `shared-links` (its three case tests skipped on Windows), `runtime/execution/limit`, `auto-continue`, `auto-continue-owner` and `owner`. The rest of its daemon, CLI and web tests have not been run on Windows.
