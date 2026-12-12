@@ -7,8 +7,10 @@ import { continueCapacitySchema, profileSettingsSchema, type Account } from '@pu
 import type { AgentAdapter, SubscriptionUsageRead } from '../../src/agents/adapter.js';
 import { claudeUsageScopes } from '../../src/agents/claude-code/usage-scopes.js';
 import { parseUsageOutput } from '../../src/agents/claude-code/usage-cli.js';
+import { buildApp, type AppDeps } from '../../src/http/app.js';
 import { ApiError } from '../../src/http/errors.js';
 import { continueCapacityRoutes } from '../../src/http/routes/continue-capacity.js';
+import { LeaseRegistry } from '../../src/security/leases.js';
 
 /**
  * `GET /api/sessions/:id/continue-capacity` (28.71, K19). The adapter is a
@@ -62,7 +64,7 @@ function app(options: { fresh?: boolean } = {}) {
     ['00000000-0000-4000-8000-000000000001', { model: 'haiku' }],
     ['00000000-0000-4000-8000-000000000002', { model: null }],
   ]);
-  const routes = continueCapacityRoutes({
+  const deps = {
     service: {
       get: (id: string) => {
         const row = sessions.get(id);
@@ -83,7 +85,8 @@ function app(options: { fresh?: boolean } = {}) {
     adapters: { get: () => adapter },
     profiles: { getSettings: () => profileSettingsSchema.parse({}) },
     paths: { profilesDir: join(home, 'profiles') },
-  });
+  };
+  const routes = continueCapacityRoutes(deps);
   const server = new Hono();
   server.onError((err, c) =>
     err instanceof ApiError
@@ -91,7 +94,7 @@ function app(options: { fresh?: boolean } = {}) {
       : c.json({ error: { code: 'internal', message: String(err) } }, 500),
   );
   server.route('/api/sessions', routes);
-  return { server, read, a, b };
+  return { server, deps, read, a, b };
 }
 
 describe('continue capacity route', () => {
@@ -140,5 +143,25 @@ describe('continue capacity route', () => {
       (await server.request('/api/sessions/00000000-0000-4000-8000-000000000009/continue-capacity'))
         .status,
     ).toBe(404);
+  });
+});
+
+describe('continue capacity route in the daemon app', () => {
+  it('is served by buildApp for a local lease, past the other session routes (K19 review)', async () => {
+    const { deps, b } = app();
+    const authority = new LeaseRegistry();
+    // Route factories read their dependencies inside the handlers, and this
+    // request reaches no handler but the continue capacity route.
+    const api = deps as unknown as NonNullable<AppDeps['api']>;
+    const daemon = buildApp({ version: 'test', authority, api });
+    const reply = await daemon.request(
+      '/api/sessions/00000000-0000-4000-8000-000000000001/continue-capacity?limit_model=Haiku',
+      { headers: { host: 'localhost:7434', authorization: `Bearer ${authority.create().token}` } },
+    );
+    expect(reply.status).toBe(200);
+    expect(continueCapacitySchema.parse(await reply.json())).toEqual({
+      model: 'Haiku',
+      accounts: [{ account_id: b.id, remaining_percentage: 74 }],
+    });
   });
 });
