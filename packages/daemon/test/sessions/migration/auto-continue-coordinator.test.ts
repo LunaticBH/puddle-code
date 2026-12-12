@@ -471,6 +471,34 @@ describe('auto-continue coordinator', () => {
     });
   });
 
+  it('names capacity too when only some other accounts would ask to trust the folder (K16 review)', async () => {
+    const f = setup();
+    const limit = f.limit();
+    f.deps.selectTarget.mockResolvedValue({
+      target: null,
+      reason: 'no_trusted_capacity',
+      candidates: [
+        {
+          account_id: f.target.id,
+          outcome: 'folder_trust',
+          remaining_percentage: null,
+          usage_source: null,
+        },
+      ],
+    });
+    const explain = vi.fn();
+    const coordinator = f.start({ explain });
+    await coordinator.flush();
+    await coordinator.flush();
+    const reason =
+      'No other account is signed in with capacity left and already trusts this folder, and nobody is there to answer its question.';
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('no_target');
+    expect(explain).toHaveBeenCalledTimes(1);
+    expect(explain.mock.calls[0]![1]).toBe(reason);
+    expect(f.notices).toHaveLength(1);
+  });
+
   it('reports a failed move once and leaves the session to its owner', async () => {
     const f = setup();
     const limit = f.limit();

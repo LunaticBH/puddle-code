@@ -91,10 +91,23 @@ interface Operations {
     adapter: AgentAdapter,
   ): CarryOutcome | null;
   /**
+   * Folder trust (SPEC §5): what a switch to `target` would do about the
+   * agent's trust question for `folder`, read without writing anything. Only
+   * an automatic switch reads it, before anything stops. Null when the agent
+   * has no such question. A throw reads as `asks`.
+   */
+  folderTrustOutlook?(
+    source: Account,
+    target: Account,
+    adapter: AgentAdapter,
+    folder: string,
+  ): FolderTrustOutlook | null;
+  /**
    * Folder trust (SPEC §5): records the source account's acceptance of
    * `folder` in an idle target and says what the agent there will do about its
-   * trust question. Null when the agent has no such question. Runs before the
-   * source stops. Should not throw, and a throw reads as `asks`.
+   * trust question. Null when the agent has no such question. Runs once the
+   * source has stopped and the reviewed impact held, before the account
+   * changes. Should not throw, and a throw reads as `asks`.
    */
   carryFolderTrust?(
     source: Account,
@@ -318,23 +331,27 @@ export async function migrateSessionAccount(
     await assertStoreLinkable(deps.share, session, verifiedTarget, platform);
     check();
   }
-  // The owner's answer to the agent's folder trust question goes with the chat
-  // to an idle target (SPEC §5, "Folder trust"). Before anything stops, so an
-  // automatic switch that would stop at the question changes nothing. A switch
-  // by hand goes on, and its review said that the agent will ask.
-  let trust: FolderTrustOutlook | null;
-  try {
-    trust =
-      operations.carryFolderTrust?.(source, verifiedTarget, adapter, session.worktree_path) ?? null;
-  } catch {
-    trust = 'asks';
-  }
-  check();
-  if (requireFolderTrust && trust === 'asks')
-    throw ApiError.conflict(
+  // An automatic switch never goes to an account whose agent would stop at its
+  // folder trust question with nobody there (SPEC §5, "Folder trust"). Read
+  // before anything stops, and written only below, once the switch can no
+  // longer be refused by its own review.
+  const folderTrustRefused = () =>
+    ApiError.conflict(
       'migration_folder_trust',
       'The other account would ask whether to trust this folder, and nobody is there to answer, so the session was not moved.',
     );
+  if (requireFolderTrust) {
+    let outlook: FolderTrustOutlook | null;
+    try {
+      outlook =
+        operations.folderTrustOutlook?.(source, verifiedTarget, adapter, session.worktree_path) ??
+        null;
+    } catch {
+      outlook = 'asks';
+    }
+    check();
+    if (outlook === 'asks') throw folderTrustRefused();
+  }
   // Whether this switch stopped the session, so a failure may resume it again.
   let stopped = false;
   if (owner) {
@@ -499,6 +516,21 @@ export async function migrateSessionAccount(
       carried = null;
     }
     check(true);
+    // The owner's answer to the agent's folder trust question goes with the
+    // chat to an idle target (SPEC §5, "Folder trust"). Only now: the source
+    // has stopped and the reviewed impact held, so a switch its own checks
+    // refused wrote nothing. A switch by hand goes on whatever this says, as
+    // its review told him. An automatic one goes back to the source.
+    let trust: FolderTrustOutlook | null;
+    try {
+      trust =
+        operations.carryFolderTrust?.(source, verifiedTarget, adapter, session.worktree_path) ??
+        null;
+    } catch {
+      trust = 'asks';
+    }
+    check(true);
+    if (requireFolderTrust && trust === 'asks') throw folderTrustRefused();
     deps.sessions.setAccountId(id, target.id);
     expectedAccount = target.id;
     check(true);

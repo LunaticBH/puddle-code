@@ -95,6 +95,9 @@ function fixture() {
     carryFolderTrust: vi.fn<
       NonNullable<Parameters<typeof migrateSessionAccount>[4]['carryFolderTrust']>
     >(() => 'carried'),
+    folderTrustOutlook: vi.fn<
+      NonNullable<Parameters<typeof migrateSessionAccount>[4]['folderTrustOutlook']>
+    >(() => 'carried'),
   } satisfies Parameters<typeof migrateSessionAccount>[4];
   const deps = {
     ...f,
@@ -1260,22 +1263,30 @@ describe('task carry-over', () => {
 
 /**
  * Folder trust (SPEC §5, "Folder trust"): the owner's acceptance of the
- * session's folder on the source account is recorded in the target before
- * anything stops, so the resumed agent does not stop at its trust question.
- * An automatic switch refuses, with nothing stopped, when it would.
+ * session's folder on the source account is recorded in the target once the
+ * source has stopped and the reviewed impact held, before the account changes,
+ * so a switch refused by its own checks writes nothing (K16 review). An
+ * automatic switch refuses before anything stops when the read-only outlook
+ * says the agent would ask, and goes back to the source if the carry itself
+ * then cannot reach the target.
  */
 describe('folder trust', () => {
-  it('carries the answer for the worktree after the checks and before the source stops', async () => {
+  it('carries the answer after the source stopped and before the account changes', async () => {
     const f = fixture();
     try {
+      // Recorded, not asserted inside: the switch reads a throw from the carry as `asks`.
+      let seen: unknown[] = [];
       f.operations.carryFolderTrust.mockImplementation(() => {
-        expect(f.operations.checkLoggedIn).toHaveBeenCalledTimes(1);
-        expect(f.operations.prepareLaunch).toHaveBeenCalledTimes(1);
-        expect(f.stop).not.toHaveBeenCalled();
-        expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+        seen = [
+          f.stop.mock.calls.length,
+          f.runtimes.get(f.binding.runtime_id)?.state,
+          f.sessions.get(f.session.id).account_id,
+          f.operations.resume.mock.calls.length,
+        ];
         return 'carried';
       });
-      await f.migrate();
+      await f.migrate({ expectedPreflight: 'a'.repeat(64) });
+      expect(seen).toEqual([1, 'exited', f.account!.id, 0]);
       expect(f.operations.carryFolderTrust).toHaveBeenCalledTimes(1);
       expect(f.operations.carryFolderTrust).toHaveBeenCalledWith(
         f.account,
@@ -1283,7 +1294,36 @@ describe('folder trust', () => {
         f.deps.adapters.get('runtime-test'),
         f.sessions.get(f.session.id).worktree_path,
       );
+      // A switch by hand reads no outlook of its own: its review already said it.
+      expect(f.operations.folderTrustOutlook).not.toHaveBeenCalled();
       expect(f.operations.resume).toHaveBeenCalledTimes(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('carries nothing when the reviewed impact changed inside the stop queue', async () => {
+    const f = fixture();
+    try {
+      f.operations.preflight.mockResolvedValue(reviewed('b'));
+      await expect(f.migrate({ expectedPreflight: 'a'.repeat(64) })).rejects.toMatchObject({
+        code: 'migration_review_changed',
+      });
+      expect(f.operations.carryFolderTrust).not.toHaveBeenCalled();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('carries nothing when the session changed while it stopped', async () => {
+    const f = fixture();
+    try {
+      f.stop.mockImplementationOnce(async () => {
+        f.sessions.setTitle(f.session.id, 'changed meanwhile');
+        f.sessions.setStatus(f.session.id, 'archived');
+      });
+      await expect(f.migrate()).rejects.toMatchObject({ code: 'session_changed' });
+      expect(f.operations.carryFolderTrust).not.toHaveBeenCalled();
     } finally {
       await f.close();
     }
@@ -1307,11 +1347,11 @@ describe('folder trust', () => {
   });
 
   it.each(['asks', 'throws'] as const)(
-    'refuses an automatic switch with nothing stopped when the carry %s',
+    'refuses an automatic switch with nothing stopped or written when the outlook %s',
     async (answer) => {
       const f = fixture();
       try {
-        f.operations.carryFolderTrust.mockImplementation(() => {
+        f.operations.folderTrustOutlook.mockImplementation(() => {
           if (answer === 'throws') throw new Error('unexpected');
           return 'asks';
         });
@@ -1325,12 +1365,43 @@ describe('folder trust', () => {
           code: 'migration_folder_trust',
           message: expect.stringMatching(/would ask whether to trust this folder/),
         });
+        expect(f.operations.folderTrustOutlook).toHaveBeenCalledWith(
+          f.account,
+          f.target,
+          f.deps.adapters.get('runtime-test'),
+          f.sessions.get(f.session.id).worktree_path,
+        );
         expect(f.stop).not.toHaveBeenCalled();
         expect(f.operations.kill).not.toHaveBeenCalled();
+        expect(f.operations.carryFolderTrust).not.toHaveBeenCalled();
         expect(f.operations.carryAccountState).not.toHaveBeenCalled();
         expect(f.operations.resume).not.toHaveBeenCalled();
         expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
         expect(f.runtimes.ownerOf(f.session.id)?.runtime_id).toBe(f.binding.runtime_id);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  it.each(['asks', 'throws'] as const)(
+    'sends an automatic switch back to the source when the carry %s after the stop',
+    async (answer) => {
+      const f = fixture();
+      try {
+        f.operations.carryFolderTrust.mockImplementation(() => {
+          if (answer === 'throws') throw new Error('unexpected');
+          return 'asks';
+        });
+        await expect(f.migrate({ requireFolderTrust: true })).rejects.toMatchObject({
+          code: 'migration_folder_trust',
+        });
+        expect(f.stop).toHaveBeenCalledTimes(1);
+        expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+        // Resumed where it was, on the source, and its carried task list went back.
+        expect(f.operations.resume).toHaveBeenCalledTimes(1);
+        expect(f.operations.resume.mock.calls[0]![1]).toEqual(f.account);
+        expect(f.undoCarry).toHaveBeenCalledTimes(1);
       } finally {
         await f.close();
       }
@@ -1342,6 +1413,7 @@ describe('folder trust', () => {
     async (answer) => {
       const f = fixture();
       try {
+        f.operations.folderTrustOutlook.mockReturnValue(answer);
         f.operations.carryFolderTrust.mockReturnValue(answer);
         await f.migrate({ requireFolderTrust: true });
         expect(f.operations.resume).toHaveBeenCalledTimes(1);
@@ -1355,6 +1427,7 @@ describe('folder trust', () => {
   it('lets an automatic switch go on for an agent without the question', async () => {
     const f = fixture();
     try {
+      f.operations.folderTrustOutlook.mockReturnValue(null);
       f.operations.carryFolderTrust.mockReturnValue(null);
       await f.migrate({ requireFolderTrust: true });
       expect(f.operations.resume).toHaveBeenCalledTimes(1);
@@ -1363,11 +1436,12 @@ describe('folder trust', () => {
     }
   });
 
-  it('carries nothing when the switch is refused before its checks pass', async () => {
+  it('reads and carries nothing when the switch is refused before its checks pass', async () => {
     const f = fixture();
     try {
       f.operations.prepareLaunch.mockRejectedValueOnce(new Error('retention'));
-      await expect(f.migrate()).rejects.toThrow('retention');
+      await expect(f.migrate({ requireFolderTrust: true })).rejects.toThrow('retention');
+      expect(f.operations.folderTrustOutlook).not.toHaveBeenCalled();
       expect(f.operations.carryFolderTrust).not.toHaveBeenCalled();
     } finally {
       await f.close();

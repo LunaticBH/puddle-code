@@ -22,43 +22,75 @@ import { CLAUDE_JSON_MAX_BYTES } from './shared-mcp.js';
  *
  * The key is never built from the folder. It is copied exactly as Claude Code
  * wrote it in the source file, found by comparing each key with the folder
- * (and its real path) with separators and, on Windows, case folded. A key for a
- * parent or a child folder never matches.
+ * (and its real path) with separators and, on Windows, case folded. Claude
+ * Code walks up from the folder and counts an acceptance recorded for any
+ * folder above it (K16 review, assumed from public knowledge like the shape),
+ * so a key for the folder or any folder above it matches, the nearest first. A
+ * key for a folder below it or beside it never matches. Whether Claude Code
+ * also counts the repository's own key for a linked worktree outside the
+ * repository is not known, so that key is not counted: the switch says it asks.
  */
 const FIELD = 'hasTrustDialogAccepted';
 
 class UnexpectedShape extends Error {}
 
+interface Answer {
+  key: string;
+  accepted: boolean;
+  /** Steps up from the folder: 0 for the folder itself. */
+  depth: number;
+}
+
 /** One answer per matching key, or null when the file holds an unexpected shape. */
-function answers(
-  state: JsonObject,
-  folder: string,
-  platform: NodeJS.Platform,
-): { key: string; accepted: boolean }[] | null {
+function answers(state: JsonObject, folder: string, platform: NodeJS.Platform): Answer[] | null {
   const projects = state.projects;
   if (projects === undefined) return [];
   if (!isObject(projects)) return null;
-  const out: { key: string; accepted: boolean }[] = [];
-  for (const key of matchingKeys(projects, folder, platform)) {
+  const scope = folderScope(folder, platform);
+  const out: Answer[] = [];
+  for (const key of Object.keys(projects)) {
+    if (key === '__proto__') continue;
+    const depth = scope.get(normalise(key, platform));
+    if (depth === undefined) continue;
     const entry = projects[key];
     if (!isObject(entry)) return null;
     const value = entry[FIELD];
     if (value !== undefined && typeof value !== 'boolean') return null;
-    out.push({ key, accepted: value === true });
+    out.push({ key, accepted: value === true, depth });
   }
   return out;
 }
 
-function matchingKeys(projects: JsonObject, folder: string, platform: NodeJS.Platform): string[] {
-  const wanted = new Set([normalise(folder, platform)]);
+/** The folder, its real path and every folder above either, each with its depth. */
+function folderScope(folder: string, platform: NodeJS.Platform): Map<string, number> {
+  const scope = new Map<string, number>();
+  const starts = [folder];
   try {
-    wanted.add(normalise(realpathSync(folder), platform));
+    starts.push(realpathSync(folder));
   } catch {
     // A folder that cannot be resolved is compared as given.
   }
-  return Object.keys(projects).filter(
-    (key) => key !== '__proto__' && wanted.has(normalise(key, platform)),
-  );
+  for (const start of starts) {
+    let current = normalise(start, platform);
+    for (let depth = 0; ; depth += 1) {
+      const known = scope.get(current);
+      if (known === undefined || depth < known) scope.set(current, depth);
+      const parent = parentOf(current, platform);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+  return scope;
+}
+
+/** The folder above a normalised path, or the path itself at a root or for a bare name. */
+function parentOf(path: string, platform: NodeJS.Platform): string {
+  const at = path.lastIndexOf('/');
+  if (at < 0) return path;
+  if (at === 0) return '/';
+  // A Windows drive root keeps its separator: `c:/work` is below `c:/`.
+  if (platform === 'win32' && at === 2 && /^[a-z]:/.test(path)) return path.slice(0, 3);
+  return path.slice(0, at);
 }
 
 function normalise(path: string, platform: NodeJS.Platform): string {
@@ -104,8 +136,12 @@ export function carryClaudeFolderTrust(
   if (source === null) return 'source_unreadable';
   const found = answers(source, folder, platform);
   if (found === null) return 'source_unreadable';
-  const keys = found.filter((answer) => answer.accepted).map((answer) => answer.key);
-  if (keys.length === 0) return 'source_not_accepted';
+  // The nearest acceptance only, copied under the key the source wrote: never
+  // a wider folder than the one that already answers for this folder.
+  const held = found.filter((answer) => answer.accepted);
+  if (held.length === 0) return 'source_not_accepted';
+  const nearest = Math.min(...held.map((answer) => answer.depth));
+  const keys = held.filter((answer) => answer.depth === nearest).map((answer) => answer.key);
 
   let already = false;
   let written: boolean;

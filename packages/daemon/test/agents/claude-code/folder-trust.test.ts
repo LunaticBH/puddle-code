@@ -20,8 +20,9 @@ import {
 /**
  * Folder trust carry (SPEC §5, "Folder trust"). Claude Code asks once per
  * folder and account whether to trust it, and records the answer in the
- * account's `.claude.json` as `projects[<folder>].hasTrustDialogAccepted`.
- * That shape is public knowledge of Claude Code, not read from a real file on
+ * account's `.claude.json` as `projects[<folder>].hasTrustDialogAccepted`,
+ * counting an acceptance for any folder above (K16 review). That shape and
+ * that rule are public knowledge of Claude Code, not read from a real file on
  * this machine, so every unexpected shape here must change nothing.
  *
  * The folders are made-up paths that do not exist, so no real folder is read.
@@ -86,14 +87,60 @@ describe('reading folder trust', () => {
     expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux')).toBe('accepted');
   });
 
-  it('matches a key with a trailing separator, and nothing above or below the folder', () => {
+  it('matches a key with a trailing separator, and nothing below or beside the folder', () => {
     const f = fixture();
     write(f.source, accepted(`${POSIX_FOLDER}/`));
     expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux')).toBe('accepted');
-    write(f.source, accepted('/work/puddle-folder-trust'));
-    expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux')).toBe('not_accepted');
-    write(f.source, accepted(`${POSIX_FOLDER}/sub`));
-    expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux')).toBe('not_accepted');
+    for (const key of [
+      `${POSIX_FOLDER}/sub`,
+      `${POSIX_FOLDER}-other`,
+      '/work/puddle-folder-trust/rep',
+      '/work/puddle-folder-trust/other/repo',
+    ]) {
+      write(f.source, accepted(key));
+      expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux'), key).toBe('not_accepted');
+    }
+  });
+
+  // K16 review: Claude Code walks up from the folder and accepts any trusted
+  // ancestor. Assumed from public knowledge, like the shape itself.
+  it('counts an acceptance recorded for any folder above, as Claude Code does', () => {
+    const f = fixture();
+    for (const key of ['/work/puddle-folder-trust', '/work/puddle-folder-trust/', '/work', '/']) {
+      write(f.source, accepted(key));
+      expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux'), key).toBe('accepted');
+    }
+    for (const key of ['C:/Work/Puddle-Folder-Trust', 'c:/work', 'C:/']) {
+      write(f.source, accepted(key));
+      expect(readClaudeFolderTrust(f.source, WINDOWS_FOLDER, 'win32'), key).toBe('accepted');
+    }
+  });
+
+  it('counts a parent acceptance even beside a declined entry for the folder itself', () => {
+    const f = fixture();
+    write(f.source, {
+      projects: {
+        [POSIX_FOLDER]: { hasTrustDialogAccepted: false },
+        '/work': { hasTrustDialogAccepted: true },
+      },
+    });
+    expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux')).toBe('accepted');
+  });
+
+  it('reads a parent entry of another shape as unreadable', () => {
+    const f = fixture();
+    write(f.source, { projects: { '/work': { hasTrustDialogAccepted: 'yes' } } });
+    expect(readClaudeFolderTrust(f.source, POSIX_FOLDER, 'linux')).toBe('unreadable');
+  });
+
+  // Whether Claude Code also counts the repository's own key for a linked
+  // worktree elsewhere is not known, so it is not counted: the switch says it asks.
+  it('does not count the repository root for a linked worktree outside it', () => {
+    const f = fixture();
+    write(f.source, accepted('/work/puddle-folder-trust/repo'));
+    expect(readClaudeFolderTrust(f.source, '/home/u/.puddle/worktrees/3/session', 'linux')).toBe(
+      'not_accepted',
+    );
   });
 
   it('compares Windows paths across separators and case, and POSIX paths exactly', () => {
@@ -178,6 +225,43 @@ describe('carrying folder trust', () => {
     });
   });
 
+  it('copies a parent key the source accepted when it holds none for the folder itself', () => {
+    const f = fixture();
+    write(f.source, accepted('/work/puddle-folder-trust'));
+    write(f.target, TARGET);
+    expect(carryClaudeFolderTrust(f.source, f.target, POSIX_FOLDER, 'linux')).toBe('carried');
+    expect((read(f.target) as typeof TARGET).projects).toEqual({
+      ...TARGET.projects,
+      '/work/puddle-folder-trust': { hasTrustDialogAccepted: true },
+    });
+    expect(readClaudeFolderTrust(f.target, POSIX_FOLDER, 'linux')).toBe('accepted');
+  });
+
+  it('copies only the nearest accepted key, never a wider one beside it', () => {
+    const f = fixture();
+    write(f.source, {
+      projects: {
+        '/work': { hasTrustDialogAccepted: true },
+        [POSIX_FOLDER]: { hasTrustDialogAccepted: true },
+      },
+    });
+    write(f.target, { hasCompletedOnboarding: true });
+    expect(carryClaudeFolderTrust(f.source, f.target, POSIX_FOLDER, 'linux')).toBe('carried');
+    expect(read(f.target)).toEqual({
+      hasCompletedOnboarding: true,
+      projects: { [POSIX_FOLDER]: { hasTrustDialogAccepted: true } },
+    });
+  });
+
+  it('changes nothing when the target already trusts a folder above', () => {
+    const f = fixture();
+    write(f.source, accepted());
+    write(f.target, accepted('/work'));
+    const before = bytes(f.target);
+    expect(carryClaudeFolderTrust(f.source, f.target, POSIX_FOLDER, 'linux')).toBe('already');
+    expect(bytes(f.target)).toBe(before);
+  });
+
   it('changes nothing when the target already trusts the folder', () => {
     const f = fixture();
     write(f.source, accepted());
@@ -194,7 +278,8 @@ describe('carrying folder trust', () => {
       'source_not_accepted',
     ],
     ['accepted only another folder', accepted('/work/other'), 'source_not_accepted'],
-    ['accepted only a parent folder', accepted('/work/puddle-folder-trust'), 'source_not_accepted'],
+    ['accepted only a folder beside it', accepted(`${POSIX_FOLDER}-other`), 'source_not_accepted'],
+    ['accepted only a folder below it', accepted(`${POSIX_FOLDER}/sub`), 'source_not_accepted'],
     ['has a corrupt file', '{', 'source_unreadable'],
     ['has projects of another shape', { projects: [] }, 'source_unreadable'],
     [

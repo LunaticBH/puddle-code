@@ -675,6 +675,28 @@ describe('auto-continue target selection and the folder trust question', () => {
     expect(calls(other)).toEqual([]);
   });
 
+  it('names capacity as well when some other account was left out for it (K16 review)', async () => {
+    const p = profile();
+    const work = folder();
+    const source = account(p, 'source', { usage: ['Current session: 99% used'] });
+    accepts(source, null);
+    const asking = account(p, 'asking', { usage: ['Current session: 1% used'] });
+    accepts(asking, null);
+    const spent = account(p, 'spent', {
+      usage: ['Current session: 5% used', 'Current week (all models): 100% used'],
+    });
+    accepts(spent, work);
+
+    const result = await selectContinueTarget(trustDeps(), source.id, { folder: work });
+
+    expect(result.target).toBeNull();
+    expect(result.reason).toBe('no_trusted_capacity');
+    expect(result.candidates.map((c) => [c.account_id, c.outcome])).toEqual([
+      [asking.id, 'folder_trust'],
+      [spent.id, 'exhausted'],
+    ]);
+  });
+
   it('keeps the permission reason when an account would also prompt', async () => {
     const p = profile();
     profiles.patchSettings(p, { allowSkipPermissions: true });

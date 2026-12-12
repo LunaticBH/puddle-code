@@ -1589,6 +1589,20 @@ export class SessionService extends EventEmitter {
                 this.preflights.review(sessionId, state, stateReadAtMs),
               carryAccountState: (ref, source, target, adapter) =>
                 this.carryAccountState(id, ref, source, target, adapter),
+              folderTrustOutlook: (source, target, adapter, folder) =>
+                this.deps.accountPaths
+                  ? folderTrustOutlook(
+                      {
+                        paths: this.deps.accountPaths,
+                        sessions: this.deps.sessions,
+                        runtimes: this.deps.runtimes,
+                      },
+                      adapter,
+                      source,
+                      target,
+                      folder,
+                    )
+                  : null,
               carryFolderTrust: (source, target, adapter, folder) =>
                 this.deps.accountPaths
                   ? carryFolderTrust(

@@ -42,7 +42,8 @@ import type { PuddlePaths } from '../../paths.js';
  * Given the session's folder, an account whose agent would stop at its folder
  * trust question is no candidate either (`folder_trust`), read before any check
  * starts the agent there, and with no target left the answer is `no_trusted`
- * (SPEC §5, "Folder trust").
+ * when that question left out every account, `no_trusted_capacity` when some
+ * were left out for capacity or a failed check instead (SPEC §5, "Folder trust").
  */
 
 export { SNAPSHOT_FRESH_MS } from '../../agents/accounts/account-checks.js';
@@ -77,7 +78,15 @@ export interface ContinueCandidate {
 export interface ContinueTargetSelection {
   target: ContinueCandidate | null;
   reason:
-    'selected' | 'not_installed' | 'no_candidates' | 'no_eligible' | 'no_unattended' | 'no_trusted';
+    | 'selected'
+    | 'not_installed'
+    | 'no_candidates'
+    | 'no_eligible'
+    | 'no_unattended'
+    /** Every other account would ask to trust the folder. */
+    | 'no_trusted'
+    /** Some would ask to trust the folder, and the others had no capacity or failed a check. */
+    | 'no_trusted_capacity';
   /** Every other account of the profile and agent, in account order. */
   candidates: ContinueCandidate[];
 }
@@ -180,10 +189,18 @@ export async function selectContinueTarget(
     // Named whenever the permission mode left an account out, which the
     // ordinary reason ("no account with capacity") would not explain.
     const prompted = candidates.some((candidate) => candidate.outcome === 'prompts');
-    const asked = candidates.some((candidate) => candidate.outcome === 'folder_trust');
+    // `no_trusted` only when the folder trust question left out every other
+    // account: one left out for capacity or a failed check is named too (K16 review).
+    const asked = candidates.filter((candidate) => candidate.outcome === 'folder_trust').length;
     return {
       target: null,
-      reason: prompted ? 'no_unattended' : asked ? 'no_trusted' : 'no_eligible',
+      reason: prompted
+        ? 'no_unattended'
+        : asked === 0
+          ? 'no_eligible'
+          : asked === candidates.length
+            ? 'no_trusted'
+            : 'no_trusted_capacity',
       candidates,
     };
   }

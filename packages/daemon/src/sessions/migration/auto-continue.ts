@@ -432,6 +432,8 @@ function noTarget(reason: ContinueTargetSelection['reason']): string {
       return 'This session runs without permission prompts, and no other account that does is signed in with capacity left.';
     case 'no_trusted':
       return 'Every other account would ask whether to trust this folder, and nobody is there to answer.';
+    case 'no_trusted_capacity':
+      return 'No other account is signed in with capacity left and already trusts this folder, and nobody is there to answer its question.';
     default:
       return 'No other account is signed in with capacity left.';
   }

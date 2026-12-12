@@ -70,7 +70,8 @@ export interface AccountStateCarry {
 
 /**
  * What an account's agent recorded about trusting one folder (SPEC §5, "Folder
- * trust"): `accepted` for an acceptance recorded for exactly that folder,
+ * trust"): `accepted` for an acceptance that covers that folder under the
+ * agent's own rule (for Claude Code, the folder or any folder above it),
  * `not_accepted` for a readable record without one, and `unreadable` for a
  * missing, oversized, corrupt or unexpectedly shaped record.
  */
@@ -90,8 +91,8 @@ export interface FolderTrustHooks {
   /** A bounded read of the one recorded answer for `folder`. Writes nothing. */
   read(account: Pick<Account, 'config_dir'>, folder: string): FolderTrustRead;
   /**
-   * Records the source's acceptance for `folder` in the target, under the
-   * source's own key, changing nothing else. Never creates the target's file
+   * Records the source's nearest acceptance covering `folder` in the target,
+   * under the source's own key, changing nothing else. Never creates the target's file
    * and writes nothing unless the source accepted and the target is readable.
    */
   carry(
