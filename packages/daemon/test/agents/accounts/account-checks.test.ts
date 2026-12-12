@@ -3,6 +3,7 @@ import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import {
   capacityOf,
   modelFamilyOf,
+  sessionCapacity,
   windowsFor,
 } from '../../../src/agents/accounts/account-checks.js';
 
@@ -84,5 +85,21 @@ describe('capacity per model', () => {
     } as unknown as AgentAdapter;
     expect(capacityOf(null, probed, windowsFor(throwing, 'blue'))).toMatchObject({ remaining: 0 });
     expect(modelFamilyOf(throwing, 'blue')).toBeNull();
+  });
+
+  it('knows no capacity from the live report alone where windows can hold one model (K19 review)', () => {
+    // Model windows come from the usage reader only: without its answer a full
+    // one would go uncounted, whichever family the session runs.
+    for (const family of ['red', 'blue', null])
+      expect(sessionCapacity(scoped, live, null, windowsFor(scoped, family))).toBeNull();
+    expect(sessionCapacity(scoped, live, probed, windowsFor(scoped, 'blue'))).toEqual(
+      capacityOf(live, probed, windowsFor(scoped, 'blue')),
+    );
+    // Without scopes every window holds every model, so the live report still answers.
+    expect(sessionCapacity(plain, live, null, windowsFor(plain, 'blue'))).toEqual({
+      maxUsed: 30,
+      remaining: 70,
+      source: 'live_report',
+    });
   });
 });

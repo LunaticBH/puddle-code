@@ -12,7 +12,9 @@ import type {
  * (`accounts/parity.ts`), so both read login and capacity the same way.
  * Callers apply the account's transcript retention floor before any check that
  * starts the agent (SPEC §5). Target selection counts the windows of the
- * session's model (K19). Parity has no session, so every window counts there.
+ * session's model (K19), and knows none from the live report alone where a
+ * window can hold one model (`sessionCapacity`). Parity has no session, so
+ * every window counts there, and it reads `capacityOf` as before.
  */
 
 /** A live report older than this is not used. */
@@ -155,6 +157,26 @@ export function capacityOf(
   const maxUsed = Math.max(...used);
   const source = counted.live.length ? (counted.probed.length ? 'both' : 'live_report') : 'usage';
   return { maxUsed, remaining: Math.max(0, 100 - maxUsed), source };
+}
+
+/**
+ * A session's capacity on one account (K19 review): `capacityOf`, unless the
+ * adapter places windows in model families and its usage reader gave no
+ * answer. Those model windows (Claude's `week-fable`) come only from the
+ * reader, since the live report holds the whole account's windows. Counted
+ * alone, the live report would read an account whose model window is full as
+ * able to run that model, so the capacity is unknown then, whatever the
+ * session's family. Without scopes every window holds every model, and the
+ * live report alone still answers.
+ */
+export function sessionCapacity(
+  adapter: Pick<AgentAdapter, 'usageScopes'>,
+  live: readonly LiveRateLimitWindow[] | null,
+  probed: readonly SubscriptionUsageWindow[] | null,
+  applies: WindowFilter,
+): Capacity | null {
+  if (adapter.usageScopes && probed === null) return null;
+  return capacityOf(live, probed, applies);
 }
 
 /** Runs `run` over `items` with at most `limit` at once, keeping their order. */

@@ -375,7 +375,7 @@ describe('auto-continue target selection', () => {
     });
   });
 
-  it('uses a fresh snapshot on its own when /usage answers nothing', async () => {
+  it('uses a fresh snapshot on its own when /usage answers nothing, for an agent whose windows all hold every model', async () => {
     const p = profile();
     const source = account(p, 'source');
     const snap = account(p, 'snap', {
@@ -388,14 +388,46 @@ describe('auto-continue target selection', () => {
         },
       },
     });
+    // Claude's own reader without its model scopes (K19 review, below).
+    const unscoped = new AdapterRegistry([{ ...claudeCode, usageScopes: undefined }]);
 
-    const result = await selectContinueTarget(deps(), source.id);
+    const result = await selectContinueTarget({ ...deps(), adapters: unscoped }, source.id);
 
     expect(result.target).toMatchObject({
       account_id: snap.id,
       remaining_percentage: 55,
       usage_source: 'live_report',
     });
+  });
+
+  it('knows no usage when /usage answers nothing for an agent with model windows, however fresh the snapshot (K19 review)', async () => {
+    // The status line carries the whole account's windows only. b's Fable week
+    // may be full, and only /usage would say so.
+    const p = profile();
+    const source = account(p, 'source');
+    const b = account(p, 'b', {
+      usage: [],
+      snapshot: {
+        ageMs: MINUTE,
+        windows: {
+          five_hour: { used: 26, resetsInMs: 60 * MINUTE },
+          seven_day: { used: 40, resetsInMs: 3 * 24 * 60 * MINUTE },
+        },
+      },
+    });
+
+    for (const options of [{ model: 'fable' }, { model: 'haiku' }, {}]) {
+      const result = await selectContinueTarget(deps(), source.id, options);
+      expect(result.target).toBeNull();
+      expect(result.candidates).toEqual([
+        {
+          account_id: b.id,
+          outcome: 'usage_unknown',
+          remaining_percentage: null,
+          usage_source: null,
+        },
+      ]);
+    }
   });
 
   it('ignores a snapshot older than ten minutes or past a window reset', async () => {

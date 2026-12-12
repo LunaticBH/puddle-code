@@ -65,6 +65,17 @@ function setup(options: {
   return { deps, adapter, subscription };
 }
 
+/** A status line report a minute old, its windows resetting in an hour. */
+const statusLine = (now: number, used: Record<string, number>) =>
+  ({
+    captured_at: new Date(now - 60_000).toISOString(),
+    windows: Object.entries(used).map(([key, used_percentage]) => ({
+      key,
+      used_percentage,
+      resets_at: new Date(now + 3_600_000).toISOString(),
+    })),
+  }) as unknown as LiveRateLimits;
+
 const session = (from: Account, change: Partial<Session> = {}) =>
   ({
     id: 's1',
@@ -154,27 +165,46 @@ describe('continueCapacity', () => {
     expect(subscription.mock.calls.map(([, target]) => target.label)).not.toContain('out');
   });
 
-  it('counts fresh status line windows too', () => {
+  it('counts fresh status line windows too, the higher use winning', () => {
     const source = account('source');
     const live = account('live');
     const { deps } = setup({
       accounts: [source, live],
-      live: {
-        live: {
-          captured_at: new Date(NOW - 60_000).toISOString(),
-          windows: [
-            {
-              key: 'five_hour',
-              used_percentage: 40,
-              resets_at: new Date(NOW + 3_600_000).toISOString(),
-            },
-          ],
-        } as unknown as LiveRateLimits,
-      },
+      usage: { live: ['Current session: 10% used'] },
+      live: { live: statusLine(NOW, { five_hour: 40 }) },
     });
     expect(continueCapacity(deps, session(source, { agent_model: 'haiku' })).accounts).toEqual([
       { account_id: live.id, remaining_percentage: 60 },
     ]);
+  });
+
+  it('counts a fresh status line alone for an adapter whose windows all hold every model', () => {
+    const source = account('source');
+    const live = account('live');
+    const { deps } = setup({
+      accounts: [source, live],
+      live: { live: statusLine(NOW, { five_hour: 40 }) },
+      scopes: false,
+    });
+    expect(continueCapacity(deps, session(source, { agent_model: 'haiku' })).accounts).toEqual([
+      { account_id: live.id, remaining_percentage: 60 },
+    ]);
+  });
+
+  it('knows nothing of an account whose /usage reading is not current, however fresh its status line (K19 review)', () => {
+    // b's last /usage read showed its Fable week full, and it is now past its
+    // lifetime. b's status line is fresh, and it carries no model window.
+    const a = account('a');
+    const b = account('b');
+    const line = { b: statusLine(NOW, { five_hour: 26, seven_day: 40 }) };
+    const stale = setup({ accounts: [a, b], usage: { b: 'stale' }, live: line });
+    const none = setup({ accounts: [a, b], live: line });
+
+    for (const { deps } of [stale, none])
+      for (const model of ['fable', 'haiku', null])
+        expect(continueCapacity(deps, session(a, { agent_model: model })).accounts).toEqual([
+          { account_id: b.id, remaining_percentage: null },
+        ]);
   });
 
   it('answers no accounts for a session without an account', () => {

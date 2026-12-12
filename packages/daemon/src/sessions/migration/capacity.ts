@@ -7,9 +7,9 @@ import {
 } from '@puddle/shared';
 import type { AgentAdapter } from '../../agents/adapter.js';
 import {
-  capacityOf,
   familyName,
   freshLiveWindows,
+  sessionCapacity,
   sessionFamily,
   windowsFor,
   type WindowFilter,
@@ -24,7 +24,9 @@ import type { AdapterRegistry } from '../../agents/registry.js';
  * and the same fail-closed cases. Unlike target selection it starts no login
  * check and never waits for a `/usage` probe. It counts what the host already
  * holds: the status line's fresh windows and the usage reader's kept windows
- * while they are current. A stale reading starts the usage reader's own
+ * while they are current. Where a window can hold one model, an account
+ * without a current reading is unknown, as one without any reading is for
+ * target selection (K19 review). A stale reading starts the usage reader's own
  * background refresh, as any usage read does, and the account change event
  * that follows makes the browser ask again. The reply holds at most the
  * schema's bound of accounts, the first in the list's order (the session
@@ -81,7 +83,9 @@ function remaining(
       usage.subscription_state === 'current' && usage.subscription
         ? usage.subscription.windows
         : null;
-    return capacityOf(live, kept, applies)?.remaining ?? null;
+    // Without a current /usage reading, an adapter with model windows knows
+    // none of them, and the status line alone cannot speak for them.
+    return sessionCapacity(adapter, live, kept, applies)?.remaining ?? null;
   } catch {
     // An adapter hook may throw: that account's capacity is unknown.
     return null;

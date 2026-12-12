@@ -2,12 +2,12 @@ import type { Account, AgentModel } from '@puddle/shared';
 import type { AgentAdapter } from '../../agents/adapter.js';
 import {
   CHECK_CONCURRENCY,
-  capacityOf,
   errorKind,
   freshLiveWindows,
   liveLoginCheck,
   familyName,
   mapBounded,
+  sessionCapacity,
   sessionFamily,
   windowsFor,
   type WindowFilter,
@@ -38,7 +38,10 @@ import type { PuddlePaths } from '../../paths.js';
  * account's own default, which Puddle cannot read, so every window counts for
  * it, as for a model or a window the adapter cannot place, and when the limit
  * names another model than the stored one (`sessionFamily`). The recent limit
- * rule reads the same windows.
+ * rule reads the same windows. Model windows come only from the usage reader
+ * (`subscriptionUsage`): for an adapter with scopes, a reader that answers
+ * nothing leaves the usage unknown, however fresh the live report, which holds
+ * the whole account's windows only (K19 review, `sessionCapacity`).
  *
  * The login check and the capacity rule are shared with the profile parity
  * check (`agents/accounts/account-checks.ts`). The login check ignores API
@@ -283,7 +286,8 @@ async function evaluate(
 
   const live = freshLiveWindows(adapter.liveRateLimits?.(account) ?? null, context.now);
   const probed = (await adapter.subscriptionUsage?.(account)) ?? null;
-  const capacity = capacityOf(live, probed, context.applies);
+  // Without /usage, an adapter with model windows knows none of them (K19 review).
+  const capacity = sessionCapacity(adapter, live, probed, context.applies);
   if (!capacity) return result('usage_unknown');
   const { remaining, maxUsed, source } = capacity;
   if (remaining <= 0) return result('exhausted', remaining, source);
