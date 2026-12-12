@@ -433,6 +433,74 @@ describe('auto-continue coordinator', () => {
     );
   });
 
+  it('reads the model the limit names once and passes it with every reason (K19)', async () => {
+    const f = setup();
+    f.sessions.setLaunchOptions(f.session.id, { model: 'fable', effort: null });
+    const limit = f.limit();
+    const limitModel = vi.fn(async (_session: string, _observedAt: string) => 'Fable');
+    f.deps.selectTarget.mockResolvedValue({
+      target: null,
+      reason: 'no_eligible',
+      model: 'Fable',
+      candidates: [],
+    });
+    const explain = vi.fn();
+    const coordinator = f.start({ explain, limitModel });
+    await coordinator.flush();
+    expect(limitModel).toHaveBeenCalledTimes(1);
+    expect(limitModel).toHaveBeenCalledWith(f.session.id, limit.observed_at);
+    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id, {
+      skipPermissions: false,
+      folder: f.session.worktree_path,
+      model: 'fable',
+      limitModel: 'Fable',
+    });
+    expect(explain).toHaveBeenCalledWith(
+      expect.objectContaining({ limitId: limit.id }),
+      'No other account is signed in with capacity left for Fable.',
+      'Fable',
+    );
+  });
+
+  it('passes the model the limit names to a failed move as well (K19)', async () => {
+    const f = setup();
+    f.limit();
+    f.deps.migrate.mockRejectedValue(new Error('boom'));
+    const explain = vi.fn();
+    const coordinator = f.start({ explain, limitModel: async () => 'Fable' });
+    await coordinator.flush();
+    expect(explain).toHaveBeenCalledWith(expect.anything(), 'The move failed.', 'Fable');
+  });
+
+  it('decides as before when the limit names no model or its read fails (K19)', async () => {
+    for (const limitModel of [
+      async () => null,
+      async (): Promise<string | null> => {
+        throw new Error('transcript gone');
+      },
+    ]) {
+      const f = setup();
+      f.limit();
+      const explain = vi.fn();
+      f.deps.selectTarget.mockResolvedValue({
+        target: null,
+        reason: 'no_eligible',
+        candidates: [],
+      });
+      const coordinator = f.start({ explain, limitModel });
+      await coordinator.flush();
+      expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id, {
+        skipPermissions: false,
+        folder: f.session.worktree_path,
+      });
+      expect(explain.mock.calls[0]).toEqual([
+        expect.anything(),
+        'No other account is signed in with capacity left.',
+        undefined,
+      ]);
+    }
+  });
+
   it('asks for a target without prompts when the session runs without them (K12)', async () => {
     const f = setup();
     f.sessions.setSkipPermissions(f.session.id, true);

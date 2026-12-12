@@ -483,6 +483,27 @@ describe('errors', () => {
     expect(millis).toMatchObject({ resets_at: '2026-12-06T14:00:00.000Z' });
   });
 
+  it('names the model of a limit whose text names one (K19)', () => {
+    // The text seen on a real account on 2026-12-12 (Claude Code 2.1.303).
+    const seen =
+      "You've reached your Fable limit. /model to switch models. /usage-credits to request more usage from your admin.";
+    const limited = (text: string, error = 'rate_limit') =>
+      only(t.assistant([textBlock(text)], { extra: { isApiErrorMessage: true, error } }));
+    expect(limited(seen)).toMatchObject({ error: 'rate_limit', limit_model: 'Fable' });
+    expect(limited("You've hit your Opus limit · resets 6am")).toMatchObject({
+      limit_model: 'Opus',
+    });
+    // An account limit, or a limit the adapter cannot place, names none.
+    for (const text of [
+      'You have hit your limit.',
+      "You've hit your weekly limit",
+      "You've reached your Glimmer limit",
+    ])
+      expect(limited(text)).not.toHaveProperty('limit_model');
+    // Only a usage limit names one.
+    expect(limited(seen, 'server_error')).not.toHaveProperty('limit_model');
+  });
+
   it('projects a system api_error with its retry', () => {
     const record = t.system('api_error', {
       level: 'error',

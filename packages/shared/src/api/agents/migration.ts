@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { runtimeTerminalSchema } from '../../runtime/protocol.js';
-import type { TranscriptEntry } from './transcript.js';
+import { limitModelSchema, type TranscriptEntry } from './transcript.js';
 
 export const MIGRATION_PREFLIGHT_LIMITS = { processes: 64, command: 200 } as const;
 
@@ -74,6 +74,39 @@ export const migrationPreflightSchema = z
     message: 'processes is null exactly when a reason is given',
   });
 export type MigrationPreflight = z.infer<typeof migrationPreflightSchema>;
+
+export const CONTINUE_CAPACITY_LIMITS = { accounts: 64 } as const;
+
+/**
+ * The query of `GET /api/sessions/:id/continue-capacity` (28.71): the model of
+ * the limit the chat shows (`limit_model` of its tail's error), when it has one.
+ * Any other key is refused.
+ */
+export const continueCapacityQuerySchema = z.strictObject({
+  limit_model: limitModelSchema.optional(),
+});
+
+/**
+ * `GET /api/sessions/:id/continue-capacity` (28.71, SPEC §5, K19): how much
+ * capacity each other account of the session's profile and agent has left for
+ * the session's model, from what the host already holds. `model` names the
+ * model whose windows counted, null when every window did (an unknown model,
+ * or one the limit contradicts). `remaining_percentage` is null when the
+ * capacity is not known: an account that is not signed in, or whose windows
+ * are stale or unreadable. Local and SSH only.
+ */
+export const continueCapacitySchema = z.strictObject({
+  model: limitModelSchema.nullable(),
+  accounts: z
+    .array(
+      z.strictObject({
+        account_id: z.number().int().positive(),
+        remaining_percentage: z.number().min(0).max(100).nullable(),
+      }),
+    )
+    .max(CONTINUE_CAPACITY_LIMITS.accounts),
+});
+export type ContinueCapacity = z.infer<typeof continueCapacitySchema>;
 
 /**
  * What the newest entries of a conversation say about its last turn (SPEC §5,

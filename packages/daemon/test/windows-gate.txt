@@ -106,6 +106,7 @@ packages/daemon/test/http/app.test.ts
 packages/daemon/test/http/chat-projects-routes.test.ts
 packages/daemon/test/http/compilation-routes.test.ts
 packages/daemon/test/http/compression.test.ts
+packages/daemon/test/http/continue-capacity-route.test.ts
 packages/daemon/test/http/file-transfer.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
 packages/daemon/test/http/migration-folder-trust-route.test.ts
@@ -332,12 +333,14 @@ packages/daemon/test/sessions/migration/auto-continue-coordinator.test.ts
 packages/daemon/test/sessions/migration/auto-continue-owner.test.ts
 packages/daemon/test/sessions/migration/auto-continue.test.ts
 packages/daemon/test/sessions/migration/carry.test.ts
+packages/daemon/test/sessions/migration/continue-capacity.test.ts
 packages/daemon/test/sessions/migration/continue-prompt.test.ts
 packages/daemon/test/sessions/migration/failed-switch.test.ts
 packages/daemon/test/sessions/migration/folder-trust.test.ts
 packages/daemon/test/sessions/migration/last-turn-records.test.ts
 packages/daemon/test/sessions/migration/last-turn-transcript.test.ts
 packages/daemon/test/sessions/migration/launch-options-fallback.test.ts
+packages/daemon/test/sessions/migration/limit-model.test.ts
 packages/daemon/test/sessions/migration/manual-continue.test.ts
 packages/daemon/test/sessions/migration/owner.test.ts
 packages/daemon/test/sessions/migration/preflight-owner.test.ts

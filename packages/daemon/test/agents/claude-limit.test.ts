@@ -16,6 +16,9 @@ describe('claude-code limit patterns', () => {
     "You've hit your Opus limit",
     'You’ve hit your Sonnet limit · progress saved',
     "You're out of extra usage",
+    // Seen on a real account on 2026-12-12 (2.1.303), and the same text for the other models (K19).
+    "You've reached your Fable limit. /model to switch models. /usage-credits to request more usage from your admin.",
+    "You've reached your Haiku limit",
   ])('recognises %s on the screen', (text) => {
     expect(matches(screen, text)).toBe(true);
     expect(matches(failure, text)).toBe(true);

@@ -74,6 +74,25 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.71** (K19) adds an optional `limit_model` to transcript error entries and to
+the tail's `last_error` (`limitModelSchema`: a plain name of at most 32 characters such as
+`Fable`). The agent's adapter sets it on a `rate_limit` entry whose text names the model the
+limit is for ("You've reached your Fable limit"), and the tail copies it. An entry for an account
+limit, a limit the adapter cannot place, any other error or an older host has no field. Both
+schemas are plain objects that strip unknown keys, so an older browser drops the field and shows
+"Usage limit reached" as before. It also adds the local/SSH route
+`GET /api/sessions/:id/continue-capacity` (`continueCapacityQuerySchema`,
+`continueCapacitySchema`) for the chat's limit banner: `{model, accounts: [{account_id,
+remaining_percentage}]}` for every other account of the session's profile and agent, at most 64. `model` names the model whose usage windows counted, null when every window did.
+`remaining_percentage` is null when the capacity is not known. The only query key is the
+optional `limit_model` of the limit the chat shows, refused when repeated or not a plain name.
+The reply is strict and new, so no older client reads it. An older daemon answers 404, so a
+client asks only a host on 28.71 or later. Profile access and the connector refuse
+the route to remote leases. Automatic continue reads the limit's model once per limit from the
+same tail and passes it to the held limit notification, whose body then starts "Fable limit
+reached." instead of "Usage limit reached." No runtime, database or remote-framing version
+changes.
+
 Application **28.70** adds an optional `account_id` query to
 `GET /api/sessions/:id/migrate/preflight` (`migrationPreflightQuerySchema`) and an optional
 `folder_trust` (`trusted`, `carried` or `asks`) to its reply (`migrationPreflightSchema`). The

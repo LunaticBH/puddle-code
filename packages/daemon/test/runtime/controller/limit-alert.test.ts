@@ -187,6 +187,26 @@ describe('the limit notification while automatic continue decides', () => {
     expect(body.length).toBeLessThanOrEqual(256);
   });
 
+  it('says which limit was reached when the agent named its model (K19)', async () => {
+    const { store, row, alerts, emitted, flush } = limited();
+    alerts.explain(row, 'No other account is signed in with capacity left for Fable.', 'Fable');
+    store.claim(row, 'no_target');
+    await flush();
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.content!.body).toMatch(
+      /^Fable limit reached\. Puddle did not move it to another account\. No other account is signed in with capacity left for Fable\./,
+    );
+  });
+
+  it('says which limit was reached when a move failed (K19)', async () => {
+    const { store, row, alerts, emitted, flush } = limited();
+    alerts.explain(row, 'The move failed.', 'Fable');
+    store.claim(row, 'switching', 2);
+    store.settle(row, 'failed');
+    await flush();
+    expect(emitted[0]!.content!.body).toBe('Fable limit reached. The move failed.');
+  });
+
   it('names a reason from the outcome alone after a restart lost the wording', async () => {
     const { store, row, emitted, flush } = limited();
     store.claim(row, 'blocked');

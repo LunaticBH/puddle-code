@@ -42,6 +42,7 @@ export const TRANSCRIPT_LIMITS = Object.freeze({
   markerDetailBytes: 16 * 1024,
   errorMessageBytes: 512,
   limitTypeChars: 64,
+  limitModelChars: 32,
   noticeTextBytes: 1024,
   typeChars: 64,
   parts: 64,
@@ -59,6 +60,16 @@ export type TranscriptCursor = z.infer<typeof transcriptCursorSchema>;
 
 const count = z.number().int().nonnegative();
 const nullableText = (max: number) => z.string().max(max).nullable();
+
+/**
+ * The model a usage limit was for, named for people by the agent's adapter
+ * ("Fable", protocol 28.71, K19): a plain name of letters, digits, spaces,
+ * dots, hyphens and underscores that starts with a letter or digit.
+ */
+export const limitModelSchema = z
+  .string()
+  .max(L.limitModelChars)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]*$/);
 
 /**
  * Fields every entry carries. `id` is the record's uuid, with `:<n>` when one
@@ -221,6 +232,12 @@ const errorEntrySchema = z.object({
   /** When a usage limit resets, as an ISO time. */
   resets_at: nullableText(L.timestampChars),
   limit_type: nullableText(L.limitTypeChars),
+  /**
+   * The model a usage limit was for, when the agent's text named one (28.71).
+   * Absent for an account-wide limit, one the adapter cannot place, any other
+   * error and from older hosts.
+   */
+  limit_model: limitModelSchema.optional(),
   retry: z
     .object({
       attempt: count.nullable(),
@@ -348,6 +365,8 @@ export const transcriptTailSchema = z.object({
       error: z.enum(['rate_limit', 'server_error', 'authentication_failed', 'other']),
       resets_at: nullableText(L.timestampChars),
       at: nullableText(L.timestampChars),
+      /** The error entry's `limit_model` (28.71), absent when it has none. */
+      limit_model: limitModelSchema.optional(),
     })
     .nullable(),
 });

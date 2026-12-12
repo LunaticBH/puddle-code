@@ -86,6 +86,34 @@ export function modelFamilyOf(
 }
 
 /**
+ * The family whose windows count for a limited session (K19): its stored
+ * model's, unless the limit names another model. That happens when the model
+ * was changed in the terminal, which Puddle does not see, so every window
+ * counts then (null). A limit that names no model, or one the adapter cannot
+ * place, changes nothing. A limit alone never names the family: without a
+ * stored model the switch runs the other account's own default.
+ */
+export function sessionFamily(
+  adapter: Pick<AgentAdapter, 'usageScopes'>,
+  model: string | null | undefined,
+  limitModel: string | null | undefined,
+): string | null {
+  const family = modelFamilyOf(adapter, model);
+  if (family === null) return null;
+  const named = modelFamilyOf(adapter, limitModel);
+  return named === null || named === family ? family : null;
+}
+
+/** A family's name for people ("Haiku"), or the family word itself when the adapter fails. */
+export function familyName(adapter: Pick<AgentAdapter, 'usageScopes'>, family: string): string {
+  try {
+    return adapter.usageScopes?.familyLabel(family) ?? family;
+  } catch {
+    return family;
+  }
+}
+
+/**
  * The windows that apply to a session of `family`: the windows of every model
  * and its family's own. With no family every window counts, and so does a
  * window whose scope the adapter cannot give, so an unknown key can only lower

@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it("declares protocol 28.70 for the switch's folder trust outlook", () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 70 });
+  it('declares protocol 28.71 for the model of a usage limit and continue capacity', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 71 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

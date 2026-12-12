@@ -100,9 +100,19 @@ export interface AutoContinueDeps {
   notice(event: NoticeEvent): void;
   /**
    * The wording of a refusal or failure for the held limit notification
-   * (`limit-alert.ts`), which is delivered once with it.
+   * (`limit-alert.ts`), which is delivered once with it, and the model the
+   * limit was for when its text named one (K19).
    */
-  explain?(row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>, detail: string): void;
+  explain?(
+    row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>,
+    detail: string,
+    limitModel: string | undefined,
+  ): void;
+  /**
+   * The model a limit was for, when the agent's text named it (K19,
+   * `limit-model.ts`). Read once per decision, bounded. Absent or failing: none.
+   */
+  limitModel?(sessionId: string, observedAt: string): Promise<string | null>;
   now?: () => number;
   pollMs?: number;
   /**
@@ -127,6 +137,8 @@ export class AutoContinue {
   private readonly wrapping = new Set<string>();
   /** Limits whose reads failed, logged once each. */
   private readonly unreadable = new Set<string>();
+  /** The model each limit named (K19), read once per limit however many passes it waits. */
+  private readonly limitModels = new Map<string, string | null>();
 
   constructor(private readonly deps: AutoContinueDeps) {
     deps.reconciler.on('changed', this.onChanged);
@@ -236,12 +248,14 @@ export class AutoContinue {
       return this.record(row, 'expired');
     // Claude may keep "wrapping up" after the limit text. Never cut that turn short.
     if (session.status !== 'waiting_input' && session.status !== 'exited') return 'waiting';
+    // Which model the limit was for, so every reason names it (K19).
+    const limitModel = (await this.readLimitModel(row)) ?? undefined;
+    const refuse = (outcome: AutoContinueOutcome, detail: string) =>
+      this.refuse(row, session, outcome, detail, limitModel);
 
     const template = continueTemplate(settings.autoContinueTemplate);
     if (continuePromptRefusal(template))
-      return this.refuse(
-        row,
-        session,
+      return refuse(
         'invalid_template',
         'The continue message starts with "-", which the agent could read as an option. Change it in Settings, Sessions.',
       );
@@ -249,41 +263,26 @@ export class AutoContinue {
     // whose agent starts through cmd.exe, say). No process table is read.
     const refusal = this.deps.continueRefusal?.(template, account.id) ?? null;
     if (refusal !== null)
-      return this.refuse(
-        row,
-        session,
-        'invalid_template',
-        `${refusal} Change it in Settings, Sessions.`,
-      );
+      return refuse('invalid_template', `${refusal} Change it in Settings, Sessions.`);
     if (this.deps.store.attemptsSince(session.id, new Date(now - SWITCH_INTERVAL_MS)) > 0)
-      return this.refuse(
-        row,
-        session,
+      return refuse(
         'guard_interval',
         'This session already moved to another account in the last 30 minutes.',
       );
     if (this.deps.store.attemptsSince(session.id, new Date(now - DAY_MS)) >= SWITCHES_PER_DAY)
-      return this.refuse(
-        row,
-        session,
-        'guard_daily',
-        `This session already moved ${SWITCHES_PER_DAY} times today.`,
-      );
+      return refuse('guard_daily', `This session already moved ${SWITCHES_PER_DAY} times today.`);
 
     let preflight: MigrationPreflight;
     try {
       preflight = await this.deps.preflight(session.id);
     } catch {
-      return this.refuse(
-        row,
-        session,
+      return refuse(
         'blocked',
         'Puddle could not check for background processes, so it did not switch.',
       );
     }
     if (preflight.busy && preflight.reason === null) return 'waiting';
-    if (preflightInterrupts(preflight))
-      return this.refuse(row, session, 'blocked', blocked(preflight));
+    if (preflightInterrupts(preflight)) return refuse('blocked', blocked(preflight));
 
     let selection: ContinueTargetSelection;
     try {
@@ -295,12 +294,13 @@ export class AutoContinue {
         folder: session.worktree_path,
         // The model the switch passes on: only its usage windows count (K19).
         ...(session.agent_model ? { model: session.agent_model } : {}),
+        // A limit that names another model leaves every window counting.
+        ...(limitModel ? { limitModel } : {}),
       });
     } catch {
       selection = { target: null, reason: 'no_eligible', candidates: [] };
     }
-    if (!selection.target)
-      return this.refuse(row, session, 'no_target', noTarget(selection.reason, selection.model));
+    if (!selection.target) return refuse('no_target', noTarget(selection.reason, selection.model));
 
     // The session may have moved on while the checks ran (a new turn clears its limit).
     if (this.closed || this.paused) return 'waiting';
@@ -317,7 +317,7 @@ export class AutoContinue {
         requireFolderTrust: true,
         // Nothing is tried again: the next limit decides afresh, under the guards.
         failed: () => {
-          this.deps.explain?.(row, 'The other account ended right after it started.');
+          this.deps.explain?.(row, 'The other account ended right after it started.', limitModel);
           this.deps.store.fail(row);
         },
       });
@@ -330,11 +330,28 @@ export class AutoContinue {
           : error instanceof ApiError
             ? error.message
             : 'The move failed.';
-      this.deps.explain?.(row, reason);
+      this.deps.explain?.(row, reason, limitModel);
       this.deps.store.settle(row, 'failed');
       this.notify(this.currentOr(session), 'Auto-continue could not move the session', reason);
     }
     return 'decided';
+  }
+
+  /** The model the limit named, or null: a failed or absent reader names none. */
+  private async readLimitModel(row: PendingAutoContinue): Promise<string | null> {
+    const known = this.limitModels.get(key(row));
+    if (known !== undefined) return known;
+    let model: string | null;
+    try {
+      model = (await this.deps.limitModel?.(row.sessionId, row.observedAt)) ?? null;
+    } catch {
+      model = null;
+    }
+    this.limitModels.set(key(row), model);
+    // Bounded: the oldest limits are long decided.
+    while (this.limitModels.size > KEPT_MODELS)
+      this.limitModels.delete(this.limitModels.keys().next().value!);
+    return model;
   }
 
   private record(row: PendingAutoContinue, outcome: AutoContinueOutcome): Decision {
@@ -347,11 +364,12 @@ export class AutoContinue {
     session: Session,
     outcome: AutoContinueOutcome,
     detail: string,
+    limitModel: string | undefined,
   ): Decision {
     // The claim comes first, so a restart never repeats the notice. The held
     // limit notification learns why in the same turn, before it can be read.
     if (this.deps.store.claim(row, outcome, null, new Date(this.now()))) {
-      this.deps.explain?.(row, detail);
+      this.deps.explain?.(row, detail, limitModel);
       this.notify(session, 'Auto-continue did not switch', detail);
     }
     return 'decided';
@@ -407,6 +425,9 @@ export class AutoContinue {
     this.timer = null;
   }
 }
+
+/** Limit models kept at once: far more than one pass decides. */
+const KEPT_MODELS = 256;
 
 const key = (row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>) =>
   `${row.runtimeId}\u0000${row.limitId}`;

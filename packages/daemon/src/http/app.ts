@@ -54,6 +54,7 @@ import { layoutRoutes } from './routes/layouts.js';
 import { latexRoutes } from './routes/execution/latex.js';
 import { scratchpadRoutes } from './routes/scratchpad.js';
 import { sessionRoutes } from './routes/sessions.js';
+import { continueCapacityRoutes } from './routes/continue-capacity.js';
 import { versionRoutes } from './routes/version.js';
 import { releaseNotesRoutes } from './routes/release-notes.js';
 import { worktreeRoutes } from './routes/worktrees/worktrees.js';
@@ -169,6 +170,15 @@ export function buildApp(deps: AppDeps): Hono {
     app.route('/api/scratchpad', scratchpadRoutes(api));
     app.route('/api/layouts', layoutRoutes(api));
     app.route('/api/sessions', sessionRoutes(api));
+    // The chat's limit banner (28.71): other accounts' capacity for the session's model.
+    // A stale usage reading refreshes in the background, announced as for the usage route.
+    app.route(
+      '/api/sessions',
+      continueCapacityRoutes({
+        ...api,
+        ...(gateway ? { usageRefreshed: (account) => gateway.accountChanged(account) } : {}),
+      }),
+    );
     app.route('/api/config', configRoutes(api));
     app.route('/api/compilation', compilationRoutes(api));
     if (api.notebooks) app.route('/api/notebooks', notebookRoutes(api.notebooks));

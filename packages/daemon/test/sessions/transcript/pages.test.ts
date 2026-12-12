@@ -682,6 +682,24 @@ describe('tail', () => {
     await t.write(file);
     expect((await page()).tail?.last_error).toBeNull();
   });
+
+  it('names the model of a usage limit in the tail when the agent named it (K19)', async () => {
+    const t = new ClaudeTranscriptBuilder();
+    t.user('hello');
+    t.assistant([textBlock("You've reached your Fable limit. /model to switch models.")], {
+      extra: { isApiErrorMessage: true, error: 'rate_limit' },
+    });
+    await t.write(file);
+    const tail = (await page()).tail;
+    expect(tail?.last_error).toMatchObject({ error: 'rate_limit', limit_model: 'Fable' });
+    expect(transcriptTailSchema.parse(tail).last_error?.limit_model).toBe('Fable');
+    t.user('again');
+    t.assistant([textBlock('Usage limit reached')], {
+      extra: { isApiErrorMessage: true, error: 'rate_limit' },
+    });
+    await t.write(file);
+    expect((await page()).tail?.last_error).not.toHaveProperty('limit_model');
+  });
 });
 
 describe('versions', () => {

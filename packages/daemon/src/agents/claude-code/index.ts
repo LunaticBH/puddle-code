@@ -165,6 +165,12 @@ import { claudeContentText } from './transcript/records.js';
  * `You're out of extra usage`. The spend, fast-mode and context limits are left
  * out: another account does not help with those.
  *
+ * Seen on a real account on 2026-12-12 (2.1.303, K19): a new session that ran
+ * the default Fable model was refused with "You've reached your Fable limit.
+ * /model to switch models." while the account's session window was 26% used.
+ * The same wording is assumed for the other model families. It names the model
+ * the limit is for, which `usage-scopes.ts` reads (`limitFamily`).
+ *
  * The `StopFailure` hook payload carries `error`, one of a fixed set that
  * includes `rate_limit`, and an optional `error_details` message. The turn hook
  * forwards `error_details || error` (`control.ts`), so `limitFailure` matches
@@ -174,7 +180,7 @@ import { claudeContentText } from './transcript/records.js';
 const CLAUDE_LIMIT_TEXT = [
   /usage limit reached/i,
   /out of extra usage/i,
-  /you['’]ve hit your (session|weekly|opus|sonnet) limit/i,
+  /you['’]ve (?:hit|reached) your (?:session|weekly|fable|opus|sonnet|haiku) limit/i,
 ];
 
 export const claudeCode: AgentAdapter = {

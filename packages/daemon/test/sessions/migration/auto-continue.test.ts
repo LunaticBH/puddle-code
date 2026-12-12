@@ -615,6 +615,48 @@ describe('auto-continue target selection per model', () => {
     expect(haiku.target).toMatchObject({ account_id: b.id, remaining_percentage: 50 });
     expect(outcome(unknown, b)?.outcome).toBe('recently_limited');
   });
+
+  it('counts the model a limit names when it agrees with the stored model (K19)', async () => {
+    const p = profile();
+    const a = account(p, 'a', { usage: A });
+    const b = account(p, 'b', { usage: B });
+
+    const result = await selectContinueTarget(deps(), a.id, {
+      model: 'haiku',
+      limitModel: 'Haiku',
+    });
+
+    expect(result.target).toMatchObject({ account_id: b.id, remaining_percentage: 74 });
+    expect(result.model).toBe('Haiku');
+  });
+
+  it('counts every window when the limit names another model than the stored one', async () => {
+    // The model was changed in the terminal, which Puddle does not see: fail closed.
+    const p = profile();
+    const a = account(p, 'a', { usage: A });
+    const b = account(p, 'b', { usage: B });
+
+    const result = await selectContinueTarget(deps(), a.id, {
+      model: 'haiku',
+      limitModel: 'Fable',
+    });
+
+    expect(outcome(result, b)).toMatchObject({ outcome: 'exhausted', remaining_percentage: 0 });
+    expect(result.model).toBeUndefined();
+  });
+
+  it('counts every window when only the limit names a model', async () => {
+    // Without a stored model the switch runs the other account's own default.
+    const p = profile();
+    const a = account(p, 'a', { usage: A });
+    const b = account(p, 'b', { usage: B });
+
+    for (const limitModel of ['Fable', 'Haiku']) {
+      const result = await selectContinueTarget(deps(), a.id, { limitModel });
+      expect(outcome(result, b)).toMatchObject({ outcome: 'exhausted' });
+      expect(result.model).toBeUndefined();
+    }
+  });
 });
 
 /**

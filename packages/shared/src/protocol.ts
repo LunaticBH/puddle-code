@@ -439,7 +439,9 @@
 // record is a tool call with no result. No shape changes.
 // 28.70: optional `account_id` query on the migration preflight and optional `folder_trust` in
 // its reply, sent only for a named target: whether the agent there asks to trust the folder.
-export const PROTOCOL_VERSION = { major: 28, minor: 70 } as const;
+// 28.71: optional `limit_model` on transcript error entries and the tail's `last_error`, and the
+// local/SSH `GET /api/sessions/:id/continue-capacity`: other accounts' capacity for the model.
+export const PROTOCOL_VERSION = { major: 28, minor: 71 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

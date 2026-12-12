@@ -6,8 +6,9 @@ import {
   errorKind,
   freshLiveWindows,
   liveLoginCheck,
+  familyName,
   mapBounded,
-  modelFamilyOf,
+  sessionFamily,
   windowsFor,
   type WindowFilter,
 } from '../../agents/accounts/account-checks.js';
@@ -35,7 +36,8 @@ import type { PuddlePaths } from '../../paths.js';
  * for the family of the session's stored model, which is the model the switch
  * passes to the other account. A session without a stored model runs each
  * account's own default, which Puddle cannot read, so every window counts for
- * it, as for a model or a window the adapter cannot place. The recent limit
+ * it, as for a model or a window the adapter cannot place, and when the limit
+ * names another model than the stored one (`sessionFamily`). The recent limit
  * rule reads the same windows.
  *
  * The login check and the capacity rule are shared with the profile parity
@@ -139,6 +141,8 @@ export interface ContinueTargetOptions {
    * Only windows that apply to its family count. Absent or null: every window.
    */
   model?: AgentModel | null;
+  /** The model the limit's text named ("Fable"), when it named one. */
+  limitModel?: string | null;
 }
 
 export async function selectContinueTarget(
@@ -153,9 +157,9 @@ export async function selectContinueTarget(
   if (others.length === 0) return { target: null, reason: 'no_candidates', candidates: [] };
   const adapter = deps.adapters.get(source.agent_type);
   if (!isBinaryAvailable(adapter)) return { target: null, reason: 'not_installed', candidates: [] };
-  const family = modelFamilyOf(adapter, options.model);
+  const family = sessionFamily(adapter, options.model, options.limitModel);
   const applies = windowsFor(adapter, family);
-  const model = family === null ? {} : { model: familyLabel(adapter, family) };
+  const model = family === null ? {} : { model: familyName(adapter, family) };
 
   const now = deps.now?.() ?? Date.now();
   const recentlyLimited = deps.limits.accountsLimitedSince(
@@ -232,14 +236,6 @@ export async function selectContinueTarget(
   }
   best.outcome = 'selected';
   return { target: best, reason: 'selected', candidates, ...model };
-}
-
-function familyLabel(adapter: AgentAdapter, family: string): string {
-  try {
-    return adapter.usageScopes!.familyLabel(family);
-  } catch {
-    return family;
-  }
 }
 
 function folderTrustAsks(

@@ -74,8 +74,16 @@ const NOW: LimitAlert = Object.freeze({ kind: 'now' });
 const HOLD: LimitAlert = Object.freeze({ kind: 'hold' });
 const DROP: LimitAlert = Object.freeze({ kind: 'drop' });
 
-const REFUSED = 'Usage limit reached. Puddle did not move it to another account.';
-const FAILED = 'Usage limit reached. The move to another account did not work.';
+const LIMIT = 'Usage limit reached.';
+const REFUSED = 'Puddle did not move it to another account.';
+const FAILED = 'The move to another account did not work.';
+
+/** Why a limit was not moved, and which limit it was when its text named a model (K19). */
+interface Reason {
+  detail: string;
+  /** "Fable limit reached.", or the plain wording. */
+  lead: string;
+}
 
 interface Held {
   runtimeId: string;
@@ -85,14 +93,18 @@ interface Held {
 }
 
 export class LimitAlerts {
-  private readonly reasons = new Map<string, string>();
+  private readonly reasons = new Map<string, Reason>();
   private readonly held = new Map<string, Held>();
 
   constructor(private readonly deps: LimitAlertDeps) {}
 
-  /** The wording of a refusal or failure, from automatic continue or the switch watch. */
-  explain(row: { runtimeId: string; limitId: string }, detail: string): void {
-    remember(this.reasons, keyOf(row), detail);
+  /**
+   * The wording of a refusal or failure, from automatic continue or the switch
+   * watch, and the model the limit was for when its text named one (K19).
+   */
+  explain(row: { runtimeId: string; limitId: string }, detail: string, limitModel?: string): void {
+    const lead = limitModel ? `${limitModel} limit reached.` : LIMIT;
+    remember(this.reasons, keyOf(row), { detail, lead });
     // The decision is recorded right after, in the same turn: the notifier's
     // pass starts later and reads it.
     if (this.held.has(keyOf(row))) this.deps.wake?.();
@@ -216,13 +228,19 @@ export class LimitAlerts {
           ? HOLD
           : DROP;
       case 'failed':
-        return { kind: 'reason', body: reason ? `Usage limit reached. ${reason}` : FAILED };
+        return {
+          kind: 'reason',
+          body: reason ? `${reason.lead} ${reason.detail}` : `${LIMIT} ${FAILED}`,
+        };
       case 'invalid_template':
       case 'guard_interval':
       case 'guard_daily':
       case 'blocked':
       case 'no_target':
-        return { kind: 'reason', body: reason ? `${REFUSED} ${reason}` : REFUSED };
+        return {
+          kind: 'reason',
+          body: reason ? `${reason.lead} ${REFUSED} ${reason.detail}` : `${LIMIT} ${REFUSED}`,
+        };
       case 'disabled':
       case 'expired':
         return NOW;

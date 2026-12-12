@@ -201,6 +201,39 @@ describe('transcript tail', () => {
   });
 });
 
+describe('the model of a usage limit (protocol 28.71)', () => {
+  const lastError = {
+    error: 'rate_limit',
+    resets_at: null,
+    at: '2026-12-11T10:00:00.000Z',
+    limit_model: 'Fable',
+  };
+
+  it('keeps the model on an error entry and on the tail', () => {
+    const entry = { ...fixtures.error, limit_model: 'Fable' };
+    expect(transcriptEntrySchema.parse(entry)).toMatchObject({ limit_model: 'Fable' });
+    expect(transcriptEntrySchema.parse(fixtures.error)).not.toHaveProperty('limit_model');
+    const tail = { last_kind: 'error', last_at: null, open_tools: [], last_error: lastError };
+    expect(transcriptTailSchema.parse(tail).last_error).toEqual(lastError);
+  });
+
+  it('refuses a model name that is empty, too long or not a plain name', () => {
+    for (const limit_model of ['', 'F'.repeat(TRANSCRIPT_LIMITS.limitModelChars + 1), 'a<b>'])
+      expect(transcriptEntrySchema.safeParse({ ...fixtures.error, limit_model }).success).toBe(
+        false,
+      );
+  });
+
+  it('is stripped by the tail shape an older client has', () => {
+    const older = transcriptTailSchema.shape.last_error.unwrap().omit({ limit_model: true });
+    expect(older.parse(lastError)).toEqual({
+      error: 'rate_limit',
+      resets_at: null,
+      at: '2026-12-11T10:00:00.000Z',
+    });
+  });
+});
+
 describe('transcript page (protocol 28.45)', () => {
   const page = {
     agent_session_ref: '00000000-0000-4000-8000-0000000000c5',

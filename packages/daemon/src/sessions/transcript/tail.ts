@@ -47,7 +47,13 @@ export function computeTail(records: readonly (readonly TranscriptEntry[])[]): T
       open.unshift({ tool_id: entry.tool_id, name: entry.name, at: entry.at });
     } else if (entry.kind === 'message' && entry.role === 'assistant') replied = true;
     else if (entry.kind === 'error' && !replied && lastError === null) {
-      lastError = { error: entry.error, resets_at: entry.resets_at, at: entry.at };
+      lastError = {
+        error: entry.error,
+        resets_at: entry.resets_at,
+        at: entry.at,
+        // The model a usage limit was for (28.71), as the adapter named it.
+        ...(entry.limit_model === undefined ? {} : { limit_model: entry.limit_model }),
+      };
     }
   }
   return {

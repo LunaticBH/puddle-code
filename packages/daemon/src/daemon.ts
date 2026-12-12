@@ -109,6 +109,7 @@ import { AutoContinue } from './sessions/migration/auto-continue.js';
 import { LimitAlerts } from './sessions/migration/limit-alert.js';
 import { transcriptLastTurn } from './sessions/migration/last-turn.js';
 import { transcriptActivity } from './sessions/migration/activity.js';
+import { transcriptLimitModel } from './sessions/migration/limit-model.js';
 import { selectContinueTarget } from './sessions/migration/target.js';
 import { folderTrustOutlook } from './sessions/migration/folder-trust.js';
 import { RuntimeServiceCleanup } from './runtime/lifecycle/service-cleanup.js';
@@ -918,7 +919,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       migrate: (id, target, authorised, options) =>
         service.migrate(id, target, authorised, options),
       notice: (event) => service.emit('notice', event),
-      explain: (row, detail) => limitAlerts.explain(row, detail),
+      explain: (row, detail, limitModel) => limitAlerts.explain(row, detail, limitModel),
+      // The model a limit was for, from its transcript error (K19): read once per limit.
+      limitModel: transcriptLimitModel(transcripts),
       // Windows: what the agent's resume launch would refuse, so automatic
       // continue never stops a session it then cannot start on the target.
       ...(process.platform === 'win32'

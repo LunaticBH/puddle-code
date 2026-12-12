@@ -2,6 +2,7 @@ import { TRANSCRIPT_LIMITS, type TranscriptEntry } from '@puddle/shared';
 import { Cut } from '../../../sessions/transcript/bounded-json.js';
 import type { TranscriptLine } from '../../../sessions/transcript/lines.js';
 import { sortedKeyJson } from '../sorted-key-sha256.js';
+import { claudeUsageScopes } from '../usage-scopes.js';
 import { createHash } from 'node:crypto';
 import {
   amount,
@@ -608,13 +609,18 @@ function apiErrorRow(record: JsonObject, message: JsonObject): Body {
   const quota = isObject(record.quotaLimits) ? record.quotaLimits : {};
   const kind =
     typeof record.error === 'string' && ERROR_KINDS.has(record.error) ? record.error : 'other';
+  const message_head = text?.text ? headBytes(text.text, L.errorMessageBytes) : null;
+  // "You've reached your Fable limit" names the model the limit is for (K19).
+  const family =
+    kind === 'rate_limit' && message_head ? claudeUsageScopes.limitFamily(message_head) : null;
   return {
     kind: 'error',
     error: kind as 'rate_limit' | 'server_error' | 'authentication_failed' | 'other',
     status: integer(record.apiErrorStatus),
-    message_head: text?.text ? headBytes(text.text, L.errorMessageBytes) : null,
+    message_head,
     resets_at: resetTime(quota.resetsAt),
     limit_type: label(quota.rateLimitType, L.limitTypeChars),
+    ...(family === null ? {} : { limit_model: claudeUsageScopes.familyLabel(family) }),
     retry: null,
   };
 }
