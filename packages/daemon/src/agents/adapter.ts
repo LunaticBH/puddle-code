@@ -102,6 +102,25 @@ export interface FolderTrustHooks {
   ): FolderTrustCarry;
 }
 
+/**
+ * Usage windows and limits that apply to one model family only (K19). A family
+ * is an opaque word the adapter gives: the core only compares them, so it
+ * learns no model, window or limit text. Every answer may be null, which the
+ * core reads as "applies to every model": an unknown window key counts for
+ * every session, and a model or limit text the adapter cannot place leaves
+ * every window counting, as for an agent without this hook.
+ */
+export interface UsageScopes {
+  /** The family of a model name, an alias or the family's own name, or null. */
+  modelFamily(model: string): string | null;
+  /** The family one usage window applies to, or null for a window of every model. */
+  windowFamily(key: string): string | null;
+  /** The family a usage limit's text names, or null for a limit of the whole account. */
+  limitFamily(text: string): string | null;
+  /** The family's name for people ("Fable"). */
+  familyLabel(family: string): string;
+}
+
 export interface LiveRateLimits {
   /** ISO time the agent last wrote the report, not when it last heard from its API. */
   captured_at: string;
@@ -671,6 +690,11 @@ export interface AgentAdapter {
    * starting a process. Credential-free; null when no usable report exists.
    */
   liveRateLimits?(account: Account): LiveRateLimits | null;
+  /**
+   * Which of those windows, and which usage limits, apply to one model only
+   * (K19). Absent → every window and every limit applies to every model.
+   */
+  usageScopes?: UsageScopes;
   /**
    * Idempotent config-dir upkeep run once per account at boot — brings older
    * accounts up to date with setup that newer versions seed at create time

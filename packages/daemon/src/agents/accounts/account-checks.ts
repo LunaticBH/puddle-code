@@ -11,7 +11,8 @@ import type {
  * (`sessions/migration/target.ts`) and the profile parity check
  * (`accounts/parity.ts`), so both read login and capacity the same way.
  * Callers apply the account's transcript retention floor before any check that
- * starts the agent (SPEC §5).
+ * starts the agent (SPEC §5). Target selection counts the windows of the
+ * session's model (K19). Parity has no session, so every window counts there.
  */
 
 /** A live report older than this is not used. */
@@ -53,26 +54,78 @@ export function freshLiveWindows(
 }
 
 export interface Capacity {
-  /** The largest used percentage across every known window. */
+  /** The largest used percentage across every window that counts. */
   maxUsed: number;
   /** The smallest remaining percentage, `100 - maxUsed`, never below 0. */
   remaining: number;
   source: 'live_report' | 'usage' | 'both';
 }
 
+/** Which windows count, by key (K19). */
+export type WindowFilter = (key: string) => boolean;
+
+/** Every window counts: no session, or a session whose model cannot be read. */
+export const EVERY_WINDOW: WindowFilter = () => true;
+
 /**
- * Every window from both sources counts, so the lower capacity wins: a fresh
- * live report says only when the helper last ran, not when the agent last
- * heard from its API. Null when no window is known.
+ * The family of the model a session runs, from its stored choice: the model
+ * a switch passes to the other account. Null without a choice (the account's
+ * own default, which Puddle cannot read), for a name the adapter cannot place
+ * and for an adapter without usage scopes.
+ */
+export function modelFamilyOf(
+  adapter: Pick<AgentAdapter, 'usageScopes'>,
+  model: string | null | undefined,
+): string | null {
+  if (!model || !adapter.usageScopes) return null;
+  try {
+    return adapter.usageScopes.modelFamily(model);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The windows that apply to a session of `family`: the windows of every model
+ * and its family's own. With no family every window counts, and so does a
+ * window whose scope the adapter cannot give, so an unknown key can only lower
+ * the capacity, never raise it.
+ */
+export function windowsFor(
+  adapter: Pick<AgentAdapter, 'usageScopes'>,
+  family: string | null,
+): WindowFilter {
+  const scopes = adapter.usageScopes;
+  if (family === null || !scopes) return EVERY_WINDOW;
+  return (key) => {
+    let scope: string | null;
+    try {
+      scope = scopes.windowFamily(key);
+    } catch {
+      return true;
+    }
+    return scope === null || scope === family;
+  };
+}
+
+/**
+ * Every window from both sources that `applies` keeps counts, so the lower
+ * capacity wins: a fresh live report says only when the helper last ran, not
+ * when the agent last heard from its API. Null when no such window is known.
  */
 export function capacityOf(
   live: readonly LiveRateLimitWindow[] | null,
   probed: readonly SubscriptionUsageWindow[] | null,
+  applies: WindowFilter = EVERY_WINDOW,
 ): Capacity | null {
-  const used = [...(live ?? []), ...(probed ?? [])].map((window) => window.used_percentage);
+  const counted = {
+    live: (live ?? []).filter((window) => applies(window.key)),
+    probed: (probed ?? []).filter((window) => applies(window.key)),
+  };
+  const used = [...counted.live, ...counted.probed].map((window) => window.used_percentage);
   if (used.length === 0) return null;
   const maxUsed = Math.max(...used);
-  const source = live?.length ? (probed?.length ? 'both' : 'live_report') : 'usage';
+  const source = counted.live.length ? (counted.probed.length ? 'both' : 'live_report') : 'usage';
   return { maxUsed, remaining: Math.max(0, 100 - maxUsed), source };
 }
 

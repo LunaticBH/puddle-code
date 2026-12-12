@@ -393,6 +393,46 @@ describe('auto-continue coordinator', () => {
     expect(f.notices[0]!.detail).toMatch(/No other account is signed in with capacity left/);
   });
 
+  it('asks for a target with capacity for the stored model, the one the switch passes on (K19)', async () => {
+    const f = setup();
+    f.sessions.setLaunchOptions(f.session.id, { model: 'haiku', effort: null });
+    f.limit();
+    await f.start().flush();
+    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id, {
+      skipPermissions: false,
+      folder: f.session.worktree_path,
+      model: 'haiku',
+    });
+    expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the model when no account has capacity left for it (K19)', async () => {
+    const f = setup();
+    f.sessions.setLaunchOptions(f.session.id, { model: 'fable', effort: null });
+    const limit = f.limit();
+    f.deps.selectTarget.mockResolvedValue({
+      target: null,
+      reason: 'no_eligible',
+      model: 'Fable',
+      candidates: [
+        {
+          account_id: f.target.id,
+          outcome: 'exhausted',
+          remaining_percentage: 0,
+          usage_source: 'usage',
+        },
+      ],
+    });
+    const explain = vi.fn();
+    const coordinator = f.start({ explain });
+    await coordinator.flush();
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('no_target');
+    expect(explain.mock.calls[0]![1]).toBe(
+      'No other account is signed in with capacity left for Fable.',
+    );
+  });
+
   it('asks for a target without prompts when the session runs without them (K12)', async () => {
     const f = setup();
     f.sessions.setSkipPermissions(f.session.id, true);

@@ -293,12 +293,14 @@ export class AutoContinue {
         skipPermissions: session.skip_permissions,
         // Nobody is there to answer the agent's folder trust question.
         folder: session.worktree_path,
+        // The model the switch passes on: only its usage windows count (K19).
+        ...(session.agent_model ? { model: session.agent_model } : {}),
       });
     } catch {
       selection = { target: null, reason: 'no_eligible', candidates: [] };
     }
     if (!selection.target)
-      return this.refuse(row, session, 'no_target', noTarget(selection.reason));
+      return this.refuse(row, session, 'no_target', noTarget(selection.reason, selection.model));
 
     // The session may have moved on while the checks ran (a new turn clears its limit).
     if (this.closed || this.paused) return 'waiting';
@@ -422,19 +424,21 @@ function blocked(preflight: MigrationPreflight): string {
   return `${count} background ${count === 1 ? 'command is' : 'commands are'} still running. Switching would end ${count === 1 ? 'it' : 'them'}.`;
 }
 
-function noTarget(reason: ContinueTargetSelection['reason']): string {
+/** `model` names the family whose windows counted (K19), absent when every window did. */
+function noTarget(reason: ContinueTargetSelection['reason'], model?: string): string {
+  const capacity = model ? `capacity left for ${model}` : 'capacity left';
   switch (reason) {
     case 'not_installed':
       return 'The agent is not installed on this host.';
     case 'no_candidates':
       return 'The profile has no other account of this agent.';
     case 'no_unattended':
-      return 'This session runs without permission prompts, and no other account that does is signed in with capacity left.';
+      return `This session runs without permission prompts, and no other account that does is signed in with ${capacity}.`;
     case 'no_trusted':
       return 'Every other account would ask whether to trust this folder, and nobody is there to answer.';
     case 'no_trusted_capacity':
-      return 'No other account is signed in with capacity left and already trusts this folder, and nobody is there to answer its question.';
+      return `No other account is signed in with ${capacity} and already trusts this folder, and nobody is there to answer its question.`;
     default:
-      return 'No other account is signed in with capacity left.';
+      return `No other account is signed in with ${capacity}.`;
   }
 }

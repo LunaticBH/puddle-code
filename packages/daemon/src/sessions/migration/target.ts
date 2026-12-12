@@ -1,4 +1,4 @@
-import type { Account } from '@puddle/shared';
+import type { Account, AgentModel } from '@puddle/shared';
 import type { AgentAdapter } from '../../agents/adapter.js';
 import {
   CHECK_CONCURRENCY,
@@ -7,6 +7,9 @@ import {
   freshLiveWindows,
   liveLoginCheck,
   mapBounded,
+  modelFamilyOf,
+  windowsFor,
+  type WindowFilter,
 } from '../../agents/accounts/account-checks.js';
 import { isBinaryAvailable } from '../../agents/binary.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
@@ -23,9 +26,17 @@ import type { PuddlePaths } from '../../paths.js';
  * account of the same profile and agent a limited session should continue on.
  *
  * A candidate needs a live login check and known usage. Its capacity is the
- * smallest remaining percentage across every window known for it, and the
- * candidate whose smallest value is largest wins. Unknown usage is excluded,
- * so the answer fails closed: no target rather than a guess.
+ * smallest remaining percentage across the windows known for it that apply to
+ * the session's model, and the candidate whose smallest value is largest wins.
+ * Unknown usage is excluded, so the answer fails closed: no target rather than
+ * a guess.
+ *
+ * Which windows apply (K19): those of every model, and those the adapter names
+ * for the family of the session's stored model, which is the model the switch
+ * passes to the other account. A session without a stored model runs each
+ * account's own default, which Puddle cannot read, so every window counts for
+ * it, as for a model or a window the adapter cannot place. The recent limit
+ * rule reads the same windows.
  *
  * The login check and the capacity rule are shared with the profile parity
  * check (`agents/accounts/account-checks.ts`). The login check ignores API
@@ -49,7 +60,7 @@ import type { PuddlePaths } from '../../paths.js';
 export { SNAPSHOT_FRESH_MS } from '../../agents/accounts/account-checks.js';
 /** An account that recorded a limit this recently is not a target... */
 export const RECENT_LIMIT_MS = 60 * 60_000;
-/** ...unless every known window now reads below this percentage used. */
+/** ...unless every known window of the session's model now reads below this percentage used. */
 export const RECENT_LIMIT_MAX_USED = 90;
 
 export type ContinueCandidateOutcome =
@@ -89,6 +100,11 @@ export interface ContinueTargetSelection {
     | 'no_trusted_capacity';
   /** Every other account of the profile and agent, in account order. */
   candidates: ContinueCandidate[];
+  /**
+   * The model family whose windows counted, as a name for people ("Haiku").
+   * Absent when every window counted.
+   */
+  model?: string;
 }
 
 export interface ContinueTargetDeps {
@@ -118,6 +134,11 @@ export interface ContinueTargetOptions {
    * with nobody there. A question that cannot be read counts as asked.
    */
   folder?: string;
+  /**
+   * The limited session's stored model (K19), the one a switch passes on.
+   * Only windows that apply to its family count. Absent or null: every window.
+   */
+  model?: AgentModel | null;
 }
 
 export async function selectContinueTarget(
@@ -132,6 +153,9 @@ export async function selectContinueTarget(
   if (others.length === 0) return { target: null, reason: 'no_candidates', candidates: [] };
   const adapter = deps.adapters.get(source.agent_type);
   if (!isBinaryAvailable(adapter)) return { target: null, reason: 'not_installed', candidates: [] };
+  const family = modelFamilyOf(adapter, options.model);
+  const applies = windowsFor(adapter, family);
+  const model = family === null ? {} : { model: familyLabel(adapter, family) };
 
   const now = deps.now?.() ?? Date.now();
   const recentlyLimited = deps.limits.accountsLimitedSince(
@@ -166,6 +190,7 @@ export async function selectContinueTarget(
         now,
         recentlyLimited: recentlyLimited.has(account.id),
         retentionDays: settings.transcriptRetentionDays,
+        applies,
       });
     } catch (error) {
       // Adapter hooks may throw. That candidate fails closed and the others
@@ -202,10 +227,19 @@ export async function selectContinueTarget(
             ? 'no_trusted'
             : 'no_trusted_capacity',
       candidates,
+      ...model,
     };
   }
   best.outcome = 'selected';
-  return { target: best, reason: 'selected', candidates };
+  return { target: best, reason: 'selected', candidates, ...model };
+}
+
+function familyLabel(adapter: AgentAdapter, family: string): string {
+  try {
+    return adapter.usageScopes!.familyLabel(family);
+  } catch {
+    return family;
+  }
 }
 
 function folderTrustAsks(
@@ -225,7 +259,13 @@ async function evaluate(
   deps: ContinueTargetDeps,
   adapter: AgentAdapter,
   account: Account,
-  context: { now: number; recentlyLimited: boolean; retentionDays: number },
+  context: {
+    now: number;
+    recentlyLimited: boolean;
+    retentionDays: number;
+    /** The windows that apply to the session's model (K19). */
+    applies: WindowFilter;
+  },
 ): Promise<ContinueCandidate> {
   const result = (
     outcome: ContinueCandidateOutcome,
@@ -247,7 +287,7 @@ async function evaluate(
 
   const live = freshLiveWindows(adapter.liveRateLimits?.(account) ?? null, context.now);
   const probed = (await adapter.subscriptionUsage?.(account)) ?? null;
-  const capacity = capacityOf(live, probed);
+  const capacity = capacityOf(live, probed, context.applies);
   if (!capacity) return result('usage_unknown');
   const { remaining, maxUsed, source } = capacity;
   if (remaining <= 0) return result('exhausted', remaining, source);

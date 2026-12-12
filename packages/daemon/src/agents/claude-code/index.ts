@@ -38,6 +38,7 @@ import { CLAUDE_CONNECTORS_URL, listClaudeConnectors } from './connectors.js';
 import { applyClaudeRetentionFloor, readClaudeRetention } from './retention.js';
 import { materialiseSettingsLink } from './settings-link.js';
 import { installStatusLine, readLiveRateLimits, readLiveUsage } from './statusline.js';
+import { claudeUsageScopes } from './usage-scopes.js';
 import {
   clearSubscriptionUsage,
   fetchSubscriptionUsage,
@@ -441,6 +442,9 @@ export const claudeCode: AgentAdapter = {
     });
     return { captured_at: limits.captured_at, windows };
   },
+
+  // Which windows and limits hold one model only (K19, seen on 2.1.303): usage-scopes.ts.
+  usageScopes: claudeUsageScopes,
 
   reconcileConfigDir(account) {
     // Bring pre-existing accounts up to the current setup (idempotent, and

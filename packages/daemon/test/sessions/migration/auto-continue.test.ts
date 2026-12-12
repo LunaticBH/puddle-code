@@ -509,6 +509,115 @@ describe('auto-continue target selection', () => {
 });
 
 /**
+ * K19: a limit on one model is not a limit on the account. The windows are the
+ * ones the usage route showed for the two real accounts on 2026-12-12: `b` had
+ * "session 26%" and "week (Fable) 100%", `a` had "week (all models) 99%" and
+ * "week (Fable) 83%". A Fable window counts only for a session that runs Fable.
+ */
+describe('auto-continue target selection per model', () => {
+  const B = ['Current session: 26% used', 'Current week (Fable): 100% used'];
+  const A = ['Current week (all models): 99% used', 'Current week (Fable): 83% used'];
+  const outcome = (result: Awaited<ReturnType<typeof selectContinueTarget>>, candidate: Account) =>
+    result.candidates.find((c) => c.account_id === candidate.id);
+
+  it('takes b for a Haiku session that b can still run', async () => {
+    const p = profile();
+    const a = account(p, 'a', { usage: A });
+    const b = account(p, 'b', { usage: B });
+
+    const result = await selectContinueTarget(deps(), a.id, { model: 'haiku' });
+
+    expect(result.target).toMatchObject({
+      account_id: b.id,
+      outcome: 'selected',
+      remaining_percentage: 74,
+    });
+    expect(result.model).toBe('Haiku');
+  });
+
+  it('reads b as exhausted for a Fable session', async () => {
+    const p = profile();
+    const a = account(p, 'a', { usage: A });
+    const b = account(p, 'b', { usage: B });
+
+    const result = await selectContinueTarget(deps(), a.id, { model: 'fable' });
+
+    expect(result.target).toBeNull();
+    expect(result.reason).toBe('no_eligible');
+    expect(outcome(result, b)).toMatchObject({ outcome: 'exhausted', remaining_percentage: 0 });
+    expect(result.model).toBe('Fable');
+  });
+
+  it('takes a with 1% left for a Haiku session and for a Fable session', async () => {
+    const p = profile();
+    const b = account(p, 'b', { usage: B });
+    const a = account(p, 'a', { usage: A });
+
+    for (const model of ['haiku', 'claude-fable-5-2']) {
+      const result = await selectContinueTarget(deps(), b.id, { model });
+      expect(result.target).toMatchObject({ account_id: a.id, remaining_percentage: 1 });
+    }
+  });
+
+  it('counts every window for a session whose model is not known', async () => {
+    const p = profile();
+    const a = account(p, 'a', { usage: A });
+    const b = account(p, 'b', { usage: B });
+
+    for (const options of [{}, { model: null }, { model: 'opusplan' }]) {
+      const result = await selectContinueTarget(deps(), a.id, options);
+      expect(outcome(result, b)).toMatchObject({ outcome: 'exhausted', remaining_percentage: 0 });
+      expect(result.model).toBeUndefined();
+    }
+  });
+
+  it('counts a window it cannot place for every model', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const odd = account(p, 'odd', {
+      usage: ['Current session: 10% used', 'Current week (Opus & Fable): 100% used'],
+    });
+
+    const result = await selectContinueTarget(deps(), source.id, { model: 'haiku' });
+
+    expect(outcome(result, odd)).toMatchObject({ outcome: 'exhausted', remaining_percentage: 0 });
+  });
+
+  it('knows no usage for a model when no window that applies to it is known', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const only = account(p, 'only', { usage: ['Current week (Fable): 20% used'] });
+
+    const result = await selectContinueTarget(deps(), source.id, { model: 'haiku' });
+
+    expect(outcome(result, only)).toMatchObject({
+      outcome: 'usage_unknown',
+      remaining_percentage: null,
+    });
+  });
+
+  it('applies the recent limit rule to the windows of the session model only', async () => {
+    const p = profile();
+    const source = account(p, 'source');
+    const b = account(p, 'b', {
+      usage: ['Current session: 50% used', 'Current week (Fable): 95% used'],
+    });
+    recordLimit(p, b, 20 * MINUTE);
+
+    const fable = await selectContinueTarget(deps(), source.id, { model: 'fable' });
+    const haiku = await selectContinueTarget(deps(), source.id, { model: 'haiku' });
+    const unknown = await selectContinueTarget(deps(), source.id);
+
+    expect(outcome(fable, b)).toMatchObject({
+      outcome: 'recently_limited',
+      remaining_percentage: 5,
+    });
+    expect(haiku.target).toMatchObject({ account_id: b.id, remaining_percentage: 50 });
+    expect(outcome(unknown, b)?.outcome).toBe('recently_limited');
+  });
+});
+
+/**
  * K12: a session that runs without permission prompts continues only on an
  * account that would run it the same way, or the continued turn stalls at the
  * first prompt with nobody there to answer it.
