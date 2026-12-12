@@ -109,16 +109,21 @@ try {
     await call('theme', theme);
     await shot(page, `chat-states-limit-model-desktop-${theme}`);
   }
-  // An unknown capacity says nothing, and a failed read offers nothing.
+  // An unknown capacity says nothing.
   await call('capacity', { 3: null, 4: null });
   await limit.filter({ hasNotText: 'No other account' }).waitFor();
   assert.equal(await action.count(), 0);
+  // A failed read offers nothing: it withdraws the offer an earlier answer made, which the
+  // host no longer stands behind (K19 review: the failure itself is awaited, not a fixed time).
+  await call('capacity', null);
+  await action.waitFor();
   const asked = (await call('capacityRequests')).length;
   await call('capacity', 'fail');
-  await page.waitForFunction((n) => window.chatFixture.capacityRequests().length > n, asked);
-  await page.waitForTimeout(300);
-  assert.equal(await action.count(), 0, 'A failed read offers nothing');
+  await action.waitFor({ state: 'detached' });
+  assert.ok((await call('capacityRequests')).length > asked, 'The failed read was sent');
+  assert.equal(await limit.locator('[data-chat-limit-reserve]').count(), 0);
   assert.match((await text.textContent()).trim(), /^Fable limit reached on Work\. It resets/);
+  assert.doesNotMatch((await text.textContent()).trim(), /No other account/);
   await call('capacity', null);
   await action.waitFor();
   await call('tail', { limit: { resetsInMinutes: 90 } });
@@ -264,6 +269,34 @@ try {
   await phoneBanner.filter({ hasText: 'No other account has capacity left.' }).waitFor();
   assert.equal(await phoneAction.count(), 0);
   assert.equal((await phoneBanner.boundingBox()).height, phoneHeight, 'One height on a phone');
+  // The same with a model's longer words (K19 review): while the host answers, with the offer,
+  // and with none left for that model. A reset 30 hours away is always on another day, the
+  // longer wording ("It resets on 14 Dec at 09:05."), whatever the time of the run.
+  const phoneReserve = phone.page.locator('[data-chat-limit-reserve]');
+  await phone.call('capacity', 'hold');
+  await phone.call('tail', { limit: { resetsInMinutes: 30 * 60, model: 'Fable' } });
+  await phoneBanner.filter({ hasText: /^Fable limit reached on Work\. It resets/ }).waitFor();
+  await phoneReserve.waitFor({ state: 'attached' });
+  const pending = (await phoneBanner.boundingBox()).height;
+  await phone.call('capacity', null);
+  await phoneAction.waitFor();
+  const offered = (await phoneBanner.boundingBox()).height;
+  for (const theme of ['light', 'dark']) {
+    await phone.call('theme', theme);
+    await shot(phone.page, `chat-states-limit-model-phone-${theme}`);
+  }
+  await phone.call('capacity', { 3: null, 4: 0 });
+  await phoneBanner
+    .filter({ hasText: /No other account has capacity left for Fable\.$/ })
+    .waitFor();
+  const spent = (await phoneBanner.boundingBox()).height;
+  for (const theme of ['light', 'dark']) {
+    await phone.call('theme', theme);
+    await shot(phone.page, `chat-states-limit-model-none-phone-${theme}`);
+  }
+  console.log(`phone heights with a model: pending ${pending}, offered ${offered}, none ${spent}`);
+  assert.equal(offered, pending, 'The offer takes the reserved place on a phone');
+  assert.equal(spent, offered, 'One height on a phone with the model named');
   await phone.call('update', { limit_reached_at: null, status: 'exited' });
   await phone.call('tail', {});
   await phone.call('update', { status: 'starting' });
