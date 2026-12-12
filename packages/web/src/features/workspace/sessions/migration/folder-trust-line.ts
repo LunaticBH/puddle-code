@@ -14,15 +14,18 @@ export function folderTrustSupported(
 }
 
 export interface FolderTrustLine {
-  /** `asks` is a warning. `unknown` keeps the line's room empty until the preflight answers. */
+  /** `asks` is a warning. `unknown` keeps the line's room empty while the preflight cannot say. */
   state: MigrationFolderTrust | 'unknown';
   text: string;
 }
 
 /**
  * The dialog's folder trust line. Only Claude Code has the question today, so
- * any other agent is named plainly. `answered` means a review is held, from
- * this opening or kept from the last one: its `trust` comes with it.
+ * any other agent gets no line and no reserved room, decided before any read
+ * (K16 review). `answered` means a review is held, from this opening or kept
+ * from the last one: its `trust` comes with it. A Claude review without an
+ * outlook (the host could not say) keeps the room empty, so the dialog never
+ * shrinks after it opened.
  */
 export function folderTrustLine(input: {
   agent: string | null;
@@ -32,27 +35,24 @@ export function folderTrustLine(input: {
   answered: boolean;
   trust: MigrationFolderTrust | undefined;
 }): FolderTrustLine | null {
-  if (!input.supported) return null;
-  if (!input.answered) return { state: 'unknown', text: '' };
-  const agent = input.agent === 'claude-code' ? 'Claude Code' : 'The agent';
-  switch (input.trust) {
+  if (!input.supported || input.agent !== 'claude-code') return null;
+  switch (input.answered ? input.trust : undefined) {
     case 'asks':
       return {
         state: 'asks',
-        text: `${agent} will ask on ${input.target} whether to trust this folder, and the chat waits in the terminal until it is answered.`,
+        text: `Claude Code will ask on ${input.target} whether to trust this folder, and the chat waits in the terminal until it is answered.`,
       };
     case 'carried':
       return {
         state: 'carried',
-        text: `Your answer on ${input.source} that this folder is trusted goes with the chat, so ${agent === 'The agent' ? 'the agent' : agent} does not ask on ${input.target}.`,
+        text: `Your answer on ${input.source} that this folder is trusted goes with the chat, so Claude Code does not ask on ${input.target}.`,
       };
     case 'trusted':
       return {
         state: 'trusted',
-        text: `${agent} on ${input.target} already trusts this folder.`,
+        text: `Claude Code on ${input.target} already trusts this folder.`,
       };
     default:
-      // The agent has no such question.
-      return null;
+      return { state: 'unknown', text: '' };
   }
 }

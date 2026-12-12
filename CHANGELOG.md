@@ -53,7 +53,7 @@ Past releases: see docs/changelogs/.
 
 - Say in the Continue on dialog, for a session that runs without permission prompts, whether it keeps running without them on the other account, and warn before you confirm when prompts will return because that account did not opt in or the profile no longer allows it, or say when that could not be checked.
 
-- Say in the Continue on dialog whether Claude Code on the other account will ask whether to trust the session's folder, on hosts with application 28.70 or later: your answer on this account goes with the chat, the other account already trusts the folder, or it will ask and the chat waits in the terminal until the question is answered. The words come with the dialog's existing check and the line keeps its room from the first frame.
+- Say in the Continue on dialog whether Claude Code on the other account will ask whether to trust the session's folder, on hosts with application 28.70 or later: your answer on this account goes with the chat, the other account already trusts the folder, or it will ask and the chat waits in the terminal until the question is answered. The words come with the dialog's existing check, the line keeps its room from the first frame, and a session of another agent gets no line and no empty room.
 
 #### Changed
 

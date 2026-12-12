@@ -41,17 +41,28 @@ describe('the folder trust line of the Continue on dialog', () => {
     });
   });
 
-  it('names no agent it does not know', () => {
-    expect(folderTrustLine({ ...base, agent: 'other', trust: 'asks', answered: true })?.text).toBe(
-      'The agent will ask on work whether to trust this folder, and the chat waits in the terminal until it is answered.',
-    );
+  // K16 review: an agent without the question reserves no room, so the dialog never shrinks.
+  it.each(['codex', 'opencode', 'gemini', null])(
+    'reserves no room at all for a %s session, before or after the review',
+    (agent) => {
+      for (const answered of [false, true])
+        expect(folderTrustLine({ ...base, agent, trust: undefined, answered })).toBeNull();
+      expect(folderTrustLine({ ...base, agent, trust: 'asks', answered: true })).toBeNull();
+    },
+  );
+
+  // K16 review: a Claude session keeps its reserved room when the reply has no outlook.
+  it('keeps the room empty when the answered review of a Claude session has no outlook', () => {
+    expect(folderTrustLine({ ...base, trust: undefined, answered: true })).toEqual({
+      state: 'unknown',
+      text: '',
+    });
   });
 
-  it('says nothing on an older host, or when the answered review has no outlook', () => {
+  it('says nothing on an older host', () => {
     expect(folderTrustLine({ ...base, supported: false, trust: undefined, answered: false })).toBe(
       null,
     );
-    expect(folderTrustLine({ ...base, trust: undefined, answered: true })).toBeNull();
   });
 
   it('is supported from 28.70', () => {

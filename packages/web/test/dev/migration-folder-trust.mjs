@@ -109,6 +109,62 @@ try {
   );
   await close(dialog);
 
+  // K16 review: a Claude session whose review comes back without an outlook keeps the room
+  // it reserved, empty, so the dialog does not shrink.
+  await page.evaluate(() => {
+    window.migrationPreflightFixture.state.noFolderTrust = true;
+  });
+  const releaseBare = await page.evaluateHandle(() => {
+    const free = window.migrationPreflightFixture.hold();
+    return { free };
+  });
+  dialog = await openDialog(rows.nth(3));
+  await dialog.locator('[data-migration-folder-trust="unknown"]').waitFor();
+  const bareBefore = await height();
+  await releaseBare.evaluate((held) => held.free());
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+  assert.equal(await dialog.locator('[data-migration-folder-trust="unknown"]').count(), 1);
+  const bareAfter = await height();
+  assert.ok(
+    Math.abs(bareAfter - bareBefore) < 1,
+    `a review without an outlook kept the height (${bareBefore} then ${bareAfter})`,
+  );
+  console.log(`no outlook: dialog height ${bareBefore} then ${bareAfter} px`);
+  await close(dialog);
+  await page.evaluate(() => {
+    window.migrationPreflightFixture.state.noFolderTrust = false;
+  });
+
+  // K16 review: an agent without the question reserves no room, before or after its review,
+  // so the dialog keeps its height when the review answers.
+  const releaseCodex = await page.evaluateHandle(() => {
+    const free = window.migrationPreflightFixture.hold();
+    return { free };
+  });
+  await page.mouse.move(890, 690);
+  await rows.nth(6).hover();
+  await rows.nth(6).getByRole('button', { name: 'Session actions' }).click();
+  await page.getByRole('menuitem', { name: /Continue on/ }).click();
+  await page.getByRole('menuitem', { name: 'codex-personal' }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  assert.equal(await dialog.locator('[data-migration-folder-trust]').count(), 0);
+  const codexBefore = await height();
+  await releaseCodex.evaluate((held) => held.free());
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+  assert.equal(await dialog.locator('[data-migration-folder-trust]').count(), 0);
+  const codexAfter = await height();
+  assert.ok(
+    Math.abs(codexAfter - codexBefore) < 1,
+    `a Codex session's dialog kept its height (${codexBefore} then ${codexAfter})`,
+  );
+  console.log(`codex session: dialog height ${codexBefore} then ${codexAfter} px`);
+  if (process.env.SCREENSHOT_DIR)
+    await page.screenshot({
+      path: join(process.env.SCREENSHOT_DIR, 'migration-folder-trust-codex-light.png'),
+    });
+  await close(dialog);
+
   // A host before 28.70: no line at all.
   await page.goto(fixture('?protocol=28.69'));
   await rows.nth(3).waitFor();

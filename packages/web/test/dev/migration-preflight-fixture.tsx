@@ -29,13 +29,14 @@ import '../../src/features/workspace/sessions/session-sidebar.css';
  * Every non-GET request is recorded in `requests`, and a migration answers like the daemon.
  * The profile parity report gives `personal` 62 percent left, and each read is recorded.
  * A 28.70 host also says for each session whether Claude Code asks on `personal` to trust its
- * folder (`folderTrust`).
+ * folder (`folderTrust`), unless `state.noFolderTrust` is set. Two Codex accounts and a seventh
+ * session on the first of them have no folder trust question (K16 review).
  */
-const accounts = ['work', 'personal'].map((label, index) =>
+const accounts = ['work', 'personal', 'codex-work', 'codex-personal'].map((label, index) =>
   accountSchema.parse({
     id: index + 1,
     profile_id: profile.id,
-    agent_type: 'claude-code',
+    agent_type: index < 2 ? 'claude-code' : 'codex',
     label,
     config_dir: `/preview/accounts/${label}`,
     skip_permissions_default: false,
@@ -49,17 +50,18 @@ const agentSession = (
   status: 'running' | 'waiting_input',
   limitReachedAt?: string,
   skipPermissions = false,
+  agent: 'claude-code' | 'codex' = 'claude-code',
 ) =>
   sessionSchema.parse({
     id: `00000000-0000-4000-8000-0000000002${index}0`,
     project_id: project.id,
-    account_id: accounts[0]!.id,
+    account_id: accounts[agent === 'codex' ? 2 : 0]!.id,
     worktree_path: repo.path,
     base_branch: 'main',
     branch: 'preview/migrate',
     separate_branch: true,
     kind: 'agent',
-    agent_type: 'claude-code',
+    agent_type: agent,
     agent_session_ref: `preview-ref-${index}`,
     ...(limitReachedAt ? { limit_reached_at: limitReachedAt } : {}),
     title,
@@ -76,6 +78,8 @@ const sessions = [
   agentSession(4, 'Changes after review', 'waiting_input'),
   agentSession(5, 'Stopped at its limit', 'waiting_input', '2026-12-10T08:00:00.000Z'),
   agentSession(6, 'Runs without prompts', 'waiting_input', undefined, true),
+  // K16 review: an agent without the folder trust question.
+  agentSession(7, 'Codex session', 'waiting_input', undefined, false, 'codex'),
 ];
 const parityAccount = (id: number, label: string, remaining: number) => ({
   account_id: id,
@@ -151,6 +155,7 @@ const preflights = new Map<string, MigrationPreflight[]>(
     ],
     [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('f') }],
     [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('1') }],
+    [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('2') }],
   ].map((answers, index) => [
     sessions[index]!.id,
     answers.map((answer) => migrationPreflightSchema.parse(answer)),
@@ -180,9 +185,10 @@ const transcripts = new Map(
 );
 /**
  * What each session's preflight says about the folder trust question on `personal` (28.70): the
- * second session's folder was never trusted where it would go, so Claude Code asks there.
+ * second session's folder was never trusted where it would go, so Claude Code asks there. The
+ * Codex session's agent has no such question, so the host sends nothing for it.
  */
-const folderTrust = ['carried', 'asks', 'trusted', 'carried', 'carried', 'carried'] as const;
+const folderTrust = ['carried', 'asks', 'trusted', 'carried', 'carried', 'carried', null] as const;
 /** The preflight each session currently answers: the first until a migration finds it changed. */
 const current = new Map(sessions.map((session) => [session.id, 0]));
 const preflightOf = (id: string) => preflights.get(id)![current.get(id)!]!;
@@ -215,6 +221,8 @@ export function mountMigrationPreflightFixture() {
     held: null as Promise<void> | null,
     // K12 review: the profile settings read answers 500 while set.
     settingsFail: false,
+    // K16 review: the host could not say whether the agent asks to trust the folder.
+    noFolderTrust: false,
   };
   const hold = () => {
     let release = () => undefined as void;
@@ -290,9 +298,14 @@ export function mountMigrationPreflightFixture() {
         if (state.held) await state.held;
         const answer = preflightOf(preflight[1]!);
         // Only a 28.70 host answers it, and only for a named target.
+        const outlook = folderTrust[sessions.findIndex((s) => s.id === preflight[1])];
         const trust =
-          target !== null && protocol.major === 28 && protocol.minor >= 70
-            ? { folder_trust: folderTrust[sessions.findIndex((s) => s.id === preflight[1])]! }
+          target !== null &&
+          protocol.major === 28 &&
+          protocol.minor >= 70 &&
+          outlook &&
+          !state.noFolderTrust
+            ? { folder_trust: outlook }
             : {};
         return Response.json({ ...answer, ...trust });
       }
