@@ -1013,3 +1013,11 @@ Taken 2026-12-05.
 - K16 carried before the stop, so a switch refused afterwards by a changed review or a changed session had already written the target. The carry now runs after the stop and the review, before the account changes. An automatic switch reads the same outlook without writing before anything stops, and if the carry then cannot reach the target it goes back to the source like any switch that fails before the launch.
 - `no_trusted` was named when any account would ask. It now needs every account to ask. A mix with accounts left out for capacity is `no_trusted_capacity`, whose notice names both.
 - The dialog reserved two empty lines for a session of another agent and then removed them, so it shrank. The line is now decided from the session's agent first: none for another agent, and the room kept for a Claude session whose reply has no answer.
+
+2026-12-12, K19:
+
+- Capacity counts the session's stored `agent_model`, which the switch passes as `--model`, not the model in the transcript or the status line. The brief asked for the switch's source so the two never disagree. A session on the account's default model (null) counts every window, even when its limit names Fable, because Puddle cannot read which model the default is.
+- The limit's model is read from the transcript tail only, through a new optional `limit_model` on a `rate_limit` error (28.71). The owner hook's limit and the runtime protocol are unchanged.
+- The banner's offer needed a capacity answer the browser could not compute, so 28.71 also adds `GET /api/sessions/:id/continue-capacity`, local and SSH only. It reads through the existing usage reader, which starts its own background `/usage` read for a stale account. That is the reader's existing work, now also started by a limit banner. It is listed under Decisions in the acceptance record.
+- A remote or older host keeps the earlier offer, the first signed-in account in the menu, since neither can answer the route.
+- The banner now keeps one height with or without its action. The moving and no-target banners are about 4 px taller than before as a result.
