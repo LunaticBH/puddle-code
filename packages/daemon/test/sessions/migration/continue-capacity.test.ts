@@ -184,4 +184,16 @@ describe('continueCapacity', () => {
       continueCapacity(deps, { ...session(a), kind: 'terminal', account_id: null } as Session),
     ).toEqual({ model: null, accounts: [] });
   });
+
+  it('answers at most the bound the schema allows, in the list order, reading no more', () => {
+    const from = account('from');
+    const others = Array.from({ length: 70 }, (_, index) => account(`other${index}`));
+    const { deps, subscription } = setup({ accounts: [from, ...others] });
+    const reply = continueCapacity(deps, session(from));
+    expect(reply.accounts.map((row) => row.account_id)).toEqual(
+      others.slice(0, 64).map((row) => row.id),
+    );
+    expect(continueCapacitySchema.safeParse(reply).success).toBe(true);
+    expect(subscription).toHaveBeenCalledTimes(64);
+  });
 });

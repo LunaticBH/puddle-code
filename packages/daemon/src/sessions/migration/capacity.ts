@@ -1,4 +1,10 @@
-import type { Account, AccountUsage, ContinueCapacity, Session } from '@puddle/shared';
+import {
+  CONTINUE_CAPACITY_LIMITS,
+  type Account,
+  type AccountUsage,
+  type ContinueCapacity,
+  type Session,
+} from '@puddle/shared';
 import type { AgentAdapter } from '../../agents/adapter.js';
 import {
   capacityOf,
@@ -20,7 +26,9 @@ import type { AdapterRegistry } from '../../agents/registry.js';
  * holds: the status line's fresh windows and the usage reader's kept windows
  * while they are current. A stale reading starts the usage reader's own
  * background refresh, as any usage read does, and the account change event
- * that follows makes the browser ask again.
+ * that follows makes the browser ask again. The reply holds at most the
+ * schema's bound of accounts, the first in the list's order (the session
+ * menu's), and reads no more: a further account is unknown to the browser.
  */
 
 export interface ContinueCapacityDeps {
@@ -49,6 +57,7 @@ export function continueCapacity(
   const accounts = deps.accounts
     .list(source.profile_id)
     .filter((account) => account.agent_type === source.agent_type && account.id !== source.id)
+    .slice(0, CONTINUE_CAPACITY_LIMITS.accounts)
     .map((account) => ({
       account_id: account.id,
       remaining_percentage: remaining(deps, adapter, account, applies, now),
