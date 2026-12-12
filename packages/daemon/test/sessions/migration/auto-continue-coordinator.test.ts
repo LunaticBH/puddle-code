@@ -160,6 +160,8 @@ describe('auto-continue coordinator', () => {
       refuseInterruption: true,
       keepPermissions: true,
       requireFolderTrust: true,
+      // The model whose windows chose the target: none stored (K19 review).
+      expectedModel: null,
       failed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');
@@ -404,6 +406,40 @@ describe('auto-continue coordinator', () => {
       model: 'haiku',
     });
     expect(f.deps.migrate).toHaveBeenCalledTimes(1);
+    // The switch refuses before anything stops if the stored model is no longer this one.
+    expect(f.deps.migrate.mock.calls[0]![3]).toMatchObject({ expectedModel: 'haiku' });
+  });
+
+  it('binds the switch to the model read when the decision began, not a later one (K19 review)', async () => {
+    const f = setup();
+    f.sessions.setLaunchOptions(f.session.id, { model: 'haiku', effort: null });
+    const limit = f.limit();
+    // The chat's model picker stores Fable while the target is chosen by the Haiku windows.
+    f.deps.selectTarget.mockImplementationOnce(async () => {
+      f.sessions.setLaunchOptions(f.session.id, { model: 'fable', effort: null });
+      return {
+        target: {
+          account_id: f.target.id,
+          outcome: 'selected',
+          remaining_percentage: 80,
+          usage_source: 'usage',
+        },
+        reason: 'selected',
+        candidates: [],
+      };
+    });
+    const refused =
+      "The session's model changed while Puddle chose the other account, so nothing was stopped.";
+    f.deps.migrate.mockRejectedValueOnce(ApiError.conflict('migration_model_changed', refused));
+    await f.start().flush();
+    expect(f.deps.migrate.mock.calls[0]![3]).toMatchObject({ expectedModel: 'haiku' });
+    expect(f.decision(limit)?.outcome).toBe('failed');
+    expect(f.notices).toEqual([
+      expect.objectContaining({
+        title: 'Auto-continue could not move the session',
+        auto_continue_reason: refused,
+      }),
+    ]);
   });
 
   it('names the model when no account has capacity left for it (K19)', async () => {
@@ -970,6 +1006,8 @@ describe('auto-continue on a Windows host', () => {
       refuseInterruption: true,
       keepPermissions: true,
       requireFolderTrust: true,
+      // The model whose windows chose the target: none stored (K19 review).
+      expectedModel: null,
       failed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');

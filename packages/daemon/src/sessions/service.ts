@@ -1,6 +1,7 @@
 import type { SessionCreationCaller, SessionLaunchCaller } from './creation/caller.js';
 import type {
   Account,
+  AgentModel,
   AgentSettings,
   AgentSettingsRequest,
   AgentSignalRequest,
@@ -1516,6 +1517,8 @@ export class SessionService extends EventEmitter {
       keepPermissions?: boolean;
       /** Auto-continue: refuse a target whose agent would ask to trust the folder (SPEC §5). */
       requireFolderTrust?: boolean;
+      /** Auto-continue: refuse when the stored model is no longer the one counted (K19 review). */
+      expectedModel?: AgentModel | null;
       /**
        * A switch by hand (the route): with no `prompt`, send the profile's continue
        * message when the session stopped over an unanswered turn or at a limit,

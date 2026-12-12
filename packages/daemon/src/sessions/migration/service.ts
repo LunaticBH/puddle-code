@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import {
   continuePromptRefusal,
   type Account,
+  type AgentModel,
   type MigrationPreflight,
   type RuntimeState,
   type Session,
@@ -182,10 +183,23 @@ export async function migrateSessionAccount(
      * stop at its folder trust question with nobody there to answer it.
      */
     requireFolderTrust?: boolean;
+    /**
+     * Auto-continue (K19 review): the stored model whose usage windows chose
+     * the target, null for none. The switch launches the stored model, so one
+     * changed since (the model picker takes no lock) was not counted: refused
+     * at every check before the source stops, and not after it.
+     */
+    expectedModel?: AgentModel | null;
   } = {},
 ): Promise<void> {
-  const { expectedPreflight, prompt, refuseInterruption, keepPermissions, requireFolderTrust } =
-    options;
+  const {
+    expectedPreflight,
+    prompt,
+    refuseInterruption,
+    keepPermissions,
+    requireFolderTrust,
+    expectedModel,
+  } = options;
   const platform = deps.platform ?? process.platform;
   const changed = () =>
     ApiError.conflict('session_changed', 'The session or account changed during migration.');
@@ -221,6 +235,15 @@ export async function migrateSessionAccount(
   const session = deps.sessions.get(id);
   if (session.kind !== 'agent' || session.account_id === null || session.agent_type === null)
     throw ApiError.badRequest('not_migratable', 'only agent sessions can migrate accounts');
+  // The target was chosen by the windows of this model (K19 review).
+  const keepsModel = (current: Session) => {
+    if (expectedModel === undefined || (current.agent_model ?? null) === expectedModel) return;
+    throw ApiError.conflict(
+      'migration_model_changed',
+      "The session's model changed while Puddle chose the other account, so nothing was stopped.",
+    );
+  };
+  keepsModel(session);
   const project = deps.projects.get(session.project_id);
   const source = deps.accounts.get(session.account_id);
   const target = deps.accounts.get(targetAccountId);
@@ -286,6 +309,7 @@ export async function migrateSessionAccount(
     // on the target is still refused below, as any account change is.
     if (!stopped) keepsPermissions();
     const current = deps.sessions.get(id);
+    if (!stopped) keepsModel(current);
     const account = deps.accounts.get(target.id);
     if (
       current.status === 'archived' ||

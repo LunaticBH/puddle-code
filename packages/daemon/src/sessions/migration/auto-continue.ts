@@ -1,6 +1,7 @@
 import {
   continuePromptRefusal,
   continueTemplate,
+  type AgentModel,
   type MigrationPreflight,
   type Session,
 } from '@puddle/shared';
@@ -89,6 +90,11 @@ export interface AutoContinueDeps {
       keepPermissions: true;
       /** Never move it to an account whose agent would ask to trust the folder (SPEC §5). */
       requireFolderTrust: true;
+      /**
+       * The stored model whose windows chose the target, null for none (K19
+       * review). A model changed since is refused before anything stops.
+       */
+      expectedModel: AgentModel | null;
       /**
        * Called once when the target could not start after all (the switch
        * watch, K2), before or after the migration returned. Its notice is the
@@ -315,6 +321,9 @@ export class AutoContinue {
         refuseInterruption: true,
         keepPermissions: true,
         requireFolderTrust: true,
+        // The model selection counted, read when this decision began, not the
+        // stored one at launch: the picker may change it meanwhile (K19 review).
+        expectedModel: session.agent_model ?? null,
         // Nothing is tried again: the next limit decides afresh, under the guards.
         failed: () => {
           this.deps.explain?.(row, 'The other account ended right after it started.', limitModel);
