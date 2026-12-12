@@ -1055,11 +1055,11 @@ Not tested, in addition to the list above.
 **Decisions.**
 
 - Confirmed by the owner on 2026-12-11 ("Carry your trust this folder answer from one account to the other on a switch?", answered "Yes, carry it"): his trust answer for a folder on one account of a profile goes with the chat to another account of the same profile, for the same folder. Nothing is trusted that he did not trust himself on some account of that profile. The risk is the first unsafe reason above.
-- The owner can overrule the rest. A carried answer stays on the target when the chat moves back, and is not undone when a switch fails after the carry.
-- Only the exact folder or its real path is carried. If Claude Code keys a linked worktree by its repository root, nothing matches and the outlook is "asks", which the dialog says and the automatic switch avoids.
+- The owner can overrule the rest. A carried answer stays on the target when the chat moves back, and is not undone when a switch fails at the target's launch after the carry (since the review fixes the carry runs only after the stop and the review, so a refused switch writes nothing).
+- The folder, its real path and any folder above either count, as Claude Code's own walk up does, and the source's nearest accepted key is carried (since the review fixes, before them only the exact folder). If Claude Code keys a linked worktree by its repository root, that key is not counted and the outlook is "asks", which the dialog says and the automatic switch avoids.
 - A value that cannot be read, any unexpected shape and any failure count as "asks".
 - The outlook is not bound into the preflight fingerprint. It is advice, and the switch decides again at the switch.
-- The automatic switch refuses before the stop when the carry fails at the switch, rather than move into the question.
+- The automatic switch refuses before the stop when the outlook read at the switch says "asks", rather than move into the question. If the carry after the stop still cannot reach the target, it goes back to the source (since the review fixes).
 
 **Runs.** Each new test was seen failing first for the stated reason, except `sessions/migration/folder-trust.test.ts`, written before its module but first run after it, when it passed.
 
@@ -1076,6 +1076,30 @@ Not tested, in addition to the list above.
 - That Claude Code on the target really skips the question once the value is set, and whether it keeps the value when it next writes the file, was not seen.
 - The `.mcp.json` server approvals and other answers kept per folder are not carried and were not tested.
 - A target made busy by an agent started outside Puddle is not detected.
+
+### K16 review fixes (2026-12-11)
+
+An independent review of `f09e19a8..8ca9c892` reported four findings. All four were real. Three were fixed whole, and one in its safe part.
+
+1. Only an exact key for the folder counted as trust. Claude Code walks up from the folder and counts any trusted folder above it, so an account that had trusted a parent read as "asks", and an automatic continue left it out. Fixed: the read counts the folder, its real path or any folder above either, and the carry copies the source's nearest accepted key exactly, never a wider one when a nearer one exists. A key below or beside the folder (a sibling, a name that only shares a prefix) never matches. Fixtures cover a parent, the root, a Windows drive root, a parent beside a declined entry for the folder, a parent of another shape, a sibling and a child. The walk-up rule is assumed from public knowledge, like the shape, and is unverified on a real file. Not built: counting the repository's own key for a linked worktree. Puddle keeps those under `~/.puddle/worktrees`, outside the repository, and whether Claude Code counts the repository key there is not known. Counting it wrongly would let an automatic switch pick an account that still asks, so such a session still reads "asks". A fixture pins that. Noted under Deviations in `docs/roadmap/account-switching.md`.
+2. The dialog reserved two empty lines for every session and then dropped them when the reply had no `folder_trust`, so a Codex, OpenCode or Gemini session's dialog shrank. Fixed: the line is decided from the session's agent before any read. Another agent gets no line and no room. A Claude session whose reply has no answer keeps its room empty.
+3. `no_trusted` was named when any account would ask, so its notice wrongly said every account would ask when another was out of capacity. Fixed: `no_trusted` needs every candidate to be `folder_trust`. A mix gives `no_trusted_capacity`, with the notice "No other account is signed in with capacity left and already trusts this folder, and nobody is there to answer its question."
+4. The carry wrote the target before checks that could still refuse the switch. Fixed: it now runs after the stop, the review inside the stop queue and the task list carry, before the account changes. An automatic switch reads the outlook again without writing before anything stops and refuses there when it says "asks". If the carry after the stop still answers "asks" (the target became busy meanwhile), the automatic switch refuses with `migration_folder_trust` and the session resumes on the source, as for any failure before the launch. A failure at the target's launch after the carry still leaves the carried answer, as SPEC §5 says.
+
+No wire shape changed: `no_trusted_capacity` is daemon-internal and only its notice text reaches the page.
+
+**Runs.**
+
+- Failing first, each for the stated reason: `agents/claude-code/folder-trust.test.ts` (5 of 40 failed, parent keys read as not accepted and not carried, then 40 passed), `sessions/migration/service.test.ts` "folder trust" against the old service (7 of 12 failed: the carry ran before the stop, ran on a changed review and a changed session, no outlook was read, no return to the source, then all 74 passed), `auto-continue.test.ts` and `auto-continue-coordinator.test.ts` (2 failed: `no_trusted` instead of `no_trusted_capacity`, and the capacity notice, then 70 passed), web `folder-trust-line.test.ts` (5 of 11 failed, then 11 passed). The first draft of the service test asserted inside the mocked carry, which the switch catches, so it passed on the old code. It now records what it saw and asserts afterwards.
+- Windows: `pnpm typecheck` and `pnpm lint` exit 0. The 50 daemon gate files that import a changed module, in five batches of ten: 126 passed and 4 skipped, 111, 110, 181, 207. Six owner switch files (`owner`, `switch-hold`, `windows-continue`, `preflight-owner`, `ws/account-switch`, `switch-settled`): 32 passed. `auto-continue-owner.test.ts` alone: 10 passed. The web migration directory: 6 files, 54 tests. None failed and none needed a second run.
+- Linux: typecheck and lint exit 0. The 81 daemon test files that import a changed module, plus `owner`, `switch-hold`, `preflight-owner`, `ws/account-switch`, `switch-settled` and `auto-continue-owner`, 87 files in three batches: 326 passed and 14 skipped (4 files skipped whole: three native-agent files and one Windows-only), 303 passed and 11 skipped, 498 passed and 5 skipped. The web migration directory: 54 passed. `@puddle/shared` was not changed and not run.
+- Browser, headless Chromium in WSL. `migration-folder-trust.mjs` now also holds the review of a Claude session whose reply has no answer (385 then 385 px, the empty line stays) and of the new Codex row (328 then 328 px, no line before or after). The new parts were not run against the code before the fix. The Codex screenshot in light and the asks screenshot in dark were looked at: the Codex dialog has no trust line and no gap of its own, and the dark warning line reads as before. `migration-preflight.mjs`, `perf-dialogs.mjs` (quiet session 384.94 px held, busy 384.94 then 523.48 px on the first opening and held on reopening), `perf-focus.mjs` (5, 6, 5, 6 and 5 requests per focus, no shell render) and `shutdown.mjs` passed. `perf-popups.mjs`, run last, medians for mount and settle in milliseconds: Settings 56 and 106, New agent 29 and 94, Layouts 15 and 101, the host menu 23 and 102.
+
+**Not tested.**
+
+- Still nothing on a real account. The walk-up rule, like the shape, is assumed and unverified.
+- Which key Claude Code writes when the owner answers in a linked worktree under `~/.puddle/worktrees` is not known. If it is the repository's key, the carry finds nothing for such a session and says "asks" until a real run shows the key.
+- The return to the source after a carry that answered "asks" after the stop was tested with a fake owner only.
 
 ## Not tested
 
