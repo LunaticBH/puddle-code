@@ -92,6 +92,9 @@ function fixture() {
       carry: { copied: 1, kept: 0, removed: 0, skipped: 0, rollback: undoCarry },
       incomplete: false,
     })),
+    carryFolderTrust: vi.fn<
+      NonNullable<Parameters<typeof migrateSessionAccount>[4]['carryFolderTrust']>
+    >(() => 'carried'),
   } satisfies Parameters<typeof migrateSessionAccount>[4];
   const deps = {
     ...f,
@@ -1249,6 +1252,123 @@ describe('task carry-over', () => {
       await f.migrate();
       expect(f.operations.resume).toHaveBeenCalledTimes(1);
       expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+    } finally {
+      await f.close();
+    }
+  });
+});
+
+/**
+ * Folder trust (SPEC §5, "Folder trust"): the owner's acceptance of the
+ * session's folder on the source account is recorded in the target before
+ * anything stops, so the resumed agent does not stop at its trust question.
+ * An automatic switch refuses, with nothing stopped, when it would.
+ */
+describe('folder trust', () => {
+  it('carries the answer for the worktree after the checks and before the source stops', async () => {
+    const f = fixture();
+    try {
+      f.operations.carryFolderTrust.mockImplementation(() => {
+        expect(f.operations.checkLoggedIn).toHaveBeenCalledTimes(1);
+        expect(f.operations.prepareLaunch).toHaveBeenCalledTimes(1);
+        expect(f.stop).not.toHaveBeenCalled();
+        expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+        return 'carried';
+      });
+      await f.migrate();
+      expect(f.operations.carryFolderTrust).toHaveBeenCalledTimes(1);
+      expect(f.operations.carryFolderTrust).toHaveBeenCalledWith(
+        f.account,
+        f.target,
+        f.deps.adapters.get('runtime-test'),
+        f.sessions.get(f.session.id).worktree_path,
+      );
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('goes on by hand when the agent will ask, and when the carry throws', async () => {
+    for (const answer of ['asks', 'throws'] as const) {
+      const f = fixture();
+      try {
+        f.operations.carryFolderTrust.mockImplementation(() => {
+          if (answer === 'throws') throw new Error('unexpected');
+          return answer;
+        });
+        await f.migrate();
+        expect(f.operations.resume).toHaveBeenCalledTimes(1);
+        expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+      } finally {
+        await f.close();
+      }
+    }
+  });
+
+  it.each(['asks', 'throws'] as const)(
+    'refuses an automatic switch with nothing stopped when the carry %s',
+    async (answer) => {
+      const f = fixture();
+      try {
+        f.operations.carryFolderTrust.mockImplementation(() => {
+          if (answer === 'throws') throw new Error('unexpected');
+          return 'asks';
+        });
+        await expect(
+          f.migrate({
+            expectedPreflight: 'a'.repeat(64),
+            refuseInterruption: true,
+            requireFolderTrust: true,
+          }),
+        ).rejects.toMatchObject({
+          code: 'migration_folder_trust',
+          message: expect.stringMatching(/would ask whether to trust this folder/),
+        });
+        expect(f.stop).not.toHaveBeenCalled();
+        expect(f.operations.kill).not.toHaveBeenCalled();
+        expect(f.operations.carryAccountState).not.toHaveBeenCalled();
+        expect(f.operations.resume).not.toHaveBeenCalled();
+        expect(f.sessions.get(f.session.id).account_id).toBe(f.account!.id);
+        expect(f.runtimes.ownerOf(f.session.id)?.runtime_id).toBe(f.binding.runtime_id);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  it.each(['carried', 'trusted'] as const)(
+    'lets an automatic switch go on when the answer is %s',
+    async (answer) => {
+      const f = fixture();
+      try {
+        f.operations.carryFolderTrust.mockReturnValue(answer);
+        await f.migrate({ requireFolderTrust: true });
+        expect(f.operations.resume).toHaveBeenCalledTimes(1);
+        expect(f.sessions.get(f.session.id).account_id).toBe(f.target.id);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  it('lets an automatic switch go on for an agent without the question', async () => {
+    const f = fixture();
+    try {
+      f.operations.carryFolderTrust.mockReturnValue(null);
+      await f.migrate({ requireFolderTrust: true });
+      expect(f.operations.resume).toHaveBeenCalledTimes(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('carries nothing when the switch is refused before its checks pass', async () => {
+    const f = fixture();
+    try {
+      f.operations.prepareLaunch.mockRejectedValueOnce(new Error('retention'));
+      await expect(f.migrate()).rejects.toThrow('retention');
+      expect(f.operations.carryFolderTrust).not.toHaveBeenCalled();
     } finally {
       await f.close();
     }

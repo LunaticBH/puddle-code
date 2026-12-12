@@ -28,6 +28,7 @@ import {
 import { claudeUsage } from './usage.js';
 import { claudeConversationShare } from './share.js';
 import { carryClaudeAccountState } from './carry.js';
+import { claudeFolderTrust } from './folder-trust.js';
 import { claudeSharedConfig } from './shared-config.js';
 import { installStatusHooks } from './hooks.js';
 import { launchSettingsArgs } from './launch-settings.js';
@@ -128,6 +129,11 @@ import { claudeContentText } from './transcript/records.js';
  *   that they write nothing to the account is unconfirmed (fact R26), the
  *   catalogue is unconfirmed (fact R27), and a model the plan lacks is
  *   unconfirmed (fact R30).
+ * - Claude Code asks "Is this a project you created or one you trust?" once
+ *   per folder and account (seen on 2.1.303, Windows, 2026-12-11, after a
+ *   switch to an account new to the folder). A switch carries the answer
+ *   (folder-trust.ts). Where 2.1.303 records it in `.claude.json` is assumed
+ *   from public knowledge, not read from a real file.
  *
  * COPY-ON-SELECT, and why puddle cannot suppress it (investigated 2026-08-05,
  * against 2.1.222). Dragging a selection in the TUI copies it, and its
@@ -389,6 +395,8 @@ export const claudeCode: AgentAdapter = {
   // usageStats/hasConversation report identical conversations for them all.
   conversationShare: claudeConversationShare,
   carryAccountState: carryClaudeAccountState,
+  // The folder trust question; the record's shape is unverified (folder-trust.ts).
+  folderTrust: claudeFolderTrust,
   sharedConfig: claudeSharedConfig,
 
   conversationDiscovery: {

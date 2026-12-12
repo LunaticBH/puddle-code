@@ -145,7 +145,10 @@ describe('auto-continue coordinator', () => {
       expect(f.decision(limit)).toEqual({ outcome: 'switching', target_account_id: f.target.id });
     });
     await f.start().flush();
-    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id, { skipPermissions: false });
+    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id, {
+      skipPermissions: false,
+      folder: f.session.worktree_path,
+    });
     expect(f.deps.migrate).toHaveBeenCalledTimes(1);
     const [id, target, authorised, options] = f.deps.migrate.mock.calls[0]!;
     expect(id).toBe(f.session.id);
@@ -156,6 +159,7 @@ describe('auto-continue coordinator', () => {
       prompt: 'Continue.',
       refuseInterruption: true,
       keepPermissions: true,
+      requireFolderTrust: true,
       failed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');
@@ -394,7 +398,10 @@ describe('auto-continue coordinator', () => {
     f.sessions.setSkipPermissions(f.session.id, true);
     f.limit();
     await f.start().flush();
-    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id, { skipPermissions: true });
+    expect(f.deps.selectTarget).toHaveBeenCalledWith(f.account!.id, {
+      skipPermissions: true,
+      folder: f.session.worktree_path,
+    });
     expect(f.deps.migrate).toHaveBeenCalledTimes(1);
     expect(f.deps.migrate.mock.calls[0]![3]).toMatchObject({ keepPermissions: true });
   });
@@ -421,6 +428,38 @@ describe('auto-continue coordinator', () => {
     await coordinator.flush();
     const reason =
       'This session runs without permission prompts, and no other account that does is signed in with capacity left.';
+    expect(f.deps.migrate).not.toHaveBeenCalled();
+    expect(f.decision(limit)?.outcome).toBe('no_target');
+    expect(explain).toHaveBeenCalledTimes(1);
+    expect(explain.mock.calls[0]![1]).toBe(reason);
+    expect(f.notices).toHaveLength(1);
+    expect(f.notices[0]).toMatchObject({
+      title: 'Auto-continue did not switch',
+      auto_continue_reason: reason,
+    });
+  });
+
+  it('refuses with its own reason when every other account would ask to trust the folder, with one notice', async () => {
+    const f = setup();
+    const limit = f.limit();
+    f.deps.selectTarget.mockResolvedValue({
+      target: null,
+      reason: 'no_trusted',
+      candidates: [
+        {
+          account_id: f.target.id,
+          outcome: 'folder_trust',
+          remaining_percentage: null,
+          usage_source: null,
+        },
+      ],
+    });
+    const explain = vi.fn();
+    const coordinator = f.start({ explain });
+    await coordinator.flush();
+    await coordinator.flush();
+    const reason =
+      'Every other account would ask whether to trust this folder, and nobody is there to answer.';
     expect(f.deps.migrate).not.toHaveBeenCalled();
     expect(f.decision(limit)?.outcome).toBe('no_target');
     expect(explain).toHaveBeenCalledTimes(1);
@@ -794,6 +833,7 @@ describe('auto-continue on a Windows host', () => {
       prompt: 'Continue.',
       refuseInterruption: true,
       keepPermissions: true,
+      requireFolderTrust: true,
       failed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');

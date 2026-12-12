@@ -26,10 +26,36 @@ export const migrationPreflightProcessSchema = z
 export type MigrationPreflightProcess = z.infer<typeof migrationPreflightProcessSchema>;
 
 /**
+ * Whether the agent on the target account will ask whether to trust the
+ * session's folder (protocol 28.70, SPEC §5, "Folder trust"): `trusted` when
+ * that account already accepted it, `carried` when the switch will record the
+ * source account's acceptance there, `asks` when the agent will ask and the
+ * chat waits in the terminal until someone answers.
+ */
+export const migrationFolderTrustSchema = z.enum(['trusted', 'carried', 'asks']);
+export type MigrationFolderTrust = z.infer<typeof migrationFolderTrustSchema>;
+
+/**
+ * The preflight's optional query (28.70): `account_id` names the switch's
+ * target, and the reply then carries `folder_trust` for it when the agent has
+ * the question. An older host ignores it.
+ */
+export const migrationPreflightQuerySchema = z.object({
+  account_id: z
+    .string()
+    .regex(/^[1-9]\d{0,15}$/)
+    .transform(Number)
+    .optional(),
+});
+
+/**
  * `GET /api/sessions/:id/migrate/preflight` (protocol 28.42, SPEC §5, §6).
  * `busy` means a turn is in progress. `processes` is null exactly when `reason`
  * says why the processes could not be listed. `omitted` counts entries left out
  * past the list bound. Send `fingerprint` back as `expected_preflight` on migrate.
+ * `folder_trust` (28.70) is sent only when the request named a target account,
+ * so a client that names none never receives it, and it is not part of the
+ * fingerprint.
  */
 export const migrationPreflightSchema = z
   .object({
@@ -41,6 +67,7 @@ export const migrationPreflightSchema = z
     omitted: z.number().int().nonnegative(),
     reason: z.enum(['unsupported_platform', 'runtime_unavailable', 'inspection_failed']).nullable(),
     fingerprint: migrationPreflightFingerprintSchema,
+    folder_trust: migrationFolderTrustSchema.optional(),
   })
   .strict()
   .refine((value) => (value.processes === null) === (value.reason !== null), {

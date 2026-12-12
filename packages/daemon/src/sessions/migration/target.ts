@@ -12,6 +12,7 @@ import { isBinaryAvailable } from '../../agents/binary.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import { applyRetentionFloorLogged } from '../../agents/accounts/retention.js';
 import { skipPermitted } from '../skip-permissions.js';
+import type { FolderTrustOutlook } from './folder-trust.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { RuntimeLimitStore } from '../../db/stores/runtime-limits.js';
@@ -37,6 +38,11 @@ import type { PuddlePaths } from '../../paths.js';
  * that would run it the same way (K12): the others read `prompts` before any
  * check starts the agent there, and with no target left the answer is
  * `no_unattended`. Nothing here turns the skip on for an account.
+ *
+ * Given the session's folder, an account whose agent would stop at its folder
+ * trust question is no candidate either (`folder_trust`), read before any check
+ * starts the agent there, and with no target left the answer is `no_trusted`
+ * (SPEC §5, "Folder trust").
  */
 
 export { SNAPSHOT_FRESH_MS } from '../../agents/accounts/account-checks.js';
@@ -55,7 +61,9 @@ export type ContinueCandidateOutcome =
   | 'exhausted'
   | 'recently_limited'
   /** The session runs without permission prompts, and this account would ask. */
-  | 'prompts';
+  | 'prompts'
+  /** The agent here would stop at its folder trust question (SPEC §5, "Folder trust"). */
+  | 'folder_trust';
 
 export interface ContinueCandidate {
   account_id: number;
@@ -68,7 +76,8 @@ export interface ContinueCandidate {
 
 export interface ContinueTargetSelection {
   target: ContinueCandidate | null;
-  reason: 'selected' | 'not_installed' | 'no_candidates' | 'no_eligible' | 'no_unattended';
+  reason:
+    'selected' | 'not_installed' | 'no_candidates' | 'no_eligible' | 'no_unattended' | 'no_trusted';
   /** Every other account of the profile and agent, in account order. */
   candidates: ContinueCandidate[];
 }
@@ -79,6 +88,11 @@ export interface ContinueTargetDeps {
   profiles: Pick<ProfileStore, 'getSettings'>;
   limits: Pick<RuntimeLimitStore, 'accountsLimitedSince'>;
   paths: Pick<PuddlePaths, 'profilesDir'>;
+  /**
+   * What a switch from `source` to `target` would do about the agent's folder
+   * trust question for `folder` (`folder-trust.ts`). Absent → never asked.
+   */
+  folderTrust?(source: Account, target: Account, folder: string): FolderTrustOutlook | null;
   now?: () => number;
 }
 
@@ -89,6 +103,12 @@ export interface ContinueTargetOptions {
    * the same way are candidates.
    */
   skipPermissions?: boolean;
+  /**
+   * The limited session's folder. An account whose agent would ask whether to
+   * trust it is no candidate: the continued turn would stop at that question
+   * with nobody there. A question that cannot be read counts as asked.
+   */
+  folder?: string;
 }
 
 export async function selectContinueTarget(
@@ -116,6 +136,19 @@ export async function selectContinueTarget(
       return {
         account_id: account.id,
         outcome: 'prompts',
+        remaining_percentage: null,
+        usage_source: null,
+      } satisfies ContinueCandidate;
+    // Also before any check, and a bounded read of one value of the account's
+    // agent files: an account whose answer cannot reach it would ask.
+    if (
+      options.folder !== undefined &&
+      deps.folderTrust &&
+      folderTrustAsks(deps, source, account, options.folder)
+    )
+      return {
+        account_id: account.id,
+        outcome: 'folder_trust',
         remaining_percentage: null,
         usage_source: null,
       } satisfies ContinueCandidate;
@@ -147,10 +180,28 @@ export async function selectContinueTarget(
     // Named whenever the permission mode left an account out, which the
     // ordinary reason ("no account with capacity") would not explain.
     const prompted = candidates.some((candidate) => candidate.outcome === 'prompts');
-    return { target: null, reason: prompted ? 'no_unattended' : 'no_eligible', candidates };
+    const asked = candidates.some((candidate) => candidate.outcome === 'folder_trust');
+    return {
+      target: null,
+      reason: prompted ? 'no_unattended' : asked ? 'no_trusted' : 'no_eligible',
+      candidates,
+    };
   }
   best.outcome = 'selected';
   return { target: best, reason: 'selected', candidates };
+}
+
+function folderTrustAsks(
+  deps: ContinueTargetDeps,
+  source: Account,
+  target: Account,
+  folder: string,
+): boolean {
+  try {
+    return deps.folderTrust?.(source, target, folder) === 'asks';
+  } catch {
+    return true;
+  }
 }
 
 async function evaluate(

@@ -16,6 +16,7 @@ import { skipPermitted } from '../skip-permissions.js';
 import { assertWindowsPromptFits } from '../windows-prompt.js';
 import { adoptForSwitch, assertStoreLinkable, wait } from './adoption.js';
 import type { CarryOutcome } from './carry.js';
+import type { FolderTrustOutlook } from './folder-trust.js';
 import { resumeOnSource } from './stay.js';
 
 type Dependencies = Pick<
@@ -89,6 +90,18 @@ interface Operations {
     target: Account,
     adapter: AgentAdapter,
   ): CarryOutcome | null;
+  /**
+   * Folder trust (SPEC §5): records the source account's acceptance of
+   * `folder` in an idle target and says what the agent there will do about its
+   * trust question. Null when the agent has no such question. Runs before the
+   * source stops. Should not throw, and a throw reads as `asks`.
+   */
+  carryFolderTrust?(
+    source: Account,
+    target: Account,
+    adapter: AgentAdapter,
+    folder: string,
+  ): FolderTrustOutlook | null;
   /** The wait between adoption attempts on Windows; a real timer by default. */
   sleep?(ms: number): Promise<void>;
 }
@@ -151,9 +164,15 @@ export async function migrateSessionAccount(
      * It never turns the skip on for an account that did not opt in.
      */
     keepPermissions?: boolean;
+    /**
+     * Auto-continue: refuse, before anything stops, a target whose agent would
+     * stop at its folder trust question with nobody there to answer it.
+     */
+    requireFolderTrust?: boolean;
   } = {},
 ): Promise<void> {
-  const { expectedPreflight, prompt, refuseInterruption, keepPermissions } = options;
+  const { expectedPreflight, prompt, refuseInterruption, keepPermissions, requireFolderTrust } =
+    options;
   const platform = deps.platform ?? process.platform;
   const changed = () =>
     ApiError.conflict('session_changed', 'The session or account changed during migration.');
@@ -299,6 +318,23 @@ export async function migrateSessionAccount(
     await assertStoreLinkable(deps.share, session, verifiedTarget, platform);
     check();
   }
+  // The owner's answer to the agent's folder trust question goes with the chat
+  // to an idle target (SPEC §5, "Folder trust"). Before anything stops, so an
+  // automatic switch that would stop at the question changes nothing. A switch
+  // by hand goes on, and its review said that the agent will ask.
+  let trust: FolderTrustOutlook | null;
+  try {
+    trust =
+      operations.carryFolderTrust?.(source, verifiedTarget, adapter, session.worktree_path) ?? null;
+  } catch {
+    trust = 'asks';
+  }
+  check();
+  if (requireFolderTrust && trust === 'asks')
+    throw ApiError.conflict(
+      'migration_folder_trust',
+      'The other account would ask whether to trust this folder, and nobody is there to answer, so the session was not moved.',
+    );
   // Whether this switch stopped the session, so a failure may resume it again.
   let stopped = false;
   if (owner) {

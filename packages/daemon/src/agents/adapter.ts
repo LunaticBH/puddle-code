@@ -68,6 +68,39 @@ export interface AccountStateCarry {
   rollback(): void;
 }
 
+/**
+ * What an account's agent recorded about trusting one folder (SPEC §5, "Folder
+ * trust"): `accepted` for an acceptance recorded for exactly that folder,
+ * `not_accepted` for a readable record without one, and `unreadable` for a
+ * missing, oversized, corrupt or unexpectedly shaped record.
+ */
+export type FolderTrustRead = 'accepted' | 'not_accepted' | 'unreadable';
+
+/** What one folder trust carry did. Only `carried` wrote anything. */
+export type FolderTrustCarry =
+  'carried' | 'already' | 'source_not_accepted' | 'source_unreadable' | 'target_unreadable';
+
+/**
+ * The agent's own "do you trust this folder" question, asked once per folder
+ * and account (SPEC §5, "Folder trust"). The core never learns where or how the
+ * answer is stored. It decides whether the target account may be busy, and
+ * checks that both folders are Puddle's, before it calls `carry`.
+ */
+export interface FolderTrustHooks {
+  /** A bounded read of the one recorded answer for `folder`. Writes nothing. */
+  read(account: Pick<Account, 'config_dir'>, folder: string): FolderTrustRead;
+  /**
+   * Records the source's acceptance for `folder` in the target, under the
+   * source's own key, changing nothing else. Never creates the target's file
+   * and writes nothing unless the source accepted and the target is readable.
+   */
+  carry(
+    source: Pick<Account, 'config_dir'>,
+    target: Pick<Account, 'config_dir'>,
+    folder: string,
+  ): FolderTrustCarry;
+}
+
 export interface LiveRateLimits {
   /** ISO time the agent last wrote the report, not when it last heard from its API. */
   captured_at: string;
@@ -737,6 +770,13 @@ export interface AgentAdapter {
     source: Pick<Account, 'config_dir'>,
     target: Pick<Account, 'config_dir'>,
   ): AccountStateCarry;
+  /**
+   * The agent's per-folder trust question (SPEC §5, "Folder trust"). A switch
+   * carries the owner's own answer to the target account, and automatic
+   * continue never picks an account that would ask. Absent → the agent asks
+   * nothing per folder and account.
+   */
+  folderTrust?: FolderTrustHooks;
   /**
    * The stdio MCP servers this account would start in this worktree, read from
    * the agent's own configuration (SPEC §5). The migration preflight marks the

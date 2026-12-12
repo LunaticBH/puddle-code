@@ -40,6 +40,11 @@ import type { ContinueTargetOptions, ContinueTargetSelection } from './target.js
  * the first prompt with nobody there. Without one it is refused like any
  * other missing target, and the migration checks it again before it stops
  * anything (`keepPermissions`).
+ *
+ * The same holds for the agent's folder trust question (SPEC §5, "Folder
+ * trust"): an account that would ask is no target, and the migration refuses
+ * before it stops anything when the answer cannot reach the target after all
+ * (`requireFolderTrust`).
  */
 
 /** A limit older than this is not acted on, as attention (`notifications.ts`). */
@@ -82,6 +87,8 @@ export interface AutoContinueDeps {
       refuseInterruption: true;
       /** Never move a session that runs without permission prompts to one that asks (K12). */
       keepPermissions: true;
+      /** Never move it to an account whose agent would ask to trust the folder (SPEC §5). */
+      requireFolderTrust: true;
       /**
        * Called once when the target could not start after all (the switch
        * watch, K2), before or after the migration returned. Its notice is the
@@ -284,6 +291,8 @@ export class AutoContinue {
       // must not stall at a prompt on the other account (K12).
       selection = await this.deps.selectTarget(account.id, {
         skipPermissions: session.skip_permissions,
+        // Nobody is there to answer the agent's folder trust question.
+        folder: session.worktree_path,
       });
     } catch {
       selection = { target: null, reason: 'no_eligible', candidates: [] };
@@ -303,6 +312,7 @@ export class AutoContinue {
         ...(prompt !== undefined ? { prompt } : {}),
         refuseInterruption: true,
         keepPermissions: true,
+        requireFolderTrust: true,
         // Nothing is tried again: the next limit decides afresh, under the guards.
         failed: () => {
           this.deps.explain?.(row, 'The other account ended right after it started.');
@@ -420,6 +430,8 @@ function noTarget(reason: ContinueTargetSelection['reason']): string {
       return 'The profile has no other account of this agent.';
     case 'no_unattended':
       return 'This session runs without permission prompts, and no other account that does is signed in with capacity left.';
+    case 'no_trusted':
+      return 'Every other account would ask whether to trust this folder, and nobody is there to answer.';
     default:
       return 'No other account is signed in with capacity left.';
   }

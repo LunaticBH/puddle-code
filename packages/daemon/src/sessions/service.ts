@@ -65,6 +65,11 @@ import { checkLaunchOptions, launchFields } from './launch-options.js';
 import { skipPermitted } from './skip-permissions.js';
 import { agentSettingsOf, checkAgentSettings } from './agent-settings.js';
 import { carryAccountState, type CarryOutcome } from './migration/carry.js';
+import {
+  carryFolderTrust,
+  folderTrustOutlook,
+  type FolderTrustOutlook,
+} from './migration/folder-trust.js';
 import type { PuddlePaths } from '../paths.js';
 import { MigrationPreflights, type PreflightOptions } from './migration/preflight.js';
 import type { MarkerFileSync } from './onboarding.js';
@@ -1509,6 +1514,8 @@ export class SessionService extends EventEmitter {
       refuseInterruption?: boolean;
       /** Auto-continue: refuse a target that would ask for permissions the session skips (K12). */
       keepPermissions?: boolean;
+      /** Auto-continue: refuse a target whose agent would ask to trust the folder (SPEC §5). */
+      requireFolderTrust?: boolean;
       /**
        * A switch by hand (the route): with no `prompt`, send the profile's continue
        * message when the session stopped over an unanswered turn or at a limit,
@@ -1582,6 +1589,20 @@ export class SessionService extends EventEmitter {
                 this.preflights.review(sessionId, state, stateReadAtMs),
               carryAccountState: (ref, source, target, adapter) =>
                 this.carryAccountState(id, ref, source, target, adapter),
+              carryFolderTrust: (source, target, adapter, folder) =>
+                this.deps.accountPaths
+                  ? carryFolderTrust(
+                      {
+                        paths: this.deps.accountPaths,
+                        sessions: this.deps.sessions,
+                        runtimes: this.deps.runtimes,
+                      },
+                      adapter,
+                      source,
+                      target,
+                      folder,
+                    )
+                  : null,
             },
             { ...switchOptions, ...(prompt === undefined ? {} : { prompt }) },
           );
@@ -1679,9 +1700,57 @@ export class SessionService extends EventEmitter {
     return outcome;
   }
 
-  /** What a migration would interrupt, with the fingerprint migrate rechecks (SPEC §5). */
-  migrationPreflight(id: string, authorised: () => boolean): Promise<MigrationPreflight> {
-    return this.preflights.inspect(id, authorised);
+  /**
+   * What a migration would interrupt, with the fingerprint migrate rechecks
+   * (SPEC §5). Given a target account (28.70), it also says whether the agent
+   * there asks to trust the session's folder. That read is bounded, writes
+   * nothing and is not part of the fingerprint.
+   */
+  async migrationPreflight(
+    id: string,
+    authorised: () => boolean,
+    targetAccountId?: number,
+  ): Promise<MigrationPreflight> {
+    const preflight = await this.preflights.inspect(id, authorised);
+    if (targetAccountId === undefined) return preflight;
+    // Read after the inspection's awaits: the session may have moved meanwhile.
+    const folderTrust = this.migrationFolderTrust(id, targetAccountId);
+    return folderTrust === null ? preflight : { ...preflight, folder_trust: folderTrust };
+  }
+
+  /**
+   * Whether the agent on `targetAccountId` would ask to trust the session's
+   * folder after a switch (SPEC §5, "Folder trust"), or null when the account
+   * is not a switch target of the session or the agent has no such question.
+   */
+  migrationFolderTrust(id: string, targetAccountId: number): FolderTrustOutlook | null {
+    const accountPaths = this.deps.accountPaths;
+    if (!accountPaths) return null;
+    try {
+      const session = this.deps.sessions.get(id);
+      if (session.kind !== 'agent' || session.account_id === null || session.agent_type === null)
+        return null;
+      const profile = this.deps.projects.get(session.project_id).profile_id;
+      const source = this.deps.accounts.get(session.account_id);
+      const target = this.deps.accounts.get(targetAccountId);
+      if (
+        target.id === source.id ||
+        [source, target].some(
+          (account) => account.profile_id !== profile || account.agent_type !== session.agent_type,
+        )
+      )
+        return null;
+      return folderTrustOutlook(
+        { paths: accountPaths, sessions: this.deps.sessions, runtimes: this.deps.runtimes },
+        this.deps.adapters.get(session.agent_type),
+        source,
+        target,
+        session.worktree_path,
+      );
+    } catch {
+      // An unknown account or session names no target.
+      return null;
+    }
   }
 
   /**

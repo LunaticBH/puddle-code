@@ -110,6 +110,7 @@ import { LimitAlerts } from './sessions/migration/limit-alert.js';
 import { transcriptLastTurn } from './sessions/migration/last-turn.js';
 import { transcriptActivity } from './sessions/migration/activity.js';
 import { selectContinueTarget } from './sessions/migration/target.js';
+import { folderTrustOutlook } from './sessions/migration/folder-trust.js';
 import { RuntimeServiceCleanup } from './runtime/lifecycle/service-cleanup.js';
 import { RuntimeServiceCleanupStore } from './db/stores/runtime-service-cleanup.js';
 import { notificationContent } from './sessions/notification-content.js';
@@ -895,7 +896,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       ready: ownerSettled,
       selectTarget: (accountId, options) =>
         selectContinueTarget(
-          { accounts, adapters, profiles, limits: runtimeReconciler.limits, paths },
+          {
+            accounts,
+            adapters,
+            profiles,
+            limits: runtimeReconciler.limits,
+            paths,
+            folderTrust: (source, target, folder) =>
+              folderTrustOutlook(
+                { paths, sessions, runtimes },
+                adapters.get(source.agent_type),
+                source,
+                target,
+                folder,
+              ),
+          },
           accountId,
           options,
         ),

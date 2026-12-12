@@ -28,6 +28,8 @@ import '../../src/features/workspace/sessions/session-sidebar.css';
  * to. `hold()` holds transcript pages back with the preflights. `?protocol=28.41` serves a host from before the preflight.
  * Every non-GET request is recorded in `requests`, and a migration answers like the daemon.
  * The profile parity report gives `personal` 62 percent left, and each read is recorded.
+ * A 28.70 host also says for each session whether Claude Code asks on `personal` to trust its
+ * folder (`folderTrust`).
  */
 const accounts = ['work', 'personal'].map((label, index) =>
   accountSchema.parse({
@@ -176,6 +178,11 @@ const transcripts = new Map(
           ],
   ]),
 );
+/**
+ * What each session's preflight says about the folder trust question on `personal` (28.70): the
+ * second session's folder was never trusted where it would go, so Claude Code asks there.
+ */
+const folderTrust = ['carried', 'asks', 'trusted', 'carried', 'carried', 'carried'] as const;
 /** The preflight each session currently answers: the first until a migration finds it changed. */
 const current = new Map(sessions.map((session) => [session.id, 0]));
 const preflightOf = (id: string) => preflights.get(id)![current.get(id)!]!;
@@ -190,6 +197,8 @@ export function mountMigrationPreflightFixture() {
   if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
   const requests: RecordedRequest[] = [];
   const preflightReads: string[] = [];
+  // The `account_id` each preflight read named (28.70), null when it named none.
+  const preflightTargets: (string | null)[] = [];
   const transcriptReads: string[] = [];
   const parityReads: string[] = [];
   // When each parity read was made (performance.now()), so a long run can tell a read the
@@ -273,11 +282,19 @@ export function mountMigrationPreflightFixture() {
         parityReadTimes.push(performance.now());
         return Response.json(parity);
       }
-      const preflight = /^\/api\/sessions\/([^/]+)\/migrate\/preflight$/.exec(path);
+      const preflight = /^\/api\/sessions\/([^/?]+)\/migrate\/preflight(?:\?(.*))?$/.exec(path);
       if (method === 'GET' && preflight) {
         preflightReads.push(preflight[1]!);
+        const target = new URLSearchParams(preflight[2] ?? '').get('account_id');
+        preflightTargets.push(target);
         if (state.held) await state.held;
-        return Response.json(preflightOf(preflight[1]!));
+        const answer = preflightOf(preflight[1]!);
+        // Only a 28.70 host answers it, and only for a named target.
+        const trust =
+          target !== null && protocol.major === 28 && protocol.minor >= 70
+            ? { folder_trust: folderTrust[sessions.findIndex((s) => s.id === preflight[1])]! }
+            : {};
+        return Response.json({ ...answer, ...trust });
       }
       const transcript = /^\/api\/sessions\/([^/?]+)\/transcript(?:\?(.*))?$/.exec(path);
       if (method === 'GET' && transcript) {
@@ -352,6 +369,7 @@ export function mountMigrationPreflightFixture() {
     sessions: sessions.map((session) => session.id),
     requests,
     preflightReads,
+    preflightTargets,
     transcriptReads,
     parityReads,
     parityReadTimes,

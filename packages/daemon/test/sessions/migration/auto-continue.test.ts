@@ -17,6 +17,7 @@ import { RuntimeLimitStore } from '../../../src/db/stores/runtime-limits.js';
 import { SessionStore } from '../../../src/db/stores/sessions.js';
 import { ensureHome, resolvePaths, type PuddlePaths } from '../../../src/paths.js';
 import { selectContinueTarget } from '../../../src/sessions/migration/target.js';
+import { folderTrustOutlook } from '../../../src/sessions/migration/folder-trust.js';
 
 /**
  * Target selection for auto-continue (SPEC §5, "Auto-continue"). The real
@@ -590,5 +591,113 @@ describe('auto-continue target selection for a session without prompts', () => {
     const result = await selectContinueTarget(deps(), source.id, { skipPermissions: false });
 
     expect(result.target?.account_id).toBe(asks.id);
+  });
+});
+
+/**
+ * Folder trust (SPEC §5, "Folder trust"): an automatic switch never picks an
+ * account whose Claude would stop at "Is this a project you created or one you
+ * trust?" with nobody there. The real adapter reads each account's
+ * `.claude.json`. An account whose answer cannot be carried (here: it has no
+ * `.claude.json`, which Puddle never creates) reads as one that would ask.
+ */
+describe('auto-continue target selection and the folder trust question', () => {
+  const asks = (id: number) => ({
+    account_id: id,
+    outcome: 'folder_trust',
+    remaining_percentage: null,
+    usage_source: null,
+  });
+  const trustDeps = () => ({
+    ...deps(),
+    folderTrust: (source: Account, target: Account, folder: string) =>
+      folderTrustOutlook(
+        { paths, sessions: { listByStatus: () => [] } },
+        claudeCode,
+        source,
+        target,
+        folder,
+      ),
+  });
+  const folder = () => join(home, `folder-${randomUUID()}`);
+  const accepts = (target: Account, path: string | null) =>
+    writeFileSync(
+      join(target.config_dir, '.claude.json'),
+      JSON.stringify({
+        hasCompletedOnboarding: true,
+        projects: path === null ? {} : { [path]: { hasTrustDialogAccepted: true } },
+      }),
+    );
+
+  it('skips an account that would ask, without starting Claude there, and picks one the answer reaches', async () => {
+    const p = profile();
+    const work = folder();
+    const source = account(p, 'source', { usage: ['Current session: 99% used'] });
+    accepts(source, work);
+    const fresh = account(p, 'fresh', { usage: ['Current session: 1% used'] });
+    const known = account(p, 'known', { usage: ['Current session: 60% used'] });
+    accepts(known, null);
+
+    const result = await selectContinueTarget(trustDeps(), source.id, { folder: work });
+
+    expect(result.target?.account_id).toBe(known.id);
+    expect(result.candidates.find((c) => c.account_id === fresh.id)).toEqual(asks(fresh.id));
+    expect(calls(fresh)).toEqual([]);
+  });
+
+  it('takes an account that already trusts the folder, even when the source never did', async () => {
+    const p = profile();
+    const work = folder();
+    const source = account(p, 'source', { usage: ['Current session: 99% used'] });
+    accepts(source, null);
+    const trusted = account(p, 'trusted', { usage: ['Current session: 30% used'] });
+    accepts(trusted, work);
+    const other = account(p, 'other', { usage: ['Current session: 1% used'] });
+    accepts(other, null);
+
+    const result = await selectContinueTarget(trustDeps(), source.id, { folder: work });
+
+    expect(result.target?.account_id).toBe(trusted.id);
+    expect(result.candidates.find((c) => c.account_id === other.id)).toEqual(asks(other.id));
+  });
+
+  it('answers with its own reason when every other account would ask', async () => {
+    const p = profile();
+    const work = folder();
+    const source = account(p, 'source', { usage: ['Current session: 99% used'] });
+    accepts(source, null);
+    const other = account(p, 'other', { usage: ['Current session: 1% used'] });
+    accepts(other, null);
+
+    const result = await selectContinueTarget(trustDeps(), source.id, { folder: work });
+
+    expect(result).toEqual({ target: null, reason: 'no_trusted', candidates: [asks(other.id)] });
+    expect(calls(other)).toEqual([]);
+  });
+
+  it('keeps the permission reason when an account would also prompt', async () => {
+    const p = profile();
+    profiles.patchSettings(p, { allowSkipPermissions: true });
+    const work = folder();
+    const source = account(p, 'source', { skip: true });
+    accepts(source, null);
+    account(p, 'prompting', { usage: ['Current session: 1% used'] });
+
+    const result = await selectContinueTarget(trustDeps(), source.id, {
+      folder: work,
+      skipPermissions: true,
+    });
+
+    expect(result.reason).toBe('no_unattended');
+  });
+
+  it('reads no folder trust without a folder, so choosing stays by capacity', async () => {
+    const p = profile();
+    const source = account(p, 'source', { usage: ['Current session: 99% used'] });
+    const fresh = account(p, 'fresh', { usage: ['Current session: 1% used'] });
+
+    const result = await selectContinueTarget(trustDeps(), source.id);
+
+    expect(result.target?.account_id).toBe(fresh.id);
   });
 });

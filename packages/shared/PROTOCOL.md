@@ -74,6 +74,18 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.70** adds an optional `account_id` query to
+`GET /api/sessions/:id/migrate/preflight` (`migrationPreflightQuerySchema`) and an optional
+`folder_trust` (`trusted`, `carried` or `asks`) to its reply (`migrationPreflightSchema`). The
+reply carries the field only when the request named a target account of the session's profile
+and agent, and the agent has a folder trust question (Claude Code). A client that names no
+account, which every older client is, never receives it, so their strict reply schema still
+parses. An older daemon ignores the query and sends no field, and the web then says nothing
+about the question. `folder_trust` is not part of the fingerprint. The switch itself now records
+the source account's acceptance of the session's folder in an idle target before the resume, and
+automatic continue never picks a target that would ask (SPEC §5, "Folder trust"). Neither
+changes a request, reply or event shape. No runtime, database or remote-framing version changes.
+
 Application **28.69** changes what `POST /api/sessions/:id/migrate` does, not its shapes (K15). A
 switch by hand also sends the profile's continue message when the last entry on the active chain
 of the newest transcript page is a tool call with no result after it, or a reply whose

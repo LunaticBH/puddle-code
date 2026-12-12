@@ -90,7 +90,9 @@ describe('the last turn of a transcript page (SPEC §5, manual continue)', () =>
   });
 
   it('takes the protocol minor that continues a running turn on a switch by hand (28.69)', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 69 });
+    // Later minors keep it (28.70 added the folder trust outlook).
+    expect(PROTOCOL_VERSION.major).toBe(28);
+    expect(PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(69);
   });
 
   it('skips entries off the active chain and entries that say nothing about the turn', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MIGRATION_PREFLIGHT_LIMITS,
   migrateSessionRequestSchema,
+  migrationPreflightQuerySchema,
   migrationPreflightSchema,
 } from '../src/index.js';
 
@@ -80,6 +81,26 @@ describe('migration preflight schemas', () => {
     expect(() =>
       migrationPreflightSchema.parse({ ...base, processes: [], fingerprint: 'nothex' }),
     ).toThrow();
+  });
+
+  it('carries the optional folder trust outlook of 28.70, and only its three values', () => {
+    const base = { busy: false, processes: [], omitted: 0, reason: null, fingerprint };
+    for (const folder_trust of ['trusted', 'carried', 'asks'] as const)
+      expect(migrationPreflightSchema.parse({ ...base, folder_trust })).toEqual({
+        ...base,
+        folder_trust,
+      });
+    // An older host sends none.
+    expect(migrationPreflightSchema.parse(base)).toEqual(base);
+    expect(() => migrationPreflightSchema.parse({ ...base, folder_trust: 'maybe' })).toThrow();
+  });
+
+  it('takes the target account of the folder trust outlook as an optional query', () => {
+    expect(migrationPreflightQuerySchema.parse({})).toEqual({});
+    expect(migrationPreflightQuerySchema.parse({ account_id: '7' })).toEqual({ account_id: 7 });
+    expect(() => migrationPreflightQuerySchema.parse({ account_id: '0' })).toThrow();
+    expect(() => migrationPreflightQuerySchema.parse({ account_id: 'b' })).toThrow();
+    expect(() => migrationPreflightQuerySchema.parse({ account_id: '1.5' })).toThrow();
   });
 
   it('takes an optional reviewed fingerprint on migrate', () => {

@@ -8,6 +8,7 @@ packages/daemon/test/agents/agent-notifications.test.ts
 packages/daemon/test/agents/agent-process.test.ts
 packages/daemon/test/agents/claude-carry.test.ts
 packages/daemon/test/agents/claude-code.test.ts
+packages/daemon/test/agents/claude-code/folder-trust.test.ts
 packages/daemon/test/agents/claude-code/job-hooks.test.ts
 packages/daemon/test/agents/claude-code/jobs.test.ts
 packages/daemon/test/agents/claude-code/shell-wrapper.test.ts
@@ -105,6 +106,7 @@ packages/daemon/test/http/compilation-routes.test.ts
 packages/daemon/test/http/compression.test.ts
 packages/daemon/test/http/file-transfer.test.ts
 packages/daemon/test/http/layouts-routes.test.ts
+packages/daemon/test/http/migration-folder-trust-route.test.ts
 packages/daemon/test/http/notebook-observation.test.ts
 packages/daemon/test/http/notebook-routes.test.ts
 packages/daemon/test/http/profile-settings-routes.test.ts
@@ -330,6 +332,7 @@ packages/daemon/test/sessions/migration/auto-continue.test.ts
 packages/daemon/test/sessions/migration/carry.test.ts
 packages/daemon/test/sessions/migration/continue-prompt.test.ts
 packages/daemon/test/sessions/migration/failed-switch.test.ts
+packages/daemon/test/sessions/migration/folder-trust.test.ts
 packages/daemon/test/sessions/migration/last-turn-records.test.ts
 packages/daemon/test/sessions/migration/last-turn-transcript.test.ts
 packages/daemon/test/sessions/migration/launch-options-fallback.test.ts

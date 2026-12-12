@@ -437,7 +437,9 @@
 // the continue message a failed switch kept.
 // 28.69: `POST /api/sessions/:id/migrate` also continues a running turn, and one whose newest
 // record is a tool call with no result. No shape changes.
-export const PROTOCOL_VERSION = { major: 28, minor: 69 } as const;
+// 28.70: optional `account_id` query on the migration preflight and optional `folder_trust` in
+// its reply, sent only for a named target: whether the agent there asks to trust the folder.
+export const PROTOCOL_VERSION = { major: 28, minor: 70 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

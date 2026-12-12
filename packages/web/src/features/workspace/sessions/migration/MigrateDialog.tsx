@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { migrationPreflightSchema, type Account, type Session } from '@puddle/shared';
 import { api, ApiError } from '../../../../lib/transport/api';
 import { toastError } from '../../../../lib/transport/errors';
-import { useDaemonVersion, useMigrateSession } from '../../../../lib/queries/queries';
+import { useAccounts, useDaemonVersion, useMigrateSession } from '../../../../lib/queries/queries';
 import { useCachedProfileParity } from '../../../../lib/queries/parity-queries';
 import {
   parityTargetCapacity,
@@ -32,6 +32,7 @@ import {
   useContinueLine,
 } from './continue-line';
 import { usePermissionLine } from './permission-line';
+import { folderTrustLine, folderTrustSupported } from './folder-trust-line';
 
 /**
  * Confirms a move to another account of the same agent (SPEC §5). Mounted only while open.
@@ -44,6 +45,8 @@ import { usePermissionLine } from './permission-line';
  * reads one, and capacity never gates the move. From 28.66 one quiet line says whether the
  * switch continues the interrupted turn (`continue-line.ts`). For a session that runs without
  * permission prompts, another says whether that stays so on the target (`permission-line.ts`).
+ * From 28.70 a third says whether the agent on the target asks to trust the folder
+ * (`folder-trust-line.ts`), from the same review.
  */
 export function MigrateDialog({
   session,
@@ -61,14 +64,16 @@ export function MigrateDialog({
   // A failed read stays unknown rather than reading as an older host.
   const host = migrationHost(version);
   const supported = host === 'preflight';
-  const key = ['migration-preflight', session.id];
+  // Per target: from 28.70 the review also says whether the agent there asks to trust the
+  // folder. An older host ignores the query.
+  const key = ['migration-preflight', session.id, target.id];
   // Read afresh on every opening. The last review is kept a while, so an opening shows it at
   // once, marked, while this read runs. Only the review read in this opening can be confirmed.
   const query = useQuery({
     queryKey: key,
     queryFn: async () =>
       migrationPreflightSchema.parse(
-        await api('GET', `/api/sessions/${session.id}/migrate/preflight`),
+        await api('GET', `/api/sessions/${session.id}/migrate/preflight?account_id=${target.id}`),
       ),
     enabled: supported,
     retry: false,
@@ -107,6 +112,23 @@ export function MigrateDialog({
   // K12: whether a session that runs without permission prompts keeps doing so on the target.
   // Known from the first frame when the target did not opt in, on every host version.
   const permission = usePermissionLine(session, target);
+  // Whether the agent on the target asks to trust the folder (28.70). It comes with the review,
+  // so this line never waits for a read of its own. The source's label is usually cached by the
+  // account list the menu was opened from.
+  const accounts = useAccounts(target.profile_id);
+  const sourceLabel =
+    accounts.data?.find((account) => account.id === session.account_id)?.label ??
+    'the current account';
+  const trust = supported
+    ? folderTrustLine({
+        agent: session.agent_type,
+        source: sourceLabel,
+        target: target.label,
+        supported: folderTrustSupported(version.data?.protocol),
+        answered: query.data !== undefined,
+        trust: query.data?.folder_trust,
+      })
+    : null;
   const review = supported && query.data ? preflightReview(query.data) : null;
   const ready = state.ready;
   const checkedAt = query.dataUpdatedAt
@@ -180,6 +202,21 @@ export function MigrateDialog({
             data-migration-permissions={permission.state}
           >
             {permission.text || ' '}
+          </p>
+        )}
+        {trust && (
+          // Two lines whatever it says, and empty until the review answers, so the dialog keeps
+          // its height. It wraps rather than truncating: touch screens have no tooltip.
+          <p
+            className={
+              trust.state === 'asks'
+                ? 'min-h-[2lh] break-words text-xs text-warning'
+                : 'min-h-[2lh] break-words text-xs text-fg-muted'
+            }
+            aria-hidden={trust.state === 'unknown' ? true : undefined}
+            data-migration-folder-trust={trust.state}
+          >
+            {trust.text || ' '}
           </p>
         )}
         {capacity && (
