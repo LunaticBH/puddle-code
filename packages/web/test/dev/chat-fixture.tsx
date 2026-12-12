@@ -1,8 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import {
   accountSchema,
+  continueCapacitySchema,
   sha256Hex,
   transcriptPageSchema,
   type Session,
@@ -62,6 +63,9 @@ import '../../src/styles/app.css';
  * `withdraw` takes the marker back, as the daemon does. `failedResume`
  * records a failed switch and the Resume that sent its kept message (K5), and
  * `typedLater` the owner's own "Continue." three minutes after a switch.
+ * Both answer the limit banner's continue capacity read (28.71, K19): "Home"
+ * has capacity left until `capacity` says otherwise, `capacity('hold')`
+ * keeps the next answers back and `capacity('fail')` refuses them.
  */
 function ChatFixture({
   initial,
@@ -78,6 +82,7 @@ function ChatFixture({
 }) {
   const [session, setSession] = useState(initial);
   const [terminalShown, setTerminalShown] = useState(0);
+  const client = useQueryClient();
   const hint = () =>
     setSession((current) => ({ ...current, last_activity_at: new Date().toISOString() }));
   // Exposed for scripts. Without `?live` a status change is the store's hint,
@@ -176,6 +181,17 @@ function ChatFixture({
       },
       /** The daemon's notice that automatic continue did not move the session (K3). */
       refused: (reason: string) => recordLimitRefusal(chatSession.id, reason),
+      /**
+       * Sets each account's capacity left for the limited model, `hold` or
+       * `fail`, then marks the read stale as an account change event does
+       * (K19). Null goes back to the default: "Home" has capacity left.
+       */
+      capacity: (next: CapacityAnswer | null) => {
+        setCapacity(next);
+        void client.invalidateQueries({ queryKey: ['continue-capacity'] });
+      },
+      /** The continue capacity paths asked for so far, oldest first (K19). */
+      capacityRequests: () => [...capacityRequests],
       /** Sets what the `?states` conversation's tail reports, then hints (C17). */
       tail: (patch: StatesTail) => {
         conversation.setTail?.(patch);
@@ -222,7 +238,8 @@ interface LongConversation {
  */
 interface StatesTail {
   openTool?: { name: string; secondsAgo: number } | null;
-  limit?: { resetsInMinutes: number } | null;
+  /** `model` is the limit's `limit_model` (28.71, K19). */
+  limit?: { resetsInMinutes: number; model?: string } | null;
 }
 
 interface LiveSocket {
@@ -684,6 +701,7 @@ function holdStatesConversation(): LongConversation {
                     error: 'rate_limit',
                     resets_at: new Date(now + limit.resetsInMinutes * 60_000).toISOString(),
                     at: entries.at(-1)!.at,
+                    ...(limit.model ? { limit_model: limit.model } : {}),
                   },
                 }
               : {}),
@@ -828,6 +846,48 @@ function holdSwitchConversation(): LongConversation {
   };
 }
 
+/**
+ * Each other account's capacity left for the limited model (K19), `hold` to
+ * keep the answers back until the next `capacity`, or `fail`.
+ */
+type CapacityAnswer = Record<number, number | null> | 'hold' | 'fail';
+
+/** By default "Home" has capacity left, and "Spare", not signed in, is unknown. */
+const DEFAULT_CAPACITY: Record<number, number | null> = { 3: null, 4: 60 };
+let capacityAnswer: CapacityAnswer = DEFAULT_CAPACITY;
+let releaseHeld: (() => void) | null = null;
+const capacityRequests: string[] = [];
+
+function setCapacity(next: CapacityAnswer | null) {
+  capacityAnswer = next ?? DEFAULT_CAPACITY;
+  releaseHeld?.();
+  releaseHeld = null;
+}
+
+/** The continue capacity route (28.71), as the daemon answers it for "Work". */
+async function capacityReply(path: string): Promise<Response> {
+  capacityRequests.push(path);
+  while (capacityAnswer === 'hold')
+    await new Promise<void>((resolve) => {
+      releaseHeld = resolve;
+    });
+  if (capacityAnswer === 'fail')
+    return Response.json(
+      { error: { code: 'internal', message: 'Fixture refusal' } },
+      { status: 500 },
+    );
+  const model = new URL(path, 'http://fixture').searchParams.get('limit_model');
+  return Response.json(
+    continueCapacitySchema.parse({
+      model,
+      accounts: Object.entries(capacityAnswer).map(([id, remaining]) => ({
+        account_id: Number(id),
+        remaining_percentage: remaining,
+      })),
+    }),
+  );
+}
+
 /** Two accounts of Claude Code and one of another agent, for "Continue on…" (C17). */
 const statesAccounts = [
   ['Work', 'claude-code', true],
@@ -967,6 +1027,8 @@ export function mountChatFixture() {
     request: async (method, path, body) => {
       if (method !== 'GET') throw new Error(`Chat fixture sends no ${method}`);
       if (states && path.startsWith('/api/accounts')) return Response.json(statesAccounts);
+      if (states && /^\/api\/sessions\/[^/]+\/continue-capacity(\?|$)/.test(path))
+        return capacityReply(path);
       return subagentReply(path) ?? previewRequest(method, path, body);
     },
     socket:

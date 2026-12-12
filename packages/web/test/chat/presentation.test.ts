@@ -141,6 +141,10 @@ describe('secondary lines', () => {
     expect(secondaryLine(itemOf(e.user('u', 0, 'Go'), e.error('x', 1, { resets_at: null })))).toBe(
       'Usage limit reached',
     );
+    // A limit on one model says which (28.71, K19).
+    expect(
+      secondaryLine(itemOf(e.user('u', 0, 'Go'), e.error('x', 1, { limit_model: 'Fable' }))),
+    ).toBe('Fable limit reached');
     expect(
       secondaryLine(
         itemOf(

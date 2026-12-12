@@ -9,7 +9,8 @@ import { markProfileParityStale } from './parity-queries';
  * settings badge green without a reload. It also lands when a background usage read for the
  * account has ended (28.56): the account's usage is marked stale, so an open view reads it
  * again and a closed one reads nothing. A list whose login did not change keeps its identity,
- * so nothing that shows it renders again.
+ * so nothing that shows it renders again. Every continue capacity read (28.71, K19) counts
+ * other accounts, so each is marked stale too, and a shown limit banner reads it again.
  */
 export async function applyAccountEvent(client: QueryClient, event: AccountEvent): Promise<void> {
   for (const [key, data] of client.getQueriesData<Account[]>({ queryKey: ['accounts'] })) {
@@ -25,6 +26,7 @@ export async function applyAccountEvent(client: QueryClient, event: AccountEvent
   }
   await Promise.all([
     client.invalidateQueries({ queryKey: ['account-usage', event.account_id] }),
+    client.invalidateQueries({ queryKey: ['continue-capacity'] }),
     // The parity report shows the login too. Marked stale only: a read starts the agent.
     markProfileParityStale(client, event.profile_id),
   ]);

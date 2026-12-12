@@ -44,6 +44,18 @@ describe('applyAccountEvent', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it('marks every continue capacity read stale, since it counts other accounts (K19)', async () => {
+    const { client } = seeded();
+    client.setQueryData(['continue-capacity', 's1', null], { model: null, accounts: [] });
+    client.setQueryData(['continue-capacity', 's2', 'Fable'], { model: null, accounts: [] });
+    await applyAccountEvent(client, { account_id: 2, profile_id: profile, logged_in: true });
+    for (const key of [
+      ['continue-capacity', 's1', null],
+      ['continue-capacity', 's2', 'Fable'],
+    ])
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
   it('keeps the account list as it is when the login did not change', async () => {
     const { client, list } = seeded();
     await applyAccountEvent(client, { account_id: 1, profile_id: profile, logged_in: true });

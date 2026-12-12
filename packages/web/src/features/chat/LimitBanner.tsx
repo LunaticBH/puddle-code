@@ -3,11 +3,9 @@ import { Gauge } from 'lucide-react';
 import type { Account, Session } from '@puddle/shared';
 import { cn } from '../../lib/utils';
 import { textAction } from '../../components/ui/recipes';
-import { useAccounts } from '../../lib/queries/queries';
-import { useCurrentProfileId } from '../profile/profile-store';
 import { MigrateDialog } from '../workspace/sessions/migration/MigrateDialog';
-import { firstMigrationTarget } from '../workspace/sessions/migration/targets';
 import { limitText, type ChatLimit } from './activity';
+import { useLimitOffer } from './use-limit-offer';
 
 /**
  * A usage limit in the chat (chat-mode C17, roadmap 3.9), with the reset time
@@ -19,6 +17,13 @@ import { limitText, type ChatLimit } from './activity';
  * chat is moving to another account and names no action either: Puddle is
  * already doing it. Unconfirmed (R15): the whole continue path on a real
  * session, the owner's first priority.
+ *
+ * A limit on one model says which, and on which account ("Fable limit
+ * reached on b.", K19). On a host that can say (28.71), "Continue on" names
+ * only an account with capacity left for the session's model
+ * (`limit-offer.ts`), and when every other signed-in account is known to be
+ * spent the same line says so. Both are words in the one line: no new row.
+ * While the host answers, an invisible action keeps the offer's place.
  */
 export function LimitBanner({
   session,
@@ -29,11 +34,11 @@ export function LimitBanner({
   limit: ChatLimit;
   now: number;
 }) {
-  const profileId = useCurrentProfileId();
-  const accounts = useAccounts(profileId ?? undefined);
+  const offer = useLimitOffer(session, limit);
   const [moving, setMoving] = useState<Account | null>(null);
-  const target =
-    limit.moving === undefined ? firstMigrationTarget(accounts.data ?? [], session) : null;
+  const { target, reserve } = offer;
+  // A refusal already explains why nothing moved, so it is not repeated.
+  const none = limit.refused === undefined ? offer.none : null;
   return (
     <div
       data-chat-limit
@@ -41,7 +46,10 @@ export function LimitBanner({
       className="island-outline flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-elevated/85 px-3 py-2 text-xs text-fg"
     >
       <Gauge aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-      <span className="min-w-0 flex-1">{limitText(limit, now)}</span>
+      <span className="min-w-0 flex-1">
+        {limitText(limit, now, undefined, offer.account)}
+        {none ? ` ${none}` : null}
+      </span>
       {target ? (
         <button
           type="button"
@@ -51,6 +59,14 @@ export function LimitBanner({
         >
           Continue on {target.label}
         </button>
+      ) : reserve ? (
+        <span
+          aria-hidden="true"
+          data-chat-limit-reserve
+          className={cn(textAction, 'invisible pointer-coarse:min-h-8')}
+        >
+          Continue on {reserve.label}
+        </span>
       ) : null}
       {moving ? (
         <MigrateDialog session={session} target={moving} onClose={() => setMoving(null)} />

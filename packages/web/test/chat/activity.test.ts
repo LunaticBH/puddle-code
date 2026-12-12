@@ -276,6 +276,43 @@ describe('chatActivity', () => {
     ).toEqual({ resetsAt: '2026-12-07T15:00:00.000Z' });
   });
 
+  it('names the model a limit was for while the tail holds that limit (28.71, K19)', () => {
+    const error = (limit_model?: string) =>
+      tail({
+        last_kind: 'error',
+        last_error: {
+          error: 'rate_limit',
+          resets_at: null,
+          at: '2026-12-07T11:59:30.000Z',
+          ...(limit_model ? { limit_model } : {}),
+        },
+      });
+    expect(activity({ tail: error('Fable') }).limit).toEqual({ resetsAt: null, model: 'Fable' });
+    expect(activity({ tail: error() }).limit).toEqual({ resetsAt: null });
+    expect(
+      activity({ limitReachedAt: '2026-12-07T11:59:30.000Z', tail: error('Fable') }).limit,
+    ).toEqual({ resetsAt: null, model: 'Fable' });
+    // A tail limit from before the latest launch belongs to the account it left.
+    expect(
+      activity({
+        limitReachedAt: '2026-12-07T11:59:50.000Z',
+        tail: error('Fable'),
+        launch: {
+          at: NOW - 5_000,
+          settled: true,
+          tailAt: '2026-12-07T11:59:30.000Z',
+          tailKnown: true,
+        },
+      }).limit,
+    ).toEqual({ resetsAt: null });
+    // While the switch runs it still says which limit.
+    expect(activity({ switching: true, tail: error('Fable') }).limit).toEqual({
+      resetsAt: null,
+      model: 'Fable',
+      moving: 'limit',
+    });
+  });
+
   it('says Not running when stopped', () => {
     expect(activity({ status: 'exited' }).line).toEqual({ kind: 'stopped' });
     expect(activity({ status: 'interrupted' }).line).toEqual({ kind: 'stopped' });
@@ -473,6 +510,23 @@ describe('the wording', () => {
     );
     expect(limitText({ resetsAt: null }, NOW, 'UTC')).toBe('Usage limit reached.');
     expect(limitText({ resetsAt: 'not a time' }, NOW, 'UTC')).toBe('Usage limit reached.');
+  });
+
+  it('names the model and the account of a limit when the model is known (K19)', () => {
+    const fable = { resetsAt: null, model: 'Fable' };
+    expect(limitText(fable, NOW, 'UTC', 'b')).toBe('Fable limit reached on b.');
+    expect(limitText(fable, NOW, 'UTC')).toBe('Fable limit reached.');
+    expect(limitText({ ...fable, resetsAt: '2026-12-07T15:30:00.000Z' }, NOW, 'UTC', 'b')).toBe(
+      'Fable limit reached on b. It resets at 15:30.',
+    );
+    expect(limitText({ ...fable, moving: 'limit' }, NOW, 'UTC', 'b')).toBe(
+      'Fable limit reached on b. The chat is moving to another account.',
+    );
+    expect(limitText({ ...fable, refused: 'It already moved twice.' }, NOW, 'UTC', 'b')).toBe(
+      'Fable limit reached on b. Puddle did not move the chat to another account. It already moved twice.',
+    );
+    // Without a model the wording is the account-wide one, as before.
+    expect(limitText({ resetsAt: null }, NOW, 'UTC', 'b')).toBe('Usage limit reached.');
   });
 
   it('hides a send reason the activity already gives', () => {

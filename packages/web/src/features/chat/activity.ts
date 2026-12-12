@@ -113,6 +113,11 @@ export type ChatAttention = 'waiting' | 'permission' | 'prompt';
 export interface ChatLimit {
   resetsAt: string | null;
   /**
+   * The model the limit was for (28.71, K19), as the transcript names it
+   * ("Fable"), when the limit is on one model rather than the account.
+   */
+  model?: string;
+  /**
    * An account switch runs (28.67): `limit` when a usage limit is known,
    * `switch` otherwise. The banner then names no action.
    */
@@ -189,9 +194,13 @@ function usageLimit(input: ChatActivityInput): ChatLimit | null {
     input.launch.tailAt !== null &&
     rate.at <= input.launch.tailAt;
   const resetsAt = rate !== null && !reset ? (rate.resets_at ?? null) : null;
-  if (input.limitReachedAt) return { resetsAt };
-  if (rate === null || reset || beforeLaunch) return null;
-  return { resetsAt };
+  // The model is named only by a tail limit that still holds: an older one
+  // was for the account the chat has since left.
+  const current = rate !== null && !reset && !beforeLaunch;
+  const model = current && rate.limit_model !== undefined ? { model: rate.limit_model } : {};
+  if (input.limitReachedAt) return { resetsAt, ...model };
+  if (!current) return null;
+  return { resetsAt, ...model };
 }
 
 export function chatActivity(input: ChatActivityInput): ChatActivity {
@@ -201,7 +210,9 @@ export function chatActivity(input: ChatActivityInput): ChatActivity {
   const switching = input.switching === true;
   const refused = input.limitRefusal ?? null;
   const limit: ChatLimit | null = switching
-    ? { resetsAt: known?.resetsAt ?? null, moving: known === null ? 'switch' : 'limit' }
+    ? known === null
+      ? { resetsAt: null, moving: 'switch' }
+      : { ...known, moving: 'limit' }
     : known !== null && refused !== null
       ? { ...known, refused }
       : known;
@@ -385,20 +396,35 @@ export function attentionText(attention: ChatAttention): string {
 /**
  * The limit banner's text, with the reset time when it is known: the time
  * alone today, the day and time otherwise. Unconfirmed (R14): the unit of
- * `quotaLimits.resetsAt`, which the daemon turns into this ISO time.
+ * `quotaLimits.resetsAt`, which the daemon turns into this ISO time. A limit
+ * on one model says which, and on which account when the caller names it
+ * ("Fable limit reached on b.", K19); otherwise the account-wide words stay.
  */
-export function limitText(limit: ChatLimit, now: number, timeZone?: string): string {
+export function limitText(
+  limit: ChatLimit,
+  now: number,
+  timeZone?: string,
+  account?: string,
+): string {
+  const lead = limitLead(limit, account);
   if (limit.moving === 'switch') return CHAT_ACTIVITY_TEXT.moving;
-  if (limit.moving === 'limit') return `${CHAT_ACTIVITY_TEXT.limit} ${CHAT_ACTIVITY_TEXT.moving}`;
-  const text = resetText(limit, now, timeZone);
+  if (limit.moving === 'limit') return `${lead} ${CHAT_ACTIVITY_TEXT.moving}`;
+  const text = resetText(limit, lead, now, timeZone);
   return limit.refused === undefined
     ? text
     : `${text} ${CHAT_ACTIVITY_TEXT.notMoved} ${limit.refused}`;
 }
 
-function resetText(limit: ChatLimit, now: number, timeZone?: string): string {
+function limitLead(limit: ChatLimit, account: string | undefined): string {
+  if (limit.model === undefined) return CHAT_ACTIVITY_TEXT.limit;
+  return account === undefined
+    ? `${limit.model} limit reached.`
+    : `${limit.model} limit reached on ${account}.`;
+}
+
+function resetText(limit: ChatLimit, lead: string, now: number, timeZone?: string): string {
   const resets = time(limit.resetsAt);
-  if (resets === null) return CHAT_ACTIVITY_TEXT.limit;
+  if (resets === null) return lead;
   const zone = timeZone === undefined ? {} : { timeZone };
   const clock = new Intl.DateTimeFormat('en-GB', {
     ...zone,
@@ -412,12 +438,11 @@ function resetText(limit: ChatLimit, now: number, timeZone?: string): string {
     month: 'short',
     year: 'numeric',
   });
-  if (day.format(resets) === day.format(now))
-    return `${CHAT_ACTIVITY_TEXT.limit} It resets at ${clock}.`;
+  if (day.format(resets) === day.format(now)) return `${lead} It resets at ${clock}.`;
   const date = new Intl.DateTimeFormat('en-GB', { ...zone, day: 'numeric', month: 'short' }).format(
     resets,
   );
-  return `${CHAT_ACTIVITY_TEXT.limit} It resets on ${date} at ${clock}.`;
+  return `${lead} It resets on ${date} at ${clock}.`;
 }
 
 /**

@@ -78,6 +78,7 @@ Past releases: see docs/changelogs/.
 - Say in the "Continue on <account>?" dialog, in one quiet line kept from the opening, whether the switch will continue the interrupted turn and with which message, that nothing is sent because the turn finished or is running, or that the continue message would be refused (protocol 28.66).
 - Show why the host refused a continue message in Settings, Sessions beside its Save button instead of in a toast, in room kept for it so the field never moves, and clear it on the next edit.
 - Say in the "Continue on <account>?" dialog on hosts with application 28.69 or later that a running turn is stopped and then continued on the other account with the continue message, instead of "The last turn finished" while a command still ran. The line now wraps, so it reads whole on a phone.
+- Say which limit a Claude Code chat reached when Claude names a model, as in "Fable limit reached on b.", and in the transcript's error line. On local and SSH hosts with application 28.71 or later the limit banner offers "Continue on <account>" only for an account with capacity left for the session's model, and says "No other account has capacity left for Fable." when every other signed-in account is known to have none. It asks the host once per limit, with no polling, and an unknown capacity offers nothing. The banner keeps its one line, and nothing types `/model` or changes the session's model.
 
 #### Fixed
 

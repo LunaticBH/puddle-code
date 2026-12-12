@@ -8,7 +8,9 @@ import { chromium } from '@playwright/test';
 // account the session menu offers first, the working line static (no animation, with or without
 // reduced motion), the waiting banner after a launch that never settles, the permission banner,
 // the prompt card from a known `pending_prompt` (C23, C25), and the approximate mark. Synthetic data only. Set SCREENSHOT_DIR to keep pictures in light and
-// dark at desktop and phone widths.
+// dark at desktop and phone widths. A limit on one model (28.71, K19) says which and on which
+// account, "Continue on" names only an account with capacity left for that model, and with none
+// the same line says so, with no new row.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const fixture = new URL('/test/dev/chat-fixture.html?states', base).href;
@@ -68,6 +70,60 @@ try {
     await call('theme', theme);
     await shot(page, `chat-states-limit-desktop-${theme}`);
   }
+
+  // A limit on one model (K19): the banner says which and on which account, and asks the host
+  // about that model. While the host answers, an invisible action keeps the offer's place, so
+  // the text does not move. "Home" has capacity left for Fable, so it is still offered.
+  const text = limit.locator('span').first();
+  const before = await limit.boundingBox();
+  const offerWidth = (await text.boundingBox()).width;
+  const reserve = limit.locator('[data-chat-limit-reserve]');
+  await call('capacity', 'hold');
+  await call('tail', { limit: { resetsInMinutes: 90, model: 'Fable' } });
+  await limit.filter({ hasText: /^Fable limit reached on Work\. It resets (at|on)/ }).waitFor();
+  await reserve.waitFor({ state: 'attached' });
+  assert.equal(await action.count(), 0, 'No offer before the host answers');
+  assert.equal(await reserve.isVisible(), false);
+  assert.equal((await text.boundingBox()).width, offerWidth, 'The text does not move');
+  assert.ok(
+    (await call('capacityRequests')).some((path) => path.endsWith('?limit_model=Fable')),
+    'The read names the limit the chat shows',
+  );
+  await call('capacity', null);
+  await action.waitFor();
+  assert.equal((await action.textContent()).trim(), 'Continue on Home');
+  assert.equal(await reserve.count(), 0);
+  assert.equal((await text.boundingBox()).width, offerWidth, 'The text does not move');
+  assert.equal((await limit.boundingBox()).height, before.height, 'Still one line, no new row');
+  // Every other signed-in account is spent on Fable: no offer, and the same line says so.
+  await call('capacity', { 3: null, 4: 0 });
+  await limit.filter({ hasText: /No other account has capacity left for Fable\.$/ }).waitFor();
+  assert.match(
+    (await text.textContent()).trim(),
+    /^Fable limit reached on Work\. It resets (at|on) .+\. No other account has capacity left for Fable\.$/,
+  );
+  assert.equal(await action.count(), 0, 'No offer of an account spent on that model');
+  assert.equal(await limit.locator('[data-chat-limit-reserve]').count(), 0);
+  // Without the action's padding the line may be a little lower, never taller.
+  assert.ok((await limit.boundingBox()).height <= before.height, 'Still one line, no new row');
+  for (const theme of ['light', 'dark']) {
+    await call('theme', theme);
+    await shot(page, `chat-states-limit-model-desktop-${theme}`);
+  }
+  // An unknown capacity says nothing, and a failed read offers nothing.
+  await call('capacity', { 3: null, 4: null });
+  await limit.filter({ hasNotText: 'No other account' }).waitFor();
+  assert.equal(await action.count(), 0);
+  const asked = (await call('capacityRequests')).length;
+  await call('capacity', 'fail');
+  await page.waitForFunction((n) => window.chatFixture.capacityRequests().length > n, asked);
+  await page.waitForTimeout(300);
+  assert.equal(await action.count(), 0, 'A failed read offers nothing');
+  assert.match((await text.textContent()).trim(), /^Fable limit reached on Work\. It resets/);
+  await call('capacity', null);
+  await action.waitFor();
+  await call('tail', { limit: { resetsInMinutes: 90 } });
+  await limit.filter({ hasText: /^Usage limit reached\. It resets/ }).waitFor();
 
   // No limit, no banner, even with an old rate-limit error that has reset.
   await call('tail', { limit: { resetsInMinutes: -5 } });

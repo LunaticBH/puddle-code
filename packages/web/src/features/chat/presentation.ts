@@ -161,7 +161,11 @@ export function secondaryLine(item: ChatItem): string {
       }
       return 'Marker';
     case 'error': {
-      if (item.entry.error === 'rate_limit') return 'Usage limit reached';
+      // A limit on one model says which (28.71, K19).
+      if (item.entry.error === 'rate_limit')
+        return item.entry.limit_model === undefined
+          ? 'Usage limit reached'
+          : `${item.entry.limit_model} limit reached`;
       const head = item.entry.message_head ? firstLine(item.entry.message_head) : '';
       if (head) return head;
       return item.entry.error === 'authentication_failed' ? 'Not logged in' : 'Claude hit an error';
