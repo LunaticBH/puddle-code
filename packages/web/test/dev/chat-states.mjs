@@ -104,8 +104,7 @@ try {
   );
   assert.equal(await action.count(), 0, 'No offer of an account spent on that model');
   assert.equal(await limit.locator('[data-chat-limit-reserve]').count(), 0);
-  // Without the action's padding the line may be a little lower, never taller.
-  assert.ok((await limit.boundingBox()).height <= before.height, 'Still one line, no new row');
+  assert.equal((await limit.boundingBox()).height, before.height, 'One height without the action');
   for (const theme of ['light', 'dark']) {
     await call('theme', theme);
     await shot(page, `chat-states-limit-model-desktop-${theme}`);
@@ -258,6 +257,13 @@ try {
     await phone.call('theme', theme);
     await shot(phone.page, `chat-states-limit-phone-${theme}`);
   }
+  // With no account to offer, the banner keeps the height the larger target gave it (K19).
+  const phoneBanner = phone.page.locator('[data-chat-limit]');
+  const phoneHeight = (await phoneBanner.boundingBox()).height;
+  await phone.call('capacity', { 3: null, 4: 0 });
+  await phoneBanner.filter({ hasText: 'No other account has capacity left.' }).waitFor();
+  assert.equal(await phoneAction.count(), 0);
+  assert.equal((await phoneBanner.boundingBox()).height, phoneHeight, 'One height on a phone');
   await phone.call('update', { limit_reached_at: null, status: 'exited' });
   await phone.call('tail', {});
   await phone.call('update', { status: 'starting' });

@@ -23,7 +23,9 @@ import { useLimitOffer } from './use-limit-offer';
  * only an account with capacity left for the session's model
  * (`limit-offer.ts`), and when every other signed-in account is known to be
  * spent the same line says so. Both are words in the one line: no new row.
- * While the host answers, an invisible action keeps the offer's place.
+ * While the host answers, an invisible action keeps the offer's place, and
+ * the text carries the action's vertical padding, so the banner keeps one
+ * height whether an action shows or not.
  */
 export function LimitBanner({
   session,
@@ -46,7 +48,8 @@ export function LimitBanner({
       className="island-outline flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-elevated/85 px-3 py-2 text-xs text-fg"
     >
       <Gauge aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-      <span className="min-w-0 flex-1">
+      {/* The action's own vertical padding, so the line keeps one height with or without it. */}
+      <span className="min-w-0 flex-1 py-0.5 pointer-coarse:py-2">
         {limitText(limit, now, undefined, offer.account)}
         {none ? ` ${none}` : null}
       </span>
