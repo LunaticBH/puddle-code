@@ -18,8 +18,9 @@ import { useLimitOffer } from './use-limit-offer';
  * already doing it. Unconfirmed (R15): the whole continue path on a real
  * session, the owner's first priority.
  *
- * A limit on one model says which, and on which account ("Fable limit
- * reached on b.", K19). On a host that can say (28.71), "Continue on" names
+ * A limit on one model says which, and on which account when it is known to
+ * be the current account's and no switch runs ("Fable limit reached on b.",
+ * K19 and its review, `limitText`). On a host that can say (28.71), "Continue on" names
  * only an account with capacity left for the session's model
  * (`limit-offer.ts`), and when every other signed-in account is known to be
  * spent the same line says so. Both are words in the one line: no new row.

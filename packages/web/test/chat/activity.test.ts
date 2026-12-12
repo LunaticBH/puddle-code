@@ -291,7 +291,7 @@ describe('chatActivity', () => {
     expect(activity({ tail: error() }).limit).toEqual({ resetsAt: null });
     expect(
       activity({ limitReachedAt: '2026-12-07T11:59:30.000Z', tail: error('Fable') }).limit,
-    ).toEqual({ resetsAt: null, model: 'Fable' });
+    ).toEqual({ resetsAt: null, model: 'Fable', ownAccount: true });
     // A tail limit from before the latest launch belongs to the account it left.
     expect(
       activity({
@@ -311,6 +311,44 @@ describe('chatActivity', () => {
       model: 'Fable',
       moving: 'limit',
     });
+  });
+
+  it('names the account only for a limit known to be its own (K19 review)', () => {
+    const error = tail({
+      last_kind: 'error',
+      last_error: {
+        error: 'rate_limit',
+        resets_at: null,
+        at: '2026-12-07T11:59:30.000Z',
+        limit_model: 'Fable',
+      },
+    });
+    const text = (fields: Partial<ChatActivityInput>) =>
+      limitText(activity({ tail: error, ...fields }).limit!, NOW, 'UTC', 'a');
+    // b's limit while the switch to a runs: the session already names a.
+    expect(text({ switching: true })).toBe(
+      'Fable limit reached. The chat is moving to another account.',
+    );
+    expect(text({ switching: true, limitReachedAt: '2026-12-07T11:59:35.000Z' })).toBe(
+      'Fable limit reached. The chat is moving to another account.',
+    );
+    // Reopened after a switch from b to a, before a wrote anything: no launch
+    // was seen, so b's error may still be the newest.
+    expect(text({})).toBe('Fable limit reached.');
+    // A launch that began without a tail proves nothing about the first one.
+    const blind = { at: NOW - 60_000, settled: true, tailAt: null, tailKnown: false };
+    expect(text({ launch: blind })).toBe('Fable limit reached.');
+    // The owner's own limit is the current account's.
+    expect(text({ limitReachedAt: '2026-12-07T11:59:35.000Z' })).toBe('Fable limit reached on a.');
+    // So is an error written after the latest launch the pane saw.
+    const seen = (tailAt: string | null) => ({
+      at: NOW - 60_000,
+      settled: true,
+      tailAt,
+      tailKnown: true,
+    });
+    expect(text({ launch: seen('2026-12-07T11:58:00.000Z') })).toBe('Fable limit reached on a.');
+    expect(text({ launch: seen(null) })).toBe('Fable limit reached on a.');
   });
 
   it('says Not running when stopped', () => {
@@ -513,14 +551,19 @@ describe('the wording', () => {
   });
 
   it('names the model and the account of a limit when the model is known (K19)', () => {
-    const fable = { resetsAt: null, model: 'Fable' };
+    const fable = { resetsAt: null, model: 'Fable', ownAccount: true } as const;
     expect(limitText(fable, NOW, 'UTC', 'b')).toBe('Fable limit reached on b.');
     expect(limitText(fable, NOW, 'UTC')).toBe('Fable limit reached.');
     expect(limitText({ ...fable, resetsAt: '2026-12-07T15:30:00.000Z' }, NOW, 'UTC', 'b')).toBe(
       'Fable limit reached on b. It resets at 15:30.',
     );
+    // While the switch runs the session may already name its target (K19 review).
     expect(limitText({ ...fable, moving: 'limit' }, NOW, 'UTC', 'b')).toBe(
-      'Fable limit reached on b. The chat is moving to another account.',
+      'Fable limit reached. The chat is moving to another account.',
+    );
+    // A limit not known to be the current account's names none (K19 review).
+    expect(limitText({ resetsAt: null, model: 'Fable' }, NOW, 'UTC', 'b')).toBe(
+      'Fable limit reached.',
     );
     expect(limitText({ ...fable, refused: 'It already moved twice.' }, NOW, 'UTC', 'b')).toBe(
       'Fable limit reached on b. Puddle did not move the chat to another account. It already moved twice.',

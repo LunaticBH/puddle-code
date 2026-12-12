@@ -118,6 +118,13 @@ export interface ChatLimit {
    */
   model?: string;
   /**
+   * The limit is known to be the session's current account's (K19 review):
+   * the owner's own `limit_reached_at`, or a tail error written after the
+   * latest launch this pane saw. Only then may the banner name the account.
+   * Set only with `model`, since only a model's limit names one.
+   */
+  ownAccount?: true;
+  /**
    * An account switch runs (28.67): `limit` when a usage limit is known,
    * `switch` otherwise. The banner then names no action.
    */
@@ -197,7 +204,21 @@ function usageLimit(input: ChatActivityInput): ChatLimit | null {
   // The model is named only by a tail limit that still holds: an older one
   // was for the account the chat has since left.
   const current = rate !== null && !reset && !beforeLaunch;
-  const model = current && rate.limit_model !== undefined ? { model: rate.limit_model } : {};
+  // Whose limit it is (K19 review): the owner's own is the session's current
+  // account's. A tail error is only when this pane saw the latest launch's
+  // baseline and the error came after it. Without that (the pane opened after
+  // a switch), the newest error may still be the account the chat left.
+  const afterLaunch =
+    current &&
+    rate.at !== null &&
+    input.launch !== null &&
+    input.launch.tailKnown &&
+    (input.launch.tailAt === null || rate.at > input.launch.tailAt);
+  const own = input.limitReachedAt !== null || afterLaunch;
+  const model =
+    current && rate.limit_model !== undefined
+      ? { model: rate.limit_model, ...(own ? { ownAccount: true as const } : {}) }
+      : {};
   if (input.limitReachedAt) return { resetsAt, ...model };
   if (!current) return null;
   return { resetsAt, ...model };
@@ -399,6 +420,8 @@ export function attentionText(attention: ChatAttention): string {
  * `quotaLimits.resetsAt`, which the daemon turns into this ISO time. A limit
  * on one model says which, and on which account when the caller names it
  * ("Fable limit reached on b.", K19); otherwise the account-wide words stay.
+ * The account is named only for a limit known to be its own, and never while
+ * a switch runs, when the session may already name its target (K19 review).
  */
 export function limitText(
   limit: ChatLimit,
@@ -417,7 +440,7 @@ export function limitText(
 
 function limitLead(limit: ChatLimit, account: string | undefined): string {
   if (limit.model === undefined) return CHAT_ACTIVITY_TEXT.limit;
-  return account === undefined
+  return account === undefined || limit.ownAccount !== true || limit.moving !== undefined
     ? `${limit.model} limit reached.`
     : `${limit.model} limit reached on ${account}.`;
 }

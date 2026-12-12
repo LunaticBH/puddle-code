@@ -33,7 +33,7 @@ export function useLimitOffer(
     version.data?.protocol,
     browserTransport() !== null && import.meta.env.MODE !== 'ui-preview',
   );
-  // The limited session's own account, which the banner names.
+  // The session's current account, which the banner names for a limit known to be its own.
   const account = accounts.find((row) => row.id === session.account_id)?.label;
   // While a switch runs the banner names no action, so nothing is asked.
   const offering = limit.moving === undefined && canMigrateSession(session, accounts);
