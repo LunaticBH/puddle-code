@@ -1021,3 +1021,10 @@ Taken 2026-12-05.
 - The banner's offer needed a capacity answer the browser could not compute, so 28.71 also adds `GET /api/sessions/:id/continue-capacity`, local and SSH only. It reads through the existing usage reader, which starts its own background `/usage` read for a stale account. That is the reader's existing work, now also started by a limit banner. It is listed under Decisions in the acceptance record.
 - A remote or older host keeps the earlier offer, the first signed-in account in the menu, since neither can answer the route.
 - The banner now keeps one height with or without its action. The moving and no-target banners are about 4 px taller than before as a result.
+
+2026-12-12, K19 review fixes:
+
+- The brief said "no new background work". The banner's capacity read starts the usage reader's background `/usage` probe for an account whose kept reading is older than five minutes, a print-mode run of the agent's CLI. It was kept and is left to the owner. Reading only what is kept would leave the banner almost never able to offer an account while automatic continue is off. The bounds are in the acceptance record's K19 review fixes.
+- Where an adapter places windows in model families, an account whose `/usage` reading is missing, failed or not current is now unknown for the banner and for automatic continue, however fresh its status line. The status line holds no model window. Before, a fresh status line alone could answer, and automatic continue could pick an account whose Fable week was full for a Fable session.
+- Automatic continue now binds the switch to the model it counted. A model stored from the chat while the target is chosen refuses the switch before anything stops (`migration_model_changed`), and that counts as a failed attempt under the 30-minute guard. After the stop, a new choice is launched on the target as before.
+- The banner names the account only for a limit known to be the current account's. While a switch runs, or for a tail error it cannot place, it says "Fable limit reached." with no account.
