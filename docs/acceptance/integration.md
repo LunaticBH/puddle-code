@@ -1025,6 +1025,58 @@ Not tested, in addition to the list above.
 - That no alert follows a real Resume was shown only through the fixture owner and its fake control, not on a desktop or through push.
 - The owner-idle evidence was tested with stub state and its decision with a stub reader. A real stale owner started before `263ac2d2` was not run.
 
+### K16: the other account does not ask again whether the folder is trusted
+
+**What was seen on the real accounts** (results of 2026-12-11, Puddle 0.5.12 at `ca29c2af`, Claude Code 2.1.303, Windows).
+
+1. The first open in a new folder on account a stopped at Claude Code's question whether to trust the folder (default answer "No, exit").
+2. After the move by hand to account b, which had never worked in that folder, Claude Code on b stopped at "Is this a project you created or one you trust?". The chat said "Claude is waiting in the terminal", the status stayed `running` and nothing went on until the question was answered in the terminal.
+3. On the way back to a the question was not asked, since a had answered it before. In the automatic switch run, on a folder both accounts had trusted, b did not ask either.
+4. The record lists a folder the target never trusted as not run for the automatic switch. With this build it would have stopped at the question with nobody there.
+
+**What was built.** One commit, `8d70d045` (protocol 28.70, additive).
+
+- An optional adapter hook, `folderTrust`, with `read` and `carry`. Claude's is `agents/claude-code/folder-trust.ts`. It reads one value, `projects[<key>].hasTrustDialogAccepted`, from an account's `.claude.json` through the existing bounded reader (`CLAUDE_JSON_MAX_BYTES`, 16 MiB, no symlink). A key matches the session's folder, or its real path, exactly on Linux and macOS, and with backslashes as slashes, case folded and no trailing slash on Windows. `__proto__` never matches.
+- The carry copies every source key that accepted the folder into the target as Claude Code wrote it, and sets only `hasTrustDialogAccepted: true` on that entry. It goes through `updateJsonFile`, the writer the account carries already use: it parses, changes the one value, writes a temporary file and renames it only if the file did not change meanwhile, and never creates a missing file. A missing projects map or entry in an existing target file is created. Every other key keeps its value. A missing, oversized or unparsable file, a projects value or entry that is not an object, a trust value that is not a boolean, or no accepted source key changes nothing and returns its reason.
+- The switch (`sessions/migration/service.ts`) carries after the login, launch and store checks and before the stop, inside the lifecycle lock, on every move in both directions. It checks that both folders are Puddle's own first. A warning names the two account ids and a fixed reason, never a path or anything from the file. A failed carry never stops a switch by hand.
+- "May be busy" (`sessions/migration/folder-trust.ts`): a runtime owner bound to the target account, a session row on it in `starting`, `running` or `waiting_input` (`accountHasLiveSession`, the rule shared config already uses), or a login check or usage probe Puddle runs in its folder (`accountProbeRunning`). It is decided in the same tick as the write. A busy target is never written, and its outlook is "asks" unless it already trusts the folder.
+- "Would stop at the question": the target's one value is not `true` and the carry cannot run. A value that cannot be read counts as would stop.
+- The preflight takes an optional `?account_id=` and then answers `folder_trust`: `trusted`, `carried` or `asks`. A bad id answers 400 `invalid_query`. It reads two bounded values and writes nothing. It is not part of the fingerprint.
+- The Continue on dialog names its target in the preflight read it already makes, so no read is added and the dialog waits for nothing new. The line holds two rows from the first frame. "asks" is a warning: "Claude Code will ask on <target> whether to trust this folder, and the chat waits in the terminal until it is answered." "carried" and "trusted" are muted. A host before 28.70 shows no line.
+- An automatic switch passes the folder to target selection, which leaves out a target whose outlook is "asks" (outcome `folder_trust`). When none is left the switch refuses with "Every other account would ask whether to trust this folder, and nobody is there to answer." through the existing single notice, and the session is left alone. If the carry then fails at the switch itself, it refuses with 409 `migration_folder_trust` before anything stops.
+
+**Unsafe reasons the brief did not name.**
+
+- The question in Claude Code covers more than the folder. It is the consent for the folder's own settings, hooks and MCP servers to run. The carry gives the target the same consent the source gave, for the same folder, and nothing wider. The source account itself does not ask again when those settings change after its answer, so the target behaves as the source already does. The question is not shown again on the target, so the owner does not see the list of what the folder would run on that account. This was kept, since he confirmed the carry, and it is listed under Decisions.
+- Approvals for the folder's `.mcp.json` servers and other answers kept per folder are not carried, so those questions can still come up on the target.
+- An agent started outside Puddle with the account's folder is not seen as busy. Claude Code writes `.claude.json` whole, so such an agent could later write over the carried value. The worst outcome is that the question is asked again.
+- If the target becomes busy between the review and the confirm, the dialog's line said "carried" and the switch then reads "asks" and goes on. Only the manual dialog can be stale this way. The automatic switch decides at the switch.
+
+**Decisions.**
+
+- Confirmed by the owner on 2026-12-11 ("Carry your trust this folder answer from one account to the other on a switch?", answered "Yes, carry it"): his trust answer for a folder on one account of a profile goes with the chat to another account of the same profile, for the same folder. Nothing is trusted that he did not trust himself on some account of that profile. The risk is the first unsafe reason above.
+- The owner can overrule the rest. A carried answer stays on the target when the chat moves back, and is not undone when a switch fails after the carry.
+- Only the exact folder or its real path is carried. If Claude Code keys a linked worktree by its repository root, nothing matches and the outlook is "asks", which the dialog says and the automatic switch avoids.
+- A value that cannot be read, any unexpected shape and any failure count as "asks".
+- The outlook is not bound into the preflight fingerprint. It is advice, and the switch decides again at the switch.
+- The automatic switch refuses before the stop when the carry fails at the switch, rather than move into the question.
+
+**Runs.** Each new test was seen failing first for the stated reason, except `sessions/migration/folder-trust.test.ts`, written before its module but first run after it, when it passed.
+
+- Failing first: `agents/claude-code/folder-trust.test.ts` (missing module, then 32 passed), shared `migration-preflight.test.ts` (2 failures on the missing schema, then 6 passed), `http/migration-folder-trust-route.test.ts` (7 failures, no field, then 7 passed), `service.test.ts` "folder trust" (3 of 8 failed, then the file passed, 70 tests), `auto-continue.test.ts` and `auto-continue-coordinator.test.ts` (7 failures, then 68 passed), web `folder-trust-line.test.ts` (missing module, then 7 passed).
+- Windows: typecheck and lint exit 0. `@puddle/shared` whole: 74 files passed and 1 skipped, 661 tests passed and 17 skipped. The 79 daemon gate files that import a changed module, with the three new ones, in seven batches, `auto-continue-owner.test.ts` alone: 151 passed and 2 skipped, 268, 126 passed and 1 skipped, 224 passed and 5 skipped, 248 passed and 2 skipped, 112 passed and 1 skipped, and 10. None failed and none needed a second run. The web migration directory, 5 files and 40 tests. The three new daemon files were added to the gate list, now 411.
+- Linux: typecheck and lint exit 0. All 126 daemon test files that import a changed module, in three batches: 445 passed and 3 skipped (3 Windows-only files skipped), 586 passed and 18 skipped, 575 passed and 16 skipped. `@puddle/shared` whole: 72 files, 613 passed and 65 skipped. The web migration directory, 40 passed.
+- Browser, headless Chromium in WSL. The new `migration-folder-trust.mjs` opens the dialog with the review held, sees the line reserved and hidden, then the asks text. The dialog height was 385 then 385 px. The read named the target. The ink is the warning colour in light (rgb 169, 116, 61) and dark (rgb 240, 179, 110). It also checks the carried and trusted texts, and that a 28.69 host shows no line. The first draft measured the height during the opening zoom (383.79 then 384.94 px) and was changed to the layout height, not the bound. This check was not run against the code before the change. The screenshots were looked at in both themes: one muted warning line in the existing style. `migration-preflight.mjs` passed and its dark screenshot shows the carried line. `perf-dialogs.mjs` (quiet session 384.94 px held, busy 384.94 then 523.48 px on first opening and held on reopening), `perf-focus.mjs` (5, 6, 5, 6 and 5 requests per focus, no shell render) and `shutdown.mjs` passed. `perf-popups.mjs`, run last, medians for mount and settle in milliseconds: Settings 58 and 100, New agent 28 and 99, Layouts 13 and 98, the host menu 21 and 97.
+
+**Not tested.**
+
+- Nothing here has been seen on a real account. Every run used fixtures, fake accounts and fake `.claude.json` files.
+- The shape `projects[<folder>].hasTrustDialogAccepted` is unverified until the next real run. No real `.claude.json` was read, by rule. If the shape differs, every read is "asks": the dialog says the question will be asked, and the automatic switch refuses.
+- How Claude Code 2.1.303 writes the key on Windows (separators, drive letter case) is not known. The match is loose on Windows for that reason. The key is copied as the source wrote it.
+- That Claude Code on the target really skips the question once the value is set, and whether it keeps the value when it next writes the file, was not seen.
+- The `.mcp.json` server approvals and other answers kept per folder are not carried and were not tested.
+- A target made busy by an agent started outside Puddle is not detected.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af`. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
