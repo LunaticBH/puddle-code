@@ -1426,6 +1426,50 @@ Cost of the change: when another account exists, the account that held a one-acc
 - A host time zone change between the notice and the reset, and a wall clock stepped, were not run.
 - The whole daemon suite was not run.
 
+### K13 review fixes (2026-12-13)
+
+An independent review of `26ef0369..f6b4c2de` reported ten findings. All ten held. Nine were fixed in code, one commit each, and the tenth is left to the owner below. No wire shape changed and the protocol stays 28.72. SPEC, the CHANGELOG line and a dated note under Deviations in `docs/roadmap/account-switching.md` say what changed.
+
+1. An entry that fell due during the pass the timer started was never armed again. The next due time was read after the pass, past the entry's due time, so a timer that fired a little early by the wall clock left the entry pending until some other change started a pass. The pass now remembers when it read due entries, and the timer is armed for every entry due after that, at once when it has passed. Fixed in `40bbaaf3`.
+2. The capacity check at the reset read `/usage` through the reader's five-minute cache, so a reading from just before the reset, or a failed read, spent the one re-decision on a refusal. The source and every candidate now drop a kept reading taken before the stored reset and read again once (`freshAfter`, through `sourceContinueCapacity` and `selectContinueTarget`). Fixed in `083d3388`.
+3. A limit whose text named a model stored the reset of an account-wide window, since the status line carries no model window, so the promised retry was bound to fail. Such a limit now has no known reset and nothing is stored. Fixed in `39d212e4`.
+4. The continue on the same account stops the agent and resumes it without a hold, so for the seconds between the stop and the relaunch the chat and the phone show the session as not running, with Resume. K3 removed that gap for automatic switches. Not fixed in code: see the first decision below.
+5. A withdrawn entry left "Puddle will try again after the reset" in the chat's limit banner. While the session still shows that limit, a warning notice now says Puddle will not continue it, and its `auto_continue_reason` replaces the promise. It is sent for the owner's typing, a prompt answer or an event, the setting turned off, a session found changed at the reset and one that could not be read by its late bound. Fixed in `6e115b1e`.
+6. Nothing tested that a prompt answer withdraws an entry. A service test now checks that the withdrawal comes before the answer is typed and that a refused answer withdraws nothing. Added in `5e30f730`, with the file on the Windows gate list.
+7. Colour replies, mode reports, the terminal's version reply, a focus report sent with another sequence and pointer motion counted as the owner's typing. `passive-input.ts` now leaves those out after the gateway's device replies. Keystrokes, pastes, clicks, releases and the wheel still count, and the gateway still forwards every message unchanged. Fixed in `885eae3f`.
+8. The five-minute wait for settled observations counted from the due time, so a daemon back long after a reset refused a valid entry at its first pass. It now counts from the later of the due time and the pass that first read the entry. Fixed in `afe1d0e0`.
+9. The retry time was in the host's time zone without a label, while the banner's reset time is in the browser's. The clock now names its zone ("at 13:00 UTC"). Fixed in `adf588b7`.
+10. A turn the owner added to the native conversation outside Puddle was not checked at the reset. The newest transcript page is now read once before the continue, and a dated record at or after the time the entry was stored withdraws it. Fixed in `e7c73ba3`.
+
+**Decisions** the owner can overrule.
+
+- Finding 4 is left to the owner. A hold needs a new session field, one additive protocol minor with `PROTOCOL.md`, SPEC §5 and §12, and new web wording for a continue that is not a move, which the brief says to report rather than choose. Reusing `account_switching` would show "Moving to another account", which is false here. The options: (a) an in-memory hold like `whileSwitching`, sent as a new additive session field, with the web keeping the shown status and hiding Resume and "Not running" under its own words, or (b) keep the gap of a few seconds, as now.
+- The withdrawal notice is a warning, the quietest level a notice has, so typing that withdraws an entry raises one toast. The review asked for a quieter level for typing, which needs a wire change. Nothing is said once the limit no longer shows, for example after a new turn.
+- At a reset an account whose kept `/usage` reading predates it is read once more, a print-mode run of the agent's CLI, the same background read K19 already starts. That is at most one read per account per second decision.
+- A limit that names a model is never decided again, since its reset is unknown. Parsing the `/usage` reader's reset text was not taken up.
+- Pointer motion is left out whether or not a button is held: the press that starts a drag is a click and counts.
+- A gap of more than five minutes between two passes, as when the host slept or maintenance paused them, starts the wait for settled observations again. A waiting entry is otherwise read every two seconds.
+- The zone is the short British name, or an offset where there is none ("GMT-5" for New York).
+- The conversation is read before the template, the guards and the preflight, within the last turn's two-second wait. A page that cannot say lets the decision go on. The moment compared is when the entry was stored, after the limit's own record.
+
+**Runs.**
+
+- Failing first, on Windows. Finding 1: the new test failed (`expected undefined to be +0`). Finding 2: three tests failed on the cached readings (exhausted, `usage_unknown` and no target). Finding 3: `expected 1797156306000 to be null`. Finding 5: six tests failed, five with `expected [] to have a length of 1` and one with `coordinator.turnedOff is not a function`. Finding 6: the test passed with the code, then failed with the service's `answered` call removed (`expected [ 'answer' ] to deeply equal [ 'cancel input', 'answer' ]`) and passed with it restored. Finding 7: 14 of the 28 new cases failed. Finding 8: two of the three new tests failed (`expected 'refused' to be 'pending'`), and the third, the refusal at the bound counted from the boot, passed before as a guard. The two existing bound tests now poll in steps, as the wait poll does, and still cross the bound. Finding 9: three tests failed, the two existing notice texts and the new zone test. Finding 10: both new tests failed (`expected 'consumed' to be 'cancelled'`, and the reader called 0 times).
+- Windows: `pnpm typecheck` and `pnpm lint` exit 0 (windowsHide 101 test calls in 51 files, gate lists daemon 430, cli 73, connector 10, cli e2e 4). The 67 daemon gate files that import a changed module, the daemon app or the changed fixture helper, in six batches: 143 passed, 212, 152 and 6 skipped, 251, 193 and 3 skipped, then 47. `@puddle/shared` `releases/build-notes.test.ts`, which reads the CHANGELOG: 3 passed. None needed a second run.
+- Linux: typecheck and lint exit 0. The 97 daemon files that import a changed module, the daemon app or the changed fixture helper, in five batches: 269 passed and 7 skipped, 343 and 11, 158 and 7, 380 and 3, then 143 and 5 with `build-notes`. Two files were skipped whole by their own conditions, `default-launch-live` (macOS with an opt-in only) and `conversation-share`. The other skips are existing platform skips. None failed.
+- No browser check was run: no view or web module changed.
+- After the last check `wsl-leak-clean2.sh 300` asked nothing to stop and found no node process in WSL. Its "left: 1" is its own `grep`. On Windows no node, PowerShell, ConPTY, hidden-launcher or conhost process names a temporary directory of these runs or this worktree. Nothing of these runs is left.
+
+**Not tested.**
+
+- As in K13, no real owner, no real `claude` and no real account. Every run used fake clocks, fake timers, fake agents and fake readers.
+- Whether Claude Code dates any record after the limit's own, for example when it exits at its limit. Such a record would withdraw the entry as if the owner had gone on.
+- Replies that xterm 6.0.0 does not send by default, such as the kitty keyboard protocol's flags or window size reports, still count as typing. A real terminal under `puddle attach` was not run.
+- A host that really slept through the wait was not run, only a clock jump between passes.
+- The zone label was checked with Node's ICU on both systems, not in the chat banner beside a browser in another zone.
+- A limit on the model's own window whose text named no model can still store a reset that is too early, as in the K13 list.
+- The whole daemon suite was not run.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
