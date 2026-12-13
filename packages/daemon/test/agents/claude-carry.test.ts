@@ -236,6 +236,33 @@ describe('Claude session files', () => {
     );
   });
 
+  it('lists no folder in the task list, which the carry does not copy', () => {
+    const f = fixture();
+    const list = join(f.source.config_dir, 'tasks', REF);
+    f.write(join(list, '1.json'), 'one');
+    mkdirSync(join(list, 'notes'));
+    expect(perAccount(f.source)).toEqual([join(list, '1.json')]);
+
+    expect(f.carry()).toMatchObject({ copied: 1, skipped: 1 });
+    expect(perAccount(f.target)).toEqual([join(f.target.config_dir, 'tasks', REF, '1.json')]);
+  });
+
+  it.skipIf(!fileLinks)(
+    'lists no linked file in the task list, which the carry does not copy',
+    () => {
+      const f = fixture();
+      const list = join(f.source.config_dir, 'tasks', REF);
+      f.write(join(list, '1.json'), 'one');
+      const elsewhere = join(f.root, 'elsewhere.json');
+      writeFileSync(elsewhere, 'foreign task');
+      symlinkSync(elsewhere, join(list, '3.json'));
+      expect(perAccount(f.source)).toEqual([join(list, '1.json')]);
+
+      expect(f.carry()).toMatchObject({ copied: 1, skipped: 1 });
+      expect(perAccount(f.target)).toEqual([join(f.target.config_dir, 'tasks', REF, '1.json')]);
+    },
+  );
+
   it('lists nothing through a linked tasks folder or task list, as the carry reads nothing there', () => {
     const f = fixture();
     const elsewhere = join(f.root, 'elsewhere');
