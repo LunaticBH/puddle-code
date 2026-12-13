@@ -220,6 +220,26 @@ describe('PtyManager on POSIX (injected)', () => {
     expect('PUDDLE_SEAM_OVERRIDE' in env).toBe(false);
   });
 
+  it('takes out every variable a trailing * names from the merged environment (K23)', () => {
+    const { ptys } = manager();
+    const inherited = process.env['PUDDLE_SEAM_PREFIX_INHERITED'];
+    process.env['PUDDLE_SEAM_PREFIX_INHERITED'] = 'daemon';
+    try {
+      ptys.spawn('s', 'agent', 'agy', [], {
+        cwd: '/tmp',
+        env: { PUDDLE_SEAM: '1', PUDDLE_SEAM_PREFIX_OVERRIDE: 'captured' },
+        unsetEnv: ['PUDDLE_SEAM_PREFIX*'],
+      });
+    } finally {
+      if (inherited === undefined) delete process.env['PUDDLE_SEAM_PREFIX_INHERITED'];
+      else process.env['PUDDLE_SEAM_PREFIX_INHERITED'] = inherited;
+    }
+    const { env } = (nodePty.spawned as Spawned[])[0]!.options;
+    expect(env['PUDDLE_SEAM']).toBe('1');
+    expect('PUDDLE_SEAM_PREFIX_INHERITED' in env).toBe(false);
+    expect('PUDDLE_SEAM_PREFIX_OVERRIDE' in env).toBe(false);
+  });
+
   it('passes each signal to node-pty, by PTY and by stream', () => {
     const { ptys, conpty } = manager();
     ptys.spawn('a', 'agent', '/bin/sh', [], { cwd: '/tmp' });

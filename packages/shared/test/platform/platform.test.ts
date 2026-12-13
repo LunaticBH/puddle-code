@@ -15,6 +15,7 @@ import { isAbsolute, join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   deleteEnv,
+  deleteEnvNames,
   disableCurrentDirectorySearch,
   envKey,
   findExecutable,
@@ -253,6 +254,41 @@ describe('environment helpers', () => {
     expect(env).toEqual({ Other: 'x', New: '1' });
     expect(envKey(env, 'Missing', 'win32')).toBe('Missing');
     expect(pathListDelimiter('win32')).toBe(';');
+  });
+
+  it('take out named variables and every variable a trailing * names (K23)', () => {
+    const posix: Record<string, string | undefined> = {
+      CLAUDECODE: '1',
+      CLAUDE_CODE_ENTRYPOINT: 'cli',
+      claude_lower: 'kept',
+      ANTHROPIC_API_KEY: 'k',
+      GEMINI_API_KEY: 'g',
+      gemini_api_key: 'kept too',
+      MYCLAUDE: 'kept as well',
+      HOME: '/h',
+    };
+    deleteEnvNames(posix, ['GEMINI_API_KEY', 'CLAUDE*', 'ANTHROPIC*'], 'linux');
+    // POSIX names are exact: another spelling, or the text elsewhere, is another variable.
+    expect(posix).toEqual({
+      claude_lower: 'kept',
+      gemini_api_key: 'kept too',
+      MYCLAUDE: 'kept as well',
+      HOME: '/h',
+    });
+    const windows: Record<string, string | undefined> = {
+      Claude_Config_Dir: 'C:\\c',
+      claudecode: '1',
+      Anthropic_Base_Url: 'u',
+      Gemini_Api_Key: 'g',
+      MyClaude: 'kept',
+      Path: 'C:\\Windows',
+    };
+    deleteEnvNames(windows, ['GEMINI_API_KEY', 'CLAUDE*', 'ANTHROPIC*'], 'win32');
+    expect(windows).toEqual({ MyClaude: 'kept', Path: 'C:\\Windows' });
+    // A lone * names nothing rather than everything, and an empty list changes nothing.
+    deleteEnvNames(windows, ['*', ''], 'win32');
+    deleteEnvNames(windows, undefined, 'win32');
+    expect(windows).toEqual({ MyClaude: 'kept', Path: 'C:\\Windows' });
   });
 
   it('resolve duplicate Windows spellings as child_process does, then collapse them', () => {

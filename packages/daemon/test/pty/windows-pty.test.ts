@@ -167,6 +167,33 @@ describe('planPtySpawn', () => {
     });
   });
 
+  it('takes out every variable a trailing * names, every spelling on win32 (K23)', () => {
+    const linux = planPtySpawn(
+      'agy',
+      [],
+      { CLAUDE_CODE_SSE_PORT: '1' },
+      {
+        platform: 'linux',
+        base: { CLAUDECODE: '1', claudecode: 'other', ANTHROPIC_API_KEY: 'k', HOME: '/h' },
+        unset: ['CLAUDE*', 'ANTHROPIC*'],
+      },
+    );
+    expect(linux.env).toEqual({ claudecode: 'other', HOME: '/h' });
+    const dir = dirs.make('puddle-plan-');
+    writeFileSync(join(dir, 'agy.exe'), '');
+    const windows = planPtySpawn(
+      'agy',
+      [],
+      { PATH: dir, Claude_Code_Entrypoint: 'cli' },
+      {
+        platform: 'win32',
+        base: { Path: 'C:\\Windows', claudecode: '1', Anthropic_Api_Key: 'k' },
+        unset: ['CLAUDE*', 'ANTHROPIC*'],
+      },
+    );
+    expect(windows.env).toEqual({ Path: dir, TERM: 'xterm-256color' });
+  });
+
   it('never limits a POSIX argv', () => {
     const arg = 'x'.repeat(100_000);
     expect(planPtySpawn('agent', [arg], undefined, { platform: 'linux' }).args).toEqual([arg]);

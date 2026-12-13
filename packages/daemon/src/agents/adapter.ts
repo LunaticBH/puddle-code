@@ -598,7 +598,8 @@ export interface AgentAdapter {
    * shell values and command overrides. For inherited variables that would
    * sign the agent in past its account (a key or credential path every account
    * would share) or make its TUI refuse to run. Every Windows spelling goes.
-   * Disjoint from `env()`'s keys. The login terminal drops them too. A
+   * A name ending in `*` takes out every variable with that prefix (K23):
+   * case-insensitively on Windows, exactly on POSIX. Disjoint from `env()`'s keys. The login terminal drops them too. A
    * session's extra shells keep them. Absent → nothing is taken out.
    */
   unsetEnv?: readonly string[];

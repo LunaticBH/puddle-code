@@ -60,6 +60,32 @@ export function deleteEnv(
   removeSpellings(env, name, null);
 }
 
+/**
+ * Removes each of `names` with `deleteEnv`. A name ending in `*` names every
+ * variable whose key starts with the text before it (K23), so `CLAUDE*` takes
+ * out `CLAUDECODE` and `CLAUDE_CODE_ENTRYPOINT`. On Windows the prefix
+ * compares case-insensitively, as keys do. On POSIX it is exact. A bare `*`
+ * names nothing.
+ */
+export function deleteEnvNames(
+  env: Environment,
+  names: readonly string[] | undefined,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  for (const name of names ?? []) {
+    if (!name.endsWith('*')) {
+      if (name !== '') deleteEnv(env, name, platform);
+      continue;
+    }
+    const prefix = name.slice(0, -1);
+    if (prefix === '') continue;
+    const wanted = platform === 'win32' ? prefix.toUpperCase() : prefix;
+    for (const key of Object.keys(env)) {
+      if ((platform === 'win32' ? key.toUpperCase() : key).startsWith(wanted)) delete env[key];
+    }
+  }
+}
+
 /** `;` on Windows, `:` elsewhere. */
 export function pathListDelimiter(platform: NodeJS.Platform = process.platform): ';' | ':' {
   return platform === 'win32' ? ';' : ':';

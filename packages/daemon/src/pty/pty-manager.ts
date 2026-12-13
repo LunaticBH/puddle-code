@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pty from 'node-pty';
+import { deleteEnvNames } from '@puddle/shared/node/platform';
 import type { LogStore } from '../logs/log-store.js';
 import { ConptyLifecycle, type ConptyPtys, type ConptyTerminal } from './conpty-lifecycle.js';
 import type { ConptyJobs } from './conpty-jobs.js';
@@ -568,11 +569,14 @@ export class PtyManager extends EventEmitter {
   }
 }
 
-/** POSIX names are exact: only the named variables leave, other spellings are other variables. */
+/**
+ * POSIX names are exact: only the named variables leave, other spellings are
+ * other variables. A trailing `*` takes out every variable with that prefix.
+ */
 function withoutVariables(
   env: NodeJS.ProcessEnv,
   unset: readonly string[] | undefined,
 ): Record<string, string> {
-  for (const key of unset ?? []) delete env[key];
+  deleteEnvNames(env, unset, 'linux');
   return env as Record<string, string>;
 }

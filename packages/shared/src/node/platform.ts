@@ -5,6 +5,7 @@
  */
 export {
   deleteEnv,
+  deleteEnvNames,
   envKey,
   getEnv,
   pathListDelimiter,

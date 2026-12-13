@@ -2635,6 +2635,7 @@ export interface SessionRefContext {
   createdAt: string; // immutable sessions.created_at anchor
   nativeCreatedAt?: string; // catalogue's native creation time, when known
   excludeRefs?: ReadonlySet<string>; // refs proven to belong elsewhere
+  priorRefs?: ReadonlySet<string>; // the launch's own pre-spawn snapshot, when recorded (K23)
 }
 
 type StorageLookup<T> = T | Promise<T>; // account-wide reads may yield
@@ -2664,6 +2665,8 @@ export interface AgentAdapter {
   // K22: inherited variables taken out of the agent's own PTY (and its login
   // PTY) after every layer, every Windows spelling: keys or switches that would
   // sign it in past its account. Disjoint from env()'s keys; extra shells keep them.
+  // A name ending in `*` takes out every variable with that prefix (K23), compared
+  // case-insensitively on Windows and exactly on POSIX.
   // The owner applies them, so a non-empty list needs a release with accountEnv: 1.
   unsetEnv?: readonly string[];
   launchArgs(opts: LaunchOpts): string[]; // fresh session
