@@ -1,5 +1,6 @@
 import { prepareOpenCodeInteractive } from './control.js';
 import { prepareOpenCodeHeadless } from './headless.js';
+import { authListShowsProvider } from './auth-list.js';
 import { existsSync, mkdirSync, type Dirent } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -49,8 +50,9 @@ const EMPTY_AUTH_STORE_MAX_BYTES = 16;
  *   `--prompt <text>` seeds the first message. Session ids are `ses_`-prefixed
  *   and minted by opencode, so `presetSessionId: false`.
  * - Auth is `opencode providers`, aliased **`auth`**: `auth login` / `auth list`
- *   / `auth logout`. checkLoggedIn treats "at least one stored provider" as
- *   authenticated, from auth.json's file metadata alone (K21, see there).
+ *   / `auth logout`. checkLoggedIn treats "at least one provider" as
+ *   authenticated: auth.json's file metadata first, then `auth list`'s own
+ *   counts, which include environment providers (K21 and its review, see there).
  * - `opencode export <sessionID>` emits the session as JSON — a first-class
  *   transcript source, so exportTranscript shells out rather than parsing the
  *   on-disk store.
@@ -131,21 +133,34 @@ export const opencode: AgentAdapter = {
   },
 
   async checkLoggedIn(account) {
-    // File metadata only (K21): Puddle never opens the credential store (SPEC
-    // §2). Through 0.5.13 this also read and parsed auth.json, and ran `auth
-    // list`, whose output heading guess was never checked against a live CLI.
-    // opencode keeps its provider map as JSON in auth.json, so a store with no
-    // provider is `{}`, and the shortest entry, `{"a":{"type":"api","key":""}}`,
-    // is 29 bytes. That layout was not checked against a live CLI for this (no
-    // agent binary runs in this work, 2026-12-13). A store that is smaller than
-    // expected reads as signed out, never as signed in on a guess. Credentials
-    // only in the daemon's environment are not counted.
+    // Puddle never opens the credential store (SPEC §2). Through 0.5.13 this
+    // read and parsed auth.json. First its file metadata (K21): opencode keeps
+    // its provider map as JSON in auth.json, so a store with no provider is
+    // `{}`, and the shortest entry, `{"a":{"type":"api","key":""}}`, is 29
+    // bytes. A larger regular file is a stored provider, with no process.
     try {
       const store = await stat(join(dataDir(account.config_dir), 'auth.json'));
-      return store.isFile() && store.size > EMPTY_AUTH_STORE_MAX_BYTES;
+      if (store.isFile() && store.size > EMPTY_AUTH_STORE_MAX_BYTES) return true;
     } catch {
-      return false; // no store yet, or unreadable metadata
+      // No store yet, or unreadable metadata: OpenCode's own list decides.
     }
+    // Then OpenCode's own status (K21 review): `auth list` also counts the
+    // providers it finds in the environment the daemon passes on, which work
+    // with no stored credential (`auth-list.ts`). Neither the store layout nor
+    // this output was checked against a live CLI in this work (no agent binary
+    // runs here, 2026-12-13). A list that did not answer rejects, so callers
+    // leave the stored flag alone. The caught error holds the output: it is
+    // never rethrown.
+    let stdout: string;
+    try {
+      ({ stdout } = await execAgent('opencode', ['auth', 'list'], {
+        env: agentEnv(xdgEnv(account.config_dir)),
+        timeout: 15_000,
+      }));
+    } catch {
+      throw new Error('opencode auth list did not answer');
+    }
+    return authListShowsProvider(stdout);
   },
 
   async existingSessionRefs(worktreePath, account) {
