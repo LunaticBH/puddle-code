@@ -281,6 +281,7 @@ packages/daemon/test/runtime/execution/windows-gemini-opencode-owner.test.ts
 packages/daemon/test/runtime/host-paths.test.ts
 packages/daemon/test/runtime/host-startup.test.ts
 packages/daemon/test/runtime/host.test.ts
+packages/daemon/test/runtime/lifecycle/agent-capabilities.test.ts
 packages/daemon/test/runtime/lifecycle/default-launch.test.ts
 packages/daemon/test/runtime/lifecycle/installed-release.test.ts
 packages/daemon/test/runtime/lifecycle/launch-conversation.test.ts
