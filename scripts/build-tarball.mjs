@@ -19,7 +19,7 @@
  *   ├── HOST_CAPABILITIES.json # passive protocol compatibility declaration
  *   ├── DAEMON_RUNTIME_CAPABILITIES.json # explicit daemon adoption support for additional roles
  *   ├── RUNTIME_CAPABILITIES.json # optional runtime roles and their complete contracts
- *   ├── RUNTIME_AGENT_CAPABILITIES.json # agent launch support (model and effort), open schema
+ *   ├── RUNTIME_AGENT_CAPABILITIES.json # agent launch support (model and effort, new conversation ids), open schema
  *   ├── LICENSE
  *   ├── bin/node           # pinned runtime, nothing else from the Node dist
  *   └── daemon/

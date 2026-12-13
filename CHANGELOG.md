@@ -256,11 +256,13 @@ Past releases: see docs/changelogs/.
 - Read a Gemini CLI 0.73.0 session's status from its own strings: `(esc to cancel, 4s)` means it works, its confirmation prompt and its composer mean it waits for you. The old patterns read the busy text as waiting.
 - Keep Gemini CLI accounts apart: an API key goes to an encrypted file in the account instead of the one keychain entry every account shared, and an inherited `GEMINI_API_KEY`, Google credential variable, `CI` or `GITHUB_ACTIONS` is taken out of the agent and its login, so it can no longer sign in past the account or start without its TUI.
 - Run a Gemini CLI login in an empty folder Puddle makes inside the account, trusted for that login only, instead of asking to trust Puddle's home, and call a Gemini account signed in only when Gemini shows its prompt with no auth error: the files Google writes before it refuses a personal sign-in no longer count, and the login hint names the sign-ins that still work (API key, Code Assist licence, Vertex AI) and says personal Google sign-in moved to Antigravity.
+- Resume a Gemini CLI session whose chat was never prompted by starting a new conversation with a new id in the same placement, recorded as `session_ref_restarted`, instead of failing on every Resume: Gemini 0.73.0 neither resumes such a chat nor starts one again under its id. Nothing is sent as its first prompt, and a runtime too old to launch with the new id is refused before anything changes.
 
 ### Runtime
 
 #### Added
 
+- Launch a preset-id agent with the conversation id the owner claims (`initial_ref`), so a placement whose Gemini CLI chat could not resume can start a new one under a new id, and declare it as `freshRefs: 1` in `RUNTIME_AGENT_CAPABILITIES.json`, without a runtime protocol bump.
 - Pass the per-launch Claude settings file the daemon wrote for a session with `--settings`, so owners launched from this release use the shared per-repository memory folder.
 - Detect a usage limit inside the runtime owner, from limit text in the agent's output or from a Claude `StopFailure` turn failure classified as a rate limit, and keep it as one condition that clears on the next turn, a conversation switch or a stop. A second limit in the same session is detected again. The owner reports the condition in its state with the `limit_events: 1` capability and announces each change, without a runtime protocol bump.
 - Recognise Claude Code's `You've hit your session limit`, `weekly limit`, `Opus limit` and `Sonnet limit` messages as usage limits, read from the 2.1.303 binary.

@@ -8,7 +8,10 @@ import {
   runtimeAgentCapabilitiesSchema,
   runtimeReleaseCapabilities,
 } from '@puddle/shared';
-import { selectedReleaseLaunchOptions } from '../../../src/runtime/lifecycle/agent-capabilities.js';
+import {
+  selectedReleaseFreshRefs,
+  selectedReleaseLaunchOptions,
+} from '../../../src/runtime/lifecycle/agent-capabilities.js';
 import { runtimeRelease } from '../../helpers/runtime-release.js';
 
 /**
@@ -81,4 +84,19 @@ it('keeps later fields readable by this daemon', () => {
   const later = { ...runtimeAgentCapabilities('1.2.3'), somethingLater: 1 };
   expect(runtimeAgentCapabilitiesSchema.safeParse(later).success).toBe(true);
   expect(selectedReleaseLaunchOptions(installed((release) => file(release, later)))).toBe(true);
+});
+
+// K22: a placement whose chat cannot resume starts a new conversation with a
+// new id, which only an owner that launches with `initial_ref` can do.
+it('reads freshRefs from the selected release, and refuses one without it', () => {
+  const current = runtimeAgentCapabilities('1.2.3');
+  expect(current.freshRefs).toBe(1);
+  expect(selectedReleaseFreshRefs(installed((release) => file(release, current)))).toBe(true);
+  const { freshRefs: _omitted, ...older } = current;
+  expect(selectedReleaseFreshRefs(installed((release) => file(release, older)))).toBe(false);
+  expect(selectedReleaseLaunchOptions(installed((release) => file(release, older)))).toBe(true);
+  expect(selectedReleaseFreshRefs(installed())).toBe(false);
+  expect(
+    selectedReleaseFreshRefs(installed((release) => file(release, { ...current, freshRefs: 2 }))),
+  ).toBe(false);
 });

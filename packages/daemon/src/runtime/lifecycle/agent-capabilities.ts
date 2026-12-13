@@ -1,30 +1,61 @@
 import { join } from 'node:path';
-import { runtimeAgentCapabilitiesSchema } from '@puddle/shared';
+import { runtimeAgentCapabilitiesSchema, type RuntimeAgentCapabilities } from '@puddle/shared';
 import { readReleaseText } from '../../host/releases/files.js';
 import { resolveInstalledRuntimeRelease } from './release.js';
 
+type SelectedRelease = ReturnType<typeof resolveInstalledRuntimeRelease>;
+
 /**
- * Whether the selected runtime release passes a session's model and effort to
- * the agent (chat mode C28). Read from that release's own metadata, the way
- * huddles read theirs, because a restart launches the selected release, not the
- * live owner. Fails closed: no selector, no file, unreadable or mismatched
- * metadata all read as unsupported, and nothing is stored.
+ * A runtime release's agent-role metadata, read from that release's own
+ * passive file the way huddles read theirs, because a launch starts the
+ * selected release, not a live owner. Null when the file is missing,
+ * unreadable or names another build or protocol.
  */
-export function selectedReleaseLaunchOptions(home: string): boolean {
+function releaseAgentCapabilities(selected: SelectedRelease): RuntimeAgentCapabilities | null {
   try {
-    const selected = resolveInstalledRuntimeRelease(home);
     const capabilities = runtimeAgentCapabilitiesSchema.parse(
       JSON.parse(
         readReleaseText(join(selected.releasePath, 'RUNTIME_AGENT_CAPABILITIES.json'), 32 * 1024),
       ),
     );
-    return (
-      capabilities.version === selected.build &&
+    return capabilities.version === selected.build &&
       capabilities.protocol.major === selected.protocol.major &&
-      capabilities.protocol.minor === selected.protocol.minor &&
-      capabilities.launchOptions === 1
-    );
+      capabilities.protocol.minor === selected.protocol.minor
+      ? capabilities
+      : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function selected(home: string): SelectedRelease | null {
+  try {
+    return resolveInstalledRuntimeRelease(home);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the selected runtime release passes a session's model and effort to
+ * the agent (chat mode C28). Fails closed: no selector, no file, unreadable or
+ * mismatched metadata all read as unsupported, and nothing is stored.
+ */
+export function selectedReleaseLaunchOptions(home: string): boolean {
+  const release = selected(home);
+  return release !== null && releaseAgentCapabilities(release)?.launchOptions === 1;
+}
+
+/**
+ * Whether `release` launches an interactive agent with a new native id in
+ * place of a chat that cannot resume (K22). Fails closed like the above.
+ */
+export function releaseFreshRefs(release: SelectedRelease): boolean {
+  return releaseAgentCapabilities(release)?.freshRefs === 1;
+}
+
+/** `releaseFreshRefs` for the selected release, or false without one. */
+export function selectedReleaseFreshRefs(home: string): boolean {
+  const release = selected(home);
+  return release !== null && releaseFreshRefs(release);
 }

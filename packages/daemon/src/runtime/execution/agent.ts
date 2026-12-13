@@ -15,6 +15,7 @@ import { deleteEnv } from '@puddle/shared/node/platform';
 import type {
   AgentAdapter,
   AgentControl,
+  LaunchOpts,
   LifecycleLaunchResource,
   PromptAnswer,
   PromptAnswerTarget,
@@ -48,6 +49,28 @@ interface AgentObservers {
    */
   state(state: RuntimeAgentState, quiet: boolean): void;
   collision(ref: string): void;
+}
+
+/**
+ * The launch options an owner gives its provider. `nativeSessionId` is the
+ * conversation id the owner claims (K22): for a preset-id agent the initial
+ * ref, which is a new id when the placement's chat could not resume, so the
+ * agent never starts under the placement id it would refuse as taken.
+ */
+export function providerLaunchOpts(launch: RuntimeLaunch, adapter: AgentAdapter): LaunchOpts {
+  const provider = launch.provider!;
+  return {
+    sessionId: launch.identity.session_id,
+    worktreePath: launch.identity.canonical_worktree_path,
+    skipPermissions: provider.skip_permissions,
+    // Per-launch files the daemon wrote before dispatch (Claude's `--settings`).
+    configDir: provider.config_dir,
+    ...(provider.prompt !== undefined ? { prompt: provider.prompt } : {}),
+    // Only an adapter that declares a catalogue honours them (chat mode C28).
+    ...(adapter.launchOptions && provider.model ? { model: provider.model } : {}),
+    ...(adapter.launchOptions && provider.effort ? { effort: provider.effort } : {}),
+    ...(provider.initial_ref !== undefined ? { nativeSessionId: provider.initial_ref } : {}),
+  };
 }
 
 /** Live provider resources belong to the runtime, never to a controller connection. */
@@ -105,17 +128,7 @@ export class RuntimeAgent {
   async prepare(): Promise<RuntimeCommand> {
     const provider = this.launch.provider!;
     const account = { config_dir: provider.config_dir };
-    const opts = {
-      sessionId: this.launch.identity.session_id,
-      worktreePath: this.launch.identity.canonical_worktree_path,
-      skipPermissions: provider.skip_permissions,
-      // Per-launch files the daemon wrote before dispatch (Claude's `--settings`).
-      configDir: provider.config_dir,
-      ...(provider.prompt !== undefined ? { prompt: provider.prompt } : {}),
-      // Only an adapter that declares a catalogue honours them (chat mode C28).
-      ...(this.adapter.launchOptions && provider.model ? { model: provider.model } : {}),
-      ...(this.adapter.launchOptions && provider.effort ? { effort: provider.effort } : {}),
-    };
+    const opts = providerLaunchOpts(this.launch, this.adapter);
     if (provider.initial_ref && (!this.adapter.capabilities.presetSessionId || provider.resume_ref))
       throw new Error('Provider cannot use this preset conversation identity');
     const launchRef = provider.resume_ref ?? provider.initial_ref;

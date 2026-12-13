@@ -1238,7 +1238,11 @@ export class SessionService extends EventEmitter {
       ...(this.deps.storagePaths ?? []),
       session.worktree_path,
     ]);
-    if (session.conversation_missing) {
+    // K22: a conversation with nothing to resume, whose id cannot start again,
+    // is replaced by a new one in this placement. Its catalogue lists no empty
+    // chat, so it may already read as missing.
+    const restartFrom = await this.unstartedRef(session, exactRef);
+    if (session.conversation_missing && restartFrom === null) {
       throw ApiError.conflict(
         'conversation_missing',
         'the native conversation no longer exists; this placement cannot resume',
@@ -1296,7 +1300,25 @@ export class SessionService extends EventEmitter {
     // A live native creation identified both conversations. Legacy repair can
     // select a sibling born in the same worktree and is only for manual resume.
     let ref = exactRef;
-    if (exactRef !== undefined) {
+    let freshRef: string | undefined;
+    if (restartFrom !== null) {
+      if (this.deps.sessions.get(id).agent_session_ref !== restartFrom)
+        throw ApiError.conflict(
+          'conversation_changed',
+          'The native conversation changed before resume',
+        );
+      // Before any write: an older owner would start the agent under the old id.
+      if (
+        this.launchBackend.kind === 'independent' &&
+        !this.launchBackend.launcher.freshRefsSupported()
+      )
+        throw ApiError.conflict(
+          'conversation_restart_unsupported',
+          'Update the runtime to start this session in a new conversation',
+        );
+      freshRef = randomUUID();
+      ref = undefined;
+    } else if (exactRef !== undefined) {
       if (session.agent_session_ref !== exactRef)
         throw ApiError.conflict(
           'conversation_changed',
@@ -1315,7 +1337,9 @@ export class SessionService extends EventEmitter {
     // Read after every await above, and consumed only at the launch's guard.
     const pending = continuePending ? this.deps.sessions.pendingContinue(id) : null;
     const { skip } = await this.resumeSpawn(session, account, adapter, project.profile_id, ref, {
-      interruptedNote: wasInterrupted,
+      // A new conversation has nothing to be told about: no note becomes its first prompt.
+      interruptedNote: wasInterrupted && freshRef === undefined,
+      ...(freshRef === undefined ? {} : { freshRef }),
       beforeLaunch,
       beforeLegacySpawn,
       caller,
@@ -1369,6 +1393,8 @@ export class SessionService extends EventEmitter {
        * Sent in place of any other prompt, and consumed just before durable intent.
        */
       pendingContinue?: string;
+      /** K22: a new native id, for a fresh launch in place of an unstarted conversation. */
+      freshRef?: string;
     },
   ): Promise<{ skip: boolean; downgraded: boolean }> {
     // Again here, before the first write: the selector may change after prepareLaunch.
@@ -1393,6 +1419,7 @@ export class SessionService extends EventEmitter {
       ref,
       skip,
       opts.pendingContinue ?? restartNote ?? opts.prompt,
+      opts.freshRef,
     );
     // A kept continue message (migration 057) is settled once, after every
     // check that can refuse the launch (the caller's guard, the provider's
@@ -1460,10 +1487,12 @@ export class SessionService extends EventEmitter {
     ref: string | undefined,
     skip: boolean,
     prompt: string | undefined,
+    nativeSessionId?: string,
   ): { launchOpts: LaunchOpts; args: string[] } {
     // The stored choice as it is now, not as the caller's snapshot saw it.
     const stored = this.deps.sessions.get(session.id);
     const launchOpts = {
+      ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
       worktreePath: session.worktree_path,
       sessionId: session.id,
       // A blank prompt sends nothing, like a cleared restart template.
@@ -2295,6 +2324,19 @@ export class SessionService extends EventEmitter {
       account.config_dir,
     ]);
     this.assertLegacyRuntime(sessionId);
+    // K22: a new conversation in place of the stored one, written once every
+    // check that can refuse has passed, just before intent or the legacy spawn.
+    const replacesRef =
+      launchOpts?.nativeSessionId !== undefined && resumeRef === undefined
+        ? (this.deps.sessions.get(sessionId).agent_session_ref ?? undefined)
+        : undefined;
+    const restart =
+      replacesRef === undefined
+        ? undefined
+        : async () => {
+            const ref = await adapter.resolveSessionRef(launchOpts!, account);
+            return () => this.restartConversation(sessionId, ref, replacesRef);
+          };
     if (this.launchBackend.kind === 'independent') {
       try {
         const mode = this.deps.sessions.get(sessionId).agent_mode ?? 'interactive';
@@ -2311,7 +2353,16 @@ export class SessionService extends EventEmitter {
           !resumeRef && !adapter.capabilities.presetSessionId && adapter.existingSessionRefs
             ? [...(await adapter.existingSessionRefs(worktreePath, account))]
             : undefined;
-        if (initialRef !== undefined) this.deps.sessions.setAgentSessionRef(sessionId, initialRef);
+        if (initialRef !== undefined && replacesRef === undefined)
+          this.deps.sessions.setAgentSessionRef(sessionId, initialRef);
+        const replace = restart ? await restart() : undefined;
+        const intent =
+          replace === undefined
+            ? beforeIntent
+            : () => {
+                beforeIntent?.();
+                replace();
+              };
         await this.launchBackend.launcher.launch(
           sessionId,
           () => ({
@@ -2326,7 +2377,8 @@ export class SessionService extends EventEmitter {
             programme,
             creation,
             beforeLaunch: await providerResumeGuard(adapter, account, resumeRef, beforeLaunch),
-            ...(beforeIntent ? { beforeIntent } : {}),
+            ...(intent ? { beforeIntent: intent } : {}),
+            ...(replacesRef === undefined ? {} : { replacesRef }),
             provider: {
               id: adapter.id,
               config_dir: account.config_dir,
@@ -2364,6 +2416,7 @@ export class SessionService extends EventEmitter {
       }
       return;
     }
+    const replace = restart ? await restart() : undefined;
     await this.legacy.spawnAgent(
       sessionId,
       worktreePath,
@@ -2373,8 +2426,64 @@ export class SessionService extends EventEmitter {
       initial,
       launchOpts,
       resumeRef,
-      beforeLegacySpawn,
+      replace === undefined
+        ? beforeLegacySpawn
+        : () => {
+            beforeLegacySpawn?.();
+            replace();
+          },
     );
+  }
+
+  /**
+   * K22: whether this Resume replaces the stored conversation, which holds
+   * nothing to resume and whose id the agent will not start again. Only an
+   * interactive agent with preset ids, never for an exact ref, and only on
+   * the adapter's certain answer. Returns the ref it judged, or null.
+   */
+  private async unstartedRef(
+    session: Session,
+    exactRef: string | undefined,
+  ): Promise<string | null> {
+    const ref = session.agent_session_ref;
+    if (
+      exactRef !== undefined ||
+      session.kind !== 'agent' ||
+      session.agent_mode === 'headless' ||
+      !ref ||
+      session.account_id === null ||
+      session.agent_type === null
+    )
+      return null;
+    try {
+      const adapter = this.deps.adapters.get(session.agent_type);
+      if (!adapter.unstartedConversation || !adapter.capabilities.presetSessionId) return null;
+      const account = this.deps.accounts.get(session.account_id);
+      return (await adapter.unstartedConversation(ref, session.worktree_path, account))
+        ? ref
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * K22: points the placement at its new conversation and records why. Runs
+   * once, just before durable launch intent (or the legacy spawn), after the
+   * stored ref is checked again: a change since the Resume refuses the launch.
+   */
+  private restartConversation(sessionId: string, ref: string, previous: string): void {
+    if (this.deps.sessions.get(sessionId).agent_session_ref !== previous)
+      throw ApiError.conflict(
+        'conversation_changed',
+        'The native conversation changed before resume',
+      );
+    this.deps.sessions.setAgentSessionRef(sessionId, ref);
+    this.deps.events.record(sessionId, 'session_ref_restarted', {
+      ref,
+      previous_ref: previous,
+      reason: 'unstarted',
+    });
   }
 
   setSignalPort(port: number): void {

@@ -194,6 +194,13 @@ export interface LaunchOpts {
    */
   model?: AgentModel | null;
   effort?: AgentEffort | null;
+  /**
+   * The native conversation id for a fresh interactive launch, when it is not
+   * `sessionId` (K22): a new id for a placement whose conversation could
+   * neither resume nor start again under its own id. Only adapters with
+   * `unstartedConversation` read it. Absent → `sessionId`.
+   */
+  nativeSessionId?: string;
 }
 
 export interface StatusPatterns {
@@ -608,6 +615,16 @@ export interface AgentAdapter {
    * an agent process dying on launch.
    */
   hasConversation?(ref: string, account: Account): StorageLookup<boolean>;
+  /**
+   * True only when the conversation `ref` certainly holds nothing the agent
+   * can resume and its id cannot start a conversation again either (K22: a
+   * Gemini CLI 0.73.0 chat that was never prompted, which `--resume` does not
+   * list and `--session-id` refuses as taken). An interactive Resume then
+   * starts a new conversation with a new id (`LaunchOpts.nativeSessionId`) in
+   * the same placement and records `session_ref_restarted`. False whenever it
+   * cannot be sure. Absent → never.
+   */
+  unstartedConversation?(ref: string, worktreePath: string, account: Account): Promise<boolean>;
   /**
    * Imports a pre-existing config dir by COPYING it into the puddle-owned
    * `configDir` (already created, empty) — the source is read once and never

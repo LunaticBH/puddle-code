@@ -23,6 +23,10 @@ export type RuntimeReleaseCapabilities = z.infer<typeof runtimeReleaseCapabiliti
  * schema is open: a later field never makes the file unreadable here. A daemon
  * stores a session's model and effort only when the selected release declares
  * `launchOptions: 1`, since an older owner drops them without an error.
+ * `freshRefs: 1` (K22): the owner launches an interactive agent with its
+ * `initial_ref` as the native id even when it is not the placement id, so a
+ * placement whose chat cannot resume may start a new conversation. An older
+ * owner would launch with the placement id, which the agent refuses as taken.
  */
 export const runtimeAgentCapabilitiesSchema = z.object({
   format: z.literal(1),
@@ -32,6 +36,7 @@ export const runtimeAgentCapabilitiesSchema = z.object({
     minor: z.number().int().nonnegative().safe(),
   }),
   launchOptions: z.literal(1).optional(),
+  freshRefs: z.literal(1).optional(),
 });
 export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSchema>;
 export function runtimeAgentCapabilities(version: string): RuntimeAgentCapabilities {
@@ -40,6 +45,7 @@ export function runtimeAgentCapabilities(version: string): RuntimeAgentCapabilit
     version,
     protocol: RUNTIME_PROTOCOL_VERSION,
     launchOptions: 1,
+    freshRefs: 1,
   });
 }
 

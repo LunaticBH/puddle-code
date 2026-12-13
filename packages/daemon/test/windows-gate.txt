@@ -46,6 +46,7 @@ packages/daemon/test/agents/fake-executable.test.ts
 packages/daemon/test/agents/gemini-history.test.ts
 packages/daemon/test/agents/gemini-isolation.test.ts
 packages/daemon/test/agents/gemini-login.test.ts
+packages/daemon/test/agents/gemini-resume.test.ts
 packages/daemon/test/agents/gemini-status.test.ts
 packages/daemon/test/agents/headless-agents.test.ts
 packages/daemon/test/agents/headless/console-stop.test.ts
@@ -258,6 +259,7 @@ packages/daemon/test/runtime/controller/terminal-view.test.ts
 packages/daemon/test/runtime/controller/turn-idle.test.ts
 packages/daemon/test/runtime/daemon-adoption.test.ts
 packages/daemon/test/runtime/execution/agent-capacity.test.ts
+packages/daemon/test/runtime/execution/agent-launch-opts.test.ts
 packages/daemon/test/runtime/execution/agent.test.ts
 packages/daemon/test/runtime/execution/assets.test.ts
 packages/daemon/test/runtime/execution/codex-native-turns.test.ts
@@ -280,6 +282,7 @@ packages/daemon/test/runtime/host-startup.test.ts
 packages/daemon/test/runtime/host.test.ts
 packages/daemon/test/runtime/lifecycle/default-launch.test.ts
 packages/daemon/test/runtime/lifecycle/installed-release.test.ts
+packages/daemon/test/runtime/lifecycle/launch-conversation.test.ts
 packages/daemon/test/runtime/lifecycle/launcher.test.ts
 packages/daemon/test/runtime/lifecycle/lifetime.test.ts
 packages/daemon/test/runtime/lifecycle/service-cleanup.test.ts
@@ -390,6 +393,7 @@ packages/daemon/test/sessions/terminal-sessions.test.ts
 packages/daemon/test/sessions/transcript/follower.test.ts
 packages/daemon/test/sessions/transcript/pages.test.ts
 packages/daemon/test/sessions/unborn-sessions.test.ts
+packages/daemon/test/sessions/unstarted-resume.test.ts
 packages/daemon/test/sessions/windows-prompt.test.ts
 packages/daemon/test/sessions/windows-terminal-refusal.test.ts
 packages/daemon/test/sessions/worktree-directory-target.test.ts

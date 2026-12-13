@@ -32,7 +32,11 @@ import type { RuntimeReconciler } from '../controller/reconcile.js';
 import { runtimeDirectory, readRuntimeJson } from '../ownership/storage.js';
 import { startRuntimeService } from './supervisor.js';
 import { resolveInstalledRuntimeRelease } from './release.js';
-import { selectedReleaseLaunchOptions } from './agent-capabilities.js';
+import {
+  releaseFreshRefs,
+  selectedReleaseFreshRefs,
+  selectedReleaseLaunchOptions,
+} from './agent-capabilities.js';
 import { pinRuntimeShellHooks } from '../execution/shell-hooks.js';
 import type { ShellHooks } from '../../pty/shell-hooks.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
@@ -55,7 +59,39 @@ interface LaunchOptions {
    * consumes is gone whatever happens to the launch after it.
    */
   beforeIntent?: () => void;
+  /**
+   * K22: the placement's stored ref this launch's new `initial_ref` replaces,
+   * for a conversation that could neither resume nor start again under its
+   * own id. The caller writes the new ref in `beforeIntent`. The selected
+   * release must declare `freshRefs: 1`.
+   */
+  replacesRef?: string;
 }
+
+/**
+ * Whether a launch names the conversation its placement holds: its resume or
+ * initial ref is the stored ref, or (K22) a new initial ref replaces exactly
+ * the stored ref. A resume never replaces one.
+ */
+export function launchMatchesPlacement(
+  provider: Pick<RuntimeProviderLaunch, 'resume_ref' | 'initial_ref'> | undefined,
+  stored: string | null,
+  replacesRef?: string,
+): boolean {
+  if ((provider?.resume_ref ?? provider?.initial_ref ?? null) === stored) return true;
+  return (
+    replacesRef !== undefined &&
+    provider?.resume_ref === undefined &&
+    provider?.initial_ref !== undefined &&
+    stored === replacesRef
+  );
+}
+
+const freshRefsUnsupported = () =>
+  ApiError.conflict(
+    'conversation_restart_unsupported',
+    'Update the runtime to start this session in a new conversation',
+  );
 
 export type RuntimeSelectedRelease = ReturnType<typeof resolveInstalledRuntimeRelease>;
 
@@ -144,6 +180,16 @@ export class RuntimeLauncher {
    */
   launchOptionsSupported(): boolean {
     if ('installed' in this.configuration) return selectedReleaseLaunchOptions(this.deps.home);
+    return true;
+  }
+
+  /**
+   * Whether the next launch may start a new conversation with a new id in
+   * place of one that cannot resume (K22). Fixture configurations run this
+   * build's own owner, which may.
+   */
+  freshRefsSupported(): boolean {
+    if ('installed' in this.configuration) return selectedReleaseFreshRefs(this.deps.home);
     return true;
   }
 
@@ -384,7 +430,15 @@ export class RuntimeLauncher {
   private async start(
     sessionId: string,
     command: (hooks: ShellHooks) => RuntimeCommand,
-    { provider, codeRunDirectory, programme, creation, beforeLaunch, beforeIntent }: LaunchOptions,
+    {
+      provider,
+      codeRunDirectory,
+      programme,
+      creation,
+      beforeLaunch,
+      beforeIntent,
+      replacesRef,
+    }: LaunchOptions,
   ): Promise<void> {
     // Establish lifetime support before recording any launch intent. An unavailable
     // manager must not leave a prepared owner or select the old in-process backend.
@@ -397,6 +451,13 @@ export class RuntimeLauncher {
     // Pin selectors before writing intent. Updating a default cannot change this launch.
     const selected = this.selectedRelease();
     const config = { ...this.configuration, ...selected, environment: this.deps.environment };
+    // The release pinned for this launch, not the one the caller checked.
+    if (
+      replacesRef !== undefined &&
+      'installed' in this.configuration &&
+      !releaseFreshRefs(selected)
+    )
+      throw freshRefsUnsupported();
     beforeLaunch?.(selected);
     creation?.check();
     const identity = {
@@ -429,7 +490,7 @@ export class RuntimeLauncher {
           values: this.deps.sessions.getEnv(sessionId),
         },
       });
-      if ((provider?.resume_ref ?? provider?.initial_ref ?? null) !== session.agent_session_ref)
+      if (!launchMatchesPlacement(provider, session.agent_session_ref, replacesRef))
         throw new Error('Runtime launch conversation does not match its placement');
       const launchBytes = Buffer.byteLength(JSON.stringify(launch));
       if (launchBytes > RUNTIME_LIMITS.frameBytes)

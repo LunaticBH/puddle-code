@@ -101,7 +101,8 @@ export const geminiCli: AgentAdapter = {
   launchArgs(opts) {
     return [
       '--session-id',
-      opts.sessionId,
+      // A new id in place of a chat that cannot resume (K22), else the placement's.
+      opts.nativeSessionId ?? opts.sessionId,
       ...(opts.skipPermissions ? ['--approval-mode', 'yolo'] : []),
       // --prompt is headless and would exit immediately; -i stays interactive.
       ...(opts.prompt !== undefined ? ['--prompt-interactive', opts.prompt] : []),
@@ -131,7 +132,36 @@ export const geminiCli: AgentAdapter = {
   checkLoggedIn: (account) => geminiSignedIn(account.config_dir),
 
   async resolveSessionRef(opts) {
-    return opts.sessionId; // preset via --session-id
+    return opts.nativeSessionId ?? opts.sessionId; // preset via --session-id
+  },
+
+  /**
+   * A chat Gemini will neither resume nor start again (K22, read in the 0.73.0
+   * bundle): `--resume` lists only chats with resumable content, and
+   * `--session-id` refuses an id any `session-*-<first 8>` file holds. True
+   * only when every file of the id was read whole and none has content.
+   */
+  async unstartedConversation(ref, worktreePath, account) {
+    const dir = chatsDir(account.config_dir, worktreePath);
+    if (dir === null) return false;
+    const short = `-${ref.slice(0, 8)}.json`;
+    let found = false;
+    for (const name of await safeReaddir(dir)) {
+      if (!isGeminiChatFile(name) || !(name.endsWith(short) || name.endsWith(`${short}l`)))
+        continue;
+      try {
+        const path = join(dir, name);
+        const stats = await stat(path);
+        if (!stats.isFile()) continue;
+        const chat = await geminiHistory(path, name, stats);
+        if (chat.id !== ref) continue;
+        if (!chat.empty || chat.subagent) return false;
+        found = true;
+      } catch {
+        return false; // vanished or unreadable: not certain
+      }
+    }
+    return found;
   },
 
   conversationDiscovery: {
