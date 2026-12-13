@@ -4,7 +4,7 @@ import {
   type CancelledRedecision,
   type RedecisionStore,
 } from '../../db/stores/auto-continue-redecisions.js';
-import { stripDeviceReplies } from '../../ws/device-replies.js';
+import { ownerTyped } from './passive-input.js';
 
 /**
  * Whether the owner used a session (SPEC §5, "Auto-continue"; K13): typed in
@@ -17,7 +17,8 @@ import { stripDeviceReplies } from '../../ws/device-replies.js';
  * writes. Events cancel a microtask later, outside the transaction that may
  * have recorded them. The time of the latest use per session is kept in memory
  * too, so a decision under way can tell that the owner arrived meanwhile.
- * Focus reports and device replies are the terminal's own answers, not typing.
+ * What the terminal sends on its own (its replies to the program's queries,
+ * focus reports and pointer motion, `passive-input.ts`) is not typing.
  *
  * Automatic continue's own act records events too (a stop, a resume, a
  * switch). While it runs (`during`) the session's events are not the owner's.
@@ -31,8 +32,6 @@ import { stripDeviceReplies } from '../../ws/device-replies.js';
 /** Uses kept in memory are this recent at most: a decision under way takes minutes. */
 const KEPT_MS = 60 * 60_000;
 const KEPT_SESSIONS = 4096;
-/** xterm's focus in and focus out reports, each sent alone. */
-const FOCUS_REPORTS: readonly string[] = ['\x1b[I', '\x1b[O'];
 
 export interface OwnerActivityDeps {
   redecisions: Pick<RedecisionStore, 'hasPending' | 'cancelSession'>;
@@ -71,7 +70,7 @@ export class OwnerActivity {
 
   /** What a viewer sent to one of the session's terminals, before it is forwarded. */
   input(sessionId: string, data: string): void {
-    if (!typed(data)) return;
+    if (!ownerTyped(data)) return;
     this.used(sessionId);
     this.cancel(sessionId, 'input');
   }
@@ -135,10 +134,4 @@ export class OwnerActivity {
       );
     }
   }
-}
-
-/** Input that is not only the terminal's focus reports and device replies. */
-function typed(data: string): boolean {
-  const rest = stripDeviceReplies(data);
-  return rest !== '' && !FOCUS_REPORTS.includes(rest);
 }

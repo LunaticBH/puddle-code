@@ -349,6 +349,7 @@ packages/daemon/test/sessions/migration/last-turn-transcript.test.ts
 packages/daemon/test/sessions/migration/launch-options-fallback.test.ts
 packages/daemon/test/sessions/migration/limit-model.test.ts
 packages/daemon/test/sessions/migration/manual-continue.test.ts
+packages/daemon/test/sessions/migration/owner-activity.test.ts
 packages/daemon/test/sessions/migration/owner.test.ts
 packages/daemon/test/sessions/migration/preflight-owner.test.ts
 packages/daemon/test/sessions/migration/preflight-ps.test.ts
