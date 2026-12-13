@@ -215,6 +215,17 @@ async function held(f: Fixture, resetInMs = HOUR) {
   return { limit, coordinator };
 }
 
+/**
+ * Polls a waiting entry past its late bound, as the wait poll does: a gap
+ * between passes longer than the bound would read as the host asleep.
+ */
+async function waitOut(f: Fixture) {
+  f.tick(REDECIDE_LATE_MS - MINUTE);
+  await f.coordinator!.flush();
+  f.tick(MINUTE + 1);
+  await f.coordinator!.flush();
+}
+
 describe('a second decision at the first reset (K13)', () => {
   it('stores the earliest reset when no account has capacity, and says when it tries again', async () => {
     const f = setup();
@@ -531,15 +542,14 @@ describe('a second decision at the first reset (K13)', () => {
 
   it('waits for settled observations at the reset, but not past its bound', async () => {
     const f = setup();
-    const { limit, coordinator } = await held(f);
+    const { limit } = await held(f);
     f.deps.ready.mockReturnValue(false);
     f.tick(HOUR + REDECIDE_MARGIN_MS);
     await f.fire();
     expect(f.entry(limit)?.state).toBe('pending');
     // Waiting rides the existing wait poll: the due timer is not re-armed at once.
     expect(f.armed()).toBeUndefined();
-    f.tick(REDECIDE_LATE_MS + 1);
-    await coordinator.flush();
+    await waitOut(f);
     expect(f.entry(limit)?.state).toBe('refused');
     expect(f.notices.at(-1)!.detail).toBe(
       'Puddle could not check the session after the reset, so it did not continue it. Choose Continue on… to move it yourself.',
@@ -657,7 +667,7 @@ describe('owner activity cancels a second decision (K13)', () => {
 
   it('says so when a session it cannot read is refused at the late bound', async () => {
     const f = setup();
-    const { limit, coordinator } = await held(f);
+    const { limit } = await held(f);
     const settings = vi.spyOn(f.profiles, 'getSettings').mockImplementation(() => {
       throw new Error('unreadable');
     });
@@ -665,8 +675,7 @@ describe('owner activity cancels a second decision (K13)', () => {
     f.tick(HOUR + REDECIDE_MARGIN_MS);
     await f.fire();
     expect(f.entry(limit)?.state).toBe('pending');
-    f.tick(REDECIDE_LATE_MS + 1);
-    await coordinator.flush();
+    await waitOut(f);
     expect(f.entry(limit)).toMatchObject({ state: 'refused', reason: 'unreadable' });
     saidWithdrawn(f, 'unreadable');
     settings.mockRestore();
@@ -806,6 +815,56 @@ describe('a second decision across restarts and maintenance (K13)', () => {
     const restarted = f.start();
     await restarted.flush();
     await restarted.flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for settled observations after a restart long past the reset, up to its bound (K13 review)', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    f.coordinator!.close();
+    // Back three hours later, while the reconciler's first refresh still runs.
+    f.tick(3 * HOUR);
+    f.deps.ready.mockReturnValue(false);
+    const restarted = f.start();
+    await restarted.flush();
+    expect(f.entry(limit)?.state).toBe('pending');
+    f.tick(REDECIDE_LATE_MS - MINUTE);
+    await restarted.flush();
+    expect(f.entry(limit)?.state).toBe('pending');
+    // Settled within the bound counted from this boot: it continues once.
+    f.deps.ready.mockReturnValue(true);
+    await restarted.flush();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+    expect(f.entry(limit)?.state).toBe('consumed');
+  });
+
+  it('refuses after a restart long past the reset once the bound from this boot passes (K13 review)', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    f.coordinator!.close();
+    f.tick(3 * HOUR);
+    f.deps.ready.mockReturnValue(false);
+    await f.start().flush();
+    await waitOut(f);
+    expect(f.entry(limit)?.state).toBe('refused');
+    expect(f.deps.continueSession).not.toHaveBeenCalled();
+  });
+
+  it('waits again after the host slept through the wait (K13 review)', async () => {
+    const f = setup();
+    const { limit, coordinator } = await held(f);
+    f.deps.ready.mockReturnValue(false);
+    f.tick(HOUR + REDECIDE_MARGIN_MS);
+    await f.fire();
+    f.tick(MINUTE);
+    await coordinator.flush();
+    expect(f.entry(limit)?.state).toBe('pending');
+    // Asleep for two hours: no pass ran, so nothing could settle meanwhile.
+    f.tick(2 * HOUR);
+    await coordinator.flush();
+    expect(f.entry(limit)?.state).toBe('pending');
+    f.deps.ready.mockReturnValue(true);
+    await coordinator.flush();
     expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
   });
 

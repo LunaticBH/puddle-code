@@ -42,7 +42,8 @@ export const REDECIDE_MAX_AHEAD_MS = 7 * 24 * 60 * 60_000;
 export const REDECIDE_MARGIN_MS = 60_000;
 /**
  * A due entry whose owner's observations are not settled waits at most this
- * long, then is refused, so the wait poll has an end.
+ * long, then is refused, so the wait poll has an end. It counts from the due
+ * time or, when later, from the pass that first read the entry.
  */
 export const REDECIDE_LATE_MS = 5 * 60_000;
 /** Due entries decided in one pass. Any more wait for the next. */
@@ -105,6 +106,16 @@ export class Redecisions {
    * wall clock, and the pass takes time.
    */
   private drainedAt: number | null = null;
+  /**
+   * When this coordinator first read each due entry of the last pass, by
+   * `runtimeId:limitId`, at most `DUE_PAGE` of them. The late bound counts
+   * from the later of this and the due time (K13 review), so a daemon back
+   * long after a reset still waits the full bound for its observations to
+   * settle. A gap between passes longer than the bound means the host slept
+   * or maintenance paused the passes (a waiting entry is polled far more
+   * often), so the count starts again.
+   */
+  private firstRead = new Map<string, number>();
 
   constructor(
     private readonly deps: AutoContinueDeps,
@@ -195,8 +206,16 @@ export class Redecisions {
   /** Decides each due entry once. True when one waits for the next pass. */
   async drain(): Promise<boolean> {
     const now = this.now();
+    const slept = this.drainedAt !== null && now - this.drainedAt > REDECIDE_LATE_MS;
     this.drainedAt = now;
     const due = this.deps.store.redecisions.due(new Date(now), DUE_PAGE);
+    const earlier = slept ? new Map<string, number>() : this.firstRead;
+    this.firstRead = new Map(
+      due.map((entry) => {
+        const key = `${entry.runtimeId}:${entry.limitId}`;
+        return [key, earlier.get(key) ?? now];
+      }),
+    );
     let waiting = due.length >= DUE_PAGE;
     for (const entry of due) {
       if (this.host.halted()) return true;
@@ -219,7 +238,7 @@ export class Redecisions {
   private unreadable(entry: Redecision, error: unknown): Decision {
     const kind = error instanceof Error ? error.name : typeof error;
     console.warn(`auto-continue: reset decision for runtime ${entry.runtimeId} failed (${kind})`);
-    if (this.now() - Date.parse(entry.dueAt) <= REDECIDE_LATE_MS) return 'waiting';
+    if (!this.late(entry)) return 'waiting';
     let settled: boolean;
     try {
       settled = this.deps.store.redecisions.settle(
@@ -235,6 +254,12 @@ export class Redecisions {
     return 'decided';
   }
 
+  /** Whether a due entry has waited out its bound, counted from when it was first read. */
+  private late(entry: Redecision): boolean {
+    const read = this.firstRead.get(`${entry.runtimeId}:${entry.limitId}`) ?? this.now();
+    return this.now() - Math.max(Date.parse(entry.dueAt), read) > REDECIDE_LATE_MS;
+  }
+
   private async fire(entry: Redecision): Promise<Decision> {
     const session = this.deps.sessions.get(entry.sessionId);
     const account = this.deps.accounts.get(entry.accountId);
@@ -242,8 +267,7 @@ export class Redecisions {
     if (!settings.autoContinue) return this.cancel(entry, 'disabled');
     if (!this.valid(entry)) return this.cancel(entry, 'changed');
     if (!this.deps.ready(entry.runtimeId)) {
-      if (this.now() - Date.parse(entry.dueAt) > REDECIDE_LATE_MS)
-        return this.refuse(entry, session, 'late', LATE);
+      if (this.late(entry)) return this.refuse(entry, session, 'late', LATE);
       return 'waiting';
     }
     const template = continueTemplate(settings.autoContinueTemplate);
