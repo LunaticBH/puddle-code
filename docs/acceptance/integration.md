@@ -1369,6 +1369,63 @@ Cost of the change: when another account exists, the account that held a one-acc
 - An account added or deleted while a scan runs was not run. The list is read after the owners' pages and before the scan, and a later change is seen by the next refresh.
 - An account deleted with owners on record ran only in the rule's unit test.
 
+### K13: a limit with no account free is decided again at the reset
+
+**What was asked** (continuity fix F17). When automatic continue refused a limit only because no account had capacity, the session stayed stopped until the owner came back, even after an account reset. Puddle now decides that limit once more at the first known reset: on the source with the continue message when the source reset first, otherwise by the normal automatic switch.
+
+**What was built.** In `77850ad2`. No wire shape changed, so the protocol stays 28.72.
+
+- Migration 058 adds `auto_continue_redecisions`, one row per limit (runtime and limit ids), bound to the placement, the account, the native segment and conversation, the stored model, the model the limit named, the newest session event and the reset. It also adds `auto_continue_attempts.ran`. `db/stores/auto-continue-redecisions.ts` stores, cancels and consumes the rows.
+- In `sessions/migration/`: `reset-time.ts` reads an account's reset from the agent's live report and words the notice. `redecision.ts` plans the entry at the refusal and fires it at the reset. `continue-source.ts` and `SessionService.continueOnSource` continue on the same account. `owner-activity.ts` holds the owner's typing and prompt answers. `auto-continue-text.ts` holds the notice texts both decisions share.
+- The coordinator stores the entry with its refusal claim in one transaction and keeps one host timer for the earliest due entry. Each pass decides due entries first.
+- The gateway reports stdin to the owner activity after device replies are stripped. A prompt answer, a session event that is not the agent's own and turning the setting off cancel pending entries.
+- The 30 minute guard counts only switches that ran: `ran` is set when the migration reaches its point of no return (`committed`), inside the stop queue after its review or, without an owner, before the stop or the launch.
+
+**Review fixes.** A self-review of the diff before the commit found five faults. All were fixed in `77850ad2` before it was made.
+
+1. Consuming an entry marked it consumed and then ran the final check, which reads the entry as pending, so that check could never pass. The check now runs first in the same transaction, and any failure rolls the consumption back.
+2. The act's own `killed`, `resumed` and `migrated` events counted as the owner's use and withdrew its authority half way through. The act now runs inside `OwnerActivity.during`, and the event hook skips the session's events while it acts. The owner's typing still withdraws it. The new test failed with the skip removed (`expected [false,false,false] to equal [true,true,false]`).
+3. A target selection that threw stored an entry as if no account had capacity. It now refuses with the normal notice and stores nothing, since capacity is unknown.
+4. A limit cleared while the checks ran, by a new turn, could still be stored. Storing now needs the limit still pending.
+5. The prune of old claims could delete the refusal claim a pending entry checks at its reset, so the entry could never fire. The prune now keeps a claim with a pending entry. The new test failed with that clause removed (`expected undefined to be 'no_target'`).
+
+**Decisions** the owner can overrule.
+
+- Reset times come only from the live report, the status line for Claude Code (`liveRateLimits`). The `/usage` reader gives its resets as free text, which is not parsed. An account known only from `/usage` gives no time.
+- The rule for one account follows K19: only the windows that apply to the session's model count. A window at 90 percent used or more holds the account, the same line the recent limit rule uses. The account resets at the latest of its holding windows' resets still ahead. A holding window without a time, or a report dated more than a minute ahead, leaves the reset unknown, and nothing is stored. An older report is still read, since usage only grows within a window.
+- Only the refusals `no_eligible`, `no_unattended` and `no_trusted_capacity` are stored. The resets read are the source's and those of the candidates refused as `exhausted` or `recently_limited`. A reset frees no account refused for another reason, such as no login or a folder question.
+- The earliest of those resets is used, and the entry is due one minute after it.
+- Bounds: a reset at most seven days ahead, at most 64 pending entries on the host, at most 16 due entries decided in one pass, at most five minutes past the due time waiting for the owner's observations to settle, after which the entry is refused, and settled rows pruned after two days.
+- A due entry that waits for settled observations rides the coordinator's existing wait poll, every two seconds, as a first decision does. Nothing else polls.
+- At the reset the source is checked first, by the candidate rule (`sourceContinueCapacity`). With capacity the session continues there, whatever the other accounts show. Otherwise target selection runs as at the first decision.
+- The source continue sends the continue message as a switch does, by stopping the agent and resuming it with the message, never by typing into its terminal. A waiting agent is stopped inside the stop queue after the reviewed preflight. The chat shows the Resume marker with the message folded, never an account switch marker. A continue that works raises no notice.
+- A source continue whose launch is refused before it starts resumes once more without the message and says so. It does not try the model fallback, since the same account already ran that model.
+- The preflight at the reset refuses anything it would interrupt, a running turn included, rather than waiting for it.
+- Notice titles at the reset: "Auto-continue did not continue the session" for a refusal and "Auto-continue could not continue the session" for a failed continue. A failed switch at the reset keeps the switch's own title.
+- Owner use is typing in any of the session's terminals other than focus reports and device replies, a prompt answer, and any session event other than the agent's own (`exited`, `interrupted`, `native_session_end`, `runtime_failed`, `limit_reached`, `session_ref_captured` and `onboarding_notes_updated`). Typing is held in daemon memory for an hour, for at most 4,096 sessions. Events are durable, so one recorded while no daemon listened still cancels at the reset.
+- Turning automatic continue off cancels the profile's pending entries, and turning it on again revives none.
+- Once consumed, the act loses its authority to the owner's typing, a prompt answer or shutdown, and a failure then raises no notice.
+- A switch that ran and then failed still counts toward the 30 minute guard. The daily cap of three still counts every attempt, refusals included. Claims written before migration 058 count as before.
+- No wire change. The new texts reach the browser through the existing notice and explanation fields.
+
+**Runs.**
+
+- Failing first, on Windows. Before the code `auto-continue-redecision.test.ts` and `continue-source.test.ts` failed on their missing modules, `owner-input.test.ts` because the gateway did not report input, and `auto-continue-coordinator.test.ts` on the option expectations without `committed` and on `switchesSince is not a function`: 4 tests failed and 49 passed. With the code all 87 passed. The two review fix tests failed as above with their fix removed, then passed with it restored.
+- The K13 test in `service.test.ts` and the four in `auto-continue.test.ts` were written after the code. Each was then run against a deliberate fault and restored: marking the switch as run before its review failed the service test (the preflight had not run), taking the earliest reset of every window failed two reset tests, and ignoring the recent limit for the source failed the capacity test. "Knows no reset without a holding window" was not run against a fault.
+- Windows: `pnpm typecheck` and `pnpm lint` exit 0 (gate lists daemon 428, cli 73, connector 10, cli e2e 4). The 60 daemon gate files that import a changed module, the three new ones included, in six batches of ten: 43, 113, 179, 109, 194 and 82 passed, none skipped or failed. The migration tests on the list, `db.test.ts` and five migration files, ran in the first batch. None needed a second run.
+- Linux: typecheck and lint exit 0, lint after Prettier reformatted one test file. The 98 daemon files that import a changed module, with all of `test/sessions/migration`, `profile-settings-routes`, `launch-options` and `maintenance/pause`, in five batches: 229 passed, 180 and 1 skipped, 276 and 2, 275 and 3, then 118 passed, 2 skipped and 2 failed. The two are the known `updates/continuity/legacy-transition.test.ts`. The skips are existing platform skips. The migration tests, `db.test.ts`, nine migration files and the update and recovery database tests, ran in these batches.
+- No browser check was run: no view or web module changed.
+- After the last check `wsl-leak-clean2.sh 300` asked nothing to stop and found no node process in WSL. Its "left: 1" is its own `grep`. On Windows no node, PowerShell, ConPTY, hidden-launcher or conhost process names a temporary directory of these runs or this worktree. Nothing of these runs is left.
+
+**Not tested.**
+
+- No real owner ran a second decision end to end. A fire needs the reset plus one minute in a running daemon, and every run used fake clocks, fake timers and fake agents.
+- No real `claude` and no real account. Whether Claude Code's status line gives `resets_at` for every window that holds an account was not seen.
+- A model window known only from `/usage` can make the stored reset too early, since the status line may not carry it. The check at the reset then refuses once and stores nothing more.
+- Typing before a daemon restart that came before the first decision is not seen, since typing is held in memory. A session event recorded then is seen.
+- A host time zone change between the notice and the reset, and a wall clock stepped, were not run.
+- The whole daemon suite was not run.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
