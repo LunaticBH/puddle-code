@@ -7,8 +7,8 @@ the whole point is to prove that a conversation adopted under account A resumes
 under account B with B's own credentials, which CI cannot do (it has no second
 set of real Anthropic credentials and injects the plain `fakeAdapter`, whose
 `conversationShare` hooks are inert). The store mechanics (adopt / mirror /
-backfill / reconcile / archive) are unit-tested in `test/conversation-share.test.ts`
-and the migrate endpoint's fall-through/validation matrix in `test/e2e.test.ts`
+backfill / reconcile) are unit-tested in `test/sessions/conversation-share.test.ts`
+and the migrate endpoint's fall-through/validation matrix in `test/integration/e2e.test.ts`
 (`fakeAdapter({ share: true })`); everything below needs real `claude --resume`.
 
 Setup (plain shell only; see [connection authority acceptance](connection-authority.md)):
@@ -69,16 +69,16 @@ the folder the session runs in, its worktree on 2.1.303) throughout.
    opt-in). Move it to `B`. It resumes **without** the skip flag and the terminal
    prints *"skip-permissions no longer permitted; continuing with prompts on."* —
    never a hard failure.
-6. **Todos degradation matches the pinned note** (§5 ancillary caveat). If the
-   step-1 conversation had produced a todo list, note that `<A>/todos/<uuid>*.json`
-   does **not** travel to `B` — the migrated session resumes its full transcript
-   but starts with no todo list (the agent rebuilds it). This matches
-   `claude-share.ts`'s pinned finding (per-account ancillary state does not move).
-7. **Archive removes only that session's file** (Task 17 report item 3). With
-   two sessions still sharing `<key>` (from step 2), archive **one**: its
-   `<uuid>.jsonl` disappears from the canonical dir but the dir and both symlinks
-   survive (the other session still lives there). Archive the **second**: the
-   canonical `<key>` dir **and** every account's symlink to it are gone.
+6. **The task list goes with the move** (§5, "Task carry-over"). If the
+   step-1 conversation had made a task list, confirm that **Continue on…**
+   copied the session's `<A>/tasks/<uuid>/` task files (2.1.303) and any legacy
+   `<A>/todos/<uuid>*.json` into the same places under `<B>`, lock files left
+   out and `A`'s files left in place (`claude-code/carry.ts`). The resumed
+   session keeps its task list.
+7. **Archive keeps the conversation** (Task 17 report item 3, changed since:
+   archiving is a reversible hide, §4). Archive the step-2 session: its
+   `<uuid>.jsonl`, its canonical dir and every account's symlink to it stay.
+   Unarchive it and resume it: it continues with its history.
 8. **Backfill folds in an imported dir** (Task 17 report item 4). Create a third
    account `C` on `P` by **importing** a real config dir that already holds a
    `projects/<key>` for a key the profile has adopted. Confirm the import
