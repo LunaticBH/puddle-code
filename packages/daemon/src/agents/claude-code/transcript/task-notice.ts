@@ -22,15 +22,19 @@ export const CLAUDE_TASK_NOTICE_TAG = 'task-notification';
 const OPEN = `<${CLAUDE_TASK_NOTICE_TAG}>`;
 const CLOSE = `</${CLAUDE_TASK_NOTICE_TAG}>`;
 
-/** Lines for the statuses Claude Code writes. Another plain word is shown as it is. */
-const STATUS_LINES: Readonly<Record<string, string>> = Object.freeze({
-  completed: 'Background task finished',
-  failed: 'Background task failed',
-  killed: 'Background task stopped',
-});
-
 /** The line when nothing else says what happened: a notice is written when a task ends. */
-const FINISHED = STATUS_LINES.completed!;
+const FINISHED = 'Background task finished';
+
+/**
+ * Lines for the statuses Claude Code writes. Another plain word is shown as it
+ * is. A map, so a status such as `constructor` never reads an object's
+ * inherited keys (K17 review).
+ */
+const STATUS_LINES: ReadonlyMap<string, string> = new Map([
+  ['completed', FINISHED],
+  ['failed', 'Background task failed'],
+  ['killed', 'Background task stopped'],
+]);
 const STATUS_WORD = /^[a-z][a-z _-]{0,31}$/;
 
 /** Whether a user text is a task notice. */
@@ -57,7 +61,8 @@ function summaryLine(inner: string): string {
     if (plain) return plain;
   }
   const status = closedElement(inner, 'status')?.trim().toLowerCase() ?? '';
-  if (STATUS_LINES[status]) return STATUS_LINES[status];
+  const known = STATUS_LINES.get(status);
+  if (known !== undefined) return known;
   return STATUS_WORD.test(status) ? `Background task ${status}` : FINISHED;
 }
 

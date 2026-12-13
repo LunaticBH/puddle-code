@@ -731,6 +731,25 @@ describe('task notices', () => {
     );
   });
 
+  // K17 review: the status table was an ordinary object, so a status naming
+  // one of Object.prototype's keys read the prototype's value. The projection
+  // then threw, and every page holding the record failed.
+  it('reads a status named like an object key as any other word', () => {
+    const cases: [string, string][] = [
+      ['constructor', 'Background task constructor'],
+      ['__proto__', 'Background task finished'],
+      ['Constructor', 'Background task constructor'],
+    ];
+    for (const [status, line] of cases) {
+      const text = notification(ID, `<status>${status}</status>`);
+      expect(plain(only(t.user(text))), status).toBe(line);
+      expect(
+        plain(only(t.attachment({ type: 'queued_command', prompt: text, commandMode: 'prompt' }))),
+        status,
+      ).toBe(line);
+    }
+  });
+
   it('shows plain text with no tags as it is, on one line', () => {
     expect(plain(only(t.user('<task-notification>The  build\nfinished</task-notification>')))).toBe(
       'The build finished',
