@@ -44,6 +44,7 @@ import { ChatProjectHome } from '../../chat/projects/ChatProjectHome';
 import { useChatProjectHome } from '../../chat/projects/home-context';
 import type { TerminalViews } from '../../chat/use-terminal-views';
 import { requestViewFocus, takeViewFocus } from '../../chat/view-focus';
+import { showsLoneEdge } from './lone-edge';
 import { focusTerminal } from '../../terminal/input/input';
 import { wsManager } from '../../../lib/transport/ws';
 
@@ -158,6 +159,11 @@ export function PaneLeaf({
   // adopts the terminal's container: the terminal stays warm in the parking
   // area, attached and accepting input, one click away.
   const shownView = activeRef?.type === 'terminal' ? terminalViews.viewOf(activeRef) : null;
+  /** What a terminal tab shows, or null where it has no chat (chat-mode C7). */
+  const terminalViewOf = (ref: TerminalRef) =>
+    terminalViews.availability(ref.session) === 'unavailable' ? null : terminalViews.viewOf(ref);
+  // A lone agent tab with a chat keeps its chip and so the strip's row (K20).
+  const loneEdge = showsLoneEdge(leaf.tabs, terminalViewOf);
   const chatShown = shownView === 'chat' && shownSession !== null;
   const slotRef = useKeepAliveSlot(chatShown ? null : terminalKey);
   const { setNodeRef } = useDroppable({ id: `leaf:${leaf.id}` });
@@ -313,7 +319,7 @@ export function PaneLeaf({
     <div
       className="workspace-pane workspace-surface island-outline relative isolate flex h-full min-w-0 flex-col bg-[var(--bg-pane)]"
       data-workspace-pane={leaf.id}
-      data-single-tab={leaf.tabs.length === 1 || undefined}
+      data-single-tab={loneEdge || undefined}
       onMouseDownCapture={() => interact('press')}
       // A wheel/trackpad gesture need not be preceded by a click. Promote an
       // eligible receiver to scroll driver, but leave logical pane focus alone.
@@ -340,11 +346,7 @@ export function PaneLeaf({
           onNewFile={() => onNewUntitled(leaf)}
           onRevealFile={onRevealFile}
           onRenameFile={onRenameFile}
-          terminalViewOf={(ref) =>
-            terminalViews.availability(ref.session) === 'unavailable'
-              ? null
-              : terminalViews.viewOf(ref)
-          }
+          terminalViewOf={terminalViewOf}
           onSetTerminalView={(ref, view) => {
             requestViewFocus(leaf.id);
             onSetTerminalView(leaf.id, ref, view);
@@ -361,7 +363,7 @@ export function PaneLeaf({
         data-pane-view={activeRef ? tabRefKey(activeRef) : undefined}
         className={cn(
           'relative isolate min-h-0 flex-1',
-          leaf.tabs.length === 1 && 'mt-1',
+          loneEdge && 'mt-1',
           activeRef && 'mx-1 mb-1 overflow-hidden rounded-[var(--ui-radius)] bg-ground',
         )}
       >

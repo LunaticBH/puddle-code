@@ -42,6 +42,7 @@ import { SessionContextMenu } from '../sessions/SessionActions';
 import { SessionTabActions } from '../sessions/SessionTabActions';
 import { TabTooltipBody } from './TabTooltip';
 import { TerminalViewToggle } from './TerminalViewToggle';
+import { showsLoneEdge } from './lone-edge';
 import { tabRefKey } from '../layout/layout-tree';
 import { useDropIndicator } from '../layout/TilingDnd';
 import { PaneWindowContextMenu } from '../../windows/menus/PaneWindowContextMenu';
@@ -137,7 +138,8 @@ export function PaneTabStrip({
   onSetTerminalView?: (ref: TerminalRef, view: TerminalTabView) => void;
 }) {
   const { id: projectId } = useParams();
-  const single = leaf.tabs.length === 1;
+  // A lone agent tab with a chat keeps its chip, so its toggle stays visible (K20).
+  const single = showsLoneEdge(leaf.tabs, (ref) => terminalViewOf?.(ref) ?? null);
   const nativePaneDrag = canDragPaneWindow();
   const nativeDragStart = useRef(false);
   const [nativeIndex, setNativeIndex] = useState<number | null>(null);
@@ -247,6 +249,7 @@ export function PaneTabStrip({
             <PaneTab
               tab={ref}
               single={single}
+              lone={leaf.tabs.length === 1}
               nativePaneDrag={nativePaneDrag && single}
               filetreeRoot={filetreeRoot}
               leafId={leaf.id}
@@ -495,6 +498,7 @@ function CompilationControls({
 function PaneTab({
   tab,
   single,
+  lone,
   nativePaneDrag,
   filetreeRoot,
   leafId,
@@ -523,6 +527,8 @@ function PaneTab({
 }: {
   tab: TabRef;
   single: boolean;
+  /** The pane's only tab, shown as a chip because it offers the chat (K20). */
+  lone: boolean;
   nativePaneDrag: boolean;
   filetreeRoot: string | null;
   leafId: string;
@@ -618,6 +624,7 @@ function PaneTab({
       className={cn(cls, renaming && 'pane-tab-renaming cursor-text select-text')}
       data-pane-tab={key}
       data-view-toggle={(terminalView && !single) || undefined}
+      data-lone-chip={(lone && !single) || undefined}
       aria-label={
         single
           ? tab.type === 'editor'
@@ -644,7 +651,8 @@ function PaneTab({
             {session ? renderTitle(session) : tab.session.slice(0, 8)}
           </span>
           {/* In flow and always visible on a chip (SPEC §8: the switch does not
-              depend on hover); the hover tray opens to its left. */}
+              depend on hover); the hover tray opens to its left. A tab that
+              offers the chat always has a chip, also alone in its pane (K20). */}
           {terminalView && !single && (
             <TerminalViewToggle
               motionId={`${leafId}:${key}`}
@@ -661,15 +669,6 @@ function PaneTab({
             />
           )}
           <TabControls>
-            {/* A lone tab has no chip, so its toggle shares the hover tray
-                rather than floating over the pane (HUMANS.md). */}
-            {terminalView && single && (
-              <TerminalViewToggle
-                motionId={`${leafId}:${key}`}
-                view={terminalView}
-                onSetView={onSetTerminalView}
-              />
-            )}
             {session && <SessionTabActions session={session} onArchived={onArchived} />}
             {tab.type === 'huddle' ? (
               <HuddleTabClose

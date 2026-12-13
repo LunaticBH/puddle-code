@@ -9,10 +9,50 @@ import { chromium } from '@playwright/test';
 // terminal, and the warm terminal's geometry on the wire (C6's hand-off): it observes while
 // hidden, claims the size with exactly one resize when shown, observes again after a
 // reconnect while hidden, and a shell parked by a tab switch yields and reclaims its size.
+// K20: an agent tab alone in its pane, with both side panels open, keeps a chip whose toggle a
+// pointer reaches straight from the content in both views and themes, at 1024 by 768 and other
+// widths down to the narrowest pane, and the hover tray never opens over the toggle.
 // Set SCREENSHOT_DIR to keep one picture per theme and width.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const fixture = new URL('/test/dev/chat-toggle-fixture.html', base).href;
+
+/**
+ * K20: with a short title, the agent chip's hover tray (stop, archive, close) opens
+ * beside the toggle, never over it, so a pointer that hovers the chip on its way to
+ * Chat or Terminal still reaches the button and never a tray action.
+ */
+async function trayLeavesToggle(page, label) {
+  const agent = await page.evaluate(() => window.chatToggleFixture.agent);
+  const chip = page.locator(`[data-pane-tab="term:${agent}"]`);
+  await chip.evaluate((node) => (node.querySelector(':scope > .truncate').textContent = 'a'));
+  await page.waitForTimeout(100);
+  await chip.hover({ position: { x: 8, y: 8 } });
+  await page.waitForFunction(
+    (id) =>
+      getComputedStyle(document.querySelector(`[data-pane-tab="term:${id}"] .pane-tab-controls`))
+        .opacity === '1',
+    agent,
+  );
+  for (const name of ['Chat', 'Terminal']) {
+    const box = await chip
+      .locator(`.terminal-view-toggle button[aria-label="${name}"]`)
+      .boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y, { steps: 3 });
+    const hit = await page.evaluate(
+      ([px, py, button]) => {
+        const at = document.elementFromPoint(px, py);
+        return at?.closest(`.terminal-view-toggle button[aria-label="${button}"]`)
+          ? 'itself'
+          : `${at?.tagName} [${at?.closest('button')?.getAttribute('aria-label') ?? ''}]`;
+      },
+      [x, y, name],
+    );
+    assert.equal(hit, 'itself', `${label}: the tray leaves ${name} clickable`);
+  }
+}
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
@@ -355,6 +395,133 @@ try {
         }
       }
     }
+  }
+
+  assert.deepEqual(errors, []);
+
+  // K20: an agent tab alone in its pane, both side panels open, at the 1024 by 768 window
+  // where the owner saw the toggle under the terminal screen and the Effort button, and at
+  // other widths down to the narrowest pane. A real pointer goes straight from the content to
+  // each button and clicks there, with no hover on the pane's top edge first.
+  for (const [width, height] of [
+    [1024, 768],
+    [1440, 900],
+    [800, 768],
+  ]) {
+    for (const theme of ['dark', 'light']) {
+      const lone = await browser.newPage({ viewport: { width, height } });
+      lone.on('pageerror', (error) => errors.push(error.message));
+      lone.setDefaultTimeout(10000);
+      await lone.goto(new URL('?lone&panels&settings', fixture).href);
+      await lone.waitForFunction(() => window.chatToggleFixture !== undefined);
+      await lone.evaluate((value) => window.chatToggleFixture.theme(value), theme);
+      const lonePane = lone.locator('[data-workspace-pane]').first();
+      const loneChat = lone.locator(`[data-chat-pane="${agent}"]`);
+      const loneTerminal = lonePane.locator(`[data-pane-view="term:${agent}"] .xterm`);
+      await loneChat.waitFor();
+      // The chat's header with its model and effort, as on the owner's account.
+      await lone.locator(`[data-chat-header="${agent}"] button[data-chat-effort]`).waitFor();
+      await lone.waitForTimeout(400);
+      // What a click at the centre of a view button reaches, after a pointer moved there
+      // from the middle of the pane.
+      const pointAt = async (label) => {
+        const paneBox = await lonePane.boundingBox();
+        await lone.mouse.move(paneBox.x + paneBox.width / 2, paneBox.y + paneBox.height / 2);
+        const button = lonePane.locator(`.terminal-view-toggle button[aria-label="${label}"]`);
+        const box = await button.boundingBox();
+        assert.ok(box, `${label} has a box at ${width}px, ${theme}`);
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await lone.mouse.move(x, y, { steps: 4 });
+        const reached = await lone.evaluate(
+          ([px, py, name]) => {
+            const hit = document.elementFromPoint(px, py);
+            const target = hit?.closest(`.terminal-view-toggle button[aria-label="${name}"]`);
+            let opacity = 1;
+            for (let at = target; at; at = at.parentElement)
+              opacity *= Number(getComputedStyle(at).opacity);
+            return {
+              itself: !!target,
+              opacity,
+              hit: `${hit?.tagName}.${String(hit?.className).slice(0, 60)}`,
+            };
+          },
+          [x, y, label],
+        );
+        assert.ok(
+          reached.itself,
+          `A click on ${label} reaches it at ${width}px, ${theme} (reached ${reached.hit})`,
+        );
+        assert.equal(reached.opacity, 1, `${label} is visible without a hover on the edge`);
+        return { x, y, paneWidth: paneBox.width };
+      };
+      // Chat view: the Model and Effort controls stay clickable too, never under the strip.
+      for (const control of ['button[data-chat-model]', 'button[data-chat-effort]']) {
+        const box = await lone.locator(`[data-chat-header="${agent}"] ${control}`).boundingBox();
+        const own = await lone.evaluate(
+          ([px, py, selector]) => !!document.elementFromPoint(px, py)?.closest(selector),
+          [box.x + box.width / 2, box.y + box.height / 2, control],
+        );
+        assert.ok(own, `A click on ${control} reaches it at ${width}px, ${theme}`);
+      }
+      // Chat view: Terminal is clickable, and never under the chat's header.
+      const toTerminal = await pointAt('Terminal');
+      await lone.mouse.click(toTerminal.x, toTerminal.y);
+      await loneTerminal.waitFor();
+      // Terminal view: Chat is clickable, and never under the terminal's screen.
+      const toChat = await pointAt('Chat');
+      await lone.mouse.click(toChat.x, toChat.y);
+      await loneChat.waitFor();
+      if (process.env.SCREENSHOT_DIR && width === 1024) {
+        await lone.mouse.move(width - 10, height - 10);
+        await lone.waitForTimeout(300);
+        await lone.screenshot({
+          path: join(process.env.SCREENSHOT_DIR, `chat-toggle-lone-chat-1024-${theme}.png`),
+        });
+        await lone.mouse.click(toTerminal.x, toTerminal.y);
+        await loneTerminal.waitFor();
+        await lone.mouse.move(width - 10, height - 10);
+        await lone.waitForTimeout(300);
+        await lone.screenshot({
+          path: join(process.env.SCREENSHOT_DIR, `chat-toggle-lone-terminal-1024-${theme}.png`),
+        });
+        await lone.mouse.click(toChat.x, toChat.y);
+        await loneChat.waitFor();
+      }
+      // The narrowest pane the layout allows (64px): the toggle still shows and clicks.
+      if (width === 1024) {
+        await lonePane.evaluate((node) => (node.style.width = '64px'));
+        await lone.waitForTimeout(300);
+        const narrow = await pointAt('Terminal');
+        await lone.mouse.click(narrow.x, narrow.y);
+        await loneTerminal.waitFor();
+        const back = await pointAt('Chat');
+        await lone.mouse.click(back.x, back.y);
+        await loneChat.waitFor();
+        if (process.env.SCREENSHOT_DIR)
+          await lone.screenshot({
+            path: join(process.env.SCREENSHOT_DIR, `chat-toggle-lone-narrow-${theme}.png`),
+          });
+        await lonePane.evaluate((node) => (node.style.width = ''));
+        await lone.waitForTimeout(300);
+        await trayLeavesToggle(lone, `Lone chip at ${width}px, ${theme}`);
+      }
+      console.log(`Lone agent tab at ${width}px (${theme}): pane ${toTerminal.paneWidth}px`);
+      await lone.close();
+    }
+  }
+  // The same in a pane with two tabs, where the chip has neighbours.
+  for (const theme of ['dark', 'light']) {
+    const two = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    two.on('pageerror', (error) => errors.push(error.message));
+    two.setDefaultTimeout(10000);
+    await two.goto(new URL('?panels&settings', fixture).href);
+    await two.waitForFunction(() => window.chatToggleFixture !== undefined);
+    await two.evaluate((value) => window.chatToggleFixture.theme(value), theme);
+    await two.locator(`[data-chat-pane="${agent}"]`).waitFor();
+    await two.waitForTimeout(400);
+    await trayLeavesToggle(two, `Chip beside another tab, ${theme}`);
+    await two.close();
   }
 
   assert.deepEqual(errors, []);

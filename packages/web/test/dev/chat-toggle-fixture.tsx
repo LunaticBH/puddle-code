@@ -36,6 +36,14 @@ export function mountChatToggleFixture() {
   initTheme();
   initClientSettings();
   updateClientSettings({ projectBasedLayout: false, agentSessionView: 'chat' });
+  // Opt-in layouts for the narrow pane check (K20): `?lone` shows the agent tab
+  // alone in its pane, `?panels` opens both side panels and `?settings` serves
+  // the chat's model and effort, so its header shows. The default is the two-tab
+  // pane with both panels collapsed and no header that every other check uses.
+  const options = new URLSearchParams(location.search);
+  const lone = options.has('lone');
+  const panels = options.has('panels');
+  const settings = options.has('settings');
   const base = {
     project_id: project.id,
     worktree_path: repo.path,
@@ -102,6 +110,19 @@ export function mountChatToggleFixture() {
           { status: 201 },
         );
       }
+      if (settings && method === 'GET' && route === `/api/sessions/${agent.id}/agent-settings`)
+        return Response.json({
+          model: null,
+          effort: null,
+          choose: 'available',
+          launch_options: {
+            models: [
+              { value: 'opus', label: 'Opus' },
+              { value: 'sonnet', label: 'Sonnet' },
+            ],
+            efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+          },
+        });
       if (method === 'GET' && route === `/api/projects/${project.id}`)
         return Response.json({ project, sessions: allSessions });
       if (method === 'GET' && route === '/api/sessions') return Response.json(allSessions);
@@ -157,14 +178,16 @@ export function mountChatToggleFixture() {
       uiStateSnapshotSchema.parse({
         layout_mode: 'profile',
         layout_tree: makeLeaf(
-          [
-            { type: 'terminal', session: agent.id },
-            { type: 'terminal', session: shell.id },
-          ],
+          lone
+            ? [{ type: 'terminal', session: agent.id }]
+            : [
+                { type: 'terminal', session: agent.id },
+                { type: 'terminal', session: shell.id },
+              ],
           `term:${agent.id}`,
         ),
-        sidebar_collapsed: true,
-        sessions_collapsed: true,
+        sidebar_collapsed: !panels,
+        sessions_collapsed: !panels,
         session_order: allSessions.map((s) => s.id),
       }),
     ),

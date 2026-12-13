@@ -106,6 +106,8 @@ Past releases: see docs/changelogs/.
 - Wrap a long notice line in the chat instead of cutting it, so the end of a background task's line, which says how the task ended, can be read on a phone or in a narrow pane without a tooltip.
 - Fold the continue message that a switch by hand sends after it stopped a running turn into the chat's account switch marker, as an automatic switch's message already is, instead of showing it as your own "Continue." message.
 - Show the result Claude Code writes for a call that an account switch stopped on that call's own "Stopped" line, instead of as a separate "A tool. Failed" line after the marker.
+- Keep the Chat and Terminal switch of an agent tab that is alone in its pane in a tab chip, visible without a hover, instead of in a tray that only appeared from the pane's thin top edge, so a click on it no longer lands on the terminal or the chat's Effort control.
+- Stop an agent tab's hover tray from opening over its Chat and Terminal switch when the tab's title is short, where a click aimed at Terminal stopped the session.
 
 ### Daemon
 

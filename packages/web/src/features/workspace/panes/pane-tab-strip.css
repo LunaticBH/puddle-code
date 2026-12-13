@@ -80,3 +80,19 @@
 [data-pane-tab][data-view-toggle] > .pane-tab-controls {
   right: calc(0.625rem + 2.5rem + 0.25rem);
 }
+/* The title takes the chip's spare width, so the toggle always ends the chip
+   where the tray expects it. A short title left the toggle further in, and the
+   tray opened over it, so a click aimed at Terminal stopped the session (K20). */
+[data-pane-tab][data-view-toggle] > .truncate {
+  flex: 1 1 auto;
+}
+
+/* An agent tab alone in its pane keeps this chip so its toggle never depends on
+   hover (K20). Where the strip is narrower than the floor, the chip takes the
+   strip's width instead: its title truncates first, then its start (glyph, hover
+   tray) leaves the strip's clipped start, and the toggle at its end stays in view
+   down to the narrowest pane. */
+[data-pane-tab][data-view-toggle][data-lone-chip] {
+  min-width: min(10.25rem, 100%);
+  justify-content: flex-end;
+}

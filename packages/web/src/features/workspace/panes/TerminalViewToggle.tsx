@@ -12,12 +12,12 @@ const VIEWS: { view: TerminalTabView; label: string; Icon: typeof MessagesSquare
  * The one switch between an agent tab's chat and its terminal (chat-mode C7,
  * SPEC §8). Two compact positions, Chat and Terminal, each named by its label
  * and tooltip; the selection slides between them through the shared tray
- * marker, and reduced motion makes it change in place. In a tab strip it sits
- * in the chip itself and stays visible without hover; a lone tab, which has no
- * chip, keeps it in its hover tray so nothing floats over the pane. There is
- * deliberately no second toggle in the chat and no floating action over the
- * terminal (HUMANS.md: related actions share one tray, no duplicate state
- * indicators).
+ * marker, and reduced motion makes it change in place. It sits in the tab's
+ * chip and stays visible without hover. A tab that offers it keeps its chip
+ * even alone in its pane (K20), so it never waits in a hover tray over the
+ * chat's header or the terminal's screen. There is deliberately no second
+ * toggle in the chat and no floating action over the terminal (HUMANS.md:
+ * related actions share one tray, no duplicate state indicators).
  */
 export function TerminalViewToggle({
   motionId,
