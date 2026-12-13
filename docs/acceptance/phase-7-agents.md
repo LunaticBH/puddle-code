@@ -71,7 +71,7 @@ The current patterns and where they came from:
 | --- | --- | --- | --- |
 | codex | `/›[^\r\n]{0,1000}\s·\s/` | `/to interrupt/i` | observed in a live 0.146.0 PTY on 2026-08-03 |
 | opencode | `/esc\s+interrupt/i`, `/^\s*>\s*$/m` | `/working/i`, `/thinking/i` | guessed — **most likely to be wrong** |
-| gemini-cli | `/Type your message/i`, `/esc\s+to\s+cancel/i` | `/esc\s+to\s+cancel/i` | guessed; the two overlap, which the position-based detector tolerates but which should be tightened once observed |
+| gemini-cli | the confirmation tip `Waiting for user confirmation...` and the composer placeholders (`Type your message or @path/to/file`, `Type your shell command`, the two vim-mode hints) | `/\(esc to cancel, \d[\d.hms ]*\)/`, drawn only while the model responds | read in the 0.73.0 bundle (K22), not yet seen in a signed-in PTY. The composer stays drawn while Gemini responds, so the rendered screen decides busy first |
 
 ## 2. Config-dir isolation (SPEC §2 — a hard requirement)
 

@@ -14,6 +14,18 @@ import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 /** gemini-cli hardcodes this directory name under its (overridable) home. */
 const GEMINI_DIR = '.gemini';
 
+/** The LoadingIndicator's cancel hint with its timer, drawn only while the model responds. */
+const GEMINI_BUSY = /\(esc to cancel, \d[\d.hms ]*\)/;
+/** The LoadingIndicator's tip while a tool call waits for the user's answer. */
+const GEMINI_CONFIRMATION = /Waiting for user confirmation\.\.\./;
+/** The composer's placeholders: message, shell mode and the two vim modes. */
+const GEMINI_COMPOSER = [
+  /Type your message or @path\/to\/file/,
+  /Type your shell command/,
+  /Press 'Esc' for NORMAL mode\./,
+  /Press 'i' for INSERT mode\./,
+];
+
 /**
  * Gemini CLI adapter.
  *
@@ -166,13 +178,22 @@ export const geminiCli: AgentAdapter = {
   },
 
   /**
-   * UNVERIFIED against a live session — gemini-cli needs an auth method before
-   * it renders its composer. Confirm via docs/acceptance/phase-7-agents.md.
-   * There is no hook side-channel, so these are the only status driver.
+   * Gemini CLI 0.73.0's own strings, read in its bundle (interactiveCli, the
+   * LoadingIndicator and the composer), not yet seen in a signed-in PTY. The
+   * busy marker `(esc to cancel, 4s)` (`1m 5s` past a minute) is drawn only
+   * while the model responds. A confirmation shows "Waiting for user
+   * confirmation..." without it, and needs the user, so it is waiting. The
+   * composer, with its placeholder, stays drawn while Gemini responds, so the
+   * rendered screen decides busy first. The stream patterns serve owners with
+   * no screen: the busy text is never a waiting match.
    */
   statusPatterns: {
-    waitingInput: [/Type your message/i, /esc\s+to\s+cancel/i],
-    busy: [/esc\s+to\s+cancel/i],
+    screen: {
+      waitingInput: [GEMINI_CONFIRMATION, ...GEMINI_COMPOSER],
+      busy: [GEMINI_BUSY],
+    },
+    waitingInput: [GEMINI_CONFIRMATION, ...GEMINI_COMPOSER],
+    busy: [GEMINI_BUSY],
   },
 };
 

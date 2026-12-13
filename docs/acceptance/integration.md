@@ -1753,6 +1753,7 @@ SPEC (the watch, the binary guard and failed checks, OpenCode's check, login scr
 **What was built.**
 
 - Chats (`agents/gemini-cli/history.ts`). Only `session-*.json[l]` files are chats. The full id comes from the first record only, never from the file name or a later record. Emptiness follows Gemini's rule above, read in its metadata mode, which `--resume` lists sessions with. A record Gemini does not write, a line that cannot be read and a chat larger than the 64 KiB window count as content, so a chat is called empty only when that is certain. Subagent chats are skipped. `discoverSessionRef` returns the newest chat Gemini could resume, skipping refs another session owns.
+- Status (`agents/gemini-cli/index.ts`). Busy is the LoadingIndicator's `(esc to cancel, 4s)`, which reads `1m 5s` past a minute and is drawn only while the model responds. Waiting is the confirmation tip "Waiting for user confirmation..." or a composer placeholder, the message, shell and two vim-mode ones. The composer stays drawn while Gemini responds and while it waits for a confirmation, so the patterns include rendered-screen ones, which decide busy first, as Codex's do. The old patterns listed `esc to cancel` as a waiting match.
 
 ## Not tested
 
