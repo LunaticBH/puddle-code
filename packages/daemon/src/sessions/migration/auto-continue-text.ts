@@ -49,6 +49,27 @@ export const guardDaily = (count: number) => `This session already moved ${count
 export const LATE =
   'Puddle could not check the session after the reset, so it did not continue it.';
 
+/** Why a stored second decision was withdrawn without acting (K13 review). */
+export type WithdrawnReason =
+  'input' | 'event' | 'conversation' | 'disabled' | 'changed' | 'unreadable';
+
+/** The title of the notice that takes back a promised retry (K13 review). */
+export const WITHDRAWN_TITLE = 'Auto-continue will not continue the session';
+
+/** What takes back "Puddle will try again after the reset", by why it was withdrawn. */
+export function withdrawn(reason: WithdrawnReason): string {
+  switch (reason) {
+    case 'disabled':
+      return 'Automatic continue was turned off, so Puddle will not continue the session after the reset.';
+    case 'changed':
+      return 'The session changed after its limit, so Puddle will not continue it after the reset.';
+    case 'unreadable':
+      return 'Puddle could not read the session after the reset, so it will not continue it.';
+    default:
+      return 'The session was used after its limit, so Puddle will not continue it after the reset.';
+  }
+}
+
 /** A failed move or continue, from its error. ApiError messages are fixed text. */
 export const REVIEW_CHANGED_MOVE =
   'Something started running before the switch, so nothing was stopped.';

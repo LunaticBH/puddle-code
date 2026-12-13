@@ -1,6 +1,10 @@
 import { continueTemplate, type MigrationPreflight, type Session } from '@puddle/shared';
 import type { AutoContinueOutcome, PendingAutoContinue } from '../../db/stores/auto-continue.js';
-import type { NewRedecision, Redecision } from '../../db/stores/auto-continue-redecisions.js';
+import type {
+  NewRedecision,
+  Redecision,
+  RedecisionKey,
+} from '../../db/stores/auto-continue-redecisions.js';
 import { ApiError } from '../../http/errors.js';
 import type { AutoContinueDeps } from './auto-continue.js';
 import {
@@ -9,6 +13,7 @@ import {
   UNCHECKED,
   blocked,
   noTarget,
+  type WithdrawnReason,
 } from './auto-continue-text.js';
 import { tryAgainText } from './reset-time.js';
 import { preflightInterrupts } from './service.js';
@@ -68,6 +73,8 @@ export interface RedecisionHost {
   templateRefusal(template: string, accountId: number): string | null;
   /** The guard refusing an automatic switch for the session now, or null. */
   guard(sessionId: string, now: number): { outcome: AutoContinueOutcome; detail: string } | null;
+  /** Says that the retry an entry's notice promised will not happen (K13 review). */
+  withdrawn(sessionId: string, entries: readonly RedecisionKey[], reason: WithdrawnReason): void;
   /** The automatic switch, already claimed, run as the first decision runs it. */
   move(
     row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>,
@@ -206,18 +213,25 @@ export class Redecisions {
 
   /**
    * An entry whose session or settings cannot be read is looked at again
-   * until its late bound, then refused without a notice: there is nothing to
-   * address it to.
+   * until its late bound, then refused. Its promise is taken back when the
+   * session can still be told (`withdrawn`), and otherwise nothing is said.
    */
   private unreadable(entry: Redecision, error: unknown): Decision {
     const kind = error instanceof Error ? error.name : typeof error;
     console.warn(`auto-continue: reset decision for runtime ${entry.runtimeId} failed (${kind})`);
     if (this.now() - Date.parse(entry.dueAt) <= REDECIDE_LATE_MS) return 'waiting';
+    let settled: boolean;
     try {
-      this.deps.store.redecisions.settle(entry, 'refused', 'unreadable', new Date(this.now()));
+      settled = this.deps.store.redecisions.settle(
+        entry,
+        'refused',
+        'unreadable',
+        new Date(this.now()),
+      );
     } catch {
       return 'waiting';
     }
+    if (settled) this.host.withdrawn(entry.sessionId, [entry], 'unreadable');
     return 'decided';
   }
 
@@ -398,9 +412,14 @@ export class Redecisions {
     }
   }
 
-  /** Silent: the owner used the session or turned automatic continue off. */
-  private cancel(entry: Redecision, reason: string): Decision {
-    this.deps.store.redecisions.settle(entry, 'cancelled', reason, new Date(this.now()));
+  /**
+   * The owner used the session, turned automatic continue off, or the session
+   * changed. Settled first, so a restart never repeats it, then the promise
+   * the first notice made is taken back while the session shows that limit.
+   */
+  private cancel(entry: Redecision, reason: WithdrawnReason): Decision {
+    if (this.deps.store.redecisions.settle(entry, 'cancelled', reason, new Date(this.now())))
+      this.host.withdrawn(entry.sessionId, [entry], reason);
     return 'decided';
   }
 

@@ -481,16 +481,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       events,
     });
     failedStartup.push(() => ownerActivity.close());
-    profiles.onAutoContinueOff = (id) => {
-      try {
-        autoContinueStore.redecisions.cancelProfile(id, 'disabled');
-      } catch (error) {
-        // The second decision reads the setting again before it acts.
-        console.warn(
-          `auto-continue: cancel failed (${error instanceof Error ? error.name : 'unknown'})`,
-        );
-      }
-    };
     const service = new SessionService({
       ownerActivity,
       runtimes,
@@ -965,6 +955,22 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         : {}),
     });
     failedStartup.push(() => autoContinue.close());
+    // The owner's use and the setting turned off withdraw stored second
+    // decisions, and the chat is told the retry it was promised will not
+    // happen (K13 review). Set in the same turn the server began listening
+    // in, so before any request is handled.
+    ownerActivity.onWithdrawn = (id, cancelled, reason) =>
+      autoContinue.withdrawn(id, cancelled, reason);
+    profiles.onAutoContinueOff = (id) => {
+      try {
+        autoContinue.turnedOff(id);
+      } catch (error) {
+        // The second decision reads the setting again before it acts.
+        console.warn(
+          `auto-continue: cancel failed (${error instanceof Error ? error.name : 'unknown'})`,
+        );
+      }
+    };
     const runtimeServiceCleanup = new RuntimeServiceCleanup({
       home: paths.home,
       store: new RuntimeServiceCleanupStore(db),

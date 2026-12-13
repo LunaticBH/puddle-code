@@ -10,6 +10,11 @@ import {
   AutoContinue,
   type AutoContinueDeps,
 } from '../../../src/sessions/migration/auto-continue.js';
+import {
+  WITHDRAWN_TITLE,
+  withdrawn,
+  type WithdrawnReason,
+} from '../../../src/sessions/migration/auto-continue-text.js';
 import { OwnerActivity } from '../../../src/sessions/migration/owner-activity.js';
 import {
   REDECIDE_LATE_MS,
@@ -86,7 +91,6 @@ function setup(settings: Record<string, unknown> = { autoContinue: true }) {
   f.sessions.setAgentSessionRef(f.session.id, 'exact-ref');
   f.sessions.setStatus(f.session.id, 'waiting_input');
   const store = new AutoContinueStore(f.db);
-  f.profiles.onAutoContinueOff = (id) => store.redecisions.cancelProfile(id, 'disabled');
   let clock = NOW;
   const activity = new OwnerActivity({
     redecisions: store.redecisions,
@@ -168,9 +172,14 @@ function setup(settings: Record<string, unknown> = { autoContinue: true }) {
       f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, limit);
       return limit;
     },
+    /** Wired as the daemon wires them: the owner's use and the setting withdraw entries. */
     start(overrides: Partial<AutoContinueDeps> = {}) {
-      fixture.coordinator = new AutoContinue({ ...deps, ...overrides });
-      return fixture.coordinator;
+      const coordinator = new AutoContinue({ ...deps, ...overrides });
+      fixture.coordinator = coordinator;
+      activity.onWithdrawn = (id, cancelled, reason) =>
+        coordinator.withdrawn(id, cancelled, reason);
+      f.profiles.onAutoContinueOff = (id) => coordinator.turnedOff(id);
+      return coordinator;
     },
     decision: (limit: RuntimeLimit) =>
       store.outcome({ runtimeId: f.binding.runtime_id, limitId: limit.id }),
@@ -548,10 +557,26 @@ describe('owner activity cancels a second decision (K13)', () => {
     expect(f.deps.migrate).not.toHaveBeenCalled();
     expect(f.deps.sourceCapacity).not.toHaveBeenCalled();
     expect(f.deps.preflight).toHaveBeenCalledTimes(1);
-    expect(f.notices).toHaveLength(1);
   }
 
-  it('cancels at once, durably, on typing in any of its terminals', async () => {
+  /** The notices that took back the promised retry (K13 review). */
+  const withdrawals = (f: Fixture) =>
+    f.notices.filter((notice) => notice.title === WITHDRAWN_TITLE);
+
+  /** The one notice that took back the promise, for `reason`, with the manual action offered. */
+  function saidWithdrawn(f: Fixture, reason: WithdrawnReason) {
+    expect(withdrawals(f)).toHaveLength(1);
+    expect(withdrawals(f)[0]).toMatchObject({
+      level: 'warning',
+      session: f.session.id,
+      detail: `${withdrawn(reason)} Choose Continue on… to move it yourself.`,
+      // The chat's limit banner shows this instead of the promise.
+      auto_continue_reason: withdrawn(reason),
+    });
+    expect(withdrawn(reason)).not.toMatch(/will try again/);
+  }
+
+  it('cancels at once, durably, on typing in any of its terminals, and says so', async () => {
     const f = setup();
     const { limit } = await held(f);
     // Focus reports and device replies are not typing.
@@ -559,28 +584,46 @@ describe('owner activity cancels a second decision (K13)', () => {
     f.activity.input(f.session.id, '\x1b[O');
     f.activity.input(f.session.id, '\x1b[12;40R');
     expect(f.entry(limit)?.state).toBe('pending');
-    f.activity.input(f.session.id, 'y');
+    expect(withdrawals(f)).toHaveLength(0);
+    // `git status` in the session's extra shell tab: the limit still shows.
+    f.activity.input(f.session.id, 'git status\r');
     expect(f.entry(limit)).toMatchObject({ state: 'cancelled', reason: 'input' });
+    saidWithdrawn(f, 'input');
+    // Said once: later typing finds nothing pending.
+    f.activity.input(f.session.id, 'y');
+    expect(f.notices).toHaveLength(2);
     // A restart forgets nothing: the row says it.
     f.coordinator!.close();
     f.start();
     await cancelledAtFire(f, limit);
+    expect(f.notices).toHaveLength(2);
   });
 
   it('cancels on a resume, a stop, an archive or a switch by hand, even recorded while it was not listening', async () => {
-    for (const use of [
-      (f: Fixture) => f.events.record(f.session.id, 'resumed', { was_interrupted: false }),
-      (f: Fixture) => {
-        f.runtimes.requestStop(f.binding.runtime_id, f.session.id, f.binding.active_segment_id!);
-        f.events.record(f.session.id, 'killed');
-      },
-      (f: Fixture) => f.events.record(f.session.id, 'killed'),
-      (f: Fixture) => {
-        f.sessions.setStatus(f.session.id, 'archived');
-        f.events.record(f.session.id, 'archived');
-      },
-      (f: Fixture) => f.events.record(f.session.id, 'migrated', { from_account: 1, to_account: 2 }),
-    ]) {
+    for (const [use, said] of [
+      [(f: Fixture) => f.events.record(f.session.id, 'resumed', { was_interrupted: false }), true],
+      [
+        (f: Fixture) => {
+          f.runtimes.requestStop(f.binding.runtime_id, f.session.id, f.binding.active_segment_id!);
+          f.events.record(f.session.id, 'killed');
+        },
+        // A stop request hides the limit: the banner shows no promise.
+        false,
+      ],
+      [(f: Fixture) => f.events.record(f.session.id, 'killed'), true],
+      [
+        (f: Fixture) => {
+          f.sessions.setStatus(f.session.id, 'archived');
+          f.events.record(f.session.id, 'archived');
+        },
+        false,
+      ],
+      [
+        (f: Fixture) =>
+          f.events.record(f.session.id, 'migrated', { from_account: 1, to_account: 2 }),
+        true,
+      ],
+    ] as const) {
       const f = setup();
       const { limit } = await held(f);
       // The listener is gone, as across a restart: the durable check still holds.
@@ -588,15 +631,46 @@ describe('owner activity cancels a second decision (K13)', () => {
       use(f);
       expect(f.entry(limit)?.state).toBe('pending');
       await cancelledAtFire(f, limit);
+      if (said) saidWithdrawn(f, 'changed');
+      else expect(withdrawals(f)).toHaveLength(0);
     }
   });
 
-  it('cancels a pending entry as soon as such an event is recorded', async () => {
+  it('cancels a pending entry as soon as such an event is recorded, and says so', async () => {
     const f = setup();
     const { limit } = await held(f);
     f.events.record(f.session.id, 'resumed', { was_interrupted: false });
     await Promise.resolve();
     expect(f.entry(limit)).toMatchObject({ state: 'cancelled', reason: 'event' });
+    saidWithdrawn(f, 'event');
+  });
+
+  it('says nothing more when the limit no longer shows', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    // A new turn cleared the limit: the banner, and its promise, are gone.
+    f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null);
+    f.activity.input(f.session.id, 'y');
+    await cancelledAtFire(f, limit);
+    expect(f.notices).toHaveLength(1);
+  });
+
+  it('says so when a session it cannot read is refused at the late bound', async () => {
+    const f = setup();
+    const { limit, coordinator } = await held(f);
+    const settings = vi.spyOn(f.profiles, 'getSettings').mockImplementation(() => {
+      throw new Error('unreadable');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    f.tick(HOUR + REDECIDE_MARGIN_MS);
+    await f.fire();
+    expect(f.entry(limit)?.state).toBe('pending');
+    f.tick(REDECIDE_LATE_MS + 1);
+    await coordinator.flush();
+    expect(f.entry(limit)).toMatchObject({ state: 'refused', reason: 'unreadable' });
+    saidWithdrawn(f, 'unreadable');
+    settings.mockRestore();
+    warn.mockRestore();
   });
 
   it('is not cancelled by what happens without the owner', async () => {
@@ -616,26 +690,37 @@ describe('owner activity cancels a second decision (K13)', () => {
   });
 
   it('cancels on a new turn, a changed conversation, model or status', async () => {
-    for (const use of [
-      (f: Fixture) => f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null),
-      (f: Fixture) => f.sessions.setAgentSessionRef(f.session.id, 'another-ref'),
-      (f: Fixture) => f.sessions.setLaunchOptions(f.session.id, { model: 'haiku', effort: null }),
-      (f: Fixture) => f.sessions.setStatus(f.session.id, 'running'),
-    ]) {
+    for (const [use, said] of [
+      // A new turn clears the limit, and with it the banner's promise.
+      [
+        (f: Fixture) => f.reconciler.limits.observe(f.binding.runtime_id, f.session.id, null),
+        false,
+      ],
+      [(f: Fixture) => f.sessions.setAgentSessionRef(f.session.id, 'another-ref'), true],
+      [
+        (f: Fixture) => f.sessions.setLaunchOptions(f.session.id, { model: 'haiku', effort: null }),
+        true,
+      ],
+      [(f: Fixture) => f.sessions.setStatus(f.session.id, 'running'), true],
+    ] as const) {
       const f = setup();
       const { limit } = await held(f);
       use(f);
       await cancelledAtFire(f, limit);
+      if (said) saidWithdrawn(f, 'changed');
+      else expect(withdrawals(f)).toHaveLength(0);
     }
   });
 
-  it('cancels when automatic continue is turned off, and turning it on again revives nothing', async () => {
+  it('cancels when automatic continue is turned off, says so, and turning it on again revives nothing', async () => {
     const f = setup();
     const { limit } = await held(f);
     f.profiles.patchSettings(f.profile.id, { autoContinue: false });
     expect(f.entry(limit)).toMatchObject({ state: 'cancelled', reason: 'disabled' });
+    saidWithdrawn(f, 'disabled');
     f.profiles.patchSettings(f.profile.id, { autoContinue: true });
     await cancelledAtFire(f, limit);
+    expect(f.notices).toHaveLength(2);
 
     // A setting changed without the hook (another writer) is read at the reset.
     const g = setup();
@@ -644,6 +729,7 @@ describe('owner activity cancels a second decision (K13)', () => {
       .prepare('UPDATE profiles SET settings = json_set(settings, ?, json(?)) WHERE id = ?')
       .run('$.autoContinue', 'false', g.profile.id);
     await cancelledAtFire(g, second.limit);
+    saidWithdrawn(g, 'disabled');
   });
 
   it("keeps its authority through the act's own events, and loses it to the owner's typing", async () => {

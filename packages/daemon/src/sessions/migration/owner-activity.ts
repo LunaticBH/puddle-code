@@ -1,5 +1,9 @@
 import type { EventStore } from '../../db/stores/events.js';
-import { PASSIVE_EVENTS, type RedecisionStore } from '../../db/stores/auto-continue-redecisions.js';
+import {
+  PASSIVE_EVENTS,
+  type CancelledRedecision,
+  type RedecisionStore,
+} from '../../db/stores/auto-continue-redecisions.js';
 import { stripDeviceReplies } from '../../ws/device-replies.js';
 
 /**
@@ -19,6 +23,9 @@ import { stripDeviceReplies } from '../../ws/device-replies.js';
  * switch). While it runs (`during`) the session's events are not the owner's.
  * His typing and prompt answers still are, and anything else he does meanwhile
  * changes what the act rechecks before each step.
+ *
+ * Each cancelled entry's notice promised a retry, so `onWithdrawn` is told,
+ * once per use that cancelled something, and says it will not happen.
  */
 
 /** Uses kept in memory are this recent at most: a decision under way takes minutes. */
@@ -34,6 +41,16 @@ export interface OwnerActivityDeps {
 }
 
 export class OwnerActivity {
+  /**
+   * Told of the entries a use cancelled, so the owner learns that the retry
+   * their notice promised will not happen (K13 review). Set once the
+   * coordinator exists.
+   */
+  onWithdrawn?: (
+    sessionId: string,
+    cancelled: CancelledRedecision[],
+    reason: 'input' | 'event',
+  ) => void;
   private readonly last = new Map<string, number>();
   /** Sessions automatic continue is acting on, with how many acts. */
   private readonly acting = new Map<string, number>();
@@ -98,12 +115,23 @@ export class OwnerActivity {
 
   private cancel(sessionId: string, reason: 'input' | 'event'): void {
     if (!this.deps.redecisions.hasPending(sessionId)) return;
+    let cancelled: CancelledRedecision[];
     try {
-      this.deps.redecisions.cancelSession(sessionId, reason, new Date(this.now()));
+      cancelled = this.deps.redecisions.cancelSession(sessionId, reason, new Date(this.now()));
     } catch (error) {
       // The decision itself checks again before it acts.
       console.warn(
         `auto-continue: cancel failed (${error instanceof Error ? error.name : 'unknown'})`,
+      );
+      return;
+    }
+    if (cancelled.length === 0) return;
+    try {
+      this.onWithdrawn?.(sessionId, cancelled, reason);
+    } catch (error) {
+      // Never in the way of the owner's input, or of a microtask.
+      console.warn(
+        `auto-continue: withdrawal notice failed (${error instanceof Error ? error.name : 'unknown'})`,
       );
     }
   }

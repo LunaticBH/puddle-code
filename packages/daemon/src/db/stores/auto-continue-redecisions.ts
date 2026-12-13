@@ -41,6 +41,11 @@ export interface RedecisionKey {
   limitId: string;
 }
 
+/** A row cancelled without acting, by its key and session. */
+export interface CancelledRedecision extends RedecisionKey {
+  sessionId: string;
+}
+
 /** What the second decision is bound to, written with the first decision's refusal. */
 export interface NewRedecision extends RedecisionKey {
   sessionId: string;
@@ -191,20 +196,29 @@ export class RedecisionStore {
     return this.pendingSessions.has(sessionId);
   }
 
-  /** Cancels every pending row of the session. The number cancelled. */
-  cancelSession(sessionId: string, reason: string, now = new Date()): number {
-    const changes = this.db
-      .prepare(
-        `UPDATE auto_continue_redecisions SET state = 'cancelled', reason = ?, settled_at = ?
-        WHERE session_id = ? AND state = 'pending'`,
-      )
-      .run(reason, now.toISOString(), sessionId).changes;
+  /** Cancels every pending row of the session. The rows cancelled. */
+  cancelSession(sessionId: string, reason: string, now = new Date()): CancelledRedecision[] {
+    const cancelled = this.db.transaction(() => {
+      const rows = this.db
+        .prepare(
+          `SELECT runtime_id, limit_id FROM auto_continue_redecisions
+          WHERE session_id = ? AND state = 'pending'`,
+        )
+        .all(sessionId) as Array<{ runtime_id: string; limit_id: string }>;
+      this.db
+        .prepare(
+          `UPDATE auto_continue_redecisions SET state = 'cancelled', reason = ?, settled_at = ?
+          WHERE session_id = ? AND state = 'pending'`,
+        )
+        .run(reason, now.toISOString(), sessionId);
+      return rows.map((row) => ({ runtimeId: row.runtime_id, limitId: row.limit_id, sessionId }));
+    })();
     this.refresh(sessionId);
-    return changes;
+    return cancelled;
   }
 
   /** Cancels every pending row of a profile's accounts (automatic continue turned off). */
-  cancelProfile(profileId: string, reason: string, now = new Date()): number {
+  cancelProfile(profileId: string, reason: string, now = new Date()): CancelledRedecision[] {
     const sessions = this.db
       .prepare(
         `SELECT DISTINCT r.session_id FROM auto_continue_redecisions r
@@ -212,9 +226,28 @@ export class RedecisionStore {
         WHERE r.state = 'pending' AND a.profile_id = ?`,
       )
       .all(profileId) as Array<{ session_id: string }>;
-    let changes = 0;
-    for (const row of sessions) changes += this.cancelSession(row.session_id, reason, now);
-    return changes;
+    return sessions.flatMap((row) => this.cancelSession(row.session_id, reason, now));
+  }
+
+  /**
+   * Whether the session still shows the row's limit, by the rule of its
+   * `limit_reached_at` (`sessions.ts`): the chat's limit banner may then still
+   * show the promise the row's notice made.
+   */
+  limitShown(key: RedecisionKey): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM runtime_limits l
+        JOIN runtime_bindings rb ON rb.runtime_id = l.runtime_id
+        JOIN terminal_placements tp ON tp.runtime_id = rb.runtime_id AND tp.session_id = l.session_id
+        JOIN sessions s ON s.id = l.session_id
+        WHERE l.runtime_id = ? AND l.limit_id = ? AND l.cleared_at IS NULL
+          AND s.kind = 'agent' AND s.status != 'archived'
+          AND rb.active_session_id = s.id AND rb.active_segment_id = l.segment_id
+          AND rb.account_id = s.account_id AND rb.state IN ('prepared', 'running', 'exited')
+          AND NOT EXISTS (SELECT 1 FROM runtime_stop_requests q WHERE q.runtime_id = rb.runtime_id)`,
+      )
+      .get(key.runtimeId, key.limitId);
   }
 
   /**

@@ -18,14 +18,18 @@ import { ApiError } from '../../http/errors.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { canContinueElsewhere } from '../notification-content.js';
 import type { NoticeEvent } from '../service.js';
+import type { RedecisionKey } from '../../db/stores/auto-continue-redecisions.js';
 import {
   GUARD_INTERVAL,
   INVALID_TEMPLATE,
   REVIEW_CHANGED_MOVE,
   UNCHECKED,
+  WITHDRAWN_TITLE,
   blocked,
   guardDaily,
   noTarget,
+  withdrawn,
+  type WithdrawnReason,
 } from './auto-continue-text.js';
 import type { OwnerActivity } from './owner-activity.js';
 import { Redecisions, type MoveOptions } from './redecision.js';
@@ -238,6 +242,7 @@ export class AutoContinue {
       templateRefusal: (template, accountId) => this.templateRefusal(template, accountId),
       guard: (sessionId, now) => this.guard(sessionId, now),
       move: (row, session, target, options) => this.move(row, session, target, options),
+      withdrawn: (sessionId, entries, reason) => this.withdrawn(sessionId, entries, reason),
     });
     deps.reconciler.on('changed', this.onChanged);
     this.schedule();
@@ -589,6 +594,45 @@ export class AutoContinue {
     } catch {
       return session;
     }
+  }
+
+  /**
+   * Second decisions withdrawn without acting (K13 review): by the owner's
+   * use, the setting turned off, or a change found at the reset. Each one's
+   * notice promised a retry, which the chat's limit banner keeps showing while
+   * the session shows that limit. So while it does, one more notice says
+   * Puddle will not continue the session, and the banner shows that instead.
+   * Nothing is said once the limit no longer shows. Never throws: it runs
+   * on the owner's input and from microtasks.
+   */
+  withdrawn(sessionId: string, entries: readonly RedecisionKey[], reason: WithdrawnReason): void {
+    if (this.closed) return;
+    try {
+      if (!entries.some((entry) => this.deps.store.redecisions.limitShown(entry))) return;
+      const session = this.deps.sessions.get(sessionId);
+      this.notify(session, WITHDRAWN_TITLE, withdrawn(reason));
+    } catch (error) {
+      // The session went away, or cannot be read: there is nothing to address.
+      const kind = error instanceof Error ? error.name : typeof error;
+      console.warn(`auto-continue: withdrawal notice not sent (${kind})`);
+    }
+  }
+
+  /**
+   * Automatic continue was turned off for a profile (`ProfileStore`): its
+   * stored second decisions are cancelled, durably, and each session whose
+   * banner promised a retry is told it will not happen.
+   */
+  turnedOff(profileId: string): void {
+    const cancelled = this.deps.store.redecisions.cancelProfile(
+      profileId,
+      'disabled',
+      new Date(this.now()),
+    );
+    const bySession = new Map<string, RedecisionKey[]>();
+    for (const entry of cancelled)
+      bySession.set(entry.sessionId, [...(bySession.get(entry.sessionId) ?? []), entry]);
+    for (const [sessionId, entries] of bySession) this.withdrawn(sessionId, entries, 'disabled');
   }
 
   /** Decide nothing while maintenance checkpoints application state. */
