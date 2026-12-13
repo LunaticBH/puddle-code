@@ -1115,6 +1115,36 @@ A throwaway test home on this Windows machine with two signed-in Claude subscrip
 - A real Claude Code limit was seen, unplanned. Puddle's first message on a new session ran on `b`'s default model and hit its full weekly Fable window: "You've reached your Fable limit. /model to switch models." Puddle set `limit_reached_at` 3.7 s after creation and offered "Continue on a". That limit applies to one model. Target selection takes the smallest remaining value over every window, so it reads `b` as exhausted even for a Haiku session that `b` can still run, and the banner offers another account where `/model` on the same account would do. Not fixed then. Recorded as a finding, which K19 below addresses.
 - Not run on real accounts: a switch during a running turn (K15 a to d) and the automatic path with a new folder. Both need a turn answered on an account that was at 99% of its week.
 
+### Real accounts, third run (2026-12-12)
+
+The same test home, build `3d96cb21` (0.5.13) and Claude Code 2.1.303 as the second run. The owner approved one more fake limit, in a folder new to the other account, and a few short turns on `a`. Conversation text was test canaries only.
+
+- Automatic switch into a folder new to the target, PASS. A fresh git repository was registered as a project. A Haiku session on `b` shared its folder. After `b` answered the trust question, the preflight for `a` answered `carried`. A fake limit on `b` (the test's own hook script and a synthetic turn) moved the session to `a` with no keystroke. Limit to running on `a`: 10.0 s. Limit to `a`'s reply: 13.8 s. `a` showed no trust question. The model and the permission mode were carried, and the session id and agent ref did not change. The chat showed "Continued on a" and the reply.
+- Switch by hand while a turn runs (K15), PASS. On `a` in manual mode, an approved 40 s Bash command was running. The dialog said a turn was in progress, named the background process and said "Continue." would be sent. Click to running on `b`: 7.5 s. `b` received "Continue." with no keystroke, ran the command again from its start, wrote the file once and replied. The word planted before two moves was recalled on `b`.
+- Seams found. K20 addresses 15 to 17.
+  - 15. At 1024 by 768 with both side panels open, the Chat and Terminal toggle sat under the terminal screen and under the Effort button. A click landed on those instead.
+  - 16. After the switch by hand, Puddle's "Continue." showed as the owner's message bubble. After the automatic switch it was folded into the marker.
+  - 17. After the stopped tool call the chat showed Claude Code's own records "A tool. Failed" and "No response requested."
+  - 18. After a permission prompt is answered, the status stays `waiting_input` until the next tool call or the end of the turn. K15 already recorded this gap: no hook Puddle installs fires after an approval. The switch decision does not depend on it.
+- Still seen: Claude Code's notice that it cannot use thinking from another organisation (a property of the two accounts, not Puddle's to fix), and the bookkeeping rows that K17 removes (K17 was not in this build).
+- Grades from observation: the automatic switch A minus (D in the first run), the switch by hand while a turn runs B plus (D in the first run) and the idle switch by hand A minus. The stopped command starts again from zero because its process was ended.
+- Usage after the run: `a` unchanged at 99% of its week, `b`'s session window from 12% to 18%. Teardown left no process and no scheduled task. Sign-ins were kept.
+
+### Gemini CLI 0.73.0 (2026-12-12)
+
+Gemini CLI 0.73.0 was installed for the test only, in a folder outside the test home, and put on the test daemon's PATH. A Gemini account was added in the same test home and the owner signed in with Google.
+
+- Google accepted the sign-in and Gemini printed "Authentication succeeded". Google then refused the client: personal Google sign-in for Gemini CLI ("Gemini Code Assist for individuals") has ended, and Google points users to Antigravity. The routes left for Gemini CLI are an API key, a Code Assist licence and Vertex AI. None was tried.
+- Findings. K21 and K22 address them.
+  - G1. The login terminal runs in Puddle's own home, so Gemini asked whether to trust the `.puddle` folder.
+  - G2. The add dialog's folder placeholder says `~/.claude` for every agent.
+  - G3. The signed-in check looks only for files. Gemini writes `google_accounts.json` before sign-in and `oauth_creds.json` even when Google then refuses the client. Had the check run, it would have called an unusable account signed in.
+  - G4. Gemini stores an API key in the Windows credential store, one entry for every account on the machine, unless `GEMINI_FORCE_FILE_STORAGE=true`. The test scripts set it. The adapter does not.
+  - G5. The login hint does not say that personal Google sign-in has ended.
+  - G6. Ctrl+C in the login terminal copied to the clipboard instead of interrupting, twice: once from a stale selection nobody could see, once from a stashed terminal clipboard write.
+  - G7. Closing the login window with X left the account "not logged in" although the sign-in had gone through. Puddle re-checks only when the login process exits with code 0, and X only detaches the viewer.
+- Read from the 0.73.0 bundle, not run: chats are now `.jsonl` files, which Puddle's discovery and resume do not find because they look for `.json`. K22 covers this.
+
 ### K19: a limit on one model is not a limit on the account
 
 **What was seen on the real accounts** (results of 2026-12-11, second run on 2026-12-12, Puddle 0.5.13 at `3d96cb21`, Claude Code 2.1.303, Windows).
@@ -1537,10 +1567,15 @@ Also found while checking finding 1: the note on `ConversationShare.removeSessio
 - No real `claude` and no real account were used.
 - The whole daemon suite was not run.
 
+### Whole runs after K13 to K19
+
+In the WSL clone at `23f43918` (typecheck, lint, build, the whole test run in four parts, then `pnpm test:e2e`): typecheck, lint and build exit 0. 9,234 tests passed and 4 failed in 3 files, all known upstream failures (`web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` with 2). `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`. No node process was left running. The whole Windows daemon gate list was not run at this tip.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
+- No Gemini CLI turn has run in Puddle. Google refused the personal sign-in for Gemini CLI 0.73.0 (see "Gemini CLI 0.73.0"), and no API key, Code Assist licence or Vertex AI project was tried.
 - K12 ran only with fake accounts and the fake `claude`. That Claude Code 2.1.303 with `--dangerously-skip-permissions` really asks nothing on an account that opted in, and asks on one that did not, was not seen. A session whose flag a switch by hand already turned off before K12 stays with prompts: nothing turns it back on. The dialog's lines were seen only in the preview with synthetic accounts. The wider daemon importer runs listed above were made once, at the daemon commit, and not repeated after the dialog was finished, which changed no daemon file.
 - Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
 - Tests that `chat-mode` added are on the Windows gate lists where a file was already listed, plus `limit-owner.test.ts`, the migration carry and chat project route tests, the twelve switching files of W1, `preflight-owner.test.ts` since W2, and since W9 `shared-links` (its three case tests skipped on Windows), `runtime/execution/limit`, `auto-continue`, `auto-continue-owner` and `owner`. The rest of its daemon, CLI and web tests have not been run on Windows.
