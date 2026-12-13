@@ -849,7 +849,10 @@ export interface AgentAdapter {
    * While a login PTY runs, the login watch compares their size, modification
    * time and inode only, never their content, and asks `checkLoggedIn` again
    * only after one of them changed. Absent → the watch has no file evidence
-   * and relies on the login screen and on the login ending.
+   * and relies on the login screen and on the login ending. With no
+   * `loginScreen` either (K23), login output since the last check counts as
+   * the change, so `checkLoggedIn` runs after output at the same interval. A
+   * positive answer without evidence is recorded but never ends the agent.
    */
   loginEvidence?(account: Pick<Account, 'config_dir'>): readonly string[];
   /**

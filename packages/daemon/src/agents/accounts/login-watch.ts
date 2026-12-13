@@ -107,6 +107,13 @@ interface Watch {
   readonly stream: string;
   readonly paths: readonly string[];
   readonly screen: ((text: string) => LoginVerdict) | undefined;
+  /**
+   * No evidence files and no screen verdict (K23): only login output says
+   * something may have changed, so output since the last check counts as a
+   * change for the rate-limited check.
+   */
+  readonly blind: boolean;
+  outputSinceCheck: boolean;
   primed: string | null;
   checked: string | null;
   verdict: LoginVerdict;
@@ -136,7 +143,10 @@ export function loginStreamAccount(stream: string): number | null {
  * One watch per account whose login PTY runs (K21). It wakes on the login
  * terminal's output and on a fallback that backs off, compares the adapter's
  * evidence metadata, and asks the agent's own check only after that changed,
- * at most every `checkIntervalMs`. A verified sign-in with evidence behind it
+ * at most every `checkIntervalMs`. An adapter with neither evidence files nor
+ * a screen verdict (K23) has nothing to compare: there, output since the last
+ * check is the change, so its status command still runs at that rate while
+ * the login draws, and never on the fallback alone. A verified sign-in with evidence behind it
  * (changed files or a ready screen) ends the agent: asked first, killed after
  * a grace. A login nobody has watched for
  * `LOGIN_KEEP_OPEN_MS` is ended the same way. No watch, no timer and no
@@ -165,12 +175,16 @@ export class LoginWatches {
     }
     if (old) this.remove(old);
     if (!this.deps.ptys.has(stream, 'agent')) return;
+    const paths = adapter.loginEvidence?.(account) ?? [];
+    const screen = adapter.loginScreen?.bind(adapter);
     const watch: Watch = {
       id: account.id,
       createdAt: account.created_at,
       stream,
-      paths: adapter.loginEvidence?.(account) ?? [],
-      screen: adapter.loginScreen?.bind(adapter),
+      paths,
+      screen,
+      blind: paths.length === 0 && screen === undefined,
+      outputSinceCheck: false,
       primed: null,
       checked: null,
       verdict: 'pending',
@@ -274,7 +288,9 @@ export class LoginWatches {
       watch.settling.active = this.deps.clock.now();
       return;
     }
-    if (watch.stopping || watch.cancelOutput) return;
+    if (watch.stopping) return;
+    if (watch.blind) watch.outputSinceCheck = true;
+    if (watch.cancelOutput) return;
     watch.cancelOutput = this.deps.clock.after(LOGIN_TIMING.outputDelayMs, () => {
       watch.cancelOutput = null;
       this.wake(watch);
@@ -337,7 +353,11 @@ export class LoginWatches {
         return;
       }
     }
-    const changed = watch.force || print !== watch.checked || verdict !== watch.checkedVerdict;
+    const changed =
+      watch.force ||
+      print !== watch.checked ||
+      verdict !== watch.checkedVerdict ||
+      watch.outputSinceCheck;
     if (!changed || this.deps.current(watch.id, watch.createdAt)?.logged_in !== false) {
       watch.force = false;
       this.poll(watch);
@@ -373,6 +393,7 @@ export class LoginWatches {
   }
 
   private checked(watch: Watch, print: string, verdict: LoginVerdict): void {
+    watch.outputSinceCheck = false;
     watch.checked = print;
     watch.checkedVerdict = verdict;
     watch.lastCheck = this.deps.clock.now();

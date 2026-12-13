@@ -543,6 +543,47 @@ describe('login watch', () => {
     });
   });
 
+  // K23: an agent whose sign-in leaves no file Puddle may look at and no screen
+  // Puddle can read (Antigravity keeps it in the system's credential store)
+  // has only its status command. Login output wakes that check, at most once
+  // per interval, and a positive answer is recorded but ends nothing.
+  it('asks a blind login after its output, rate-limited, and never ends the agent on the answer', async () => {
+    const f = fixture({ evidence: false });
+    await run(f, async () => {
+      f.open();
+      await f.clock.advance(0);
+      // Without output nothing has changed: the fallback never asks.
+      await f.clock.advance(60_000);
+      expect(f.check).not.toHaveBeenCalled();
+      f.output();
+      await f.clock.advance(LOGIN_TIMING.outputDelayMs);
+      expect(f.check).toHaveBeenCalledOnce();
+      expect(f.account.logged_in).toBe(false);
+      // More output at once waits for the interval: one more check, not one per burst.
+      for (let tick = 0; tick < 4; tick++) {
+        f.output();
+        await f.clock.advance(LOGIN_TIMING.outputDelayMs);
+      }
+      expect(f.check).toHaveBeenCalledOnce();
+      await f.clock.advance(LOGIN_TIMING.checkIntervalMs);
+      expect(f.check).toHaveBeenCalledTimes(2);
+      // Quiet again: no further checks.
+      await f.clock.advance(60_000);
+      expect(f.check).toHaveBeenCalledTimes(2);
+      // The sign-in finished: the next output's check records it.
+      f.agent.signedIn = true;
+      f.output();
+      await f.clock.advance(LOGIN_TIMING.outputDelayMs);
+      expect(f.check).toHaveBeenCalledTimes(3);
+      expect(f.account.logged_in).toBe(true);
+      expect(f.states).toEqual([[1, 'signed_in']]);
+      // No evidence stands behind it, so the agent is left to end by itself.
+      await f.clock.advance(60_000);
+      expect(f.kills).toEqual([]);
+      expect(f.check).toHaveBeenCalledTimes(3);
+    });
+  });
+
   it('answers a close with no login running from the stored flag, without a check', async () => {
     const f = fixture({ loggedIn: true });
     await run(f, async () => {
