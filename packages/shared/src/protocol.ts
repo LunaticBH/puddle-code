@@ -449,7 +449,8 @@
 // accounts can be copied from an existing config directory.
 // 28.75: optional `single_account` {note} on `GET /api/agents` for an agent that keeps one
 // sign-in for the computer user. `POST /api/accounts` refuses a second account of such an agent,
-// in any profile, with 409 `single_account`.
+// in any profile, with 409 `single_account`. The new agent id `antigravity` appears in every
+// `agent_type`: ids were always open strings, so an older client lists it with a fallback icon.
 export const PROTOCOL_VERSION = { major: 28, minor: 75 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */

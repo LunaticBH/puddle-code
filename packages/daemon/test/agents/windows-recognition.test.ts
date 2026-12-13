@@ -8,12 +8,13 @@ import { TerminalAgentMonitor } from '../../src/sessions/terminal-agent-monitor.
  * Foreground agent recognition from Windows process tables (stage 3, S3-4),
  * on every OS: each table is injected, read the way a Windows owner reads the
  * real one (windowsProcessSnapshot, which gives each process `ps args`-shaped
- * text), and judged by the four real adapters through TerminalAgentMonitor.
+ * text), and judged by the five real adapters through TerminalAgentMonitor.
  * The launch chains are the install shapes each CLI documents for Windows:
  * Claude Code's native `claude.exe` and its npm `claude.cmd`, npm's
  * `codex.cmd` starting `codex.js` and then the vendored `codex.exe`, npm's
  * `gemini.cmd` starting `dist/index.js` (0.73.0: `bundle/gemini.js`), and OpenCode through npm or as a
- * native executable. How the real CLIs lay themselves out on Windows is a
+ * native executable, and Antigravity's `agy.exe` (or its `agy.cmd` shim) and
+ * the downloaded `cli_windows_x64.exe`/`cli_windows_arm64.exe` (K23). How the real CLIs lay themselves out on Windows is a
  * manual check (plan section 4); these tables pin what Puddle recognises.
  */
 
@@ -160,6 +161,40 @@ describe('Windows agent recognition', () => {
       ],
       'opencode',
     ],
+    [
+      'agy.exe on PATH (K23)',
+      [{ name: 'agy.exe', commandLine: 'C:\\tools\\agy\\agy.exe --conversation x' }],
+      'antigravity',
+    ],
+    [
+      'an agy.cmd shim starting agy.exe (K23)',
+      [
+        {
+          name: 'cmd.exe',
+          commandLine: 'C:\\Windows\\system32\\cmd.exe /d /s /c ""C:\\tools\\agy.cmd""',
+        },
+        { name: 'agy.exe', commandLine: '"C:\\tools\\agy\\agy.exe"' },
+      ],
+      'antigravity',
+    ],
+    [
+      'the downloaded cli_windows_x64.exe, run under its own name (K23)',
+      [{ name: 'cli_windows_x64.exe', commandLine: '"C:\\Downloads\\cli_windows_x64.exe" -i go' }],
+      'antigravity',
+    ],
+    [
+      'cli_windows_arm64.exe whose command line Windows withholds (K23)',
+      [{ name: 'cli_windows_arm64.exe', commandLine: null }],
+      'antigravity',
+    ],
+    [
+      'agy.exe while a tool it started runs (K23)',
+      [
+        { name: 'agy.exe', commandLine: 'agy.exe' },
+        { name: 'git.exe', commandLine: 'git.exe status' },
+      ],
+      'antigravity',
+    ],
   ])('recognises %s', async (_label, chain, agent) => {
     expect(await recognise(chain)).toBe(agent);
   });
@@ -170,6 +205,7 @@ describe('Windows agent recognition', () => {
     ['node -e naming an agent', [{ name: 'node.exe', commandLine: `"${NODE}" -e claude` }]],
     ['cmd.exe /c naming an agent', [{ name: 'cmd.exe', commandLine: 'cmd.exe /c claude' }]],
     ['an editor opening claude.md', [{ name: 'vim.exe', commandLine: 'vim.exe claude.md' }]],
+    ['node naming agy in its arguments', [node('..\\work\\server.js', ' agy -i go')]],
   ])('does not infer an agent from %s', async (_label, chain) => {
     expect(await recognise(chain)).toBeNull();
   });

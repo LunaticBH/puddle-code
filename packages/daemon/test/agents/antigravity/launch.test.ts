@@ -1,0 +1,186 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AGENT_EFFORTS, type Account } from '@puddle/shared';
+import { getEnv } from '@puddle/shared/node/platform';
+import type { LaunchOpts, LifecycleLaunchContext } from '../../../src/agents/adapter.js';
+import { antigravityHome } from '../../../src/agents/antigravity/account-env.js';
+import { antigravity } from '../../../src/agents/antigravity/index.js';
+import { AgentLaunchError } from '../../../src/agents/launch-error.js';
+import { writeFakeExecutable } from '../../helpers/fake-executable.js';
+
+/**
+ * How Puddle starts `agy` (flags read in `agy --help` on 1.5.30, 2026-12-13;
+ * no session was launched): `--model` and `--effort` from the session's
+ * stored choice, `--dangerously-skip-permissions` only through the profile's
+ * skip-permissions gate, `-i` for a first prompt that stays interactive, and
+ * `--conversation <id>` to resume. Antigravity has no flag that presets a
+ * conversation id, and no `--mode` value equals anything Puddle stores.
+ */
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+function temp(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
+const base: LaunchOpts = { worktreePath: '/wt', sessionId: 's', skipPermissions: false };
+
+describe('Antigravity launch arguments (K23)', () => {
+  it('starts bare, then adds model, effort, skip-permissions and a first prompt', () => {
+    expect(antigravity.launchArgs(base)).toEqual([]);
+    expect(
+      antigravity.launchArgs({
+        ...base,
+        model: 'gemini-3-pro',
+        effort: 'high',
+        skipPermissions: true,
+        prompt: 'fix the tests',
+      }),
+    ).toEqual([
+      '--model',
+      'gemini-3-pro',
+      '--effort',
+      'high',
+      '--dangerously-skip-permissions',
+      '-i',
+      'fix the tests',
+    ]);
+    // A prompt is its own argument, whatever it holds.
+    expect(antigravity.launchArgs({ ...base, prompt: '--mode plan; rm -rf /' })).toEqual([
+      '-i',
+      '--mode plan; rm -rf /',
+    ]);
+  });
+
+  it('never passes --mode, which has no exact Puddle equivalent', () => {
+    const all = antigravity.launchArgs({
+      ...base,
+      model: 'm',
+      effort: 'max',
+      skipPermissions: true,
+      prompt: 'p',
+    });
+    expect(all).not.toContain('--mode');
+    expect(antigravity.resumeArgs('ref', { ...base, skipPermissions: true })).not.toContain(
+      '--mode',
+    );
+  });
+
+  it('resumes with --conversation and the same choices', () => {
+    expect(antigravity.resumeArgs('6f1c-ref-0001', base)).toEqual([
+      '--conversation',
+      '6f1c-ref-0001',
+    ]);
+    expect(
+      antigravity.resumeArgs('6f1c-ref-0001', {
+        ...base,
+        model: 'm',
+        effort: 'low',
+        skipPermissions: true,
+        prompt: 'go on',
+      }),
+    ).toEqual([
+      '--conversation',
+      '6f1c-ref-0001',
+      '--model',
+      'm',
+      '--effort',
+      'low',
+      '--dangerously-skip-permissions',
+      '-i',
+      'go on',
+    ]);
+  });
+
+  it('offers every effort Puddle stores, names no models, and mints its own ids', () => {
+    expect(antigravity.launchOptions).toEqual({ models: [], efforts: [...AGENT_EFFORTS] });
+    expect(antigravity.capabilities).toEqual({
+      resume: true,
+      presetSessionId: false,
+      skipPermissions: true,
+      migratableSessions: false,
+    });
+  });
+
+  it('declares no screen text, since none has been seen', () => {
+    expect(antigravity.statusPatterns).toEqual({ waitingInput: [] });
+  });
+});
+
+describe('Antigravity version gate (K23)', () => {
+  function context(version: string, configDir = temp('puddle-agy-acct-')) {
+    const bin = temp('puddle-agy-bin-');
+    writeFakeExecutable(
+      bin,
+      'agy',
+      `if (process.argv[2] === '--version') process.stdout.write(${JSON.stringify(version)} + '\\n');\n` +
+        'else process.exit(64);\n',
+    );
+    const reportLifecycleUnavailable = vi.fn();
+    const ctx = {
+      account: { config_dir: configDir } as Account,
+      opts: base,
+      args: ['--model', 'm'],
+      signalUrl: 'http://127.0.0.1:1/agent-signal',
+      signalNonce: 'n',
+      env: {
+        PATH: [bin, dirname(process.execPath), getEnv(process.env, 'PATH') ?? ''].join(delimiter),
+      },
+      reportLifecycleUnavailable,
+    } satisfies LifecycleLaunchContext;
+    return { ctx, reportLifecycleUnavailable, configDir };
+  }
+
+  it.each(['1.5.28', '1.5.30', '1.6.0', '2.0.0'])(
+    'launches agy %s unchanged, without native synchronisation',
+    async (version) => {
+      const { ctx, reportLifecycleUnavailable, configDir } = context(version);
+      const resource = await antigravity.prepareLifecycleLaunch!(ctx);
+      expect(resource.args).toEqual(['--model', 'm']);
+      expect(resource.binary).toBeUndefined();
+      expect(reportLifecycleUnavailable).toHaveBeenCalledOnce();
+      // The account's home is there before agy starts.
+      expect(existsSync(antigravityHome(configDir))).toBe(true);
+      await resource.dispose();
+    },
+  );
+
+  it.each(['1.5.27', '1.4.99', 'agy version unknown', ''])(
+    'refuses agy %j with a launch error, never a silent fallback',
+    async (version) => {
+      const { ctx, reportLifecycleUnavailable } = context(version);
+      const error = await antigravity.prepareLifecycleLaunch!(ctx).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(AgentLaunchError);
+      expect((error as Error).message).toMatch(/1\.5\.28 or newer/);
+      expect(reportLifecycleUnavailable).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('Antigravity process recognition (K23)', () => {
+  it.each([
+    'agy',
+    '/usr/local/bin/agy --conversation 6f1c',
+    '/opt/antigravity-cli/antigravity -i hello',
+    'cli_windows_x64 --model m',
+    'cli_windows_arm64',
+  ])('recognises %j', (command) => {
+    expect(antigravity.matchesProcess!(command)).toBe(true);
+  });
+
+  it.each(['node server.js agy', 'vim agy.md', 'agyx', 'bash -c agy'])(
+    'does not infer it from %j',
+    (command) => {
+      expect(antigravity.matchesProcess!(command)).toBe(false);
+    },
+  );
+});

@@ -1,4 +1,4 @@
-# Acceptance — Phase 7: codex, opencode and gemini-cli adapters
+# Acceptance — Phase 7: codex, opencode, gemini-cli and antigravity adapters
 
 Manual verification CI cannot do. Everything here needs a **logged-in account**
 for the agent under test, which is exactly why it is not a unit test.
@@ -45,6 +45,16 @@ client ("no longer supported for Gemini Code Assist for individuals"). No
 signed-in 0.73.0 session has run in Puddle, so sections 1 to 3 below still need
 a live run with an API key, a Code Assist licence or Vertex AI.
 
+Antigravity CLI **1.5.30** (K23, 2026-12-13) was run on Windows only as
+`--version` (prints `1.5.30`), `--help`, `login --help` and `login --status`
+(exit 1, "not signed in"), each against an empty scratch home with auto-update
+off. Everything else in its adapter was read in Google's docs and changelog, the
+docs bundled in the binary and its strings. Nobody has signed in through Puddle,
+no Antigravity session has run in it and none of its screen text has been seen.
+The one-account rule follows the research (the sign-in is said to live in the
+OS credential store, shared with the Antigravity app) and needs the live check
+in section 2.
+
 Claude 2.1.318 background forks have an opt-in native regression:
 `PUDDLE_NATIVE_CLAUDE_BINARY=/absolute/path/to/claude pnpm exec vitest run packages/daemon/test/agents/claude-code/native-jobs.test.ts`.
 It uses synthetic saved history and a loopback model server. It verifies separate
@@ -84,6 +94,7 @@ The current patterns and where they came from:
 | --- | --- | --- | --- |
 | codex | `/›[^\r\n]{0,1000}\s·\s/` | `/to interrupt/i` | observed in a live 0.146.0 PTY on 2026-08-03 |
 | opencode | `/esc\s+interrupt/i`, `/^\s*>\s*$/m` | `/working/i`, `/thinking/i` | guessed — **most likely to be wrong** |
+| antigravity | none | none | no screen text seen (K23): a session shows running while output flows and never waiting. Needs a signed-in 1.5.28+ PTY: the signed-out, idle, busy, approval and first-run (colour scheme, rendering mode, workspace trust) screens |
 | gemini-cli | the confirmation tip `Waiting for user confirmation...`, the dialog titles `Do you trust the files in this folder?`, `How would you like to authenticate for this project?` and `Enter Gemini API Key`, and the composer placeholders (`Type your message or @path/to/file`, `Type your shell command`, the two vim-mode hints) | `/\(esc to cancel, \d[\d.hms ]*\)/`, drawn only while the model responds | read in the 0.73.0 bundle (K22), not yet seen in a signed-in PTY. The composer stays drawn while Gemini responds, so the rendered screen decides busy first |
 
 ## 2. Config-dir isolation (SPEC §2 — a hard requirement)
@@ -96,8 +107,10 @@ account, record the agent's real dir; afterwards it must be **byte-identical**.
 ls -la ~/.codex | md5           # before and after
 # opencode
 ls -la ~/.local/share/opencode ~/.config/opencode | md5
-# gemini-cli
+# gemini-cli and antigravity
 ls -la ~/.gemini | md5
+# antigravity also
+ls -la ~/.agents | md5
 ```
 
 Then confirm the puddle-owned dir is the one that filled up:
@@ -106,10 +119,30 @@ Then confirm the puddle-owned dir is the one that filled up:
 find ~/.puddle/profiles/<pid>/accounts/codex/<label>      -maxdepth 2 | head
 find ~/.puddle/profiles/<pid>/accounts/opencode/<label>   -maxdepth 3 | head
 find ~/.puddle/profiles/<pid>/accounts/gemini-cli/<label> -maxdepth 3 | head
+find ~/.puddle/profiles/<pid>/accounts/antigravity/<label> -maxdepth 4 | head
 ```
 
 Expect `sessions/` under the codex account, `data/opencode/auth.json` under the
-opencode account, and `.gemini/` under the gemini account.
+opencode account, `.gemini/` under the gemini account, and `home/.gemini/`
+under the antigravity account.
+
+**antigravity specifically (1.5.30, K23):** sign in through Settings, Accounts.
+Nothing may open on the host: the login terminal prints an address, open it
+yourself and paste the code into the terminal. The dialog must close by itself
+once `agy login --status` says signed in. Then check the one-sign-in rule the
+research predicts: after signing in, `cmdkey /list` on Windows (target names
+only, never secrets) or the keyring's item list elsewhere should show one
+Antigravity entry for the computer user, and signing out in the Antigravity app
+should make Puddle's next check say not signed in. A second Antigravity account,
+in this profile or another, must be refused with the one-sign-in message. Start
+a session: its first launch should show Antigravity's first-run questions, the
+agent's own git commands must still use your identity (`git config user.name`
+inside the agent's shell), `GEMINI_API_KEY` in the daemon's environment must not
+reach it, and the session must get its conversation ref after the first prompt,
+or at the latest on Resume, which must reopen it with `--conversation`. Run one with a subagent
+too: two new conversations appear, so the ref stays unset rather than guessed.
+On a Linux host without a keyring service, note where the file fallback keeps
+the sign-in.
 
 **gemini-cli specifically (0.73.0, K22):** sign in two Gemini accounts with two
 different API keys. Each key must land in its own account's

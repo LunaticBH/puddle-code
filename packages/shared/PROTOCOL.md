@@ -90,8 +90,11 @@ control characters. A host holds at most one account of such an agent across eve
 `POST /api/accounts` refuses another with 409 `single_account`, the note as its message, before it
 writes anything. The add-account dialog of a browser talking to a 28.75 host shows the note before
 the name field. The agent object is not strict, so an older browser ignores the field, and the
-host refuses the second account all the same. Remote leases read it like the rest of the list. No
-runtime, database or remote-framing version changes.
+host refuses the second account all the same. Remote leases read it like the rest of the list.
+The same release adds the agent id `antigravity` (Antigravity CLI), the first agent to send the
+field. Agent ids were always open strings in `GET /api/agents` and in every `agent_type`, so an
+older browser parses it and shows the agent with its fallback person icon. No runtime, database
+or remote-framing version changes.
 
 Application **28.74** (K22) adds an optional `account_import` object to each agent of
 `GET /api/agents`. A daemon sends it only for an agent whose accounts can be made by copying an
