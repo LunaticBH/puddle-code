@@ -370,6 +370,7 @@ packages/daemon/test/sessions/shared-sessions.test.ts
 packages/daemon/test/sessions/terminal-agent-monitor.test.ts
 packages/daemon/test/sessions/terminal-command.test.ts
 packages/daemon/test/sessions/terminal-sessions.test.ts
+packages/daemon/test/sessions/transcript/follower.test.ts
 packages/daemon/test/sessions/transcript/pages.test.ts
 packages/daemon/test/sessions/unborn-sessions.test.ts
 packages/daemon/test/sessions/windows-prompt.test.ts
@@ -418,3 +419,4 @@ packages/daemon/test/worktrees/windows-removal.test.ts
 packages/daemon/test/worktrees/worktree-prune.test.ts
 packages/daemon/test/worktrees/worktrees.test.ts
 packages/daemon/test/ws/account-switch.test.ts
+packages/daemon/test/ws/gateway-transcript.test.ts
