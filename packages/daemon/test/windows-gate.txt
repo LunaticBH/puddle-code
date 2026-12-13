@@ -22,6 +22,7 @@ packages/daemon/test/agents/claude-code/usage-attribution.test.ts
 packages/daemon/test/agents/claude-code/usage-scopes.test.ts
 packages/daemon/test/agents/claude-code/windows-jobs.test.ts
 packages/daemon/test/agents/claude-hooks.test.ts
+packages/daemon/test/agents/claude-launch-settings.test.ts
 packages/daemon/test/agents/claude-limit.test.ts
 packages/daemon/test/agents/claude-statusline.test.ts
 packages/daemon/test/agents/claude-usage-cli.test.ts
