@@ -51,6 +51,7 @@ packages/daemon/test/agents/interactive/native-turns.test.ts
 packages/daemon/test/agents/lifecycle-version.test.ts
 packages/daemon/test/agents/managed-helpers-posix-invariance.test.ts
 packages/daemon/test/agents/opencode-gemini.test.ts
+packages/daemon/test/agents/opencode-login.test.ts
 packages/daemon/test/agents/opencode/launch.test.ts
 packages/daemon/test/agents/opencode/plugin.test.ts
 packages/daemon/test/agents/opencode/store.test.ts

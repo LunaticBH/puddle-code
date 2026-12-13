@@ -1,6 +1,6 @@
 import { prepareOpenCodeInteractive } from './control.js';
 import { prepareOpenCodeHeadless } from './headless.js';
-import { existsSync, mkdirSync, readFileSync, type Dirent } from 'node:fs';
+import { existsSync, mkdirSync, type Dirent } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { agentEnv, execAgent } from '../agent-process.js';
@@ -20,6 +20,8 @@ const CACHE_HOME = 'cache';
 const STATE_HOME = 'state';
 const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
 const METADATA_CONCURRENCY = 32;
+/** auth.json at or below this size holds no provider (checkLoggedIn). */
+const EMPTY_AUTH_STORE_MAX_BYTES = 16;
 
 /**
  * OpenCode adapter.
@@ -47,8 +49,8 @@ const METADATA_CONCURRENCY = 32;
  *   `--prompt <text>` seeds the first message. Session ids are `ses_`-prefixed
  *   and minted by opencode, so `presetSessionId: false`.
  * - Auth is `opencode providers`, aliased **`auth`**: `auth login` / `auth list`
- *   / `auth logout`. `auth list` reports configured providers; checkLoggedIn
- *   treats "at least one provider" as authenticated.
+ *   / `auth logout`. checkLoggedIn treats "at least one stored provider" as
+ *   authenticated, from auth.json's file metadata alone (K21, see there).
  * - `opencode export <sessionID>` emits the session as JSON — a first-class
  *   transcript source, so exportTranscript shells out rather than parsing the
  *   on-disk store.
@@ -124,16 +126,20 @@ export const opencode: AgentAdapter = {
   },
 
   async checkLoggedIn(account) {
+    // File metadata only (K21): Puddle never opens the credential store (SPEC
+    // §2). Through 0.5.13 this also read and parsed auth.json, and ran `auth
+    // list`, whose output heading guess was never checked against a live CLI.
+    // opencode keeps its provider map as JSON in auth.json, so a store with no
+    // provider is `{}`, and the shortest entry, `{"a":{"type":"api","key":""}}`,
+    // is 29 bytes. That layout was not checked against a live CLI for this (no
+    // agent binary runs in this work, 2026-12-13). A store that is smaller than
+    // expected reads as signed out, never as signed in on a guess. Credentials
+    // only in the daemon's environment are not counted.
     try {
-      const { stdout } = await execAgent('opencode', ['auth', 'list'], {
-        env: agentEnv(xdgEnv(account.config_dir)),
-        timeout: 15_000,
-      });
-      // `auth list` exits 0 whether or not anything is configured, so the
-      // signal is the credential store itself plus a non-empty listing.
-      return authFileHasProvider(account.config_dir) || /\S/.test(stripHeading(stdout));
+      const store = await stat(join(dataDir(account.config_dir), 'auth.json'));
+      return store.isFile() && store.size > EMPTY_AUTH_STORE_MAX_BYTES;
     } catch {
-      return false; // missing binary / timeout / unparsable
+      return false; // no store yet, or unreadable metadata
     }
   },
 
@@ -247,23 +253,6 @@ function xdgEnv(configDir: string): Record<string, string> {
 /** opencode's own data root inside the account dir. */
 function dataDir(configDir: string): string {
   return join(configDir, DATA_HOME, 'opencode');
-}
-
-function authFileHasProvider(configDir: string): boolean {
-  try {
-    const raw = readFileSync(join(dataDir(configDir), 'auth.json'), 'utf8');
-    return Object.keys(JSON.parse(raw) as Record<string, unknown>).length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/** Drops `auth list`'s banner/heading lines so "no providers" reads as empty. */
-function stripHeading(stdout: string): string {
-  return stdout
-    .split('\n')
-    .filter((line) => !/^\s*(#|─|━|Credentials|Providers)/i.test(line))
-    .join('\n');
 }
 
 /**
