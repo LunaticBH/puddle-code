@@ -8,11 +8,14 @@ import {
   runtimeAgentCapabilitiesSchema,
   runtimeReleaseCapabilities,
 } from '@puddle/shared';
+import { defaultAdapters } from '../../../src/agents/defaults.js';
 import {
   selectedReleaseAccountEnv,
   selectedReleaseFreshRefs,
   selectedReleaseLaunchOptions,
+  selectedReleaseListsProvider,
 } from '../../../src/runtime/lifecycle/agent-capabilities.js';
+import { ownRuntimeAgentCapabilities } from '../../../src/runtime/lifecycle/own-agent-capabilities.js';
 import { runtimeRelease } from '../../helpers/runtime-release.js';
 
 /**
@@ -116,4 +119,36 @@ it('reads accountEnv from the selected release, and refuses one without it', () 
   expect(
     selectedReleaseAccountEnv(installed((release) => file(release, { ...current, accountEnv: 2 }))),
   ).toBe(false);
+});
+
+// K23: an agent added after releases began listing their providers can run only
+// on a release that names it. An older owner has no such adapter, and would fail
+// after the launch intent was written.
+it('reads the providers the selected release lists, and refuses one it does not name', () => {
+  const current = runtimeAgentCapabilities('1.2.3', ['claude-code', 'antigravity']);
+  expect(current.providers).toEqual(['claude-code', 'antigravity']);
+  const home = installed((release) => file(release, current));
+  expect(selectedReleaseListsProvider(home, 'antigravity')).toBe(true);
+  expect(selectedReleaseListsProvider(home, 'other')).toBe(false);
+  // A release from before K23 lists nothing, and keeps its other capabilities.
+  const older = runtimeAgentCapabilities('1.2.3');
+  expect(older).not.toHaveProperty('providers');
+  const before = installed((release) => file(release, older));
+  expect(selectedReleaseListsProvider(before, 'antigravity')).toBe(false);
+  expect(selectedReleaseAccountEnv(before)).toBe(true);
+  expect(selectedReleaseListsProvider(installed(), 'antigravity')).toBe(false);
+  for (const providers of [[1], [''], 'antigravity', Array.from({ length: 65 }, (_, i) => `p${i}`)])
+    expect(
+      selectedReleaseListsProvider(
+        installed((release) => file(release, { ...current, providers })),
+        'antigravity',
+      ),
+      JSON.stringify(providers).slice(0, 40),
+    ).toBe(false);
+});
+
+it('lists every adapter this build registers in its own release file', () => {
+  const own = ownRuntimeAgentCapabilities('1.2.3');
+  expect(own.providers).toEqual(defaultAdapters.map((adapter) => adapter.id));
+  expect(runtimeAgentCapabilitiesSchema.parse(own)).toEqual(own);
 });

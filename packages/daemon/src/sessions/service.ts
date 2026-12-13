@@ -722,6 +722,7 @@ export class SessionService extends EventEmitter {
     // Before anything is written, like every refusal on this path.
     const launchChoice = checkLaunchOptions(adapter, input, () => this.launchOptionsSupported());
     this.assertAccountEnv(adapter);
+    this.assertRuntimeProvider(adapter);
     assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(account, adapter);
 
@@ -1412,6 +1413,7 @@ export class SessionService extends EventEmitter {
     // Again here, before the first write: the selector may change after prepareLaunch.
     this.assertStoredLaunchOptions(session.id, adapter);
     this.assertAccountEnv(adapter);
+    this.assertRuntimeProvider(adapter);
     const skip = this.evaluateSkip(profileId, account, adapter, session.skip_permissions);
     const downgraded = session.skip_permissions && !skip;
     if (downgraded) this.deps.sessions.setSkipPermissions(session.id, false);
@@ -2178,6 +2180,7 @@ export class SessionService extends EventEmitter {
     // Resume, restart and migrate call this before anything is stopped or written.
     this.assertStoredLaunchOptions(sessionId, adapter);
     this.assertAccountEnv(adapter);
+    this.assertRuntimeProvider(adapter);
     const launchDir = this.deps.sessions.get(sessionId).worktree_path;
     const sharedConfigError = await this.prepareLaunchQuietly(
       sessionId,
@@ -2226,6 +2229,26 @@ export class SessionService extends EventEmitter {
       throw ApiError.conflict(
         'account_env_unsupported',
         `Update the runtime to launch ${adapter.displayName} with this account's own environment`,
+      );
+  }
+
+  /**
+   * An agent added after runtime releases began listing their providers
+   * (K23, `runtimeProviderListed`) launches only on a selected release that
+   * names it: an older owner has no such adapter and would fail after the
+   * launch intent was written. Refused with 409 before anything is written,
+   * and the launcher checks the release it pins again. The legacy backend
+   * runs this daemon's own adapters.
+   */
+  private assertRuntimeProvider(adapter: AgentAdapter): void {
+    if (
+      adapter.runtimeProviderListed === true &&
+      this.launchBackend.kind === 'independent' &&
+      !this.launchBackend.launcher.providerListed(adapter.id)
+    )
+      throw ApiError.conflict(
+        'agent_runtime_unsupported',
+        `Update the runtime to launch ${adapter.displayName}`,
       );
   }
 
@@ -2415,6 +2438,7 @@ export class SessionService extends EventEmitter {
             ...(intent ? { beforeIntent: intent } : {}),
             ...(replacesRef === undefined ? {} : { replacesRef }),
             ...(adapter.unsetEnv?.length ? { accountEnv: true } : {}),
+            ...(adapter.runtimeProviderListed === true ? { listedProvider: adapter.id } : {}),
             provider: {
               id: adapter.id,
               config_dir: account.config_dir,

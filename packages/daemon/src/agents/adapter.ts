@@ -668,6 +668,15 @@ export interface AgentAdapter {
    */
   singleAccountPerHost?: { readonly note: string };
   /**
+   * The adapter arrived after runtime releases began listing the providers
+   * their owners can launch (K23). Only a selected release whose
+   * `RUNTIME_AGENT_CAPABILITIES.json` lists this id launches it: an older
+   * owner has no such adapter and would fail after the launch intent was
+   * written. Refused with 409 `agent_runtime_unsupported` before anything is
+   * written. Adapters every release has leave it unset.
+   */
+  runtimeProviderListed?: true;
+  /**
    * Asks the agent whether the account is currently authenticated (e.g. after
    * an import, where credentials may be keychain-bound and not travel with
    * the copied files). Never surfaces credential material — a boolean only.

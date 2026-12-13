@@ -73,3 +73,18 @@ export function selectedReleaseAccountEnv(home: string): boolean {
   const release = selected(home);
   return release !== null && releaseAccountEnv(release);
 }
+
+/**
+ * Whether `release` can launch the agent `provider` (K23): its metadata lists
+ * that adapter id. A release from before K23 lists none. Fails closed like the
+ * above.
+ */
+export function releaseListsProvider(release: SelectedRelease, provider: string): boolean {
+  return releaseAgentCapabilities(release)?.providers?.includes(provider) === true;
+}
+
+/** `releaseListsProvider` for the selected release, or false without one. */
+export function selectedReleaseListsProvider(home: string, provider: string): boolean {
+  const release = selected(home);
+  return release !== null && releaseListsProvider(release, provider);
+}

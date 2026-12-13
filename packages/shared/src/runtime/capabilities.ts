@@ -31,6 +31,10 @@ export type RuntimeReleaseCapabilities = z.infer<typeof runtimeReleaseCapabiliti
  * account environment and takes out the adapter's `unsetEnv`. An older owner
  * would launch Gemini CLI with the keychain entry every account shares and with
  * any key it inherited, so an agent that takes variables out needs it.
+ * `providers` (K23): the adapter ids this release's owner can launch. An agent
+ * added after releases began to list them (Antigravity) needs a release that
+ * names it, because an older owner has no such adapter and would fail after
+ * the launch intent was written. Absent on releases from before K23.
  */
 export const runtimeAgentCapabilitiesSchema = z.object({
   format: z.literal(1),
@@ -42,9 +46,13 @@ export const runtimeAgentCapabilitiesSchema = z.object({
   launchOptions: z.literal(1).optional(),
   freshRefs: z.literal(1).optional(),
   accountEnv: z.literal(1).optional(),
+  providers: z.array(z.string().min(1).max(64)).max(64).optional(),
 });
 export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSchema>;
-export function runtimeAgentCapabilities(version: string): RuntimeAgentCapabilities {
+export function runtimeAgentCapabilities(
+  version: string,
+  providers?: readonly string[],
+): RuntimeAgentCapabilities {
   return runtimeAgentCapabilitiesSchema.parse({
     format: 1,
     version,
@@ -52,6 +60,7 @@ export function runtimeAgentCapabilities(version: string): RuntimeAgentCapabilit
     launchOptions: 1,
     freshRefs: 1,
     accountEnv: 1,
+    ...(providers === undefined ? {} : { providers: [...providers] }),
   });
 }
 

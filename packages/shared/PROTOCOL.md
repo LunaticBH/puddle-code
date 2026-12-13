@@ -74,6 +74,15 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Unversioned, on 28.75 and runtime 1.3 (K23): `RUNTIME_AGENT_CAPABILITIES.json` gains an
+optional `providers`, the adapter ids the release's owner registers (at most 64, each 1 to 64
+characters), written by `puddler --agent-capabilities`. An agent added after releases began
+listing them launches only on a selected release that names it, because an owner without its
+adapter would fail after the launch intent was written. A release from before K23 omits the
+field and reads as listing none, so such an agent is refused with 409
+`agent_runtime_unsupported` before anything is written. The file's schema was already open, so
+an older daemon reads a newer file. No runtime protocol bump, following the C28 entry below.
+
 Application **28.75** (K23) adds an optional `single_account` object to each agent of
 `GET /api/agents`, `{note}`, sent only for an agent that keeps one sign-in for the whole computer
 user outside its config dir. The note is the adapter's own sentence, 1 to 400 characters without

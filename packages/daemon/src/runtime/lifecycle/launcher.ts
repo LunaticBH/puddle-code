@@ -34,8 +34,10 @@ import { startRuntimeService } from './supervisor.js';
 import { resolveInstalledRuntimeRelease } from './release.js';
 import {
   releaseAccountEnv,
+  releaseListsProvider,
   releaseFreshRefs,
   selectedReleaseAccountEnv,
+  selectedReleaseListsProvider,
   selectedReleaseFreshRefs,
   selectedReleaseLaunchOptions,
 } from './agent-capabilities.js';
@@ -75,6 +77,12 @@ interface LaunchOptions {
    * owner gave it.
    */
   accountEnv?: boolean;
+  /**
+   * K23: the provider id the pinned release must list in its agent metadata,
+   * for an agent added after releases began to list them. An older owner has
+   * no such adapter and would fail after the launch intent was written.
+   */
+  listedProvider?: string;
 }
 
 /**
@@ -107,6 +115,9 @@ const accountEnvUnsupported = () =>
     'account_env_unsupported',
     "Update the runtime to launch this agent with its account's own environment",
   );
+
+const providerUnlisted = () =>
+  ApiError.conflict('agent_runtime_unsupported', 'Update the runtime to launch this agent');
 
 export type RuntimeSelectedRelease = ReturnType<typeof resolveInstalledRuntimeRelease>;
 
@@ -215,6 +226,16 @@ export class RuntimeLauncher {
    */
   accountEnvSupported(): boolean {
     if ('installed' in this.configuration) return selectedReleaseAccountEnv(this.deps.home);
+    return true;
+  }
+
+  /**
+   * Whether the selected release lists the agent `provider` (K23). Fixture
+   * configurations run this build's own owner, which has every adapter.
+   */
+  providerListed(provider: string): boolean {
+    if ('installed' in this.configuration)
+      return selectedReleaseListsProvider(this.deps.home, provider);
     return true;
   }
 
@@ -464,6 +485,7 @@ export class RuntimeLauncher {
       beforeIntent,
       replacesRef,
       accountEnv,
+      listedProvider,
     }: LaunchOptions,
   ): Promise<void> {
     // Establish lifetime support before recording any launch intent. An unavailable
@@ -486,6 +508,12 @@ export class RuntimeLauncher {
       throw freshRefsUnsupported();
     if (accountEnv === true && 'installed' in this.configuration && !releaseAccountEnv(selected))
       throw accountEnvUnsupported();
+    if (
+      listedProvider !== undefined &&
+      'installed' in this.configuration &&
+      !releaseListsProvider(selected, listedProvider)
+    )
+      throw providerUnlisted();
     beforeLaunch?.(selected);
     creation?.check();
     const identity = {

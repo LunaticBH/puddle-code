@@ -277,6 +277,34 @@ it('refuses an account environment the pinned release cannot set before recordin
   }
 });
 
+// K23: an agent added after releases began listing their providers needs a
+// pinned release that names it. An older owner has no such adapter.
+it('refuses a provider the pinned release does not list before recording intent', async () => {
+  const run = vi.fn<CompilationCommandRunner>();
+  const f = fixture(run, true);
+  runtimeRelease(f.home).select();
+  const before = readdirSync(join(f.home, 'runtimes')).sort();
+  const guard = vi.fn();
+  const intent = vi.fn();
+  try {
+    await expect(
+      f.launcher.launch(f.session.id, () => f.launch.main, {
+        listedProvider: 'antigravity',
+        beforeLaunch: guard,
+        beforeIntent: intent,
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'agent_runtime_unsupported' });
+    expect(f.launcher.providerListed('antigravity')).toBe(false);
+    expect(guard).not.toHaveBeenCalled();
+    expect(intent).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
+    expect(readdirSync(join(f.home, 'runtimes')).sort()).toEqual(before);
+  } finally {
+    await f.close();
+  }
+});
+
 it('refuses native background attachment on an older pinned runtime before recording intent', async () => {
   const run = vi.fn<CompilationCommandRunner>();
   const f = fixture(run, true);
