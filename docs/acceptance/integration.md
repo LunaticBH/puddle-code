@@ -1472,9 +1472,9 @@ An independent review of `26ef0369..f6b4c2de` reported ten findings. All ten hel
 
 ### K14: stale notes
 
-**What was asked** (continuity fix F25). Correct the stale notes about where a Claude conversation's files live, and check that `sessionFiles` names a session's task list.
+**What was asked** (continuity fix F25). Correct the stale notes about where a Claude conversation's files live, and check that `sessionFiles` names a session's task list. F21 is withdrawn (see below).
 
-**The task list in `sessionFiles`.**
+**The task list in `sessionFiles`.** In `d910fdc6`.
 
 - `claudeConversationShare.sessionFiles` named only the legacy `todos/<id>*.json` files as a session's per-account files. Claude Code 2.1.303 keeps a session's list in `tasks/<id>/` (`claude-code/carry.ts`), and the migration carry copies that folder's task files into the target account, never moving them. `sessionFiles` now also names the files of the list a carry copies: regular files, locks left out, nothing through a link or past the 4096 entry bound. `claudeTaskFiles` in `carry.ts` keeps that rule beside the carry's own.
 - The list's only reader is `ConversationShare.removeSessionData`, which has had no caller since archiving became reversible (`153be928`). So nothing the owner uses changes, and the CHANGELOG has no line for it.
@@ -1484,6 +1484,33 @@ An independent review of `26ef0369..f6b4c2de` reported ten findings. All ten hel
 - Failing first, on Windows. The new test in `claude-carry.test.ts` failed with only the todo listed (`expected [ Array(1) ] to deeply equal [ …(4) ]`). The link test passed before as a guard, then failed with the list read through links (`expected [ Array(1) ] to deeply equal []`) and passed with the code restored.
 - Windows: `pnpm typecheck` and `pnpm lint` exit 0 (windowsHide 101 test calls in 51 files, gate lists daemon 430, cli 73, connector 10, cli e2e 4). The 24 daemon gate files that load a changed module, directly or through the Claude adapter, in four batches of six: 96 passed and 2 skipped, 110, 105 and 5 skipped, then 95. None needed a second run.
 - Linux: typecheck and lint exit 0. The 46 daemon files that load a changed module, in four batches: 223 passed and 1 skipped, 142 and 5, 120 and 3, then 263 and 2. Two files were skipped whole by their own conditions, `claude-code/native-jobs` and `runtime/execution/windows-claude-owner`. The other skips are existing platform skips. None failed.
+
+**The stale notes.** Comments and documents only, in the commit after `d910fdc6`. Each note was checked against the code and against check 7 in `account-switching.md`: Claude Code 2.1.303, Linux build, a run with no login, put a linked worktree's transcript under the worktree's own name, a subfolder's under the subfolder's, and only an empty `memory/` under the main repository root's name. The old notes came from a 2.1.208 run (commit `6ffcbcd7`).
+
+- `share.ts` header (the fix list's `share.ts:13-16`). Wrong. It said every worktree of a repository maps to one store key taken from the main root, so one canonical dir spans the worktrees, and it pointed at `claude-code.ts`, which no longer exists. It now says the name follows the folder the session ran in, that a dir adopted under 2.1.208 may still hold several worktrees' conversations, and that Puddle computes the name only for the memory folder. "(main-repo-root)" was dropped from the read-through note too.
+- The adapter note in `index.ts` (the fix list's `index.ts:110-114`, now lines 113 to 120). Wrong in the same way, and corrected. Lookup still scans every project dir, which is why it holds under either rule.
+- The key note in `launch-settings.ts` (the fix list's lines 45 to 49). The definition of `<key>`, the main root's real path escaped, is right for the memory folder it names. Only its support was wrong, that a worktree's conversations sit under the main root's name. It now says the key names the memory folder and not always a conversation's, and records the 200 character cut check 7 saw.
+- The P8b first-use memory copy key, in `writeClaudeLaunchSettings` and `ensureMemoryFolder`. The key is right and the code is unchanged: the copy reads the store's `<key>/memory/` and then the account's own real `projects/<key>/memory/`, both under the main root's key, where check 7 saw `memory/`. Its note said the second source was "for a repository the store has not adopted", which misleads once the store adopts a worktree's own dir. It now says "while the store has not adopted the main root's folder". Left unchanged because they are right: the inline note that an adopted folder is a link to the store, the `claudeStoreKey` note that a linked worktree and a subfolder map to the main root, and the note in `sessions/service.ts` that every worktree of a repository shares one memory. The notice text "memory stays in the conversation store" was left as it is: it is user-facing text, not a comment.
+- Two test comments, in `claude-launch-settings.test.ts` and `claude-code.test.ts`, repeated the old claim and were corrected. No assertion and no test name changed.
+- SPEC §5 said the same in the shared store paragraph and the first-use copy sentence. Both are corrected. The check 7 note in `account-switching.md` no longer says the comments need correcting. Step 2 of the manual script `tier1-migration.md` expected one store dir across worktrees and now asks to record the dir, naming both versions. A dated note under Deviations in `docs/roadmap/account-switching.md` says what section 3.3 got wrong.
+
+**F21 withdrawn.** F21 would have added a quiet line to the switch marker saying that permissions allowed for the session must be given again. It was not built. On the owner's real accounts on 2026-12-11, with Claude Code 2.1.303, the "don't ask again" answer was written to the project's `.claude/settings.local.json`, so it carried across the switch and was not session-only. What F21 assumed was not what was seen.
+
+**Runs of the notes commit.**
+
+- Comments only in code: every changed line in a `.ts` file is a comment line, checked on the diff. No test was written, since no behaviour changed.
+- Windows: `pnpm typecheck` and `pnpm lint` exit 0 (windowsHide 101 test calls in 51 files, gate lists unchanged). The gate files whose comments changed or that read the share hooks, `claude-code`, `claude-carry`, `task-carry` and `conversation-share`: 78 passed and 5 skipped.
+- Linux: typecheck and lint exit 0. `claude-code`, `claude-launch-settings`, `accounts/shared-config`, `claude-carry`, `task-carry`, `conversation-share` and `pre-launch`: 203 passed and 2 skipped. The wider importer runs above were made once, at `d910fdc6`, and not repeated for a change of comments.
+- No browser check was run: no view or web module changed.
+- After the last check `wsl-leak-clean2.sh 300` asked nothing to stop and found no node process in WSL. Its "left: 1" is its own `grep`. On Windows no node, PowerShell, ConPTY, hidden-launcher or conhost process names a temporary directory of these runs or this worktree. Nothing of these runs is left.
+
+**Not tested.**
+
+- No signed-in session confirmed the rule of check 7. The corrections rest on one run with no login on the Linux build of `claude`. The Windows build, where a drive letter and backslashes are escaped too, was not checked.
+- K14 used no real `claude` and no real account.
+- `removeSessionData`, the only reader of the new list entries, has no caller, so the core deleting them was not run, only the list was tested. If it were called, the `.lock` entries and the empty list folder would stay.
+- That 2.1.303 keeps a session's list in `tasks/<session id>/` was read from the binary's strings (fact 10), not seen on a signed-in account.
+- The whole daemon suite was not run.
 
 ## Not tested
 

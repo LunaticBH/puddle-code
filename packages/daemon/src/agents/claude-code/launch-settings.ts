@@ -45,10 +45,14 @@ import { claudeSettingProblem } from './settings-rules.js';
  * `<key>` is Claude's project directory name for the repository: the real
  * path of the main repository root with every character that is not a letter
  * or digit replaced by `-`. Claude 2.1.209 named the store of `/private/tmp/x`
- * `-private-tmp-x`, and stored a linked worktree's conversations under the
- * main root's name (share.ts). The docs say a longer name is cut to 200
- * characters with a hash added. Puddle cannot reproduce that hash, so such a
- * repository gets no file and its memory stays in the store.
+ * `-private-tmp-x`. For a linked worktree 2.1.303 keeps auto memory under the
+ * main root's name and the worktree's transcripts under the worktree's own
+ * (check 7 in docs/acceptance/account-switching.md, a run with no login), so
+ * this key names the memory folder, not always the folder that holds a
+ * session's conversation. A name longer than 200 characters keeps its first
+ * 200 and gains `-` and six more characters, a hash in the docs, seen on
+ * 2.1.303 in check 7. Puddle cannot reproduce that hash, so such a repository
+ * gets no file and its memory stays in the store.
  *
  * Not checked on the binary: that `--settings` merges with the account's
  * `settings.json` rather than replacing it (Puddle's hooks must stay in
@@ -340,10 +344,11 @@ function removeLaunchSettings(file: string): void {
 /**
  * The repository's shared memory folder. The first time it is used, the
  * first source that is a real directory (the canonical store's `memory/`,
- * then the launching account's own one for a repository the store has not
- * adopted) is copied into a private staging folder, which is then renamed
- * into place. Copy, never move. An existing folder is used as it is, so a
- * file Claude wrote there is never overwritten.
+ * then the launching account's own one while the store has not adopted the
+ * main root's folder, as for a repository whose sessions all ran in linked
+ * worktrees on 2.1.303) is copied into a private staging folder, which is
+ * then renamed into place. Copy, never move. An existing folder is used as it
+ * is, so a file Claude wrote there is never overwritten.
  */
 function ensureMemoryFolder(target: string, sources: string[]): void {
   try {

@@ -11,10 +11,14 @@ import { claudeTaskFiles } from './carry.js';
  *
  * Store layout: Claude keeps each conversation as
  * `<config>/projects/<escaped-cwd>/<uuid>.jsonl`. The per-conversation dir
- * (`<escaped-cwd>`) is the share unit — its basename is the store-key. Because
- * the escaped name derives from the MAIN repository root (not the worktree
- * path — see the pinned finding in claude-code.ts), every worktree of a repo
- * maps to the SAME store-key, so one canonical dir may span a repo's worktrees.
+ * (`<escaped-cwd>`) is the share unit — its basename is the store-key. The
+ * escaped name is the folder the session ran in. On 2.1.303 a linked worktree
+ * and a subfolder each get their own name, and only auto memory goes under the
+ * main repository root's name (check 7 in docs/acceptance/account-switching.md,
+ * a run with no login). 2.1.208 was recorded naming a worktree's dir after the
+ * main root (index.ts), so a canonical dir adopted then may hold several
+ * worktrees' conversations. Puddle computes the name only for the memory
+ * folder (launch-settings.ts), never to find a conversation.
  *
  * Verified against Claude Code 2.1.209 (2026-07-14):
  * - Symlink read-through CONFIRMED: with a hand-crafted transcript in a
@@ -24,7 +28,7 @@ import { claudeTaskFiles } from './carry.js';
  *   resolves the store dir by the escaped REALPATH cwd (`/private/tmp/x` →
  *   `-private-tmp-x`) — it opens that one dir by name, which is why puddle's
  *   own hasConversation/discoverSessionRef scan `projects/*` instead of
- *   computing the (main-repo-root) escaped name for a worktree.
+ *   computing the escaped name.
  * - Graceful degradation PARTIALLY CONFIRMED: the resume above carried NO
  *   `todos/<uuid>*.json` file and Claude resumed without error — evidence that
  *   missing per-account ancillary state does not break a cross-account resume.

@@ -111,10 +111,13 @@ import { claudeContentText } from './transcript/records.js';
  *   because the shared conversation store makes any account's sweep delete
  *   everyone's transcripts.
  * - `CLAUDE_CONFIG_DIR` relocates all state: conversation JSONL lands at
- *   `<config_dir>/projects/<escaped-realpath-cwd>/<uuid>.jsonl`. For a git
- *   WORKTREE cwd the project dir is escaped from the MAIN repository root,
- *   not the worktree path — so conversation lookup scans every project dir
- *   rather than computing the escaped name.
+ *   `<config_dir>/projects/<escaped-realpath-cwd>/<uuid>.jsonl`. 2.1.303
+ *   names that dir after the folder the session runs in, a linked worktree
+ *   or a subfolder included, and keeps auto memory under the main repository
+ *   root's name (check 7 in docs/acceptance/account-switching.md, a run with
+ *   no login). 2.1.208 was recorded naming a worktree's dir after the main
+ *   root. Conversation lookup scans every project dir rather than computing
+ *   the escaped name, so it holds under either rule.
  * - `--settings <file>` adds a settings file for one launch. While shared
  *   config is on, launch and resume pass `<config_dir>/puddle-launch/
  *   <session-id>.json` with a per-repository `autoMemoryDirectory` (see

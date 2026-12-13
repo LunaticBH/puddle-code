@@ -87,11 +87,15 @@ describe('Claude store key', () => {
   });
 
   it('equals the store directory ConversationShare adopts for a worktree of the repository', async () => {
-    // Claude 2.1.209 stored a linked worktree's conversation under the main
-    // root's name, with each character that is not a letter or digit
-    // replaced by `-` (`/private/tmp/x` gave `-private-tmp-x`). This writes
-    // that name character by character, apart from claudeProjectKey, and the
-    // real ConversationShare adopts the directory into the store.
+    // The main root's name, with each character that is not a letter or
+    // digit replaced by `-` (2.1.209 gave `-private-tmp-x` for
+    // `/private/tmp/x`). 2.1.208 was recorded storing a linked worktree's
+    // conversation there. 2.1.303 stores it under the worktree's own name and
+    // keeps only memory under the main root's (check 7), so this is the
+    // directory the store adopts for a conversation that ran at the main
+    // root. This writes that name character by character, apart from
+    // claudeProjectKey, and the real ConversationShare adopts the directory
+    // into the store.
     const recorded = (path: string) =>
       [...path].map((c) => (/^[A-Za-z0-9]$/.test(c) ? c : '-')).join('');
     expect(recorded('/private/tmp/x')).toBe('-private-tmp-x');

@@ -192,7 +192,8 @@ describe('claude-code adapter', () => {
     const ref = '67194578-8ea8-484a-bb7d-6698b3049cc4';
     // No projects dir at all → no conversation.
     expect(await claudeCode.hasConversation!(ref, account(dir))).toBe(false);
-    // Worktree sessions store under the MAIN repo's escaped path, so the
+    // A worktree session's dir was named after the main repository root on
+    // 2.1.208 and after the worktree itself on 2.1.303 (check 7), so the
     // lookup must scan project dirs rather than derive one from the cwd.
     const project = join(dir, 'projects', '-Users-alice-src-my-repo');
     mkdirSync(project, { recursive: true });

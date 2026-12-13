@@ -31,8 +31,8 @@ Create a profile `P`, register a real git repo, create a project on `P`, then ad
 → each account → Log in, complete the browser flow). Both must show the
 logged-in dot.
 
-Let `<pid>` be the profile id and `<key>` the store-key (the escaped main-repo
-root) throughout.
+Let `<pid>` be the profile id and `<key>` the store-key (the escaped path of
+the folder the session runs in, its worktree on 2.1.303) throughout.
 
 1. **Adopt under A.** Start a session on account `A` with a short, memorable
    first prompt — e.g. *"Remember the codeword FERN. What is 2+2?"* Let the agent
@@ -43,10 +43,11 @@ root) throughout.
      `<A config_dir>/projects/<key>` and `<B config_dir>/projects/<key>` →
      the canonical dir (`ls -l` shows the arrow; `readlink` resolves it).
 2. **Worktree store-key stability** (Task 17 report item 2). Start a *second*
-   session on the same repo (a different branch/worktree). Confirm its
-   conversation lands in the **same** `<key>` dir — one canonical dir spans a
-   repo's worktrees because claude escapes the *main* repo root, not the
-   worktree path. (Two `<uuid>.jsonl` files now sit under `<key>/`.)
+   session on the same repo (a different branch/worktree). Record which dir
+   its conversation lands in. 2.1.208 was recorded using the **same** `<key>`
+   (the escaped main repo root), and 2.1.303 run with no login used the
+   worktree's own name (check 7 in `account-switching.md`), which gives the
+   second session its own canonical dir. Puddle finds either by `<uuid>.jsonl`.
 3. **Kill and migrate via the UI.** Kill the step-1 session from the sidebar
    menu (it usually would have exited on its own from credit exhaustion; killing
    simulates that). Open its menu → **Continue on…** → **B**. The submenu
