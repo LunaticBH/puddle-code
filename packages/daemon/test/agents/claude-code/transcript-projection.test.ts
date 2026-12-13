@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { transcriptEntrySchema, type TranscriptEntry } from '@puddle/shared';
+import { Cut } from '../../../src/sessions/transcript/bounded-json.js';
 import { readLines, type TranscriptLine } from '../../../src/sessions/transcript/lines.js';
 import { projectClaudeLine } from '../../../src/agents/claude-code/transcript/project.js';
 import {
@@ -634,9 +635,10 @@ describe('commands and notices', () => {
   });
 
   it('projects a task notification and a queued command', () => {
+    // The notice reads plainly (K17): a raw `<status>` tag was the chat's row before.
     expect(
       only(t.user('<task-notification>\n<status>completed</status>\n</task-notification>')),
-    ).toMatchObject({ kind: 'notice', notice: 'task', text_head: '<status>completed</status>' });
+    ).toMatchObject({ kind: 'notice', notice: 'task', text_head: 'Background task finished' });
     expect(
       only(
         t.attachment({ type: 'queued_command', prompt: 'and then this', commandMode: 'prompt' }),
@@ -666,6 +668,136 @@ describe('commands and notices', () => {
       kind: 'unknown',
       type: 'attachment:queued_command',
     });
+  });
+});
+
+/**
+ * K17: a background task's notice showed as a raw `<task-id>…</task-id>` row
+ * on a real account. Its line is now the task's own summary, or a fixed line
+ * for its status, with the result below it, and no tag in any state.
+ */
+describe('task notices', () => {
+  const notification = (...parts: string[]) =>
+    `<task-notification>\n${parts.join('\n')}\n</task-notification>`;
+  const ID = '<task-id>a1b2c3</task-id>';
+  const FILE = '<output-file>/synthetic/tasks/a1b2c3.output</output-file>';
+  const USAGE = '<usage><total_tokens>12</total_tokens></usage>';
+  const head = (entry: TranscriptEntry) => (entry as { text_head: string }).text_head;
+  const plain = (entry: TranscriptEntry) => {
+    expect(entry).toMatchObject({ kind: 'notice', notice: 'task' });
+    const text = head(entry);
+    expect(text).not.toMatch(/[<>]/);
+    expect(text).not.toContain('a1b2c3');
+    expect(text).not.toContain('/synthetic/tasks');
+    return text;
+  };
+
+  it('reads the summary as its line and the result below it', () => {
+    const agent = notification(
+      ID,
+      '<status>completed</status>',
+      '<summary>Agent "Check the colour" completed</summary>',
+      '<result>green</result>',
+      USAGE,
+    );
+    expect(plain(only(t.user(agent)))).toBe('Agent "Check the colour" completed\ngreen');
+    const shell = notification(
+      ID,
+      FILE,
+      '<status>failed</status>',
+      '<summary>Background command "pnpm test" failed with exit code 1</summary>',
+    );
+    expect(plain(only(t.user(`${shell}\nRead the output file to retrieve the result.`)))).toBe(
+      'Background command "pnpm test" failed with exit code 1',
+    );
+  });
+
+  it('says what its status says when it has no summary', () => {
+    const cases: [string | null, string][] = [
+      ['completed', 'Background task finished'],
+      ['failed', 'Background task failed'],
+      ['killed', 'Background task stopped'],
+      ['blocked', 'Background task blocked'],
+      ['paused', 'Background task paused'],
+      [null, 'Background task finished'],
+    ];
+    for (const [status, line] of cases) {
+      const parts = status === null ? [ID, FILE] : [ID, FILE, `<status>${status}</status>`];
+      expect(plain(only(t.user(notification(...parts)))), String(status)).toBe(line);
+    }
+    // A status that is not a plain word is not shown.
+    expect(plain(only(t.user(notification(ID, '<status>a "quoted" status</status>'))))).toBe(
+      'Background task finished',
+    );
+  });
+
+  it('shows plain text with no tags as it is, on one line', () => {
+    expect(plain(only(t.user('<task-notification>The  build\nfinished</task-notification>')))).toBe(
+      'The build finished',
+    );
+  });
+
+  it('shows no tag when the reader cut the record inside one', () => {
+    // The head the reader kept ends where the cut fell: no closing tags after it.
+    const opened = (...parts: string[]) => `<task-notification>\n${parts.join('\n')}`;
+    const summary = '<summary>Agent "Long" completed</summary>';
+    const done = '<status>completed</status>';
+    const cases: [string, string][] = [
+      [opened(ID, done, summary, '<result>rrr</resu'), 'rrr'],
+      [opened(ID, done, summary, '<result>rrr'), 'rrr'],
+      [opened(ID, done, summary, '<result>rrr</result>', '<usa'), 'rrr'],
+      [opened(ID, done, '<summ'), ''],
+      [opened(ID, '<status>compl'), ''],
+      [opened('<task-i'), ''],
+    ];
+    for (const [text, result] of cases) {
+      const record = t.user('placeholder');
+      const value = {
+        ...(JSON.parse(JSON.stringify(record)) as Record<string, unknown>),
+        message: { role: 'user', content: new Cut('string', 90_000, 0, text) },
+      };
+      const line: TranscriptLine = {
+        kind: 'record',
+        parse: 'bounded',
+        type: 'user',
+        truncated: false,
+        omitted: false,
+        value,
+        offset: 0,
+        end: 90_001,
+        bytes: 90_000,
+      };
+      const { entries, hidden } = checked(line);
+      expect(hidden, text).toEqual([]);
+      const shown = plain(entries[0]!);
+      if (result) expect(shown, text).toBe(`Agent "Long" completed\n${result}`);
+      else expect(shown, text).toBe('Background task finished');
+    }
+  });
+
+  it('reads the same in a block, and when Claude Code queued it while busy', () => {
+    const text = notification(
+      ID,
+      '<status>completed</status>',
+      '<summary>Agent "x" done</summary>',
+    );
+    expect(plain(only(t.user([textBlock(text)])))).toBe('Agent "x" done');
+    expect(
+      plain(only(t.attachment({ type: 'queued_command', prompt: text, commandMode: 'prompt' }))),
+    ).toBe('Agent "x" done');
+    expect(plain(only(t.attachment({ type: 'queued_command', prompt: [textBlock(text)] })))).toBe(
+      'Agent "x" done',
+    );
+  });
+
+  it('stays within the notice bound with a long result', () => {
+    const text = notification(
+      '<summary>Agent "Long" completed</summary>',
+      `<result>${'é'.repeat(3000)}</result>`,
+    );
+    const shown = plain(only(t.user(text)));
+    expect(Buffer.byteLength(shown)).toBeLessThanOrEqual(1024);
+    expect(shown.startsWith('Agent "Long" completed\néé')).toBe(true);
   });
 });
 

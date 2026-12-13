@@ -22,6 +22,7 @@ import {
   type JsonObject,
   type Text,
 } from './records.js';
+import { claudeTaskNoticeText, isClaudeTaskNotice } from './task-notice.js';
 
 /**
  * Claude Code transcript projection (roadmap chat-mode 3.2 and 3.4): one line
@@ -233,10 +234,7 @@ function tagged(text: string): Body | { hidden: string } | null {
   const start = text.trimStart();
   if (start.startsWith('<system-reminder>')) return { hidden: 'system-reminder' };
   if (start.startsWith('<local-command-caveat>')) return { hidden: 'command-caveat' };
-  if (start.startsWith('<task-notification>')) {
-    const inner = tagContent(start, 'task-notification') ?? '';
-    return { kind: 'notice', notice: 'task', text_head: headBytes(inner, L.noticeTextBytes) };
-  }
+  if (isClaudeTaskNotice(start)) return taskNotice(start);
   if (start.startsWith(INTERRUPTED)) {
     const rest = start
       .slice(INTERRUPTED.length)
@@ -246,6 +244,13 @@ function tagged(text: string): Body | { hidden: string } | null {
   }
   return null;
 }
+
+/** A background task's notice, read plainly: never its raw tags (K17). */
+const taskNotice = (text: string): Body => ({
+  kind: 'notice',
+  notice: 'task',
+  text_head: claudeTaskNoticeText(text),
+});
 
 const userMessage = (parts: MessagePart[]): Body => ({
   kind: 'message',
@@ -706,12 +711,16 @@ function attachment(record: JsonObject, bytes: number): Collected {
  * Input typed while Claude was busy (R16). The surveyed `prompt` is a string.
  * A list of blocks, as a pasted image might give, keeps the text of its text
  * blocks and counts the rest as hidden. Any other prompt is `unknown`, so the
- * queued words never vanish without trace.
+ * queued words never vanish without trace. A task's notice that arrived while
+ * Claude was busy reads as that notice, without its tags (K17).
  */
 function queued(prompt: unknown, bytes: number): Collected {
-  const notice = (text: string): Body => ({ kind: 'notice', notice: 'queued', text_head: text });
+  const notice = (text: string): Body =>
+    isClaudeTaskNotice(text)
+      ? taskNotice(text)
+      : { kind: 'notice', notice: 'queued', text_head: headBytes(text, L.noticeTextBytes) };
   const whole = textOf(prompt);
-  if (whole) return { bodies: [notice(headBytes(whole.text, L.noticeTextBytes))], hidden: [] };
+  if (whole) return { bodies: [notice(whole.text)], hidden: [] };
   if (!Array.isArray(prompt)) {
     return { bodies: [unknown('attachment:queued_command', bytes)], hidden: [] };
   }
@@ -729,5 +738,5 @@ function queued(prompt: unknown, bytes: number): Collected {
     }
   }
   countCutBlocks(prompt, hidden);
-  return { bodies: [notice(headBytes(texts.join('\n'), L.noticeTextBytes))], hidden };
+  return { bodies: [notice(texts.join('\n'))], hidden };
 }
