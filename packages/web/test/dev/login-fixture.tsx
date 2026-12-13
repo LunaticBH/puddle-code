@@ -17,8 +17,8 @@ import '../../src/styles/app.css';
  * Synthetic data only: the login watch in Settings, Accounts (K21, protocol 28.73). `work` is
  * logged in and `personal` is not. Every non-GET request is recorded in `requests`.
  * `emit(message)` delivers a daemon message on every open socket, as the host's account event
- * would. `state.close` is the reply to the next close request. `?protocol=28.72` serves a host
- * from before the watch.
+ * would. `state.close` is the reply to the next close request. `hold()` keeps the next login
+ * request unanswered until `release()`. `?protocol=28.72` serves a host from before the watch.
  */
 const accounts = ['work', 'personal'].map((label, index) =>
   accountSchema.parse({
@@ -85,6 +85,8 @@ export function mountLoginFixture() {
   const state: { close: LoginCloseResponse } = {
     close: { logged_in: false, login_state: null, running: true },
   };
+  let held: Promise<void> | null = null;
+  let release: (() => void) | null = null;
   const [major, minor] = (new URLSearchParams(location.search).get('protocol') ?? '')
     .split('.')
     .map(Number);
@@ -103,12 +105,14 @@ export function mountLoginFixture() {
       if (method === 'POST' && path === '/api/accounts/verify')
         return Response.json({ checking: 2 }, { status: 202 });
       const login = /^\/api\/accounts\/(\d+)\/login$/.exec(path);
-      if (method === 'POST' && login)
+      if (method === 'POST' && login) {
+        await held;
         return Response.json({
           stream: `login-${login[1]}`,
           term: 'agent',
           hint: 'A first sign-in closes this window by itself.',
         });
+      }
       if (method === 'POST' && /^\/api\/accounts\/\d+\/login\/close$/.test(path))
         return Response.json(state.close);
       throw new Error(`Login fixture sends no ${method} ${path}`);
@@ -134,6 +138,13 @@ export function mountLoginFixture() {
     state,
     profile: profile.id,
     sockets: () => sockets.size,
+    hold: () => {
+      held = new Promise<void>((resolve) => (release = resolve));
+    },
+    release: () => {
+      release?.();
+      held = null;
+    },
     emit: (message: WsServerMessage) => {
       for (const socket of sockets) socket.deliver(message);
     },

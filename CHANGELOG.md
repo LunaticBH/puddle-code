@@ -58,7 +58,7 @@ Past releases: see docs/changelogs/.
 - Show the messages an account may share with another account of the profile on its token line in the profile popover ("· 5 shared"), on hosts with application 28.72 or later. Its hover gives both totals and says Puddle cannot tell which account answered them. The line keeps its height.
 
 - Offer Close tab in a session tab's right-click menu, beside Kill and Archive, so an agent tab alone in a narrow pane, whose hover tray has no room, can still be closed with the pointer.
-- Say "Signed in." in the login dialog and close it by itself when the host has verified the sign-in, on local and SSH hosts with application 28.73 or later, also when the agent stays in its TUI. A refusal the agent shows stays readable in the dialog. Closing the dialog with its X, Escape or a click outside tells the host, and when the login keeps running one notice says so. Opening Settings → Accounts asks the host to check the shown accounts again in the background, at most once a minute, and shows the stored state at once.
+- Say "Signed in." in the login dialog and close it by itself when the host has verified the sign-in, on local and SSH hosts with application 28.73 or later, also when the agent stays in its TUI or the host reports the sign-in before it has answered the login request. A refusal the agent shows stays readable in the dialog. Closing the dialog with its X, Escape or a click outside tells the host, and when the login keeps running one notice says so. Opening Settings → Accounts asks the host to check the shown accounts again in the background, at most once a minute, and shows the stored state at once.
 
 #### Changed
 

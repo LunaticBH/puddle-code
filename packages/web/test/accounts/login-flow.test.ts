@@ -3,6 +3,7 @@ import {
   LOGIN_REQUEST_TIMEOUT_MS,
   closeNeedsCheck,
   idleLogin,
+  listeningAccount,
   loginFlow,
   type LoginFlow,
 } from '../../src/features/accounts/login-flow';
@@ -87,11 +88,42 @@ describe('the login watch in the dialog (K21, 28.73)', () => {
       ...ready,
       outcome: 'signed_in',
     });
-    // Another account's login, or a dialog that is not attached, is not this one.
+    // Another account's login is not this one.
     expect(loginFlow(ready, { type: 'login-state', accountId: 8, state: 'signed_in' })).toBe(ready);
-    expect(loginFlow(started, { type: 'login-state', accountId: 7, state: 'signed_in' })).toBe(
+    expect(loginFlow(started, { type: 'login-state', accountId: 8, state: 'signed_in' })).toBe(
       started,
     );
+  });
+
+  // K21 review: Login opened again checks at once, so the host can report the sign-in before
+  // its answer to the request arrives. A lost report left a later -1 exit reading as a failure.
+  it('keeps a sign-in reported before the request answered, and says so once attached', () => {
+    const early = loginFlow(started, { type: 'login-state', accountId: 7, state: 'signed_in' });
+    expect(early).toEqual({ ...started, outcome: 'signed_in' });
+    const attached = loginFlow(early, { type: 'settled', id: 1, stream: 'login-7' });
+    expect(attached).toEqual({ ...ready, outcome: 'signed_in' });
+    expect(closeNeedsCheck(attached)).toBe(false);
+    // The host then ends the agent: on Windows its exit code is -1.
+    expect(loginFlow(attached, { type: 'exited', id: 1, code: -1 })).toEqual({
+      ...attached,
+      exitCode: -1,
+    });
+    // A refusal reported early stays readable too, and a pending dialog still cannot close.
+    const refused = loginFlow(started, { type: 'login-state', accountId: 7, state: 'refused' });
+    expect(loginFlow(refused, { type: 'settled', id: 1, stream: 'login-7' })).toEqual({
+      ...ready,
+      outcome: 'refused',
+    });
+    expect(loginFlow(early, { type: 'close' })).toBe(early);
+  });
+
+  it('listens for the account events from the click, not from the host answer', () => {
+    expect(listeningAccount(started)).toBe(7);
+    expect(listeningAccount(ready)).toBe(7);
+    expect(listeningAccount(loginFlow(started, { type: 'failed', id: 1, message: 'no' }))).toBe(
+      null,
+    );
+    expect(listeningAccount(idleLogin)).toBe(null);
   });
 
   it('keeps a refusal readable, and a later sign-in replaces it', () => {

@@ -19,10 +19,19 @@ import { closeLogin, loginWatchSupported } from './login-watch';
  * the account change event: the dialog then says "Signed in" and closes by itself. Its X,
  * Escape or a click outside tell the host, which checks at once and keeps an unverified login
  * running for a few minutes, since the browser step may finish after the window closed.
+ * The dialog listens for that event from the click: Login opened again checks at once, so the
+ * host can report the sign-in before its answer to the request arrives (K21 review).
  */
 export type LoginFlow =
   | { phase: 'idle' }
-  | { phase: 'pending'; id: number; accountId: number; label: string }
+  | {
+      phase: 'pending';
+      id: number;
+      accountId: number;
+      label: string;
+      /** How the host says the login ended, reported before the request answered. */
+      outcome?: LoginState;
+    }
   | {
       phase: 'ready';
       id: number;
@@ -68,6 +77,7 @@ export function loginFlow(state: LoginFlow, action: LoginFlowAction): LoginFlow 
         label: state.label,
         stream: action.stream,
         ...(action.hint !== undefined ? { hint: action.hint } : {}),
+        ...(state.outcome !== undefined ? { outcome: state.outcome } : {}),
       };
     case 'failed':
       if (state.phase !== 'pending' || state.id !== action.id) return state;
@@ -83,12 +93,19 @@ export function loginFlow(state: LoginFlow, action: LoginFlowAction): LoginFlow 
       // A clean exit means the login finished. Any other code stays readable.
       return action.code === 0 ? idleLogin : { ...state, exitCode: action.code };
     case 'login-state':
-      if (state.phase !== 'ready' || state.accountId !== action.accountId) return state;
+      // Taken while the request is pending too, and carried into the attached dialog.
+      if (state.phase !== 'pending' && state.phase !== 'ready') return state;
+      if (state.accountId !== action.accountId) return state;
       if (state.outcome === 'signed_in' || state.outcome === action.state) return state;
       return { ...state, outcome: action.state };
     case 'close':
       return state.phase === 'pending' ? state : idleLogin;
   }
+}
+
+/** The account whose login events the dialog takes: from the click, not the host's answer. */
+export function listeningAccount(state: LoginFlow): number | null {
+  return state.phase === 'pending' || state.phase === 'ready' ? state.accountId : null;
 }
 
 /**
@@ -113,14 +130,15 @@ export function useLoginFlow() {
   const pending = useRef(false);
   const current = useRef(state);
   current.current = state;
-  const readyAccount = state.phase === 'ready' ? state.accountId : null;
+  // One subscription from the click through the attached terminal: no gap when it attaches.
+  const listening = listeningAccount(state);
   useEffect(() => {
-    if (readyAccount === null) return;
+    if (listening === null) return;
     return wsManager.onAccount((event) => {
-      if (event.account_id === readyAccount && event.login_state !== undefined)
-        dispatch({ type: 'login-state', accountId: readyAccount, state: event.login_state });
+      if (event.account_id === listening && event.login_state !== undefined)
+        dispatch({ type: 'login-state', accountId: listening, state: event.login_state });
     });
-  }, [readyAccount]);
+  }, [listening]);
   const signedIn = state.phase === 'ready' && state.outcome === 'signed_in';
   useEffect(() => {
     if (!signedIn) return;

@@ -7,8 +7,9 @@ import { chromium } from '@playwright/test';
 // host to re-check the accounts once, without waiting for it. The login dialog says "Signed in"
 // and closes by itself when the host reports the sign-in. Its X, Escape and a click outside
 // tell the host, which keeps an unverified login running for a few minutes. A refusal stays
-// readable. A host from before 28.73 is asked neither. Both themes. Set SCREENSHOT_DIR to keep
-// one picture per state and theme.
+// readable. A sign-in the host reports before it answers the login request still closes the
+// dialog (K21 review). A host from before 28.73 is asked neither. Both themes. Set
+// SCREENSHOT_DIR to keep one picture per state and theme.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
@@ -78,6 +79,19 @@ try {
     await dialog.waitFor({ state: 'detached', timeout: 4000 });
     assert.equal(await closes(page), 0, 'A verified sign-in sends no close request');
 
+    // Reported while the request is still pending (Login opened again checks at once): kept,
+    // and shown once the terminal attaches.
+    await page.evaluate(() => window.loginFixture.hold());
+    await page.getByRole('button', { name: 'Login', exact: true }).click();
+    await page.locator('[role="dialog"][data-login-phase="pending"]').waitFor();
+    await page.waitForFunction(() => window.loginFixture.sockets() > 0, null, { timeout: 3000 });
+    await emit(page, 'signed_in');
+    await page.evaluate(() => window.loginFixture.release());
+    dialog = page.getByRole('dialog', { name: title, exact: true });
+    await dialog.locator('[role="status"]', { hasText: 'Signed in.' }).waitFor();
+    await dialog.waitFor({ state: 'detached', timeout: 4000 });
+    assert.equal(await closes(page), 0, 'An early sign-in sends no close request');
+
     // The X, Escape and a click outside each tell the host, and the dialog closes at once.
     dialog = await open(page);
     await dialog.getByRole('button', { name: 'Close' }).click();
@@ -112,7 +126,7 @@ try {
     );
     assert.deepEqual(errors, []);
     console.log(
-      `${theme}: re-check once on open, signed in closes itself, X/Escape/outside sent 3 closes, refusal kept`,
+      `${theme}: re-check once on open, signed in closes itself (also when reported early), X/Escape/outside sent 3 closes, refusal kept`,
     );
     await context.close();
   }
