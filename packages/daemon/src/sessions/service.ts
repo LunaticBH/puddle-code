@@ -25,7 +25,7 @@ import { existsSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import type { LoginAnswers } from '../agents/accounts/login-answers.js';
 import { trustedLoginAnswer } from '../agents/accounts/login-outcome.js';
-import type { AgentAdapter, LaunchOpts } from '../agents/adapter.js';
+import type { AgentAdapter, LaunchOpts, UnstartedConversation } from '../agents/adapter.js';
 import { assertBinaryAvailable } from '../agents/binary.js';
 import type { AdapterRegistry } from '../agents/registry.js';
 import type { AccountStore } from '../db/stores/accounts.js';
@@ -1238,9 +1238,9 @@ export class SessionService extends EventEmitter {
       ...(this.deps.storagePaths ?? []),
       session.worktree_path,
     ]);
-    // K22: a conversation with nothing to resume, whose id cannot start again,
-    // is replaced by a new one in this placement. Its catalogue lists no empty
-    // chat, so it may already read as missing.
+    // K22: a conversation the agent cannot resume is started fresh in this
+    // placement. The catalogue lists neither an empty chat nor one never
+    // saved, so it may already read as missing.
     const restartFrom = await this.unstartedRef(session, exactRef);
     if (session.conversation_missing && restartFrom === null) {
       throw ApiError.conflict(
@@ -1302,12 +1302,12 @@ export class SessionService extends EventEmitter {
     let ref = exactRef;
     let freshRef: string | undefined;
     if (restartFrom !== null) {
-      if (this.deps.sessions.get(id).agent_session_ref !== restartFrom)
+      if (this.deps.sessions.get(id).agent_session_ref !== restartFrom.ref)
         throw ApiError.conflict(
           'conversation_changed',
           'The native conversation changed before resume',
         );
-      // Before any write: an older owner would start the agent under the old id.
+      // Before any write: an older owner would start the agent under the placement id.
       if (
         this.launchBackend.kind === 'independent' &&
         !this.launchBackend.launcher.freshRefsSupported()
@@ -1316,7 +1316,9 @@ export class SessionService extends EventEmitter {
           'conversation_restart_unsupported',
           'Update the runtime to start this session in a new conversation',
         );
-      freshRef = randomUUID();
+      // A taken id needs a new one. An id nothing holds starts again as it is,
+      // so the placement keeps its ref.
+      freshRef = restartFrom.state === 'empty' ? randomUUID() : restartFrom.ref;
       ref = undefined;
     } else if (exactRef !== undefined) {
       if (session.agent_session_ref !== exactRef)
@@ -1352,6 +1354,15 @@ export class SessionService extends EventEmitter {
     // the message at its guard, or threw. An ordinary Resume names nothing, so
     // a message the owner types after it always shows as his.
     const continued = pending?.trim();
+    // Nothing was saved under the id: perhaps never, perhaps a deleted chat.
+    // Say so, since the owner expects the conversation to continue.
+    if (restartFrom?.state === 'absent')
+      this.emit('notice', {
+        level: 'warning',
+        title: 'Started a new conversation',
+        detail: `${adapter.displayName} has no saved conversation for this session, so it started a new one.`,
+        session: id,
+      } satisfies NoticeEvent);
     this.deps.events.record(id, 'resumed', {
       was_interrupted: wasInterrupted,
       skip_permissions: skip,
@@ -2436,15 +2447,17 @@ export class SessionService extends EventEmitter {
   }
 
   /**
-   * K22: whether this Resume replaces the stored conversation, which holds
-   * nothing to resume and whose id the agent will not start again. Only an
-   * interactive agent with preset ids, never for an exact ref, and only on
-   * the adapter's certain answer. Returns the ref it judged, or null.
+   * K22: whether this Resume starts a fresh conversation in place of the
+   * stored one, which the agent cannot resume: `empty` (nothing to resume,
+   * and the id is taken) or `absent` (nothing saved under the id, which the
+   * agent takes again). Only an interactive agent with preset ids, never for
+   * an exact ref, and only on the adapter's certain answer. Returns the ref it
+   * judged and the answer, or null.
    */
   private async unstartedRef(
     session: Session,
     exactRef: string | undefined,
-  ): Promise<string | null> {
+  ): Promise<{ ref: string; state: UnstartedConversation } | null> {
     const ref = session.agent_session_ref;
     if (
       exactRef !== undefined ||
@@ -2459,18 +2472,19 @@ export class SessionService extends EventEmitter {
       const adapter = this.deps.adapters.get(session.agent_type);
       if (!adapter.unstartedConversation || !adapter.capabilities.presetSessionId) return null;
       const account = this.deps.accounts.get(session.account_id);
-      return (await adapter.unstartedConversation(ref, session.worktree_path, account))
-        ? ref
-        : null;
+      const state = await adapter.unstartedConversation(ref, session.worktree_path, account);
+      return state === 'empty' || state === 'absent' ? { ref, state } : null;
     } catch {
       return null;
     }
   }
 
   /**
-   * K22: points the placement at its new conversation and records why. Runs
+   * K22: points the placement at its fresh conversation and records why. Runs
    * once, just before durable launch intent (or the legacy spawn), after the
    * stored ref is checked again: a change since the Resume refuses the launch.
+   * A fresh conversation under the stored ref itself is the `absent` case
+   * (nothing was saved under it), and a new ref the `unstarted` (`empty`) one.
    */
   private restartConversation(sessionId: string, ref: string, previous: string): void {
     if (this.deps.sessions.get(sessionId).agent_session_ref !== previous)
@@ -2482,7 +2496,7 @@ export class SessionService extends EventEmitter {
     this.deps.events.record(sessionId, 'session_ref_restarted', {
       ref,
       previous_ref: previous,
-      reason: 'unstarted',
+      reason: ref === previous ? 'absent' : 'unstarted',
     });
   }
 

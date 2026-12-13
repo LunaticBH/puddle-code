@@ -53,8 +53,9 @@ const GEMINI_DIR = '.gemini';
  * - **`-r/--resume` takes a full UUID in 0.73.0** (bundle: it matches the id
  *   against the chats it lists), but lists only chats with resumable content,
  *   so a chat that was never prompted can neither resume nor start again under
- *   its id. `unstartedConversation` reports that case and the session service
- *   starts a new conversation in the same placement (SPEC §5). 0.53.1 documented
+ *   its id, and an id no chat holds cannot resume but starts again.
+ *   `unstartedConversation` reports both and the session service starts a
+ *   fresh conversation in the same placement (SPEC §5). 0.53.1 documented
  *   only `latest` or an index; whether it took a UUID was never verified.
  * - Chats are `chats/session-<ISO minute>-<first 8 of the id>.jsonl` in 0.73.0,
  *   with a counter before the short id when the name is taken and the full id
@@ -166,32 +167,52 @@ export const geminiCli: AgentAdapter = {
   },
 
   /**
-   * A chat Gemini will neither resume nor start again (K22, read in the 0.73.0
-   * bundle): `--resume` lists only chats with resumable content, and
-   * `--session-id` refuses an id any `session-*-<first 8>` file holds. True
-   * only when every file of the id was read whole and none has content.
+   * A chat Gemini cannot resume (K22, read in the 0.73.0 bundle): `--resume`
+   * lists only chats with resumable content, and `--session-id` refuses an id
+   * whose full value a `session-*-<first 8>` file holds in its first record
+   * (SessionSelector.sessionExists). `empty` when every file of the id was
+   * read whole and none has content: the id is taken. `absent` when the
+   * worktree's project is known and no chat file names the id: `--resume`
+   * finds nothing, and `--session-id` takes the id again. Null otherwise.
    */
   async unstartedConversation(ref, worktreePath, account) {
-    const dir = chatsDir(account.config_dir, worktreePath);
-    if (dir === null) return false;
+    const project = geminiProjectName(account.config_dir, worktreePath);
+    if (project === null) return null;
     const short = `-${ref.slice(0, 8)}.json`;
     let found = false;
-    for (const name of await safeReaddir(dir)) {
-      if (!isGeminiChatFile(name) || !(name.endsWith(short) || name.endsWith(`${short}l`)))
-        continue;
+    let uncertain = false;
+    for (const dir of projectChatDirs(geminiDir(account.config_dir), project)) {
+      let names: string[];
       try {
-        const path = join(dir, name);
-        const stats = await stat(path);
-        if (!stats.isFile()) continue;
-        const chat = await geminiHistory(path, name, stats);
-        if (chat.id !== ref) continue;
-        if (!chat.empty || chat.subagent) return false;
-        found = true;
-      } catch {
-        return false; // vanished or unreadable: not certain
+        names = await readdir(dir);
+      } catch (error) {
+        // A folder Gemini has not made holds no chat; any other failure is not certain.
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        return null;
+      }
+      for (const name of names) {
+        if (!isGeminiChatFile(name) || !(name.endsWith(short) || name.endsWith(`${short}l`)))
+          continue;
+        try {
+          const path = join(dir, name);
+          const stats = await stat(path);
+          if (!stats.isFile()) {
+            uncertain = true;
+            continue;
+          }
+          const chat = await geminiHistory(path, name, stats);
+          // A first record Puddle cannot read might still name the id for Gemini.
+          if (chat.id === null) uncertain = true;
+          if (chat.id !== ref) continue;
+          if (!chat.empty || chat.subagent) return null;
+          found = true;
+        } catch {
+          return null; // vanished or unreadable: not certain
+        }
       }
     }
-    return found;
+    if (found) return 'empty';
+    return uncertain ? null : 'absent';
   },
 
   conversationDiscovery: {
@@ -273,27 +294,42 @@ export function geminiChatsDir(
   worktreePath: string,
   platform: NodeJS.Platform = process.platform,
 ): string | null {
-  const dir = geminiDir(configDir);
-  let name: string | undefined;
-  try {
-    const raw = readFileSync(join(dir, 'projects.json'), 'utf8');
-    const map = (JSON.parse(raw) as { projects?: Record<string, string> }).projects ?? {};
-    name =
-      map[worktreePath] ??
-      (platform === 'win32' ? windowsProjectName(map, worktreePath) : undefined);
-  } catch {
-    return null;
-  }
-  if (name === undefined) return null;
-  // Observed layout is tmp/<name>/; chats/ is the documented subdirectory.
-  for (const candidate of [
-    join(dir, 'tmp', name, 'chats'),
-    join(dir, 'history', name, 'chats'),
-    join(dir, 'tmp', name),
-  ]) {
+  const name = geminiProjectName(configDir, worktreePath, platform);
+  if (name === null) return null;
+  for (const candidate of projectChatDirs(geminiDir(configDir), name)) {
     if (existsSync(candidate)) return candidate;
   }
   return null;
+}
+
+/**
+ * The worktree's project name in the account's `projects.json`, or null when
+ * the file cannot be read or names no single project for the worktree.
+ */
+function geminiProjectName(
+  configDir: string,
+  worktreePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  try {
+    const raw = readFileSync(join(geminiDir(configDir), 'projects.json'), 'utf8');
+    const map = (JSON.parse(raw) as { projects?: Record<string, string> }).projects ?? {};
+    const name =
+      map[worktreePath] ??
+      (platform === 'win32' ? windowsProjectName(map, worktreePath) : undefined);
+    return typeof name === 'string' ? name : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where a project's chats may be. Observed layout is tmp/<name>/; chats/ is the documented subdirectory. */
+function projectChatDirs(root: string, name: string): string[] {
+  return [
+    join(root, 'tmp', name, 'chats'),
+    join(root, 'history', name, 'chats'),
+    join(root, 'tmp', name),
+  ];
 }
 
 /**
@@ -341,11 +377,7 @@ async function discoverGeminiConversations(
   const result: import('../adapter.js').NativeConversation[] = [];
   const seen = new Set<string>();
   for (const [cwd, name] of Object.entries(projects)) {
-    for (const dir of [
-      join(root, 'tmp', name, 'chats'),
-      join(root, 'history', name, 'chats'),
-      join(root, 'tmp', name),
-    ]) {
+    for (const dir of projectChatDirs(root, name)) {
       let names: string[];
       try {
         names = await readdir(dir);

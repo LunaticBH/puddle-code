@@ -563,6 +563,9 @@ export interface ChatProjectSeedFile {
 /** What a login screen shows, from `AgentAdapter.loginScreen` (K21). */
 export type LoginVerdict = 'signed_in' | 'refused' | 'pending';
 
+/** Why a conversation cannot resume, from `AgentAdapter.unstartedConversation` (K22). */
+export type UnstartedConversation = 'empty' | 'absent';
+
 export interface AgentAdapter {
   /** Can leave the source bound while opening a released native fork in another placement. */
   detachedForks?: boolean;
@@ -616,15 +619,24 @@ export interface AgentAdapter {
    */
   hasConversation?(ref: string, account: Account): StorageLookup<boolean>;
   /**
-   * True only when the conversation `ref` certainly holds nothing the agent
-   * can resume and its id cannot start a conversation again either (K22: a
-   * Gemini CLI 0.73.0 chat that was never prompted, which `--resume` does not
-   * list and `--session-id` refuses as taken). An interactive Resume then
-   * starts a new conversation with a new id (`LaunchOpts.nativeSessionId`) in
-   * the same placement and records `session_ref_restarted`. False whenever it
-   * cannot be sure. Absent → never.
+   * Whether the conversation `ref` is one the agent cannot resume, and how it
+   * may start again (K22). An interactive Resume then starts a fresh
+   * conversation (`LaunchOpts.nativeSessionId`) in the same placement and
+   * records `session_ref_restarted`:
+   * - `empty`: a saved conversation holds the id but nothing the agent can
+   *   resume, and the agent refuses the id as taken (a Gemini CLI 0.73.0 chat
+   *   that was never prompted). The fresh conversation gets a new id.
+   * - `absent`: nothing the agent saved holds the id, so it cannot resume it
+   *   but takes the id for a fresh conversation (a launch that failed or was
+   *   quit before the agent saved anything, or a deleted chat). The fresh
+   *   conversation keeps the id.
+   * Null whenever it cannot be sure. Absent → never.
    */
-  unstartedConversation?(ref: string, worktreePath: string, account: Account): Promise<boolean>;
+  unstartedConversation?(
+    ref: string,
+    worktreePath: string,
+    account: Account,
+  ): Promise<UnstartedConversation | null>;
   /**
    * Imports a pre-existing config dir by COPYING it into the puddle-owned
    * `configDir` (already created, empty) — the source is read once and never

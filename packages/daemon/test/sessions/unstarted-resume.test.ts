@@ -1,8 +1,10 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentAdapter, LaunchOpts } from '../../src/agents/adapter.js';
+import type { AgentAdapter, LaunchOpts, UnstartedConversation } from '../../src/agents/adapter.js';
+import { ApiError } from '../../src/http/errors.js';
 import type { RuntimeLauncher } from '../../src/runtime/lifecycle/launcher.js';
+import type { NoticeEvent } from '../../src/sessions/service.js';
 import { fakeAdapter, fixture } from '../helpers/daemon-fixtures.js';
 
 /**
@@ -21,14 +23,16 @@ afterEach(() => {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function setup(options: { supported?: boolean; refuseLaunch?: boolean } = {}) {
-  const { supported = true, refuseLaunch = false } = options;
+function setup(
+  options: { supported?: boolean; refuseLaunch?: boolean; failAfterIntent?: number } = {},
+) {
+  const { supported = true, refuseLaunch = false, failAfterIntent } = options;
   const calls: Array<{ kind: 'launch' | 'resume'; ref?: string; opts: LaunchOpts }> = [];
-  const unstarted = new Set<string>();
+  const unstarted = new Map<string, UnstartedConversation>();
   const base = fakeAdapter();
   const adapter: AgentAdapter = {
     ...base,
-    unstartedConversation: async (ref) => unstarted.has(ref),
+    unstartedConversation: async (ref) => unstarted.get(ref) ?? null,
     resolveSessionRef: async (opts, account) =>
       opts.nativeSessionId ?? base.resolveSessionRef(opts, account),
     launchArgs: (opts) => {
@@ -41,10 +45,16 @@ function setup(options: { supported?: boolean; refuseLaunch?: boolean } = {}) {
     },
   };
   // As the real launcher: its guard and the check before intent, then intent.
+  // `failAfterIntent` fails that launch call after its intent, as memory
+  // admission, the supervisor or the owner can.
+  let launches = 0;
   const launch = vi.fn<RuntimeLauncher['launch']>(async (_session, _command, opts = {}) => {
+    const call = launches++;
     opts.beforeLaunch?.({} as Parameters<NonNullable<typeof opts.beforeLaunch>>[0]);
     if (refuseLaunch) throw new Error('refused before intent');
     opts.beforeIntent?.();
+    if (call === failAfterIntent)
+      throw new ApiError(503, 'runtime_memory_unavailable', 'Host memory admission is unavailable');
   });
   const freshRefsSupported = vi.fn(() => supported);
   const f = fixture({
@@ -77,7 +87,7 @@ describe('resume of a conversation that was never prompted (K22)', () => {
   it('starts a new conversation with a new id in the same placement, and says why', async () => {
     const { f, launch, calls, unstarted, options, create } = setup();
     const session = await create();
-    unstarted.add('old-ref');
+    unstarted.set('old-ref', 'empty');
     await f.service.resume(session.id);
     expect(launch).toHaveBeenCalledTimes(2);
     const provider = options(1).provider!;
@@ -104,7 +114,7 @@ describe('resume of a conversation that was never prompted (K22)', () => {
   it('restarts even when the catalogue has marked the conversation missing', async () => {
     const { f, launch, unstarted, options, create } = setup();
     const session = await create();
-    unstarted.add('old-ref');
+    unstarted.set('old-ref', 'empty');
     for (let scan = 0; scan < 2; scan++)
       f.stores.conversations.completeSuccessfulScan(f.ids.account, new Set());
     expect(f.service.get(session.id).conversation_missing).toBe(true);
@@ -112,6 +122,56 @@ describe('resume of a conversation that was never prompted (K22)', () => {
     expect(launch).toHaveBeenCalledTimes(2);
     expect(options(1).provider!.initial_ref).toMatch(UUID);
     expect(f.service.get(session.id).conversation_missing).toBeUndefined();
+  });
+
+  // Nothing saved under the id: the agent cannot resume it, but takes it again.
+  it('starts a fresh conversation under the same ref when nothing holds it, and says so', async () => {
+    const { f, launch, calls, unstarted, options, create } = setup();
+    const session = await create();
+    unstarted.set('old-ref', 'absent');
+    for (let scan = 0; scan < 2; scan++)
+      f.stores.conversations.completeSuccessfulScan(f.ids.account, new Set());
+    const notices: NoticeEvent[] = [];
+    f.service.on('notice', (notice: NoticeEvent) => notices.push(notice));
+    await f.service.resume(session.id);
+    expect(launch).toHaveBeenCalledTimes(2);
+    const provider = options(1).provider!;
+    expect(provider.resume_ref).toBeUndefined();
+    expect(provider.initial_ref).toBe('old-ref');
+    expect(provider.prompt).toBeUndefined();
+    expect(calls.at(-1)).toMatchObject({ kind: 'launch', opts: { nativeSessionId: 'old-ref' } });
+    expect(f.service.get(session.id).agent_session_ref).toBe('old-ref');
+    expect(
+      f.stores.events.list(session.id).find((event) => event.type === 'session_ref_restarted')
+        ?.payload,
+    ).toEqual({ ref: 'old-ref', previous_ref: 'old-ref', reason: 'absent' });
+    expect(notices).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        title: 'Started a new conversation',
+        session: session.id,
+      }),
+    ]);
+  });
+
+  // A launch can still fail after the new ref was written just before its
+  // intent. The agent saved nothing under that ref, so the next Resume starts
+  // under it again rather than resuming an id no chat holds.
+  it('starts again under the new ref after a launch that failed past its intent', async () => {
+    const { f, launch, unstarted, options, create } = setup({ failAfterIntent: 1 });
+    const session = await create();
+    unstarted.set('old-ref', 'empty');
+    await expect(f.service.resume(session.id)).rejects.toMatchObject({
+      code: 'runtime_memory_unavailable',
+    });
+    const fresh = f.service.get(session.id).agent_session_ref!;
+    expect(fresh).toMatch(UUID);
+    unstarted.set(fresh, 'absent');
+    await f.service.resume(session.id);
+    expect(launch).toHaveBeenCalledTimes(3);
+    expect(options(2).provider).toMatchObject({ initial_ref: fresh });
+    expect(options(2).provider!.resume_ref).toBeUndefined();
+    expect(f.service.get(session.id).agent_session_ref).toBe(fresh);
   });
 
   it('resumes a conversation with something in it by its ref, as before', async () => {
@@ -127,7 +187,7 @@ describe('resume of a conversation that was never prompted (K22)', () => {
   it('refuses before any change when the runtime cannot start a new id', async () => {
     const { f, launch, unstarted, create } = setup({ supported: false });
     const session = await create();
-    unstarted.add('old-ref');
+    unstarted.set('old-ref', 'empty');
     await expect(f.service.resume(session.id)).rejects.toMatchObject({
       status: 409,
       code: 'conversation_restart_unsupported',
@@ -148,7 +208,7 @@ describe('resume of a conversation that was never prompted (K22)', () => {
     f.stores.sessions.setAgentSessionRef(id, 'old-ref');
     f.stores.sessions.setStatus(id, 'interrupted');
     writeFileSync(join(f.stores.accounts.get(f.ids.account).config_dir, 'conv-old-ref'), '');
-    unstarted.add('old-ref');
+    unstarted.set('old-ref', 'empty');
     await expect(f.service.resume(id)).rejects.toThrow('refused before intent');
     expect(f.service.get(id).agent_session_ref).toBe('old-ref');
     expect(f.stores.events.list(id).map((event) => event.type)).not.toContain(

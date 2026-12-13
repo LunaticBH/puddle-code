@@ -59,42 +59,61 @@ describe('gemini-cli never-prompted chats (K22)', () => {
   it('reports a chat holding only metadata as one that can neither resume nor restart', async () => {
     const { chats, unstarted } = setup();
     writeFileSync(join(chats, chatName(ID)), neverPrompted(ID));
-    expect(await unstarted()).toBe(true);
+    expect(await unstarted()).toBe('empty');
   });
 
   it('never reports a chat with something to resume', async () => {
     const { chats, unstarted } = setup();
     writeFileSync(join(chats, chatName(ID)), jsonl(metadata(ID), user('m1', 'Hello')));
-    expect(await unstarted()).toBe(false);
+    expect(await unstarted()).toBeNull();
   });
 
   it('weighs every file of the id, a counter in the name included', async () => {
     const { chats, unstarted } = setup();
     writeFileSync(join(chats, chatName(ID)), neverPrompted(ID));
     writeFileSync(join(chats, chatName(ID, 1)), neverPrompted(ID));
-    expect(await unstarted()).toBe(true);
+    expect(await unstarted()).toBe('empty');
     writeFileSync(join(chats, chatName(ID, 2)), jsonl(metadata(ID), user('m1', 'Hello')));
-    expect(await unstarted()).toBe(false);
+    expect(await unstarted()).toBeNull();
   });
 
   it('matches the full id from the first record, not the short id in the name', async () => {
     const { chats, unstarted } = setup();
     writeFileSync(join(chats, chatName(OTHER)), neverPrompted(OTHER));
-    expect(await unstarted()).toBe(false);
-    expect(await unstarted(OTHER)).toBe(true);
+    // Another id's chat does not hold this one: Gemini takes it again.
+    expect(await unstarted()).toBe('absent');
+    expect(await unstarted(OTHER)).toBe('empty');
+  });
+
+  // A launch that failed or was quit before Gemini saved its chat, or a
+  // deleted chat: `--resume` finds nothing (noSessionsFound), while
+  // sessionExists is false, so `--session-id` takes the id again.
+  it('reports an id no chat file holds as absent, in a project Gemini knows', async () => {
+    expect(await setup().unstarted()).toBe('absent');
+    const { chats, unstarted } = setup();
+    rmSync(chats, { recursive: true });
+    expect(await unstarted()).toBe('absent');
   });
 
   it('says nothing when it cannot be sure', async () => {
-    // No chat at all: --session-id could reuse the id, so this is not the case.
-    expect(await setup().unstarted()).toBe(false);
     // No project mapping: the chat cannot be found.
     const unmapped = setup(false);
     writeFileSync(join(unmapped.chats, chatName(ID)), neverPrompted(ID));
-    expect(await unmapped.unstarted()).toBe(false);
+    expect(await unmapped.unstarted()).toBeNull();
+    expect(await setup(false).unstarted()).toBeNull();
     // An unreadable record counts as content.
     const odd = setup();
     writeFileSync(join(odd.chats, chatName(ID)), `${JSON.stringify(metadata(ID))}\n{not json\n`);
-    expect(await odd.unstarted()).toBe(false);
+    expect(await odd.unstarted()).toBeNull();
+    // A file of the id whose first record names no id might still be its chat.
+    const nameless = setup();
+    writeFileSync(join(nameless.chats, chatName(ID)), '{not json\n');
+    expect(await nameless.unstarted()).toBeNull();
+    // A chats folder that cannot be listed.
+    const blocked = setup();
+    rmSync(blocked.chats, { recursive: true });
+    writeFileSync(blocked.chats, '');
+    expect(await blocked.unstarted()).toBeNull();
   });
 });
 

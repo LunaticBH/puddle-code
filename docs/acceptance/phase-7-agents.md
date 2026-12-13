@@ -159,8 +159,11 @@ confirm every path points inside the puddle account dir.
   `agent_session_ref`, a `session_ref_restarted` event naming the old ref and
   reason `unstarted`, and no prompt sent. With a runtime release from before
   `freshRefs: 1`, that Resume must answer 409 `conversation_restart_unsupported`
-  and leave the placement as it was. For 0.53.1, whether `--resume` took a UUID
-  was never verified.
+  and leave the placement as it was. Then create a session and quit Gemini at
+  its first trust or auth question, before it saves a chat: Resume must start
+  Gemini under the same `agent_session_ref` (`--session-id`, not `--resume`),
+  record reason `absent` and show the "Started a new conversation" notice. For
+  0.53.1, whether `--resume` took a UUID was never verified.
 
 ## 4. Missing-binary detection
 
