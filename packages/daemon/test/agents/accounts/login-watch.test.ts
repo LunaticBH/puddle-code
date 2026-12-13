@@ -392,6 +392,40 @@ describe('login watch', () => {
     });
   });
 
+  // K21 review: an adapter with no evidence and no screen verdict (Gemini CLI
+  // until K22) answers from files the agent writes before its browser step.
+  it('never ends the agent on a closed dialog whose positive answer has no evidence behind it', async () => {
+    const f = fixture({ evidence: false });
+    await run(f, async () => {
+      f.open();
+      await f.clock.advance(0);
+      // The agent wrote its files early: its check says yes, the browser step still runs.
+      f.agent.signedIn = true;
+      f.detach();
+      const reply = await f.observer.closeLogin(1);
+      expect(reply.running).toBe(true);
+      await f.clock.advance(60_000);
+      expect(f.kills).toEqual([]);
+      // It is still ended once nobody has watched it for the keep-open time.
+      await f.clock.advance(LOGIN_KEEP_OPEN_MS + LOGIN_TIMING.maxPollMs);
+      expect(f.kills[0]).toEqual([f.stream, undefined]);
+    });
+  });
+
+  it('never ends the agent on a reopened login whose positive answer has no evidence behind it', async () => {
+    const f = fixture({ evidence: false });
+    await run(f, async () => {
+      f.open();
+      await f.clock.advance(0);
+      f.agent.signedIn = true;
+      f.open();
+      await f.clock.advance(0);
+      expect(f.check).toHaveBeenCalledOnce();
+      await f.clock.advance(60_000);
+      expect(f.kills).toEqual([]);
+    });
+  });
+
   it('answers a close with no login running from the stored flag, without a check', async () => {
     const f = fixture({ loggedIn: true });
     await run(f, async () => {

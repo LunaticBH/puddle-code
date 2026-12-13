@@ -122,8 +122,9 @@ export function loginStreamAccount(stream: string): number | null {
  * One watch per account whose login PTY runs (K21). It wakes on the login
  * terminal's output and on a fallback that backs off, compares the adapter's
  * evidence metadata, and asks the agent's own check only after that changed,
- * at most every `checkIntervalMs`. A verified sign-in ends the agent: asked
- * first, killed after a grace. A login nobody has watched for
+ * at most every `checkIntervalMs`. A verified sign-in with evidence behind it
+ * (changed files or a ready screen) ends the agent: asked first, killed after
+ * a grace. A login nobody has watched for
  * `LOGIN_KEEP_OPEN_MS` is ended the same way. No watch, no timer and no
  * output listener exist while no login runs.
  */
@@ -186,7 +187,8 @@ export class LoginWatches {
 
   /**
    * The login dialog closed: check now, outside the rate limit, with the
-   * ending's rules. A confirmed sign-in ends the agent. Anything else keeps it
+   * ending's rules. A confirmed sign-in with evidence behind it ends the
+   * agent. Anything else keeps it
    * running and watched until it signs in or nobody watched it for
    * `LOGIN_KEEP_OPEN_MS`. Concurrent closes share one check.
    */
@@ -208,7 +210,8 @@ export class LoginWatches {
           verdict,
           phase: 'close',
         });
-        if (result === 'signed_in' && this.current(watch)) this.stop(watch, 'finish');
+        if (result === 'signed_in' && this.current(watch) && this.evidenced(watch, print, verdict))
+          this.stop(watch, 'finish');
         return result;
       } finally {
         watch.closing = null;
@@ -331,8 +334,19 @@ export class LoginWatches {
       phase: 'watch',
     });
     if (!this.current(watch) || watch.stopping) return;
-    if (result === 'signed_in') this.stop(watch, 'finish');
+    if (result === 'signed_in' && this.evidenced(watch, print, verdict)) this.stop(watch, 'finish');
     else this.poll(watch);
+  }
+
+  /**
+   * Whether a positive answer has evidence behind it (K21 review): the
+   * declared files changed since the watch began, or the screen shows the
+   * agent ready. Without either, the answer may come from files the agent
+   * wrote before its browser step, so the agent keeps running, watched, under
+   * the keep-open bound, and the sign-in it may still be finishing is not cut.
+   */
+  private evidenced(watch: Watch, print: string, verdict: LoginVerdict): boolean {
+    return print !== watch.primed || verdict === 'signed_in';
   }
 
   private checked(watch: Watch, print: string, verdict: LoginVerdict): void {

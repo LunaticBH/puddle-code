@@ -116,8 +116,9 @@ export class AccountObservations {
 
   /**
    * The login dialog closed by its X, Escape or a click outside (K21): check
-   * the sign-in now. A new sign-in ends the agent. Otherwise a running agent
-   * keeps running and watched for `LOGIN_KEEP_OPEN_MS` without a viewer.
+   * the sign-in now. A new sign-in with evidence behind it ends the agent.
+   * Otherwise a running agent keeps running and watched for
+   * `LOGIN_KEEP_OPEN_MS` without a viewer.
    */
   async closeLogin(id: number): Promise<LoginCloseResponse> {
     const account = this.deps.accounts.get(id);
