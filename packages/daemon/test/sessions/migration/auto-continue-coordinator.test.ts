@@ -163,6 +163,8 @@ describe('auto-continue coordinator', () => {
       // The model whose windows chose the target: none stored (K19 review).
       expectedModel: null,
       failed: expect.any(Function),
+      // Marks the switch as one that ran, for the 30 minute guard (K13).
+      committed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');
     expect(f.notices).toEqual([]);
@@ -344,6 +346,43 @@ describe('auto-continue coordinator', () => {
     f.limit();
     await coordinator.flush();
     expect(f.deps.migrate).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts toward the 30 minute guard only a switch that ran, never one refused before it stopped anything (K13)', async () => {
+    const f = setup();
+    const coordinator = f.start();
+    // The migration refused before anything stopped: it never marked itself as run.
+    f.deps.migrate.mockRejectedValueOnce(
+      ApiError.conflict('migration_review_changed', 'What the switch would interrupt changed.'),
+    );
+    const first = f.limit();
+    await coordinator.flush();
+    expect(f.decision(first)?.outcome).toBe('failed');
+    expect(f.store.switchesSince(f.session.id, new Date(0))).toBe(0);
+
+    // Ten minutes later the next limit is not refused by the guard. This switch
+    // stops the source and then fails: it ran.
+    f.tick(10 * MINUTE);
+    const second = f.limit();
+    f.deps.migrate.mockImplementationOnce(async (_id, _target, _authorised, options) => {
+      options.committed();
+      throw ApiError.conflict(
+        'session_changed',
+        'The session or account changed during migration.',
+      );
+    });
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(2);
+    expect(f.decision(second)?.outcome).toBe('failed');
+    expect(f.store.switchesSince(f.session.id, new Date(0))).toBe(1);
+
+    f.tick(10 * MINUTE);
+    const third = f.limit();
+    await coordinator.flush();
+    expect(f.deps.migrate).toHaveBeenCalledTimes(2);
+    expect(f.decision(third)?.outcome).toBe('guard_interval');
+    // Refusals still count toward the daily cap, as before.
+    expect(f.store.attemptsSince(f.session.id, new Date(0))).toBe(2);
   });
 
   it('allows at most three automatic switches per session in a day, failed ones included', async () => {
@@ -1009,6 +1048,8 @@ describe('auto-continue on a Windows host', () => {
       // The model whose windows chose the target: none stored (K19 review).
       expectedModel: null,
       failed: expect.any(Function),
+      // Marks the switch as one that ran, for the 30 minute guard (K13).
+      committed: expect.any(Function),
     });
     expect(f.decision(limit)?.outcome).toBe('switched');
     expect(f.notices).toEqual([]);

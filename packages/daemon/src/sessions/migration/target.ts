@@ -241,6 +241,45 @@ export async function selectContinueTarget(
   return { target: best, reason: 'selected', candidates, ...model };
 }
 
+/**
+ * The limited session's own account at its reset (K13): the same checks a
+ * candidate gets (retention floor, live login, the session's windows by the
+ * K19 rule and the recent limit rule), so the source continues only where a
+ * target with the same reading would have been chosen. Its permission mode and
+ * folder trust are the session's own and are not asked. Fails closed.
+ */
+export async function sourceContinueCapacity(
+  deps: ContinueTargetDeps,
+  accountId: number,
+  options: Pick<ContinueTargetOptions, 'model' | 'limitModel'> = {},
+): Promise<ContinueCandidate> {
+  const failed: ContinueCandidate = {
+    account_id: accountId,
+    outcome: 'check_failed',
+    remaining_percentage: null,
+    usage_source: null,
+  };
+  try {
+    const account = deps.accounts.get(accountId);
+    const adapter = deps.adapters.get(account.agent_type);
+    if (!isBinaryAvailable(adapter)) return failed;
+    const now = deps.now?.() ?? Date.now();
+    const recentlyLimited = deps.limits.accountsLimitedSince(
+      account.profile_id,
+      new Date(now - RECENT_LIMIT_MS).toISOString(),
+    );
+    return await evaluate(deps, adapter, account, {
+      now,
+      recentlyLimited: recentlyLimited.has(account.id),
+      retentionDays: deps.profiles.getSettings(account.profile_id).transcriptRetentionDays,
+      applies: windowsFor(adapter, sessionFamily(adapter, options.model, options.limitModel)),
+    });
+  } catch (error) {
+    console.warn(`account ${accountId}: source capacity check failed (${errorKind(error)})`);
+    return failed;
+  }
+}
+
 function folderTrustAsks(
   deps: ContinueTargetDeps,
   source: Account,

@@ -336,10 +336,12 @@ packages/daemon/test/sessions/launch-prompt.test.ts
 packages/daemon/test/sessions/migration/activity.test.ts
 packages/daemon/test/sessions/migration/auto-continue-coordinator.test.ts
 packages/daemon/test/sessions/migration/auto-continue-owner.test.ts
+packages/daemon/test/sessions/migration/auto-continue-redecision.test.ts
 packages/daemon/test/sessions/migration/auto-continue.test.ts
 packages/daemon/test/sessions/migration/carry.test.ts
 packages/daemon/test/sessions/migration/continue-capacity.test.ts
 packages/daemon/test/sessions/migration/continue-prompt.test.ts
+packages/daemon/test/sessions/migration/continue-source.test.ts
 packages/daemon/test/sessions/migration/failed-switch.test.ts
 packages/daemon/test/sessions/migration/folder-trust.test.ts
 packages/daemon/test/sessions/migration/last-turn-records.test.ts
@@ -423,3 +425,4 @@ packages/daemon/test/worktrees/worktree-prune.test.ts
 packages/daemon/test/worktrees/worktrees.test.ts
 packages/daemon/test/ws/account-switch.test.ts
 packages/daemon/test/ws/gateway-transcript.test.ts
+packages/daemon/test/ws/owner-input.test.ts

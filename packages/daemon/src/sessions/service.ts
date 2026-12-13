@@ -60,6 +60,11 @@ import { FALLBACK_REPORTED, LaunchOptionsFallback } from './migration/launch-opt
 import { SwitchWatch } from './migration/switch-watch.js';
 import type { ConversationActivityReader } from './migration/activity.js';
 import { migrateSessionAccount } from './migration/service.js';
+import {
+  continueOnSourceAccount,
+  type ContinueOnSourceOptions,
+} from './migration/continue-source.js';
+import type { OwnerActivity } from './migration/owner-activity.js';
 import { manualContinuePrompt, type LastTurnReader } from './migration/last-turn.js';
 import { SwitchHold } from './migration/switch-hold.js';
 import { checkLaunchOptions, launchFields } from './launch-options.js';
@@ -90,6 +95,11 @@ import type { PowerShellLanguageProbe } from '../pty/powershell-language.js';
 export interface SessionServiceDeps {
   /** The host platform; `process.platform` unless a test injects one. */
   platform?: NodeJS.Platform;
+  /**
+   * The owner's use of a session (K13, `owner-activity.ts`): an answer to the
+   * agent's prompt withdraws automatic continue's second decision.
+   */
+  ownerActivity?: Pick<OwnerActivity, 'answered'>;
   /** Windows only: reads a PowerShell's language mode (tests inject a stand-in). */
   powershellLanguage?: PowerShellLanguageProbe;
   storage?: StorageMonitor;
@@ -1528,6 +1538,8 @@ export class SessionService extends EventEmitter {
       continueInterrupted?: boolean;
       /** Called once when the target could not start after all (`SwitchWatch`). */
       failed?: () => void;
+      /** Called once when the switch got past its own refusals (K13, `migrateSessionAccount`). */
+      committed?: () => void;
     } = {},
   ): Promise<Session> {
     const { continueInterrupted, failed, ...switchOptions } = options;
@@ -1624,6 +1636,47 @@ export class SessionService extends EventEmitter {
             { ...switchOptions, ...(prompt === undefined ? {} : { prompt }) },
           );
         }),
+      ),
+    );
+    return this.get(id);
+  }
+
+  /**
+   * Automatic continue's second decision on the same account (K13): stops the
+   * session if its agent still runs and resumes it there with the continue
+   * message, under the same native-conversation exclusion as resume and
+   * migrate. No account changes, so this is not an account switch: no switch
+   * state, marker or watch.
+   */
+  async continueOnSource(
+    id: string,
+    authorised: () => boolean,
+    options: ContinueOnSourceOptions,
+  ): Promise<Session> {
+    await this.lifecycleAdmission.run(() =>
+      this.lifecycleMutex.run('native-conversation-switch', () =>
+        continueOnSourceAccount(
+          this.deps,
+          id,
+          authorised,
+          {
+            checkLoggedIn: (account, adapter) => this.assertLoggedIn(account, adapter),
+            prepareLaunch: (account, adapter) => this.prepareLaunch(id, account, adapter),
+            checkLaunch: (account, adapter, ref, prompt) =>
+              this.checkWindowsResume(id, account, adapter, ref, prompt),
+            kill: (sessionId, check) => this.kill(sessionId, check),
+            resume: (session, account, adapter, profile, ref, beforeLaunch, prompt) =>
+              this.resumeSpawn(session, account, adapter, profile, ref, {
+                interruptedNote: false,
+                prompt,
+                beforeLaunch,
+                beforeLegacySpawn: () => beforeLaunch(),
+              }),
+            preflight: (sessionId, state, stateReadAtMs) =>
+              this.preflights.review(sessionId, state, stateReadAtMs),
+          },
+          options,
+        ),
       ),
     );
     return this.get(id);
@@ -2185,6 +2238,8 @@ export class SessionService extends EventEmitter {
       !this.deps.runtimes?.ownerOf(id)
     )
       throw promptRefused('prompt_unsupported');
+    // The owner answered: automatic continue never types into this session now.
+    this.deps.ownerActivity?.answered(id);
     await this.deps.runtimeControls.answerPrompt(id, body.prompt_id, body.choice, authorised);
     return { sent: true };
   }

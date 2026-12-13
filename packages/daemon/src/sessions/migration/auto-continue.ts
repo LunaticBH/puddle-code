@@ -18,8 +18,24 @@ import { ApiError } from '../../http/errors.js';
 import { HostAdmission } from '../../host/lifecycle/admission.js';
 import { canContinueElsewhere } from '../notification-content.js';
 import type { NoticeEvent } from '../service.js';
+import {
+  GUARD_INTERVAL,
+  INVALID_TEMPLATE,
+  REVIEW_CHANGED_MOVE,
+  UNCHECKED,
+  blocked,
+  guardDaily,
+  noTarget,
+} from './auto-continue-text.js';
+import type { OwnerActivity } from './owner-activity.js';
+import { Redecisions, type MoveOptions } from './redecision.js';
+import type { ResetScope } from './reset-time.js';
 import { preflightInterrupts } from './service.js';
-import type { ContinueTargetOptions, ContinueTargetSelection } from './target.js';
+import type {
+  ContinueCandidate,
+  ContinueTargetOptions,
+  ContinueTargetSelection,
+} from './target.js';
 
 /**
  * The auto-continue coordinator (SPEC §5, "Auto-continue"). It reads the usage
@@ -46,6 +62,11 @@ import type { ContinueTargetOptions, ContinueTargetSelection } from './target.js
  * trust"): an account that would ask is no target, and the migration refuses
  * before it stops anything when the answer cannot reach the target after all
  * (`requireFolderTrust`).
+ *
+ * A limit refused only because no account had capacity is decided once more
+ * at the earliest known reset (K13, `redecision.ts`), on the source when it
+ * reset first. One host timer waits for the earliest due entry. It takes part
+ * in pause and close like the pass itself, and nothing polls for it.
  */
 
 /** A limit older than this is not acted on, as attention (`notifications.ts`). */
@@ -60,7 +81,24 @@ const DAY_MS = 24 * 60 * 60_000;
 const FUTURE_SKEW_MS = 60_000;
 /** How often limits that are waiting for their turn to end are looked at again. */
 const POLL_MS = 2_000;
+/** The longest delay a host timer takes. A later due time is armed again on waking. */
+const TIMER_MAX_MS = 2 ** 31 - 1;
 type Decision = 'decided' | 'waiting';
+
+/** The one host timer for the earliest due second decision, injectable for tests. */
+export interface AutoContinueTimers {
+  setTimeout(fire: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const HOST_TIMERS: AutoContinueTimers = {
+  setTimeout: (fire, ms) => {
+    const timer = setTimeout(fire, ms);
+    timer.unref();
+    return timer;
+  },
+  clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
+};
 
 export interface AutoContinueDeps {
   store: AutoContinueStore;
@@ -101,6 +139,12 @@ export interface AutoContinueDeps {
        * watch's, so the coordinator raises none.
        */
       failed: () => void;
+      /**
+       * Called once when the switch got past its own refusals, just before it
+       * stops the source or starts the target: only such a switch counts
+       * toward the 30 minute guard (K13).
+       */
+      committed: () => void;
     },
   ): Promise<unknown>;
   notice(event: NoticeEvent): void;
@@ -127,6 +171,34 @@ export interface AutoContinueDeps {
    * Absent where the launch refuses nothing more than `continuePromptRefusal`.
    */
   continueRefusal?(prompt: string, accountId: number): string | null;
+  /**
+   * When an account stops holding a session of `scope` at its limit, from the
+   * live report (`reset-time.ts`), or null when unknown (K13). Without it, and
+   * without `sourceCapacity` and `continueSession`, nothing is decided again.
+   */
+  resetTime?(accountId: number, scope: ResetScope): number | null;
+  /** The source account's capacity at the reset, by the target rule (`sourceContinueCapacity`). */
+  sourceCapacity?(accountId: number, scope: ResetScope): Promise<ContinueCandidate>;
+  /**
+   * Continues the session on its own account with the continue message
+   * (`continue-source.ts`): no switch, no account change.
+   */
+  continueSession?(
+    sessionId: string,
+    authorised: () => boolean,
+    options: {
+      expectedPreflight: string;
+      prompt?: string;
+      expectedAccount: number;
+      expectedRef: string;
+      expectedModel: AgentModel | null;
+    },
+  ): Promise<unknown>;
+  /** The owner's use of a session (`owner-activity.ts`): a later use withdraws a second decision. */
+  activity?: Pick<OwnerActivity, 'since'> & Partial<Pick<OwnerActivity, 'during'>>;
+  timers?: AutoContinueTimers;
+  /** The time zone the notice names a reset in. The host's when absent. */
+  timeZone?: string;
 }
 
 export class AutoContinue {
@@ -134,6 +206,10 @@ export class AutoContinue {
   private paused = false;
   private readonly admission = new HostAdmission();
   private timer: NodeJS.Timeout | null = null;
+  /** The one host timer for the earliest due second decision (K13). */
+  private dueTimer: unknown = null;
+  private readonly timers: AutoContinueTimers;
+  private readonly redecisions: Redecisions;
   private active: Promise<void> | null = null;
   private waiting = false;
   /** A change arrived that the current pass may not have seen. */
@@ -147,6 +223,15 @@ export class AutoContinue {
   private readonly limitModels = new Map<string, string | null>();
 
   constructor(private readonly deps: AutoContinueDeps) {
+    this.timers = deps.timers ?? HOST_TIMERS;
+    this.redecisions = new Redecisions(deps, {
+      closed: () => this.closed,
+      halted: () => this.closed || this.paused,
+      notify: (session, title, detail) => this.notify(session, title, detail),
+      templateRefusal: (template, accountId) => this.templateRefusal(template, accountId),
+      guard: (sessionId, now) => this.guard(sessionId, now),
+      move: (row, session, target, options) => this.move(row, session, target, options),
+    });
     deps.reconciler.on('changed', this.onChanged);
     this.schedule();
   }
@@ -187,11 +272,39 @@ export class AutoContinue {
         this.active = null;
         if (this.dirty) this.schedule();
         else if (this.waiting) this.schedule(this.deps.pollMs ?? POLL_MS);
+        this.arm();
       });
     return this.active;
   }
 
+  /**
+   * Arms the one host timer for the earliest second decision still ahead. A
+   * due one that waits rides the wait poll instead, so nothing spins.
+   */
+  private arm(): void {
+    if (this.dueTimer !== null) this.timers.clearTimeout(this.dueTimer);
+    this.dueTimer = null;
+    if (this.closed || this.paused) return;
+    let due: number | null;
+    try {
+      due = this.redecisions.nextDue();
+    } catch {
+      return;
+    }
+    if (due === null) return;
+    const delay = Math.min(Math.max(due - this.now(), 0), TIMER_MAX_MS);
+    this.dueTimer = this.timers.setTimeout(() => {
+      this.dueTimer = null;
+      // A pass under way looks again when it ends.
+      this.dirty = true;
+      void this.flush();
+    }, delay);
+  }
+
   private async drain(): Promise<void> {
+    // Due second decisions first: their time is the reset's, not the poll's.
+    if (await this.redecisions.drain()) this.waiting = true;
+    if (this.closed || this.paused) return;
     let pending = this.deps.store.pending(this.after);
     if (!pending.length && this.after) {
       this.after = '';
@@ -260,32 +373,18 @@ export class AutoContinue {
       this.refuse(row, session, outcome, detail, limitModel);
 
     const template = continueTemplate(settings.autoContinueTemplate);
-    if (continuePromptRefusal(template))
-      return refuse(
-        'invalid_template',
-        'The continue message starts with "-", which the agent could read as an option. Change it in Settings, Sessions.',
-      );
     // A message the launch would refuse never stops the session (a Windows host
     // whose agent starts through cmd.exe, say). No process table is read.
-    const refusal = this.deps.continueRefusal?.(template, account.id) ?? null;
-    if (refusal !== null)
-      return refuse('invalid_template', `${refusal} Change it in Settings, Sessions.`);
-    if (this.deps.store.attemptsSince(session.id, new Date(now - SWITCH_INTERVAL_MS)) > 0)
-      return refuse(
-        'guard_interval',
-        'This session already moved to another account in the last 30 minutes.',
-      );
-    if (this.deps.store.attemptsSince(session.id, new Date(now - DAY_MS)) >= SWITCHES_PER_DAY)
-      return refuse('guard_daily', `This session already moved ${SWITCHES_PER_DAY} times today.`);
+    const refusal = this.templateRefusal(template, account.id);
+    if (refusal !== null) return refuse('invalid_template', refusal);
+    const guard = this.guard(session.id, now);
+    if (guard) return refuse(guard.outcome, guard.detail);
 
     let preflight: MigrationPreflight;
     try {
       preflight = await this.deps.preflight(session.id);
     } catch {
-      return refuse(
-        'blocked',
-        'Puddle could not check for background processes, so it did not switch.',
-      );
+      return refuse('blocked', UNCHECKED);
     }
     if (preflight.busy && preflight.reason === null) return 'waiting';
     if (preflightInterrupts(preflight)) return refuse('blocked', blocked(preflight));
@@ -304,46 +403,123 @@ export class AutoContinue {
         ...(limitModel ? { limitModel } : {}),
       });
     } catch {
-      selection = { target: null, reason: 'no_eligible', candidates: [] };
+      // Capacity unknown: refused, and never decided again at a reset.
+      return refuse('no_target', noTarget('no_eligible'));
     }
-    if (!selection.target) return refuse('no_target', noTarget(selection.reason, selection.model));
+    if (!selection.target) return this.refuseForCapacity(row, session, selection, limitModel);
 
     // The session may have moved on while the checks ran (a new turn clears its limit).
     if (this.closed || this.paused) return 'waiting';
     if (!this.deps.store.isPending(row)) return 'decided';
     const target = selection.target.account_id;
     if (!this.deps.store.claim(row, 'switching', target, new Date(this.now()))) return 'decided';
-    const prompt = template.trim() ? template : undefined;
+    await this.move(row, session, target, {
+      fingerprint: preflight.fingerprint,
+      prompt: template.trim() ? template : undefined,
+      // The model selection counted, read when this decision began, not the
+      // stored one at launch: the picker may change it meanwhile (K19 review).
+      model: session.agent_model ?? null,
+      limitModel,
+      authorised: () => !this.closed,
+      quiet: false,
+    });
+    return 'decided';
+  }
+
+  /** Why the continue message cannot be sent for this account, or null. */
+  private templateRefusal(template: string, accountId: number): string | null {
+    if (continuePromptRefusal(template)) return INVALID_TEMPLATE;
+    const refusal = this.deps.continueRefusal?.(template, accountId) ?? null;
+    return refusal === null ? null : `${refusal} Change it in Settings, Sessions.`;
+  }
+
+  /**
+   * The guards on automatic switches: one that ran in the last 30 minutes (a
+   * refusal before it stopped anything does not count, K13), and the daily
+   * cap, which counts every attempt.
+   */
+  private guard(
+    sessionId: string,
+    now: number,
+  ): { outcome: AutoContinueOutcome; detail: string } | null {
+    if (this.deps.store.switchesSince(sessionId, new Date(now - SWITCH_INTERVAL_MS)) > 0)
+      return { outcome: 'guard_interval', detail: GUARD_INTERVAL };
+    if (this.deps.store.attemptsSince(sessionId, new Date(now - DAY_MS)) >= SWITCHES_PER_DAY)
+      return { outcome: 'guard_daily', detail: guardDaily(SWITCHES_PER_DAY) };
+    return null;
+  }
+
+  /**
+   * No account has capacity. When a reset could change that and its time is
+   * known, the refusal is stored with a second decision at that reset, and
+   * its notice says when Puddle tries again (K13).
+   */
+  private refuseForCapacity(
+    row: PendingAutoContinue,
+    session: Session,
+    selection: ContinueTargetSelection,
+    limitModel: string | undefined,
+  ): Decision {
+    const detail = noTarget(selection.reason, selection.model);
+    let plan: ReturnType<Redecisions['plan']>;
     try {
-      await this.deps.migrate(session.id, target, () => !this.closed, {
-        expectedPreflight: preflight.fingerprint,
-        ...(prompt !== undefined ? { prompt } : {}),
+      plan = this.redecisions.plan(row, session, selection, limitModel);
+    } catch {
+      plan = null;
+    }
+    // A limit cleared while the checks ran needs no second decision.
+    if (!plan || !this.deps.store.isPending(row))
+      return this.refuse(row, session, 'no_target', detail, limitModel);
+    const { claimed, held } = this.deps.store.claimHeld(row, plan.entry, new Date(this.now()));
+    if (claimed) {
+      const shown = held ? this.redecisions.promise(detail, plan.resetAt) : detail;
+      this.deps.explain?.(row, shown, limitModel);
+      this.notify(session, 'Auto-continue did not switch', shown);
+    }
+    return 'decided';
+  }
+
+  /** The claimed automatic switch, from the first decision or the second (K13). */
+  private async move(
+    row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>,
+    session: Session,
+    target: number,
+    options: MoveOptions,
+  ): Promise<void> {
+    try {
+      await this.deps.migrate(session.id, target, options.authorised, {
+        expectedPreflight: options.fingerprint,
+        ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
         refuseInterruption: true,
         keepPermissions: true,
         requireFolderTrust: true,
-        // The model selection counted, read when this decision began, not the
-        // stored one at launch: the picker may change it meanwhile (K19 review).
-        expectedModel: session.agent_model ?? null,
+        expectedModel: options.model,
         // Nothing is tried again: the next limit decides afresh, under the guards.
         failed: () => {
-          this.deps.explain?.(row, 'The other account ended right after it started.', limitModel);
+          this.deps.explain?.(
+            row,
+            'The other account ended right after it started.',
+            options.limitModel,
+          );
           this.deps.store.fail(row);
         },
+        committed: () => this.deps.store.ran(row),
       });
       this.deps.store.settle(row, 'switched');
     } catch (error) {
       // ApiError messages are fixed text. Anything else may hold a path or output.
       const reason =
         error instanceof ApiError && error.code === 'migration_review_changed'
-          ? 'Something started running before the switch, so nothing was stopped.'
+          ? REVIEW_CHANGED_MOVE
           : error instanceof ApiError
             ? error.message
             : 'The move failed.';
-      this.deps.explain?.(row, reason, limitModel);
+      this.deps.explain?.(row, reason, options.limitModel);
       this.deps.store.settle(row, 'failed');
+      // A second decision whose owner took over, or a daemon that stops, says nothing.
+      if (options.quiet && !options.authorised()) return;
       this.notify(this.currentOr(session), 'Auto-continue could not move the session', reason);
     }
-    return 'decided';
   }
 
   /** The model the limit named, or null: a failed or absent reader names none. */
@@ -413,6 +589,7 @@ export class AutoContinue {
     this.paused = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.arm();
     let released = false;
     return {
       drain: (timeoutMs) => hold.drain(timeoutMs),
@@ -432,6 +609,7 @@ export class AutoContinue {
     this.deps.reconciler.off('changed', this.onChanged);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.arm();
   }
 }
 
@@ -440,35 +618,3 @@ const KEPT_MODELS = 256;
 
 const key = (row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>) =>
   `${row.runtimeId}\u0000${row.limitId}`;
-
-function blocked(preflight: MigrationPreflight): string {
-  // This daemon never answers it since Windows got its table. The enum keeps it for older hosts.
-  if (preflight.reason === 'unsupported_platform')
-    return 'Puddle cannot list background processes on this platform, so it does not switch by itself.';
-  if (preflight.reason !== null)
-    return 'Puddle could not check for background processes, so it did not switch.';
-  if (preflight.busy) return 'A turn is still in progress.';
-  const count =
-    (preflight.processes ?? []).filter((entry) => entry.kind === 'process').length +
-    preflight.omitted;
-  return `${count} background ${count === 1 ? 'command is' : 'commands are'} still running. Switching would end ${count === 1 ? 'it' : 'them'}.`;
-}
-
-/** `model` names the family whose windows counted (K19), absent when every window did. */
-function noTarget(reason: ContinueTargetSelection['reason'], model?: string): string {
-  const capacity = model ? `capacity left for ${model}` : 'capacity left';
-  switch (reason) {
-    case 'not_installed':
-      return 'The agent is not installed on this host.';
-    case 'no_candidates':
-      return 'The profile has no other account of this agent.';
-    case 'no_unattended':
-      return `This session runs without permission prompts, and no other account that does is signed in with ${capacity}.`;
-    case 'no_trusted':
-      return 'Every other account would ask whether to trust this folder, and nobody is there to answer.';
-    case 'no_trusted_capacity':
-      return `No other account is signed in with ${capacity} and already trusts this folder, and nobody is there to answer its question.`;
-    default:
-      return `No other account is signed in with ${capacity}.`;
-  }
-}

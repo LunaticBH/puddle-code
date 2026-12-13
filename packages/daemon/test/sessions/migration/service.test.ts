@@ -539,6 +539,52 @@ it('checks a reviewed preflight without an owner before the legacy stop', async 
   }
 });
 
+it('says the switch ran only once the stop review passed, for the 30 minute guard (K13)', async () => {
+  const f = fixture();
+  try {
+    const committed = vi.fn(() => {
+      // Inside the stop queue, after the review: the owner is not stopped yet.
+      expect(f.operations.preflight).toHaveBeenCalledTimes(1);
+      expect(f.runtimes.get(f.binding.runtime_id)?.state).toBe('running');
+    });
+    await f.migrate({ expectedPreflight: 'a'.repeat(64), committed });
+    expect(committed).toHaveBeenCalledTimes(1);
+  } finally {
+    await f.close();
+  }
+
+  // Refused by its own review: it never ran.
+  const g = fixture();
+  try {
+    g.operations.preflight.mockResolvedValue(reviewed('b'));
+    const committed = vi.fn();
+    await expect(g.migrate({ expectedPreflight: 'a'.repeat(64), committed })).rejects.toMatchObject(
+      { code: 'migration_review_changed' },
+    );
+    expect(committed).not.toHaveBeenCalled();
+  } finally {
+    await g.close();
+  }
+
+  // Without an owner: once the review passed, before the legacy stop.
+  const h = fixture();
+  try {
+    const committed = vi.fn(() => expect(h.operations.kill).not.toHaveBeenCalled());
+    await migrateSessionAccount(
+      { ...h.deps, runtimes: undefined, runtimeControls: undefined },
+      h.session.id,
+      h.target.id,
+      () => true,
+      h.operations,
+      { expectedPreflight: 'a'.repeat(64), committed },
+    );
+    expect(committed).toHaveBeenCalledTimes(1);
+    expect(h.operations.kill).toHaveBeenCalledTimes(1);
+  } finally {
+    await h.close();
+  }
+});
+
 it('skips the preflight when no reviewed fingerprint is sent', async () => {
   const f = fixture();
   try {

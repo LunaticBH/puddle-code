@@ -110,7 +110,13 @@ import { LimitAlerts } from './sessions/migration/limit-alert.js';
 import { transcriptLastTurn } from './sessions/migration/last-turn.js';
 import { transcriptActivity } from './sessions/migration/activity.js';
 import { transcriptLimitModel } from './sessions/migration/limit-model.js';
-import { selectContinueTarget } from './sessions/migration/target.js';
+import {
+  selectContinueTarget,
+  sourceContinueCapacity,
+  type ContinueTargetDeps,
+} from './sessions/migration/target.js';
+import { OwnerActivity } from './sessions/migration/owner-activity.js';
+import { resetTimeReader } from './sessions/migration/reset-time.js';
 import { folderTrustOutlook } from './sessions/migration/folder-trust.js';
 import { RuntimeServiceCleanup } from './runtime/lifecycle/service-cleanup.js';
 import { RuntimeServiceCleanupStore } from './db/stores/runtime-service-cleanup.js';
@@ -467,7 +473,26 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimeReconciler,
       new ProgrammeTurnStore(db),
     );
+    // Automatic continue's claims and stored second decisions (K13), and the
+    // owner's use that withdraws those: typing, prompt answers, his session events.
+    const autoContinueStore = new AutoContinueStore(db);
+    const ownerActivity = new OwnerActivity({
+      redecisions: autoContinueStore.redecisions,
+      events,
+    });
+    failedStartup.push(() => ownerActivity.close());
+    profiles.onAutoContinueOff = (id) => {
+      try {
+        autoContinueStore.redecisions.cancelProfile(id, 'disabled');
+      } catch (error) {
+        // The second decision reads the setting again before it acts.
+        console.warn(
+          `auto-continue: cancel failed (${error instanceof Error ? error.name : 'unknown'})`,
+        );
+      }
+    };
     const service = new SessionService({
+      ownerActivity,
       runtimes,
       runtimeControls,
       runtimeLauncher,
@@ -783,6 +808,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       catalogue,
       theme: terminalTheme,
       transcripts: transcriptFollowers,
+      ownerInput: (id, data) => ownerActivity.input(id, data),
     });
     // Login verification lands after the login PTY exits, when no request is in
     // flight to carry it — the push is what turns the accounts UI green (15.1).
@@ -856,7 +882,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimeReconciler.settled(id) &&
       (!!runtimeConnections.get(id) ||
         !['prepared', 'running'].includes(runtimes.get(id)?.state ?? ''));
-    const autoContinueStore = new AutoContinueStore(db);
     // The usage limit alert waits while automatic continue decides that limit,
     // and then says what happened (SPEC §5, "Auto-continue").
     const limitAlerts = new LimitAlerts({
@@ -888,6 +913,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     failedStartup.push(() => runtimeNotifications.close());
     // Auto-continue (SPEC §5): moves a session at its usage limit to another account
     // of the profile, only while the profile's autoContinue setting is on.
+    const continueTargets: ContinueTargetDeps = {
+      accounts,
+      adapters,
+      profiles,
+      limits: runtimeReconciler.limits,
+      paths,
+      folderTrust: (source, target, folder) =>
+        folderTrustOutlook(
+          { paths, sessions, runtimes },
+          adapters.get(source.agent_type),
+          source,
+          target,
+          folder,
+        ),
+    };
     const autoContinue = new AutoContinue({
       store: autoContinueStore,
       sessions,
@@ -896,25 +936,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       reconciler: runtimeReconciler,
       ready: ownerSettled,
       selectTarget: (accountId, options) =>
-        selectContinueTarget(
-          {
-            accounts,
-            adapters,
-            profiles,
-            limits: runtimeReconciler.limits,
-            paths,
-            folderTrust: (source, target, folder) =>
-              folderTrustOutlook(
-                { paths, sessions, runtimes },
-                adapters.get(source.agent_type),
-                source,
-                target,
-                folder,
-              ),
-          },
-          accountId,
-          options,
-        ),
+        selectContinueTarget(continueTargets, accountId, options),
+      // A limit refused only for capacity is decided again at the reset (K13).
+      resetTime: resetTimeReader({ accounts, adapters }),
+      sourceCapacity: (accountId, scope) =>
+        sourceContinueCapacity(continueTargets, accountId, scope),
+      continueSession: (id, authorised, options) =>
+        service.continueOnSource(id, authorised, options),
+      activity: ownerActivity,
       preflight: (id) => service.migrationPreflight(id, () => true),
       migrate: (id, target, authorised, options) =>
         service.migrate(id, target, authorised, options),
@@ -1200,6 +1229,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         const shutdownClosed = shutdownAttempts.close();
         accountObservations.close();
         autoContinue.close();
+        ownerActivity.close();
         clearInterval(fetchTimer);
         updateCoordinator?.close();
         releaseChecks.close();

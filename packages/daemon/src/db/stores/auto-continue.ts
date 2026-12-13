@@ -1,5 +1,6 @@
 import type { RuntimeLimitSource } from '@puddle/shared';
 import type { Db } from '../db.js';
+import { RedecisionStore, type NewRedecision } from './auto-continue-redecisions.js';
 
 export type AutoContinueOutcome =
   | 'disabled'
@@ -13,8 +14,14 @@ export type AutoContinueOutcome =
   | 'switched'
   | 'failed';
 
-/** Outcomes that called the migration, counted by the per-session guards. */
+/** Outcomes that called the migration, counted by the daily cap. */
 const ATTEMPTED: readonly AutoContinueOutcome[] = ['switching', 'switched', 'failed'];
+/**
+ * A switch that ran, counted by the 30 minute guard (K13): one that switched,
+ * or one in progress or failed after it got past its own refusals (`ran`). A
+ * claim written before migration 058 has no `ran` and counts, as it did.
+ */
+const RAN = `(outcome = 'switched' OR (outcome IN ('switching', 'failed') AND (ran IS NULL OR ran = 1)))`;
 /** Claims older than this no longer feed any guard and are pruned. */
 const KEPT_MS = 2 * 24 * 60 * 60_000;
 /** Rows `pending` returns at most, by default. */
@@ -29,6 +36,8 @@ export interface PendingAutoContinue {
   accountId: number;
   source: RuntimeLimitSource;
   observedAt: string;
+  /** The limit's native segment, as `pending` lists it. */
+  segmentId?: string;
 }
 
 interface Row {
@@ -38,6 +47,7 @@ interface Row {
   account_id: number;
   source: RuntimeLimitSource;
   observed_at: string;
+  segment_id: string;
 }
 
 /**
@@ -62,7 +72,8 @@ const ELIGIBLE = `
     AND NOT EXISTS (SELECT 1 FROM auto_continue_attempts a
       WHERE a.runtime_id = l.runtime_id AND a.limit_id = l.limit_id)`;
 
-const COLUMNS = `l.runtime_id, l.limit_id, l.session_id, rb.account_id, l.source, l.observed_at`;
+const COLUMNS = `l.runtime_id, l.limit_id, l.session_id, rb.account_id, l.source, l.observed_at,
+  l.segment_id`;
 
 const toPending = (row: Row): PendingAutoContinue => ({
   runtimeId: row.runtime_id,
@@ -71,11 +82,17 @@ const toPending = (row: Row): PendingAutoContinue => ({
   accountId: row.account_id,
   source: row.source,
   observedAt: row.observed_at,
+  segmentId: row.segment_id,
 });
 
 /** The durable claims of the auto-continue coordinator (migration 054). */
 export class AutoContinueStore {
-  constructor(private readonly db: Db) {}
+  /** The second decisions at a reset (migration 058, K13). */
+  readonly redecisions: RedecisionStore;
+
+  constructor(private readonly db: Db) {
+    this.redecisions = new RedecisionStore(db);
+  }
 
   /** Undecided eligible limits after `after` (a runtime id), in runtime order. */
   pending(after = '', limit = PENDING_PAGE): PendingAutoContinue[] {
@@ -93,7 +110,10 @@ export class AutoContinueStore {
       .get(row.runtimeId, row.limitId);
   }
 
-  /** Records the decision once. False when the limit was already decided. */
+  /**
+   * Records the decision once. False when the limit was already decided. A
+   * switch is claimed as not yet run, until the migration marks it (`ran`).
+   */
   claim(
     row: PendingAutoContinue,
     outcome: AutoContinueOutcome,
@@ -101,15 +121,21 @@ export class AutoContinueStore {
     now = new Date(),
   ): boolean {
     return this.db.transaction(() => {
+      // A refusal whose second decision is still pending is kept: it is what
+      // that decision checks, and its limit must not read as undecided (K13).
       this.db
-        .prepare(`DELETE FROM auto_continue_attempts WHERE julianday(decided_at) < julianday(?)`)
+        .prepare(
+          `DELETE FROM auto_continue_attempts AS a WHERE julianday(a.decided_at) < julianday(?)
+          AND NOT EXISTS (SELECT 1 FROM auto_continue_redecisions r
+            WHERE r.runtime_id = a.runtime_id AND r.limit_id = a.limit_id AND r.state = 'pending')`,
+        )
         .run(new Date(now.getTime() - KEPT_MS).toISOString());
       return (
         this.db
           .prepare(
             `INSERT INTO auto_continue_attempts
-            (runtime_id, limit_id, session_id, target_account_id, outcome, decided_at)
-            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+            (runtime_id, limit_id, session_id, target_account_id, outcome, decided_at, ran)
+            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
           )
           .run(
             row.runtimeId,
@@ -118,9 +144,54 @@ export class AutoContinueStore {
             targetAccountId,
             outcome,
             now.toISOString(),
+            outcome === 'switching' ? 0 : null,
           ).changes === 1
       );
     })();
+  }
+
+  /**
+   * A refusal for capacity with its second decision (K13), in one transaction.
+   * `claimed` is false when the limit was already decided, and `held` says
+   * whether the second decision was stored (it may be refused by its bound).
+   */
+  claimHeld(
+    row: PendingAutoContinue,
+    entry: NewRedecision,
+    now = new Date(),
+  ): { claimed: boolean; held: boolean } {
+    return this.db.transaction(() => {
+      if (!this.claim(row, 'no_target', null, now)) return { claimed: false, held: false };
+      return { claimed: true, held: this.redecisions.insert(entry, now) };
+    })();
+  }
+
+  /**
+   * The second decision's switch (K13): the refusal recorded for the limit
+   * becomes the switch's claim, as not yet run. False when it is not that
+   * refusal any more.
+   */
+  reclaim(
+    row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>,
+    targetAccountId: number,
+    now = new Date(),
+  ): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE auto_continue_attempts
+          SET outcome = 'switching', target_account_id = ?, decided_at = ?, ran = 0
+          WHERE runtime_id = ? AND limit_id = ? AND outcome = 'no_target'`,
+        )
+        .run(targetAccountId, now.toISOString(), row.runtimeId, row.limitId).changes === 1
+    );
+  }
+
+  /** The claimed switch got past its own refusals: it counts toward the 30 minute guard. */
+  ran(row: Pick<PendingAutoContinue, 'runtimeId' | 'limitId'>): void {
+    this.db
+      .prepare(`UPDATE auto_continue_attempts SET ran = 1 WHERE runtime_id = ? AND limit_id = ?`)
+      .run(row.runtimeId, row.limitId);
   }
 
   /** The final outcome of a claimed switch. */
@@ -146,7 +217,18 @@ export class AutoContinueStore {
       .run(row.runtimeId, row.limitId);
   }
 
-  /** Switches the coordinator attempted for the session at or after `since`. */
+  /** Switches that ran for the session at or after `since`, for the 30 minute guard. */
+  switchesSince(sessionId: string, since: Date): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM auto_continue_attempts
+        WHERE session_id = ? AND ${RAN} AND julianday(decided_at) >= julianday(?)`,
+      )
+      .get(sessionId, since.toISOString()) as { n: number };
+    return row.n;
+  }
+
+  /** Switches the coordinator attempted for the session at or after `since`, for the daily cap. */
   attemptsSince(sessionId: string, since: Date): number {
     const placeholders = ATTEMPTED.map(() => '?').join(', ');
     const row = this.db

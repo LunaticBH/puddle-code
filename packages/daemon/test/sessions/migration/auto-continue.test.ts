@@ -16,7 +16,11 @@ import { RepoStore } from '../../../src/db/stores/repos.js';
 import { RuntimeLimitStore } from '../../../src/db/stores/runtime-limits.js';
 import { SessionStore } from '../../../src/db/stores/sessions.js';
 import { ensureHome, resolvePaths, type PuddlePaths } from '../../../src/paths.js';
-import { selectContinueTarget } from '../../../src/sessions/migration/target.js';
+import {
+  selectContinueTarget,
+  sourceContinueCapacity,
+} from '../../../src/sessions/migration/target.js';
+import { accountResetTime, resetTimeReader } from '../../../src/sessions/migration/reset-time.js';
 import { folderTrustOutlook } from '../../../src/sessions/migration/folder-trust.js';
 
 /**
@@ -904,5 +908,142 @@ describe('auto-continue target selection and the folder trust question', () => {
     const result = await selectContinueTarget(trustDeps(), source.id);
 
     expect(result.target?.account_id).toBe(fresh.id);
+  });
+});
+
+describe('the reset of a limit and the source at it (K13)', () => {
+  const DAY = 24 * 60 * MINUTE;
+  const EVERY = { model: null, limitModel: null };
+
+  it('reads the latest reset of the status line windows that hold the account', () => {
+    const p = profile();
+    const read = resetTimeReader({ accounts, adapters });
+    // An old report is still read: within a window usage only grows.
+    const one = account(p, 'one', {
+      snapshot: {
+        ageMs: 2 * 60 * MINUTE,
+        windows: {
+          five_hour: { used: 100, resetsInMs: 90 * MINUTE },
+          seven_day: { used: 40, resetsInMs: 3 * DAY },
+        },
+      },
+    });
+    const both = account(p, 'both', {
+      snapshot: {
+        ageMs: MINUTE,
+        windows: {
+          five_hour: { used: 95, resetsInMs: 90 * MINUTE },
+          seven_day: { used: 92, resetsInMs: 2 * DAY },
+        },
+      },
+    });
+    // A window that already reset holds the account no more.
+    const passed = account(p, 'passed', {
+      snapshot: {
+        ageMs: MINUTE,
+        windows: {
+          five_hour: { used: 100, resetsInMs: -MINUTE },
+          seven_day: { used: 95, resetsInMs: DAY },
+        },
+      },
+    });
+    const now = Date.now();
+    // The status line gives whole seconds.
+    const near = (value: number | null, ms: number) => {
+      expect(value).not.toBeNull();
+      expect(value!).toBeGreaterThan(now + ms - 2_000);
+      expect(value!).toBeLessThanOrEqual(now + ms + 1_000);
+    };
+    near(read(one.id, EVERY), 90 * MINUTE);
+    near(read(both.id, EVERY), 2 * DAY);
+    near(read(passed.id, EVERY), DAY);
+  });
+
+  it('knows no reset without a holding window, a report, or with one dated ahead', () => {
+    const p = profile();
+    const read = resetTimeReader({ accounts, adapters });
+    const calm = account(p, 'calm', {
+      snapshot: { ageMs: MINUTE, windows: { five_hour: { used: 89, resetsInMs: 60 * MINUTE } } },
+    });
+    const none = account(p, 'none');
+    const ahead = account(p, 'ahead', {
+      snapshot: {
+        ageMs: -5 * MINUTE,
+        windows: { five_hour: { used: 100, resetsInMs: 60 * MINUTE } },
+      },
+    });
+    expect(read(calm.id, EVERY)).toBeNull();
+    expect(read(none.id, EVERY)).toBeNull();
+    expect(read(ahead.id, EVERY)).toBeNull();
+    // An account that cannot be read knows none either.
+    expect(read(999_999, EVERY)).toBeNull();
+  });
+
+  it('counts only the windows of the session model, and a holding window without a time leaves it unknown', () => {
+    const now = Date.now();
+    const reset = (minutes: number) => new Date(now + minutes * MINUTE).toISOString();
+    const scoped = {
+      usageScopes: {
+        modelFamily: (model: string) => (model.includes('fable') ? 'fable' : 'haiku'),
+        familyLabel: (family: string) => family,
+        windowFamily: (key: string) => (key === 'week-fable' ? 'fable' : null),
+      },
+      liveRateLimits: () => ({
+        captured_at: new Date(now).toISOString(),
+        windows: [
+          { key: 'session', used_percentage: 100, resets_at: reset(30) },
+          { key: 'week-fable', used_percentage: 100, resets_at: reset(600) },
+        ],
+      }),
+    } as unknown as Parameters<typeof accountResetTime>[0];
+    const someone = {} as Account;
+    expect(accountResetTime(scoped, someone, { model: 'haiku', limitModel: null }, now)).toBe(
+      now + 30 * MINUTE,
+    );
+    expect(accountResetTime(scoped, someone, { model: 'fable', limitModel: null }, now)).toBe(
+      now + 600 * MINUTE,
+    );
+    const untimed = {
+      ...scoped,
+      liveRateLimits: () => ({
+        captured_at: new Date(now).toISOString(),
+        windows: [
+          { key: 'session', used_percentage: 100, resets_at: reset(30) },
+          { key: 'week', used_percentage: 95, resets_at: null },
+        ],
+      }),
+    } as unknown as Parameters<typeof accountResetTime>[0];
+    expect(accountResetTime(untimed, someone, EVERY, now)).toBeNull();
+  });
+
+  it('checks the source at its reset as a candidate is checked: login, usage by model, the recent limit', async () => {
+    const p = profile();
+    const freed = account(p, 'freed', { usage: ['Current session: 20% used'] });
+    const full = account(p, 'full', { usage: ['Current session: 100% used'] });
+    const recent = account(p, 'recent', { usage: ['Current session: 92% used'] });
+    recordLimit(p, recent, 30 * MINUTE);
+    const out = account(p, 'out', { loggedIn: false, usage: ['Current session: 0% used'] });
+    const fable = account(p, 'fable', {
+      usage: ['Current session: 26% used', 'Current week (Fable): 100% used'],
+    });
+
+    expect(await sourceContinueCapacity(deps(), freed.id)).toMatchObject({
+      account_id: freed.id,
+      outcome: 'eligible',
+      remaining_percentage: 80,
+    });
+    expect((await sourceContinueCapacity(deps(), full.id)).outcome).toBe('exhausted');
+    expect((await sourceContinueCapacity(deps(), recent.id)).outcome).toBe('recently_limited');
+    expect((await sourceContinueCapacity(deps(), out.id)).outcome).toBe('logged_out');
+    expect(
+      (await sourceContinueCapacity(deps(), fable.id, { model: 'fable', limitModel: null }))
+        .outcome,
+    ).toBe('exhausted');
+    expect(
+      (await sourceContinueCapacity(deps(), fable.id, { model: 'haiku', limitModel: null }))
+        .outcome,
+    ).toBe('eligible');
+    // An account that cannot be read fails closed.
+    expect((await sourceContinueCapacity(deps(), 999_999)).outcome).toBe('check_failed');
   });
 });

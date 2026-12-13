@@ -65,6 +65,12 @@ export interface WsGatewayDeps {
   theme: TerminalTheme;
   /** Live transcript followers for `subscribe-transcript` (28.47). */
   transcripts?: TranscriptHintSource;
+  /**
+   * What a viewer sent to one of a session's terminals, before it is
+   * forwarded: the owner's use, which withdraws automatic continue's second
+   * decision (K13, `owner-activity.ts`).
+   */
+  ownerInput?(sessionId: string, data: string): void;
 }
 
 interface WsEventHandlers {
@@ -407,6 +413,7 @@ export class WsGateway {
             const data =
               responder === undefined || responder === ws ? msg.data : stripDeviceReplies(msg.data);
             if (data !== '') {
+              this.deps.ownerInput?.(msg.session, data);
               if (external)
                 this.externalCommand(admission, ws, msg.session, msg.term, (view) =>
                   view.input(data),

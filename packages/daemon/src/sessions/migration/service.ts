@@ -134,14 +134,16 @@ export function preflightInterrupts(preflight: MigrationPreflight): boolean {
   );
 }
 
-const accountIdentity = (account: Account) =>
+/** What must not change about an account while a switch or a continue runs. */
+export const accountIdentity = (account: Account) =>
   JSON.stringify({
     id: account.id,
     profile: account.profile_id,
     agent: account.agent_type,
     directory: account.config_dir,
   });
-const placementIdentity = (session: Session) =>
+/** What must not change about a placement while a switch or a continue runs. */
+export const placementIdentity = (session: Session) =>
   JSON.stringify({
     project: session.project_id,
     kind: session.kind,
@@ -190,6 +192,13 @@ export async function migrateSessionAccount(
      * at every check before the source stops, and not after it.
      */
     expectedModel?: AgentModel | null;
+    /**
+     * Called once when the switch got past its own refusals: inside the stop
+     * queue after the last review, or before the stop or the launch when no
+     * owner is bound. Auto-continue counts only such switches toward its 30
+     * minute guard (K13).
+     */
+    committed?: () => void;
   } = {},
 ): Promise<void> {
   const {
@@ -199,6 +208,7 @@ export async function migrateSessionAccount(
     keepPermissions,
     requireFolderTrust,
     expectedModel,
+    committed,
   } = options;
   const platform = deps.platform ?? process.platform;
   const changed = () =>
@@ -398,11 +408,13 @@ export async function migrateSessionAccount(
       // Inside the stop queue, so nothing is stopped when the reviewed impact changed.
       await reviewPreflight(state, askedAtMs);
       check();
+      committed?.();
     });
     deps.events.record(id, 'killed');
   } else {
     await reviewPreflight(null);
     check();
+    committed?.();
     if (['starting', 'running', 'waiting_input'].includes(session.status)) {
       stopped = true;
       await operations.kill(id, authorised);

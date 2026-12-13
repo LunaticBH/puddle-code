@@ -26,6 +26,8 @@ function toProfile(r: Row): Profile {
 
 export class ProfileStore {
   onCaptureChanged?: (profileId: string) => void;
+  /** Automatic continue was turned off: its stored second decisions are cancelled (K13). */
+  onAutoContinueOff?: (profileId: string) => void;
   constructor(private readonly db: Db) {}
 
   create(input: { name: string; branch_prefix: string }): Profile {
@@ -111,6 +113,7 @@ export class ProfileStore {
       .prepare(`UPDATE profiles SET settings = ? WHERE id = ?`)
       .run(JSON.stringify(merged), id);
     if (previous.captureSessionEnv !== merged.captureSessionEnv) this.onCaptureChanged?.(id);
+    if (previous.autoContinue && !merged.autoContinue) this.onAutoContinueOff?.(id);
     return merged;
   }
 }
