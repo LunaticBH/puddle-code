@@ -373,3 +373,34 @@ it('waits for an ordered complete parse after a persistence slot becomes availab
     rmSync(f.home, { recursive: true, force: true });
   }
 });
+
+// A login's screen can show sign-in addresses (K21 review): it stays in memory.
+it('writes no snapshot for a memory-only screen and deletes an earlier one', async () => {
+  const f = fixture();
+  const dir = join(f.home, 'login-7');
+  const earlier = join(dir, 'agent.terminal.json');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(earlier, JSON.stringify({ version: 1, cols: 80, rows: 24, data: 'earlier' }));
+  try {
+    await f.store.keepInMemory('login-7', 'agent');
+    expect(readdirSync(dir)).toEqual([]);
+    f.store.resize('login-7', 'agent', 80, 24);
+    f.store.write('login-7', 'agent', 'Open https://sign-in.test/device?code=K21\r\n');
+    f.store.write('session', 'agent', 'ordinary\r\n');
+    const screen = await f.store.snapshot('login-7', 'agent');
+    expect(screen).toContain('sign-in.test');
+    expect(screen).not.toContain('earlier');
+    // Past the idle delay a normal screen is saved by now.
+    await vi.waitFor(() => expect(readFileSync(f.file, 'utf8')).toContain('ordinary'), {
+      timeout: 2500,
+    });
+    await f.store.release('login-7', 'agent');
+    // An attach after the exit reads nothing back from disk.
+    expect(await f.store.snapshot('login-7', 'agent')).toBeNull();
+    await f.store.closeAll();
+    expect(readdirSync(dir)).toEqual([]);
+  } finally {
+    await f.store.closeAll();
+    rmSync(f.home, { recursive: true, force: true });
+  }
+});

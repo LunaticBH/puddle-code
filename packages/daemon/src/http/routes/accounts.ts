@@ -376,11 +376,13 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       assertBinaryAvailable(adapter);
       const stream = `login-${account.id}`;
       if (!deps.ptys.has(stream, 'agent')) {
-        // Not recorded: login output can carry secrets and needs no replay.
+        // Neither logged nor saved: login output can carry secrets and sign-in
+        // addresses, and needs no replay after a restart.
         deps.ptys.spawn(stream, 'agent', adapter.binary, adapter.loginArgs(), {
           cwd: deps.paths.home,
           env: adapter.env(account),
           record: false,
+          persistScreen: false,
         });
       }
       // Watched for the sign-in while it runs (K21). Opening it again checks at once.

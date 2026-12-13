@@ -490,12 +490,14 @@ describe('a sign-in check that does not answer on import (K21 review)', () => {
 describe('login watch routes (K21)', () => {
   function watched() {
     const calls: string[] = [];
+    const spawned: object[] = [];
     const live = new Set<string>();
     const ptys = {
       has: (stream: string, term: string) => term === 'agent' && live.has(stream),
-      spawn: (stream: string) => {
+      spawn: (stream: string, _term: string, _file: string, _args: string[], opts: object) => {
         live.add(stream);
         calls.push(`spawn ${stream}`);
+        spawned.push(opts);
       },
       killAll: (stream: string) => calls.push(`kill ${stream}`),
       forget: (stream: string) => calls.push(`retire ${stream}`),
@@ -544,8 +546,16 @@ describe('login watch routes (K21)', () => {
       expect(made.status, await made.clone().text()).toBe(201);
       return accountSchema.parse(await made.json());
     };
-    return { calls, live, logins, send, bare, make };
+    return { calls, spawned, live, logins, send, bare, make };
   }
+
+  // A login's screen can show sign-in addresses (K21 review): no log, no snapshot.
+  it('starts the login agent with neither a log nor a saved screen', async () => {
+    const w = watched();
+    const account = await w.make('kept-off-disk');
+    expect((await w.send('POST', `/${account.id}/login`)).status).toBe(200);
+    expect(w.spawned).toEqual([expect.objectContaining({ record: false, persistScreen: false })]);
+  });
 
   it('watches a login when it opens and again when it is opened again', async () => {
     const w = watched();

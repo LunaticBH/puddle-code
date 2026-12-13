@@ -38,6 +38,18 @@ export interface PtyCwdEvent {
   cwd: string;
 }
 
+/**
+ * How a PTY starts. `record: false` keeps its output out of the log.
+ * `persistScreen: false` keeps its canonical screen in memory only, never saved
+ * to or read from disk: a login's screen can show sign-in addresses (SPEC §5).
+ */
+export interface PtySpawnOptions {
+  cwd: string;
+  env?: Record<string, string>;
+  record?: boolean;
+  persistScreen?: boolean;
+}
+
 interface Live {
   instance: string;
   proc: pty.IPty;
@@ -129,17 +141,12 @@ export class PtyManager extends EventEmitter {
           }));
   }
 
-  spawn(
-    stream: string,
-    term: string,
-    file: string,
-    args: string[],
-    opts: { cwd: string; env?: Record<string, string>; record?: boolean },
-  ): void {
+  spawn(stream: string, term: string, file: string, args: string[], opts: PtySpawnOptions): void {
     if (this.closing) throw new Error('Terminal manager is shutting down');
     if (this.preparing.has(this.key(stream, term))) throw new Error('Terminal launch is pending');
     if (this.live.has(this.key(stream, term))) throw new Error('Terminal already live');
     const size = this.sizes.get(this.key(stream, term)) ?? DEFAULT_SIZE;
+    if (opts.persistScreen === false) void this.screens.keepInMemory(stream, term);
     this.screens.resize(stream, term, size.cols, size.rows);
     this.spawnNative(stream, term, file, args, opts);
   }
@@ -150,7 +157,7 @@ export class PtyManager extends EventEmitter {
     term: string,
     file: string,
     args: string[],
-    opts: { cwd: string; env?: Record<string, string>; record?: boolean },
+    opts: PtySpawnOptions,
     size: { cols: number; rows: number },
     current: () => boolean,
   ): Promise<void> {
@@ -164,6 +171,7 @@ export class PtyManager extends EventEmitter {
     try {
       // Windows: the ConPTY helper (and an owner's roots record) first.
       if (this.conpty) await this.conpty.prepare();
+      if (opts.persistScreen === false) void this.screens.keepInMemory(stream, term);
       await this.screens.prepare(stream, term, size.cols, size.rows);
       if (this.closing || !current()) throw new Error('Terminal launch was cancelled');
       preparedSize = { ...size };
@@ -188,7 +196,7 @@ export class PtyManager extends EventEmitter {
     term: string,
     file: string,
     args: string[],
-    opts: { cwd: string; env?: Record<string, string>; record?: boolean },
+    opts: PtySpawnOptions,
   ): void {
     if (this.closing) throw new Error('Terminal manager is shutting down');
     const key = this.key(stream, term);

@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -378,5 +378,43 @@ describe('PtyManager on Windows (injected)', () => {
     const { ptys, conpty } = manager();
     await ptys.settleTeardowns(5000);
     expect(conpty.settled).toEqual([5000]);
+  });
+});
+
+// A login's screen can show sign-in addresses (K21 review): memory only.
+describe('PtyManager screens kept off the disk', () => {
+  it('saves no screen for a PTY spawned without screen persistence, plain or prepared', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'puddle-seam-screens-'));
+    const ptys = new PtyManager(logs(), undefined, stateDir, undefined, undefined, {
+      platform: 'linux',
+      conpty: new FakeConpty(),
+    });
+    try {
+      ptys.spawn('login-3', 'agent', '/bin/sh', [], {
+        cwd: '/tmp',
+        record: false,
+        persistScreen: false,
+      });
+      await ptys.spawnPrepared(
+        'login-4',
+        'agent',
+        '/bin/sh',
+        [],
+        { cwd: '/tmp', record: false, persistScreen: false },
+        { cols: 80, rows: 24 },
+        () => true,
+      );
+      ptys.spawn('session', 'agent', '/bin/sh', [], { cwd: '/tmp', record: false });
+      for (const { proc } of nodePty.spawned as Spawned[])
+        proc.emitData('https://sign-in.test\r\n');
+      await ptys.closeTerminalStates();
+      expect(readdirSync(join(stateDir, 'session'))).toEqual(['agent.terminal.json']);
+      for (const login of ['login-3', 'login-4']) {
+        const dir = join(stateDir, login);
+        expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
+      }
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 });

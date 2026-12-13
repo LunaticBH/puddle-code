@@ -72,11 +72,14 @@ interface ScreenState {
  * or a few displaced fragments. This store parses the complete live stream in
  * a headless xterm and serialises a self-contained ANSI snapshot for attach.
  * Snapshots are also written beside the logs so daemon restarts do not discard
- * the last visible screen and a bounded whole-line scrollback suffix.
+ * the last visible screen and a bounded whole-line scrollback suffix, except
+ * for screens kept in memory only (`keepInMemory`).
  */
 export class TerminalScreenStateStore {
   private readonly states = new Map<string, ScreenState>();
   private readonly gaps = new Set<string>();
+  /** Screens never read from or written to disk (`keepInMemory`). */
+  private readonly memoryOnly = new Set<string>();
   private readonly preparing = new Map<
     string,
     { cols: number; rows: number; cancelled: boolean; promise: Promise<void> }
@@ -318,6 +321,31 @@ export class TerminalScreenStateStore {
     });
   }
 
+  /**
+   * Keep one terminal's screen in memory only, from now until its stream is
+   * forgotten: no snapshot is read or written for it, and one saved earlier is
+   * deleted. A login's screen can show sign-in addresses (SPEC §5). Call it
+   * before the terminal's first resize so nothing is loaded from disk.
+   */
+  async keepInMemory(stream: string, term: string): Promise<void> {
+    const key = this.key(stream, term);
+    const file = this.file(stream, term);
+    this.memoryOnly.add(key);
+    const state = this.states.get(key);
+    if (state?.persistTimer) {
+      clearTimeout(state.persistTimer);
+      state.persistTimer = null;
+    }
+    if (!file) return;
+    // A save already under way may land first: delete after it settles.
+    await state?.saving;
+    try {
+      await unlink(file);
+    } catch (error) {
+      if (!this.isMissing(error)) console.warn('Could not delete a terminal snapshot:', error);
+    }
+  }
+
   /** Persist and release an exited PTY's in-memory buffer. */
   async release(stream: string, term: string): Promise<void> {
     const key = this.key(stream, term);
@@ -373,6 +401,7 @@ export class TerminalScreenStateStore {
     for (const [, preparation] of preparations) preparation.cancelled = true;
     await Promise.allSettled(preparations.map(([, preparation]) => preparation.promise));
     for (const key of this.gaps) if (key.startsWith(prefix)) this.gaps.delete(key);
+    for (const key of this.memoryOnly) if (key.startsWith(prefix)) this.memoryOnly.delete(key);
     for (const [key, state] of [...this.states]) {
       if (!key.startsWith(prefix)) continue;
       state.forgotten = true;
@@ -529,7 +558,7 @@ export class TerminalScreenStateStore {
 
   private schedulePersist(stream: string, term: string, state: ScreenState): void {
     if (
-      !this.stateDir ||
+      !this.file(stream, term) ||
       state.persistTimer ||
       state.saving ||
       state.unavailable ||
@@ -554,8 +583,7 @@ export class TerminalScreenStateStore {
       clearTimeout(state.persistTimer);
       state.persistTimer = null;
     }
-    const stateDir = this.stateDir;
-    if (!stateDir) {
+    if (!this.file(stream, term)) {
       await state.queue.settled;
       return;
     }
@@ -670,8 +698,10 @@ export class TerminalScreenStateStore {
     );
   }
 
+  /** Where a screen's snapshot is saved; null when it is not saved at all. */
   private file(stream: string, term: string): string | null {
-    return this.stateDir ? join(this.stateDir, stream, `${term}${STATE_SUFFIX}`) : null;
+    if (!this.stateDir || this.memoryOnly.has(this.key(stream, term))) return null;
+    return join(this.stateDir, stream, `${term}${STATE_SUFFIX}`);
   }
 
   private key(stream: string, term: string): string {
