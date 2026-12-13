@@ -41,7 +41,12 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  *   alone, observed) and keeps HOME for Git. POSIX moves HOME and names the
  *   owner's global git config by path. The real `~/.gemini` and `~/.agents`
  *   are never read or written. Auto-update is off, and inherited Google keys,
- *   Antigravity's own session variables and Claude's are taken out.
+ *   Antigravity's own session variables and Claude's are taken out. The
+ *   agent's own tools see the moved home too: one that finds its state there
+ *   (rustup, Go's module cache or npm's user config on POSIX, or on Windows
+ *   a tool that reads USERPROFILE) starts empty inside the agent. An
+ *   inherited XDG_* variable on POSIX is passed through unchanged.
+ *   Antigravity was not seen to read one.
  * - **One sign-in per computer user** (`singleAccountPerHost`): the sign-in
  *   lives in the OS credential store, shared with the Antigravity app and IDE
  *   whatever the home folder says (research, not seen live). So Puddle holds
