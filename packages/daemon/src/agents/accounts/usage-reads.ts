@@ -3,7 +3,7 @@ import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
 import type { PuddlePaths } from '../../paths.js';
-import type { AgentAdapter, AgentUsage, AgentUsageSplit } from '../adapter.js';
+import type { AgentAdapter, AgentUsage, AgentUsageSplit, UsageAttribution } from '../adapter.js';
 import { BackgroundRefresh } from '../background-refresh.js';
 import type { AdapterRegistry } from '../registry.js';
 import { errorKind } from './account-checks.js';
@@ -12,7 +12,8 @@ import { usageAttribution } from './usage-attribution.js';
 import { loadConversationRuns } from './usage-runs.js';
 
 export interface UsageReadDeps {
-  accounts: Pick<AccountStore, 'get'>;
+  /** `list` tells a scan whether the profile has another account of the agent (K18). */
+  accounts: Pick<AccountStore, 'get' | 'list'>;
   profiles: Pick<ProfileStore, 'getSettings'>;
   paths: Pick<PuddlePaths, 'profilesDir'>;
   /**
@@ -124,12 +125,16 @@ export function accountUsageReads(deps: UsageReadDeps) {
       const runs = deps.sessions;
       const pending = history.refresh(key, async () => {
         // Read inside the refresh, so the runs are as current as the files.
-        const attribution = runs
-          ? usageAttribution(
-              account.id,
-              await loadConversationRuns(runs, account.profile_id, account.agent_type),
-            )
-          : undefined;
+        let attribution: UsageAttribution | undefined;
+        if (runs) {
+          const held = await loadConversationRuns(runs, account.profile_id, account.agent_type);
+          // Read after the runs' pages, so an account added meanwhile counts.
+          const accounts = deps.accounts
+            .list(account.profile_id)
+            .filter((other) => other.agent_type === account.agent_type)
+            .map((other) => other.id);
+          attribution = usageAttribution(account.id, held, accounts);
+        }
         return (await scan(account, attribution)) ?? null;
       });
       if (pending && before.value === undefined && firstWaitMs > 0) {

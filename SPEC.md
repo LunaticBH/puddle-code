@@ -2751,24 +2751,33 @@ which never changes, and when the owner started and ended (`runtime_bindings`, w
 `runtime_segments` for the conversations native switches moved it to). A switch
 stops the source's owner before the target's starts. The rule:
 
-- A conversation that only one account's owners held counts wholly for that
-  account, as before. Other accounts skip its file without opening it.
+- A turn written while owners held its conversation (by its `timestamp`) is
+  their account's own. When owners of several accounts held it at that time,
+  they share it.
+- A turn written when no owner held its conversation is not placed and is shared:
+  one older than the conversation's first owner, written after its last or
+  between two. That covers history from before runtime owners, turns Claude
+  wrote outside Puddle and the copied turns of a fork, if the copies keep their
+  times. A turn without a readable time is the own of the one account that held
+  its conversation, and shared when several did.
 - A conversation no owner held (older than runtime owners, or never run by Puddle)
   is the account's own in its own folder, and shared when read through a link
   into the store.
-- Otherwise each turn goes by its `timestamp` to the owners holding the
-  conversation at that time. Outside every owner it goes to the ones beside it,
-  and before the first or after the last to that owner. One account owns the turn.
-  Several share it. A turn without a readable time is shared by every account
-  that held the conversation.
+- An account that never held a conversation skips its file without opening it.
+  A conversation Puddle started that never moved and copied nothing counts as
+  before, since all its turns are written while its owners hold it.
+- An account that is the only account of its agent in the profile shares
+  nothing. Every turn it reads that no other account answered is its own.
 
 `agent_usage` counts an account's own turns and `agent_usage_shared` the turns it
-shares. A shared turn counts for each account that may have written it and in no
+shares. A shared turn counts for the accounts that held its conversation, or for
+every account reading it through a link when no owner held it, and in no
 account's own totals, so no turn is ever the own of two accounts. Owners are read
 in pages of 500 with a yield to the event loop between pages, inside the existing
-background refresh, with no watcher or timer. The file cache keys each file by
-its fingerprint and its credit, so an unchanged file is read again only when its
-owners change. Subscription windows are not affected. The adapter reads the time
+background refresh, with no watcher or timer. The profile's account list is read
+after them. The file cache keys each file by its fingerprint and its credit, so
+an unchanged file is read again only when its owners or the profile's other
+accounts change. Subscription windows are not affected. The adapter reads the time
 (`usageStats(account, attribution)`). The rule itself is provider-neutral, in
 `agents/accounts/usage-attribution.ts`. The profile popover appends the shared
 count to the account's token line ("· 5 shared") on the same reserved line, and its

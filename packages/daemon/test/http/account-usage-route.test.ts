@@ -498,7 +498,7 @@ describe("an account's first usage read", () => {
   function reads() {
     const time = clock();
     return accountUsageReads({
-      accounts: { get: () => account },
+      accounts: { get: () => account, list: () => [account] },
       profiles: { getSettings: () => profileSettingsSchema.parse({}) },
       paths: { profilesDir: '/nowhere' },
       now: time.now,

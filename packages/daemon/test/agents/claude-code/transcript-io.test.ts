@@ -213,8 +213,9 @@ it.each([
 it('awaits asynchronous usage at the actual account HTTP boundary', async () => {
   const f = await fixture();
   await writeFile(f.file, row(12));
+  const account = { id: 1, agent_type: 'claude-code', logged_in: false };
   const routes = accountRoutes({
-    accounts: { get: () => ({ id: 1, agent_type: 'claude-code', logged_in: false }) },
+    accounts: { get: () => account, list: () => [account] },
     adapters: { get: () => ({ usageStats: () => claudeUsage(f.home) }) },
     sessions: {
       usageForAccount: () => ({
