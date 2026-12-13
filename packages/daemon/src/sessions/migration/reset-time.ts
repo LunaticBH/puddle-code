@@ -1,6 +1,6 @@
 import type { Account } from '@puddle/shared';
 import type { AgentAdapter } from '../../agents/adapter.js';
-import { sessionFamily, windowsFor } from '../../agents/accounts/account-checks.js';
+import { modelFamilyOf, sessionFamily, windowsFor } from '../../agents/accounts/account-checks.js';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { AdapterRegistry } from '../../agents/registry.js';
 import { RECENT_LIMIT_MAX_USED } from './target.js';
@@ -18,6 +18,11 @@ import { RECENT_LIMIT_MAX_USED } from './target.js';
  * reset time, or one that cannot be read, leaves the reset unknown. A report
  * dated in the future is distrusted. An older one is still read: within a
  * window usage only grows, and the time it resets does not move.
+ *
+ * A limit whose text named a model the adapter places (K19) is held by that
+ * model's window. A report that carries no window of that model, as Claude's
+ * status line never does, knows no reset for it, whatever its other windows
+ * read (K13 review).
  */
 
 const FUTURE_SKEW_MS = 60_000;
@@ -39,6 +44,15 @@ export function accountResetTime(
   if (!report) return null;
   const captured = Date.parse(report.captured_at);
   if (!Number.isFinite(captured) || captured > now + FUTURE_SKEW_MS) return null;
+  // A limit of one model is held by that model's window. Claude's status line
+  // carries none, so the account's windows would give a reset that leaves the
+  // model held: unknown then (K13 review).
+  const limited = modelFamilyOf(adapter, scope.limitModel);
+  if (
+    limited !== null &&
+    !report.windows.some((window) => familyOf(adapter, window.key) === limited)
+  )
+    return null;
   const applies = windowsFor(adapter, sessionFamily(adapter, scope.model, scope.limitModel));
   let latest: number | null = null;
   for (const window of report.windows) {
@@ -51,6 +65,15 @@ export function accountResetTime(
     latest = latest === null ? resets : Math.max(latest, resets);
   }
   return latest;
+}
+
+/** The family one live window holds, or null for every model or when the adapter fails. */
+function familyOf(adapter: Pick<AgentAdapter, 'usageScopes'>, key: string): string | null {
+  try {
+    return adapter.usageScopes?.windowFamily(key) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export interface ResetReaderDeps {

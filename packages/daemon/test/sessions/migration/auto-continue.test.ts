@@ -1019,6 +1019,26 @@ describe('the reset of a limit and the source at it (K13)', () => {
       }),
     } as unknown as Parameters<typeof accountResetTime>[0];
     expect(accountResetTime(untimed, someone, EVERY, now)).toBeNull();
+    // A limit of one model is held by its window, which this report carries.
+    expect(accountResetTime(scoped, someone, { model: 'fable', limitModel: 'fable' }, now)).toBe(
+      now + 600 * MINUTE,
+    );
+  });
+
+  it('knows no reset for a limit of one model whose window the status line does not carry (K13 review)', () => {
+    const p = profile();
+    const read = resetTimeReader({ accounts, adapters });
+    // Claude's status line holds only the whole account's windows.
+    const busy = account(p, 'busy', {
+      snapshot: { ageMs: MINUTE, windows: { five_hour: { used: 95, resetsInMs: 90 * MINUTE } } },
+    });
+    expect(read(busy.id, { model: 'fable', limitModel: 'Fable' })).toBeNull();
+    expect(read(busy.id, { model: null, limitModel: 'Fable' })).toBeNull();
+    expect(read(busy.id, { model: 'haiku', limitModel: 'Fable' })).toBeNull();
+    // A limit that names no model is the account's: its window's reset counts.
+    const reset = read(busy.id, { model: 'fable', limitModel: null });
+    expect(reset).not.toBeNull();
+    expect(reset!).toBeGreaterThan(Date.now() + 88 * MINUTE);
   });
 
   it('checks the source at its reset as a candidate is checked: login, usage by model, the recent limit', async () => {
