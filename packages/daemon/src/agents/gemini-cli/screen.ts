@@ -14,3 +14,14 @@ export const GEMINI_COMPOSER: readonly RegExp[] = [
   /Press 'Esc' for NORMAL mode\./,
   /Press 'i' for INSERT mode\./,
 ];
+/**
+ * Dialog titles drawn in place of the composer, each waiting for the user:
+ * the folder trust question, the auth picker and the API key entry
+ * (interactiveCli:5938, :15481 and :15666). A session in a folder Gemini does
+ * not trust yet opens on the first. The login verdict does not use them.
+ */
+export const GEMINI_DIALOGS: readonly RegExp[] = [
+  /Do you trust the files in this folder\?/,
+  /How would you like to authenticate for this project\?/,
+  /Enter Gemini API Key/,
+];

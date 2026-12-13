@@ -86,6 +86,52 @@ describe('gemini-cli status, 0.73.0', () => {
     }
   });
 
+  // K22 review: the trust and auth dialogs replace the composer, so a session
+  // that opens on one would otherwise read as working until the user answered.
+  // Titles from interactiveCli-4RVOVUZV.js:5938, :15481 and :15666.
+  it('reads the trust, auth and API key dialogs as waiting for the user', async () => {
+    for (const dialog of [
+      [
+        '╭──────────────────────────────────────────────────────────────╮',
+        '│ Do you trust the files in this folder?                       │',
+        '│ ● 1. Trust folder (project)                                  │',
+        '│   2. Trust parent folder (src)                               │',
+        "│   3. Don't trust                                             │",
+        '╰──────────────────────────────────────────────────────────────╯',
+      ],
+      [
+        '╭──────────────────────────────────────────────────────────────╮',
+        '│ Get started                                                  │',
+        '│ How would you like to authenticate for this project?         │',
+        '│ ● 1. Sign in with Google                                     │',
+        '│   2. Use Gemini API Key                                      │',
+        '│   3. Vertex AI                                               │',
+        '╰──────────────────────────────────────────────────────────────╯',
+      ],
+      [
+        '╭──────────────────────────────────────────────────────────────╮',
+        '│ Enter Gemini API Key                                         │',
+        '│ >                                                            │',
+        '╰──────────────────────────────────────────────────────────────╯',
+      ],
+    ]) {
+      const { detector, statuses, busy } = detect(() =>
+        ['', ' Gemini CLI v0.73.0', '', ...dialog, ''].join('\n'),
+      );
+      detector.feed('frame');
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(statuses, dialog[1]).toEqual(['running', 'waiting_input']);
+      expect(busy).toEqual([]);
+      detector.dispose();
+      vi.useRealTimers();
+    }
+    const { waitingInput } = geminiCli.statusPatterns;
+    expect(waitingInput.some((re) => re.test('Do you trust the files in this folder?'))).toBe(true);
+    expect(
+      waitingInput.some((re) => re.test('How would you like to authenticate for this project?')),
+    ).toBe(true);
+  });
+
   it('never counts the busy text as waiting in the output stream', () => {
     vi.useFakeTimers();
     const statuses: string[] = [];

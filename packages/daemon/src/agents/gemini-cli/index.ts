@@ -3,7 +3,7 @@ import { prepareGeminiHeadless } from './headless.js';
 import { geminiRuntimeAssets } from './runtime-assets.js';
 import { geminiHistory, isGeminiChatFile } from './history.js';
 import { GEMINI_UNSET_ENV, geminiAccountEnv } from './account-env.js';
-import { GEMINI_BUSY, GEMINI_COMPOSER, GEMINI_CONFIRMATION } from './screen.js';
+import { GEMINI_BUSY, GEMINI_COMPOSER, GEMINI_CONFIRMATION, GEMINI_DIALOGS } from './screen.js';
 import {
   GEMINI_LOGIN_FOLDER,
   GEMINI_LOGIN_HINT,
@@ -254,17 +254,18 @@ export const geminiCli: AgentAdapter = {
    * LoadingIndicator and the composer), not yet seen in a signed-in PTY. The
    * busy marker `(esc to cancel, 4s)` (`1m 5s` past a minute) is drawn only
    * while the model responds. A confirmation shows "Waiting for user
-   * confirmation..." without it, and needs the user, so it is waiting. The
+   * confirmation..." without it, and needs the user, so it is waiting, as is
+   * a trust, auth or API key dialog drawn in the composer's place. The
    * composer, with its placeholder, stays drawn while Gemini responds, so the
    * rendered screen decides busy first. The stream patterns serve owners with
    * no screen: the busy text is never a waiting match.
    */
   statusPatterns: {
     screen: {
-      waitingInput: [GEMINI_CONFIRMATION, ...GEMINI_COMPOSER],
+      waitingInput: [GEMINI_CONFIRMATION, ...GEMINI_DIALOGS, ...GEMINI_COMPOSER],
       busy: [GEMINI_BUSY],
     },
-    waitingInput: [GEMINI_CONFIRMATION, ...GEMINI_COMPOSER],
+    waitingInput: [GEMINI_CONFIRMATION, ...GEMINI_DIALOGS, ...GEMINI_COMPOSER],
     busy: [GEMINI_BUSY],
   },
 };
