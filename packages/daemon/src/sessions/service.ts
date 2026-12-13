@@ -2335,8 +2335,10 @@ export class SessionService extends EventEmitter {
       account.config_dir,
     ]);
     this.assertLegacyRuntime(sessionId);
-    // K22: a new conversation in place of the stored one, written once every
+    // K22: a fresh conversation in place of the stored one, written once every
     // check that can refuse has passed, just before intent or the legacy spawn.
+    // Its stored-ref check runs before the caller's own step there, which may
+    // consume a kept continue message, so a refusal leaves the message kept.
     const replacesRef =
       launchOpts?.nativeSessionId !== undefined && resumeRef === undefined
         ? (this.deps.sessions.get(sessionId).agent_session_ref ?? undefined)
@@ -2346,7 +2348,11 @@ export class SessionService extends EventEmitter {
         ? undefined
         : async () => {
             const ref = await adapter.resolveSessionRef(launchOpts!, account);
-            return () => this.restartConversation(sessionId, ref, replacesRef);
+            return (before?: () => void) => () => {
+              this.assertStoredRef(sessionId, replacesRef);
+              before?.();
+              this.restartConversation(sessionId, ref, replacesRef);
+            };
           };
     if (this.launchBackend.kind === 'independent') {
       try {
@@ -2367,13 +2373,7 @@ export class SessionService extends EventEmitter {
         if (initialRef !== undefined && replacesRef === undefined)
           this.deps.sessions.setAgentSessionRef(sessionId, initialRef);
         const replace = restart ? await restart() : undefined;
-        const intent =
-          replace === undefined
-            ? beforeIntent
-            : () => {
-                beforeIntent?.();
-                replace();
-              };
+        const intent = replace === undefined ? beforeIntent : replace(beforeIntent);
         await this.launchBackend.launcher.launch(
           sessionId,
           () => ({
@@ -2437,12 +2437,7 @@ export class SessionService extends EventEmitter {
       initial,
       launchOpts,
       resumeRef,
-      replace === undefined
-        ? beforeLegacySpawn
-        : () => {
-            beforeLegacySpawn?.();
-            replace();
-          },
+      replace === undefined ? beforeLegacySpawn : replace(beforeLegacySpawn),
     );
   }
 
@@ -2487,17 +2482,22 @@ export class SessionService extends EventEmitter {
    * (nothing was saved under it), and a new ref the `unstarted` (`empty`) one.
    */
   private restartConversation(sessionId: string, ref: string, previous: string): void {
-    if (this.deps.sessions.get(sessionId).agent_session_ref !== previous)
-      throw ApiError.conflict(
-        'conversation_changed',
-        'The native conversation changed before resume',
-      );
+    this.assertStoredRef(sessionId, previous);
     this.deps.sessions.setAgentSessionRef(sessionId, ref);
     this.deps.events.record(sessionId, 'session_ref_restarted', {
       ref,
       previous_ref: previous,
       reason: ref === previous ? 'absent' : 'unstarted',
     });
+  }
+
+  /** K22: refuses a fresh launch when the placement's ref changed since the Resume chose it. */
+  private assertStoredRef(sessionId: string, expected: string): void {
+    if (this.deps.sessions.get(sessionId).agent_session_ref !== expected)
+      throw ApiError.conflict(
+        'conversation_changed',
+        'The native conversation changed before resume',
+      );
   }
 
   setSignalPort(port: number): void {

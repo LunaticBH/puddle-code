@@ -47,11 +47,14 @@ function setup(
   // As the real launcher: its guard and the check before intent, then intent.
   // `failAfterIntent` fails that launch call after its intent, as memory
   // admission, the supervisor or the owner can.
+  // `hooks.beforeIntent` runs between the launcher's checks and the intent.
   let launches = 0;
+  const hooks: { beforeIntent?: () => void } = {};
   const launch = vi.fn<RuntimeLauncher['launch']>(async (_session, _command, opts = {}) => {
     const call = launches++;
     opts.beforeLaunch?.({} as Parameters<NonNullable<typeof opts.beforeLaunch>>[0]);
     if (refuseLaunch) throw new Error('refused before intent');
+    hooks.beforeIntent?.();
     opts.beforeIntent?.();
     if (call === failAfterIntent)
       throw new ApiError(503, 'runtime_memory_unavailable', 'Host memory admission is unavailable');
@@ -80,7 +83,7 @@ function setup(
     writeFileSync(join(f.stores.accounts.get(f.ids.account).config_dir, 'conv-old-ref'), '');
     return session;
   };
-  return { f, launch, calls, unstarted, options: options_, create, freshRefsSupported };
+  return { f, launch, calls, unstarted, hooks, options: options_, create, freshRefsSupported };
 }
 
 describe('resume of a conversation that was never prompted (K22)', () => {
@@ -172,6 +175,24 @@ describe('resume of a conversation that was never prompted (K22)', () => {
     expect(options(2).provider).toMatchObject({ initial_ref: fresh });
     expect(options(2).provider!.resume_ref).toBeUndefined();
     expect(f.service.get(session.id).agent_session_ref).toBe(fresh);
+  });
+
+  // The ref is checked again just before intent. A change refuses the
+  // launch, and the user's kept message must still be there for the next Resume.
+  it('keeps a kept continue message when the stored ref changed before intent', async () => {
+    const { f, unstarted, hooks, create } = setup();
+    const session = await create();
+    unstarted.set('old-ref', 'empty');
+    f.stores.sessions.keepContinue(session.id, 'Carry on');
+    hooks.beforeIntent = () => f.stores.sessions.setAgentSessionRef(session.id, 'changed-ref');
+    await expect(f.service.resume(session.id, { continuePending: true })).rejects.toMatchObject({
+      code: 'conversation_changed',
+    });
+    expect(f.stores.sessions.pendingContinue(session.id)).toBe('Carry on');
+    expect(f.service.get(session.id).agent_session_ref).toBe('changed-ref');
+    expect(f.stores.events.list(session.id).map((event) => event.type)).not.toContain(
+      'session_ref_restarted',
+    );
   });
 
   it('resumes a conversation with something in it by its ref, as before', async () => {
