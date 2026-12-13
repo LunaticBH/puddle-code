@@ -22,3 +22,15 @@ describe('account import on the agent list (K22, 28.74)', () => {
       ).toBe(false);
   });
 });
+
+describe('the one-account rule on the agent list (K23, 28.75)', () => {
+  it('carries the adapter note, and keeps older replies readable', () => {
+    expect(agentTypeSchema.parse(agent)).not.toHaveProperty('single_account');
+    const note = 'One sign-in for this computer user.';
+    expect(agentTypeSchema.parse({ ...agent, single_account: { note } }).single_account).toEqual({
+      note,
+    });
+    for (const bad of [{}, { note: '' }, { note: 'x'.repeat(401) }, { note: 'a\nb' }])
+      expect(agentTypeSchema.safeParse({ ...agent, single_account: bad }).success).toBe(false);
+  });
+});

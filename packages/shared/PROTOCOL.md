@@ -74,6 +74,16 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.75** (K23) adds an optional `single_account` object to each agent of
+`GET /api/agents`, `{note}`, sent only for an agent that keeps one sign-in for the whole computer
+user outside its config dir. The note is the adapter's own sentence, 1 to 400 characters without
+control characters. A host holds at most one account of such an agent across every profile, and
+`POST /api/accounts` refuses another with 409 `single_account`, the note as its message, before it
+writes anything. The add-account dialog of a browser talking to a 28.75 host shows the note before
+the name field. The agent object is not strict, so an older browser ignores the field, and the
+host refuses the second account all the same. Remote leases read it like the rest of the list. No
+runtime, database or remote-framing version changes.
+
 Application **28.74** (K22) adds an optional `account_import` object to each agent of
 `GET /api/agents`. A daemon sends it only for an agent whose accounts can be made by copying an
 existing config directory in (`import_dir` on `POST /api/accounts`), with an optional `example`

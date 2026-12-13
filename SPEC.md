@@ -2886,6 +2886,8 @@ An account's answers are cleared by any exit of its login terminal (`AccountObse
 
 From 28.74 (K22) it also sends `account_import` for an agent with `importConfigDir`, carrying the adapter's `importExample` as `example` when it has one (Claude Code: `~/.claude`). The add-account dialog offers the optional existing-folder field, and the sentence about copying an account in, only for such an agent, with that example as its placeholder (`features/accounts/account-import.ts`). A 28.74 host that omits the object for an agent means it imports nothing, so a Gemini CLI, Codex or OpenCode account is offered no folder. An older host omits it for every agent, so the dialog keeps the field there without an example, and the host refuses an import it cannot do.
 
+From 28.75 (K23) it also sends `single_account: {note}` for an agent whose adapter declares `singleAccountPerHost`: one that keeps its sign-in for the whole computer user outside its config dir, so a second account could only drive the same sign-in under another name. The host holds at most one account of such an agent across every profile. `POST /api/accounts` refuses another with 409 `single_account` and the note as its message, before any filesystem change and again in the same tick as the insert, so a request that waited meanwhile cannot slip a second one in (`agents/accounts/single-account.ts`). Removing that account makes room for a new one. The add-account dialog shows the note in its description before the name field. The rule is adapter metadata: the core names no agent.
+
 ### Continuing work across accounts and agents
 
 Two tiers, surfaced as one "Continue on…" action in the session menu (and offered proactively when `limitReached` fires, or taken automatically by auto-continue — see below):
@@ -3073,7 +3075,9 @@ Agents     GET  /api/agents                  # registered adapters: id, display 
                                              # plus `binary` and `available` (is that executable on the daemon's PATH)
                                              # 28.53: optional `launch_options` {models: [{value, label}], efforts} (§5 Model and effort)
                                              # 28.74: optional `account_import` {example?}, only for an agent whose accounts can import a config dir
+                                             # 28.75: optional `single_account` {note}, for an agent with one sign-in per computer user
 Accounts   GET  /api/accounts?profile=…      POST /api/accounts {profile_id, agent_type, label, skip_permissions_default?, import_dir?}   # import_dir: copy a pre-existing config dir (§2)
+                # 28.75: a second account of an agent with `single_account`, in any profile → 409 single_account (§5)
            PATCH /api/accounts/:id {label?, skip_permissions_default?}   # rename (label only; config dir stays put) + §11 gate opt-in
                 # Windows daemons (28.60): a label Windows cannot store as a folder → 400 invalid_name, and one differing from another label
                 # of the same agent and profile only in case → 409 account_exists.

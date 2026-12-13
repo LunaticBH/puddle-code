@@ -36,3 +36,21 @@ it('names the import example of an agent that imports, and nothing for one that 
   // The fake adapter imports but names no usual folder.
   expect(agents.find((agent) => agent.id === 'fake')!.account_import).toEqual({});
 });
+
+/**
+ * K23 (28.75): an agent that keeps one sign-in for the computer user says so
+ * before the owner names an account, in its adapter's own words. Agents that
+ * take several accounts send nothing.
+ */
+it('names the one-account rule of an agent that has it, and nothing for one that does not', async () => {
+  const note = 'This agent keeps one sign-in for this computer user.';
+  const routes = agentRoutes({
+    adapters: new AdapterRegistry([
+      claudeCode,
+      { ...fakeAdapter({ id: 'single' }), singleAccountPerHost: { note } },
+    ]),
+  });
+  const agents = agentTypeSchema.array().parse(await (await routes.request('/')).json());
+  expect(agents.find((agent) => agent.id === 'single')!.single_account).toEqual({ note });
+  expect(agents.find((agent) => agent.id === claudeCode.id)).not.toHaveProperty('single_account');
+});

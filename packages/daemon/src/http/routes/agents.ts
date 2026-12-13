@@ -29,6 +29,10 @@ export function agentRoutes(deps: { adapters: AdapterRegistry }): Hono {
                 adapter.importExample === undefined ? {} : { example: adapter.importExample },
             }
           : {}),
+        // One sign-in for the computer user, said before an account is named (28.75, K23).
+        ...(adapter.singleAccountPerHost
+          ? { single_account: { note: adapter.singleAccountPerHost.note } }
+          : {}),
       })),
     ),
   );

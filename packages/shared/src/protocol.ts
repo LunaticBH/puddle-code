@@ -447,7 +447,10 @@
 // `POST /api/accounts/:id/login/close` and `POST /api/accounts/verify`.
 // 28.74: optional `account_import` {example?} on `GET /api/agents`, sent only for an agent whose
 // accounts can be copied from an existing config directory.
-export const PROTOCOL_VERSION = { major: 28, minor: 74 } as const;
+// 28.75: optional `single_account` {note} on `GET /api/agents` for an agent that keeps one
+// sign-in for the computer user. `POST /api/accounts` refuses a second account of such an agent,
+// in any profile, with 409 `single_account`.
+export const PROTOCOL_VERSION = { major: 28, minor: 75 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

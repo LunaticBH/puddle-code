@@ -18,6 +18,7 @@ import { trustedLoginAnswer } from '../../agents/accounts/login-outcome.js';
 import type { AccountObservations } from '../../agents/accounts/observations.js';
 import { ForeignPathError } from '../../agents/accounts/owned-dir.js';
 import { applyRetentionFloor } from '../../agents/accounts/retention.js';
+import { assertSingleAccountFree } from '../../agents/accounts/single-account.js';
 import type { ProfileSharedConfig } from '../../agents/accounts/shared-config.js';
 import { accountUsageReads } from '../../agents/accounts/usage-reads.js';
 import type { AgentAdapter } from '../../agents/adapter.js';
@@ -213,6 +214,8 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       // A duplicate label is refused before any filesystem change: its
       // derived directory is the existing account's, login and all.
       deps.accounts.assertLabelAvailable(profile.id, body.agent_type, body.label);
+      // One sign-in for the computer user: refused before any filesystem change (K23).
+      assertSingleAccountFree(deps.accounts, adapter);
       assertAccountLabelFits(body.label, () =>
         siblingLabels(deps.accounts, profile.id, body.agent_type),
       );
@@ -265,6 +268,9 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
             { config_dir: configDir },
             transcriptRetentionDays,
           );
+          // Again in the same tick as the insert: another request may have
+          // made one while this one waited above (K23).
+          assertSingleAccountFree(deps.accounts, adapter);
           account = deps.accounts.create({
             profile_id: body.profile_id,
             agent_type: body.agent_type,

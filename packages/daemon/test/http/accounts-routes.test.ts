@@ -490,6 +490,102 @@ describe('a sign-in check that does not answer on import (K21 review)', () => {
   });
 });
 
+describe('one account per computer user (K23)', () => {
+  const NOTE = 'This agent keeps one sign-in for this computer user.';
+
+  function singleApp(adapter: AgentAdapter) {
+    const routes = new Hono();
+    routes.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json({ error: { code: err.code, message: err.message } }, err.status as 409)
+        : c.json({ error: { code: 'internal', message: String(err) } }, 500),
+    );
+    routes.route(
+      '/api/accounts',
+      accountRoutes({
+        ...fx.stores,
+        ...fx,
+        catalogue: {
+          reconcileWatchers: () => {},
+          refreshProject: () => {},
+        } as unknown as ConversationCatalogue,
+        adapters: new AdapterRegistry([adapter, fakeAdapter()]),
+      }),
+    );
+    return {
+      create: (profileId: string, label: string, agent = adapter.id) =>
+        routes.request('/api/accounts', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ profile_id: profileId, agent_type: agent, label }),
+        }),
+      remove: (id: number) => routes.request(`/api/accounts/${id}`, { method: 'DELETE' }),
+    };
+  }
+
+  function single(id: string, extra: Partial<AgentAdapter> = {}): AgentAdapter {
+    return { ...fakeAdapter({ id }), singleAccountPerHost: { note: NOTE }, ...extra };
+  }
+
+  const ofAgent = (id: string) => fx.stores.accounts.list().filter((a) => a.agent_type === id);
+
+  it('refuses a second account in another profile before touching the filesystem', async () => {
+    const app = singleApp(single('single-a'));
+    const other = fx.stores.profiles.create({ name: 'K23 other', branch_prefix: 'k23-other' });
+    const first = await app.create(fx.ids.profile, 'mine');
+    expect(first.status).toBe(201);
+    const second = await app.create(other.id, 'theirs');
+    expect(second.status).toBe(409);
+    expect(await second.json()).toEqual({ error: { code: 'single_account', message: NOTE } });
+    // Nor a second one in the same profile, under another name.
+    const again = await app.create(fx.ids.profile, 'another');
+    expect(again.status).toBe(409);
+    expect(ofAgent('single-a').map((a) => a.label)).toEqual(['mine']);
+    expect(existsSync(fx.paths.accountConfigDir(other.id, 'single-a', 'theirs'))).toBe(false);
+    expect(existsSync(fx.paths.accountConfigDir(fx.ids.profile, 'single-a', 'another'))).toBe(
+      false,
+    );
+    // Other agents keep as many accounts as they like.
+    expect((await app.create(fx.ids.profile, 'fake-one', 'fake')).status).toBe(201);
+    expect((await app.create(other.id, 'fake-two', 'fake')).status).toBe(201);
+  });
+
+  it('refuses an account that another request created while this one prepared its folder', async () => {
+    const other = fx.stores.profiles.create({ name: 'K23 race', branch_prefix: 'k23-race' });
+    let competing = false;
+    const adapter = single('single-b', {
+      prepareConfigDir: () => {
+        if (competing) return;
+        competing = true;
+        // What a concurrent request in another profile would have committed by now.
+        fx.stores.accounts.create({
+          profile_id: other.id,
+          agent_type: 'single-b',
+          label: 'first',
+          config_dir: mkdtempSync(join(tmpdir(), 'puddle-k23-race-')),
+          skip_permissions_default: false,
+        });
+      },
+    });
+    const response = await singleApp(adapter).create(fx.ids.profile, 'late');
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe(
+      'single_account',
+    );
+    expect(ofAgent('single-b').map((a) => a.label)).toEqual(['first']);
+    // Its own folder, made by this request, is removed again.
+    expect(existsSync(fx.paths.accountConfigDir(fx.ids.profile, 'single-b', 'late'))).toBe(false);
+  });
+
+  it('takes a new account once the one there was is removed', async () => {
+    const app = singleApp(single('single-c'));
+    const first = accountSchema.parse(await (await app.create(fx.ids.profile, 'one')).json());
+    expect((await app.remove(first.id)).status).toBe(204);
+    expect((await app.create(fx.ids.profile, 'two')).status).toBe(201);
+    expect(ofAgent('single-c').map((a) => a.label)).toEqual(['two']);
+  });
+});
+
 describe('login watch routes (K21)', () => {
   function watched(adapter?: AgentAdapter) {
     const calls: string[] = [];

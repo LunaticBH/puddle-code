@@ -658,6 +658,16 @@ export interface AgentAdapter {
    */
   importExample?: string;
   /**
+   * Present when the agent keeps one sign-in for the whole computer user
+   * outside its config dir (K23: Antigravity keeps it in the OS credential
+   * store, shared with its desktop app). The host then holds at most one
+   * account of this agent across every profile: `POST /api/accounts` refuses
+   * another with 409 `single_account` and this note, and `GET /api/agents`
+   * sends the note so the add dialog says it before the owner names one
+   * (28.75). One line of plain words, no control characters.
+   */
+  singleAccountPerHost?: { readonly note: string };
+  /**
    * Asks the agent whether the account is currently authenticated (e.g. after
    * an import, where credentials may be keychain-bound and not travel with
    * the copied files). Never surfaces credential material — a boolean only.

@@ -47,5 +47,21 @@ export const agentTypeSchema = z.object({
         .optional(),
     })
     .optional(),
+  /**
+   * Present when the agent keeps one sign-in for the whole computer user, so
+   * the host holds at most one account of it across every profile (28.75,
+   * K23). `note` is the adapter's own sentence, which the add dialog shows
+   * before an account is named. A second account is refused with 409
+   * `single_account` either way. Older hosts omit it.
+   */
+  single_account: z
+    .object({
+      note: z
+        .string()
+        .min(1)
+        .max(400)
+        .regex(/^\P{Cc}+$/u),
+    })
+    .optional(),
 });
 export type AgentType = z.infer<typeof agentTypeSchema>;
