@@ -115,9 +115,10 @@ describe('chat markers', () => {
 /**
  * K17: after an automatic switch the marker read "Moved from a to b" for
  * about 5 s, then "Continued on b" once the continue message reached the
- * transcript. A switch's event carries its message's digest from the start,
- * so its marker's text is final at first paint, and folding the message in
- * only adds the tooltip.
+ * transcript. The K17 review: wording the line from the event's digest only
+ * moved the change, since a failed switch (K4) drops the digest from the same
+ * event afterwards. The line now says only what no later event revokes, the
+ * move, and folding the message in only adds the tooltip.
  */
 describe('the account marker at first paint', () => {
   const PROMPT = 'Continue.';
@@ -141,7 +142,7 @@ describe('the account marker at first paint', () => {
     return { ...markerView(item)!, line: secondaryLine(item) };
   };
 
-  it('reads "Continued on" from its first paint when the switch sent a message', () => {
+  it('reads "Moved" from its first paint when the switch sent a message', () => {
     // Each render the chat makes as the move happens live, then a reload.
     const renders = [
       marker(before, [move()]),
@@ -149,8 +150,8 @@ describe('the account marker at first paint', () => {
       marker([...before, message, reply], [move()]),
     ];
     for (const view of renders) {
-      expect(view.text).toBe('Continued on Home');
-      expect(view.line).toBe('Continued on Home');
+      expect(view.text).toBe('Moved from Work to Home');
+      expect(view.line).toBe('Moved from Work to Home');
       expect(view.glyph).toBe('account');
     }
     // The tooltip quotes the message once it is in the transcript.
@@ -163,16 +164,46 @@ describe('the account marker at first paint', () => {
     expect(buildTurns([...before, message], []).some((turn) => turn.role === 'divider')).toBe(
       false,
     );
-    expect(marker([...before, message], [move()]).text).toBe('Continued on Home');
+    expect(marker([...before, message], [move()]).text).toBe('Moved from Work to Home');
   });
 
-  it('keeps "Continued on" when the next message is not the one the switch sent', () => {
+  it('keeps its line when the next message is not the one the switch sent', () => {
     // The owner typed first, or Claude Code wrote the message differently.
     const typed = e.user('u2', 3, 'Something else');
-    expect(marker([...before, typed], [move()]).text).toBe('Continued on Home');
+    expect(marker([...before, typed], [move()]).text).toBe('Moved from Work to Home');
     expect(marker([...before, typed], [move()]).detail).toBeUndefined();
-    expect(marker(before, [move({ from: null, to: null })]).text).toBe(
-      'Continued on another account',
+    expect(marker(before, [move({ from: null, to: null })]).text).toBe('Moved to another account');
+  });
+
+  // K17 review: the switch failed after the marker's first paint. The page
+  // pulls the same event again without its digest (K4), so the message no
+  // longer folds and shows as sent. The line stays as it first read.
+  it('keeps its line when a failed switch drops the digest from the same event', () => {
+    const failed = move({ continue_sha256: undefined });
+    expect(failed.id).toBe(move().id);
+    const renders = [
+      marker(before, [move()]),
+      marker(before, [failed]),
+      marker([...before, message], [move()]),
+      marker([...before, message], [failed]),
+      marker([...before, message, reply], [move()]),
+      marker([...before, message, reply], [failed]),
+    ];
+    expect(new Set(renders.map((view) => view.text))).toEqual(new Set(['Moved from Work to Home']));
+    expect(new Set(renders.map((view) => view.line))).toEqual(new Set(['Moved from Work to Home']));
+    // Only the tooltip says whether the message folded in.
+    expect(renders.map((view) => view.detail)).toEqual([
+      undefined,
+      undefined,
+      'Puddle sent “Continue.”',
+      undefined,
+      'Puddle sent “Continue.”',
+      undefined,
+    ]);
+    const gone = { from: null, to: null };
+    expect(marker(before, [move(gone)]).text).toBe('Moved to another account');
+    expect(marker(before, [move({ ...gone, continue_sha256: undefined })]).text).toBe(
+      'Moved to another account',
     );
   });
 

@@ -235,7 +235,7 @@ describe('the continue message in the chat', () => {
     const marker = turns[2]!.items[0] as Extract<ChatItem, { kind: 'event' }>;
     expect(marker.folded?.id).toBe('u2');
     const view = markerView(marker)!;
-    expect(view.text).toBe('Continued on home');
+    expect(view.text).toBe('Moved from work to home');
     expect(view.detail).toBe('Puddle sent “Continue.”');
     expect(markerTitle(view)).toMatch(/\nPuddle sent “Continue\.”$/);
     // Every entry appears once: the later identical message shows as the owner's.
@@ -249,9 +249,9 @@ describe('the continue message in the chat', () => {
     );
     expect(other.map((turn) => turn.role)).toEqual(['divider', 'user', 'assistant']);
     expect((other[0]!.items[0] as Extract<ChatItem, { kind: 'event' }>).folded).toBeUndefined();
-    // The switch sent its message, so its line says so from first paint (K17),
-    // with no quote when the message did not fold in.
-    expect(markerView(other[0]!.items[0]!)).toMatchObject({ text: 'Continued on home' });
+    // The line names the move whether or not the switch sent a message (K17
+    // review), with no quote when the message did not fold in.
+    expect(markerView(other[0]!.items[0]!)).toMatchObject({ text: 'Moved from work to home' });
     expect(markerView(other[0]!.items[0]!)!.detail).toBeUndefined();
     const plain = buildTurns(
       [e.user('u2', 3, PROMPT)],

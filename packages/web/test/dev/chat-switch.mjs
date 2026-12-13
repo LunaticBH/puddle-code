@@ -7,9 +7,10 @@ import { chromium } from '@playwright/test';
 // usage limit on "Work" with one message sent from the chat that Claude never received. While the
 // switch runs the chat keeps its line, offers no Resume and no "Not running", Send waits with the
 // draft kept, and the limit banner says the chat is moving with no button. After the switch the
-// marker names "Home" in the same words and at the same size from its first paint, before Claude
-// wrote the continue message, to after it (K17). The message is folded into it (no bubble), and
-// the pending message is offered back at once. A refused switch's banner says why and offers Continue on. After a
+// marker reads "Moved from Work to Home" in the same words and at the same size from its first
+// paint, before Claude wrote the continue message, to after it (K17), and after a failed switch
+// drops its digest (K17 review). The message is folded into it (no bubble), and the pending
+// message is offered back at once. A refused switch's banner says why and offers Continue on. After a
 // failed switch, the Resume that sent the kept "Continue." folds it into its own marker (K5,
 // 28.68), and the owner's own "Continue." typed three minutes after a switch shows as his. Synthetic
 // data only. Runs in light and dark. Set SCREENSHOT_DIR to keep a picture of each state per theme.
@@ -42,6 +43,23 @@ const shot = async (page, name) => {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(shots, `${name}.png`) });
 };
+
+/** Records every text the account marker shows, on each change from its first paint (K17). */
+const watchMarker = (page) =>
+  page.evaluate(() => {
+    const seen = [];
+    window.markerTexts = seen;
+    const record = () => {
+      const node = document.querySelector('[data-chat-marker="account"]');
+      const text = node?.textContent.trim();
+      if (text && seen.at(-1) !== text) seen.push(text);
+    };
+    new MutationObserver(record).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+  });
 
 try {
   for (const theme of ['light', 'dark']) {
@@ -77,23 +95,11 @@ try {
     await shot(page, `switch-during-${theme}`);
 
     // K17: every text the account marker shows, recorded on each change from its first paint.
-    await page.evaluate(() => {
-      const seen = [];
-      window.markerTexts = seen;
-      const record = () => {
-        const node = document.querySelector('[data-chat-marker="account"]');
-        const text = node?.textContent.trim();
-        if (text && seen.at(-1) !== text) seen.push(text);
-      };
-      new MutationObserver(record).observe(document.body, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-      });
-    });
+    await watchMarker(page);
 
     // The switch worked. The daemon records its marker before the target starts, so the
-    // marker shows before Claude writes the continue message, already in its final words.
+    // marker shows before Claude writes the continue message, already in its final words: it
+    // names the move, which no later event takes back (K17 review).
     await call('switched', 'marker');
     await call('update', {
       status: 'running',
@@ -102,7 +108,7 @@ try {
     });
     const marker = page.locator('[data-chat-marker="account"]');
     await marker.waitFor();
-    assert.equal((await marker.textContent()).trim(), 'Continued on Home');
+    assert.equal((await marker.textContent()).trim(), 'Moved from Work to Home');
     assert.doesNotMatch((await marker.getAttribute('title')) ?? '', /Puddle sent/);
     const firstBox = await marker.boundingBox();
     await shot(page, `switch-marker-first-${theme}`);
@@ -111,7 +117,7 @@ try {
     await call('switched', 'message');
     await page.getByText('The shared parts now live in one module.').waitFor();
     assert.equal(await marker.count(), 1);
-    assert.equal((await marker.textContent()).trim(), 'Continued on Home');
+    assert.equal((await marker.textContent()).trim(), 'Moved from Work to Home');
     assert.match(await marker.getAttribute('title'), /Puddle sent “Continue\.”/);
     const lastBox = await marker.boundingBox();
     assert.deepEqual(
@@ -119,7 +125,7 @@ try {
       [firstBox.width, firstBox.height],
       'The marker keeps its size when the message folds in',
     );
-    assert.deepEqual(await page.evaluate(() => window.markerTexts), ['Continued on Home']);
+    assert.deepEqual(await page.evaluate(() => window.markerTexts), ['Moved from Work to Home']);
     const users = await page
       .locator('[data-chat-turn-role="user"]')
       .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
@@ -145,6 +151,44 @@ try {
     assert.equal(await pending.count(), 0);
     assert.deepEqual(errors, []);
     await context.close();
+
+    // K17 review: the switch failed after its marker showed. The target wrote the continue
+    // message, then ended before it was ready, and the page pulls the same marker again
+    // without its digest (K4). The message shows as sent, and the marker's line stays.
+    const failed = await open(theme);
+    await watchMarker(failed.page);
+    await failed.call('switched', 'marker');
+    const failedMarker = failed.page.locator('[data-chat-marker="account"]');
+    await failedMarker.waitFor();
+    const failedBox = await failedMarker.boundingBox();
+    await failed.call('switched', 'prompt');
+    await failed.page.waitForFunction(() =>
+      /Puddle sent/.test(
+        document.querySelector('[data-chat-marker="account"]')?.getAttribute('title') ?? '',
+      ),
+    );
+    const pulls = (await failed.call('requests')).length;
+    await failed.call('switchFailed');
+    await failed.page
+      .locator('[data-chat-turn-role="user"]')
+      .filter({ hasText: 'Continue.' })
+      .waitFor();
+    assert.ok((await failed.call('requests')).length > pulls, 'The page pulled the failed marker');
+    assert.equal(await failedMarker.count(), 1);
+    assert.equal((await failedMarker.textContent()).trim(), 'Moved from Work to Home');
+    assert.doesNotMatch((await failedMarker.getAttribute('title')) ?? '', /Puddle sent/);
+    const failedAfter = await failedMarker.boundingBox();
+    assert.deepEqual(
+      [failedAfter.width, failedAfter.height],
+      [failedBox.width, failedBox.height],
+      'The marker keeps its size when the switch fails',
+    );
+    assert.deepEqual(await failed.page.evaluate(() => window.markerTexts), [
+      'Moved from Work to Home',
+    ]);
+    await shot(failed.page, `switch-failed-${theme}`);
+    assert.deepEqual(failed.errors, []);
+    await failed.context.close();
 
     // Refused: the session never moved. The banner says why and offers Continue on.
     const refused = await open(theme);
@@ -193,13 +237,13 @@ try {
     await resumed.context.close();
 
     // K5: the owner's own "Continue.", typed three minutes after a switch whose target wrote
-    // nothing, shows as his bubble. The switch sent its message, so the marker keeps the words
-    // it had from its first paint (K17), with no quote in its tooltip.
+    // nothing, shows as his bubble. The marker keeps the words it had from its first paint
+    // (K17), with no quote in its tooltip.
     const typed = await open(theme);
     await typed.call('typedLater');
     await typed.page.getByText('Carrying on with the module move.').waitFor();
     const typedMarker = typed.page.locator('[data-chat-marker="account"]');
-    assert.equal((await typedMarker.textContent()).trim(), 'Continued on Home');
+    assert.equal((await typedMarker.textContent()).trim(), 'Moved from Work to Home');
     assert.doesNotMatch((await typedMarker.getAttribute('title')) ?? '', /Puddle sent/);
     const typedUsers = await typed.page
       .locator('[data-chat-turn-role="user"]')
@@ -210,7 +254,7 @@ try {
     await typed.context.close();
     console.log(
       `chat switch ${theme}: moving banner, a marker final at first paint, folded marker, ` +
-        'message offered back, reason, ' +
+        'message offered back, one line through a failed switch, reason, ' +
         'Resume folds its kept message, typed Continue shows',
     );
   }

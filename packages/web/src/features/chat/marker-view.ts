@@ -36,11 +36,10 @@ export function eventText(event: TranscriptEvent): string {
     case 'switched_to':
       return `Continued in a new conversation${causeText(event.cause)}`;
     case 'account_switch': {
-      // A switch that sent a continue message carries its digest from the
-      // moment it is recorded, before Claude writes the message, so this line
-      // is final at first paint and the message folds in under it (K17).
-      if (event.continue_sha256 !== undefined)
-        return `Continued on ${event.to ?? 'another account'}`;
+      // The line names only the move, which no later event revokes, so it
+      // reads the same from its first paint (K17 review). The continue message
+      // folds in only as the tooltip: the switch records its digest before the
+      // target starts, and a failed switch drops it again (K4).
       // Both sides deleted says only that it moved, since two identical phrases name nothing.
       if (event.from === null && event.to === null) return 'Moved to another account';
       const from = event.from ?? 'another account';
@@ -75,7 +74,7 @@ export function markerView(item: ChatItem): MarkerView | null {
       text: eventText(item.event),
       at: item.event.at,
       // A switch (28.67) or a Resume (28.68) that sent a continue message
-      // quotes it once Claude wrote it. The line itself never changes then.
+      // quotes it once Claude wrote it. The line itself never changes.
       ...(item.folded ? { detail: foldedDetail(item.folded) } : {}),
     };
   if (item.kind === 'marker' && item.entry.marker === 'compaction')

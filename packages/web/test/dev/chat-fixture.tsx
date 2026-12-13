@@ -60,7 +60,8 @@ import '../../src/styles/app.css';
  * with one message sent from the chat still pending (28.67, K3): `update`
  * sets `account_switching`, `switched` records the account switch marker
  * with the continue message's digest and that message after it (or one at a
- * time with `switched('marker')` then `switched('message')`, K17), and
+ * time with `switched('marker')` then `switched('message')`, K17),
+ * `switchFailed` drops the marker's digest as a failed switch does, and
  * `withdraw` takes the marker back, as the daemon does. `failedResume`
  * records a failed switch and the Resume that sent its kept message (K5), and
  * `typedLater` the owner's own "Continue." three minutes after a switch.
@@ -156,9 +157,18 @@ function ChatFixture({
       /**
        * Records an automatic switch to "Home" and its continue message, then
        * hints (K3). `marker` and then `message` record them one at a time (K17).
+       * `prompt` records the message without Claude's reply.
        */
-      switched: (step?: 'marker' | 'message') => {
+      switched: (step?: 'marker' | 'message' | 'prompt') => {
         conversation.switched?.(step);
+        changed();
+      },
+      /**
+       * The switch failed after its marker showed: the page reads the same
+       * marker again without its digest (K4), then hints (K17 review).
+       */
+      switchFailed: () => {
+        conversation.switchFailed?.();
         changed();
       },
       /**
@@ -228,9 +238,12 @@ interface LongConversation {
   /**
    * Records an automatic switch and its continue message (the switch
    * conversation only): `marker` the marker alone, as the daemon records it
-   * before the target starts, `message` then the message and the reply.
+   * before the target starts, `message` then the message and the reply, or
+   * `prompt` the message alone, as a target that ends before it is ready.
    */
-  switched?(step?: 'marker' | 'message'): void;
+  switched?(step?: 'marker' | 'message' | 'prompt'): void;
+  /** Drops the digest from the newest account switch marker, as a failed switch does (K4). */
+  switchFailed?(): void;
   /** Takes the newest account switch marker back (the switch conversation only). */
   withdraw?(): void;
   /** A failed switch, then the Resume that sent its kept message (the switch conversation only). */
@@ -791,7 +804,7 @@ function holdSwitchConversation(): LongConversation {
     append: () => undefined,
     replace: () => undefined,
     switched: (step) => {
-      if (step !== 'message')
+      if (step !== 'message' && step !== 'prompt')
         events.push({
           id: events.length + 1,
           at: fixtureAt(entries.length - 0.5),
@@ -802,8 +815,9 @@ function holdSwitchConversation(): LongConversation {
         });
       if (step === 'marker') return;
       const line = entries.length;
+      entries.push(chatEntry.user(`wq${line}`, line, SWITCH_PROMPT));
+      if (step === 'prompt') return;
       entries.push(
-        chatEntry.user(`wq${line}`, line, SWITCH_PROMPT),
         chatEntry.assistant(
           `wa${line + 1}`,
           line + 1,
@@ -811,6 +825,22 @@ function holdSwitchConversation(): LongConversation {
           `msg-w${line + 1}`,
         ),
       );
+    },
+    switchFailed: () => {
+      // The daemon keeps the event and its id, and sends it again without the
+      // digest once `switch_failed` names it (K4).
+      for (let index = events.length - 1; index >= 0; index -= 1) {
+        const event = events[index]!;
+        if (event.marker !== 'account_switch') continue;
+        events[index] = {
+          id: event.id,
+          at: event.at,
+          marker: event.marker,
+          from: event.from,
+          to: event.to,
+        };
+        return;
+      }
     },
     withdraw: () => {
       events.pop();
