@@ -1846,10 +1846,76 @@ An independent review of K22 (`397c331c` to `6d6ddca9`) reported nine findings. 
 
 In the WSL clone at `fcbc06fa` (typecheck, lint, build, the whole test run in four parts, then `pnpm test:e2e`): typecheck, lint and build exit 0. 9,456 tests passed and 4 failed in 3 files, all known upstream failures (`web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` with 2). `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`. No node process was left running. The whole Windows daemon gate list was not run at this tip.
 
+### K23: the Antigravity CLI is a Puddle agent, with the computer's one Antigravity sign-in
+
+**What was seen** (2026-12-13, Windows 11, Antigravity CLI 1.5.30 at `cli_windows_x64.exe`). The binary ran only with `USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` all set to one fresh empty folder, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, stdin closed and a hidden window, and the folder was deleted afterwards.
+
+- `--version` printed `1.5.30` alone and exited 0. `--help`, `login --help`, `conversations --help` and `models --help` exited 0 and printed their usage on stderr. `--effort` takes none, low, medium, high, xhigh or max, `--mode` takes accept-edits, auto or plan, `--conversation` (aliases `-r`, `--resume`) resumes by id, `-i` runs a first prompt interactively, and `login` has `--no-browser` and `--status` ("0 if signed in, 1 otherwise").
+- `login --status` printed `Error: not signed in; run 'cli_windows_x64.exe login' to sign in` and exited 1. None of these runs wrote anything to the scratch home.
+- Afterwards no `cli_windows_x64.exe` or language server process was running.
+- The earlier hands-on run of the same day (research notes, outside the repository) had found that state follows `USERPROFILE` only, `HOME` set elsewhere being ignored, that nothing went to `APPDATA` or `LOCALAPPDATA`, and that the log names `<home>\.gemini\antigravity\conversations`. The bundled docs name `~/.gemini/antigravity-cli/conversations/<id>.db`, `brain/<id>/` and `cache/last_conversations.json`.
+- Git for Windows 2.51.0 looks for its global config in `HOME`, then `HOMEDRIVE`+`HOMEPATH` when that is a folder, then `USERPROFILE`. Windows OpenSSH and Linux OpenSSH 9.6p1 find the home from the system (the profile, the password database), not from `HOME`.
+
+**What was built.** Eight commits from `bccfbaeb` to `0965a502` and one documentation commit, `7de860ab`, each with a test that failed first wherever the behaviour can be tested.
+
+1. `bccfbaeb`: a login watch with no files to compare and no screen verdict asks `checkLoggedIn` again after login output, rate-limited, and never ends the agent on the answer. Failing first: "expected vi.fn() to be called once, but got 0 times", then 32 passed.
+2. `78c31321`: late native-ref discovery (the runtime controller's refresh and the legacy path) receives the launch's own pre-spawn snapshot as `priorRefs`. Failing first: "expected [ undefined ] to deeply equal [ [ 'old' ] ]".
+3. `5bd619a6`: `unsetEnv` names ending in `*` take out a whole family of variables (`deleteEnvNames` in shared `node/environment.ts`, used by both PTY spawn paths). Failing first: `deleteEnvNames` was not a function and `CLAUDECODE` survived.
+4. `9006d573`: adapter metadata `singleAccountPerHost`, sent as `single_account: {note}` in `GET /api/agents` (application 28.75). `POST /api/accounts` refuses a second account of such an agent in any profile with 409 `single_account`, before any filesystem change and again in the insert's own tick. Failing first: the schema had no field, and two requests answered 201 instead of 409.
+5. `d7e198f4`: a runtime release lists the adapter ids its owner registers (`providers` in `RUNTIME_AGENT_CAPABILITIES.json`). An adapter declaring `runtimeProviderListed` launches only on a release naming it, else 409 `agent_runtime_unsupported` before anything is written. Failing first: the module was missing, the refusal resolved instead of rejecting, and the launcher waited until its time limit.
+6. `be911b8b`: the adapter in `agents/antigravity/` (`account-env.ts`, `login.ts`, `conversations.ts`, `launch.ts`, `index.ts`) with five test files and five Windows recognition cases. Failing first: the four adapter test files could not import their module, and with the adapter left out of the defaults the recognition cases failed 5 times with "expected null to be 'antigravity'". `unsupported.test.ts` pins refusals the core already makes, so before the adapter it failed only on its import.
+7. `73320813` and `0965a502`: the web offers Antigravity with a Lucide `Orbit` icon, the add dialog says the one-sign-in note before the name field, its row shows the note, and its Add account button rests once this profile holds the account. The dialog title chooses "an" before a vowel. Failing first: `single-account.ts` could not be imported, and the icon test failed with "expected '<svg ...' to contain 'lucide-orbit'".
+
+**Own review** against the brief's angles (a) to (l), before handing over. Nothing here has had an independent review yet.
+
+- (a), (b) Nothing reads the real `~/.gemini`, `~/.agents` or the credential store. The sign-in check runs only `agy --version` and `agy login --status` with the account's environment and reads exit codes. `agy logout` appears only in comments saying Puddle never runs it and in a test asserting the fake `agy` never received it.
+- (c), (h) Accounts are made only by `POST /api/accounts`, which checks the adapter's metadata. Import is refused for Antigravity (no `account_import`) and migration never makes an account. The core names no agent: `antigravity` appears outside its folder only in the defaults list, comments, the web icon and documentation.
+- (d) Only exit 0 reads as signed in. Exit 1 without a signal reads as signed out, and anything else is unknown.
+- (e) A ref is adopted only when exactly one id appeared since the snapshot and the workspace cache names it for this worktree.
+- (f) Git keeps the owner's identity on both platforms (a real `git config` run in `isolation.test.ts`). `PATH` is untouched.
+- (g) Chat view, puddlang control, headless mode, usage, shared config and switching are refused by the core because the hooks are absent (`unsupported.test.ts`).
+- (i) Older browsers keep working (below). (j) Login uses `--no-browser`, every process is hidden, and no test runs the real binary.
+- Fixed during this review. The dialog title read "Add a Antigravity account" (now "an"). The browser check's toast and dark-theme pictures were taken mid-animation (waits added in `0965a502`). A conversation test's name said the opposite of what it checked. A ten-second real-time adapter test became injected-clock tests. The moved home's effect on the agent's own tools was undocumented (`7de860ab`).
+
+**Decisions** the owner can overrule.
+
+1. `AGY_CLI_DISABLE_AUTO_UPDATE=true` for every Antigravity process Puddle starts, so the CLI never replaces itself under a running session. Updating stays the owner's `agy update`.
+2. Windows keeps `HOME`. When `HOME` is unset it is pinned to where Git for Windows would have looked before the move, so Git still finds the owner's config.
+3. On POSIX `GIT_CONFIG_GLOBAL` names one file, `~/.gitconfig` when it exists, else the XDG file. When both exist Git without Puddle reads both, inside an Antigravity session only the first. It is never set over an inherited value or when neither file exists.
+4. `ANTIGRAVITY_CONVERSATION_ID`, `ANTIGRAVITY_PROJECT_ID`, `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` are taken out, so an agy started from inside another Antigravity session cannot attach to it. `AGY_ACCOUNT` stays.
+5. Discovery adopts nothing when two ids appeared or the cache does not name the id for this worktree. Such a session keeps no agent session ref rather than a guessed one.
+6. The version gate runs in the sign-in check as well as the launch, so an agy older than 1.5.28 reads as unknown rather than signed out.
+7. `APPDATA` and `LOCALAPPDATA` stay the user's (Antigravity wrote nothing there), and on POSIX inherited `XDG_*` variables pass through (Antigravity was not seen to read one).
+8. The Add account button rests when this profile holds the account. An account held by another profile shows only as the host's refusal.
+9. The sign-in check waits 5 seconds on POSIX and 10 on Windows. Capture after a launch waits up to 10 seconds, as Codex's does.
+10. Compare accounts still shows under Antigravity, as it does for any agent with an account.
+
+**Runs.**
+
+- Windows, daemon and shared source as at `be911b8b` (later commits changed only the web, documentation and one comment): 55 daemon files that import a changed module, in 12 batches of up to 8: 561 passed, 28 skipped (existing platform skips), none failed. The new tests are on `packages/daemon/test/windows-gate.txt` (454 entries). `@puddle/shared`: 677 passed, 17 skipped. Web at `0965a502`: `single-account`, `account-import` and `agent-icon`, 8 passed. At `7de860ab`: `pnpm typecheck` exit 0 and `pnpm lint` exit 0 (windowsHide 101 test calls in 51 files, gate lists daemon 454, cli 73, connector 11, cli e2e 4, tokens pass).
+- Linux at `7de860ab`: typecheck exit 0, and lint exit 0 with this record in place. 49 daemon files in four batches: 540 passed, 34 skipped. The posix invariance tests (host, startup, supervision, managed helpers, shell hooks, CLI transport, connector) passed, no snapshot changed. Web: 8 passed. `@puddle/shared`: 629 passed, 65 skipped.
+- Browser, headless in WSL, at `7de860ab`: `account-import.mjs` in both themes (Claude offers `~/.claude`, Gemini no folder, Antigravity shows the note and the refusal, a held account rests the button, a 28.73 host keeps the field and lists no Antigravity). Pictures reviewed. `perf-focus.mjs` (requests per focus 5 6 5 6 5, no shell renders), `perf-dialogs.mjs` (New agent mount 37 and 35 ms), `shutdown.mjs` (medians mount 11 to 39 ms, settle 91 to 104 ms), then `perf-popups.mjs` last: medians Settings mount 56 settle 103, New agent 29 and 95, Layouts 13 and 100, host menu 24 and 99 ms.
+- No test ran the real binary. The tests use a fake `agy`.
+
+**Older clients.** A browser from before 28.75 parses `antigravity` like any agent id, shows the fallback person icon, ignores `single_account` (the agent object is not strict) and gets the host's 409 for a second account. A 28.73 browser was checked in the preview.
+
+**Not tested.**
+
+- No signed-in Antigravity session has run in Puddle. `agy login --no-browser` was never run, so the printed address, the code prompt and the screen after a sign-in were not seen, and the blind login recheck ran only with fakes. `login --status` was seen signed out only. Exit 0 when signed in comes from its help text.
+- No Antigravity screen text was seen, so there are no status patterns. First-run questions, if any, were not seen.
+- The one-sign-in rule comes from research (the credential store is shared with the app and IDE). It was not seen live. The keyring's file fallback, on a host with no Secret Service, might keep a sign-in per home, which is unverified, and Puddle keeps one account per host there too.
+- Whether a session on a lapsed sign-in opens a browser on the host was not tried. A launch first asks `agy login --status` (or reuses a yes from the last 60 seconds) and refuses when the answer is no or unknown, so only a sign-in lapsing within that minute or during the session could reach it.
+- The conversation folders and `last_conversations.json` were read in the docs and one log line, never seen holding a real conversation. If the cache's shape differs, nothing is adopted.
+- agy was not run on macOS or Linux. The POSIX home move, `GIT_CONFIG_GLOBAL` with agy and the binary name `antigravity` come from the install scripts and docs. Windows ARM64 was not tried.
+- The `agy.cmd` shim was not run. Recognition was tested with synthetic process trees.
+- The new-agent dialog was not seen with an Antigravity account. Its icon is pinned by a unit test.
+- No runtime release listing `providers` was built (the development archives were not rebuilt). The listing and the refusal were tested with fixtures.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
+- No Antigravity session has run in Puddle (see K23): the sign-in, its screens and the one-sign-in rule were not seen live.
 - No Gemini CLI turn has run in Puddle. Google refused the personal sign-in for Gemini CLI 0.73.0 (see "Gemini CLI 0.73.0"), and no API key, Code Assist licence or Vertex AI project was tried.
 - K12 ran only with fake accounts and the fake `claude`. That Claude Code 2.1.303 with `--dangerously-skip-permissions` really asks nothing on an account that opted in, and asks on one that did not, was not seen. A session whose flag a switch by hand already turned off before K12 stays with prompts: nothing turns it back on. The dialog's lines were seen only in the preview with synthetic accounts. The wider daemon importer runs listed above were made once, at the daemon commit, and not repeated after the dialog was finished, which changed no daemon file.
 - Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
