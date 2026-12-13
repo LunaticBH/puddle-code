@@ -66,6 +66,8 @@ function fixture(
     evidence?: boolean;
     loggedIn?: boolean;
     noCheck?: boolean;
+    /** An agent binary that resolves nowhere, as after an uninstall. */
+    missingBinary?: boolean;
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-login-watch-'));
@@ -88,7 +90,13 @@ function fixture(
   const agent = { signedIn: false };
   const check = vi.fn(async (_account: Account) => agent.signedIn);
   const adapter: AgentAdapter = {
-    ...fakeAdapter({ binary: process.platform === 'win32' ? process.execPath : '/bin/sh' }),
+    ...fakeAdapter({
+      binary: options.missingBinary
+        ? 'puddle-k21-agent-that-is-not-installed'
+        : process.platform === 'win32'
+          ? process.execPath
+          : '/bin/sh',
+    }),
     checkLoggedIn: options.noCheck ? undefined : check,
     ...(options.evidence === false ? {} : { loginEvidence: () => [evidencePath] }),
     ...(options.presence ? { loginCheck: 'presence' as const } : {}),
@@ -451,6 +459,19 @@ describe('login watch', () => {
       expect(unchecked.save).not.toHaveBeenCalledWith(1, true);
       expect(unchecked.account.logged_in).toBe(false);
       expect(unchecked.states).toEqual([]);
+    });
+  });
+
+  // K21 review: an absent CLI is not an expired credential (agents/binary.ts).
+  it('leaves the flag alone when the agent binary is gone at the ending', async () => {
+    const f = fixture({ loggedIn: true, missingBinary: true });
+    await run(f, async () => {
+      f.open();
+      await f.clock.advance(0);
+      f.exit(1);
+      await f.clock.advance(0);
+      expect(f.check).not.toHaveBeenCalled();
+      expect(f.account.logged_in).toBe(true);
     });
   });
 

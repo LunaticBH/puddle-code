@@ -144,6 +144,28 @@ describe('the login check before a launch', () => {
     expect(t.f.stores.accounts.get(t.account.id).logged_in).toBe(false);
   });
 
+  // K21 review: a timeout or unreadable answer is no answer at all.
+  it('refuses on a check that did not answer, and leaves the stored flag alone', async () => {
+    clearBinaryCache();
+    const f = fixture({
+      adapter: {
+        ...fakeAdapter(),
+        checkLoggedIn: async () => {
+          throw new Error('the check did not answer');
+        },
+      },
+      loginAnswers: new LoginAnswers(),
+    });
+    open.push(f);
+    f.stores.accounts.setLoggedIn(f.ids.account, true);
+    const sessions = f.stores.sessions.list().length;
+    await expect(
+      f.service.create({ project_id: f.ids.project, account_id: f.ids.account }),
+    ).rejects.toMatchObject({ status: 409, code: 'account_logged_out' });
+    expect(f.stores.sessions.list()).toHaveLength(sessions);
+    expect(f.stores.accounts.get(f.ids.account).logged_in).toBe(true);
+  });
+
   it('asks again after a negative answer', async () => {
     const t = setup();
     t.logOut();

@@ -134,16 +134,21 @@ export const codex: AgentAdapter = {
   },
 
   async checkLoggedIn(account) {
+    // Exits 0 logged in, 1 logged out (verified 0.146.0). Only those two are
+    // answers (K21 review): a timeout, a signal, a missing binary or any other
+    // exit is a check that did not answer, and rejects with a fixed message,
+    // so callers leave the stored flag alone. The caught error holds the
+    // process output, so it is never rethrown.
     try {
-      // Exits 0 logged in, 1 logged out (verified 0.146.0). execFile rejects on
-      // a non-zero exit, so reaching the return means authenticated.
       await execAgent('codex', ['login', 'status'], {
         env: agentEnv({ CODEX_HOME: account.config_dir }),
         timeout: 15_000,
       });
       return true;
-    } catch {
-      return false; // logged out / timeout / unexpected failure
+    } catch (error) {
+      const failure = error as { code?: unknown; killed?: unknown; signal?: unknown };
+      if (failure.code === 1 && failure.killed !== true && failure.signal == null) return false;
+      throw new Error('codex login status did not answer');
     }
   },
 

@@ -289,11 +289,25 @@ describe('account authentication observations', () => {
       expect(f.check).not.toHaveBeenCalled();
       f.exit();
       await f.close();
-      expect(f.check).toHaveBeenCalledOnce();
+      // K21 review: a login's ending takes the same binary guard as boot.
+      expect(f.check).not.toHaveBeenCalled();
       expect(f.save).not.toHaveBeenCalled();
       expect(f.account.logged_in).toBe(true);
     } finally {
       await f.close();
+    }
+    // With the binary there, a login check that cannot answer leaves the flag too.
+    const g = fixture();
+    g.account.logged_in = true;
+    g.check.mockRejectedValue(new Error('unavailable'));
+    try {
+      g.exit();
+      await g.close();
+      expect(g.check).toHaveBeenCalledOnce();
+      expect(g.save).not.toHaveBeenCalled();
+      expect(g.account.logged_in).toBe(true);
+    } finally {
+      await g.close();
     }
   });
 

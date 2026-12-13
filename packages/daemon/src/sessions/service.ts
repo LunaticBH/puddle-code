@@ -2096,10 +2096,20 @@ export class SessionService extends EventEmitter {
     const check = adapter.checkLoggedIn?.bind(adapter);
     if (!check) return;
     const answers = this.deps.loginAnswers;
-    const loggedIn = answers
-      ? answers.fresh(account, ['launch', 'subscription']) ||
-        (await answers.check(account, 'launch', () => check(account)))
-      : await check(account);
+    let loggedIn: boolean;
+    try {
+      loggedIn = answers
+        ? answers.fresh(account, ['launch', 'subscription']) ||
+          (await answers.check(account, 'launch', () => check(account)))
+        : await check(account);
+    } catch {
+      // The check did not answer (K21 review): nothing launches on a guess,
+      // and the stored flag stays as it was. The error may hold no output.
+      throw ApiError.conflict(
+        'account_logged_out',
+        `could not confirm that account '${account.label}' is logged in: its sign-in check did not answer. Try again, or log in via Settings → Accounts`,
+      );
+    }
     // A presence-only "yes" never sets the flag: only a watched login may (K21).
     const stored = trustedLoginAnswer(adapter, loggedIn);
     if (stored !== null && stored !== account.logged_in)

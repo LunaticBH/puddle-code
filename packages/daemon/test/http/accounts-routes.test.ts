@@ -446,6 +446,47 @@ describe('kept login answers on an account change', () => {
   });
 });
 
+describe('a sign-in check that does not answer on import (K21 review)', () => {
+  it('creates the account and leaves its flag as created, instead of failing the request', async () => {
+    const adapter: AgentAdapter = {
+      ...fakeAdapter(),
+      checkLoggedIn: async () => {
+        throw new Error('the check did not answer');
+      },
+    };
+    const routes = new Hono();
+    routes.onError((err, c) =>
+      c.json({ error: { message: String(err) } }, err instanceof ApiError ? 400 : 500),
+    );
+    routes.route(
+      '/api/accounts',
+      accountRoutes({
+        ...fx.stores,
+        ...fx,
+        catalogue: {
+          reconcileWatchers: () => {},
+          refreshProject: () => {},
+        } as unknown as ConversationCatalogue,
+        adapters: new AdapterRegistry([adapter]),
+      }),
+    );
+    const source = mkdtempSync(join(tmpdir(), 'puddle-import-source-'));
+    writeFileSync(join(source, 'creds.json'), 'imported login');
+    const response = await routes.request('/api/accounts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        profile_id: fx.ids.profile,
+        agent_type: 'fake',
+        label: 'import-unanswered',
+        import_dir: source,
+      }),
+    });
+    expect(response.status).toBe(201);
+    expect(accountSchema.parse(await response.json()).logged_in).toBe(false);
+  });
+});
+
 describe('login watch routes (K21)', () => {
   function watched() {
     const calls: string[] = [];

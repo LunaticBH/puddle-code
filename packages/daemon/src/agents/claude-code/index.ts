@@ -264,67 +264,17 @@ export const claudeCode: AgentAdapter = {
   },
 
   async checkLoggedIn(account) {
-    try {
-      // Counted as account activity, so shared config never rewrites
-      // `.claude.json` under it (`accounts/probes.ts`).
-      const { stdout } = await withAccountProbe(account.config_dir, () =>
-        execAgent('claude', ['auth', 'status'], {
-          env: agentEnv({ CLAUDE_CONFIG_DIR: account.config_dir }),
-          timeout: 15_000,
-        }),
-      );
-      const status = JSON.parse(stdout) as { loggedIn?: boolean };
-      return status.loggedIn === true;
-    } catch {
-      return false; // no binary / timeout / unparsable → not verifiably logged in
-    }
+    // The daemon's environment, for owners who launch on an API key. Only an
+    // answer the CLI gave counts (K21 review): a check that did not answer
+    // rejects, so callers leave the stored flag alone (`readAuthStatus`).
+    return readAuthStatus(account.config_dir, agentEnv({ CLAUDE_CONFIG_DIR: account.config_dir }));
   },
 
   async checkSubscriptionLogin(account) {
     // `auth status` with the usage probe's scrubbed environment (`scrubbedEnv`,
     // Windows-aware), so an API key in the daemon's environment cannot
     // describe the wrong login (D9).
-    // checkLoggedIn keeps the daemon's environment for owners who launch on a key.
-    // Only an answer that ran and parsed says logged in or out: a timeout, a
-    // signal, a missing binary or unreadable output throws a fixed error, so
-    // callers report a failed check and no output reaches a message. Verified on
-    // 2.1.303 (Linux, and `claude.exe` on Windows): a logged-out `auth status`
-    // prints `"loggedIn": false` and exits 1, and a logged-in one exits 0. So a
-    // non-zero exit counts only when its answer says logged out. A non-zero
-    // exit that claims a login is a failed check.
-    // The caught error holds the process output, so it is never rethrown or
-    // attached as a cause: only its exit state and stdout are read here.
-    let stdout: string | null = null;
-    let exitedZero = true;
-    try {
-      ({ stdout } = await withAccountProbe(account.config_dir, () =>
-        execAgent('claude', ['auth', 'status'], {
-          env: scrubbedEnv(account.config_dir),
-          timeout: 15_000,
-        }),
-      ));
-    } catch (error) {
-      exitedZero = false;
-      const failure = error as {
-        code?: unknown;
-        killed?: unknown;
-        signal?: unknown;
-        stdout?: unknown;
-      };
-      const ranToExit =
-        typeof failure.code === 'number' && failure.killed !== true && failure.signal == null;
-      if (ranToExit && typeof failure.stdout === 'string') stdout = failure.stdout;
-    }
-    if (stdout === null) throw new Error('claude auth status did not complete');
-    let loggedIn: unknown;
-    try {
-      loggedIn = (JSON.parse(stdout) as { loggedIn?: unknown } | null)?.loggedIn;
-    } catch {
-      loggedIn = undefined;
-    }
-    if (typeof loggedIn !== 'boolean') throw new Error('claude auth status answer unreadable');
-    if (!exitedZero && loggedIn) throw new Error('claude auth status did not complete');
-    return loggedIn;
+    return readAuthStatus(account.config_dir, scrubbedEnv(account.config_dir));
   },
 
   connectors: { manageUrl: CLAUDE_CONNECTORS_URL, list: listClaudeConnectors },
@@ -862,4 +812,48 @@ function transcriptText(content: unknown, onTool: () => void): string {
     // 'thinking' / 'redacted_thinking' deliberately dropped.
   }
   return parts.join('\n\n');
+}
+
+/**
+ * `claude auth status` for one account, in `env`. Counted as account activity,
+ * so shared config never rewrites `.claude.json` under it (`accounts/probes.ts`).
+ * Only an answer that ran and parsed says logged in or out: a timeout, a
+ * signal, a missing binary or unreadable output throws a fixed error, so
+ * callers report a failed check and no output reaches a message. Verified on
+ * 2.1.303 (Linux, and `claude.exe` on Windows): a logged-out `auth status`
+ * prints `"loggedIn": false` and exits 1, and a logged-in one exits 0. So a
+ * non-zero exit counts only when its answer says logged out. A non-zero exit
+ * that claims a login is a failed check. The caught error holds the process
+ * output, so it is never rethrown or attached as a cause: only its exit state
+ * and stdout are read here.
+ */
+async function readAuthStatus(configDir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  let stdout: string | null = null;
+  let exitedZero = true;
+  try {
+    ({ stdout } = await withAccountProbe(configDir, () =>
+      execAgent('claude', ['auth', 'status'], { env, timeout: 15_000 }),
+    ));
+  } catch (error) {
+    exitedZero = false;
+    const failure = error as {
+      code?: unknown;
+      killed?: unknown;
+      signal?: unknown;
+      stdout?: unknown;
+    };
+    const ranToExit =
+      typeof failure.code === 'number' && failure.killed !== true && failure.signal == null;
+    if (ranToExit && typeof failure.stdout === 'string') stdout = failure.stdout;
+  }
+  if (stdout === null) throw new Error('claude auth status did not complete');
+  let loggedIn: unknown;
+  try {
+    loggedIn = (JSON.parse(stdout) as { loggedIn?: unknown } | null)?.loggedIn;
+  } catch {
+    loggedIn = undefined;
+  }
+  if (typeof loggedIn !== 'boolean') throw new Error('claude auth status answer unreadable');
+  if (!exitedZero && loggedIn) throw new Error('claude auth status did not complete');
+  return loggedIn;
 }

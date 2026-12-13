@@ -253,6 +253,8 @@ export class AccountObservations {
         const account = this.deps.accounts.get(id);
         if (input.createdAt !== undefined && account.created_at !== input.createdAt) return null;
         const adapter = this.deps.adapters.get(account.agent_type);
+        // Missing binaries must not turn stored credentials into a logout (K21 review).
+        if (adapter.checkLoggedIn && !isBinaryAvailable(adapter)) return null;
         const phase: LoginPhase = input.phase === 'close' ? 'ending' : input.phase;
         outcome = await loginOutcome(adapter, account, { ...input, phase });
       } catch {

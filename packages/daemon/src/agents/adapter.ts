@@ -610,6 +610,11 @@ export interface AgentAdapter {
    * the copied files). Never surfaces credential material — a boolean only.
    * Also consulted before create/resume: a stale logged-in flag otherwise
    * lets the agent's own login screen hijack the session (and its preset id).
+   * Resolves only with an answer the agent gave (K21 review). A check that
+   * could not run or whose answer could not be read (a timeout, a signal, a
+   * missing binary, unreadable output) rejects with an error whose message
+   * holds no command output: callers then leave the stored flag alone, and
+   * the launch guard refuses without clearing it.
    */
   checkLoggedIn?(account: Account): Promise<boolean>;
   /**

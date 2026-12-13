@@ -250,6 +250,7 @@ Past releases: see docs/changelogs/.
 - Hide Claude Code's placeholder "No response requested." reply from the chat, which Claude Code's own terminal never draws, and mark the result it writes for a call a stopped process left open as interrupted, so a later switch by hand still continues that turn.
 - Decide whether an OpenCode account is signed in from its credential store's file size alone, without opening the file or starting `opencode auth list`. Puddle read and parsed that file before.
 - Check an account's sign-in after its login agent exits with any code, including Windows -1 and a signal, not only after a clean exit, so a sign-in finished before the window was closed is noticed and a stale signed-in flag is cleared.
+- Keep an account's signed-in flag when its Claude Code or Codex sign-in check times out, is stopped, cannot be read or finds the agent missing, instead of storing it as logged out. A launch is still refused then, with a message that says the check did not answer, and an import keeps the new account as created.
 
 ### Runtime
 
