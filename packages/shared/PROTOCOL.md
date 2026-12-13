@@ -74,6 +74,17 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.74** (K22) adds an optional `account_import` object to each agent of
+`GET /api/agents`. A daemon sends it only for an agent whose accounts can be made by copying an
+existing config directory in (`import_dir` on `POST /api/accounts`), with an optional `example`
+folder that agent usually uses (`~/.claude` for Claude Code). The add-account dialog of a browser
+talking to a 28.74 host shows the folder field only for such an agent, with that example. An older
+host omits the object for every agent, so the browser keeps the field without an example there,
+and the host still refuses an import it cannot do (`import_unsupported`). The agent object is not
+strict, so an older browser ignores the field. Remote leases read it like the rest of the list: it
+names a folder convention, not account content. No runtime, database or remote-framing version
+changes.
+
 Application **28.73** (K21) adds the login watch. The `account` message gains an optional
 `login_state` (`signed_in` or `refused`), sent when the daemon has verified how a login ended, so
 the login dialog can say "Signed in" and close by itself. It follows the plain flag change message,

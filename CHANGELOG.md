@@ -112,6 +112,7 @@ Past releases: see docs/changelogs/.
 - Keep the Chat and Terminal switch of an agent tab that is alone in its pane in a tab chip, visible without a hover, instead of in a tray that only appeared from the pane's thin top edge, so a click on it no longer lands on the terminal or the chat's Effort control.
 - Stop an agent tab's hover tray from opening over its Chat and Terminal switch when the tab's title is short, where a click aimed at Terminal stopped the session.
 - Send Ctrl+C to the program in a terminal whenever nothing visible is selected: a Ctrl+C copy now clears the selection, so the next Ctrl+C interrupts, a selection of only blank rows no longer counts, and text a program copied itself is copied only by ⌘C or Ctrl+Shift+C.
+- Offer an existing config folder in the add-account dialog only for an agent that can import one, with that agent's own example folder: a Gemini CLI, Codex or OpenCode account no longer suggests `~/.claude`, which its host would refuse. An older host keeps the field without an example.
 
 ### Daemon
 

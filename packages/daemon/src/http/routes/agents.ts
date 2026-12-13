@@ -22,6 +22,13 @@ export function agentRoutes(deps: { adapters: AdapterRegistry }): Hono {
         available: isBinaryAvailable(adapter),
         // The pickers' catalogue (28.53). Settings, not conversation content.
         ...(adapter.launchOptions ? { launch_options: adapter.launchOptions } : {}),
+        // Only an agent that imports offers an existing folder, with its own example (28.74).
+        ...(adapter.importConfigDir
+          ? {
+              account_import:
+                adapter.importExample === undefined ? {} : { example: adapter.importExample },
+            }
+          : {}),
       })),
     ),
   );

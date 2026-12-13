@@ -1,6 +1,11 @@
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { accountSchema, type LoginCloseResponse, type WsServerMessage } from '@puddle/shared';
+import {
+  accountSchema,
+  supportsApplicationFeature,
+  type LoginCloseResponse,
+  type WsServerMessage,
+} from '@puddle/shared';
 import { TooltipProvider } from '../../src/components/ui/tooltip';
 import { Toaster } from '../../src/components/ui/sonner';
 import { AccountsSection } from '../../src/features/settings/sections/accounts';
@@ -19,6 +24,8 @@ import '../../src/styles/app.css';
  * `emit(message)` delivers a daemon message on every open socket, as the host's account event
  * would. `state.close` is the reply to the next close request. `hold()` keeps the next login
  * request unanswered until `release()`. `?protocol=28.72` serves a host from before the watch.
+ * Claude Code imports an existing folder and Gemini CLI does not (K22, 28.74): a host from before
+ * 28.74 says neither.
  */
 const accounts = ['work', 'personal'].map((label, index) =>
   accountSchema.parse({
@@ -38,6 +45,14 @@ const agents = [
     display_name: 'Claude Code',
     capabilities: { resume: true, skip_permissions: true },
     binary: 'claude',
+    available: true,
+    account_import: { example: '~/.claude' },
+  },
+  {
+    id: 'gemini-cli',
+    display_name: 'Gemini CLI',
+    capabilities: { resume: true, skip_permissions: true },
+    binary: 'gemini',
     available: true,
   },
 ];
@@ -96,7 +111,12 @@ export function mountLoginFixture() {
     request: async (method, path, body) => {
       if (method === 'GET') {
         if (path === '/api/version') return Response.json({ ...version, protocol });
-        if (path === '/api/agents') return Response.json(agents);
+        if (path === '/api/agents')
+          return Response.json(
+            supportsApplicationFeature(protocol, { major: 28, minor: 74 })
+              ? agents
+              : agents.map(({ account_import: _, ...agent }) => agent),
+          );
         if (path.startsWith('/api/accounts')) return Response.json(accounts);
         if (path === `/api/profiles/${profile.id}/settings`) return Response.json(settings);
         throw new Error(`Login fixture has no GET ${path}`);

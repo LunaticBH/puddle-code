@@ -29,6 +29,7 @@ import { useDebouncedValue } from '../../../lib/hooks/use-debounced-value';
 import { LoginDialog } from '../../accounts/LoginDialog';
 import { useLoginFlow } from '../../accounts/login-flow';
 import { loginWatchSupported, verifyAccounts, verifyDue } from '../../accounts/login-watch';
+import { accountImportCopy } from '../../accounts/account-import';
 import { browserTransport } from '../../../lib/transport/browser-transport';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { SectionTitle, SettingRow } from '../parts';
@@ -40,21 +41,26 @@ import { supportsProfileParity } from './parity/parity';
  * leave it blank for a fresh puddle-owned account, or point it at an existing
  * config dir to copy that in. One dialogue rather than a label field plus two
  * buttons — the two paths differ by a single optional input, so presenting them
- * as separate commands only asked the user to decide something twice.
+ * as separate commands only asked the user to decide something twice. An agent
+ * the host says imports nothing (K22, 28.74) offers no folder, and the example
+ * folder is the agent's own.
  */
 function AddAccountDialog({
   agent,
   profileId,
+  protocol,
   onClose,
   onCreated,
 }: {
   agent: AgentType;
   profileId: string;
+  protocol: Parameters<typeof accountImportCopy>[1];
   onClose: () => void;
   /** `imported` distinguishes the two follow-ups: log in, or say credentials may not have travelled. */
   onCreated: (account: Account, imported: boolean) => void;
 }) {
   const create = useCreateAccount();
+  const importCopy = accountImportCopy(agent, protocol);
   const [label, setLabel] = useState('');
   const [dir, setDir] = useState('');
   const debouncedDir = useDebouncedValue(dir, 150);
@@ -90,9 +96,9 @@ function AddAccountDialog({
           <DialogTitle>Add a {agent.display_name} account</DialogTitle>
           <DialogDescription>
             Accounts are isolated config dirs under this profile. Naming one is enough — Puddle
-            creates it and takes you straight to {agent.display_name}&rsquo;s login. To reuse an
-            account you already have on this machine, give its config directory: it is copied in and
-            the original is never touched.
+            creates it and takes you straight to {agent.display_name}&rsquo;s login.
+            {importCopy.offered &&
+              ' To reuse an account you already have on this machine, give its config directory: it is copied in and the original is never touched.'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -108,12 +114,17 @@ function AddAccountDialog({
             value={label}
             onChange={(e) => setLabel(e.target.value)}
           />
-          <HintInput
-            value={dir}
-            onValueChange={setDir}
-            placeholder={`(optional) existing config dir, e.g. ~/.claude`}
-            hints={(suggestions.data?.entries ?? []).map((e) => ({ value: e.path, label: e.name }))}
-          />
+          {importCopy.offered && (
+            <HintInput
+              value={dir}
+              onValueChange={setDir}
+              placeholder={importCopy.placeholder}
+              hints={(suggestions.data?.entries ?? []).map((e) => ({
+                value: e.path,
+                label: e.name,
+              }))}
+            />
+          )}
         </form>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
@@ -382,6 +393,7 @@ export function AccountsSection() {
         <AddAccountDialog
           agent={addingTo}
           profileId={profileId}
+          protocol={version.data?.protocol}
           onClose={() => setAddingTo(null)}
           onCreated={afterCreate}
         />

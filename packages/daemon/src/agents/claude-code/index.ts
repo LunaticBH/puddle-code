@@ -221,6 +221,9 @@ export const claudeCode: AgentAdapter = {
     installStatusHooks(configDir); // hook-driven running ⇄ waiting_input signals
   },
 
+  // Claude Code's own default config directory.
+  importExample: '~/.claude',
+
   async importConfigDir(sourceDir, configDir) {
     // Bytes are copied opaquely — nothing is parsed except .claude.json,
     // which needs the same onboarding seed as a fresh dir. On macOS the

@@ -2871,6 +2871,8 @@ An account's answers are cleared by any exit of its login terminal (`AccountObse
 
 `GET /api/agents` reports `binary` and `available` per adapter so the UI disables the add-account and login affordances up front, with a plain inline note, rather than letting the user click into a guaranteed failure. Both fields are optional on the wire; a daemon that omits them is assumed available.
 
+From 28.74 (K22) it also sends `account_import` for an agent with `importConfigDir`, carrying the adapter's `importExample` as `example` when it has one (Claude Code: `~/.claude`). The add-account dialog offers the optional existing-folder field, and the sentence about copying an account in, only for such an agent, with that example as its placeholder (`features/accounts/account-import.ts`). A 28.74 host that omits the object for an agent means it imports nothing, so a Gemini CLI, Codex or OpenCode account is offered no folder. An older host omits it for every agent, so the dialog keeps the field there without an example, and the host refuses an import it cannot do.
+
 ### Continuing work across accounts and agents
 
 Two tiers, surfaced as one "Continue on…" action in the session menu (and offered proactively when `limitReached` fires, or taken automatically by auto-continue — see below):
@@ -3057,6 +3059,7 @@ Host       GET  /api/host                    # daemon identity {username, hostna
 Agents     GET  /api/agents                  # registered adapters: id, display name, capabilities the UI gates on,
                                              # plus `binary` and `available` (is that executable on the daemon's PATH)
                                              # 28.53: optional `launch_options` {models: [{value, label}], efforts} (§5 Model and effort)
+                                             # 28.74: optional `account_import` {example?}, only for an agent whose accounts can import a config dir
 Accounts   GET  /api/accounts?profile=…      POST /api/accounts {profile_id, agent_type, label, skip_permissions_default?, import_dir?}   # import_dir: copy a pre-existing config dir (§2)
            PATCH /api/accounts/:id {label?, skip_permissions_default?}   # rename (label only; config dir stays put) + §11 gate opt-in
                 # Windows daemons (28.60): a label Windows cannot store as a folder → 400 invalid_name, and one differing from another label

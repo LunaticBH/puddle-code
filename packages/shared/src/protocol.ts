@@ -445,7 +445,9 @@
 // `agent_usage_shared` the turns Puddle cannot place between the profile's accounts.
 // 28.73: the login watch. Optional `login_state` on the `account` message, and the local/SSH
 // `POST /api/accounts/:id/login/close` and `POST /api/accounts/verify`.
-export const PROTOCOL_VERSION = { major: 28, minor: 73 } as const;
+// 28.74: optional `account_import` {example?} on `GET /api/agents`, sent only for an agent whose
+// accounts can be copied from an existing config directory.
+export const PROTOCOL_VERSION = { major: 28, minor: 74 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

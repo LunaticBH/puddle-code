@@ -31,5 +31,21 @@ export const agentTypeSchema = z.object({
    * takes no stored model or effort, or the daemon is older.
    */
   launch_options: agentLaunchOptionsSchema.optional(),
+  /**
+   * Present when an account of this agent can be made by copying an existing
+   * config directory in (28.74, K22), with the folder the agent usually uses
+   * as the add dialog's example. Absent on a 28.74 host: the agent imports
+   * nothing. Older hosts omit it for every agent.
+   */
+  account_import: z
+    .object({
+      example: z
+        .string()
+        .min(1)
+        .max(200)
+        .regex(/^\P{Cc}+$/u)
+        .optional(),
+    })
+    .optional(),
 });
 export type AgentType = z.infer<typeof agentTypeSchema>;

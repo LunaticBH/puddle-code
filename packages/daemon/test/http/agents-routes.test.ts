@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { agentTypeSchema } from '@puddle/shared';
 import { AdapterRegistry } from '../../src/agents/registry.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { geminiCli } from '../../src/agents/gemini-cli/index.js';
 import { agentRoutes } from '../../src/http/routes/agents.js';
 import { fakeAdapter } from '../helpers/daemon-fixtures.js';
 
@@ -16,4 +17,22 @@ it('lists the launch options of an agent that declares them, and none otherwise'
   expect(claude.launch_options?.efforts).toContain('max');
   expect(claude.launch_options?.efforts).not.toContain('ultracode');
   expect(agents.find((agent) => agent.id === 'fake')).not.toHaveProperty('launch_options');
+});
+
+/**
+ * K22 (28.74): only an agent whose accounts can be copied from an existing
+ * folder offers that folder in the add dialog, with its own example. Gemini
+ * CLI imports nothing, so it never shows Claude's `~/.claude`.
+ */
+it('names the import example of an agent that imports, and nothing for one that does not', async () => {
+  const routes = agentRoutes({
+    adapters: new AdapterRegistry([claudeCode, geminiCli, fakeAdapter()]),
+  });
+  const agents = agentTypeSchema.array().parse(await (await routes.request('/')).json());
+  expect(agents.find((agent) => agent.id === claudeCode.id)!.account_import).toEqual({
+    example: '~/.claude',
+  });
+  expect(agents.find((agent) => agent.id === geminiCli.id)).not.toHaveProperty('account_import');
+  // The fake adapter imports but names no usual folder.
+  expect(agents.find((agent) => agent.id === 'fake')!.account_import).toEqual({});
 });

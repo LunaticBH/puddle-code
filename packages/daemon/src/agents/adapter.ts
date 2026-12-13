@@ -632,6 +632,12 @@ export interface AgentAdapter {
    */
   importConfigDir?(sourceDir: string, configDir: string): Promise<void>;
   /**
+   * The folder this agent usually keeps its config in, shown as the add
+   * dialog's example of an existing folder to import (K22, 28.74). Sent only
+   * with importConfigDir: an agent that imports nothing offers no folder.
+   */
+  importExample?: string;
+  /**
    * Asks the agent whether the account is currently authenticated (e.g. after
    * an import, where credentials may be keychain-bound and not travel with
    * the copied files). Never surfaces credential material — a boolean only.
