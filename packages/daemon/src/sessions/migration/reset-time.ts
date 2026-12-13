@@ -99,8 +99,10 @@ export function resetTimeReader(
 
 /**
  * When Puddle tries again, in plain words, in the host's time zone and the
- * 24-hour clock the chat's limit banner uses: "at 13:00" the same day, "on 6
- * Dec at 02:00" on another.
+ * 24-hour clock the chat's limit banner uses: "at 13:00 UTC" the same day,
+ * "on 6 Dec at 02:00 UTC" on another. The zone is named (K13 review): the
+ * banner's own reset time is in the browser's zone, which on an SSH host can
+ * differ, and naming it keeps both true without a wire change.
  */
 export function tryAgainText(resetAt: number, now: number, timeZone?: string): string {
   const zone = timeZone === undefined ? {} : { timeZone };
@@ -109,6 +111,7 @@ export function tryAgainText(resetAt: number, now: number, timeZone?: string): s
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
+    timeZoneName: 'short',
   }).format(resetAt);
   const day = new Intl.DateTimeFormat('en-GB', {
     ...zone,

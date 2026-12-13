@@ -243,7 +243,7 @@ describe('a second decision at the first reset (K13)', () => {
       due_at: iso(NOW + HOUR + REDECIDE_MARGIN_MS),
     });
     const detail =
-      'No other account is signed in with capacity left. Puddle will try again after the reset at 13:00.';
+      'No other account is signed in with capacity left. Puddle will try again after the reset at 13:00 UTC.';
     // The held limit notification and the notice both say it.
     expect(f.deps.explain).toHaveBeenCalledWith(
       expect.objectContaining({ limitId: limit.id }),
@@ -403,7 +403,7 @@ describe('a second decision at the first reset (K13)', () => {
     const f = setup();
     await held(f, 14 * HOUR);
     expect(f.notices[0]!.auto_continue_reason).toBe(
-      'No other account is signed in with capacity left. Puddle will try again after the reset on 6 Dec at 02:00.',
+      'No other account is signed in with capacity left. Puddle will try again after the reset on 6 Dec at 02:00 UTC.',
     );
   });
 

@@ -20,7 +20,11 @@ import {
   selectContinueTarget,
   sourceContinueCapacity,
 } from '../../../src/sessions/migration/target.js';
-import { accountResetTime, resetTimeReader } from '../../../src/sessions/migration/reset-time.js';
+import {
+  accountResetTime,
+  resetTimeReader,
+  tryAgainText,
+} from '../../../src/sessions/migration/reset-time.js';
 import { folderTrustOutlook } from '../../../src/sessions/migration/folder-trust.js';
 
 /**
@@ -1116,5 +1120,19 @@ describe('the reset of a limit and the source at it (K13)', () => {
     expect((await selectContinueTarget(deps(), source.id)).target).toBeNull();
     const chosen = await selectContinueTarget(deps(), source.id, { freshAfter: reset });
     expect(chosen.target).toMatchObject({ account_id: other.id, remaining_percentage: 90 });
+  });
+
+  it("names the time zone of the retry, which may not be the viewer's (K13 review)", () => {
+    const reset = Date.UTC(2026, 11, 5, 13, 0);
+    const now = Date.UTC(2026, 11, 5, 10, 0);
+    const at = (zone: string) => tryAgainText(reset, now, zone);
+    expect(at('UTC')).toBe('Puddle will try again after the reset at 13:00 UTC.');
+    expect(at('Europe/London')).toBe('Puddle will try again after the reset at 13:00 GMT.');
+    expect(at('America/New_York')).toBe('Puddle will try again after the reset at 08:00 GMT-5.');
+    expect(at('Asia/Kolkata')).toBe('Puddle will try again after the reset at 18:30 GMT+5:30.');
+    // Another day where the host is, said with its date.
+    expect(tryAgainText(Date.UTC(2026, 11, 6, 2, 0), now, 'UTC')).toBe(
+      'Puddle will try again after the reset on 6 Dec at 02:00 UTC.',
+    );
   });
 });
