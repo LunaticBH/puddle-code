@@ -117,7 +117,11 @@ different API keys. Each key must land in its own account's
 Windows credential store, and a session in each account must answer with its own
 key. The login terminal must run in `<account>/puddle-login`, ask no trust
 question there, and a session in a user's project must still ask whether to
-trust it. With `GEMINI_API_KEY` set in the daemon's environment, neither account
+trust it. That first session must report `native_sync: fallback` (Gemini runs
+no Puddle hooks before the folder is trusted) and show the waiting status while
+the question is open. After choosing Trust folder, the next Resume must report
+`native_sync: full`, and a headless session in a folder that is still not
+trusted must be refused before its first turn. With `GEMINI_API_KEY` set in the daemon's environment, neither account
 may use it. Gemini's own `.env` lookup is not blocked: a `.env` or trusted
 `.gemini/.env` in the project or a folder above it (the real home included)
 still supplies a key to every account working there.

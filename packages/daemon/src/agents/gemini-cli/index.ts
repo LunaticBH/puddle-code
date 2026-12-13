@@ -74,7 +74,8 @@ const GEMINI_DIR = '.gemini';
  *   (login.ts), and no credential file is ever opened. Personal Google sign-in
  *   ended for 0.73.0: Google refused the client on 2026-12-12 and points users
  *   to Antigravity. An API key, a Code Assist licence and Vertex AI remain.
- * - Status strings (screen.ts) are 0.73.0's LoadingIndicator and composer.
+ * - Status strings (screen.ts) are 0.73.0's LoadingIndicator, composer and the
+ *   trust, auth and API key dialogs drawn in the composer's place.
  * - Projects are keyed in `<home>/.gemini/projects.json` (absolute cwd → short
  *   name) with per-project `history/<name>/` and `tmp/<name>/` dirs. On
  *   Windows the keys are lower-cased (gemini-cli source reading), so they are
@@ -84,14 +85,19 @@ const GEMINI_DIR = '.gemini';
  *   cmd.exe, Windows PowerShell and Git Bash run alike (managed-helpers.ts).
  *   0.73.0 was installed on the port machine for one test only (npm, outside
  *   any home): which shell it uses for hooks there is still unverified.
+ * - **Hooks need a trusted folder (0.73.0 bundle).** Gemini loads no hooks from
+ *   settings in a folder it does not trust, and a headless run there exits, so
+ *   trust.ts reads its trust rule first: an untrusted interactive launch runs
+ *   with `native_sync: fallback`, and a headless one is refused. Sessions are
+ *   never trusted on the user's behalf. Older versions' rule was not read.
  * - Additive SessionStart/SessionEnd hooks carry native identity without
  *   replacing user hooks. Fixtures pin their configuration shape; repeat the
  *   logged-in lifecycle acceptance when upgrading beyond 0.53.1.
  * - **Needs a live signed-in 0.73.0 run** (none has run in Puddle): the status
  *   strings on a real screen, `--resume <uuid>` restoring a prompted chat, the
  *   never-prompted restart, the login screen verdicts after an API key, Code
- *   Assist or Vertex AI sign-in, the lifecycle hooks and headless turns
- *   (docs/acceptance/phase-7-agents.md).
+ *   Assist or Vertex AI sign-in, the lifecycle hooks and headless turns, and
+ *   the trust check against a real trust choice (docs/acceptance/phase-7-agents.md).
  *
  * No `conversationShare` and `migratableSessions: false`: chats are per-project
  * files, not per-conversation directories.

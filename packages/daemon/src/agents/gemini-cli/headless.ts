@@ -1,8 +1,10 @@
 import type { LifecycleLaunchContext } from '../adapter.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
+import { AgentLaunchError } from '../launch-error.js';
 import { prepareHeadless } from '../headless/control.js';
 import { record, schemaPrompt, type HeadlessDriver } from '../headless/codec.js';
 import { geminiAccountEnv } from './account-env.js';
+import { geminiHooksTrusted } from './control.js';
 
 /** Stream-json fields verified against @google/gemini-cli-core 0.53.1 output/types.d.ts. */
 export function geminiDriver(context: LifecycleLaunchContext): HeadlessDriver {
@@ -49,9 +51,12 @@ export function geminiDriver(context: LifecycleLaunchContext): HeadlessDriver {
   };
 }
 
-export async function prepareGeminiHeadless(context: LifecycleLaunchContext) {
+export async function prepareGeminiHeadless(
+  context: LifecycleLaunchContext,
+  atLeast: typeof lifecycleVersionAtLeast = lifecycleVersionAtLeast,
+) {
   if (
-    !(await lifecycleVersionAtLeast(
+    !(await atLeast(
       'gemini',
       ['--version'],
       [0, 53, 1],
@@ -61,5 +66,11 @@ export async function prepareGeminiHeadless(context: LifecycleLaunchContext) {
     ))
   )
     throw new Error('Gemini CLI 0.53.1+ is required for headless mode');
+  // 0.73.0 exits on every headless run in a folder it does not trust
+  // (folderTrustCheck), so refuse before the first turn, never trust for the user.
+  if (!(await geminiHooksTrusted(context, atLeast)))
+    throw new AgentLaunchError(
+      'Gemini CLI does not trust this folder, so it refuses headless turns there. Open an interactive Gemini CLI session in it once and choose to trust the folder, then try again.',
+    );
   return prepareHeadless(context, geminiDriver(context));
 }
