@@ -57,6 +57,8 @@ Past releases: see docs/changelogs/.
 
 - Show the messages an account may share with another account of the profile on its token line in the profile popover ("· 5 shared"), on hosts with application 28.72 or later. Its hover gives both totals and says Puddle cannot tell which account answered them. The line keeps its height.
 
+- Offer Close tab in a session tab's right-click menu, beside Kill and Archive, so an agent tab alone in a narrow pane, whose hover tray has no room, can still be closed with the pointer.
+
 #### Changed
 
 - Open dialogs, popovers, menus, selects and tooltips in 90 ms and close them in 60 ms, half the earlier time, and remove the blur behind dialogs and behind the chat's header and composer, which cost most of the frames of an opening dialog on slow graphics. The host peek overlay also loses its blur and sits on a translucent ground, and its reminder on returning to the window fades out in 60 ms on macOS. Reduced motion is unchanged.

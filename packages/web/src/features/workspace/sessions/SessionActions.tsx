@@ -16,6 +16,7 @@ import {
   UserRoundCog,
   Info,
   AppWindow,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { liveConversationTarget, toastError } from '../../../lib/transport/errors';
@@ -109,6 +110,12 @@ export interface SessionMenu {
   archive: () => void;
   unarchive: () => void;
   setMigrateTo: (a: Account) => void;
+  /**
+   * Closes the tab the menu was opened on, as the tab's hover tray does.
+   * Only a session tab in a pane offers it (K20 review): a narrow lone chip's
+   * tray leaves the strip, so its close stays reachable here.
+   */
+  closeTab?: () => void;
 }
 
 /** The deliberately small action surface shared by a multi-session selection. */
@@ -455,6 +462,11 @@ function SessionMenuItems({ kit, menu }: { kit: MenuKit; menu: SessionMenu }) {
           <Archive /> Archive
         </Item>
       )}
+      {menu.closeTab && (
+        <Item onSelect={menu.closeTab}>
+          <X /> Close tab
+        </Item>
+      )}
       {(menu.inspectRuntime || !menu.archived) && <Separator />}
       {menu.inspectRuntime && (
         <Item onSelect={menu.inspectRuntime}>
@@ -599,17 +611,22 @@ export function SessionContextMenu({
   session,
   paneId,
   onArchived,
+  onCloseTab,
   batch,
   children,
 }: {
   session: Session;
   paneId?: string;
   onArchived?: (id: string) => void;
+  /** Present only on a tab chip whose close needs no review (`SessionMenu.closeTab`). */
+  onCloseTab?: () => void;
   /** Present only when this trigger belongs to a multi-session selection. */
   batch?: SessionBatchMenu;
   children: React.ReactElement | ((menu: SessionMenu) => React.ReactElement);
 }) {
-  const { menu, dialogs } = useSessionMenu(session, onArchived, paneId);
+  const shared = useSessionMenu(session, onArchived, paneId);
+  const { dialogs } = shared;
+  const menu: SessionMenu = onCloseTab ? { ...shared.menu, closeTab: onCloseTab } : shared.menu;
   return (
     <>
       <ContextMenu>

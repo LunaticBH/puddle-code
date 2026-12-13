@@ -817,6 +817,10 @@ function PaneTab({
           session={session}
           paneId={leafId}
           onArchived={() => onArchived(tab.session)}
+          // The tray's close, also when a narrow lone chip's tray has left the
+          // strip (K20 review). A huddle's close reviews its drafts first, so
+          // it stays in the tray.
+          onCloseTab={tab.type === 'huddle' ? undefined : () => void onClose()}
         >
           <TooltipTrigger asChild>{body}</TooltipTrigger>
         </SessionContextMenu>

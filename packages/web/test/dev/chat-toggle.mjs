@@ -11,7 +11,8 @@ import { chromium } from '@playwright/test';
 // reconnect while hidden, and a shell parked by a tab switch yields and reclaims its size.
 // K20: an agent tab alone in its pane, with both side panels open, keeps a chip whose toggle a
 // pointer reaches straight from the content in both views and themes, at 1024 by 768 and other
-// widths down to the narrowest pane, and the hover tray never opens over the toggle.
+// widths down to the narrowest pane, and the hover tray never opens over the toggle. There,
+// the chip's context menu offers the tray's stop, archive and close (K20 review).
 // Set SCREENSHOT_DIR to keep one picture per theme and width.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -505,6 +506,27 @@ try {
         await lonePane.evaluate((node) => (node.style.width = ''));
         await lone.waitForTimeout(300);
         await trayLeavesToggle(lone, `Lone chip at ${width}px, ${theme}`);
+        // K20 review: at the narrowest pane the hover tray has left the strip, so the
+        // chip's context menu offers its stop, archive and close, and Close tab closes it.
+        await lonePane.evaluate((node) => (node.style.width = '64px'));
+        await lone.waitForTimeout(300);
+        const loneChip = lonePane.locator(`[data-pane-tab="term:${agent}"]`);
+        await loneChip.click({ button: 'right' });
+        const menu = lone.getByRole('menu');
+        await menu.waitFor();
+        for (const name of ['Kill', 'Archive', 'Close tab'])
+          assert.equal(
+            await menu.getByRole('menuitem', { name, exact: true }).count(),
+            1,
+            `The narrow chip's context menu offers ${name} at ${width}px, ${theme}`,
+          );
+        if (process.env.SCREENSHOT_DIR)
+          await lone.screenshot({
+            path: join(process.env.SCREENSHOT_DIR, `chat-toggle-lone-menu-${theme}.png`),
+          });
+        await menu.getByRole('menuitem', { name: 'Close tab', exact: true }).click();
+        await loneChip.waitFor({ state: 'detached' });
+        assert.equal(await lone.locator(`[data-chat-pane="${agent}"]`).count(), 0);
       }
       console.log(`Lone agent tab at ${width}px (${theme}): pane ${toTerminal.paneWidth}px`);
       await lone.close();
