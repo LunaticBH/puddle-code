@@ -443,7 +443,9 @@
 // local/SSH `GET /api/sessions/:id/continue-capacity`: other accounts' capacity for the model.
 // 28.72: account usage's `agent_usage` counts only the turns the account answered, and optional
 // `agent_usage_shared` the turns Puddle cannot place between the profile's accounts.
-export const PROTOCOL_VERSION = { major: 28, minor: 72 } as const;
+// 28.73: the login watch. Optional `login_state` on the `account` message, and the local/SSH
+// `POST /api/accounts/:id/login/close` and `POST /api/accounts/verify`.
+export const PROTOCOL_VERSION = { major: 28, minor: 73 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

@@ -1,4 +1,4 @@
-import type { Account, Session } from '@puddle/shared';
+import type { Account, LoginCloseResponse, LoginState, Session } from '@puddle/shared';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
 import type { SessionStore } from '../../db/stores/sessions.js';
@@ -8,16 +8,42 @@ import type { HostBackgroundTasks } from '../../host/lifecycle/background.js';
 import type { PuddlePaths } from '../../paths.js';
 import type { PtyExitEvent, PtyManager } from '../../pty/pty-manager.js';
 import { isBinaryAvailable } from '../binary.js';
+import type { LoginVerdict } from '../adapter.js';
 import type { AdapterRegistry } from '../registry.js';
 import type { LoginAnswers } from './login-answers.js';
+import { loginOutcome, type LoginPhase } from './login-outcome.js';
+import {
+  LoginWatches,
+  loginFingerprint,
+  loginStreamAccount,
+  systemLoginClock,
+  type EndedWatch,
+  type LoginCheckResult,
+  type LoginClock,
+} from './login-watch.js';
 import { applyRetentionFloor } from './retention.js';
 import type { ProfileSharedConfig } from './shared-config.js';
+
+/** Settings' re-check runs at most this often per account (K21). */
+export const ACCOUNT_VERIFY_INTERVAL_MS = 60_000;
+
+interface LoginEnding {
+  exitCode: number;
+  ended: EndedWatch | null;
+}
 
 /** Adapter-owned auth checks, tracked through daemon shutdown without reading credentials. */
 export class AccountObservations {
   private closed = false;
   private readonly mutex = new KeyedMutex();
-  private readonly logins = new Map<number, { dirty: boolean }>();
+  private readonly logins = new Map<number, { next: LoginEnding | null }>();
+  private readonly watches: LoginWatches;
+  private readonly clock: LoginClock;
+  private readonly fingerprint: (paths: readonly string[]) => Promise<string>;
+  /** When Settings last re-checked each account, keyed by id and creation time. */
+  private readonly verified = new Map<string, number>();
+  /** Accounts deleted while their login PTY ran: its exit checks nothing. */
+  private readonly forgotten = new Set<number>();
 
   constructor(
     private readonly deps: {
@@ -39,40 +65,144 @@ export class AccountObservations {
       loginRenewed?: (account: Account) => void;
       /** Kept login answers (D4): any exit of an account's login terminal clears its own. */
       loginAnswers?: Pick<LoginAnswers, 'clear'>;
+      /**
+       * How a login ended (K21, 28.73): the daemon sends the `account`
+       * message with its `login_state`, so the dialog can say so.
+       */
+      loginState?: (account: Account, state: LoginState) => void;
+      /** Terminal views attached to a login stream. Absent → none. */
+      loginViewers?: (stream: string) => number;
+      /** The login watch's clock and evidence reader. Tests inject them. */
+      clock?: LoginClock;
+      fingerprint?: (paths: readonly string[]) => Promise<string>;
     },
   ) {
+    this.clock = deps.clock ?? systemLoginClock;
+    this.fingerprint = deps.fingerprint ?? loginFingerprint;
+    this.watches = new LoginWatches({
+      ptys: deps.ptys,
+      background: deps.background,
+      clock: this.clock,
+      fingerprint: this.fingerprint,
+      viewers: (stream) => deps.loginViewers?.(stream) ?? 0,
+      current: (id, createdAt) => {
+        try {
+          const account = deps.accounts.get(id);
+          return account.created_at === createdAt ? account : null;
+        } catch {
+          return null;
+        }
+      },
+      check: (id, input) => this.login(id, { ...input, renew: false }),
+    });
     deps.ptys.on('exit', this.exited);
+  }
+
+  /**
+   * A login PTY was spawned or reattached (K21): watch it for the sign-in.
+   * Opening it again checks at once.
+   */
+  opened(account: Account): void {
+    if (this.closed) return;
+    this.forgotten.delete(account.id);
+    let adapter;
+    try {
+      adapter = this.deps.adapters.get(account.agent_type);
+    } catch {
+      return;
+    }
+    this.watches.opened(account, adapter);
+  }
+
+  /**
+   * The login dialog closed by its X, Escape or a click outside (K21): check
+   * the sign-in now. A new sign-in ends the agent. Otherwise a running agent
+   * keeps running and watched for `LOGIN_KEEP_OPEN_MS` without a viewer.
+   */
+  async closeLogin(id: number): Promise<LoginCloseResponse> {
+    const account = this.deps.accounts.get(id);
+    const stream = `login-${id}`;
+    if (this.watches.finishing(id))
+      return { logged_in: account.logged_in, login_state: 'signed_in', running: false };
+    const closing = this.watches.closing(id);
+    const state = closing ? await closing : null;
+    // Read again after the check: it may have stored a new flag.
+    const now = this.deps.accounts.get(id);
+    const running = this.deps.ptys.has(stream, 'agent') && !this.watches.finishing(id);
+    return { logged_in: now.logged_in, login_state: state, running };
+  }
+
+  /** The account is being deleted: no watch or exit check may follow it (K21). */
+  forget(id: number): void {
+    this.watches.forget(id);
+    if (this.deps.ptys.has(`login-${id}`, 'agent')) this.forgotten.add(id);
+  }
+
+  /**
+   * Settings, Accounts opened (K21): re-check the profile's accounts in the
+   * background, each at most once per `ACCOUNT_VERIFY_INTERVAL_MS`. Accounts
+   * whose login runs are left to their watch. Returns how many checks started.
+   */
+  verify(profileId: string): number {
+    if (this.closed) return 0;
+    const now = this.clock.now();
+    for (const [key, at] of this.verified)
+      if (now - at >= ACCOUNT_VERIFY_INTERVAL_MS) this.verified.delete(key);
+    const due = this.deps.accounts.list(profileId).filter((account) => {
+      if (this.watches.has(account.id)) return false;
+      if (this.verified.has(`${account.id}:${account.created_at}`)) return false;
+      try {
+        return this.deps.adapters.get(account.agent_type).checkLoggedIn !== undefined;
+      } catch {
+        return false;
+      }
+    });
+    if (due.length === 0) return 0;
+    if (
+      !this.deps.background.startBatch(`account-verify:${profileId}`, due, (account) =>
+        this.check(account.id, 'verify'),
+      )
+    )
+      return 0;
+    for (const account of due) this.verified.set(`${account.id}:${account.created_at}`, now);
+    return due.length;
   }
 
   /** Stored auth flags can be stale after imports or an external login/logout. */
   refresh(): void {
     if (this.closed) return;
     this.deps.background.startBatch('account-checks', this.deps.accounts.list(), (account) =>
-      this.check(account.id, true),
+      this.check(account.id, 'startup'),
     );
   }
 
   private exited = (event: PtyExitEvent): void => {
-    if (this.closed) return;
-    const match = /^login-([0-9]+)$/.exec(event.stream);
-    if (!match) return;
-    const id = Number(match[1]);
+    if (this.closed || event.term !== 'agent') return;
+    const id = loginStreamAccount(event.stream);
+    if (id === null) return;
     // Whatever the exit, the login may have changed: the next launch asks again.
     this.deps.loginAnswers?.clear(id);
-    if (event.exitCode !== 0) return;
+    const ended = this.watches.end(id);
+    if (this.forgotten.delete(id)) return; // its account was deleted
+    // The watch verified this sign-in and asked the agent to end.
+    if (ended?.finished) return;
+    // Any exit code re-checks (K21): agents stay in their TUI after signing
+    // in, are closed by a signal, and a Windows console can report -1.
+    const ending: LoginEnding = { exitCode: event.exitCode, ended };
     const active = this.logins.get(id);
     if (active) {
-      active.dirty = true;
+      active.next = ending;
       return;
     }
-    const state = { dirty: true };
+    const state = { next: ending as LoginEnding | null };
     if (
       this.deps.background.start(`login-check:${id}`, async () => {
         try {
-          do {
-            state.dirty = false;
-            await this.check(id, false);
-          } while (state.dirty);
+          while (state.next) {
+            const next = state.next;
+            state.next = null;
+            await this.ending(id, next);
+          }
         } finally {
           this.logins.delete(id);
         }
@@ -81,10 +211,72 @@ export class AccountObservations {
       this.logins.set(id, state);
   };
 
-  private check(id: number, startup: boolean): Promise<void> {
+  private async ending(id: number, { exitCode, ended }: LoginEnding): Promise<void> {
+    const verdict: LoginVerdict = ended ? await ended.verdict : 'pending';
+    // New credential metadata is a new login even when the flag stays true.
+    let evidence = false;
+    if (ended && ended.primed !== null && ended.paths.length > 0)
+      evidence = (await this.fingerprint(ended.paths)) !== ended.primed;
+    await this.login(id, {
+      phase: 'ending',
+      exitCode,
+      verdict,
+      ...(ended ? { createdAt: ended.createdAt } : {}),
+      renew: exitCode === 0 || evidence,
+    });
+  }
+
+  /**
+   * A login check (K21): the watch, a closed dialog or an ended PTY. Stores
+   * the outcome and reports how the login ended. Returns `signed_in` only for
+   * a sign-in that is new: confirmed while watching, or one that set the flag.
+   * Null for a deleted account, a reused id or a check that could not run.
+   */
+  private login(
+    id: number,
+    input: {
+      /** `close`: the dialog closed while the agent runs, judged as an ending. */
+      phase: 'watch' | 'close' | 'ending';
+      createdAt?: string;
+      exitCode?: number;
+      verdict: LoginVerdict;
+      renew: boolean;
+    },
+  ): Promise<LoginCheckResult> {
+    return this.mutex.run(`account-auth:${id}`, async () => {
+      let outcome;
+      try {
+        const account = this.deps.accounts.get(id);
+        if (input.createdAt !== undefined && account.created_at !== input.createdAt) return null;
+        const adapter = this.deps.adapters.get(account.agent_type);
+        const phase: LoginPhase = input.phase === 'close' ? 'ending' : input.phase;
+        outcome = await loginOutcome(adapter, account, { ...input, phase });
+      } catch {
+        // Deleted accounts, unsupported adapters or failed probes leave the flag alone.
+        return null;
+      }
+      const changed =
+        outcome.write === null ? false : this.deps.accounts.setLoggedIn(id, outcome.write);
+      let account: Account;
+      try {
+        account = this.deps.accounts.get(id);
+      } catch {
+        return null; // deleted meanwhile
+      }
+      let state = outcome.state;
+      // A close keeps a re-login running: the old sign-in is no answer.
+      if (state === 'signed_in' && input.phase === 'close' && !changed) state = null;
+      if (state) this.deps.loginState?.(account, state);
+      if (input.renew && outcome.write === true && !changed) this.deps.loginRenewed?.(account);
+      return state;
+    });
+  }
+
+  private check(id: number, mode: 'startup' | 'verify'): Promise<void> {
+    const startup = mode === 'startup';
     // A slow startup probe cannot overwrite a newer login result out of order.
     return this.mutex.run(`account-auth:${id}`, async () => {
-      let loggedIn: boolean;
+      let write: boolean | null;
       try {
         const account = this.deps.accounts.get(id);
         const adapter = this.deps.adapters.get(account.agent_type);
@@ -122,23 +314,16 @@ export class AccountObservations {
             const reason = error instanceof Error ? error.message : String(error);
             console.warn(`account ${id}: stale launch settings not collected: ${reason}`);
           }
-          // Missing binaries must not turn stored credentials into a logout.
-          if (!adapter.checkLoggedIn || !isBinaryAvailable(adapter)) return;
         }
-        // Some login flows exit zero even when cancelled; use the native check
-        // where available. Agents without that hook retain their exit evidence.
-        loggedIn = adapter.checkLoggedIn ? await adapter.checkLoggedIn(account) : true;
+        // Missing binaries must not turn stored credentials into a logout.
+        if (!adapter.checkLoggedIn || !isBinaryAvailable(adapter)) return;
+        // A presence-only check may clear the flag here but never set it.
+        write = (await loginOutcome(adapter, account, { phase: 'boot' })).write;
       } catch {
         // Deleted accounts, unsupported adapters or failed probes leave the flag alone.
         return;
       }
-      const changed = this.deps.accounts.setLoggedIn(id, loggedIn);
-      if (startup || !loggedIn || changed) return;
-      try {
-        this.deps.loginRenewed?.(this.deps.accounts.get(id));
-      } catch {
-        // Deleted meanwhile: nothing is kept for it.
-      }
+      if (write !== null) this.deps.accounts.setLoggedIn(id, write);
     });
   }
 
@@ -162,6 +347,7 @@ export class AccountObservations {
 
   close(): void {
     this.closed = true;
+    this.watches.close();
     this.deps.ptys.off('exit', this.exited);
     // Already-admitted checks belong to the host background drain.
   }

@@ -446,6 +446,119 @@ describe('kept login answers on an account change', () => {
   });
 });
 
+describe('login watch routes (K21)', () => {
+  function watched() {
+    const calls: string[] = [];
+    const live = new Set<string>();
+    const ptys = {
+      has: (stream: string, term: string) => term === 'agent' && live.has(stream),
+      spawn: (stream: string) => {
+        live.add(stream);
+        calls.push(`spawn ${stream}`);
+      },
+      killAll: (stream: string) => calls.push(`kill ${stream}`),
+      forget: (stream: string) => calls.push(`retire ${stream}`),
+    };
+    const logins = {
+      opened: vi.fn((account: Account) => void calls.push(`watch ${account.id}`)),
+      closeLogin: vi.fn(async (_id: number) => ({
+        logged_in: true,
+        login_state: 'signed_in' as const,
+        running: false,
+      })),
+      forget: vi.fn((id: number) => void calls.push(`forget ${id}`)),
+      verify: vi.fn((_profile: string) => 2),
+    };
+    const routes = new Hono();
+    routes.onError((err, c) =>
+      err instanceof ApiError
+        ? c.json({ error: { code: err.code } }, err.status as 400)
+        : c.json({ error: { code: 'internal', message: String(err) } }, 500),
+    );
+    const deps = {
+      ...fx.stores,
+      ...fx,
+      ptys: ptys as unknown as Fixture['ptys'],
+      catalogue: {
+        reconcileWatchers: () => {},
+        refreshProject: () => {},
+      } as unknown as ConversationCatalogue,
+    };
+    routes.route('/api/accounts', accountRoutes({ ...deps, logins }));
+    const bare = new Hono();
+    bare.route('/api/accounts', accountRoutes(deps));
+    const send = (method: string, path: string, body?: unknown, app = routes) =>
+      app.request(`/api/accounts${path}`, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    // Through the stub catalogue: earlier cases leave accounts the real one cannot read.
+    const make = async (label: string) => {
+      const made = await send('POST', '', {
+        profile_id: fx.ids.profile,
+        agent_type: 'fake',
+        label,
+      });
+      expect(made.status, await made.clone().text()).toBe(201);
+      return accountSchema.parse(await made.json());
+    };
+    return { calls, live, logins, send, bare, make };
+  }
+
+  it('watches a login when it opens and again when it is opened again', async () => {
+    const w = watched();
+    const account = await w.make('watched');
+    expect((await w.send('POST', `/${account.id}/login`)).status).toBe(200);
+    expect((await w.send('POST', `/${account.id}/login`)).status).toBe(200);
+    expect(w.calls).toEqual([
+      `spawn login-${account.id}`,
+      `watch ${account.id}`,
+      `watch ${account.id}`,
+    ]);
+  });
+
+  it('answers a closed login dialog from the watch, or from the stored flag without one', async () => {
+    const w = watched();
+    const account = await w.make('closed');
+    const closed = await w.send('POST', `/${account.id}/login/close`);
+    expect(closed.status).toBe(200);
+    expect(await closed.json()).toEqual({
+      logged_in: true,
+      login_state: 'signed_in',
+      running: false,
+    });
+    expect(w.logins.closeLogin).toHaveBeenCalledWith(account.id);
+    w.live.add(`login-${account.id}`);
+    const bare = await w.send('POST', `/${account.id}/login/close`, undefined, w.bare);
+    expect(await bare.json()).toEqual({ logged_in: false, login_state: null, running: true });
+    expect((await w.send('POST', '/999999/login/close')).status).toBe(404);
+  });
+
+  it('starts the re-check at once with 202, and refuses an unknown profile', async () => {
+    const w = watched();
+    const verify = await w.send('POST', '/verify', { profile_id: fx.ids.profile });
+    expect(verify.status).toBe(202);
+    expect(await verify.json()).toEqual({ checking: 2 });
+    expect(w.logins.verify).toHaveBeenCalledWith(fx.ids.profile);
+    expect((await w.send('POST', '/verify', { profile_id: 'nope' })).status).toBe(404);
+    expect((await w.send('POST', '/verify', {})).status).toBe(400);
+    const bare = await w.send('POST', '/verify', { profile_id: fx.ids.profile }, w.bare);
+    expect(await bare.json()).toEqual({ checking: 0 });
+  });
+
+  it('forgets the watch before the login PTY of a deleted account is killed', async () => {
+    const w = watched();
+    const account = await w.make('deleted');
+    expect((await w.send('DELETE', `/${account.id}`)).status).toBe(204);
+    expect(w.calls).toEqual([
+      `forget ${account.id}`,
+      `kill login-${account.id}`,
+      `retire login-${account.id}`,
+    ]);
+  });
+});
+
 /**
  * A label names its account's config directory, which NTFS looks up without
  * case and without trailing dots, so on Windows labels the database tells

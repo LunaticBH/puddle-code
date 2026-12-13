@@ -2,14 +2,19 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, resolve, win32 } from 'node:path';
 import { Hono } from 'hono';
 import {
+  accountsVerifyRequestSchema,
   createAccountRequestSchema,
   patchAccountRequestSchema,
   windowsNameProblem,
   type Account,
   type AccountUsage,
+  type AccountsVerifyResponse,
+  type LoginCloseResponse,
   type LoginResponse,
 } from '@puddle/shared';
 import type { LoginAnswers } from '../../agents/accounts/login-answers.js';
+import { trustedLoginAnswer } from '../../agents/accounts/login-outcome.js';
+import type { AccountObservations } from '../../agents/accounts/observations.js';
 import { applyRetentionFloor } from '../../agents/accounts/retention.js';
 import type { ProfileSharedConfig } from '../../agents/accounts/shared-config.js';
 import { accountUsageReads } from '../../agents/accounts/usage-reads.js';
@@ -55,6 +60,12 @@ export interface AccountRouteDeps {
   historyFirstWaitMs?: number;
   /** Kept login answers (D4): a change to or removal of an account clears its own. */
   loginAnswers?: Pick<LoginAnswers, 'clear'>;
+  /**
+   * The login watch and Settings' re-check (K21, 28.73). Absent → logins are
+   * judged only when they end, and the close and verify routes answer from
+   * the stored flags.
+   */
+  logins?: Pick<AccountObservations, 'opened' | 'closeLogin' | 'forget' | 'verify'>;
 }
 
 /**
@@ -185,6 +196,14 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       const profile = c.req.query('profile');
       return c.json(deps.accounts.list(profile));
     })
+    .post('/verify', async (c) => {
+      // Settings, Accounts opened (28.73): it shows the stored flags at once
+      // and takes changes from the account messages these checks send.
+      const body = await parseBody(c, accountsVerifyRequestSchema);
+      deps.profiles.get(body.profile_id); // 404 for an unknown profile
+      const checking = deps.logins?.verify(body.profile_id) ?? 0;
+      return c.json<AccountsVerifyResponse>({ checking }, 202);
+    })
     .post('/', async (c) => {
       const body = await parseBody(c, createAccountRequestSchema);
       const adapter = deps.adapters.get(body.agent_type); // 400 for unknown agent types
@@ -262,8 +281,9 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       if (body.import_dir !== undefined && adapter.checkLoggedIn) {
         // Imports carry files, not necessarily credentials (macOS keychain
         // binds them to the source path) — record the verified truth.
-        const loggedIn = await adapter.checkLoggedIn(account);
-        deps.accounts.setLoggedIn(account.id, loggedIn);
+        // A presence-only "yes" leaves the new account signed out (K21).
+        const loggedIn = trustedLoginAnswer(adapter, await adapter.checkLoggedIn(account));
+        if (loggedIn !== null) deps.accounts.setLoggedIn(account.id, loggedIn);
         account = deps.accounts.get(account.id);
       }
       // Link the profile's already-adopted conversations into this account (and
@@ -328,6 +348,8 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       }
       usage.forget(account, adapter);
       deps.loginAnswers?.clear(id);
+      // Its login watch goes first, so nothing checks or stops on its behalf.
+      deps.logins?.forget(id);
       deps.ptys.killAll(`login-${id}`); // an in-flight login PTY dies with the account
       deps.ptys.forget(`login-${id}`); // …and the stream is retired: no size to keep
       // A Windows directory still held after the retries is logged and left:
@@ -358,10 +380,23 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
           record: false,
         });
       }
+      // Watched for the sign-in while it runs (K21). Opening it again checks at once.
+      deps.logins?.opened(account);
       return c.json<LoginResponse>({
         stream,
         term: 'agent',
         ...(adapter.loginHint !== undefined ? { hint: adapter.loginHint } : {}),
+      });
+    })
+    .post('/:id/login/close', async (c) => {
+      // The login dialog closed by its X, Escape or a click outside (28.73).
+      const id = idParam(c);
+      const account = deps.accounts.get(id);
+      if (deps.logins) return c.json<LoginCloseResponse>(await deps.logins.closeLogin(id));
+      return c.json<LoginCloseResponse>({
+        logged_in: account.logged_in,
+        login_state: null,
+        running: deps.ptys.has(`login-${id}`, 'agent'),
       });
     })
     .get('/:id/usage', async (c) => {

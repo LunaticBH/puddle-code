@@ -1,6 +1,7 @@
 import { prepareCodexHeadless } from './headless.js';
 import { statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { agentEnv, execAgent } from '../agent-process.js';
 import type { AgentAdapter, NativeConversation } from '../adapter.js';
 import { matchesAgentProcess } from '../process-match.js';
@@ -122,7 +123,15 @@ export const codex: AgentAdapter = {
     return [];
   },
   loginHint:
-    'Pick a sign-in method on Codex’s own screen. When you are done, press Ctrl+C twice to close the agent and finish.',
+    'Pick a sign-in method on Codex’s own screen. A first sign-in closes this window by itself. Otherwise press Ctrl+C twice to close the agent and finish.',
+
+  loginEvidence(account) {
+    // Metadata only (K21): the login watch never opens it. CODEX_HOME holds
+    // the credentials (verified 0.147.0, header). The file name auth.json was
+    // not checked against a live CLI in this work (2026-12-13): if it differs,
+    // the watch falls back to the login's ending, and `login status` decides.
+    return [join(account.config_dir, 'auth.json')];
+  },
 
   async checkLoggedIn(account) {
     try {

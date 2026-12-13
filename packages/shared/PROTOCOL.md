@@ -74,6 +74,18 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.73** (K21) adds the login watch. The `account` message gains an optional
+`login_state` (`signed_in` or `refused`), sent when the daemon has verified how a login ended, so
+the login dialog can say "Signed in" and close by itself. It follows the plain flag change message,
+which still carries the change on its own. `POST /api/accounts/:id/login/close` tells the daemon
+that the login dialog closed by its X, Escape or a click outside. It checks the sign-in at once and
+answers `{logged_in, login_state, running}`. `POST /api/accounts/verify {profile_id}` starts a
+background re-check of the profile's accounts and answers 202 `{checking}`. Both routes are
+local/SSH only: profile access and the connector deny them to remote leases, and both drop
+`account` messages that carry `login_state`. The message is a loose object, so an older browser
+ignores the field. An older daemon has neither route, and a browser asks them only of a 28.73 host.
+No runtime, database or remote-framing version changes.
+
 Application **28.72** (K18) changes what `agent_usage` counts in
 `GET /api/accounts/:id/usage` and adds an optional `agent_usage_shared` beside it, with the
 same totals. Every account of a profile reads the shared conversation store, so the daemon now

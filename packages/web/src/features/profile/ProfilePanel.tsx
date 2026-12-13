@@ -302,7 +302,9 @@ export function ProfilePanel() {
           pending={patchProfile.isPending || !profileId}
         />
       </ContextMenu>
-      {login.state.phase !== 'idle' && <LoginDialog flow={login.state} onClose={login.close} />}
+      {login.state.phase !== 'idle' && (
+        <LoginDialog flow={login.state} onClose={login.close} onExit={login.exited} />
+      )}
     </>
   );
 }

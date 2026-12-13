@@ -56,6 +56,19 @@ describe('applyAccountEvent', () => {
       expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
+  it('only patches the flag for a login ending, which follows its own flag change (28.73)', async () => {
+    const { client } = seeded();
+    await applyAccountEvent(client, {
+      account_id: 2,
+      profile_id: profile,
+      logged_in: true,
+      login_state: 'signed_in',
+    });
+    expect(client.getQueryData<Account[]>(['accounts', profile])?.[1]?.logged_in).toBe(true);
+    expect(client.getQueryState(['account-usage', 2])?.isInvalidated).toBe(false);
+    expect(client.getQueryState(parityQueryKey(profile, 'claude-code'))?.isInvalidated).toBe(false);
+  });
+
   it('keeps the account list as it is when the login did not change', async () => {
     const { client, list } = seeded();
     await applyAccountEvent(client, { account_id: 1, profile_id: profile, logged_in: true });

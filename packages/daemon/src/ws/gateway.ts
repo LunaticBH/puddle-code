@@ -10,6 +10,7 @@ import {
   wsClientMessageSchema,
   wsTerminalSizeSchema,
   type Account,
+  type LoginState,
   type AgentNotification,
   type WsServerMessage,
 } from '@puddle/shared';
@@ -256,15 +257,22 @@ export class WsGateway {
    * asynchronously after the login PTY exits, when no request is in flight
    * to carry the answer back.
    */
-  accountChanged(account: Account): void {
+  accountChanged(account: Account, loginState?: LoginState): void {
     for (const ws of this.statusSubs) {
       this.send(ws, {
         t: 'account',
         account_id: account.id,
         profile_id: account.profile_id,
         logged_in: account.logged_in,
+        // How a login ended (28.73): the login dialog says so and closes.
+        ...(loginState ? { login_state: loginState } : {}),
       });
     }
+  }
+
+  /** Terminal views attached to a stream's terminal (the login watch, K21). */
+  viewerCount(stream: string, term: string): number {
+    return this.viewers.get(this.key(stream, term))?.size ?? 0;
   }
 
   /** Per-connection handler factory for upgradeWebSocket. */

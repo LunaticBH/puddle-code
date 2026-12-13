@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.72 for usage counted for the account that answered', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 72 });
+  it('declares protocol 28.73 for the login watch', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 73 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

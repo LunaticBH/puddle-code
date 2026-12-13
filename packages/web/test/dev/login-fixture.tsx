@@ -1,0 +1,141 @@
+import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { accountSchema, type LoginCloseResponse, type WsServerMessage } from '@puddle/shared';
+import { TooltipProvider } from '../../src/components/ui/tooltip';
+import { Toaster } from '../../src/components/ui/sonner';
+import { AccountsSection } from '../../src/features/settings/sections/accounts';
+import { selectProfile } from '../../src/features/profile/profile-store';
+import {
+  installBrowserTransport,
+  type FrontendSocket,
+} from '../../src/lib/transport/browser-transport';
+import { tokenStore } from '../../src/lib/transport/auth';
+import { profile, settings, version } from '../../src/dev/preview/data';
+import '../../src/styles/app.css';
+
+/**
+ * Synthetic data only: the login watch in Settings, Accounts (K21, protocol 28.73). `work` is
+ * logged in and `personal` is not. Every non-GET request is recorded in `requests`.
+ * `emit(message)` delivers a daemon message on every open socket, as the host's account event
+ * would. `state.close` is the reply to the next close request. `?protocol=28.72` serves a host
+ * from before the watch.
+ */
+const accounts = ['work', 'personal'].map((label, index) =>
+  accountSchema.parse({
+    id: index + 1,
+    profile_id: profile.id,
+    agent_type: 'claude-code',
+    label,
+    config_dir: `/preview/accounts/${label}`,
+    skip_permissions_default: false,
+    logged_in: index === 0,
+    created_at: profile.created_at,
+  }),
+);
+const agents = [
+  {
+    id: 'claude-code',
+    display_name: 'Claude Code',
+    capabilities: { resume: true, skip_permissions: true },
+    binary: 'claude',
+    available: true,
+  },
+];
+
+const sockets = new Set<FixtureSocket>();
+
+class FixtureSocket implements FrontendSocket {
+  private events = new EventTarget();
+  readyState: number = WebSocket.CONNECTING;
+  constructor() {
+    sockets.add(this);
+    queueMicrotask(() => {
+      this.readyState = WebSocket.OPEN;
+      this.events.dispatchEvent(new Event('open'));
+      this.deliver({ t: 'authenticated' });
+    });
+  }
+  addEventListener<K extends 'open' | 'message' | 'close'>(
+    type: K,
+    listener: (event: WebSocketEventMap[K]) => void,
+  ) {
+    this.events.addEventListener(type, listener as EventListener);
+  }
+  deliver(message: WsServerMessage) {
+    this.events.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+  }
+  send() {
+    /* No login terminal runs in the fixture. */
+  }
+  close() {
+    this.readyState = WebSocket.CLOSED;
+    sockets.delete(this);
+  }
+}
+
+export interface RecordedRequest {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+export function mountLoginFixture() {
+  if (import.meta.env.MODE !== 'ui-preview') throw new Error('Use the daemon-free preview');
+  const requests: RecordedRequest[] = [];
+  const state: { close: LoginCloseResponse } = {
+    close: { logged_in: false, login_state: null, running: true },
+  };
+  const [major, minor] = (new URLSearchParams(location.search).get('protocol') ?? '')
+    .split('.')
+    .map(Number);
+  const protocol = major && minor !== undefined ? { major, minor } : version.protocol;
+  installBrowserTransport({
+    scope: 'ui-preview',
+    request: async (method, path, body) => {
+      if (method === 'GET') {
+        if (path === '/api/version') return Response.json({ ...version, protocol });
+        if (path === '/api/agents') return Response.json(agents);
+        if (path.startsWith('/api/accounts')) return Response.json(accounts);
+        if (path === `/api/profiles/${profile.id}/settings`) return Response.json(settings);
+        throw new Error(`Login fixture has no GET ${path}`);
+      }
+      requests.push({ method, path, body });
+      if (method === 'POST' && path === '/api/accounts/verify')
+        return Response.json({ checking: 2 }, { status: 202 });
+      const login = /^\/api\/accounts\/(\d+)\/login$/.exec(path);
+      if (method === 'POST' && login)
+        return Response.json({
+          stream: `login-${login[1]}`,
+          term: 'agent',
+          hint: 'A first sign-in closes this window by itself.',
+        });
+      if (method === 'POST' && /^\/api\/accounts\/\d+\/login\/close$/.test(path))
+        return Response.json(state.close);
+      throw new Error(`Login fixture sends no ${method} ${path}`);
+    },
+    socket: () => new FixtureSocket(),
+    input: async () => undefined,
+  });
+  tokenStore.set('synthetic-only');
+  selectProfile(profile.id);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  createRoot(document.getElementById('root')!).render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider delayDuration={0}>
+        <main className="mx-auto max-w-2xl bg-surface p-5">
+          <AccountsSection />
+        </main>
+        <Toaster />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  return {
+    requests,
+    state,
+    profile: profile.id,
+    sockets: () => sockets.size,
+    emit: (message: WsServerMessage) => {
+      for (const socket of sockets) socket.deliver(message);
+    },
+  };
+}

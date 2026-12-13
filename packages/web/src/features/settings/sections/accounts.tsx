@@ -28,6 +28,8 @@ import {
 import { useDebouncedValue } from '../../../lib/hooks/use-debounced-value';
 import { LoginDialog } from '../../accounts/LoginDialog';
 import { useLoginFlow } from '../../accounts/login-flow';
+import { loginWatchSupported, verifyAccounts, verifyDue } from '../../accounts/login-watch';
+import { browserTransport } from '../../../lib/transport/browser-transport';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { SectionTitle, SettingRow } from '../parts';
 import { ParityPanel } from './parity/ParityPanel';
@@ -234,7 +236,9 @@ function AccountRow({
         <Trash2 />
         <span className="sr-only">Delete account</span>
       </Button>
-      {login.state.phase !== 'idle' && <LoginDialog flow={login.state} onClose={login.close} />}
+      {login.state.phase !== 'idle' && (
+        <LoginDialog flow={login.state} onClose={login.close} onExit={login.exited} />
+      )}
       <Dialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
         <DialogContent>
           <DialogHeader>
@@ -272,6 +276,31 @@ function AccountRow({
   );
 }
 
+/** When this window last asked each profile's host to re-check its accounts (K21). */
+const verified = new Map<string, number>();
+
+/**
+ * Opening Settings, Accounts asks the host to check the shown accounts again (K21, 28.73). The
+ * section shows the stored flags at once: the request is not awaited, and changed flags arrive
+ * as account change events. At most once a minute per profile, and never over a remote
+ * transport, whose lease cannot reach the route.
+ */
+function useAccountsVerify(
+  profileId: string | null,
+  protocol: Parameters<typeof loginWatchSupported>[0],
+) {
+  const supported = loginWatchSupported(
+    protocol,
+    browserTransport() !== null && import.meta.env.MODE !== 'ui-preview',
+  );
+  useEffect(() => {
+    if (!supported || profileId === null || !verifyDue(verified, profileId, Date.now())) return;
+    verifyAccounts(profileId).catch(() => {
+      // Best effort: the stored flags stay, and the next opening after a minute asks again.
+    });
+  }, [supported, profileId]);
+}
+
 export function AccountsSection() {
   const profileId = useCurrentProfileId();
   const agents = useAgents();
@@ -279,6 +308,7 @@ export function AccountsSection() {
   const settings = useProfileSettings(profileId ?? undefined);
   const version = useDaemonVersion();
   const parity = supportsProfileParity(version.data?.protocol);
+  useAccountsVerify(profileId ?? null, version.data?.protocol);
   const login = useLoginFlow();
   const [addingTo, setAddingTo] = useState<AgentType | null>(null);
 
@@ -345,7 +375,9 @@ export function AccountsSection() {
           </div>
         );
       })}
-      {login.state.phase !== 'idle' && <LoginDialog flow={login.state} onClose={login.close} />}
+      {login.state.phase !== 'idle' && (
+        <LoginDialog flow={login.state} onClose={login.close} onExit={login.exited} />
+      )}
       {addingTo !== null && profileId !== null && (
         <AddAccountDialog
           agent={addingTo}

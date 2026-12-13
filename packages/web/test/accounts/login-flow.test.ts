@@ -1,16 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
   LOGIN_REQUEST_TIMEOUT_MS,
+  closeNeedsCheck,
   idleLogin,
   loginFlow,
   type LoginFlow,
 } from '../../src/features/accounts/login-flow';
 
-const started = loginFlow(idleLogin, { type: 'start', id: 1, label: 'claude-code/work' });
+const started = loginFlow(idleLogin, {
+  type: 'start',
+  id: 1,
+  accountId: 7,
+  label: 'claude-code/work',
+});
 
 describe('the Sign in dialog flow (responsiveness L5)', () => {
   it('opens at once in a pending state, before the host answers', () => {
-    expect(started).toEqual({ phase: 'pending', id: 1, label: 'claude-code/work' });
+    expect(started).toEqual({ phase: 'pending', id: 1, accountId: 7, label: 'claude-code/work' });
   });
 
   it('attaches the terminal when the request returns', () => {
@@ -19,6 +25,7 @@ describe('the Sign in dialog flow (responsiveness L5)', () => {
     ).toEqual({
       phase: 'ready',
       id: 1,
+      accountId: 7,
       label: 'claude-code/work',
       stream: 'login-1',
       hint: 'Press Ctrl+C',
@@ -29,6 +36,7 @@ describe('the Sign in dialog flow (responsiveness L5)', () => {
     expect(loginFlow(started, { type: 'failed', id: 1, message: 'claude not found' })).toEqual({
       phase: 'failed',
       id: 1,
+      accountId: 7,
       label: 'claude-code/work',
       message: 'claude not found',
     });
@@ -47,19 +55,79 @@ describe('the Sign in dialog flow (responsiveness L5)', () => {
   });
 
   it('ignores a second start while one is pending', () => {
-    expect(loginFlow(started, { type: 'start', id: 2, label: 'claude-code/other' })).toBe(started);
+    expect(
+      loginFlow(started, { type: 'start', id: 2, accountId: 8, label: 'claude-code/other' }),
+    ).toBe(started);
   });
 
   it('drops a reply that belongs to another request', () => {
     const closed = loginFlow(loginFlow(started, { type: 'failed', id: 1, message: 'no' }), {
       type: 'close',
     });
-    const again: LoginFlow = loginFlow(closed, { type: 'start', id: 2, label: 'claude-code/work' });
+    const again: LoginFlow = loginFlow(closed, {
+      type: 'start',
+      id: 2,
+      accountId: 7,
+      label: 'claude-code/work',
+    });
     expect(loginFlow(again, { type: 'settled', id: 1, stream: 'login-1' })).toBe(again);
     expect(loginFlow(idleLogin, { type: 'failed', id: 2, message: 'late' })).toBe(idleLogin);
   });
 
   it('bounds the wait so a silent host never holds the dialog open', () => {
     expect(LOGIN_REQUEST_TIMEOUT_MS).toBe(30_000);
+  });
+});
+
+describe('the login watch in the dialog (K21, 28.73)', () => {
+  const ready = loginFlow(started, { type: 'settled', id: 1, stream: 'login-7' });
+
+  it('says signed in when the host reports the sign-in of its account', () => {
+    expect(loginFlow(ready, { type: 'login-state', accountId: 7, state: 'signed_in' })).toEqual({
+      ...ready,
+      outcome: 'signed_in',
+    });
+    // Another account's login, or a dialog that is not attached, is not this one.
+    expect(loginFlow(ready, { type: 'login-state', accountId: 8, state: 'signed_in' })).toBe(ready);
+    expect(loginFlow(started, { type: 'login-state', accountId: 7, state: 'signed_in' })).toBe(
+      started,
+    );
+  });
+
+  it('keeps a refusal readable, and a later sign-in replaces it', () => {
+    const refused = loginFlow(ready, { type: 'login-state', accountId: 7, state: 'refused' });
+    expect(refused).toEqual({ ...ready, outcome: 'refused' });
+    expect(loginFlow(refused, { type: 'login-state', accountId: 7, state: 'signed_in' })).toEqual({
+      ...ready,
+      outcome: 'signed_in',
+    });
+    // A sign-in stays a sign-in.
+    const signed = loginFlow(ready, { type: 'login-state', accountId: 7, state: 'signed_in' });
+    expect(loginFlow(signed, { type: 'login-state', accountId: 7, state: 'refused' })).toBe(signed);
+  });
+
+  it('closes on a clean exit and keeps any other exit code readable', () => {
+    expect(loginFlow(ready, { type: 'exited', id: 1, code: 0 })).toEqual(idleLogin);
+    for (const code of [1, -1])
+      expect(loginFlow(ready, { type: 'exited', id: 1, code })).toEqual({
+        ...ready,
+        exitCode: code,
+      });
+    expect(loginFlow(ready, { type: 'exited', id: 2, code: 1 })).toBe(ready);
+    // An exit after the sign-in was reported keeps saying signed in.
+    const signed = loginFlow(ready, { type: 'login-state', accountId: 7, state: 'signed_in' });
+    expect(loginFlow(signed, { type: 'exited', id: 1, code: -1 })).toEqual({
+      ...signed,
+      exitCode: -1,
+    });
+  });
+
+  it('asks the host to check only for a gesture that closes a running, unverified login', () => {
+    expect(closeNeedsCheck(ready)).toBe(true);
+    expect(closeNeedsCheck({ ...ready, exitCode: 1 })).toBe(false);
+    expect(closeNeedsCheck({ ...ready, outcome: 'signed_in' })).toBe(false);
+    expect(closeNeedsCheck({ ...ready, outcome: 'refused' })).toBe(true);
+    expect(closeNeedsCheck(started)).toBe(false);
+    expect(closeNeedsCheck(idleLogin)).toBe(false);
   });
 });

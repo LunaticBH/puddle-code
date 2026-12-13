@@ -152,7 +152,11 @@ export function permittedRequest(
  * (28.50) until the reviewed remote package (chat-mode C33).
  */
 export function permittedEvent(message: WsServerMessage): WsServerMessage | null {
-  return message.t === 'agent-prompt' ? null : message;
+  if (message.t === 'agent-prompt') return null;
+  // A login's ending (28.73) is for the local/SSH login dialog. The flag
+  // change itself arrives as its own account message.
+  if (message.t === 'account' && message.login_state !== undefined) return null;
+  return message;
 }
 
 /** Remote terminals address placements only: no account-login or home stream. */

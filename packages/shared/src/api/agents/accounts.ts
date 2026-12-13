@@ -45,6 +45,47 @@ export const loginResponseSchema = z.object({
 });
 export type LoginResponse = z.infer<typeof loginResponseSchema>;
 
+/**
+ * How a login ended, as Puddle verified it (28.73): `signed_in` once the
+ * agent's own check confirms a new sign-in, `refused` when the agent's login
+ * screen shows a known refusal. Carried by the `account` message and the close
+ * reply, never stored.
+ */
+export const loginStateSchema = z.enum(['signed_in', 'refused']);
+export type LoginState = z.infer<typeof loginStateSchema>;
+
+/**
+ * How long a login agent keeps running after its last viewer left without a
+ * verified sign-in (28.73). The browser step may finish after the window was
+ * closed, so the daemon keeps watching for this long, then stops the agent.
+ */
+export const LOGIN_KEEP_OPEN_MS = 5 * 60_000;
+
+/**
+ * POST /api/accounts/:id/login/close (28.73, local/SSH): the login dialog was
+ * closed by its X, Escape or a click outside. The daemon checks the sign-in at
+ * once. `login_state` is `signed_in` for a new sign-in it verified, which also
+ * stops the login agent. `running` says the agent keeps running for
+ * `LOGIN_KEEP_OPEN_MS` with the watch on, so opening Login again returns to it.
+ */
+export const loginCloseResponseSchema = z.object({
+  logged_in: z.boolean(),
+  login_state: loginStateSchema.nullable(),
+  running: z.boolean(),
+});
+export type LoginCloseResponse = z.infer<typeof loginCloseResponseSchema>;
+
+/**
+ * POST /api/accounts/verify (28.73, local/SSH): Settings, Accounts opened, so
+ * the daemon checks the profile's accounts again in the background. It replies
+ * at once (202) with how many checks it started. Each account is checked at
+ * most once a minute, and an account whose login is running is left to its
+ * login watch. Changed flags arrive as `account` messages.
+ */
+export const accountsVerifyRequestSchema = z.object({ profile_id: z.string().min(1) });
+export const accountsVerifyResponseSchema = z.object({ checking: z.number().int().nonnegative() });
+export type AccountsVerifyResponse = z.infer<typeof accountsVerifyResponseSchema>;
+
 /** Token totals summed from an agent's own history. */
 const agentUsageTotals = z.object({
   input_tokens: z.number().int().nonnegative(),

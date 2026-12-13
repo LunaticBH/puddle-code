@@ -84,6 +84,9 @@ export class ProfileAccess {
       case 'error':
         return message;
       case 'account':
+        // How a login ended (28.73) is for the login dialog, which is
+        // local/SSH only: the flag change itself is sent on its own.
+        if (message.login_state !== undefined) return null;
         return message.profile_id === profile ? message : null;
       case 'sessions-changed': {
         const project_ids = message.project_ids.filter((id) => this.project(profile, id));

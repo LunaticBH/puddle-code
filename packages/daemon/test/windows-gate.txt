@@ -1,6 +1,8 @@
 packages/daemon/test/agents/accounts/account-checks.test.ts
 packages/daemon/test/agents/accounts/carry-files.test.ts
 packages/daemon/test/agents/accounts/link-dir.test.ts
+packages/daemon/test/agents/accounts/login-outcome.test.ts
+packages/daemon/test/agents/accounts/login-watch.test.ts
 packages/daemon/test/agents/accounts/observations.test.ts
 packages/daemon/test/agents/accounts/shared-links.test.ts
 packages/daemon/test/agents/accounts/usage-attribution.test.ts
@@ -324,6 +326,7 @@ packages/daemon/test/security/claims-reparse.test.ts
 packages/daemon/test/security/connection-authority.test.ts
 packages/daemon/test/security/host-control-proof.test.ts
 packages/daemon/test/security/host-updates.test.ts
+packages/daemon/test/security/login-access.test.ts
 packages/daemon/test/security/profile-access.test.ts
 packages/daemon/test/security/request-authority.test.ts
 packages/daemon/test/sessions/catalogue-work.test.ts

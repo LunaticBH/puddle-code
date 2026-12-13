@@ -445,6 +445,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // One login answer per account (D4), shared by parity, the connectors
     // check and the guard before a launch, and cleared where its doc says.
     const loginAnswers = new LoginAnswers();
+    const late: { gateway?: WsGateway } = {};
     const accountObservations = new AccountObservations({
       accounts,
       adapters,
@@ -458,6 +459,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       // A login that keeps the flag true is handled as a changed login (28.56):
       // the kept usage belonged to the old one. Bound late, set below.
       loginRenewed: (account) => accounts.onLoggedInChanged?.(account),
+      // The login watch (K21). The gateway is built below, and logins open
+      // only through it, so these are bound late too.
+      loginState: (account, state) => late.gateway?.accountChanged(account, state),
+      loginViewers: (stream) => late.gateway?.viewerCount(stream, 'agent') ?? 0,
     });
     failedStartup.push(() => accountObservations.close());
     const share = new ConversationShare({
@@ -800,6 +805,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       transcripts: transcriptFollowers,
       ownerInput: (id, data) => ownerActivity.input(id, data),
     });
+    late.gateway = gateway;
     // Login verification lands after the login PTY exits, when no request is in
     // flight to carry it — the push is what turns the accounts UI green (15.1).
     // A changed login also makes the agent's kept usage wrong (28.56): it is dropped first.
@@ -832,6 +838,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         share,
         sharedConfig,
         loginAnswers,
+        logins: accountObservations,
         scanner,
         tracker,
         compilation,

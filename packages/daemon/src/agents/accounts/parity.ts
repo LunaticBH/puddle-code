@@ -27,6 +27,7 @@ import {
 } from './account-checks.js';
 import { JsonFileError } from './json-file.js';
 import type { LoginAnswers } from './login-answers.js';
+import { trustedLoginAnswer } from './login-outcome.js';
 import { ForeignPathError, assertPuddleOwnedConfigDir } from './owned-dir.js';
 import { applyRetentionFloorLogged } from './retention.js';
 import type { ProfileSharedConfig } from './shared-config.js';
@@ -304,8 +305,12 @@ export async function profileParity(
     const outcome = await checking;
     // A positive live answer corrects a stale stored flag. A negative one does
     // not: this check ignores API keys, and an owner who launches on a key is
-    // logged in for every other purpose.
-    if (outcome.loggedIn === true && !account.logged_in) {
+    // logged in for every other purpose. A presence-only "yes" never sets it (K21).
+    if (
+      outcome.loggedIn === true &&
+      !account.logged_in &&
+      trustedLoginAnswer(adapter, true) === true
+    ) {
       try {
         deps.accounts.setLoggedIn(account.id, true);
       } catch (error) {

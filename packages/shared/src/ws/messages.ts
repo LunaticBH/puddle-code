@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { agentNotificationSchema } from '../notifications.js';
 import { sessionPromptSchema, sessionStatusSchema } from '../api/agents/sessions.js';
+import { loginStateSchema } from '../api/agents/accounts.js';
 
 /** Terminal ids within a stream: the agent PTY or numbered shells. */
 export const termId = z.string().regex(/^(agent|shell-[0-9]+)$/);
@@ -190,6 +191,12 @@ export const wsServerMessageSchema = z.discriminatedUnion('t', [
     account_id: z.number(),
     profile_id: z.string(),
     logged_in: z.boolean(),
+    /**
+     * Set when the message reports how a login ended (28.73), so the login
+     * dialog can say "Signed in" and close by itself. Absent on every other
+     * account change and from older daemons. Local/SSH only.
+     */
+    login_state: loginStateSchema.optional(),
   }),
   z.object({
     t: z.literal('session-switched'),

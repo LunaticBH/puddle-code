@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import {
   TRANSCRIPT_SUBSCRIPTION_LIMIT,
   type AgentNotification,
+  type LoginState,
   type SessionPrompt,
   type SessionStatus,
   type TranscriptResetReason,
@@ -51,6 +52,8 @@ export interface AccountEvent {
   account_id: number;
   profile_id: string;
   logged_in: boolean;
+  /** How a login ended (28.73): for the login dialog only. */
+  login_state?: LoginState;
 }
 
 export interface SessionSwitchEvent {
@@ -714,6 +717,7 @@ export class WsManager {
             account_id: msg.account_id,
             profile_id: msg.profile_id,
             logged_in: msg.logged_in,
+            ...(msg.login_state !== undefined ? { login_state: msg.login_state } : {}),
           });
         }
         break;

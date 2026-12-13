@@ -24,6 +24,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import type { LoginAnswers } from '../agents/accounts/login-answers.js';
+import { trustedLoginAnswer } from '../agents/accounts/login-outcome.js';
 import type { AgentAdapter, LaunchOpts } from '../agents/adapter.js';
 import { assertBinaryAvailable } from '../agents/binary.js';
 import type { AdapterRegistry } from '../agents/registry.js';
@@ -2099,7 +2100,10 @@ export class SessionService extends EventEmitter {
       ? answers.fresh(account, ['launch', 'subscription']) ||
         (await answers.check(account, 'launch', () => check(account)))
       : await check(account);
-    if (loggedIn !== account.logged_in) this.deps.accounts.setLoggedIn(account.id, loggedIn);
+    // A presence-only "yes" never sets the flag: only a watched login may (K21).
+    const stored = trustedLoginAnswer(adapter, loggedIn);
+    if (stored !== null && stored !== account.logged_in)
+      this.deps.accounts.setLoggedIn(account.id, stored);
     if (!loggedIn) {
       throw ApiError.conflict(
         'account_logged_out',

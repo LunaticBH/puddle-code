@@ -125,6 +125,11 @@ export const opencode: AgentAdapter = {
     return ['auth', 'login'];
   },
 
+  loginEvidence(account) {
+    // The same store checkLoggedIn looks at, by metadata only (K21).
+    return [join(dataDir(account.config_dir), 'auth.json')];
+  },
+
   async checkLoggedIn(account) {
     // File metadata only (K21): Puddle never opens the credential store (SPEC
     // §2). Through 0.5.13 this also read and parsed auth.json, and ran `auth

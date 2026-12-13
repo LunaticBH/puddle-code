@@ -24,6 +24,8 @@ export async function applyAccountEvent(client: QueryClient, event: AccountEvent
       ),
     );
   }
+  // A login's ending (28.73) follows its own flag change event, which marks the reads stale.
+  if (event.login_state !== undefined) return;
   await Promise.all([
     client.invalidateQueries({ queryKey: ['account-usage', event.account_id] }),
     client.invalidateQueries({ queryKey: ['continue-capacity'] }),

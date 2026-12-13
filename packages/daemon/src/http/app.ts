@@ -36,7 +36,7 @@ import type { WsGateway } from '../ws/gateway.js';
 import { ApiError } from './errors.js';
 import type { HostAdmission } from '../host/lifecycle/admission.js';
 import { parseBody } from './validate.js';
-import { accountRoutes } from './routes/accounts.js';
+import { accountRoutes, type AccountRouteDeps } from './routes/accounts.js';
 import { agentRoutes } from './routes/agents.js';
 import { configRoutes } from './routes/config.js';
 import type { NotebookKernels } from '../notebooks/kernels.js';
@@ -91,6 +91,8 @@ export interface AppDeps {
     sharedConfig: ProfileSharedConfig;
     /** Kept login answers (D4), shared by parity and the account routes. */
     loginAnswers?: LoginAnswers;
+    /** The login watch and Settings' re-check (K21) for the account routes. */
+    logins?: AccountRouteDeps['logins'];
     catalogue: ConversationCatalogue;
     scanner: PortScanner;
     tracker: ProxySocketTracker;

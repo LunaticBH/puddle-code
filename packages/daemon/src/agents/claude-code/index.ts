@@ -516,7 +516,20 @@ export const claudeCode: AgentAdapter = {
     return [];
   },
   loginHint:
-    'Already signed in and switching accounts? Type /login. When you are done, type /exit (or press Ctrl+C twice) to finish.',
+    'A first sign-in closes this window by itself. Already signed in and switching accounts? Type /login, then type /exit (or press Ctrl+C twice) when you are done.',
+
+  loginEvidence(account) {
+    // Metadata only (K21): the login watch never opens these. A sign-in writes
+    // `oauthAccount` into .claude.json (see the header, verified 2.1.223) and,
+    // where no keychain holds the token, the credential file .credentials.json
+    // (Linux and Windows). That file name is the one settings-link.ts refuses
+    // to follow. Neither was watched against a live sign-in in this work
+    // (2026-12-13): `auth status` still decides, after either changes.
+    return [
+      join(account.config_dir, '.credentials.json'),
+      join(account.config_dir, '.claude.json'),
+    ];
+  },
 
   async resolveSessionRef(opts) {
     return opts.sessionId; // preset via --session-id

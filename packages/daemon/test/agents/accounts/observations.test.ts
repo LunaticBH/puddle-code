@@ -156,6 +156,36 @@ describe('account authentication observations', () => {
     }
   });
 
+  it('checks the sign-in again whatever the exit code, including Windows -1 and a signal', async () => {
+    // K21: Claude Code, Codex and Gemini stay in their TUI after signing in,
+    // and a Windows console can report -1, so a non-zero exit is no evidence
+    // that nothing changed.
+    for (const exitCode of [0, 1, -1, 129]) {
+      const f = fixture();
+      try {
+        f.exit(exitCode);
+        await f.close();
+        expect(f.check, `exit ${exitCode}`).toHaveBeenCalledOnce();
+        expect(f.account.logged_in, `exit ${exitCode}`).toBe(true);
+      } finally {
+        await f.close();
+      }
+    }
+  });
+
+  it('clears a stale flag when the check after a failed exit says signed out', async () => {
+    const f = fixture();
+    f.account.logged_in = true;
+    f.check.mockResolvedValue(false);
+    try {
+      f.exit(-1);
+      await f.close();
+      expect(f.account.logged_in).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+
   it('reports no renewal for a failed login or a startup check', async () => {
     const f = fixture();
     f.account.logged_in = true;

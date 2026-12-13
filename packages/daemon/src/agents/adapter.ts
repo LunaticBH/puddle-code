@@ -553,6 +553,9 @@ export interface ChatProjectSeedFile {
   content: string;
 }
 
+/** What a login screen shows, from `AgentAdapter.loginScreen` (K21). */
+export type LoginVerdict = 'signed_in' | 'refused' | 'pending';
+
 export interface AgentAdapter {
   /** Can leave the source bound while opening a released native fork in another placement. */
   detachedForks?: boolean;
@@ -782,6 +785,30 @@ export interface AgentAdapter {
    * a REPL after sign-in and must be exited by hand.
    */
   loginHint?: string;
+  /**
+   * Files the agent writes when a sign-in completes (K21, protocol 28.73).
+   * While a login PTY runs, the login watch compares their size, modification
+   * time and inode only, never their content, and asks `checkLoggedIn` again
+   * only after one of them changed. Absent → the watch has no file evidence
+   * and relies on the login screen and on the login ending.
+   */
+  loginEvidence?(account: Pick<Account, 'config_dir'>): readonly string[];
+  /**
+   * `presence`: `checkLoggedIn` sees only that credential files exist, which
+   * the agent may write before the sign-in is accepted. Such an account is
+   * never reported signed in from presence alone during a login: that needs
+   * `loginScreen` to say `signed_in` too. The boot check and Settings'
+   * re-check may clear its flag but never set it. Absent → the check is the
+   * agent's own verdict.
+   */
+  loginCheck?: 'presence';
+  /**
+   * Reads the login terminal's visible screen (K21): `signed_in` when it
+   * shows the agent ready after a sign-in, `refused` for a known refusal,
+   * `pending` otherwise. The text can hold sign-in addresses: it is kept in
+   * memory for this call only, never logged, stored or sent.
+   */
+  loginScreen?(screen: string): LoginVerdict;
   /**
    * Agent-native session ref: echoes a preset id or discovers it post-launch.
    * Minted-id discovery runs behind the session-create response; returning the
