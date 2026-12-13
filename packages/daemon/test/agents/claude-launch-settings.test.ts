@@ -86,7 +86,7 @@ describe('Claude store key', () => {
     expect(await claudeStoreKey(main)).toEqual(key);
   });
 
-  it('equals the store directory ConversationShare adopts for a worktree of the repository', async () => {
+  it('equals the store directory adopted for a conversation at the main root, whose memory a worktree launch uses', async () => {
     // The main root's name, with each character that is not a letter or
     // digit replaced by `-` (2.1.209 gave `-private-tmp-x` for
     // `/private/tmp/x`). 2.1.208 was recorded storing a linked worktree's
