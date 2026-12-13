@@ -801,6 +801,15 @@ export interface AgentAdapter {
    */
   loginHint?: string;
   /**
+   * Where the login terminal runs (K22): an empty folder of this name inside
+   * the account's config dir, which the login route creates (mode 0700 on
+   * POSIX) after checking the dir is Puddle's, instead of Puddle's home. A
+   * single path segment. `env` is added to the login terminal alone, for
+   * example to trust that folder: never a user's project. Absent → the login
+   * runs in Puddle's home.
+   */
+  loginFolder?: { readonly name: string; readonly env?: Readonly<Record<string, string>> };
+  /**
    * Files the agent writes when a sign-in completes (K21, protocol 28.73).
    * While a login PTY runs, the login watch compares their size, modification
    * time and inode only, never their content, and asks `checkLoggedIn` again

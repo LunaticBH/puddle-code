@@ -13,8 +13,10 @@ import {
   type LoginResponse,
 } from '@puddle/shared';
 import type { LoginAnswers } from '../../agents/accounts/login-answers.js';
+import { prepareLoginFolder } from '../../agents/accounts/login-folder.js';
 import { trustedLoginAnswer } from '../../agents/accounts/login-outcome.js';
 import type { AccountObservations } from '../../agents/accounts/observations.js';
+import { ForeignPathError } from '../../agents/accounts/owned-dir.js';
 import { applyRetentionFloor } from '../../agents/accounts/retention.js';
 import type { ProfileSharedConfig } from '../../agents/accounts/shared-config.js';
 import { accountUsageReads } from '../../agents/accounts/usage-reads.js';
@@ -376,11 +378,24 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
       assertBinaryAvailable(adapter);
       const stream = `login-${account.id}`;
       if (!deps.ptys.has(stream, 'agent')) {
+        // K22: an empty folder Puddle made inside the account, so the agent
+        // never asks to trust Puddle's home. Refused, never replaced, when
+        // something else is in its place.
+        let cwd = deps.paths.home;
+        if (adapter.loginFolder) {
+          try {
+            cwd = prepareLoginFolder(deps.paths, account.config_dir, adapter.loginFolder.name);
+          } catch (error) {
+            if (error instanceof ForeignPathError)
+              throw ApiError.conflict('foreign_config_dir', error.message);
+            throw error;
+          }
+        }
         // Neither logged nor saved: login output can carry secrets and sign-in
         // addresses, and needs no replay after a restart.
         deps.ptys.spawn(stream, 'agent', adapter.binary, adapter.loginArgs(), {
-          cwd: deps.paths.home,
-          env: adapter.env(account),
+          cwd,
+          env: { ...adapter.env(account), ...adapter.loginFolder?.env },
           // An inherited key would sign the login in past the account (K22).
           ...(adapter.unsetEnv ? { unsetEnv: adapter.unsetEnv } : {}),
           record: false,

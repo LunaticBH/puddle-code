@@ -4,7 +4,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -564,6 +567,46 @@ describe('login watch routes (K21)', () => {
     const account = await w.make('unset-login');
     expect((await w.send('POST', `/${account.id}/login`)).status).toBe(200);
     expect(w.spawned).toEqual([expect.objectContaining({ unsetEnv: ['PUDDLE_TEST_KEY', 'CI'] })]);
+  });
+
+  // K22: Gemini asked whether to trust Puddle's own home. A login runs in an
+  // empty folder Puddle made inside the account instead, with the variables
+  // the adapter gives the login alone.
+  it('starts a login in an empty folder inside the account when its adapter asks', async () => {
+    const w = watched({
+      ...fakeAdapter(),
+      loginFolder: { name: 'puddle-login', env: { PUDDLE_TEST_LOGIN_ONLY: 'yes' } },
+    });
+    const account = await w.make('login-folder');
+    expect((await w.send('POST', `/${account.id}/login`)).status).toBe(200);
+    const folder = join(realpathSync(account.config_dir), 'puddle-login');
+    expect(w.spawned).toEqual([
+      expect.objectContaining({
+        cwd: folder,
+        env: { FAKE_CONFIG_DIR: account.config_dir, PUDDLE_TEST_LOGIN_ONLY: 'yes' },
+      }),
+    ]);
+    expect(statSync(folder).isDirectory()).toBe(true);
+    expect(readdirSync(folder)).toEqual([]);
+    if (process.platform !== 'win32') expect(statSync(folder).mode & 0o077).toBe(0);
+  });
+
+  it('starts a login in Puddle’s home when its adapter names no folder', async () => {
+    const w = watched();
+    const account = await w.make('login-home');
+    expect((await w.send('POST', `/${account.id}/login`)).status).toBe(200);
+    expect(w.spawned).toEqual([expect.objectContaining({ cwd: fx.paths.home })]);
+  });
+
+  it('refuses a login whose folder is taken by something else, and starts nothing', async () => {
+    const w = watched({ ...fakeAdapter(), loginFolder: { name: 'puddle-login' } });
+    const account = await w.make('login-taken');
+    writeFileSync(join(account.config_dir, 'puddle-login'), 'not a folder');
+    const res = await w.send('POST', `/${account.id}/login`);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: { code: 'foreign_config_dir' } });
+    expect(w.spawned).toEqual([]);
+    expect(w.calls).toEqual([]);
   });
 
   it('watches a login when it opens and again when it is opened again', async () => {

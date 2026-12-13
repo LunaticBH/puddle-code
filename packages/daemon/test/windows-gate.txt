@@ -1,6 +1,7 @@
 packages/daemon/test/agents/accounts/account-checks.test.ts
 packages/daemon/test/agents/accounts/carry-files.test.ts
 packages/daemon/test/agents/accounts/link-dir.test.ts
+packages/daemon/test/agents/accounts/login-folder.test.ts
 packages/daemon/test/agents/accounts/login-outcome.test.ts
 packages/daemon/test/agents/accounts/login-watch.test.ts
 packages/daemon/test/agents/accounts/observations.test.ts
@@ -44,6 +45,7 @@ packages/daemon/test/agents/codex/windows-identity.test.ts
 packages/daemon/test/agents/fake-executable.test.ts
 packages/daemon/test/agents/gemini-history.test.ts
 packages/daemon/test/agents/gemini-isolation.test.ts
+packages/daemon/test/agents/gemini-login.test.ts
 packages/daemon/test/agents/gemini-status.test.ts
 packages/daemon/test/agents/headless-agents.test.ts
 packages/daemon/test/agents/headless/console-stop.test.ts

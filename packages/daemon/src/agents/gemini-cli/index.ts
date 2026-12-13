@@ -3,6 +3,14 @@ import { prepareGeminiHeadless } from './headless.js';
 import { geminiRuntimeAssets } from './runtime-assets.js';
 import { geminiHistory, isGeminiChatFile } from './history.js';
 import { GEMINI_UNSET_ENV, geminiAccountEnv } from './account-env.js';
+import { GEMINI_BUSY, GEMINI_COMPOSER, GEMINI_CONFIRMATION } from './screen.js';
+import {
+  GEMINI_LOGIN_FOLDER,
+  GEMINI_LOGIN_HINT,
+  geminiLoginEvidence,
+  geminiLoginScreen,
+  geminiSignedIn,
+} from './login.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
@@ -14,18 +22,6 @@ import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 
 /** gemini-cli hardcodes this directory name under its (overridable) home. */
 const GEMINI_DIR = '.gemini';
-
-/** The LoadingIndicator's cancel hint with its timer, drawn only while the model responds. */
-const GEMINI_BUSY = /\(esc to cancel, \d[\d.hms ]*\)/;
-/** The LoadingIndicator's tip while a tool call waits for the user's answer. */
-const GEMINI_CONFIRMATION = /Waiting for user confirmation\.\.\./;
-/** The composer's placeholders: message, shell mode and the two vim modes. */
-const GEMINI_COMPOSER = [
-  /Type your message or @path\/to\/file/,
-  /Type your shell command/,
-  /Press 'Esc' for NORMAL mode\./,
-  /Press 'i' for INSERT mode\./,
-];
 
 /**
  * Gemini CLI adapter.
@@ -125,19 +121,14 @@ export const geminiCli: AgentAdapter = {
     // No auth subcommand: a bare launch shows the first-run auth picker.
     return [];
   },
-  loginHint:
-    'Complete the auth picker on Gemini’s own screen. When you are done, press Ctrl+C twice to close the agent and finish.',
-
-  async checkLoggedIn(account) {
-    // Asking the CLI is not an option (no status command), so the credential
-    // file is the signal. Presence only — never read the token itself.
-    const dir = geminiDir(account.config_dir);
-    return (
-      existsSync(join(dir, 'oauth_creds.json')) ||
-      existsSync(join(dir, 'google_accounts.json')) ||
-      settingsHasAuth(dir)
-    );
-  },
+  loginHint: GEMINI_LOGIN_HINT,
+  loginFolder: GEMINI_LOGIN_FOLDER,
+  // No status command, and Google writes its files before it accepts the
+  // client: presence only, confirmed by the login screen (login.ts).
+  loginCheck: 'presence',
+  loginEvidence: (account) => geminiLoginEvidence(account.config_dir),
+  loginScreen: geminiLoginScreen,
+  checkLoggedIn: (account) => geminiSignedIn(account.config_dir),
 
   async resolveSessionRef(opts) {
     return opts.sessionId; // preset via --session-id
@@ -199,16 +190,6 @@ export const geminiCli: AgentAdapter = {
 
 function geminiDir(configDir: string): string {
   return join(configDir, GEMINI_DIR);
-}
-
-/** An API-key or Vertex auth method recorded in settings counts as logged in. */
-function settingsHasAuth(dir: string): boolean {
-  try {
-    const raw = readFileSync(join(dir, 'settings.json'), 'utf8');
-    return /"(selectedAuthType|security)"/.test(raw);
-  } catch {
-    return false;
-  }
 }
 
 /**

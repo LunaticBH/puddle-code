@@ -255,6 +255,7 @@ Past releases: see docs/changelogs/.
 - Find Gemini CLI 0.73.0 chats (`session-<time>-<short id>.jsonl`) by the full id in their first record, judge a chat empty by Gemini's own rule, so `$set`, `$rewindTo` and `$patch` rows are not content, and stop listing Gemini's `logs.json`, checkpoints and subagent chats as conversations.
 - Read a Gemini CLI 0.73.0 session's status from its own strings: `(esc to cancel, 4s)` means it works, its confirmation prompt and its composer mean it waits for you. The old patterns read the busy text as waiting.
 - Keep Gemini CLI accounts apart: an API key goes to an encrypted file in the account instead of the one keychain entry every account shared, and an inherited `GEMINI_API_KEY`, Google credential variable, `CI` or `GITHUB_ACTIONS` is taken out of the agent and its login, so it can no longer sign in past the account or start without its TUI.
+- Run a Gemini CLI login in an empty folder Puddle makes inside the account, trusted for that login only, instead of asking to trust Puddle's home, and call a Gemini account signed in only when Gemini shows its prompt with no auth error: the files Google writes before it refuses a personal sign-in no longer count, and the login hint names the sign-ins that still work (API key, Code Assist licence, Vertex AI) and says personal Google sign-in moved to Antigravity.
 
 ### Runtime
 
