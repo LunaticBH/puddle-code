@@ -53,7 +53,7 @@ export interface ConversationShareDeps {
  * account of that profile so the same agent can resume the conversation under
  * a different account without moving files (tier-1 migration groundwork,
  * Task 18). Every filesystem mutation runs under `share:<profile>:<agent>` so
- * concurrent adopt/backfill/reconcile/archive passes never race on the tree.
+ * concurrent adopt/backfill/reconcile/removal passes never race on the tree.
  *
  * All public methods are idempotent and re-runnable.
  *
@@ -297,11 +297,12 @@ export class ConversationShare {
   }
 
   /**
-   * Archive-time cleanup: delete this session's own files (its `inStore` JSONL
-   * plus each account's `perAccount` ancillary files), and if the canonical
-   * store dir is left empty, remove it and every account's symlink to it.
+   * Deletes this session's own files (its `inStore` JSONL plus each
+   * account's `perAccount` ancillary files), and if the canonical store dir
+   * is left empty, removes it and every account's symlink to it.
    * Conversations not yet adopted are handled too (files still under the
-   * account's own dir).
+   * account's own dir). Nothing calls it since archiving became a reversible
+   * hide that keeps the conversation (SPEC §4).
    */
   async removeSessionData(session: ShareSession): Promise<void> {
     if (session.agent_type === null || session.account_id === null) return; // terminal: no conversation
