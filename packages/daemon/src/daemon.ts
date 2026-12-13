@@ -934,6 +934,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       continueSession: (id, authorised, options) =>
         service.continueOnSource(id, authorised, options),
       activity: ownerActivity,
+      // A turn added outside Puddle withdraws a second decision (K13 review).
+      conversationActivity: transcriptActivity(transcripts),
       preflight: (id) => service.migrationPreflight(id, () => true),
       migrate: (id, target, authorised, options) =>
         service.migrate(id, target, authorised, options),

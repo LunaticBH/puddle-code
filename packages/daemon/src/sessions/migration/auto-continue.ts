@@ -31,6 +31,7 @@ import {
   withdrawn,
   type WithdrawnReason,
 } from './auto-continue-text.js';
+import type { ConversationActivityReader } from './activity.js';
 import type { OwnerActivity } from './owner-activity.js';
 import { Redecisions, type MoveOptions } from './redecision.js';
 import type { ResetScope } from './reset-time.js';
@@ -207,6 +208,14 @@ export interface AutoContinueDeps {
   ): Promise<unknown>;
   /** The owner's use of a session (`owner-activity.ts`): a later use withdraws a second decision. */
   activity?: Pick<OwnerActivity, 'since'> & Partial<Pick<OwnerActivity, 'during'>>;
+  /**
+   * Whether the session's native conversation gained a record at or after a
+   * moment (`activity.ts`), read once at a reset before the continue (K13
+   * review). A turn the owner added outside Puddle, such as `claude --resume`
+   * in his own terminal, withdraws the second decision. Without it, or when
+   * the page cannot say, nothing is known and the decision goes on.
+   */
+  conversationActivity?: ConversationActivityReader;
   timers?: AutoContinueTimers;
   /** The time zone the notice names a reset in. The host's when absent. */
   timeZone?: string;

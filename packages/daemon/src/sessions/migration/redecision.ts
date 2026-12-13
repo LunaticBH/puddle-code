@@ -6,6 +6,7 @@ import type {
   RedecisionKey,
 } from '../../db/stores/auto-continue-redecisions.js';
 import { ApiError } from '../../http/errors.js';
+import type { ConversationActivity } from './activity.js';
 import type { AutoContinueDeps } from './auto-continue.js';
 import {
   LATE,
@@ -254,6 +255,20 @@ export class Redecisions {
     return 'decided';
   }
 
+  /**
+   * Whether the native conversation gained a record since the entry was
+   * stored, read once per decision within the transcript reader's bounded
+   * wait. A failed read says nothing.
+   */
+  private async conversationSince(entry: Redecision): Promise<ConversationActivity> {
+    try {
+      const since = Date.parse(entry.storedAt);
+      return (await this.deps.conversationActivity?.(entry.sessionId, since)) ?? 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
   /** Whether a due entry has waited out its bound, counted from when it was first read. */
   private late(entry: Redecision): boolean {
     const read = this.firstRead.get(`${entry.runtimeId}:${entry.limitId}`) ?? this.now();
@@ -270,6 +285,9 @@ export class Redecisions {
       if (this.late(entry)) return this.refuse(entry, session, 'late', LATE);
       return 'waiting';
     }
+    // A turn added outside Puddle, such as `claude --resume` in the owner's own
+    // terminal. What changed while it was read is checked after the preflight.
+    if ((await this.conversationSince(entry)) === 'new') return this.cancel(entry, 'conversation');
     const template = continueTemplate(settings.autoContinueTemplate);
     const refusal = this.host.templateRefusal(template, account.id);
     if (refusal !== null) return this.refuse(entry, session, 'invalid_template', refusal);

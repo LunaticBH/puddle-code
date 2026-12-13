@@ -131,6 +131,9 @@ function setup(settings: Record<string, unknown> = { autoContinue: true }) {
       candidate(accountId, 'eligible', 100),
     ),
     continueSession: vi.fn<NonNullable<AutoContinueDeps['continueSession']>>(async () => {}),
+    conversationActivity: vi.fn<NonNullable<AutoContinueDeps['conversationActivity']>>(
+      async () => 'none',
+    ),
     activity,
     timers: {
       setTimeout: (fire: () => void, ms: number) => {
@@ -718,6 +721,38 @@ describe('owner activity cancels a second decision (K13)', () => {
       await cancelledAtFire(f, limit);
       if (said) saidWithdrawn(f, 'changed');
       else expect(withdrawals(f)).toHaveLength(0);
+    }
+  });
+
+  it('cancels at the reset on a turn added to the conversation outside Puddle, and says so (K13 review)', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    const storedAt = Date.parse(f.entry(limit)!.stored_at);
+    // The owner went on with `claude --resume` in his own terminal.
+    f.deps.conversationActivity.mockResolvedValue('new');
+    await cancelledAtFire(f, limit);
+    expect(f.entry(limit)?.reason).toBe('conversation');
+    expect(f.deps.conversationActivity).toHaveBeenCalledTimes(1);
+    expect(f.deps.conversationActivity).toHaveBeenCalledWith(f.session.id, storedAt);
+    saidWithdrawn(f, 'conversation');
+  });
+
+  it('goes on at the reset when the conversation says nothing new or cannot say (K13 review)', async () => {
+    for (const read of [
+      async () => 'none' as const,
+      async () => 'unknown' as const,
+      async () => {
+        throw new Error('unreadable');
+      },
+    ]) {
+      const f = setup();
+      const { limit } = await held(f);
+      f.deps.conversationActivity.mockImplementation(read);
+      f.tick(HOUR + REDECIDE_MARGIN_MS);
+      await f.fire();
+      expect(f.deps.conversationActivity).toHaveBeenCalledTimes(1);
+      expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+      expect(f.entry(limit)?.state).toBe('consumed');
     }
   });
 
