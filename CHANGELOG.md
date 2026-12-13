@@ -59,6 +59,7 @@ Past releases: see docs/changelogs/.
 
 - Offer Close tab in a session tab's right-click menu, beside Kill and Archive, so an agent tab alone in a narrow pane, whose hover tray has no room, can still be closed with the pointer.
 - Say "Signed in." in the login dialog and close it by itself when the host has verified the sign-in, on local and SSH hosts with application 28.73 or later, also when the agent stays in its TUI or the host reports the sign-in before it has answered the login request. A refusal the agent shows stays readable in the dialog. Closing the dialog with its X, Escape or a click outside tells the host, and when the login keeps running one notice says so. Opening Settings → Accounts asks the host to check the shown accounts again in the background, at most once a minute, and shows the stored state at once.
+- Offer Antigravity (the `agy` CLI) in the new-agent and add-account menus, with lucide's orbit glyph, on hosts with application 28.75 or later. Its add dialog says, before the account is named, that Antigravity keeps one sign-in for the computer user, shared with the Antigravity app, and its Add account button rests once the profile holds that account.
 
 #### Changed
 
@@ -84,6 +85,7 @@ Past releases: see docs/changelogs/.
 - Show why the host refused a continue message in Settings, Sessions beside its Save button instead of in a toast, in room kept for it so the field never moves, and clear it on the next edit.
 - Say in the "Continue on <account>?" dialog on hosts with application 28.69 or later that a running turn is stopped and then continued on the other account with the continue message, instead of "The last turn finished" while a command still ran. The line now wraps, so it reads whole on a phone.
 - Say which limit a Claude Code chat reached when Claude names a model, as in "Fable limit reached on b.", and in the transcript's error line. The account is named only when the limit is known to be the chat's current account's, never while a switch runs. On local and SSH hosts with application 28.71 or later the limit banner offers "Continue on <account>" only for an account with capacity left for the session's model, and says "No other account has capacity left for Fable." when every other signed-in account is known to have none. It asks the host once per limit, with no polling, and an unknown capacity offers nothing. The banner keeps its one line, and nothing types `/model` or changes the session's model.
+- Title the add-account dialog with "an" before an agent name that starts with a vowel ("Add an OpenCode account").
 
 #### Fixed
 

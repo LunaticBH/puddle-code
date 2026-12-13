@@ -25,17 +25,31 @@ import '../../src/styles/app.css';
  * would. `state.close` is the reply to the next close request. `hold()` keeps the next login
  * request unanswered until `release()`. `?protocol=28.72` serves a host from before the watch.
  * Claude Code imports an existing folder and Gemini CLI does not (K22, 28.74): a host from before
- * 28.74 says neither.
+ * 28.74 says neither. Antigravity keeps one sign-in for the computer user (K23, 28.75): a host
+ * from before 28.75 does not list it. Creating its account answers 409 `single_account`, as a
+ * host whose other profile holds it would, and `?antigravity=held` gives this profile its one.
  */
-const accounts = ['work', 'personal'].map((label, index) =>
+const SINGLE_NOTE =
+  'Antigravity keeps one sign-in for this computer user, shared with the Antigravity app. Puddle can use only that one.';
+const query = new URLSearchParams(location.search);
+const accounts = [
+  ...['work', 'personal'].map((label, index) => ({
+    agent_type: 'claude-code',
+    label,
+    logged_in: index === 0,
+  })),
+  ...(query.get('antigravity') === 'held'
+    ? [{ agent_type: 'antigravity', label: 'mine', logged_in: false }]
+    : []),
+].map(({ agent_type, label, logged_in }, index) =>
   accountSchema.parse({
     id: index + 1,
     profile_id: profile.id,
-    agent_type: 'claude-code',
+    agent_type,
     label,
     config_dir: `/preview/accounts/${label}`,
     skip_permissions_default: false,
-    logged_in: index === 0,
+    logged_in,
     created_at: profile.created_at,
   }),
 );
@@ -55,7 +69,30 @@ const agents = [
     binary: 'gemini',
     available: true,
   },
+  {
+    id: 'antigravity',
+    display_name: 'Antigravity',
+    capabilities: { resume: true, skip_permissions: true },
+    binary: 'agy',
+    available: true,
+    single_account: { note: SINGLE_NOTE },
+  },
 ];
+
+/** The agent list a host of `protocol` sends. */
+function agentsFor(protocol: { major: number; minor: number }) {
+  return agents
+    .filter(
+      (agent) =>
+        agent.id !== 'antigravity' ||
+        supportsApplicationFeature(protocol, { major: 28, minor: 75 }),
+    )
+    .map((agent) =>
+      supportsApplicationFeature(protocol, { major: 28, minor: 74 })
+        ? agent
+        : (({ account_import: _, ...rest }) => rest)(agent),
+    );
+}
 
 const sockets = new Set<FixtureSocket>();
 
@@ -102,26 +139,28 @@ export function mountLoginFixture() {
   };
   let held: Promise<void> | null = null;
   let release: (() => void) | null = null;
-  const [major, minor] = (new URLSearchParams(location.search).get('protocol') ?? '')
-    .split('.')
-    .map(Number);
+  const [major, minor] = (query.get('protocol') ?? '').split('.').map(Number);
   const protocol = major && minor !== undefined ? { major, minor } : version.protocol;
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
       if (method === 'GET') {
         if (path === '/api/version') return Response.json({ ...version, protocol });
-        if (path === '/api/agents')
-          return Response.json(
-            supportsApplicationFeature(protocol, { major: 28, minor: 74 })
-              ? agents
-              : agents.map(({ account_import: _, ...agent }) => agent),
-          );
+        if (path === '/api/agents') return Response.json(agentsFor(protocol));
         if (path.startsWith('/api/accounts')) return Response.json(accounts);
         if (path === `/api/profiles/${profile.id}/settings`) return Response.json(settings);
         throw new Error(`Login fixture has no GET ${path}`);
       }
       requests.push({ method, path, body });
+      if (
+        method === 'POST' &&
+        path === '/api/accounts' &&
+        (body as { agent_type?: unknown } | undefined)?.agent_type === 'antigravity'
+      )
+        return Response.json(
+          { error: { code: 'single_account', message: SINGLE_NOTE } },
+          { status: 409 },
+        );
       if (method === 'POST' && path === '/api/accounts/verify')
         return Response.json({ checking: 2 }, { status: 202 });
       const login = /^\/api\/accounts\/(\d+)\/login$/.exec(path);

@@ -35,6 +35,7 @@ import { useCurrentProfileId } from '../../profile/profile-store';
 import { SectionTitle, SettingRow } from '../parts';
 import { ParityPanel } from './parity/ParityPanel';
 import { supportsProfileParity } from './parity/parity';
+import { singleAccountCopy } from '../../accounts/single-account';
 
 /**
  * The one way to add an account (SPEC §11). The import directory is OPTIONAL:
@@ -61,6 +62,7 @@ function AddAccountDialog({
 }) {
   const create = useCreateAccount();
   const importCopy = accountImportCopy(agent, protocol);
+  const single = singleAccountCopy(agent, 0);
   const [label, setLabel] = useState('');
   const [dir, setDir] = useState('');
   const debouncedDir = useDebouncedValue(dir, 150);
@@ -93,10 +95,14 @@ function AddAccountDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add a {agent.display_name} account</DialogTitle>
+          <DialogTitle>
+            Add {/^[aeiou]/i.test(agent.display_name) ? 'an' : 'a'} {agent.display_name} account
+          </DialogTitle>
           <DialogDescription>
-            Accounts are isolated config dirs under this profile. Naming one is enough — Puddle
-            creates it and takes you straight to {agent.display_name}&rsquo;s login.
+            {single.note === null
+              ? 'Accounts are isolated config dirs under this profile. Naming one is enough'
+              : `${single.note} Naming the account is enough`}{' '}
+            — Puddle creates it and takes you straight to {agent.display_name}&rsquo;s login.
             {importCopy.offered &&
               ' To reuse an account you already have on this machine, give its config directory: it is copied in and the original is never touched.'}
           </DialogDescription>
@@ -345,13 +351,15 @@ export function AccountsSection() {
         const agentAccounts = accounts.data?.filter((a) => a.agent_type === agent.id) ?? [];
         // Older daemons omit `available`; absent means "cannot tell", so allow.
         const installed = agent.available !== false;
+        const single = singleAccountCopy(agent, agentAccounts.length);
         return (
           <div key={agent.id} className="mb-5">
             <SettingRow
               label={agent.display_name}
               description={
                 installed
-                  ? 'Accounts are initialised in config dirs owned by this profile.'
+                  ? (single.note ??
+                    'Accounts are initialised in config dirs owned by this profile.')
                   : `No ${agent.binary ?? agent.id} on the daemon’s PATH. Install it or add its directory to the agent search path in Sessions.`
               }
               className="py-1"
@@ -372,7 +380,7 @@ export function AccountsSection() {
                   type="button"
                   size="sm"
                   variant="secondary"
-                  disabled={!installed}
+                  disabled={!installed || single.full}
                   onClick={() => setAddingTo(agent)}
                 >
                   <Plus />

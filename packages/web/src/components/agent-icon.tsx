@@ -1,11 +1,12 @@
-import { UserRound } from 'lucide-react';
+import { Orbit, UserRound } from 'lucide-react';
 
 /**
  * Brand marks for the coding agents puddle drives, drawn to match lucide's
  * currentColor + `size-*` convention so they drop in wherever a lucide icon
- * would. An unknown agent falls back to the neutral person glyph. Keyed off the
- * adapter's `agent_type` id ('claude-code', 'codex', 'opencode', 'gemini-cli') — see
- * packages/daemon/src/agents/.
+ * would. Antigravity uses lucide's own orbit glyph rather than any of Google's
+ * artwork. An unknown agent falls back to the neutral person glyph. Keyed off the
+ * adapter's `agent_type` id ('claude-code', 'codex', 'opencode', 'gemini-cli',
+ * 'antigravity'): see packages/daemon/src/agents/.
  */
 
 /**
@@ -117,6 +118,8 @@ export function AgentIcon({
       return <OpenCodeMark className={className} strokeScale={strokeScale} />;
     case 'gemini-cli':
       return <GeminiMark className={className} />;
+    case 'antigravity':
+      return <Orbit className={className} strokeWidth={1.8 * strokeScale} aria-hidden />;
     default:
       return <UserRound className={className} strokeWidth={2 * strokeScale} />;
   }
