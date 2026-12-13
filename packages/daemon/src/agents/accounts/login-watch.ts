@@ -88,6 +88,12 @@ export interface EndedWatch {
   createdAt: string;
   /** The watch had already verified the sign-in and asked the agent to end. */
   finished: boolean;
+  /**
+   * The watch ended an unwatched login itself (K21 review), so its exit code
+   * is the daemon's kill, not the agent's: node-pty reports a signal death as
+   * 0 on Linux and macOS.
+   */
+  abandoned: boolean;
   paths: readonly string[];
   /** Evidence metadata when the watch began, or null if it never read it. */
   primed: string | null;
@@ -239,6 +245,7 @@ export class LoginWatches {
     return {
       createdAt: watch.createdAt,
       finished: watch.stopping === 'finish',
+      abandoned: watch.stopping === 'abandon',
       paths: watch.paths,
       primed: watch.primed,
       verdict: screen.then((verdict) => (verdict === 'pending' ? watch.verdict : verdict)),

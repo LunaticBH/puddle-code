@@ -421,6 +421,39 @@ describe('login watch', () => {
     });
   });
 
+  // K21 review: node-pty reports a signal death as exit 0 on Linux and macOS,
+  // so the exit after the daemon's own abandon kill says nothing of a sign-in.
+  it('an abandoned login that reports exit 0 neither renews the account nor signs it in', async () => {
+    const renew = fixture({ loggedIn: true });
+    await run(renew, async () => {
+      renew.agent.signedIn = true; // the old sign-in still answers yes
+      renew.open();
+      await renew.clock.advance(0);
+      renew.detach();
+      await renew.observer.closeLogin(1);
+      await renew.clock.advance(LOGIN_KEEP_OPEN_MS + 2 * LOGIN_TIMING.maxPollMs);
+      expect(renew.kills[0]).toEqual([renew.stream, undefined]);
+      renew.exit(0);
+      await renew.clock.advance(0);
+      expect(renew.renewed).not.toHaveBeenCalled();
+      expect(renew.account.logged_in).toBe(true);
+    });
+    const unchecked = fixture({ noCheck: true });
+    await run(unchecked, async () => {
+      unchecked.open();
+      await unchecked.clock.advance(0);
+      unchecked.detach();
+      await unchecked.observer.closeLogin(1);
+      await unchecked.clock.advance(LOGIN_KEEP_OPEN_MS + 2 * LOGIN_TIMING.maxPollMs);
+      expect(unchecked.kills[0]).toEqual([unchecked.stream, undefined]);
+      unchecked.exit(0);
+      await unchecked.clock.advance(0);
+      expect(unchecked.save).not.toHaveBeenCalledWith(1, true);
+      expect(unchecked.account.logged_in).toBe(false);
+      expect(unchecked.states).toEqual([]);
+    });
+  });
+
   it('keeps a login with its dialog open running however long it takes', async () => {
     const f = fixture();
     await run(f, async () => {

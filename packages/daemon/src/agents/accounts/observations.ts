@@ -218,12 +218,15 @@ export class AccountObservations {
     let evidence = false;
     if (ended && ended.primed !== null && ended.paths.length > 0)
       evidence = (await this.fingerprint(ended.paths)) !== ended.primed;
+    // After the daemon's own abandon kill the exit code is no evidence of a
+    // sign-in: it neither renews nor counts for an agent without a check.
+    const own = ended?.abandoned !== true;
     await this.login(id, {
       phase: 'ending',
-      exitCode,
+      ...(own ? { exitCode } : {}),
       verdict,
       ...(ended ? { createdAt: ended.createdAt } : {}),
-      renew: exitCode === 0 || evidence,
+      renew: (own && exitCode === 0) || evidence,
     });
   }
 
