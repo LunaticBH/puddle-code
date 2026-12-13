@@ -1842,6 +1842,10 @@ An independent review of K22 (`397c331c` to `6d6ddca9`) reported nine findings. 
 - The `accountEnv` refusal was tested with a fake launcher, capability files and the launcher's installed-release fixture without the file, not with a real older release.
 - A Vertex AI sign-in through gcloud application-default credentials and the `/auth` then `/quit` re-login were not tried.
 
+### Whole runs after K20 to K22
+
+In the WSL clone at `fcbc06fa` (typecheck, lint, build, the whole test run in four parts, then `pnpm test:e2e`): typecheck, lint and build exit 0. 9,456 tests passed and 4 failed in 3 files, all known upstream failures (`web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` with 2). `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`. No node process was left running. The whole Windows daemon gate list was not run at this tip.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
