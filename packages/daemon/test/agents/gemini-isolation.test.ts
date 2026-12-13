@@ -11,9 +11,11 @@ const account = { config_dir: '/cfg' } as Account;
 // whole machine, unless GEMINI_FORCE_FILE_STORAGE is "true", when it is an
 // encrypted file under GEMINI_CLI_HOME. An inherited GEMINI_API_KEY (or the
 // Google credential variables) wins over whatever the account stored, and CI or
-// GITHUB_ACTIONS set to "true" make the TUI headless. Gemini loads `.env` files
-// only into variables that are not already present, so a variable is removed,
-// never set to an empty value.
+// GITHUB_ACTIONS set to "true" make the TUI headless. A variable is removed,
+// never set to an empty value. Gemini loads `.env` files only into variables
+// that are not already present, so removal is what lets the account's own
+// `.env` sign it in, and also what lets a project's `.env`, or one in a folder
+// above it, reach every account working there (decision 2 of K22).
 describe('gemini-cli account isolation (K22)', () => {
   it('keeps an API key in an encrypted file in the account, never the shared keychain', () => {
     const env = geminiCli.env(account);
