@@ -1,6 +1,7 @@
 import { supportsApplicationFeature } from '@puddle/shared';
 import type { ChatStoreSnapshot } from './state/chat-store';
 import type { ChatTool } from './state/turns';
+import { toolState } from './tool-summary';
 
 /**
  * A subagent's own conversation inside its tool call (chat-mode C18). Pure,
@@ -40,7 +41,8 @@ export const SUBAGENT_TEXT = Object.freeze({
  * What a call offers of its subagent's conversation:
  * - `open`: the result named the subagent and the host pages it,
  * - `pending`: no result yet, so no agent id,
- * - `stopped`: no result, and something later ended the call (K15),
+ * - `stopped`: something later ended the call (K15), and no result since
+ *   names the subagent or says it succeeded (K20),
  * - `missing`: a result that names no subagent,
  * - `unsupported`: a host older than 28.49,
  * - `none`: not a subagent call, or a call inside a subagent.
@@ -58,8 +60,8 @@ function isSubagentCall(tool: ChatTool): boolean {
 export function subagentOffer(tool: ChatTool, supported: boolean, nested: boolean): SubagentOffer {
   if (nested || !isSubagentCall(tool)) return 'none';
   if (tool.agent_id !== null) return supported ? 'open' : 'unsupported';
-  if (tool.result !== null) return 'missing';
-  return tool.stopped ? 'stopped' : 'pending';
+  if (toolState(tool) === 'stopped') return 'stopped';
+  return tool.result !== null ? 'missing' : 'pending';
 }
 
 /**

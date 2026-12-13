@@ -122,9 +122,16 @@ export function toolLabel(call: ToolCall | null): ToolLabel {
   return { text: summary ? `${name} ${summary}` : name, title: null };
 }
 
-/** Where a call stands: still waiting for its result, done, failed, interrupted or stopped. */
+/**
+ * Where a call stands: still waiting for its result, done, failed, interrupted
+ * or stopped. A stopped call stays stopped when a result comes later that says
+ * it was interrupted or failed (K20), so its row reads the same before and
+ * after Claude Code writes that result. Only a result that succeeded says done.
+ */
 export function toolState(tool: ChatTool): ToolState {
-  if (tool.result === null) return tool.stopped ? 'stopped' : 'running';
+  if (tool.stopped && (tool.result === null || tool.result.interrupted || tool.result.is_error))
+    return 'stopped';
+  if (tool.result === null) return 'running';
   if (tool.result.interrupted) return 'interrupted';
   return tool.result.is_error ? 'failed' : 'done';
 }

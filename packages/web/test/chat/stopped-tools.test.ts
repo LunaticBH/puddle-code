@@ -96,8 +96,10 @@ describe('a tool call with no result in the chat (K15)', () => {
     ];
     const all = tools(entries, [switched(3)]);
     expect(toolState(all.find((tool) => tool.call?.tool_id === 'toolu-run')!)).toBe('stopped');
-    // The late result stands on its own, failed, as the terminal showed it.
-    expect(toolState(all.find((tool) => tool.call === null)!)).toBe('failed');
+    // The late result joins its call, which still says it stopped (K20). It
+    // stood on its own as a failed tool before, a row the owner could not place.
+    expect(all.find((tool) => tool.call?.tool_id === 'toolu-run')!.result?.id).toBe('r1');
+    expect(all.some((tool) => tool.call === null)).toBe(false);
   });
 
   it('keeps running across a compaction, then stops at the next prompt', () => {

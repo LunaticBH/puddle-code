@@ -27,14 +27,22 @@ import {
  *   a new turn, a placement event, an error, an interruption, or a record of
  *   another response. Claude Code writes nothing else while a command runs, so
  *   the command ended without a result. Only a call nothing ended runs.
+ * - A result that comes later for a stopped call joins that call, wherever it
+ *   is, even across a turn or a marker (K20): after a switch, Claude Code
+ *   writes a result for the call it stopped. Its call still reads as stopped
+ *   unless the result says the command succeeded.
  * - An account switch marker that carries its continue message's digest
  *   (28.67), or a Resume marker that carries the digest of the kept message it
  *   sent (28.68), folds the first user message after it into the marker when
  *   that message's text has the same digest: Puddle sent it, not the owner.
  *   Never a message this window sent itself (`own`), and never one written
- *   more than `CONTINUE_FOLD_WINDOW_MS` after its marker. Any other first
- *   user message shows as it is, and so does every later one. When in doubt
- *   the message shows: a message the owner typed is never hidden.
+ *   more than `CONTINUE_FOLD_WINDOW_MS` after its marker. Between the two,
+ *   only records the reader does not know, notices, and a stopped call's
+ *   result that says it was interrupted may stand (K20): Claude Code writes
+ *   that result itself as the next process starts, so it says nothing about
+ *   the turn after the marker. Any other first user message shows as it is,
+ *   and so does every later one. When in doubt the message shows: a message
+ *   the owner typed is never hidden.
  *
  * Every entry appears exactly once, and entries never change order: grouping
  * only puts a result beside its call and an output beside its command.
@@ -155,6 +163,11 @@ export function buildTurns(
    * says nothing about a running command, so its call keeps waiting.
    */
   const unanswered = new Map<string, ChatTool>();
+  /**
+   * Stopped calls by `tool_id`, across turns and markers, until a result
+   * joins them (K20). A result answers one call, so each joins once.
+   */
+  const stopped = new Map<string, ChatTool>();
 
   /**
    * Marks the calls still waiting as stopped (K15): all of them, or with
@@ -167,6 +180,7 @@ export function buildTurns(
       if (response !== undefined && (own === null || own === response)) continue;
       tool.stopped = true;
       unanswered.delete(toolId);
+      stopped.set(toolId, tool);
     }
   };
   const open = (role: ChatTurn['role'], first: ChatItem, at: string | null) => {
@@ -254,6 +268,17 @@ export function buildTurns(
       }
       case 'tool_call':
       case 'tool_result': {
+        // A stopped call's result joins it, wherever it is (K20). One that
+        // says it was interrupted is Claude Code's own record of the stop, so
+        // the continue message may still follow it.
+        const late = entry.kind === 'tool_result' ? stopped.get(entry.tool_id) : undefined;
+        if (entry.kind === 'tool_result' && late && late.result === null) {
+          stopped.delete(entry.tool_id);
+          late.result = entry;
+          late.agent_id ??= entry.agent_id;
+          if (!entry.interrupted) foldInto = null;
+          break;
+        }
         foldInto = null;
         if (entry.kind === 'tool_call') stopWaiting(entry.message_id);
         // A result whose call is waiting joins that call, wherever its group
