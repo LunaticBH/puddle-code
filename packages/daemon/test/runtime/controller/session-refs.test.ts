@@ -127,3 +127,34 @@ it('gives resume recovery the launch snapshot as well', async () => {
     f.db.close();
   }
 });
+
+/**
+ * K23 review: a launch snapshot holds every id that existed before it, while
+ * a resume chooses only between this worktree's. An adapter whose snapshot is
+ * wider than that names the narrower list through `resumeCandidates`.
+ */
+it('counts resume candidates from resumeCandidates when the adapter has it', async () => {
+  const f = runtimeDatabase('interactive');
+  try {
+    const adapter = {
+      ...runtimeTestAdapter,
+      existingSessionRefs: async () => new Set(['old', 'new', 'elsewhere-new']),
+      resumeCandidates: async () => new Set(['old', 'new']),
+      discoverSessionRef: async () => 'new',
+    };
+    const refs = new SessionRefs(f);
+    await expect(
+      refs.resolveForResume(f.sessions.get(f.session.id), f.account!, adapter, new Set(['old'])),
+    ).resolves.toBe('new');
+    // Without it the snapshot's list is counted, as before.
+    const { resumeCandidates: _narrow, ...wide } = adapter;
+    f.sessions.setAgentSessionRef(f.session.id, null);
+    await expect(
+      refs.resolveForResume(f.sessions.get(f.session.id), f.account!, wide, new Set(['old'])),
+    ).rejects.toMatchObject({ code: 'conversation_missing' });
+    await refs.close();
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});

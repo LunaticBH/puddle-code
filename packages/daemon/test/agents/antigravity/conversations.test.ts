@@ -70,7 +70,7 @@ function context(worktree: string, extra: Partial<SessionRefContext> = {}): Sess
 }
 
 describe('Antigravity conversation snapshot (K23)', () => {
-  it('lists every id in both folders and the brain, leaving out another workspace’s', async () => {
+  it('lists every id in both folders and the brain, another workspace’s included', async () => {
     const s = store();
     expect([...(await antigravity.existingSessionRefs!(s.worktree, s.account))]).toEqual([]);
     s.database(OLD);
@@ -81,8 +81,26 @@ describe('Antigravity conversation snapshot (K23)', () => {
     // Names that are not conversation ids are ignored.
     s.database('not an id');
     s.brain('.hidden');
+    // K23 review: an id that existed before the launch is never this launch's,
+    // whichever workspace the cache names it for.
     expect([...(await antigravity.existingSessionRefs!(s.worktree, s.account))].sort()).toEqual(
-      [OLD, NEW, OTHER_NEW].sort(),
+      [OLD, NEW, OTHER_NEW, ELSEWHERE].sort(),
+    );
+  });
+
+  it('offers a resume only the ids another workspace does not hold alone', async () => {
+    const s = store();
+    s.database(OLD);
+    s.database(NEW, 'antigravity');
+    s.database(ELSEWHERE);
+    s.cache({ [s.other]: ELSEWHERE, [s.worktree]: OLD });
+    expect([...(await antigravity.resumeCandidates!(s.worktree, s.account))].sort()).toEqual(
+      [OLD, NEW].sort(),
+    );
+    // A cache that cannot be read leaves nothing out.
+    s.cache('{"torn"');
+    expect([...(await antigravity.resumeCandidates!(s.worktree, s.account))].sort()).toEqual(
+      [OLD, NEW, ELSEWHERE].sort(),
     );
   });
 
@@ -94,6 +112,25 @@ describe('Antigravity conversation snapshot (K23)', () => {
     expect([...(await antigravity.existingSessionRefs!(s.worktree, s.account))].sort()).toEqual(
       [OLD, ELSEWHERE].sort(),
     );
+  });
+
+  it('never adopts a conversation from before the launch that it later opened', async () => {
+    // K23 review: another workspace's conversation, opened inside this
+    // session through /resume after its launch, once that workspace's cache
+    // entry has moved on. It is not new, so it is never this launch's.
+    const s = store();
+    s.database(ELSEWHERE);
+    s.cache({ [s.other]: ELSEWHERE });
+    const prior = new Set(await antigravity.existingSessionRefs!(s.worktree, s.account));
+    s.database(OTHER_NEW);
+    s.cache({ [s.other]: OTHER_NEW, [s.worktree]: ELSEWHERE });
+    expect(
+      await antigravity.discoverSessionRef!(
+        s.worktree,
+        s.account,
+        context(s.worktree, { priorRefs: prior }),
+      ),
+    ).toBe(null);
   });
 });
 

@@ -193,9 +193,10 @@ export class SessionRefs {
       if (missing || mismatched) {
         let candidate: string | undefined;
         if (priorRefs && adapter.existingSessionRefs) {
-          const candidates = [
-            ...(await adapter.existingSessionRefs(session.worktree_path, account)),
-          ].filter((candidate) => !excluded.has(candidate));
+          const listed = adapter.resumeCandidates
+            ? await adapter.resumeCandidates(session.worktree_path, account)
+            : await adapter.existingSessionRefs(session.worktree_path, account);
+          const candidates = [...listed].filter((candidate) => !excluded.has(candidate));
           if (candidates.length !== 1)
             throw ApiError.conflict(
               'conversation_missing',

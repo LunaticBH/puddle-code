@@ -9,6 +9,7 @@ import {
 import {
   antigravityHasConversation,
   antigravityRefMatches,
+  antigravityResumeCandidates,
   antigravitySnapshot,
   resolveAntigravityRef,
 } from './conversations.js';
@@ -124,8 +125,12 @@ export const antigravity: AgentAdapter = {
   loginFolder: ANTIGRAVITY_LOGIN_FOLDER,
   checkLoggedIn: (account) => antigravitySignedIn(account.config_dir),
 
-  async existingSessionRefs(worktreePath, account) {
-    return antigravitySnapshot(account.config_dir, worktreePath);
+  async existingSessionRefs(_worktreePath, account) {
+    return antigravitySnapshot(account.config_dir);
+  },
+
+  async resumeCandidates(worktreePath, account) {
+    return antigravityResumeCandidates(account.config_dir, worktreePath);
   },
 
   async resolveSessionRef(opts, account, excludeRefs = new Set()) {

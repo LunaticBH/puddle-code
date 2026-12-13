@@ -121,18 +121,29 @@ function elsewhereOnly(
 }
 
 /**
- * The ids that could be this worktree's: every id but those the cache names
- * only for another workspace. When the cache cannot be read nothing is left
- * out. Throws when the ids themselves cannot be read, since an empty snapshot
- * would let a later conversation look new.
+ * The launch snapshot: every id the account holds, whichever workspace the
+ * cache names it for (K23 review). An id that existed before the launch is
+ * never the launch's, even once this worktree opens it. Throws when the ids
+ * cannot be read, since an empty snapshot would let a later conversation look
+ * new.
  */
-export async function antigravitySnapshot(
+export async function antigravitySnapshot(configDir: string): Promise<Set<string>> {
+  const ids = await antigravityConversationIds(configDir);
+  if (ids === null) throw new Error('Antigravity conversations could not be listed');
+  return ids;
+}
+
+/**
+ * The ids a resume may choose between in `worktree`: every id but those the
+ * cache names only for another workspace. When the cache cannot be read
+ * nothing is left out. Throws when the ids cannot be read.
+ */
+export async function antigravityResumeCandidates(
   configDir: string,
   worktree: string,
   platform: NodeJS.Platform = process.platform,
 ): Promise<Set<string>> {
-  const ids = await antigravityConversationIds(configDir);
-  if (ids === null) throw new Error('Antigravity conversations could not be listed');
+  const ids = await antigravitySnapshot(configDir);
   const cache = await antigravityWorkspaceCache(configDir);
   if (cache === null) return ids;
   return new Set([...ids].filter((id) => !elsewhereOnly(cache, id, worktree, platform)));

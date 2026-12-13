@@ -707,6 +707,14 @@ export interface AgentAdapter {
    */
   existingSessionRefs?(worktreePath: string, account: Account): StorageLookup<ReadonlySet<string>>;
   /**
+   * The refs a resume recovery may choose between in this working directory,
+   * when they are fewer than `existingSessionRefs` lists (K23 review: an
+   * Antigravity launch snapshot holds every id the account has, while a resume
+   * counts only those its workspace cache does not name for another folder
+   * alone). Absent → recovery counts `existingSessionRefs`.
+   */
+  resumeCandidates?(worktreePath: string, account: Account): StorageLookup<ReadonlySet<string>>;
+  /**
    * Recovers the conversation ref for a worktree when the recorded one
    * matches nothing, is duplicated, or does not belong to this puddle session.
    * `context.createdAt` lets minted-id adapters recover the conversation born
