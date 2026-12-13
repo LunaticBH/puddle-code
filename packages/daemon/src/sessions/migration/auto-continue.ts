@@ -177,8 +177,15 @@ export interface AutoContinueDeps {
    * without `sourceCapacity` and `continueSession`, nothing is decided again.
    */
   resetTime?(accountId: number, scope: ResetScope): number | null;
-  /** The source account's capacity at the reset, by the target rule (`sourceContinueCapacity`). */
-  sourceCapacity?(accountId: number, scope: ResetScope): Promise<ContinueCandidate>;
+  /**
+   * The source account's capacity at the reset, by the target rule
+   * (`sourceContinueCapacity`), with usage read after `freshAfter`, the reset.
+   */
+  sourceCapacity?(
+    accountId: number,
+    scope: ResetScope,
+    freshAfter: number,
+  ): Promise<ContinueCandidate>;
   /**
    * Continues the session on its own account with the continue message
    * (`continue-source.ts`): no switch, no account change.

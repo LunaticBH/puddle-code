@@ -146,6 +146,13 @@ export interface ContinueTargetOptions {
   model?: AgentModel | null;
   /** The model the limit's text named ("Fable"), when it named one. */
   limitModel?: string | null;
+  /**
+   * A reset that has passed, in ms (K13 review). A usage reading whose last
+   * read ended before it is dropped and read again, once: the usage reader
+   * keeps a success or a failure for minutes, and one from before the reset
+   * says nothing about the window that reset.
+   */
+  freshAfter?: number;
 }
 
 export async function selectContinueTarget(
@@ -198,6 +205,7 @@ export async function selectContinueTarget(
         recentlyLimited: recentlyLimited.has(account.id),
         retentionDays: settings.transcriptRetentionDays,
         applies,
+        freshAfter: options.freshAfter,
       });
     } catch (error) {
       // Adapter hooks may throw. That candidate fails closed and the others
@@ -246,12 +254,13 @@ export async function selectContinueTarget(
  * candidate gets (retention floor, live login, the session's windows by the
  * K19 rule and the recent limit rule), so the source continues only where a
  * target with the same reading would have been chosen. Its permission mode and
- * folder trust are the session's own and are not asked. Fails closed.
+ * folder trust are the session's own and are not asked. Fails closed. With
+ * `freshAfter`, usage read before the reset is read again.
  */
 export async function sourceContinueCapacity(
   deps: ContinueTargetDeps,
   accountId: number,
-  options: Pick<ContinueTargetOptions, 'model' | 'limitModel'> = {},
+  options: Pick<ContinueTargetOptions, 'model' | 'limitModel' | 'freshAfter'> = {},
 ): Promise<ContinueCandidate> {
   const failed: ContinueCandidate = {
     account_id: accountId,
@@ -273,6 +282,7 @@ export async function sourceContinueCapacity(
       recentlyLimited: recentlyLimited.has(account.id),
       retentionDays: deps.profiles.getSettings(account.profile_id).transcriptRetentionDays,
       applies: windowsFor(adapter, sessionFamily(adapter, options.model, options.limitModel)),
+      freshAfter: options.freshAfter,
     });
   } catch (error) {
     console.warn(`account ${accountId}: source capacity check failed (${errorKind(error)})`);
@@ -303,6 +313,8 @@ async function evaluate(
     retentionDays: number;
     /** The windows that apply to the session's model (K19). */
     applies: WindowFilter;
+    /** A reset that has passed: usage read before it is read again (K13 review). */
+    freshAfter: number | undefined;
   },
 ): Promise<ContinueCandidate> {
   const result = (
@@ -323,7 +335,9 @@ async function evaluate(
   // A live check only: a stored flag can be stale, and no check means unknown.
   if ((await liveLoginCheck(adapter, account)) !== true) return result('logged_out');
 
+  // A live report from before a reset is already left out: its window's reset has passed.
   const live = freshLiveWindows(adapter.liveRateLimits?.(account) ?? null, context.now);
+  if (context.freshAfter !== undefined) dropReadingBefore(adapter, account, context.freshAfter);
   const probed = (await adapter.subscriptionUsage?.(account)) ?? null;
   // Without /usage, an adapter with model windows knows none of them (K19 review).
   const capacity = sessionCapacity(adapter, live, probed, context.applies);
@@ -333,4 +347,16 @@ async function evaluate(
   if (context.recentlyLimited && maxUsed >= RECENT_LIMIT_MAX_USED)
     return result('recently_limited', remaining, source);
   return result('eligible', remaining, source);
+}
+
+/**
+ * Drops the account's kept usage reading when its last read, a success or a
+ * failure, ended before `after` (K13 review), so the read that follows asks
+ * the agent again. A reading from after it is kept, so this adds at most one
+ * read per account at a reset. An adapter that keeps nothing has nothing to drop.
+ */
+function dropReadingBefore(adapter: AgentAdapter, account: Account, after: number): void {
+  const checked = adapter.readSubscriptionUsage?.(account, { refresh: false }).reading.checkedAt;
+  if (checked !== undefined && checked !== null && checked < after)
+    adapter.clearAccountCaches?.(account);
 }

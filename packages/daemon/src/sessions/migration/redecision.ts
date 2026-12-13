@@ -250,9 +250,11 @@ export class Redecisions {
       return this.refuse(entry, session, 'blocked', blocked(preflight));
 
     const scope = { model: entry.agentModel, limitModel: entry.limitModel };
+    // Usage the readers kept from before the reset says nothing about it.
+    const freshAfter = Date.parse(entry.resetAt);
     let source: ContinueCandidate | null;
     try {
-      source = (await this.deps.sourceCapacity?.(entry.accountId, scope)) ?? null;
+      source = (await this.deps.sourceCapacity?.(entry.accountId, scope, freshAfter)) ?? null;
     } catch {
       source = null;
     }
@@ -269,6 +271,7 @@ export class Redecisions {
         folder: session.worktree_path,
         ...(entry.agentModel ? { model: entry.agentModel } : {}),
         ...(entry.limitModel ? { limitModel: entry.limitModel } : {}),
+        freshAfter,
       });
     } catch {
       selection = { target: null, reason: 'no_eligible', candidates: [] };

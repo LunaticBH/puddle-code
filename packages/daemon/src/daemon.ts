@@ -939,8 +939,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         selectContinueTarget(continueTargets, accountId, options),
       // A limit refused only for capacity is decided again at the reset (K13).
       resetTime: resetTimeReader({ accounts, adapters }),
-      sourceCapacity: (accountId, scope) =>
-        sourceContinueCapacity(continueTargets, accountId, scope),
+      sourceCapacity: (accountId, scope, freshAfter) =>
+        sourceContinueCapacity(continueTargets, accountId, { ...scope, freshAfter }),
       continueSession: (id, authorised, options) =>
         service.continueOnSource(id, authorised, options),
       activity: ownerActivity,

@@ -118,28 +118,7 @@ function profile(): string {
 function account(profileId: string, label: string, fake: FakeAccount = {}): Account {
   const dir = paths.accountConfigDir(profileId, 'claude-code', label);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (WINDOWS)
-    writeFileSync(
-      join(dir, 'fake-claude.json'),
-      JSON.stringify({
-        loggedIn: fake.loggedIn ?? true,
-        keyLogin: fake.keyLogin ?? false,
-        usage: fake.usage ?? [],
-      }),
-    );
-  const usage = (fake.usage ?? []).map((line) => line.replace(/%/g, '%%')).join('\\n');
-  writeFileSync(
-    join(dir, 'fake-claude.sh'),
-    [
-      'case "$1" in',
-      fake.keyLogin
-        ? `  auth) if [ -n "$ANTHROPIC_API_KEY" ]; then printf '{"loggedIn": true}\\n'; else printf '{"loggedIn": false}\\n'; fi ;;`
-        : `  auth) printf '{"loggedIn": ${fake.loggedIn ?? true}}\\n' ;;`,
-      `  -p) printf '${usage}\\n' ;;`,
-      'esac',
-      '',
-    ].join('\n'),
-  );
+  answers(dir, fake);
   if (fake.snapshot) {
     const now = Date.now();
     const rateLimits = Object.fromEntries(
@@ -169,6 +148,32 @@ function account(profileId: string, label: string, fake: FakeAccount = {}): Acco
     config_dir: dir,
     skip_permissions_default: fake.skip ?? false,
   });
+}
+
+/** What the fake `claude` answers in the account folder `dir`, written again on each call. */
+function answers(dir: string, fake: Pick<FakeAccount, 'loggedIn' | 'keyLogin' | 'usage'>): void {
+  if (WINDOWS)
+    writeFileSync(
+      join(dir, 'fake-claude.json'),
+      JSON.stringify({
+        loggedIn: fake.loggedIn ?? true,
+        keyLogin: fake.keyLogin ?? false,
+        usage: fake.usage ?? [],
+      }),
+    );
+  const usage = (fake.usage ?? []).map((line) => line.replace(/%/g, '%%')).join('\\n');
+  writeFileSync(
+    join(dir, 'fake-claude.sh'),
+    [
+      'case "$1" in',
+      fake.keyLogin
+        ? `  auth) if [ -n "$ANTHROPIC_API_KEY" ]; then printf '{"loggedIn": true}\\n'; else printf '{"loggedIn": false}\\n'; fi ;;`
+        : `  auth) printf '{"loggedIn": ${fake.loggedIn ?? true}}\\n' ;;`,
+      `  -p) printf '${usage}\\n' ;;`,
+      'esac',
+      '',
+    ].join('\n'),
+  );
 }
 
 function calls(target: Account): string[] {
@@ -1045,5 +1050,51 @@ describe('the reset of a limit and the source at it (K13)', () => {
     ).toBe('eligible');
     // An account that cannot be read fails closed.
     expect((await sourceContinueCapacity(deps(), 999_999)).outcome).toBe('check_failed');
+  });
+
+  /** How many times the fake `claude` was asked for `/usage` on the account. */
+  const probes = (target: Account) => calls(target).filter((call) => call.startsWith('-p')).length;
+
+  it('reads usage again at the reset when the kept reading is from before it (K13 review)', async () => {
+    const p = profile();
+    const source = account(p, 'kept', { usage: ['Current session: 100% used'] });
+    expect((await sourceContinueCapacity(deps(), source.id)).outcome).toBe('exhausted');
+    // Taken before the reset: the usage reader keeps it for five minutes.
+    const reset = Date.now() + 1;
+    answers(source.config_dir, { usage: ['Current session: 20% used'] });
+    expect((await sourceContinueCapacity(deps(), source.id)).outcome).toBe('exhausted');
+    expect(probes(source)).toBe(1);
+
+    const scope = { model: null, limitModel: null, freshAfter: reset };
+    expect(await sourceContinueCapacity(deps(), source.id, scope)).toMatchObject({
+      outcome: 'eligible',
+      remaining_percentage: 80,
+    });
+    expect(probes(source)).toBe(2);
+    // A reading taken after the reset is kept: once only.
+    expect((await sourceContinueCapacity(deps(), source.id, scope)).outcome).toBe('eligible');
+    expect(probes(source)).toBe(2);
+  });
+
+  it('reads usage again at the reset after a failed read kept from before it (K13 review)', async () => {
+    const p = profile();
+    const source = account(p, 'failed', { usage: [] });
+    expect((await sourceContinueCapacity(deps(), source.id)).outcome).toBe('usage_unknown');
+    const reset = Date.now() + 1;
+    answers(source.config_dir, { usage: ['Current session: 30% used'] });
+    const scope = { model: null, limitModel: null, freshAfter: reset };
+    expect((await sourceContinueCapacity(deps(), source.id, scope)).outcome).toBe('eligible');
+  });
+
+  it('chooses a target by usage read after the reset (K13 review)', async () => {
+    const p = profile();
+    const source = account(p, 'source', { usage: ['Current session: 100% used'] });
+    const other = account(p, 'other', { usage: ['Current session: 100% used'] });
+    expect((await selectContinueTarget(deps(), source.id)).target).toBeNull();
+    const reset = Date.now() + 1;
+    answers(other.config_dir, { usage: ['Current session: 10% used'] });
+    expect((await selectContinueTarget(deps(), source.id)).target).toBeNull();
+    const chosen = await selectContinueTarget(deps(), source.id, { freshAfter: reset });
+    expect(chosen.target).toMatchObject({ account_id: other.id, remaining_percentage: 90 });
   });
 });

@@ -397,10 +397,12 @@ describe('a second decision at the first reset (K13)', () => {
     f.tick(HOUR + REDECIDE_MARGIN_MS);
     await f.fire();
     expect(f.deps.sourceCapacity).toHaveBeenCalledTimes(1);
-    expect(f.deps.sourceCapacity).toHaveBeenCalledWith(f.account!.id, {
-      model: null,
-      limitModel: null,
-    });
+    // Usage kept from before the reset is read again (K13 review).
+    expect(f.deps.sourceCapacity).toHaveBeenCalledWith(
+      f.account!.id,
+      { model: null, limitModel: null },
+      NOW + HOUR,
+    );
     expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
     const [id, authorised, options] = f.deps.continueSession.mock.calls[0]!;
     expect(id).toBe(f.session.id);
@@ -441,6 +443,8 @@ describe('a second decision at the first reset (K13)', () => {
     expect(f.deps.continueSession).not.toHaveBeenCalled();
     expect(f.deps.migrate).toHaveBeenCalledTimes(1);
     expect(f.deps.migrate.mock.calls[0]![1]).toBe(f.target.id);
+    // The target is chosen by usage read after the reset (K13 review).
+    expect(f.deps.selectTarget.mock.calls.at(-1)![1]).toMatchObject({ freshAfter: NOW + HOUR });
     expect(f.decision(limit)?.outcome).toBe('switched');
     expect(f.store.switchesSince(f.session.id, new Date(f.now() - MINUTE))).toBe(1);
     expect(f.notices).toHaveLength(1);
