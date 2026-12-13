@@ -25,6 +25,7 @@ function setup(isMac = true) {
     writeClipboard: vi.fn((value: string | Promise<string>) => {
       if (typeof value !== 'string') void value.catch(() => {});
     }),
+    clearSelection: vi.fn(),
   };
   return { options, clipboard: terminalClipboard(options) };
 }
@@ -118,6 +119,82 @@ describe('terminal copy', () => {
     expect(clipboard.key(key({ type: 'keyup' }))).toBe(false);
     expect(clipboard.key(key({ type: 'keypress' }))).toBe(false);
     expect(options.writeClipboard).not.toHaveBeenCalled();
+  });
+
+  // K21: the login hint says to press Ctrl+C twice, and it copied instead.
+  describe.each([false, true])('Ctrl+C reaches the program (Mac: %s)', (isMac) => {
+    const controlC = key({ metaKey: false, ctrlKey: true });
+
+    it('with no selection and no stashed text', () => {
+      const { options, clipboard } = setup(isMac);
+      options.mouseTracking.mockReturnValue(false);
+      expect(clipboard.key(controlC)).toBe(false);
+      expect(options.writeClipboard).not.toHaveBeenCalled();
+      expect(options.writeInput).not.toHaveBeenCalled();
+    });
+
+    it('after a copy: the copy clears the selection and the next Ctrl+C interrupts', () => {
+      const { options, clipboard } = setup(isMac);
+      options.mouseTracking.mockReturnValue(false);
+      options.selection.mockReturnValue('https://example.test/sign-in');
+      options.clearSelection.mockImplementation(() => options.selection.mockReturnValue(''));
+      expect(clipboard.key(controlC)).toBe(true);
+      expect(options.writeClipboard).toHaveBeenCalledExactlyOnceWith(
+        'https://example.test/sign-in',
+      );
+      expect(options.clearSelection).toHaveBeenCalledOnce();
+      expect(clipboard.key(controlC)).toBe(false);
+      expect(options.writeClipboard).toHaveBeenCalledOnce();
+    });
+
+    it.each(['\r\n', '\n\n', '   \r\n  ', '\t'])(
+      'when the selection is only whitespace (%j)',
+      (blank) => {
+        const { options, clipboard } = setup(isMac);
+        options.mouseTracking.mockReturnValue(false);
+        options.selection.mockReturnValue(blank);
+        expect(clipboard.key(controlC)).toBe(false);
+        // A TUI with mouse reporting gets the interrupt itself, and may answer with a copy.
+        options.mouseTracking.mockReturnValue(true);
+        expect(clipboard.key(controlC)).toBe(true);
+        expect(options.writeInput).toHaveBeenCalledExactlyOnceWith('\x03');
+        expect(options.clearSelection).not.toHaveBeenCalled();
+      },
+    );
+
+    it('when only a stashed OSC 52 text is there, which the explicit chord still copies', () => {
+      const { options, clipboard } = setup(isMac);
+      options.mouseTracking.mockReturnValue(false);
+      clipboard.osc(osc('https://example.test/device-code'));
+      expect(clipboard.key(controlC)).toBe(false);
+      expect(clipboard.key(controlC)).toBe(false);
+      expect(options.writeClipboard).not.toHaveBeenCalled();
+      const chord = isMac ? key() : key({ metaKey: false, ctrlKey: true, shiftKey: true });
+      expect(clipboard.key(chord)).toBe(true);
+      expect(options.writeClipboard).toHaveBeenCalledExactlyOnceWith(
+        'https://example.test/device-code',
+      );
+      expect(options.writeInput).not.toHaveBeenCalled();
+    });
+
+    it('drops the stash after a Ctrl+C copy of the selection', () => {
+      const { options, clipboard } = setup(isMac);
+      clipboard.osc(osc('older application text'));
+      options.selection.mockReturnValueOnce('selected');
+      expect(clipboard.key(controlC)).toBe(true);
+      options.mouseTracking.mockReturnValue(false);
+      const chord = isMac ? key() : key({ metaKey: false, ctrlKey: true, shiftKey: true });
+      expect(clipboard.key(chord)).toBe(false);
+      expect(options.writeClipboard).toHaveBeenCalledExactlyOnceWith('selected');
+    });
+  });
+
+  it('copies a whitespace selection with the explicit chord, and keeps the selection', () => {
+    const { options, clipboard } = setup(false);
+    options.selection.mockReturnValue('\r\n');
+    expect(clipboard.key(key({ metaKey: false, ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(options.writeClipboard).toHaveBeenCalledExactlyOnceWith('\r\n');
+    expect(options.clearSelection).not.toHaveBeenCalled();
   });
 
   it.each(['typing', 'reset', 'timeout', 'unavailable', 'malformed', 'clear'])(

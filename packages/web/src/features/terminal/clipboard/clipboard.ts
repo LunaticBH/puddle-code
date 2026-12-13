@@ -9,12 +9,19 @@ interface ClipboardOptions {
   writeInput(data: string): void;
   /** Called during the user gesture, including when the text arrives later. */
   writeClipboard(text: string | Promise<string>): void;
+  /** Drops the terminal's local selection, so the next Ctrl+C interrupts. */
+  clearSelection(): void;
 }
 
 /**
  * Bridge explicit copy gestures to OSC 52 replies. Unsolicited writes remain
  * stashed: applications which copy on selection must not overwrite the browser
  * clipboard merely because the user highlighted text.
+ *
+ * Plain Ctrl+C copies only a selection the user can see (K21): never the stash,
+ * never a selection of nothing but blank rows, and after the copy the selection
+ * and the stash are dropped, so the next Ctrl+C reaches the program. The stash
+ * is for the explicit chords (⌘C on Mac, Ctrl+Shift+C elsewhere) only.
  */
 export function terminalClipboard(options: ClipboardOptions) {
   let stash: string | null = null;
@@ -26,6 +33,28 @@ export function terminalClipboard(options: ClipboardOptions) {
   const reset = () => {
     cancel();
     stash = null;
+  };
+  // Reserve the clipboard write while browser user activation is live. The
+  // application responds after a PTY/transport round trip. A single bounded
+  // request cannot authorise later copies or survive other input.
+  const reserveReply = () => {
+    cancel();
+    const response = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cancel();
+      }, 2000);
+      pending = {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        cancel: () => {
+          clearTimeout(timer);
+          reject(new DOMException('Copy cancelled', 'AbortError'));
+        },
+      };
+    });
+    options.writeClipboard(response);
   };
   const controller = {
     reset,
@@ -58,10 +87,27 @@ export function terminalClipboard(options: ClipboardOptions) {
     },
     key(event: CopyKeyEvent): boolean {
       const local = normaliseCopiedLink(options.selection());
-      const text = local || stash;
-      const copy = isCopyShortcut(event, options.isMac, !!text);
+      const chord = isCopyShortcut(event, options.isMac);
       const controlC = isControlC(event);
-      if (!copy && !controlC) return false;
+      if (!chord && !controlC) return false;
+      if (!chord) {
+        // Plain Ctrl+C: a visible selection, or the program's own key.
+        if (local.trim() !== '') {
+          reset();
+          options.writeClipboard(local);
+          options.clearSelection();
+          return true;
+        }
+        if (!options.available()) {
+          reset();
+          return false;
+        }
+        if (!options.mouseTracking()) return false;
+        reserveReply();
+        options.writeInput('\x03');
+        return true;
+      }
+      const text = local || stash;
       if (local) {
         // Local scrollback remains copyable while the host is disconnected.
         cancel();
@@ -70,7 +116,7 @@ export function terminalClipboard(options: ClipboardOptions) {
       }
       if (!options.available()) {
         reset();
-        return copy;
+        return true;
       }
       if (text) {
         cancel();
@@ -78,30 +124,10 @@ export function terminalClipboard(options: ClipboardOptions) {
         return true;
       }
       if (!options.mouseTracking()) return false;
-
-      cancel();
-      // Reserve the clipboard write while browser user activation is live.
-      // The application responds after a PTY/transport round trip. A single
-      // bounded request cannot authorise later copies or survive other input.
-      const response = new Promise<string>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          cancel();
-        }, 2000);
-        pending = {
-          resolve: (value) => {
-            clearTimeout(timer);
-            resolve(value);
-          },
-          cancel: () => {
-            clearTimeout(timer);
-            reject(new DOMException('Copy cancelled', 'AbortError'));
-          },
-        };
-      });
-      options.writeClipboard(response);
+      reserveReply();
       // CSI-u preserves the actual copy chord. In particular Command+C must
       // never become Ctrl-C and accidentally interrupt an unselected TUI.
-      options.writeInput(controlC ? '\x03' : options.isMac ? '\x1b[99;9u' : '\x1b[99;6u');
+      options.writeInput(options.isMac ? '\x1b[99;9u' : '\x1b[99;6u');
       return true;
     },
     copy(event: ClipboardEvent) {

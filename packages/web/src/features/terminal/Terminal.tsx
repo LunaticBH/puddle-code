@@ -515,6 +515,7 @@ function TerminalView({
         writeTerminalClipboard(text, () => {
           toast.error('Could not copy the selection. Allow clipboard access and try again.');
         }),
+      clearSelection: () => xterm.clearSelection(),
     });
     clipboardRef.current = clipboard;
     const onCopy = (event: ClipboardEvent) => {

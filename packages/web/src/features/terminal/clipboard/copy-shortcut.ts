@@ -10,12 +10,11 @@ export interface CopyKeyEvent {
 
 /**
  * The terminal's copy chord: ⌘C on Mac, Ctrl+Shift+C elsewhere (the
- * terminal-emulator convention). Ctrl-C also copies when there is a selection;
- * without one it remains the application's interrupt/copy key.
+ * terminal-emulator convention). Plain Ctrl-C copies only a visible selection
+ * and is otherwise the application's interrupt/copy key (clipboard.ts).
  */
-export function isCopyShortcut(e: CopyKeyEvent, isMac: boolean, hasSelection = false): boolean {
+export function isCopyShortcut(e: CopyKeyEvent, isMac: boolean): boolean {
   if (e.type !== 'keydown') return false;
-  if (hasSelection && isControlC(e)) return true;
   if (isMac)
     return e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c';
   return e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'c';
