@@ -1264,7 +1264,10 @@ later shells. Missing pinned copies never fall back to mutable daemon hooks.
 Interactive launches retain adapter-declared preset conversation ids separately
 from resume refs. Providers that mint ids retain a bounded pre-launch snapshot in
 private context; explicit recovery excludes those ids and refuses ambiguous new
-candidates. Live rebinding uses only the owner's exact lifecycle journal. Installed
+candidates. Late discovery and resume recovery also hand the adapter that snapshot
+as `priorRefs`, so an adapter that adopts only an id it saw appear (Antigravity)
+can tell a new conversation from an older one. An unreadable record gives no
+snapshot, and such an adapter then recovers nothing. Live rebinding uses only the owner's exact lifecycle journal. Installed
 version checks determine `native_sync`, including after offline switches; lifecycle
 events alone never promote a fallback owner. Confirmed failed launches reconcile
 their final records without another dispatch. Headless launches leave new native

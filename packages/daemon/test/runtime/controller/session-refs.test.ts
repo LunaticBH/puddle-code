@@ -59,3 +59,71 @@ it.each([
     }
   },
 );
+
+/**
+ * K23: an adapter whose ids say nothing about their workspace or birth (the
+ * Antigravity CLI) can only tell its launch's new conversation from the refs
+ * the launch snapshot held. Late capture hands discovery that snapshot, and a
+ * launch record that cannot be read hands it nothing rather than failing.
+ */
+it.each([
+  { label: 'the launch snapshot', reader: () => new Set(['old']), expected: ['old'] },
+  { label: 'no snapshot', reader: () => undefined, expected: undefined },
+  {
+    label: 'no snapshot when the launch record cannot be read',
+    reader: () => {
+      throw new Error('Runtime launch identity changed');
+    },
+    expected: undefined,
+  },
+])('gives late discovery $label', async ({ reader, expected }) => {
+  const f = runtimeDatabase('interactive');
+  try {
+    const seen: Array<string[] | undefined> = [];
+    const adapter = {
+      ...runtimeTestAdapter,
+      capabilities: { ...runtimeTestAdapter.capabilities, presetSessionId: false },
+      discoverSessionRef: vi.fn<NonNullable<AgentAdapter['discoverSessionRef']>>(
+        async (_cwd, _account, context) => {
+          seen.push(context?.priorRefs === undefined ? undefined : [...context.priorRefs]);
+          return 'new';
+        },
+      ),
+      sessionRefMatches: async () => true,
+    };
+    const refs = new SessionRefs({ ...f, runtimePriorRefs: reader });
+    await expect(refs.refreshAvailable(f.session, f.account!, adapter)).resolves.toBe(true);
+    expect(seen).toEqual([expected]);
+    expect(f.sessions.get(f.session.id).agent_session_ref).toBe('new');
+    await refs.close();
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
+it('gives resume recovery the launch snapshot as well', async () => {
+  const f = runtimeDatabase('interactive');
+  try {
+    const seen: Array<string[] | undefined> = [];
+    const adapter = {
+      ...runtimeTestAdapter,
+      existingSessionRefs: async () => new Set(['old', 'new']),
+      discoverSessionRef: vi.fn<NonNullable<AgentAdapter['discoverSessionRef']>>(
+        async (_cwd, _account, context) => {
+          seen.push(context?.priorRefs === undefined ? undefined : [...context.priorRefs]);
+          return 'new';
+        },
+      ),
+    };
+    const refs = new SessionRefs(f);
+    await expect(
+      refs.resolveForResume(f.sessions.get(f.session.id), f.account!, adapter, new Set(['old'])),
+    ).resolves.toBe('new');
+    expect(seen).toEqual([['old']]);
+    await refs.close();
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});

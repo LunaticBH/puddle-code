@@ -7,7 +7,14 @@ import type { RenameEvent, SessionServiceDeps } from './service.js';
 
 type IdentityDeps = Pick<
   SessionServiceDeps,
-  'sessions' | 'accounts' | 'adapters' | 'conversations' | 'events' | 'share' | 'storage'
+  | 'sessions'
+  | 'accounts'
+  | 'adapters'
+  | 'conversations'
+  | 'events'
+  | 'share'
+  | 'storage'
+  | 'runtimePriorRefs'
 >;
 
 /** Native reference capture, titles and shared-store adoption, independent of PTY ownership. */

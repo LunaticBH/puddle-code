@@ -11,6 +11,8 @@ export interface SessionRefDeps {
   sessions: SessionStore;
   conversations: ConversationStore;
   events: EventStore;
+  /** The selected owner's pre-spawn snapshot (`prior_refs`), for late discovery (K23). */
+  runtimePriorRefs?: (sessionId: string) => ReadonlySet<string> | undefined;
 }
 
 /**
@@ -141,13 +143,28 @@ export class SessionRefs {
     account: Account,
     adapter: AgentAdapter,
   ): Promise<boolean> {
+    const priorRefs = this.priorRefsOf(session);
     const context: SessionRefContext = {
       ...this.contextOf(session),
       excludeRefs: await this.claimedByOtherSessions(session, adapter, account),
+      ...(priorRefs === undefined ? {} : { priorRefs }),
     };
     const ref =
       (await adapter.discoverSessionRef?.(session.worktree_path, account, context)) ?? null;
     return ref === null ? false : this.capture(session, account, adapter, ref, 'late');
+  }
+
+  /**
+   * The launch snapshot of the session's selected owner, or nothing. A record
+   * that cannot be read gives discovery no snapshot rather than failing it:
+   * an adapter that needs one then recovers nothing.
+   */
+  private priorRefsOf(session: Session): ReadonlySet<string> | undefined {
+    try {
+      return this.deps.runtimePriorRefs?.(session.id);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -168,6 +185,7 @@ export class SessionRefs {
       const context: SessionRefContext = {
         ...this.contextOf(session),
         excludeRefs: excluded,
+        ...(priorRefs === undefined ? {} : { priorRefs }),
       };
       const missing = ref === null || (await adapter.hasConversation?.(ref, account)) === false;
       const mismatched =

@@ -231,6 +231,13 @@ export interface SessionRefContext {
   nativeCreatedAt?: string;
   /** Agent-native refs already owned by another session or present before launch. */
   excludeRefs?: ReadonlySet<string>;
+  /**
+   * The refs the launch's own pre-spawn snapshot held (`existingSessionRefs`,
+   * kept as an independent runtime's private `prior_refs`), when it recorded
+   * one (K23). Only a ref outside it can be the conversation that launch
+   * created. Absent when the launch kept none or its record cannot be read.
+   */
+  priorRefs?: ReadonlySet<string>;
 }
 
 /** Storage inspection may yield so large agent histories never block puddled. */
