@@ -27,6 +27,10 @@ export type RuntimeReleaseCapabilities = z.infer<typeof runtimeReleaseCapabiliti
  * `initial_ref` as the native id even when it is not the placement id, so a
  * placement whose chat cannot resume may start a new conversation. An older
  * owner would launch with the placement id, which the agent refuses as taken.
+ * `accountEnv: 1` (K22 review): the owner gives an agent its adapter's current
+ * account environment and takes out the adapter's `unsetEnv`. An older owner
+ * would launch Gemini CLI with the keychain entry every account shares and with
+ * any key it inherited, so an agent that takes variables out needs it.
  */
 export const runtimeAgentCapabilitiesSchema = z.object({
   format: z.literal(1),
@@ -37,6 +41,7 @@ export const runtimeAgentCapabilitiesSchema = z.object({
   }),
   launchOptions: z.literal(1).optional(),
   freshRefs: z.literal(1).optional(),
+  accountEnv: z.literal(1).optional(),
 });
 export type RuntimeAgentCapabilities = z.infer<typeof runtimeAgentCapabilitiesSchema>;
 export function runtimeAgentCapabilities(version: string): RuntimeAgentCapabilities {
@@ -46,6 +51,7 @@ export function runtimeAgentCapabilities(version: string): RuntimeAgentCapabilit
     protocol: RUNTIME_PROTOCOL_VERSION,
     launchOptions: 1,
     freshRefs: 1,
+    accountEnv: 1,
   });
 }
 

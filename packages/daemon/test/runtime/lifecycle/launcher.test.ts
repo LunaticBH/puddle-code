@@ -249,6 +249,34 @@ it('checks the reviewed release and authority before writing replacement intent'
   }
 });
 
+// K22 review: the pinned release, not the one the caller checked, sets the
+// account environment. One without `accountEnv: 1` is refused before intent.
+it('refuses an account environment the pinned release cannot set before recording intent', async () => {
+  const run = vi.fn<CompilationCommandRunner>();
+  const f = fixture(run, true);
+  runtimeRelease(f.home).select();
+  const before = readdirSync(join(f.home, 'runtimes')).sort();
+  const guard = vi.fn();
+  const intent = vi.fn();
+  try {
+    await expect(
+      f.launcher.launch(f.session.id, () => f.launch.main, {
+        accountEnv: true,
+        beforeLaunch: guard,
+        beforeIntent: intent,
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'account_env_unsupported' });
+    expect(f.launcher.accountEnvSupported()).toBe(false);
+    expect(guard).not.toHaveBeenCalled();
+    expect(intent).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(f.runtimes.ownerOf(f.session.id)).toBeNull();
+    expect(readdirSync(join(f.home, 'runtimes')).sort()).toEqual(before);
+  } finally {
+    await f.close();
+  }
+});
+
 it('refuses native background attachment on an older pinned runtime before recording intent', async () => {
   const run = vi.fn<CompilationCommandRunner>();
   const f = fixture(run, true);

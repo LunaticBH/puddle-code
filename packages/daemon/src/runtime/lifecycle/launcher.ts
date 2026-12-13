@@ -33,7 +33,9 @@ import { runtimeDirectory, readRuntimeJson } from '../ownership/storage.js';
 import { startRuntimeService } from './supervisor.js';
 import { resolveInstalledRuntimeRelease } from './release.js';
 import {
+  releaseAccountEnv,
   releaseFreshRefs,
+  selectedReleaseAccountEnv,
   selectedReleaseFreshRefs,
   selectedReleaseLaunchOptions,
 } from './agent-capabilities.js';
@@ -66,6 +68,13 @@ interface LaunchOptions {
    * release must declare `freshRefs: 1`.
    */
   replacesRef?: string;
+  /**
+   * K22 review: the agent takes inherited variables out (its adapter's
+   * `unsetEnv`), which the owner does. The selected release must declare
+   * `accountEnv: 1`, or the agent would run with the environment an older
+   * owner gave it.
+   */
+  accountEnv?: boolean;
 }
 
 /**
@@ -91,6 +100,12 @@ const freshRefsUnsupported = () =>
   ApiError.conflict(
     'conversation_restart_unsupported',
     'Update the runtime to start this session in a new conversation',
+  );
+
+const accountEnvUnsupported = () =>
+  ApiError.conflict(
+    'account_env_unsupported',
+    "Update the runtime to launch this agent with its account's own environment",
   );
 
 export type RuntimeSelectedRelease = ReturnType<typeof resolveInstalledRuntimeRelease>;
@@ -190,6 +205,16 @@ export class RuntimeLauncher {
    */
   freshRefsSupported(): boolean {
     if ('installed' in this.configuration) return selectedReleaseFreshRefs(this.deps.home);
+    return true;
+  }
+
+  /**
+   * Whether the next launch sets an agent's account environment and takes out
+   * its adapter's `unsetEnv` (K22 review). Fixture configurations run this
+   * build's own owner, which does.
+   */
+  accountEnvSupported(): boolean {
+    if ('installed' in this.configuration) return selectedReleaseAccountEnv(this.deps.home);
     return true;
   }
 
@@ -438,6 +463,7 @@ export class RuntimeLauncher {
       beforeLaunch,
       beforeIntent,
       replacesRef,
+      accountEnv,
     }: LaunchOptions,
   ): Promise<void> {
     // Establish lifetime support before recording any launch intent. An unavailable
@@ -458,6 +484,8 @@ export class RuntimeLauncher {
       !releaseFreshRefs(selected)
     )
       throw freshRefsUnsupported();
+    if (accountEnv === true && 'installed' in this.configuration && !releaseAccountEnv(selected))
+      throw accountEnvUnsupported();
     beforeLaunch?.(selected);
     creation?.check();
     const identity = {

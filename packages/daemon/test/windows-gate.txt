@@ -338,6 +338,7 @@ packages/daemon/test/security/host-updates.test.ts
 packages/daemon/test/security/login-access.test.ts
 packages/daemon/test/security/profile-access.test.ts
 packages/daemon/test/security/request-authority.test.ts
+packages/daemon/test/sessions/account-env-runtime.test.ts
 packages/daemon/test/sessions/catalogue-work.test.ts
 packages/daemon/test/sessions/conversation-catalogue.test.ts
 packages/daemon/test/sessions/conversation-share.test.ts

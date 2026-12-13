@@ -59,3 +59,17 @@ export function selectedReleaseFreshRefs(home: string): boolean {
   const release = selected(home);
   return release !== null && releaseFreshRefs(release);
 }
+
+/**
+ * Whether `release` sets an agent's account environment and takes out its
+ * adapter's `unsetEnv` (K22 review). Fails closed like the above.
+ */
+export function releaseAccountEnv(release: SelectedRelease): boolean {
+  return releaseAgentCapabilities(release)?.accountEnv === 1;
+}
+
+/** `releaseAccountEnv` for the selected release, or false without one. */
+export function selectedReleaseAccountEnv(home: string): boolean {
+  const release = selected(home);
+  return release !== null && releaseAccountEnv(release);
+}

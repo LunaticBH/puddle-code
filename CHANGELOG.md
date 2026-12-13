@@ -266,6 +266,7 @@ Past releases: see docs/changelogs/.
 #### Added
 
 - Launch a preset-id agent with the conversation id the owner claims (`initial_ref`), so a placement whose Gemini CLI chat could not resume can start a new one under a new id, and declare it as `freshRefs: 1` in `RUNTIME_AGENT_CAPABILITIES.json`, without a runtime protocol bump.
+- Declare `accountEnv: 1` in `RUNTIME_AGENT_CAPABILITIES.json`, since the owner sets an agent's account environment and takes out its inherited keys, and refuse a Gemini CLI launch with 409 `account_env_unsupported` on a selected or pinned runtime release without it, before anything is written.
 - Pass the per-launch Claude settings file the daemon wrote for a session with `--settings`, so owners launched from this release use the shared per-repository memory folder.
 - Detect a usage limit inside the runtime owner, from limit text in the agent's output or from a Claude `StopFailure` turn failure classified as a rate limit, and keep it as one condition that clears on the next turn, a conversation switch or a stop. A second limit in the same session is detected again. The owner reports the condition in its state with the `limit_events: 1` capability and announces each change, without a runtime protocol bump.
 - Recognise Claude Code's `You've hit your session limit`, `weekly limit`, `Opus limit` and `Sonnet limit` messages as usage limits, read from the 2.1.303 binary.

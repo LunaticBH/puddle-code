@@ -9,6 +9,7 @@ import {
   runtimeReleaseCapabilities,
 } from '@puddle/shared';
 import {
+  selectedReleaseAccountEnv,
   selectedReleaseFreshRefs,
   selectedReleaseLaunchOptions,
 } from '../../../src/runtime/lifecycle/agent-capabilities.js';
@@ -98,5 +99,21 @@ it('reads freshRefs from the selected release, and refuses one without it', () =
   expect(selectedReleaseFreshRefs(installed())).toBe(false);
   expect(
     selectedReleaseFreshRefs(installed((release) => file(release, { ...current, freshRefs: 2 }))),
+  ).toBe(false);
+});
+
+// K22 review: the owner sets a Gemini account's own environment (its key file
+// store, and inherited keys taken out). An older owner would launch Gemini with
+// the keychain entry every account shares and any key the daemon inherited.
+it('reads accountEnv from the selected release, and refuses one without it', () => {
+  const current = runtimeAgentCapabilities('1.2.3');
+  expect(current.accountEnv).toBe(1);
+  expect(selectedReleaseAccountEnv(installed((release) => file(release, current)))).toBe(true);
+  const { accountEnv: _omitted, ...older } = current;
+  expect(selectedReleaseAccountEnv(installed((release) => file(release, older)))).toBe(false);
+  expect(selectedReleaseFreshRefs(installed((release) => file(release, older)))).toBe(true);
+  expect(selectedReleaseAccountEnv(installed())).toBe(false);
+  expect(
+    selectedReleaseAccountEnv(installed((release) => file(release, { ...current, accountEnv: 2 }))),
   ).toBe(false);
 });

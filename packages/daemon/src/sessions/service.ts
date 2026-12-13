@@ -721,6 +721,7 @@ export class SessionService extends EventEmitter {
       );
     // Before anything is written, like every refusal on this path.
     const launchChoice = checkLaunchOptions(adapter, input, () => this.launchOptionsSupported());
+    this.assertAccountEnv(adapter);
     assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(account, adapter);
 
@@ -1410,6 +1411,7 @@ export class SessionService extends EventEmitter {
   ): Promise<{ skip: boolean; downgraded: boolean }> {
     // Again here, before the first write: the selector may change after prepareLaunch.
     this.assertStoredLaunchOptions(session.id, adapter);
+    this.assertAccountEnv(adapter);
     const skip = this.evaluateSkip(profileId, account, adapter, session.skip_permissions);
     const downgraded = session.skip_permissions && !skip;
     if (downgraded) this.deps.sessions.setSkipPermissions(session.id, false);
@@ -2175,6 +2177,7 @@ export class SessionService extends EventEmitter {
   ): Promise<void> {
     // Resume, restart and migrate call this before anything is stopped or written.
     this.assertStoredLaunchOptions(sessionId, adapter);
+    this.assertAccountEnv(adapter);
     const launchDir = this.deps.sessions.get(sessionId).worktree_path;
     const sharedConfigError = await this.prepareLaunchQuietly(
       sessionId,
@@ -2202,6 +2205,27 @@ export class SessionService extends EventEmitter {
       throw ApiError.conflict(
         'launch_options_unsupported',
         'Update the runtime to launch this session with its model or effort',
+      );
+  }
+
+  /**
+   * An agent that takes inherited variables out (its adapter's `unsetEnv`)
+   * keeps accounts apart only when the owner sets its environment, so the
+   * selected runtime release must declare `accountEnv: 1` (K22 review). One
+   * from before K22 would launch Gemini CLI with the keychain entry every
+   * account shares and with any key it inherited. Refused with 409 before
+   * anything is written, and the launcher checks the release it pins again.
+   * The legacy backend sets the environment in this daemon.
+   */
+  private assertAccountEnv(adapter: AgentAdapter): void {
+    if (
+      adapter.unsetEnv?.length &&
+      this.launchBackend.kind === 'independent' &&
+      !this.launchBackend.launcher.accountEnvSupported()
+    )
+      throw ApiError.conflict(
+        'account_env_unsupported',
+        `Update the runtime to launch ${adapter.displayName} with this account's own environment`,
       );
   }
 
@@ -2390,6 +2414,7 @@ export class SessionService extends EventEmitter {
             beforeLaunch: await providerResumeGuard(adapter, account, resumeRef, beforeLaunch),
             ...(intent ? { beforeIntent: intent } : {}),
             ...(replacesRef === undefined ? {} : { replacesRef }),
+            ...(adapter.unsetEnv?.length ? { accountEnv: true } : {}),
             provider: {
               id: adapter.id,
               config_dir: account.config_dir,
