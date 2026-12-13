@@ -125,6 +125,59 @@ export class ClaudeTranscriptBuilder {
     );
   }
 
+  /**
+   * The result Claude Code 2.1.303 writes for a call that never got one when
+   * the conversation goes on, as after a switch stopped it (K20). Its shape
+   * follows the binary's own builder, read as strings and not run: an error
+   * result, the same text as `toolUseResult`, `toolDenialKind: "interrupted"`
+   * and the call's assistant record as its source. The text is assumed.
+   */
+  interruptedResult(
+    toolUseId: string,
+    source: string | null,
+    content = '[Request interrupted by user for tool use]',
+    options: ChainOptions = {},
+  ): ClaudeRecord {
+    return this.toolResult(toolResultBlock(toolUseId, content, true), source, {
+      ...options,
+      extra: { toolUseResult: content, toolDenialKind: 'interrupted', ...options.extra },
+    });
+  }
+
+  /**
+   * The reply Claude Code 2.1.303 inserts after a user record that ends the
+   * conversation when it goes on (K20), following the binary's own builder:
+   * the model `<synthetic>`, the stop reason `stop_sequence`, zero usage, no
+   * request id and one text block, "No response requested.".
+   */
+  noResponseReply(options: ChainOptions = {}): ClaudeRecord {
+    return this.chain(
+      'assistant',
+      {
+        message: {
+          diagnostics: null,
+          id: `synthetic-${this.counter + 1}`,
+          container: null,
+          model: '<synthetic>',
+          role: 'assistant',
+          stop_details: null,
+          stop_reason: 'stop_sequence',
+          stop_sequence: '',
+          type: 'message',
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+          content: [{ type: 'text', text: 'No response requested.' }],
+          context_management: null,
+        },
+      },
+      options,
+    );
+  }
+
   assistant(blocks: ClaudeBlock[], options: AssistantOptions = {}): ClaudeRecord {
     return this.chain(
       'assistant',

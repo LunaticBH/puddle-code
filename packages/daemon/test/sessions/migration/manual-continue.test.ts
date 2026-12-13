@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -265,6 +266,31 @@ describe('the continue message on a switch by hand', () => {
     // The resume on the source carries no prompt.
     expect(launch.mock.calls[1]![2]?.provider?.prompt).toBeUndefined();
     expect(f.service.get(session.id).account_id).toBe(f.ids.account);
+  });
+
+  it('records the digest of the message it sends on its marker, as an automatic switch does (K20)', async () => {
+    // The chat folds the first user record after the marker whose text has
+    // this digest into the marker. A switch by hand that sends nothing carries
+    // none, so nothing folds after it.
+    const digest = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
+    const marker = (f: ReturnType<typeof fixture>, id: string) =>
+      f.stores.events.list(id).find(({ type }) => type === 'migrated')!.payload;
+    const running = await setup({ lastTurn: async () => 'in_flight' });
+    running.f.stores.sessions.setStatus(running.session.id, 'running');
+    await running.f.service.migrate(running.session.id, running.target.id, () => true, manual);
+    expect(sent(running.launch)).toBe('Continue.');
+    expect(marker(running.f, running.session.id)).toEqual({
+      from_account: running.f.ids.account,
+      to_account: running.target.id,
+      prompt_sha256: digest('Continue.'),
+    });
+    const settled = await setup({ lastTurn: async () => 'settled' });
+    await settled.f.service.migrate(settled.session.id, settled.target.id, () => true, manual);
+    expect(sent(settled.launch)).toBeUndefined();
+    expect(marker(settled.f, settled.session.id)).toEqual({
+      from_account: settled.f.ids.account,
+      to_account: settled.target.id,
+    });
   });
 
   it('reads nothing and sends nothing without continueInterrupted', async () => {

@@ -92,6 +92,18 @@ describe('the last turn of a running Bash call (K15)', () => {
     t.assistant([textBlock('Wrote the canary file.')], { messageId: 'msg_done' });
     expect(lastTurnState(entries(t.records))).toBe('settled');
   });
+
+  it("is unanswered after Claude Code's own records for the stopped call (K20)", () => {
+    // When the conversation goes on, Claude Code writes an interrupted result
+    // for the call and its synthetic "No response requested." reply. The reply
+    // is Claude Code's, not the model's, so it does not finish the turn.
+    const { t, call } = runningTurn();
+    t.interruptedResult('toolu_run', call.uuid as string);
+    t.noResponseReply();
+    const page = entries(t.records);
+    expect(page.at(-1)).toMatchObject({ kind: 'tool_result', interrupted: true });
+    expect(lastTurnState(page)).toBe('unanswered');
+  });
 });
 
 /**

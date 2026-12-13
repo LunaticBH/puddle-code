@@ -525,6 +525,81 @@ describe('errors', () => {
   });
 });
 
+/**
+ * K20: what Claude Code 2.1.303 writes when a conversation goes on after a
+ * switch stopped a running call (seen as rows on a real account on
+ * 2026-12-12). The shapes follow the binary's own builders, read as strings
+ * and not run (see the fixture helper). The texts are synthetic.
+ */
+describe('the records Claude Code writes for a call a switch stopped (K20)', () => {
+  const call = () =>
+    t.assistant([toolUseBlock('toolu_stop', 'Bash', { command: 'sleep 40' })], {
+      messageId: 'msg_stop',
+      stopReason: 'tool_use',
+    });
+
+  it('reads its result for the stopped call as interrupted, linked to the call', () => {
+    const source = call();
+    const record = t.interruptedResult('toolu_stop', source.uuid as string);
+    expect(only(record)).toMatchObject({
+      kind: 'tool_result',
+      tool_id: 'toolu_stop',
+      is_error: true,
+      interrupted: true,
+    });
+  });
+
+  it('reads any other denial, or none, as it did', () => {
+    const source = call();
+    for (const kind of ['permission-rule', 'rejected', undefined]) {
+      const record = t.toolResult(
+        toolResultBlock('toolu_stop', 'Refused.', true),
+        source.uuid as string,
+        { extra: kind === undefined ? {} : { toolDenialKind: kind } },
+      );
+      expect(only(record)).toMatchObject({ is_error: true, interrupted: false });
+    }
+  });
+
+  it('makes no row for its synthetic "No response requested." reply and counts it', () => {
+    call();
+    t.interruptedResult('toolu_stop', null);
+    expect(project(t.noResponseReply())).toEqual({ entries: [], hidden: ['assistant:synthetic'] });
+    // Claude Code's own check also takes the text as a string.
+    const asString = t.noResponseReply();
+    (asString.message as ClaudeRecord).content = 'No response requested.';
+    expect(project(asString)).toEqual({ entries: [], hidden: ['assistant:synthetic'] });
+  });
+
+  it("never hides a model's reply that says the same words", () => {
+    const reply = only(
+      t.assistant([textBlock('No response requested.')], { model: 'claude-haiku-5-5' }),
+    );
+    expect(reply).toMatchObject({ kind: 'message', role: 'assistant' });
+  });
+
+  it('shows a synthetic record with anything else in it', () => {
+    const shown = (change: (message: ClaudeRecord) => void) => {
+      const record = t.noResponseReply();
+      change(record.message as ClaudeRecord);
+      return project(record).entries;
+    };
+    // Other words, a second block, or the words with more around them.
+    expect(shown((m) => (m.content = [textBlock('Something else.')]))).toHaveLength(1);
+    expect(
+      shown((m) => (m.content = [textBlock('No response requested.'), textBlock('More.')])),
+    ).toHaveLength(1);
+    expect(shown((m) => (m.content = [textBlock(' No response requested.')]))).toHaveLength(1);
+    expect(shown((m) => (m.content = [thinkingBlock('No response requested.')]))).toHaveLength(1);
+  });
+
+  it('keeps a usage limit row that carries the same words as an error', () => {
+    // Claude Code also writes these words as a rate-limit row: an API error, not a reply.
+    const record = t.noResponseReply({ extra: { isApiErrorMessage: true, error: 'rate_limit' } });
+    expect(only(record)).toMatchObject({ kind: 'error', error: 'rate_limit' });
+  });
+});
+
 describe('markers', () => {
   it('projects a compaction and its summary', () => {
     t.user('before');

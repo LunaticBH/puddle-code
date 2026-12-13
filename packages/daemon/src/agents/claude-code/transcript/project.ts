@@ -22,6 +22,11 @@ import {
   type JsonObject,
   type Text,
 } from './records.js';
+import {
+  CLAUDE_SYNTHETIC_LABEL,
+  isClaudeInterruptedDenial,
+  isClaudeNoResponseReply,
+} from './synthetic.js';
 import { claudeTaskNoticeText, isClaudeTaskNotice } from './task-notice.js';
 
 /**
@@ -42,7 +47,8 @@ import { claudeTaskNoticeText, isClaudeTaskNotice } from './task-notice.js';
  * Never projected: thinking signatures, `requestId`, `accountUuid`, `cwd`,
  * `gitBranch`, image and document data, the raw `toolUseResult` (only its
  * `interrupted` flag and `agentId` are read) and the bodies of housekeeping
- * records.
+ * records. A result record's `toolDenialKind` is read only for `interrupted`,
+ * and Claude Code's placeholder reply is hidden (`synthetic.ts`, K20).
  */
 
 export interface ClaudeProjection {
@@ -353,6 +359,9 @@ function user(record: JsonObject, line: RecordLine): Collected {
   }
   flush();
   applyToolUseResult(record.toolUseResult, results);
+  // Claude Code's own result for a call that was cut short, written when the
+  // conversation goes on (K20): its record says so, whatever its text.
+  if (isClaudeInterruptedDenial(record)) for (const result of results) result.interrupted = true;
   return out;
 }
 
@@ -465,6 +474,8 @@ function assistant(record: JsonObject, line: RecordLine): Collected {
   if (record.isApiErrorMessage === true) {
     return { bodies: [apiErrorRow(record, message)], hidden: [] };
   }
+  // Claude Code's placeholder reply, never the model's (K20): counted, no row.
+  if (isClaudeNoResponseReply(record)) return { bodies: [], hidden: [CLAUDE_SYNTHETIC_LABEL] };
   const messageId = ident(message.id, L.uuidChars);
   const exact = line.parse === 'json' && !line.truncated;
   const out: Collected = { bodies: [], hidden: [] };
