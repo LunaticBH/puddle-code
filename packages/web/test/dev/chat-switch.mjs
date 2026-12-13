@@ -1,4 +1,4 @@
-/* global window, document, MutationObserver */
+/* global window, document, MutationObserver, Node */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -12,8 +12,10 @@ import { chromium } from '@playwright/test';
 // drops its digest (K17 review). The message is folded into it (no bubble), and the pending
 // message is offered back at once. A refused switch's banner says why and offers Continue on. After a
 // failed switch, the Resume that sent the kept "Continue." folds it into its own marker (K5,
-// 28.68), and the owner's own "Continue." typed three minutes after a switch shows as his. Synthetic
-// data only. Runs in light and dark. Set SCREENSHOT_DIR to keep a picture of each state per theme.
+// 28.68), and the owner's own "Continue." typed three minutes after a switch shows as his. A switch
+// by hand that stopped a running command reads as one stopped call above the marker, with Claude
+// Code's own result for it on that line and its continue message folded (K20). Synthetic data
+// only. Runs in light and dark. Set SCREENSHOT_DIR to keep a picture of each state per theme.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
 const browser = await chromium.launch({ headless: true });
@@ -252,10 +254,53 @@ try {
     await shot(typed.page, `switch-typed-${theme}`);
     assert.deepEqual(typed.errors, []);
     await typed.context.close();
+
+    // K20: a switch by hand stopped a running command. On "Home" Claude Code wrote its own
+    // interrupted result for the call, then the switch's "Continue.", a rerun and the reply.
+    // The call is one "Stopped" line above the marker, no line names a failed tool, and the
+    // message folds into the marker as an automatic switch's does.
+    const stopped = await open(theme);
+    await stopped.call('stoppedTurn');
+    await stopped.page.getByText('The timer ran and busy-check.txt is written.').waitFor();
+    const stoppedMarker = stopped.page.locator('[data-chat-marker="account"]');
+    assert.equal((await stoppedMarker.textContent()).trim(), 'Moved from Work to Home');
+    assert.match(await stoppedMarker.getAttribute('title'), /Puddle sent “Continue\.”/);
+    const stoppedUsers = await stopped.page
+      .locator('[data-chat-turn-role="user"]')
+      .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
+    assert.ok(
+      stoppedUsers.every((text) => !text.includes('Continue.')),
+      'The continue message after the stopped call is not shown as the owner',
+    );
+    const toolLines = await stopped.page
+      .locator('[data-chat-tool-state]')
+      .evaluateAll((nodes) =>
+        nodes.map((node) => [node.getAttribute('data-chat-tool-state'), node.textContent.trim()]),
+      );
+    assert.deepEqual(
+      toolLines.map(([state]) => state),
+      ['stopped', 'done'],
+      `One stopped call and its rerun: ${JSON.stringify(toolLines)}`,
+    );
+    assert.match(toolLines[0][1], /Stopped$/);
+    const list = await stopped.page.locator('[data-chat-pane]').textContent();
+    assert.doesNotMatch(list, /Failed|A tool|No response requested/);
+    // The stopped line comes before the marker.
+    assert.ok(
+      await stopped.page.evaluate(() => {
+        const call = document.querySelector('[data-chat-tool-state="stopped"]');
+        const marker = document.querySelector('[data-chat-marker="account"]');
+        return !!(call.compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING);
+      }),
+      'The stopped call sits above the marker',
+    );
+    await shot(stopped.page, `switch-stopped-${theme}`);
+    assert.deepEqual(stopped.errors, []);
+    await stopped.context.close();
     console.log(
       `chat switch ${theme}: moving banner, a marker final at first paint, folded marker, ` +
         'message offered back, one line through a failed switch, reason, ' +
-        'Resume folds its kept message, typed Continue shows',
+        'Resume folds its kept message, typed Continue shows, a stopped call reads as one',
     );
   }
 } finally {

@@ -65,6 +65,8 @@ import '../../src/styles/app.css';
  * `withdraw` takes the marker back, as the daemon does. `failedResume`
  * records a failed switch and the Resume that sent its kept message (K5), and
  * `typedLater` the owner's own "Continue." three minutes after a switch.
+ * `stoppedTurn` records a switch by hand that stopped a running command and
+ * what Claude Code wrote after it on "Home" (K20).
  * Both answer the limit banner's continue capacity read (28.71, K19): "Home"
  * has capacity left until `capacity` says otherwise, `capacity('hold')`
  * keeps the next answers back and `capacity('fail')` refuses them.
@@ -188,6 +190,16 @@ function ChatFixture({
         conversation.typedLater?.();
         changed();
       },
+      /**
+       * Records a switch by hand that stopped a running command: the call,
+       * the marker with the continue message's digest, Claude Code's own
+       * interrupted result for the call, the message, a rerun and the reply,
+       * then hints (K20).
+       */
+      stoppedTurn: () => {
+        conversation.stoppedTurn?.();
+        changed();
+      },
       /** Takes the switch's marker back, then hints (K3). */
       withdraw: () => {
         conversation.withdraw?.();
@@ -250,6 +262,8 @@ interface LongConversation {
   failedResume?(): void;
   /** A switch, then the owner's own continue text much later (the switch conversation only). */
   typedLater?(): void;
+  /** A switch by hand that stopped a running command (the switch conversation only, K20). */
+  stoppedTurn?(): void;
   requests: ChatPageQuery[];
 }
 
@@ -768,6 +782,8 @@ function holdStatesConversation(): LongConversation {
 
 /** The continue message of the `?switch` conversation, as the profile sends it. */
 const SWITCH_PROMPT = 'Continue.';
+/** The command a switch by hand stopped while it ran (K20). */
+const STOPPED_COMMAND = 'node -e setTimeout(()=>{},40000)';
 
 /**
  * A short conversation at a usage limit on "Work" (K3), with one message the
@@ -903,6 +919,56 @@ function holdSwitchConversation(): LongConversation {
           'Carrying on with the module move.',
           `msg-w${line + 1}`,
           { at: fixtureAt(line + 181) },
+        ),
+      );
+    },
+    stoppedTurn: () => {
+      // The entries the daemon projects from what Claude Code 2.1.303 writes
+      // (K20): its result for the stopped call is interrupted, and its
+      // placeholder reply makes no entry.
+      const line = entries.length;
+      entries.push(
+        chatEntry.user(`wq${line}`, line, 'Run the timer, then write busy-check.txt.'),
+        chatEntry.toolCall(
+          `wc${line + 1}`,
+          line + 1,
+          'toolu-run',
+          'Bash',
+          STOPPED_COMMAND,
+          'msg-run',
+        ),
+      );
+      events.push({
+        id: events.length + 1,
+        at: fixtureAt(line + 1.5),
+        marker: 'account_switch',
+        from: 'Work',
+        to: 'Home',
+        continue_sha256: sha256Hex(SWITCH_PROMPT),
+      });
+      entries.push(
+        chatEntry.toolResult(
+          `wr${line + 2}`,
+          line + 2,
+          'toolu-run',
+          '[Request interrupted by user for tool use]',
+          { is_error: true, interrupted: true },
+        ),
+        chatEntry.user(`wq${line + 3}`, line + 3, SWITCH_PROMPT),
+        chatEntry.toolCall(
+          `wc${line + 4}`,
+          line + 4,
+          'toolu-rerun',
+          'Bash',
+          STOPPED_COMMAND,
+          'msg-rerun',
+        ),
+        chatEntry.toolResult(`wr${line + 5}`, line + 5, 'toolu-rerun', ''),
+        chatEntry.assistant(
+          `wa${line + 6}`,
+          line + 6,
+          'The timer ran and busy-check.txt is written.',
+          'msg-done',
         ),
       );
     },
