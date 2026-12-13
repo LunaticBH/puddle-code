@@ -1305,15 +1305,15 @@ The angles that found nothing. (a) Each record is either one account's own, shar
 **Decisions** the owner can overrule.
 
 - The credit comes from runtime owners, not from switch events. Switch events miss a native resume that moves a placement to another account, catalogue placements of one conversation in several projects, and failed switches whose target never ran.
-- An owner's whole life holds every conversation it held, since segments carry event cursors and no times. A record can then be shared where an owner held another conversation part of the time. It is never credited to an account whose owner did not hold the conversation at its time.
-- A conversation no owner held is shared when read through a link. That covers conversations from before runtime owners and those Claude wrote outside Puddle in a project folder that was later adopted. Before K18 they counted in full for every account. The catalogue's preferred account is not used, since after adoption any account's scan may have found the conversation first.
-- A record outside every owner goes to the owners beside it, and both share it when they are different accounts. Before the first owner it is the first owner's, and after the last the last owner's.
+- An owner's whole life holds every conversation it held, since segments carry event cursors and no times. A record can then be shared where an owner held another conversation part of the time. It is never credited to an account whose owner did not hold the conversation at its time. Corrected by the review: that last sentence was false as built, see "K18 review fixes" below.
+- A conversation no owner held is shared when read through a link. That covers conversations from before runtime owners and those Claude wrote outside Puddle in a project folder that was later adopted. Before K18 they counted in full for every account. The catalogue's preferred account is not used, since after adoption any account's scan may have found the conversation first. Corrected by the review for a profile with one account, see below.
+- A record outside every owner goes to the owners beside it, and both share it when they are different accounts. Before the first owner it is the first owner's, and after the last the last owner's. Reversed by the review, see below.
 - Overlapping owners share what falls in the overlap. An end the daemon recorded late, after a restart, can only make records shared.
 - A shared record counts in full in each candidate's `agent_usage_shared`, not divided between them, since a split would invent precision.
 - The popover shows only the shared message count on the line, so the line keeps its height, with the token totals in the hover.
 - Each account's refresh reads the profile's owners afresh, not shared between accounts, for simplicity. The cost is measured below.
 - Other agents are unchanged. They answer without `agent_usage_shared` and share no conversation store.
-- A turn copied into a fork's file with its old time counts again under the fork, as it did before K18.
+- A turn copied into a fork's file with its old time counts again under the fork, as it did before K18. Reversed by the review across accounts, see below.
 
 **Runs.**
 
@@ -1332,6 +1332,41 @@ The angles that found nothing. (a) Each record is either one account's own, shar
 - A clock changed on the host between turns was not run.
 - The tests link their store with `symlink(…, 'junction')` on Windows and `'dir'` elsewhere, as the shared store does (`link-dir.ts`). The store's own adoption was not run with this scan.
 - The hover was checked as the line's title attribute. The desktop shell and the remote app were not run.
+
+### K18 review fixes (2026-12-13)
+
+An independent review of `b873030a..e0143e4e` reported three findings. All three held and were fixed in `9a9e0a75`. No wire shape changed and the protocol stays 28.72. Its `PROTOCOL.md` entry, SPEC, the CHANGELOG line and a dated note under Deviations in `docs/roadmap/account-switching.md` now say what is counted.
+
+1. A profile with one Claude account showed turns as shared with an account that does not exist. Puddle adopts a session's project folder into the shared store whatever the number of accounts, so a single account reads its imported and pre-runtime conversations through a link, and K18 counted those as shared, out of the account's own totals. The scan now gets the profile's accounts of its agent, read after the owners' pages. An account that is the only one shares nothing: every turn it reads that no other account answered is its own. An account of another agent does not count, and an empty list never makes an account the only one.
+2. A turn outside every owner's time went to the owner beside it, before the first owner to the first owner's account. A switch stops the source's owner before the target's starts, so no recorded owner writes outside those times. History imported on `a` and first run in Puddle on `b` was `b`'s own. Such a turn is now not placed and is shared, counted for the accounts that held the conversation and in nobody's own. That includes a conversation only one account ever ran: the reviewer proposed keeping that one whole, but finding 3 needs it shared too. A turn without a time keeps its K18 rule.
+3. A fork's copied turns could be the own of two accounts. A conversation only `b`'s owners held was `b`'s whole, so the copies of `a`'s turns at the start of a fork `b` made counted as `b`'s own there and as `a`'s own in the parent. With the fix for finding 2 the copies, if they keep their old times, fall before the fork's first owner and are shared for `b`, never its own. Whether Claude Code 2.1.303 keeps those times was not verified.
+
+Cost of the change: when another account exists, the account that held a one-account conversation now reads its records' times instead of counting the file whole, and reads that file once more when its owner ends. The file is opened and read as before. An account that never held a conversation still skips its file unread.
+
+**Decisions** the owner can overrule.
+
+- A turn written when no owner held its conversation is shared even in a conversation only one account ever ran. Imported history that one account resumed in Puddle is shared, no longer that account's own. A conversation Puddle started that never moved and copied nothing counts as before.
+- A turn without a time stays the own of the one account that held its conversation. So if Claude Code writes no `timestamp` on its records (fact R1), a conversation that never moved still counts as before. The price: fork copies without a time would count as the forking account's own as well as the parent account's.
+- A shared turn in a conversation with owners counts only for the accounts that held it. An account that never held the conversation skips its file, so it does not show those turns even as shared. For a conversation no owner held, every account that reads it through a link counts it.
+- "The only account" means the only account of the same agent in the profile. Turns that the owners of an account since deleted held stay that account's and count for nobody. Turns outside every owner then count as the remaining account's own.
+- A fork made inside the owner that wrote the parent's turns copies turns whose times fall inside that owner, so the same account counts them twice, as every account did before K18. Two accounts never both own them.
+
+**Runs.**
+
+- Failing first. The provider-neutral rule's tests, five new or changed, failed on the K18 rule: a linked conversation for a profile's only account answered `shared` where `own` was expected, a time outside every owner gave the neighbour's account `Set{ 2 }` where no writer was expected, the imported turn went `other` and the fork's copy `own` where `shared` was expected, and the file key did not change with the profile's accounts. The scan tests failed four: the conversation that never moved counted a turn written after its owner ended as own (21 where 12 own and 9 shared were expected), a profile's only account counted 4 own where 28 were expected, the imported and fork case gave `a` the wrong shared total, and the route gave a profile's only Claude account shared turns. 13 others passed before. With the fix all 22 passed. `transcript-io.test.ts` then failed one test with `agent_usage` null: its fake account store had no `list`, which the refresh now reads. Its fake now has one, and it passed, 12 tests.
+- Windows: `pnpm typecheck` and `pnpm lint` exit 0 (windowsHide 101 test calls in 51 files, gate lists daemon 425, cli 73, connector 10, cli e2e 4). Gate files that import a changed module or the daemon app, one batch at a time: both `usage-attribution` files, `usage-runs`, `transcript-io`, `accounts-routes` and `continue-capacity-route`, 63 passed. `app`, `compression`, `revalidation` and `storage`, 36. `@puddle/shared` `releases/build-notes.test.ts`, which reads the CHANGELOG, 3. None needed a second run. `account-usage-route.test.ts` is not on the gate list and was not run on Windows.
+- Linux: typecheck and lint exit 0. Daemon: both `usage-attribution` files, `usage-runs`, `transcript-io`, `account-usage-route`, `accounts-routes` and `continue-capacity-route`, 70 passed and 5 skipped (the existing win32-only tests of `accounts-routes`). `releases/notes`, `agent-signal`, `app`, `compression`, `revalidation` and `storage`, 44 passed. No shared or web module changed.
+- Cost, measured on Windows with a scratch script outside the repository against the daemon's source, one process per rule so each scan began with a cold cache. A linked store of 2,000 transcripts of 40 counted records: 1,200 conversations `a` alone ran, 400 `b` alone ran and 400 moved `a`, `b`, `a` with a turn in each gap. Without attribution `a` took 1,088 ms first and 360 ms from its cache. Two rounds of each rule, first and cached: with the K18 rule `a` took 906 and 950 ms, then 301 and 315 ms, and `b` 470 and 440 ms, then 171 and 165 ms. With the fix `a` took 978 and 934 ms, then 310 and 318 ms, and `b` 433 and 419 ms, then 167 and 158 ms. The longest event loop delay in any scan was 10.0 to 14.4 ms, against 10.9 ms without attribution. Both rules counted 57,600 and 21,600 own and 800 shared, the 80,000 written, since this fixture has no turn outside the owners but the gaps. The fixture was removed afterwards.
+- Browser checks were not run: no view or web module changed.
+
+**Not tested.**
+
+- None of this has been seen on a real account. Every run used fixtures and synthetic transcripts.
+- Whether Claude Code 2.1.303 keeps a fork's copied turns with their old times. If it stamps them anew, or writes them without a time, the copies count as the forking account's own as well as the parent account's.
+- Whether the CLI writes `timestamp` at all (fact R1), as in the K18 list.
+- The extra read of a one-account conversation's file when its owner ends was not measured.
+- An account added or deleted while a scan runs was not run. The list is read after the owners' pages and before the scan, and a later change is seen by the next refresh.
+- An account deleted with owners on record ran only in the rule's unit test.
 
 ## Not tested
 
