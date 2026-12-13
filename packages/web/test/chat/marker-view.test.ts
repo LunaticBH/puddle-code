@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TranscriptEvent } from '@puddle/shared';
+import { sha256Hex, type TranscriptEntry, type TranscriptEvent } from '@puddle/shared';
 import { chatEntry as e, fixtureAt } from '../../src/dev/preview/chat';
 import {
   conflictCopiesNote,
@@ -109,5 +109,84 @@ describe('chat markers', () => {
     );
     const many = Array.from({ length: 9 }, (_, index) => `copy-${index}`);
     expect(conflictCopiesNote(many, false)).toMatch(/copy-7 and more\.$/);
+  });
+});
+
+/**
+ * K17: after an automatic switch the marker read "Moved from a to b" for
+ * about 5 s, then "Continued on b" once the continue message reached the
+ * transcript. A switch's event carries its message's digest from the start,
+ * so its marker's text is final at first paint, and folding the message in
+ * only adds the tooltip.
+ */
+describe('the account marker at first paint', () => {
+  const PROMPT = 'Continue.';
+  const move = (fields: Partial<Extract<TranscriptEvent, { marker: 'account_switch' }>> = {}) =>
+    ({
+      id: 7,
+      at: fixtureAt(2.5),
+      marker: 'account_switch',
+      from: 'Work',
+      to: 'Home',
+      continue_sha256: sha256Hex(PROMPT),
+      ...fields,
+    }) as TranscriptEvent;
+  const before = [e.user('u1', 1, 'Fix the build'), e.assistant('a1', 2, 'Working', 'm1')];
+  const message = e.user('u2', 3, PROMPT);
+  const reply = e.assistant('a2', 4, 'Picking up where I stopped.', 'm2');
+  /** The marker's view and the pane's ordinary line, as one render shows them. */
+  const marker = (entries: TranscriptEntry[], events: TranscriptEvent[]) => {
+    const divider = buildTurns(entries, events).find((turn) => turn.role === 'divider')!;
+    const item = divider.items[0]!;
+    return { ...markerView(item)!, line: secondaryLine(item) };
+  };
+
+  it('reads "Continued on" from its first paint when the switch sent a message', () => {
+    // Each render the chat makes as the move happens live, then a reload.
+    const renders = [
+      marker(before, [move()]),
+      marker([...before, message], [move()]),
+      marker([...before, message, reply], [move()]),
+    ];
+    for (const view of renders) {
+      expect(view.text).toBe('Continued on Home');
+      expect(view.line).toBe('Continued on Home');
+      expect(view.glyph).toBe('account');
+    }
+    // The tooltip quotes the message once it is in the transcript.
+    expect(renders.map((view) => view.detail)).toEqual([
+      undefined,
+      'Puddle sent “Continue.”',
+      'Puddle sent “Continue.”',
+    ]);
+    // A message seen before its event: the marker's first paint is still final.
+    expect(buildTurns([...before, message], []).some((turn) => turn.role === 'divider')).toBe(
+      false,
+    );
+    expect(marker([...before, message], [move()]).text).toBe('Continued on Home');
+  });
+
+  it('keeps "Continued on" when the next message is not the one the switch sent', () => {
+    // The owner typed first, or Claude Code wrote the message differently.
+    const typed = e.user('u2', 3, 'Something else');
+    expect(marker([...before, typed], [move()]).text).toBe('Continued on Home');
+    expect(marker([...before, typed], [move()]).detail).toBeUndefined();
+    expect(marker(before, [move({ from: null, to: null })]).text).toBe(
+      'Continued on another account',
+    );
+  });
+
+  it('reads "Moved" from its first paint, and after, when the switch sent nothing', () => {
+    const plain = move({ continue_sha256: undefined });
+    const renders = [
+      marker(before, [plain]),
+      marker([...before, message], [plain]),
+      marker([...before, message, reply], [plain]),
+    ];
+    for (const view of renders) {
+      expect(view.text).toBe('Moved from Work to Home');
+      expect(view.line).toBe('Moved from Work to Home');
+      expect(view.detail).toBeUndefined();
+    }
   });
 });

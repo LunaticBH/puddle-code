@@ -249,12 +249,16 @@ describe('the continue message in the chat', () => {
     );
     expect(other.map((turn) => turn.role)).toEqual(['divider', 'user', 'assistant']);
     expect((other[0]!.items[0] as Extract<ChatItem, { kind: 'event' }>).folded).toBeUndefined();
-    expect(markerView(other[0]!.items[0]!)!.text).toBe('Moved from work to home');
+    // The switch sent its message, so its line says so from first paint (K17),
+    // with no quote when the message did not fold in.
+    expect(markerView(other[0]!.items[0]!)).toMatchObject({ text: 'Continued on home' });
+    expect(markerView(other[0]!.items[0]!)!.detail).toBeUndefined();
     const plain = buildTurns(
       [e.user('u2', 3, PROMPT)],
       [switchEvent({ continue_sha256: undefined })],
     );
     expect(plain.map((turn) => turn.role)).toEqual(['divider', 'user']);
+    expect(markerView(plain[0]!.items[0]!)!.text).toBe('Moved from work to home');
     // A cut text is never taken for the continue message.
     const cut = e.user('u2', 3, PROMPT);
     cut.parts = [{ type: 'text', text: PROMPT, cut: true }];

@@ -1,4 +1,4 @@
-/* global window, document */
+/* global window, document, MutationObserver */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -7,8 +7,9 @@ import { chromium } from '@playwright/test';
 // usage limit on "Work" with one message sent from the chat that Claude never received. While the
 // switch runs the chat keeps its line, offers no Resume and no "Not running", Send waits with the
 // draft kept, and the limit banner says the chat is moving with no button. After the switch the
-// marker names "Home", the continue message is folded into it (no bubble), and the pending message
-// is offered back at once. A refused switch's banner says why and offers Continue on. After a
+// marker names "Home" in the same words and at the same size from its first paint, before Claude
+// wrote the continue message, to after it (K17). The message is folded into it (no bubble), and
+// the pending message is offered back at once. A refused switch's banner says why and offers Continue on. After a
 // failed switch, the Resume that sent the kept "Continue." folds it into its own marker (K5,
 // 28.68), and the owner's own "Continue." typed three minutes after a switch shows as his. Synthetic
 // data only. Runs in light and dark. Set SCREENSHOT_DIR to keep a picture of each state per theme.
@@ -75,8 +76,25 @@ try {
     assert.equal(await page.locator('[data-chat-send-reason]').count(), 0);
     await shot(page, `switch-during-${theme}`);
 
-    // The switch worked: one marker naming the account, no bubble for the continue message.
-    await call('switched');
+    // K17: every text the account marker shows, recorded on each change from its first paint.
+    await page.evaluate(() => {
+      const seen = [];
+      window.markerTexts = seen;
+      const record = () => {
+        const node = document.querySelector('[data-chat-marker="account"]');
+        const text = node?.textContent.trim();
+        if (text && seen.at(-1) !== text) seen.push(text);
+      };
+      new MutationObserver(record).observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    });
+
+    // The switch worked. The daemon records its marker before the target starts, so the
+    // marker shows before Claude writes the continue message, already in its final words.
+    await call('switched', 'marker');
     await call('update', {
       status: 'running',
       account_switching: undefined,
@@ -84,9 +102,24 @@ try {
     });
     const marker = page.locator('[data-chat-marker="account"]');
     await marker.waitFor();
+    assert.equal((await marker.textContent()).trim(), 'Continued on Home');
+    assert.doesNotMatch((await marker.getAttribute('title')) ?? '', /Puddle sent/);
+    const firstBox = await marker.boundingBox();
+    await shot(page, `switch-marker-first-${theme}`);
+
+    // Then the message and the reply: one marker naming the account, no bubble for the message.
+    await call('switched', 'message');
+    await page.getByText('The shared parts now live in one module.').waitFor();
     assert.equal(await marker.count(), 1);
     assert.equal((await marker.textContent()).trim(), 'Continued on Home');
     assert.match(await marker.getAttribute('title'), /Puddle sent “Continue\.”/);
+    const lastBox = await marker.boundingBox();
+    assert.deepEqual(
+      [lastBox.width, lastBox.height],
+      [firstBox.width, firstBox.height],
+      'The marker keeps its size when the message folds in',
+    );
+    assert.deepEqual(await page.evaluate(() => window.markerTexts), ['Continued on Home']);
     const users = await page
       .locator('[data-chat-turn-role="user"]')
       .evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
@@ -160,12 +193,13 @@ try {
     await resumed.context.close();
 
     // K5: the owner's own "Continue.", typed three minutes after a switch whose target wrote
-    // nothing, shows as his bubble. The marker keeps its plain wording.
+    // nothing, shows as his bubble. The switch sent its message, so the marker keeps the words
+    // it had from its first paint (K17), with no quote in its tooltip.
     const typed = await open(theme);
     await typed.call('typedLater');
     await typed.page.getByText('Carrying on with the module move.').waitFor();
     const typedMarker = typed.page.locator('[data-chat-marker="account"]');
-    assert.equal((await typedMarker.textContent()).trim(), 'Moved from Work to Home');
+    assert.equal((await typedMarker.textContent()).trim(), 'Continued on Home');
     assert.doesNotMatch((await typedMarker.getAttribute('title')) ?? '', /Puddle sent/);
     const typedUsers = await typed.page
       .locator('[data-chat-turn-role="user"]')
@@ -175,7 +209,8 @@ try {
     assert.deepEqual(typed.errors, []);
     await typed.context.close();
     console.log(
-      `chat switch ${theme}: moving banner, folded marker, message offered back, reason, ` +
+      `chat switch ${theme}: moving banner, a marker final at first paint, folded marker, ` +
+        'message offered back, reason, ' +
         'Resume folds its kept message, typed Continue shows',
     );
   }

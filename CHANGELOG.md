@@ -100,6 +100,7 @@ Past releases: see docs/changelogs/.
 - Show a message you send from the chat, or write more than two minutes after the switch, as yours, even when it reads like the continue message, also after many later messages, moving the tab to another window or an app restart that serves the host on the same port. One typed in the terminal tab can still fold into the switch marker, one sent while the same chat is open in another window can fold there until that window's chat opens again, and one can fold again after an app restart that serves the host on another port. A message you sent before a switch began no longer makes Puddle's continue message after the switch show as yours.
 - Stop saying "Not delivered before the move. Send again?" when the conversation may hold the message in another form, such as a paste placeholder. It turns overdue after 30 s as before, so a click cannot send it twice.
 - Keep the window title's waiting count, a tab title's `${status}`, the phone's session picker and session dialogue and the dashboard's project counts steady while a session moves to another account, and refresh the dashboard's counts once when the move ends.
+- Keep the chat's marker for an account switch that sent a continue message reading "Continued on b" from the moment it appears, instead of "Moved from a to b" for a few seconds until the message arrived.
 
 ### Daemon
 

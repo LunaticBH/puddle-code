@@ -59,7 +59,8 @@ import '../../src/styles/app.css';
  * With `?switch` it reads a short conversation at a usage limit on "Work",
  * with one message sent from the chat still pending (28.67, K3): `update`
  * sets `account_switching`, `switched` records the account switch marker
- * with the continue message's digest and that message after it, and
+ * with the continue message's digest and that message after it (or one at a
+ * time with `switched('marker')` then `switched('message')`, K17), and
  * `withdraw` takes the marker back, as the daemon does. `failedResume`
  * records a failed switch and the Resume that sent its kept message (K5), and
  * `typedLater` the owner's own "Continue." three minutes after a switch.
@@ -152,9 +153,12 @@ function ChatFixture({
           ...patch,
           last_activity_at: new Date().toISOString(),
         })),
-      /** Records an automatic switch to "Home" and its continue message, then hints (K3). */
-      switched: () => {
-        conversation.switched?.();
+      /**
+       * Records an automatic switch to "Home" and its continue message, then
+       * hints (K3). `marker` and then `message` record them one at a time (K17).
+       */
+      switched: (step?: 'marker' | 'message') => {
+        conversation.switched?.(step);
         changed();
       },
       /**
@@ -221,8 +225,12 @@ interface LongConversation {
   mark?(): void;
   /** Overrides the tail of end-reaching pages (the states conversation only). */
   setTail?(patch: StatesTail): void;
-  /** Records an automatic switch and its continue message (the switch conversation only). */
-  switched?(): void;
+  /**
+   * Records an automatic switch and its continue message (the switch
+   * conversation only): `marker` the marker alone, as the daemon records it
+   * before the target starts, `message` then the message and the reply.
+   */
+  switched?(step?: 'marker' | 'message'): void;
   /** Takes the newest account switch marker back (the switch conversation only). */
   withdraw?(): void;
   /** A failed switch, then the Resume that sent its kept message (the switch conversation only). */
@@ -771,15 +779,17 @@ function holdSwitchConversation(): LongConversation {
     requests,
     append: () => undefined,
     replace: () => undefined,
-    switched: () => {
-      events.push({
-        id: events.length + 1,
-        at: fixtureAt(entries.length - 0.5),
-        marker: 'account_switch',
-        from: 'Work',
-        to: 'Home',
-        continue_sha256: sha256Hex(SWITCH_PROMPT),
-      });
+    switched: (step) => {
+      if (step !== 'message')
+        events.push({
+          id: events.length + 1,
+          at: fixtureAt(entries.length - 0.5),
+          marker: 'account_switch',
+          from: 'Work',
+          to: 'Home',
+          continue_sha256: sha256Hex(SWITCH_PROMPT),
+        });
+      if (step === 'marker') return;
       const line = entries.length;
       entries.push(
         chatEntry.user(`wq${line}`, line, SWITCH_PROMPT),
