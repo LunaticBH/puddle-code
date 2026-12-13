@@ -514,7 +514,15 @@ function holdActivityConversation(): LongConversation {
       output_cut: true,
     }),
     chatEntry.error('ae17', 17),
-    chatEntry.notice('an18', 18, 'task', 'Synthetic task finished\nwith a second line'),
+    // Task notices as the daemon now projects them (K17): the task's summary
+    // with its result below, and a fixed line where the notice says nothing more.
+    chatEntry.notice(
+      'an18',
+      18,
+      'task',
+      'Agent "Check the colour" completed\nThe colour is green.',
+    ),
+    chatEntry.notice('an18b', 18, 'task', 'Background task finished', { at: fixtureAt(18.5) }),
     chatEntry.marker('ak19', 19, 'compaction', 'manual'),
     chatEntry.marker('ak20', 20, 'compact_summary', 'Synthetic summary of **earlier** turns.', {
       detail_cut: true,
@@ -537,8 +545,11 @@ function holdActivityConversation(): LongConversation {
       ...body,
       agent_session_ref: chatSession.agent_session_ref,
       newer_versions: ['2.1.303'],
-      hidden: newest ? 5 : 0,
-      hidden_types: newest ? { meta: 3, 'attachment:date': 2 } : {},
+      // Claude Code 2.1.303's per-turn bookkeeping is counted here, never as rows (K17).
+      hidden: newest ? 9 : 0,
+      hidden_types: newest
+        ? { meta: 3, 'attachment:date': 2, 'permission-mode': 2, 'system:turn_duration': 2 }
+        : {},
     });
   });
   return { requests, append: () => undefined, replace: () => undefined };

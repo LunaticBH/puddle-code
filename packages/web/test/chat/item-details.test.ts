@@ -69,9 +69,22 @@ describe('error details', () => {
 describe('notice details', () => {
   it('opens only when the notice holds more than its first line', () => {
     expect(noticeDetails(e.notice('n', 1, 'queued', 'one line'))).toBeNull();
-    expect(noticeDetails(e.notice('n', 1, 'task', 'Task done\nwith a summary'))).toBe(
-      'Task done\nwith a summary',
+    expect(noticeDetails(e.notice('n', 1, 'queued', 'Typed while busy\nand a second line'))).toBe(
+      'Typed while busy\nand a second line',
     );
+    expect(noticeDetails(e.notice('n', 1, 'task', 'Background task finished'))).toBeNull();
+  });
+
+  // K17: a task's notice is its summary, then its result. Its line already
+  // shows the summary, so it opens to the result alone.
+  it("opens a task's notice to the result below its summary", () => {
+    expect(
+      noticeDetails(e.notice('n', 1, 'task', 'Agent "Check" completed\nThe colour is green.')),
+    ).toBe('The colour is green.');
+    expect(noticeDetails(e.notice('n', 1, 'task', 'Task done\n\n  line one\nline two\n'))).toBe(
+      'line one\nline two',
+    );
+    expect(noticeDetails(e.notice('n', 1, 'task', 'Task done\n  \n'))).toBeNull();
   });
 });
 

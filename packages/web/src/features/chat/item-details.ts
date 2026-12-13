@@ -51,9 +51,17 @@ export function errorDetails(
   return lines;
 }
 
-/** A notice's whole text when it runs over its first line, else null. */
+/**
+ * What a notice opens to when it runs over its first line, else null: a
+ * queued message whole, and a task's result, the lines below the summary its
+ * line already shows (K17).
+ */
 export function noticeDetails(entry: EntryOf<'notice'>): string | null {
-  return entry.text_head.trim().includes('\n') ? entry.text_head : null;
+  const text = entry.text_head.trim();
+  const end = text.indexOf('\n');
+  if (end < 0) return null;
+  if (entry.notice !== 'task') return entry.text_head;
+  return text.slice(end + 1).trim() || null;
 }
 
 const encoder = new TextEncoder();

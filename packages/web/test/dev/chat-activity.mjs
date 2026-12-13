@@ -8,8 +8,9 @@ import { chromium } from '@playwright/test';
 // with Enter on its line, and shows what the daemon kept: a tool's input and result, "Shown in
 // part" where the daemon cut them, thinking as prose with KaTeX, a command's output, an error's
 // details, a compaction summary. Unknown records collapse into one row whose Show in terminal asks
-// the pane once. The version notice and the hidden records note appear once each. Set
-// SCREENSHOT_DIR to keep one picture per theme and width.
+// the pane once. A task's notice reads in plain words, and Claude Code's per-turn bookkeeping is
+// counted in the hidden records note, never a row (K17). The version notice and the hidden records
+// note appear once each. Set SCREENSHOT_DIR to keep one picture per theme and width.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 try {
@@ -47,7 +48,7 @@ try {
       'Synthetic review output',
       'Synthetic summary',
       'Compare the passes',
-      'with a second line',
+      'The colour is green.',
     ])
       assert.equal(await page.getByText(hiddenText).count(), 0, `${hiddenText} waits`);
 
@@ -126,9 +127,34 @@ try {
     await openWithEnter(error);
     assert.match(await error.innerText(), /Status 429/);
     assert.match(await error.innerText(), /Resets /);
+    // A task's notice reads as its summary and opens to its result. One that says nothing
+    // more is a plain line with nothing to open. No tag shows in either (K17).
     const notice = page.locator('details[data-chat-item="an18"]');
+    assert.equal(await notice.locator('summary').innerText(), 'Agent "Check the colour" completed');
     await openWithEnter(notice);
-    assert.match(await notice.innerText(), /with a second line/);
+    assert.match(await notice.innerText(), /The colour is green\./);
+    assert.equal(
+      (await notice.innerText()).split('Agent "Check the colour" completed').length,
+      2,
+      'the summary shows once, on its line',
+    );
+    const finished = page.locator('[data-chat-item="an18b"]');
+    assert.equal(await finished.evaluate((node) => node.tagName), 'P');
+    assert.equal(await finished.innerText(), 'Background task finished');
+    for (const text of await page.locator('[data-chat-item-kind="notice"]').allInnerTexts())
+      assert.doesNotMatch(text, /[<>]/, `a notice shows no tag: ${text}`);
+
+    // Claude Code's per-turn bookkeeping (permission-mode, system:turn_duration) is no row of
+    // its own, and the record Puddle does not know still is (K17).
+    const rows = await page.locator('[data-chat-turn] [data-chat-item]').allInnerTexts();
+    assert.ok(
+      rows.every((text) => !/permission-mode|turn_duration/.test(text)),
+      'no bookkeeping row',
+    );
+    assert.equal(
+      rows.filter((text) => text.includes('mystery-record records not shown')).length,
+      1,
+    );
 
     // The compaction summary stays a marker line and opens to its text as prose.
     const summary = page.locator('details[data-chat-item="ak20"]');
@@ -154,10 +180,13 @@ try {
     const hidden = page.locator('details[data-chat-hidden]');
     assert.equal(
       await hidden.locator('summary').innerText(),
-      '5 records are not shown in the chat',
+      '9 records are not shown in the chat',
     );
     await openWithEnter(hidden);
     assert.match(await hidden.innerText(), /meta 3/);
+    // The bookkeeping is counted once here, by its label (K17).
+    assert.match(await hidden.innerText(), /permission-mode 2/);
+    assert.match(await hidden.innerText(), /system:turn_duration 2/);
     const pulls = (await fixture('requests')).length;
     await fixture('hint');
     await page.waitForFunction((count) => window.chatFixture.requests().length > count, pulls);
@@ -208,6 +237,13 @@ try {
         await page.waitForTimeout(150);
         await page.screenshot({
           path: join(process.env.SCREENSHOT_DIR, `chat-activity-end-${label}-${theme}.png`),
+        });
+        await page
+          .locator('[data-chat-item="an18"]')
+          .evaluate((element) => element.scrollIntoView({ block: 'center' }));
+        await page.waitForTimeout(150);
+        await page.screenshot({
+          path: join(process.env.SCREENSHOT_DIR, `chat-activity-notices-${label}-${theme}.png`),
         });
       }
     }
