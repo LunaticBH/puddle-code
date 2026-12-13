@@ -206,6 +206,44 @@ describe('a switch by hand that stopped a running turn (K20)', () => {
     expect(toolState(tools(turns)[0]!)).toBe('stopped');
   });
 
+  it('folds after a result for the call this marker stopped, whatever the result is marked', () => {
+    // K20 review: the interrupted mark comes from a key read in the 2.1.303
+    // binary and never seen in a real record. Without it, the result still
+    // answers the call the switch's own process replacement stopped, so it says
+    // nothing about who wrote the next user record.
+    for (const late of [
+      stoppedResult({ interrupted: false }),
+      e.toolResult('r1', 3, 'toolu-run', 'finished'),
+    ]) {
+      const turns = buildTurns(
+        [...before(), late, e.user('u2', 4, PROMPT), ...rerun(5)],
+        [switched()],
+      );
+      expect(marker(turns).folded?.id).toBe('u2');
+      expect(userTexts(turns)).toEqual(['Run the timer, then write busy-check.txt.']);
+      // The result joins its call: no row of its own.
+      expect(tools(turns).every((tool) => tool.call !== null)).toBe(true);
+    }
+  });
+
+  it('shows the bubble when an unmarked result answers a call an earlier marker stopped', () => {
+    // A switch that sent nothing stopped the call, then a second one sent the
+    // message. The result is not linked to the marker that may fold, and does
+    // not say it was interrupted, so the page cannot be sure and shows.
+    const turns = buildTurns(
+      [...before(), stoppedResult({ interrupted: false }), e.user('u2', 4, PROMPT)],
+      [
+        switched({ id: 6, at: fixtureAt(2.2), continue_sha256: undefined }),
+        switched({ id: 7, at: fixtureAt(2.6), from: 'b', to: 'a' }),
+      ],
+    );
+    const events = items(turns).filter((item) => item.kind === 'event');
+    expect(events).toHaveLength(2);
+    expect(events.some((item) => item.kind === 'event' && item.folded)).toBe(false);
+    expect(userTexts(turns)).toContain(PROMPT);
+    expect(toolState(tools(turns)[0]!)).toBe('stopped');
+  });
+
   it('keeps the row of a record the chat does not know, and still folds after it', () => {
     const turns = buildTurns(
       [

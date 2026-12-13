@@ -38,11 +38,12 @@ import {
  *   Never a message this window sent itself (`own`), and never one written
  *   more than `CONTINUE_FOLD_WINDOW_MS` after its marker. Between the two,
  *   only records the reader does not know, notices, and a stopped call's
- *   result that says it was interrupted may stand (K20): Claude Code writes
- *   that result itself as the next process starts, so it says nothing about
- *   the turn after the marker. Any other first user message shows as it is,
- *   and so does every later one. When in doubt the message shows: a message
- *   the owner typed is never hidden.
+ *   result may stand when that marker's own process replacement stopped the
+ *   call or the result says it was interrupted (K20 and its review): Claude
+ *   Code writes that result itself as the next process starts, so it says
+ *   nothing about the turn after the marker. Any other first user message
+ *   shows as it is, and so does every later one. When in doubt the message
+ *   shows: a message the owner typed is never hidden.
  *
  * Every entry appears exactly once, and entries never change order: grouping
  * only puts a result beside its call and an output beside its command.
@@ -108,6 +109,8 @@ export type ChatItem =
       folded?: EntryOf<'message'>;
     };
 
+type EventItem = Extract<ChatItem, { kind: 'event' }>;
+
 export interface ChatTurn {
   /** The id of the turn's first item, stable while that item stays in the window. */
   id: string;
@@ -153,7 +156,7 @@ export function buildTurns(
   /** An account switch marker whose continue message may follow. */
   // Asserted, like `turn`: the event flush below reassigns it.
   let foldInto = null as {
-    item: Extract<ChatItem, { kind: 'event' }>;
+    item: EventItem;
     digest: string;
     at: number;
   } | null;
@@ -165,22 +168,24 @@ export function buildTurns(
   const unanswered = new Map<string, ChatTool>();
   /**
    * Stopped calls by `tool_id`, across turns and markers, until a result
-   * joins them (K20). A result answers one call, so each joins once.
+   * joins them (K20). A result answers one call, so each joins once. `by` is
+   * the placement event whose process replacement stopped the call, if one did.
    */
-  const stopped = new Map<string, ChatTool>();
+  const stopped = new Map<string, { tool: ChatTool; by: EventItem | null }>();
 
   /**
    * Marks the calls still waiting as stopped (K15): all of them, or with
-   * `response`, those of another response than it.
+   * `response`, those of another response than it. `by` is the placement
+   * event that stops them, when one does.
    */
-  const stopWaiting = (response?: string | null) => {
+  const stopWaiting = (response?: string | null, by: EventItem | null = null) => {
     if (response === null) return;
     for (const [toolId, tool] of unanswered) {
       const own = tool.call?.message_id ?? null;
       if (response !== undefined && (own === null || own === response)) continue;
       tool.stopped = true;
       unanswered.delete(toolId);
-      stopped.set(toolId, tool);
+      stopped.set(toolId, { tool, by });
     }
   };
   const open = (role: ChatTurn['role'], first: ChatItem, at: string | null) => {
@@ -202,14 +207,14 @@ export function buildTurns(
       (Number.isNaN(until) || time(pendingEvents[0]!.at) < until)
     ) {
       const event = pendingEvents.shift()!;
-      const item: Extract<ChatItem, { kind: 'event' }> = {
+      const item: EventItem = {
         kind: 'event',
         id: `e${event.id}`,
         event,
       };
       // A switch or a Resume replaced the process, and a native switch began
       // another conversation, so nothing from before still runs.
-      stopWaiting();
+      stopWaiting(undefined, item);
       open('divider', item, event.at);
       waitingCommand = null;
       // Only a user record right after a marker that sent a continue message
@@ -268,15 +273,19 @@ export function buildTurns(
       }
       case 'tool_call':
       case 'tool_result': {
-        // A stopped call's result joins it, wherever it is (K20). One that
-        // says it was interrupted is Claude Code's own record of the stop, so
-        // the continue message may still follow it.
+        // A stopped call's result joins it, wherever it is (K20). The
+        // continue message may still follow when the marker's own process
+        // replacement stopped the call, whatever the result says (K20
+        // review), or when the result says it was interrupted: either way it
+        // is Claude Code's record of the stop, not a sign of who wrote the
+        // next user record.
         const late = entry.kind === 'tool_result' ? stopped.get(entry.tool_id) : undefined;
-        if (entry.kind === 'tool_result' && late && late.result === null) {
+        if (entry.kind === 'tool_result' && late && late.tool.result === null) {
           stopped.delete(entry.tool_id);
-          late.result = entry;
-          late.agent_id ??= entry.agent_id;
-          if (!entry.interrupted) foldInto = null;
+          late.tool.result = entry;
+          late.tool.agent_id ??= entry.agent_id;
+          const ours = foldInto !== null && late.by === foldInto.item;
+          if (!ours && !entry.interrupted) foldInto = null;
           break;
         }
         foldInto = null;
