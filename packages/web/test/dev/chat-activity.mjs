@@ -8,9 +8,10 @@ import { chromium } from '@playwright/test';
 // with Enter on its line, and shows what the daemon kept: a tool's input and result, "Shown in
 // part" where the daemon cut them, thinking as prose with KaTeX, a command's output, an error's
 // details, a compaction summary. Unknown records collapse into one row whose Show in terminal asks
-// the pane once. A task's notice reads in plain words, and Claude Code's per-turn bookkeeping is
-// counted in the hidden records note, never a row (K17). The version notice and the hidden records
-// note appear once each. Set SCREENSHOT_DIR to keep one picture per theme and width.
+// the pane once. A task's notice reads in plain words, and a long one wraps so its end can be read
+// at phone width (K17 review). Claude Code's per-turn bookkeeping is counted in the hidden records
+// note, never a row (K17). The version notice and the hidden records note appear once each. Set
+// SCREENSHOT_DIR to keep one picture per theme and width.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 try {
@@ -49,6 +50,7 @@ try {
       'Synthetic summary',
       'Compare the passes',
       'The colour is green.',
+      'Synthetic review notes.',
     ])
       assert.equal(await page.getByText(hiddenText).count(), 0, `${hiddenText} waits`);
 
@@ -143,6 +145,42 @@ try {
     assert.equal(await finished.innerText(), 'Background task finished');
     for (const text of await page.locator('[data-chat-item-kind="notice"]').allInnerTexts())
       assert.doesNotMatch(text, /[<>]/, `a notice shows no tag: ${text}`);
+    // K17 review: a long notice line wraps, so its end, which says how the task ended, can be
+    // read at phone width without a tooltip, with or without a result to open.
+    const longLines = [
+      [
+        page.locator('p[data-chat-item="an18c"]'),
+        'Background command "pnpm --filter @puddle/daemon exec vitest run ' +
+          'test/sessions/transcript/follower.test.ts" failed with exit code 1',
+      ],
+      [
+        page.locator('details[data-chat-item="an18d"] > summary > span'),
+        'Agent "Review the transcript follower against the projection" completed with two findings',
+      ],
+    ];
+    for (const [node, text] of longLines) {
+      assert.equal(await node.innerText(), text);
+      const shown = await node.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const lines = [...range.getClientRects()].filter((rect) => rect.width > 0);
+        const box = element.getBoundingClientRect();
+        return {
+          nowrap: getComputedStyle(element).whiteSpace === 'nowrap',
+          overflow: element.scrollWidth - element.clientWidth,
+          lines: new Set(lines.map((rect) => Math.round(rect.top))).size,
+          end: Math.max(...lines.map((rect) => rect.right)),
+          right: Math.min(box.right, window.innerWidth),
+        };
+      });
+      assert.equal(shown.nowrap, false, `${text} wraps`);
+      assert.ok(shown.overflow <= 0, `${text} is not cut: ${JSON.stringify(shown)}`);
+      assert.ok(shown.end <= shown.right + 0.5, `${text} ends inside its line`);
+      if (label === 'phone') assert.ok(shown.lines > 1, `${text} wraps at phone width`);
+    }
+    const reviewed = page.locator('details[data-chat-item="an18d"]');
+    await openWithEnter(reviewed);
+    assert.match(await reviewed.innerText(), /Synthetic review notes\./);
 
     // Claude Code's per-turn bookkeeping (permission-mode, system:turn_duration) is no row of
     // its own, and the record Puddle does not know still is (K17).

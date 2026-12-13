@@ -34,12 +34,18 @@ export function ChatDisclosure({
   summaryClassName,
   openKey,
   openMembers,
+  wrap = false,
   children,
   ...data
 }: {
   summary: ReactNode;
   /** The tooltip of the line, for text it shortens. */
   title?: string;
+  /**
+   * Wraps the line instead of cutting it, for a line whose end matters, such
+   * as a notice that ends with how its task ended (K17 review).
+   */
+  wrap?: boolean;
   className?: string;
   summaryClassName?: string;
   openKey?: string;
@@ -76,10 +82,15 @@ export function ChatDisclosure({
       // As wide as its line, so the focus ring hugs the text.
       summaryClassName={cn(
         'w-fit max-w-full rounded-sm text-fg-muted hover:text-fg-secondary',
+        // A wrapped line keeps the chevron beside its first line.
+        wrap && 'items-start [&>svg]:mt-px',
         summaryClassName,
       )}
       summary={
-        <span className="min-w-0 truncate" title={title}>
+        <span
+          className={cn('min-w-0', wrap ? '[overflow-wrap:anywhere]' : 'truncate')}
+          title={title}
+        >
           {summary}
         </span>
       }

@@ -1,3 +1,4 @@
+import { cn } from '../../lib/utils';
 import type { ChatItem } from './state/turns';
 import { ActivityGroup } from './ActivityGroup';
 import { ChatDisclosure, CutLine, DetailText } from './ChatDisclosure';
@@ -60,13 +61,12 @@ export function SecondaryItem({
     case 'notice': {
       const text = noticeDetails(item.entry);
       if (text === null) break;
-      const line = secondaryLine(item);
       return (
         <ChatDisclosure
           data-chat-item={item.id}
           data-chat-item-kind="notice"
-          summary={line}
-          title={line}
+          summary={secondaryLine(item)}
+          wrap
         >
           <DetailText text={text} />
         </ChatDisclosure>
@@ -76,15 +76,23 @@ export function SecondaryItem({
   return <SecondaryLine item={item} />;
 }
 
-/** One line of muted text for an item with nothing more to show. */
+/**
+ * One line of muted text for an item with nothing more to show, cut with its
+ * whole text in the tooltip. A notice's line wraps instead: its end can say
+ * how a task ended, and touch cannot reach a tooltip (K17 review).
+ */
 export function SecondaryLine({ item }: { item: ChatItem }) {
   const line = secondaryLine(item);
+  const wraps = item.kind === 'notice';
   return (
     <p
       data-chat-item={item.id}
       data-chat-item-kind={item.kind}
-      className="chat-secondary max-w-full truncate text-xs"
-      title={line}
+      className={cn(
+        'chat-secondary max-w-full text-xs',
+        wraps ? '[overflow-wrap:anywhere]' : 'truncate',
+      )}
+      title={wraps ? undefined : line}
     >
       {line}
     </p>

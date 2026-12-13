@@ -460,12 +460,18 @@ function holdMarkerConversation(): LongConversation {
   };
 }
 
+/** Task notice lines longer than a phone's width, ending with how the task ended (K17 review). */
+const LONG_TASK_SUMMARY =
+  'Background command "pnpm --filter @puddle/daemon exec vitest run test/sessions/transcript/follower.test.ts" failed with exit code 1';
+const LONG_AGENT_SUMMARY =
+  'Agent "Review the transcript follower against the projection" completed with two findings';
+
 /**
  * A short conversation with everything that is not prose (C13): thinking with
  * maths, parallel tool calls with a Windows path, a failed command whose
  * result is cut, an MCP tool, an input preview the daemon cut, two unknown
  * records of one type, a line too large to read, a command with output, a
- * usage limit, a task notice and a compaction with its summary. Its pages
+ * usage limit, task notices and a compaction with its summary. Its pages
  * report hidden records and a Claude Code version nothing was checked against.
  */
 function holdActivityConversation(): LongConversation {
@@ -536,6 +542,12 @@ function holdActivityConversation(): LongConversation {
       'Agent "Check the colour" completed\nThe colour is green.',
     ),
     chatEntry.notice('an18b', 18, 'task', 'Background task finished', { at: fixtureAt(18.5) }),
+    // Long summaries whose ends say how the task ended (K17 review): their
+    // lines wrap, with and without a result to open.
+    chatEntry.notice('an18c', 18, 'task', LONG_TASK_SUMMARY, { at: fixtureAt(18.6) }),
+    chatEntry.notice('an18d', 18, 'task', `${LONG_AGENT_SUMMARY}\nSynthetic review notes.`, {
+      at: fixtureAt(18.7),
+    }),
     chatEntry.marker('ak19', 19, 'compaction', 'manual'),
     chatEntry.marker('ak20', 20, 'compact_summary', 'Synthetic summary of **earlier** turns.', {
       detail_cut: true,

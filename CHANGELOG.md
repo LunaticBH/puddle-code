@@ -101,6 +101,7 @@ Past releases: see docs/changelogs/.
 - Stop saying "Not delivered before the move. Send again?" when the conversation may hold the message in another form, such as a paste placeholder. It turns overdue after 30 s as before, so a click cannot send it twice.
 - Keep the window title's waiting count, a tab title's `${status}`, the phone's session picker and session dialogue and the dashboard's project counts steady while a session moves to another account, and refresh the dashboard's counts once when the move ends.
 - Keep the chat's marker for an account switch reading "Moved from a to b" from the moment it appears, also when the switch fails afterwards, instead of changing to "Continued on b" a few seconds later when the continue message arrived.
+- Wrap a long notice line in the chat instead of cutting it, so the end of a background task's line, which says how the task ended, can be read on a phone or in a narrow pane without a tooltip.
 
 ### Daemon
 
