@@ -774,6 +774,28 @@ describe('a second decision across restarts and maintenance (K13)', () => {
     expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
   });
 
+  it('arms the timer again for an entry that falls due while a pass runs', async () => {
+    const f = setup();
+    const { limit } = await held(f);
+    // The host timer fires a millisecond early by the wall clock, and the clock
+    // passes the due time while the pass it started is still running.
+    const pending = f.store.pending.bind(f.store);
+    const late = vi.spyOn(f.store, 'pending').mockImplementation((after) => {
+      f.tick(2);
+      return pending(after);
+    });
+    f.tick(HOUR + REDECIDE_MARGIN_MS - 1);
+    await f.fire();
+    expect(f.deps.continueSession).not.toHaveBeenCalled();
+    expect(f.entry(limit)?.state).toBe('pending');
+    // Due now: the timer is armed again at once, so the retry is not missed.
+    expect(f.armed()?.ms).toBe(0);
+    late.mockRestore();
+    await f.fire();
+    expect(f.deps.continueSession).toHaveBeenCalledTimes(1);
+    expect(f.entry(limit)?.state).toBe('consumed');
+  });
+
   it('keeps one timer for the earliest entry, not one per entry', async () => {
     const f = setup();
     const { coordinator } = await held(f, 2 * HOUR);

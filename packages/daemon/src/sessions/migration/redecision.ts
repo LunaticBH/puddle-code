@@ -91,6 +91,14 @@ export interface MoveOptions {
 }
 
 export class Redecisions {
+  /**
+   * The time the last pass read due entries at, or null before the first. The
+   * timer is armed for every entry due after it, so one that fell due while
+   * the pass ran is not missed: a host timer can fire a little early by the
+   * wall clock, and the pass takes time.
+   */
+  private drainedAt: number | null = null;
+
   constructor(
     private readonly deps: AutoContinueDeps,
     private readonly host: RedecisionHost,
@@ -167,15 +175,21 @@ export class Redecisions {
     return `${detail} ${tryAgainText(resetAt, this.now(), this.deps.timeZone)}`;
   }
 
-  /** The earliest due time still ahead, for the one host timer, or null. */
+  /**
+   * The earliest due time the last pass did not read, for the one host timer,
+   * or null. It may already have passed: the timer then fires at once. An
+   * entry the pass read and left waiting rides the wait poll instead.
+   */
   nextDue(): number | null {
-    const due = this.deps.store.redecisions.nextDue(new Date(this.now()));
+    const due = this.deps.store.redecisions.nextDue(new Date(this.drainedAt ?? this.now()));
     return due === null ? null : Date.parse(due);
   }
 
   /** Decides each due entry once. True when one waits for the next pass. */
   async drain(): Promise<boolean> {
-    const due = this.deps.store.redecisions.due(new Date(this.now()), DUE_PAGE);
+    const now = this.now();
+    this.drainedAt = now;
+    const due = this.deps.store.redecisions.due(new Date(now), DUE_PAGE);
     let waiting = due.length >= DUE_PAGE;
     for (const entry of due) {
       if (this.host.halted()) return true;

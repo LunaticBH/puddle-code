@@ -278,8 +278,9 @@ export class AutoContinue {
   }
 
   /**
-   * Arms the one host timer for the earliest second decision still ahead. A
-   * due one that waits rides the wait poll instead, so nothing spins.
+   * Arms the one host timer for the earliest second decision the last pass did
+   * not read, at once when it fell due meanwhile. A due one that the pass left
+   * waiting rides the wait poll instead, so nothing spins.
    */
   private arm(): void {
     if (this.dueTimer !== null) this.timers.clearTimeout(this.dueTimer);
