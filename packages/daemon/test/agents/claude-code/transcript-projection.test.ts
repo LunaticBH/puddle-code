@@ -761,9 +761,11 @@ describe('task notices', () => {
     const opened = (...parts: string[]) => `<task-notification>\n${parts.join('\n')}`;
     const summary = '<summary>Agent "Long" completed</summary>';
     const done = '<status>completed</status>';
+    // A result cut before its end tag ends in "…", so it never reads as whole
+    // (K17 review). One whose end tag is there is whole.
     const cases: [string, string][] = [
-      [opened(ID, done, summary, '<result>rrr</resu'), 'rrr'],
-      [opened(ID, done, summary, '<result>rrr'), 'rrr'],
+      [opened(ID, done, summary, '<result>rrr</resu'), 'rrr…'],
+      [opened(ID, done, summary, '<result>rrr'), 'rrr…'],
       [opened(ID, done, summary, '<result>rrr</result>', '<usa'), 'rrr'],
       [opened(ID, done, '<summ'), ''],
       [opened(ID, '<status>compl'), ''],
@@ -817,6 +819,66 @@ describe('task notices', () => {
     const shown = plain(only(t.user(text)));
     expect(Buffer.byteLength(shown)).toBeLessThanOrEqual(1024);
     expect(shown.startsWith('Agent "Long" completed\néé')).toBe(true);
+    // K17 review: the cut shows, where the result read as whole before.
+    expect(shown.endsWith('é…')).toBe(true);
+  });
+
+  // K17 review: a subagent's result is often several KiB. The part kept ends
+  // in "…" wherever the notice was shortened, and a whole one never does.
+  it('ends a shortened notice in "…" and leaves a whole one as it is', () => {
+    const summary = '<summary>Agent "Long" completed</summary>';
+    const exact = 1024 - Buffer.byteLength('Agent "Long" completed\n');
+    const fits = plain(
+      only(t.user(notification(summary, `<result>${'r'.repeat(exact)}</result>`))),
+    );
+    expect(Buffer.byteLength(fits)).toBe(1024);
+    expect(fits.endsWith('r')).toBe(true);
+    const over = plain(
+      only(t.user(notification(summary, `<result>${'r'.repeat(exact + 1)}</result>`))),
+    );
+    expect(Buffer.byteLength(over)).toBeLessThanOrEqual(1024);
+    expect(over.endsWith('r…')).toBe(true);
+    // A summary longer than the bound, with or without a result after it.
+    const longSummary = `<summary>${'s'.repeat(2000)}</summary>`;
+    for (const parts of [[longSummary], [longSummary, '<result>green</result>']]) {
+      const shown = plain(only(t.user(notification(...parts))));
+      expect(Buffer.byteLength(shown)).toBeLessThanOrEqual(1024);
+      expect(shown.endsWith('s…'), parts.join()).toBe(true);
+    }
+    // Text with no tags, too long for the bound.
+    const words = plain(only(t.user(notification('w '.repeat(1000)))));
+    expect(Buffer.byteLength(words)).toBeLessThanOrEqual(1024);
+    expect(words.endsWith('w…')).toBe(true);
+    expect(plain(only(t.user(notification(summary, '<result>green</result>'))))).toBe(
+      'Agent "Long" completed\ngreen',
+    );
+  });
+
+  it('ends a summary or plain text the reader cut in "…"', () => {
+    const cases: [string, string][] = [
+      ['<task-notification>\n<status>completed</status>\n<summary>Agent "Lo', 'Agent "Lo…'],
+      ['<task-notification>\nThe build fini', 'The build fini…'],
+      ['<task-notification>\nThe build finished</task-notification>', 'The build finished'],
+    ];
+    for (const [text, line] of cases) {
+      const record = t.user('placeholder');
+      const value = {
+        ...(JSON.parse(JSON.stringify(record)) as Record<string, unknown>),
+        message: { role: 'user', content: new Cut('string', 90_000, 0, text) },
+      };
+      const { entries } = checked({
+        kind: 'record',
+        parse: 'bounded',
+        type: 'user',
+        truncated: false,
+        omitted: false,
+        value,
+        offset: 0,
+        end: 90_001,
+        bytes: 90_000,
+      });
+      expect(plain(entries[0]!), text).toBe(line);
+    }
   });
 });
 
