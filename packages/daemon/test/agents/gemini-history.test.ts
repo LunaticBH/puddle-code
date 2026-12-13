@@ -112,6 +112,42 @@ it('judges a 0.73.0 chat empty through its $set, $rewindTo and $patch rows', asy
   expect((await discover()).map((row) => row.ref)).toEqual([ID]);
 });
 
+// Gemini reorders its history with `$patch: {orderIds}` (chunk-ZNXJHYID.js,
+// createJsonlRecordAccumulator in metadata mode): the ids not listed first, in
+// their order, then the listed ones in the order given. A later `$rewindTo`
+// removes its target and what follows it in that order.
+it('follows a $patch that reorders the chat before a later rewind, as Gemini does', async () => {
+  const { chats, discover } = setup();
+  const file = join(chats, chatName(ID));
+  const reply = { id: 'g0', type: 'gemini', content: 'Earlier reply', timestamp: 'x' };
+  const info = { id: 'i1', type: 'info', content: 'Update available', timestamp: 'x' };
+  // The prompt now follows the reply, so rewinding to the reply keeps the prompt.
+  writeFileSync(
+    file,
+    jsonl(
+      metadata(ID),
+      reply,
+      user('u1', 'Hello'),
+      { $patch: { orderIds: ['u1', 'g0'] } },
+      { $rewindTo: 'g0' },
+    ),
+  );
+  expect((await discover()).map((row) => row.ref)).toEqual([ID]);
+  // Ids not listed come first, an unknown id is ignored: the notice moves
+  // before the prompt, so rewinding to it removes the prompt too.
+  writeFileSync(
+    file,
+    jsonl(
+      metadata(ID),
+      user('u1', 'Hello'),
+      info,
+      { $patch: { orderIds: ['u1', 'gone'] } },
+      { $rewindTo: 'i1' },
+    ),
+  );
+  expect(await discover()).toEqual([]);
+});
+
 it('counts an image or a tool call as content, as Gemini’s verbose part text does', async () => {
   const { chats, discover } = setup();
   writeFileSync(

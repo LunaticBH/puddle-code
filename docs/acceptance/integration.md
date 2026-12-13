@@ -1748,7 +1748,7 @@ SPEC (the watch, the binary guard and failed checks, OpenCode's check, login scr
 **Why** (read in the 0.73.0 bundle with grep and sed, `bundle/chunk-ZNXJHYID.js`, `chunk-OK5CYNMV.js`, `gemini-RCN4S65C.js` and `interactiveCli-4RVOVUZV.js`, nothing run).
 
 - Chats are `chats/session-<ISO minute>-<first 8 of the id>.jsonl`, with a counter before the short id when the name is taken, one JSON record per line, the metadata record first and written at start-up before any prompt. Puddle looked for `.json` files named by the whole id. Gemini's `logs.json` sits in the project folder Puddle also scanned, so it was listed as a conversation named "logs".
-- Gemini lists, resumes and refuses a chat by its own rule: a user message counts unless it is blank or starts with `/`, `?`, `<session_context>` or `<hook_context>`, a reply counts when it has text, tool calls or thoughts, `$set` rows are metadata, `$rewindTo` removes its target and what follows (everything when the target is unknown), and `$patch` removes messages or changes their text. Puddle counted any row without a type as content, so a never-prompted chat full of `$set` rows looked resumable.
+- Gemini lists, resumes and refuses a chat by its own rule: a user message counts unless it is blank or starts with `/`, `?`, `<session_context>` or `<hook_context>`, a reply counts when it has text, tool calls or thoughts, `$set` rows are metadata, `$rewindTo` removes its target and what follows (everything when the target is unknown), and `$patch` removes messages, changes their text or reorders them (`orderIds`, which decides what a later `$rewindTo` removes). Puddle counted any row without a type as content, so a never-prompted chat full of `$set` rows looked resumable.
 
 **What was built.**
 

@@ -40,8 +40,8 @@ export function isGeminiChatFile(name: string): boolean {
  * `<session_context>` or `<hook_context>`, and a reply counts when it has text,
  * tool calls or thoughts. `$set` rows are metadata (one carrying `messages`
  * replaces them), `$rewindTo` removes its target and everything after it (or
- * every message when the target is unknown), and `$patch` removes messages or
- * changes their text. Records Gemini does not write, or cannot be read, count as
+ * every message when the target is unknown), and `$patch` removes messages,
+ * changes their text or reorders them. Records Gemini does not write, or cannot be read, count as
  * content, so a chat is declared empty only when that is certain.
  */
 export async function geminiHistory(
@@ -176,6 +176,21 @@ class ChatContent {
         if (index !== -1) this.order.splice(index, 1);
         this.kinds.delete(id);
       }
+    // A reorder, which decides what a later `$rewindTo` removes: the ids not
+    // listed keep their order and come first, then the listed known ids in the
+    // order given, as Gemini's metadata mode does.
+    if (Array.isArray(patch.orderIds)) {
+      const listed = new Set<string>();
+      const ordered: string[] = [];
+      for (const id of patch.orderIds)
+        if (typeof id === 'string' && this.kinds.has(id)) {
+          listed.add(id);
+          ordered.push(id);
+        }
+      const rest = this.order.filter((id) => !listed.has(id));
+      this.order.length = 0;
+      this.order.push(...rest, ...ordered);
+    }
   }
 }
 
