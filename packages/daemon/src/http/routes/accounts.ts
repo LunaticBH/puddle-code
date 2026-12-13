@@ -284,12 +284,7 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
         // A presence-only "yes" leaves the new account signed out (K21). A
         // check that did not answer leaves it as created: the row exists, so
         // this request must not fail on it (K21 review).
-        let answer: boolean | null = null;
-        try {
-          answer = await adapter.checkLoggedIn(account);
-        } catch {
-          answer = null;
-        }
+        const answer = await adapter.checkLoggedIn(account).catch(() => null);
         const loggedIn = answer === null ? null : trustedLoginAnswer(adapter, answer);
         if (loggedIn !== null) deps.accounts.setLoggedIn(account.id, loggedIn);
         account = deps.accounts.get(account.id);

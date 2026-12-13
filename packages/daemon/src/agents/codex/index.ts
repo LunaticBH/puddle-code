@@ -139,17 +139,16 @@ export const codex: AgentAdapter = {
     // exit is a check that did not answer, and rejects with a fixed message,
     // so callers leave the stored flag alone. The caught error holds the
     // process output, so it is never rethrown.
-    try {
-      await execAgent('codex', ['login', 'status'], {
-        env: agentEnv({ CODEX_HOME: account.config_dir }),
-        timeout: 15_000,
-      });
-      return true;
-    } catch (error) {
-      const failure = error as { code?: unknown; killed?: unknown; signal?: unknown };
-      if (failure.code === 1 && failure.killed !== true && failure.signal == null) return false;
-      throw new Error('codex login status did not answer');
-    }
+    const failure = await execAgent('codex', ['login', 'status'], {
+      env: agentEnv({ CODEX_HOME: account.config_dir }),
+      timeout: 15_000,
+    }).then(
+      () => null,
+      (error: unknown) => error as { code?: unknown; killed?: unknown; signal?: unknown },
+    );
+    if (failure === null) return true;
+    if (failure.code === 1 && failure.killed !== true && failure.signal == null) return false;
+    throw new Error('codex login status did not answer');
   },
 
   async existingSessionRefs(worktreePath, account) {
