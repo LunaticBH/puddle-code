@@ -369,6 +369,7 @@ packages/daemon/test/sessions/native-background.test.ts
 packages/daemon/test/sessions/native-creation.test.ts
 packages/daemon/test/sessions/onboarding-shutdown.test.ts
 packages/daemon/test/sessions/onboarding.test.ts
+packages/daemon/test/sessions/prompt-answer-service.test.ts
 packages/daemon/test/sessions/runtime/inspection.test.ts
 packages/daemon/test/sessions/session-service.test.ts
 packages/daemon/test/sessions/shared-sessions.test.ts

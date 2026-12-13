@@ -262,6 +262,10 @@ export function fixture(
     lastTurn?: SessionServiceDeps['lastTurn'];
     /** Whether a conversation gained a record, for a failed switch (K2); absent → never known. */
     conversationActivity?: SessionServiceDeps['conversationActivity'];
+    /** The owner's use of a session, which withdraws a second decision (K13); absent → none. */
+    ownerActivity?: SessionServiceDeps['ownerActivity'];
+    /** Independent runtime controls (prompt answers, stops); absent → none. */
+    runtimeControls?: SessionServiceDeps['runtimeControls'];
   } = {},
 ): Fixture {
   const paths = resolvePaths(mkdtempSync(join(tmpdir(), 'puddle-home-')));
@@ -355,6 +359,8 @@ export function fixture(
     ...(opts.loginAnswers ? { loginAnswers: opts.loginAnswers } : {}),
     ...(opts.lastTurn ? { lastTurn: opts.lastTurn } : {}),
     ...(opts.conversationActivity ? { conversationActivity: opts.conversationActivity } : {}),
+    ...(opts.ownerActivity ? { ownerActivity: opts.ownerActivity } : {}),
+    ...(opts.runtimeControls ? { runtimeControls: opts.runtimeControls } : {}),
   });
 
   const repoPath = initRepo();
