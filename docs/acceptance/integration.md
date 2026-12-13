@@ -1477,7 +1477,7 @@ An independent review of `26ef0369..f6b4c2de` reported ten findings. All ten hel
 **The task list in `sessionFiles`.** In `d910fdc6`.
 
 - `claudeConversationShare.sessionFiles` named only the legacy `todos/<id>*.json` files as a session's per-account files. Claude Code 2.1.303 keeps a session's list in `tasks/<id>/` (`claude-code/carry.ts`), and the migration carry copies that folder's task files into the target account, never moving them. `sessionFiles` now also names the files of the list a carry copies: regular files, locks left out, nothing through a link or past the 4096 entry bound. `claudeTaskFiles` in `carry.ts` keeps that rule beside the carry's own.
-- The list's only reader is `ConversationShare.removeSessionData`, which has had no caller since archiving became reversible (`153be928`). So nothing the owner uses changes, and the CHANGELOG has no line for it.
+- The list's only reader is `ConversationShare.removeSessionData`, which has had no caller since archiving became reversible (`153be928`). So nothing the owner uses changes. The CHANGELOG line the brief asks for came with the review fixes below.
 
 **Runs.**
 
@@ -1510,6 +1510,31 @@ An independent review of `26ef0369..f6b4c2de` reported ten findings. All ten hel
 - K14 used no real `claude` and no real account.
 - `removeSessionData`, the only reader of the new list entries, has no caller, so the core deleting them was not run, only the list was tested. If it were called, the `.lock` entries and the empty list folder would stay.
 - That 2.1.303 keeps a session's list in `tasks/<session id>/` was read from the binary's strings (fact 10), not seen on a signed-in account.
+- The whole daemon suite was not run.
+
+### K14 review fixes (2026-12-13)
+
+An independent review of `af46ba89..d07068c4` reported four findings. All four held and were fixed. No product behaviour changed, no wire shape changed and the protocol stays 28.72.
+
+1. Steps 6 and 7 of the manual script `tier1-migration.md` were stale. Step 6 said a session's todo list does not travel to the other account and cited `claude-share.ts`, which no longer exists, while `claude-code/carry.ts` copies the session's `tasks/<id>/` files and any legacy todos into the target. Step 7 archived one of two sessions sharing one store dir, the premise step 2 no longer has, and expected the transcript, then the dir and its links, to be deleted. Archiving has removed nothing since `153be928` (`chat-archive.test.ts` checks that `removeSessionData` is never called). Step 6 now checks that the list was copied and step 7 that an archived conversation stays and resumes after unarchive. The opening paragraph no longer counts archive among the store mechanics and names the tests' current paths. Fixed in `f9c60158`.
+2. The brief asked for a CHANGELOG line if `sessionFiles` changed, and K14 gave none. One line under Daemon, Fixed now names the task files. Its only reader still has no caller, as the K14 section says. Fixed in the commit that adds this entry.
+3. No test reached the regular-files-only filter in `claudeTaskFiles`: the one folder in the K14 test ends in `.lock` and goes by name first. Two tests in `claude-carry.test.ts` now put a plain subfolder and a linked `3.json` in the list and check that neither is listed and that the carry copies neither. Added in `23226743`.
+4. The store key test's name still said a worktree's conversation is adopted under the main root's name. It now says it models a conversation at the main root whose memory a worktree launch uses. The assertions are unchanged. Fixed in `e3ec5870`. The file had never been on the Windows gate list. It passed there twice, 24 tests each time, and joined the list in `8d0c8722`.
+
+Also found while checking finding 1: the note on `ConversationShare.removeSessionData` still called it the archive-time cleanup. It now says nothing calls it since archiving keeps the conversation. Comments only, in `753b5790`.
+
+**Runs.**
+
+- Failing first, on Windows. With `.filter(isRegularFile)` removed from `claudeTaskFiles`, both new tests failed (`expected [ …(2) ] to deeply equal [ Array(1) ]`) and the other two session file tests passed. With the filter restored all 21 tests of the file passed. The linked file test ran, since file links work on this machine.
+- Windows: `pnpm typecheck` and `pnpm lint` exit 0 after the last change (windowsHide 101 test calls in 51 files, gate lists daemon 431, cli 73, connector 10, cli e2e 4). `claude-carry`: 21 passed. `claude-launch-settings`: 24 passed, twice. `@puddle/shared` `releases/build-notes.test.ts`, which reads the CHANGELOG: 3 passed. The four gate files that import `conversation-share.ts` directly, `claude-launch-settings`, `accounts-routes`, `conversation-share` and `migration/service`: 160 passed and 5 skipped.
+- Linux: typecheck and lint exit 0 after the last change. `claude-carry`, `claude-launch-settings`, `build-notes` and the files that import `conversation-share.ts` directly, `accounts-routes`, `chat-archive`, `conversation-share` and `migration/service`: 200 passed and 7 skipped, the skips existing platform skips. The many files that reach it only through the daemon fixture helper were not run for a change of comments.
+- No browser check was run: no view or web module changed.
+- After the last check `wsl-leak-clean2.sh 300` asked nothing to stop and found no node process in WSL. Its "left: 1" is its own `grep`. On Windows no node, PowerShell, ConPTY, hidden-launcher or conhost process names a temporary directory of these runs or this worktree. Nothing of these runs is left.
+
+**Not tested.**
+
+- The corrected manual script was not run. It needs two signed-in accounts and a real `claude`.
+- No real `claude` and no real account were used.
 - The whole daemon suite was not run.
 
 ## Not tested
