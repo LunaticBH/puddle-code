@@ -66,6 +66,8 @@ describe('adapter process recognition', () => {
     [geminiCli, 'gemini'],
     [geminiCli, 'node /opt/lib/node_modules/@google/gemini-cli/dist/index.js'],
     [geminiCli, 'node "/opt/with spaces/@google/gemini-cli/dist/index.js"'],
+    // 0.73.0 ships one bundle: its package `bin` is `bundle/gemini.js` (K22).
+    [geminiCli, 'node /opt/lib/node_modules/@google/gemini-cli/bundle/gemini.js'],
     [claudeCode, 'node /usr/local/bin/claude'],
   ])('recognises %s from its executable or entry point', (adapter, command) => {
     expect(

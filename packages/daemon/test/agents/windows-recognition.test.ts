@@ -12,7 +12,7 @@ import { TerminalAgentMonitor } from '../../src/sessions/terminal-agent-monitor.
  * The launch chains are the install shapes each CLI documents for Windows:
  * Claude Code's native `claude.exe` and its npm `claude.cmd`, npm's
  * `codex.cmd` starting `codex.js` and then the vendored `codex.exe`, npm's
- * `gemini.cmd` starting `dist/index.js`, and OpenCode through npm or as a
+ * `gemini.cmd` starting `dist/index.js` (0.73.0: `bundle/gemini.js`), and OpenCode through npm or as a
  * native executable. How the real CLIs lay themselves out on Windows is a
  * manual check (plan section 4); these tables pin what Puddle recognises.
  */
@@ -128,6 +128,15 @@ describe('Windows agent recognition', () => {
         cmdShim('gemini.cmd'),
         node('@google\\gemini-cli\\dist\\index.js'),
         node('@google\\gemini-cli\\dist\\index.js'),
+      ],
+      'gemini-cli',
+    ],
+    [
+      'npm gemini.cmd of 0.73.0 starting its one bundle, bundle/gemini.js (K22)',
+      [
+        cmdShim('gemini.cmd'),
+        node('@google\\gemini-cli\\bundle\\gemini.js'),
+        node('@google\\gemini-cli\\bundle\\gemini.js'),
       ],
       'gemini-cli',
     ],

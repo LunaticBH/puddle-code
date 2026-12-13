@@ -78,8 +78,13 @@ export const geminiCli: AgentAdapter = {
   id: 'gemini-cli',
   displayName: 'Gemini CLI',
   binary: 'gemini',
+  // 0.53.1 starts dist/index.js. 0.73.0's package `bin` is its one bundle,
+  // bundle/gemini.js (read in its package.json, K22).
   matchesProcess: (command) =>
-    matchesAgentProcess(command, 'gemini', ['@google/gemini-cli/dist/index.js']),
+    matchesAgentProcess(command, 'gemini', [
+      '@google/gemini-cli/dist/index.js',
+      '@google/gemini-cli/bundle/gemini.js',
+    ]),
   capabilities: {
     resume: true,
     presetSessionId: true,
