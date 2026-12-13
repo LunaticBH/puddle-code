@@ -376,8 +376,11 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
         active_session_count: counts.active_session_count,
         last_activity_at: counts.last_activity_at,
         // Best-effort token totals from the agent's own history; null if it
-        // keeps none (or has never run for this account).
+        // keeps none (or has never run for this account). Only the turns this
+        // account answered (K18); turns it may share with another account of
+        // the profile are counted apart, never in both.
         agent_usage: history.value,
+        ...(history.shared ? { agent_usage_shared: history.shared } : {}),
         ...(history.at !== undefined ? { agent_usage_at: history.at } : {}),
         // Live per-session signal captured during runs (context fill, cost).
         live_usage: adapter.liveUsage?.(account) ?? null,

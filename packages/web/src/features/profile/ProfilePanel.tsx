@@ -73,7 +73,11 @@ function AccountRow({
             )}
           </span>
           {layout.tokens.slot && (
-            <span data-usage-line="tokens" className="block h-4 truncate text-2xs text-fg-muted">
+            <span
+              data-usage-line="tokens"
+              className="block h-4 truncate text-2xs text-fg-muted"
+              title={layout.tokens.title ?? undefined}
+            >
               {layout.tokens.text}
             </span>
           )}

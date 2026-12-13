@@ -222,6 +222,7 @@ it('awaits asynchronous usage at the actual account HTTP boundary', async () => 
         active_session_count: 0,
         last_activity_at: null,
       }),
+      conversationRunsPage: () => ({ rows: [], next: null }),
     },
   } as unknown as AccountRouteDeps);
   const response = await routes.request('/1/usage');

@@ -64,3 +64,30 @@ describe('account usage ages (28.56)', () => {
     );
   });
 });
+
+describe('usage shared between accounts (28.72, K18)', () => {
+  const totals = (input: number, messages: number) => ({
+    input_tokens: input,
+    output_tokens: messages,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    message_count: messages,
+  });
+
+  it('declares at least protocol 28.72', () => {
+    expect(supportsApplicationFeature(PROTOCOL_VERSION, { major: 28, minor: 72 })).toBe(true);
+  });
+
+  it('carries the turns Puddle cannot place apart from the own ones', () => {
+    const reply = { ...base, agent_usage: totals(10, 2), agent_usage_shared: totals(4, 1) };
+    expect(accountUsageSchema.parse(reply).agent_usage_shared).toEqual(totals(4, 1));
+  });
+
+  it('reads an older reply without it, and refuses one that is not totals', () => {
+    expect(accountUsageSchema.parse(base).agent_usage_shared).toBeUndefined();
+    expect(
+      accountUsageSchema.safeParse({ ...base, agent_usage_shared: { message_count: -1 } }).success,
+    ).toBe(false);
+    expect(accountUsageSchema.safeParse({ ...base, agent_usage_shared: null }).success).toBe(false);
+  });
+});

@@ -45,6 +45,25 @@ export function recordUsage(value: unknown): AgentUsage {
 }
 
 /**
+ * When Claude wrote a record (ms), from its top-level `timestamp`, or null when
+ * it has none Puddle can read. Bounded like every value the scan keeps. The
+ * structure survey found an ISO 8601 UTC `timestamp` on every conversation
+ * record of desktop-app files 2.1.284 to 2.1.330
+ * (`docs/reports/2026-12-06-claude-transcript-format.md`). Whether the CLI
+ * writes the same is fact R1, unconfirmed, so a record without one is shared.
+ */
+export function recordTime(value: unknown): number | null {
+  if (!value || typeof value !== 'object' || !('timestamp' in value)) return null;
+  return parseTime(value.timestamp);
+}
+
+function parseTime(value: unknown): number | null {
+  if (typeof value !== 'string' || value.length > 128) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
+
+/**
  * Large records can contain huge tool payloads. The tokenizer validates JSON,
  * while this projection retains only bounded keys and usage scalars. Small
  * records take JSON.parse's faster path in the file reader.
@@ -56,7 +75,13 @@ export class UsageRecord {
   private text = '';
   private failed = false;
   private type: string | undefined;
+  private timestamp: string | undefined;
   private usage: AgentUsage | undefined;
+
+  /** The record's `recordTime`, once `finish` has settled. */
+  get time(): number | null {
+    return this.failed ? null : parseTime(this.timestamp);
+  }
 
   constructor() {
     this.parser.on('data', (token: Token) => this.token(token));
@@ -108,6 +133,8 @@ export class UsageRecord {
     } else if (token.name === 'endString' || token.name === 'endNumber') {
       const path = this.path();
       if (path === 'type') this.type = this.scalar === 'string' ? this.text : undefined;
+      // Longer text was cut at 129 characters, so it is never taken for a time.
+      if (path === 'timestamp') this.timestamp = this.scalar === 'string' ? this.text : undefined;
       if (path === 'message' || path === 'message.usage') this.usage = undefined;
       if (this.usage && path.startsWith('message.usage.')) {
         const field = fields.find((field) => path === `message.usage.${field}`);
@@ -125,6 +152,7 @@ export class UsageRecord {
         return;
       }
       if (path === 'type') this.type = undefined;
+      if (path === 'timestamp') this.timestamp = undefined;
       if (path === 'message') this.usage = undefined;
       if (path === 'message.usage') {
         this.usage = emptyUsage();
@@ -142,6 +170,7 @@ export class UsageRecord {
     ) {
       const path = this.path();
       if (path === 'type') this.type = undefined;
+      if (path === 'timestamp') this.timestamp = undefined;
       if (path === 'message' || path === 'message.usage') this.usage = undefined;
       const field = fields.find((field) => path === `message.usage.${field}`);
       if (field && this.usage) this.usage[field] = 0;

@@ -160,3 +160,44 @@ describe('usage row layout', () => {
     expect(old.windows.title).toBeNull();
   });
 });
+
+describe('usage shared between accounts (28.72, K18)', () => {
+  const totals = (input: number, output: number, cached: number, messages: number) => ({
+    input_tokens: input,
+    output_tokens: output,
+    cache_read_input_tokens: cached,
+    cache_creation_input_tokens: 0,
+    message_count: messages,
+  });
+
+  it('counts the turns Puddle cannot place on the same line, and says what they are on hover', () => {
+    const layout = usageRowLayout(
+      { logged_in: true },
+      reply({
+        agent_usage: totals(12_345, 600, 4_200_000, 33),
+        agent_usage_shared: totals(1_500, 20, 0, 5),
+      }),
+      NOW,
+    );
+    expect(layout.tokens.text).toBe('12.3k in · 600 out · 4.2M cached · 33 msgs · 5 shared');
+    expect(layout.tokens.title).toBe(
+      'This account: 12.3k in · 600 out · 4.2M cached · 33 msgs\n' +
+        'Shared with another account of this profile: 1.5k in · 20 out · 0 cached · 5 msgs. ' +
+        'Puddle cannot tell which account answered them.',
+    );
+    // Still one reserved line: the row keeps its height.
+    expect(lines(layout)).toBe(lines(usageRowLayout({ logged_in: true }, undefined, NOW)));
+  });
+
+  it('reads as before when nothing is shared or the host is older', () => {
+    for (const extra of [{ agent_usage_shared: totals(0, 0, 0, 0) }, {}]) {
+      const layout = usageRowLayout(
+        { logged_in: true },
+        reply({ agent_usage: totals(10, 2, 0, 1), ...extra }),
+        NOW,
+      );
+      expect(layout.tokens.text).toBe('10 in · 2 out · 0 cached · 1 msgs');
+      expect(layout.tokens.title).toBeNull();
+    }
+  });
+});

@@ -7,8 +7,10 @@ import { chromium } from '@playwright/test';
 // L2, protocol 28.56). Each theme: the popover opens before any usage reply, then the reply
 // comes while the host still reads the windows, then the host's account change event brings
 // the windows. The popover and every account row measure the same at all three points, and
-// the event reads only that account's usage again. Set SCREENSHOT_DIR to keep a picture
-// before and after the values arrive in each theme.
+// the event reads only that account's usage again. The signed-in account also has turns the
+// host cannot place between accounts (28.72, K18): its token line counts them apart, uncut,
+// with a hover. Set SCREENSHOT_DIR to keep a picture before and after the values arrive in
+// each theme.
 const browser = await chromium.launch({ headless: true });
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const fixture = new URL('/test/dev/profile-usage-fixture.html', base).href;
@@ -59,6 +61,18 @@ try {
     await page.waitForTimeout(150);
     const replied = await measure();
     assert.equal(await popover.getByText('Reading usage').count(), 1);
+    // Turns shared with another account are counted on the same line, apart (28.72, K18).
+    const tokens = popover.locator('[data-usage-line="tokens"]').first();
+    assert.equal(
+      await tokens.textContent(),
+      '12.3k in · 6.1k out · 4.2M cached · 87 msgs · 5 shared',
+    );
+    assert.match(
+      await tokens.getAttribute('title'),
+      /^This account: 12\.3k in .* 87 msgs\nShared with another account of this profile: 1\.5k in .* 5 msgs\. Puddle cannot tell which account answered them\.$/,
+    );
+    const fits = await tokens.evaluate((line) => line.scrollWidth <= line.clientWidth);
+    assert.ok(fits, `${theme}: the token line is not cut off`);
 
     // The host's read ends: the account change event reads that account again.
     await page.evaluate(() => window.profileUsageFixture.deliver());

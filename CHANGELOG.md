@@ -55,6 +55,8 @@ Past releases: see docs/changelogs/.
 
 - Say in the Continue on dialog whether Claude Code on the other account will ask whether to trust the session's folder, on hosts with application 28.70 or later: your answer on this account goes with the chat, the other account already trusts the folder, or it will ask and the chat waits in the terminal until the question is answered. The words come with the dialog's existing check, the line keeps its room from the first frame, and a session of another agent gets no line and no empty room.
 
+- Show the messages an account may share with another account of the profile on its token line in the profile popover ("· 5 shared"), on hosts with application 28.72 or later. Its hover gives both totals and says Puddle cannot tell which account answered them. The line keeps its height.
+
 #### Changed
 
 - Open dialogs, popovers, menus, selects and tooltips in 90 ms and close them in 60 ms, half the earlier time, and remove the blur behind dialogs and behind the chat's header and composer, which cost most of the frames of an opening dialog on slow graphics. The host peek overlay also loses its blur and sits on a translucent ground, and its reminder on returning to the window fades out in 60 ms on macOS. Reduced motion is unchanged.
@@ -230,6 +232,7 @@ Past releases: see docs/changelogs/.
 - Stop showing "1 permission-mode record not shown" and "1 system:turn_duration record not shown" after every turn in the chat. Claude Code 2.1.303 writes these two bookkeeping records after each turn, and they are now counted once in the chat's "records are not shown" note at the top. A record Puddle does not know still shows its own row.
 - Show a background task's notice in the chat in plain words, such as `Agent "Check the colour" completed` with the task's result below it, or "Background task finished" when the notice says nothing more, instead of a raw `<task-id>` row. A result too long for the notice ends in "…".
 - Keep a session that runs without permission prompts unattended across an automatic switch: automatic continue moves it only to an account that also runs without them (that account's own opt-in and the profile's permission gate), and with none it does not switch and says why in one notice, instead of moving it to an account where the continued turn stops at the first prompt. It never turns the skip on for an account that did not opt in.
+- Count an account's Claude tokens and messages only for the turns it answered (protocol 28.72). Every account of a profile reads the shared conversation store, so a chat moved between two accounts was counted in full for one of them, or for both. Each turn now goes to the account whose agent session held the conversation when Claude wrote it. A turn Puddle cannot place is counted apart as shared, never as two accounts' own, and a conversation that never moved counts as before. Subscription windows are unchanged.
 
 ### Runtime
 

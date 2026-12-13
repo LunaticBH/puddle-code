@@ -14,6 +14,45 @@ export interface AgentUsage {
   message_count: number;
 }
 
+/**
+ * An account's usage totals (K18): its own records at the top level, and in
+ * `shared` the records it reads that it or another account of its profile
+ * wrote, where Puddle cannot tell which. `shared` is absent when the scan had
+ * no attribution, and then every record the account reads is counted as its own.
+ */
+export interface AgentUsageSplit extends AgentUsage {
+  shared?: AgentUsage;
+}
+
+/** Whose a record is, from one account's side: its own, another account's, or shared. */
+export type UsageCredit = 'own' | 'other' | 'shared';
+
+/** One runtime owner's life for a conversation: its account, and when it ran (ms). */
+export interface AccountRun {
+  account: number;
+  from: number;
+  /** Null while it runs. */
+  until: number | null;
+}
+
+/**
+ * How one transcript file's records are credited: all one way, or each by the
+ * time the agent wrote it. `key` changes whenever the answer could, so a scan
+ * keeps a file's totals while both the file and its key are unchanged.
+ */
+export type FileCredit =
+  { whole: UsageCredit; key: string } | { at: (time: number | null) => UsageCredit; key: string };
+
+/**
+ * Puddle's record of which account ran each conversation, from one account's
+ * side (K18, `agents/accounts/usage-attribution.ts`). `ref` is the conversation
+ * a file holds, null when its name is none. `linked` says the account reaches
+ * the file through a link into the profile's shared store.
+ */
+export interface UsageAttribution {
+  file(ref: string | null, linked: boolean): FileCredit;
+}
+
 export interface SubscriptionUsageWindow {
   key: string;
   label: string;
@@ -655,9 +694,14 @@ export interface AgentAdapter {
   /**
    * Token usage the agent recorded for this account, summed from its own
    * on-disk history. Best-effort and non-authoritative (not billing data);
-   * null when the agent keeps no readable record.
+   * null when the agent keeps no readable record. With `attribution` (K18)
+   * each record is counted only for the account that ran its conversation
+   * then, and records Puddle cannot place go to `shared`.
    */
-  usageStats?(account: Account): StorageLookup<AgentUsage | null>;
+  usageStats?(
+    account: Account,
+    attribution?: UsageAttribution,
+  ): StorageLookup<AgentUsageSplit | null>;
   /**
    * The most recent live-session usage the agent emitted (context-window
    * fill, cost). Credential-free; null when nothing has been captured yet.

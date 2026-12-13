@@ -1,17 +1,26 @@
 import type { Account, AccountUsage } from '@puddle/shared';
 import type { AccountStore } from '../../db/stores/accounts.js';
 import type { ProfileStore } from '../../db/stores/profiles.js';
+import type { SessionStore } from '../../db/stores/sessions.js';
 import type { PuddlePaths } from '../../paths.js';
-import type { AgentAdapter, AgentUsage } from '../adapter.js';
+import type { AgentAdapter, AgentUsage, AgentUsageSplit } from '../adapter.js';
 import { BackgroundRefresh } from '../background-refresh.js';
 import type { AdapterRegistry } from '../registry.js';
 import { errorKind } from './account-checks.js';
 import { applyRetentionFloorLogged } from './retention.js';
+import { usageAttribution } from './usage-attribution.js';
+import { loadConversationRuns } from './usage-runs.js';
 
 export interface UsageReadDeps {
   accounts: Pick<AccountStore, 'get'>;
   profiles: Pick<ProfileStore, 'getSettings'>;
   paths: Pick<PuddlePaths, 'profilesDir'>;
+  /**
+   * The runtime owners' history, read by each scan to credit every counted
+   * turn to the account that answered it (K18). Absent → every transcript an
+   * account reads counts as its own, as before.
+   */
+  sessions?: Pick<SessionStore, 'conversationRunsPage'>;
   /** Told when a background read ended with something new (the account change event). */
   usageRefreshed?: (account: Account) => void;
   now?: () => number;
@@ -38,6 +47,16 @@ export function loginChanged(
   };
 }
 
+/** The account's own totals, and apart from them what it may share with another account. */
+function splitUsage(value: AgentUsageSplit | null): {
+  value: AgentUsage | null;
+  shared?: AgentUsage;
+} {
+  if (!value) return { value: null };
+  const { shared, ...own } = value;
+  return shared ? { value: own, shared } : { value: own };
+}
+
 /** Token totals stay fresh this long; a later read rescans behind its answer. */
 const HISTORY_TTL_MS = 30_000;
 /** A failed scan is not repeated sooner than this. */
@@ -60,7 +79,7 @@ const usageKey = (account: Pick<Account, 'id' | 'created_at'>) =>
 export function accountUsageReads(deps: UsageReadDeps) {
   const now = deps.now ?? Date.now;
   const firstWaitMs = deps.historyFirstWaitMs ?? HISTORY_FIRST_WAIT_MS;
-  const history = new BackgroundRefresh<AgentUsage | null>({
+  const history = new BackgroundRefresh<AgentUsageSplit | null>({
     successTtlMs: HISTORY_TTL_MS,
     failureTtlMs: HISTORY_FAILURE_TTL_MS,
     maxKeys: HISTORY_ACCOUNTS,
@@ -97,12 +116,22 @@ export function accountUsageReads(deps: UsageReadDeps) {
     async history(
       adapter: AgentAdapter,
       account: Account,
-    ): Promise<{ value: AgentUsage | null; at?: string | null }> {
+    ): Promise<{ value: AgentUsage | null; shared?: AgentUsage; at?: string | null }> {
       const scan = adapter.usageStats?.bind(adapter);
       if (!scan) return { value: null };
       const key = usageKey(account);
       const before = history.read(key);
-      const pending = history.refresh(key, async () => (await scan(account)) ?? null);
+      const runs = deps.sessions;
+      const pending = history.refresh(key, async () => {
+        // Read inside the refresh, so the runs are as current as the files.
+        const attribution = runs
+          ? usageAttribution(
+              account.id,
+              await loadConversationRuns(runs, account.profile_id, account.agent_type),
+            )
+          : undefined;
+        return (await scan(account, attribution)) ?? null;
+      });
       if (pending && before.value === undefined && firstWaitMs > 0) {
         let timer: NodeJS.Timeout | undefined;
         await Promise.race([
@@ -120,7 +149,7 @@ export function accountUsageReads(deps: UsageReadDeps) {
           pending.then((after) => JSON.stringify(after.value ?? null) !== answered),
         );
       }
-      return { value: reading.value ?? null, at: iso(reading.capturedAt) };
+      return { ...splitUsage(reading.value ?? null), at: iso(reading.capturedAt) };
     },
 
     /**

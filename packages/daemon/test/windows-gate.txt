@@ -3,6 +3,8 @@ packages/daemon/test/agents/accounts/carry-files.test.ts
 packages/daemon/test/agents/accounts/link-dir.test.ts
 packages/daemon/test/agents/accounts/observations.test.ts
 packages/daemon/test/agents/accounts/shared-links.test.ts
+packages/daemon/test/agents/accounts/usage-attribution.test.ts
+packages/daemon/test/agents/accounts/usage-runs.test.ts
 packages/daemon/test/agents/agent-binary.test.ts
 packages/daemon/test/agents/agent-not-installed.test.ts
 packages/daemon/test/agents/agent-notifications.test.ts
@@ -16,6 +18,7 @@ packages/daemon/test/agents/claude-code/shell-wrapper.test.ts
 packages/daemon/test/agents/claude-code/transcript-hooks.test.ts
 packages/daemon/test/agents/claude-code/transcript-io.test.ts
 packages/daemon/test/agents/claude-code/transcript-projection.test.ts
+packages/daemon/test/agents/claude-code/usage-attribution.test.ts
 packages/daemon/test/agents/claude-code/usage-scopes.test.ts
 packages/daemon/test/agents/claude-code/windows-jobs.test.ts
 packages/daemon/test/agents/claude-hooks.test.ts

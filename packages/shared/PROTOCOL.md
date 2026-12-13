@@ -74,6 +74,19 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.72** (K18) changes what `agent_usage` counts in
+`GET /api/accounts/:id/usage` and adds an optional `agent_usage_shared` beside it, with the
+same totals. Every account of a profile reads the shared conversation store, so the daemon now
+credits each counted turn to the account that answered it, from its record of which account's
+runtime owner held the conversation at the turn's time. `agent_usage` holds the turns this
+account answered. `agent_usage_shared` holds the turns it may have answered, or another account
+of the profile, where Puddle cannot tell which. It is counted for each of those accounts and in
+no account's `agent_usage`. A conversation that only one account ran counts as before. The
+reply is a loose object, so an older browser keeps reading `agent_usage`, now without the
+shared turns, and ignores the new field. An older daemon sends no `agent_usage_shared` and counts
+every conversation an account reads as its own. No runtime, database or remote-framing version
+changes.
+
 Application **28.71** (K19) adds an optional `limit_model` to transcript error entries and to
 the tail's `last_error` (`limitModelSchema`: a plain name of at most 32 characters such as
 `Fable`). The agent's adapter sets it on a `rate_limit` entry whose text names the model the

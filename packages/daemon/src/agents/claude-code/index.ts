@@ -388,18 +388,19 @@ export const claudeCode: AgentAdapter = {
     return entry ? new Date(entry.mtimeMs) : null;
   },
 
-  usageStats(account) {
-    return claudeUsage(account.config_dir);
+  usageStats(account, attribution) {
+    return claudeUsage(account.config_dir, attribution);
   },
 
   liveUsage(account) {
     return readLiveUsage(account.config_dir);
   },
 
-  // Shared conversation store hooks (Workstream S); see claude-share.ts for the
+  // Shared conversation store hooks (Workstream S); see share.ts for the
   // pinned verification block. Consequence: after adoption every account of the
   // profile reads the SAME conversation JSONLs through its symlink, so
-  // usageStats/hasConversation report identical conversations for them all.
+  // hasConversation reports identical conversations for them all. usageStats
+  // credits each record to one account by its time (K18, usage attribution).
   conversationShare: claudeConversationShare,
   carryAccountState: carryClaudeAccountState,
   // The folder trust question; the record's shape is unverified (folder-trust.ts).

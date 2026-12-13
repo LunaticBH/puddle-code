@@ -11,6 +11,7 @@ import {
 } from '@puddle/shared';
 import { ApiError } from '../../http/errors.js';
 import type { Db } from '../db.js';
+import { conversationRunsPage, type ConversationRunPage } from './conversation-runs.js';
 import { ProgrammeSpawnStore } from './programme-spawns.js';
 import type { ProgrammeOperation } from '../../puddlang/runtime-turn-store.js';
 import type { SessionCreationCaller } from '../../sessions/creation/caller.js';
@@ -287,6 +288,16 @@ export class SessionStore {
       active_session_count: row.active_session_count ?? 0,
       last_activity_at: row.last_activity_at,
     };
+  }
+
+  /** Which account's runtime owners held each conversation, one page at a time (K18). */
+  conversationRunsPage(
+    profileId: string,
+    agentType: string,
+    after: number,
+    limit: number,
+  ): ConversationRunPage {
+    return conversationRunsPage(this.db, profileId, agentType, after, limit);
   }
 
   /**

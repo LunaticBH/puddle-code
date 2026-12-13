@@ -17,8 +17,11 @@ export type UsageWindowSlot =
   | { kind: 'empty' };
 
 export interface UsageRowLayout {
-  /** The token totals line: reserved when `slot`, filled when `text` is set. */
-  tokens: { slot: boolean; text: string | null };
+  /**
+   * The token totals line: reserved when `slot`, filled when `text` is set. `title`, for a
+   * hover, spells out the turns shared with another account when there are any (28.72).
+   */
+  tokens: { slot: boolean; text: string | null; title: string | null };
   /** The context fill line. */
   context: { slot: boolean; percentage: number | null };
   /** One entry per window line, and the age of the windows for a hover. */
@@ -30,6 +33,12 @@ export function compactCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
   return String(n);
+}
+
+type UsageTotals = NonNullable<AccountUsage['agent_usage']>;
+
+function totalsText(totals: UsageTotals): string {
+  return `${compactCount(totals.input_tokens)} in · ${compactCount(totals.output_tokens)} out · ${compactCount(totals.cache_read_input_tokens)} cached · ${totals.message_count} msgs`;
 }
 
 /** "just now", "4m ago", "2h ago", "3d ago"; a time in the future reads as just now. */
@@ -84,12 +93,19 @@ export function usageRowLayout(
         }`
       : null;
 
+  // Turns this account or another of the profile answered, where the host cannot tell which
+  // (28.72, K18). Counted apart from this account's own, never in them.
+  const shared = usage?.agent_usage_shared?.message_count ? usage.agent_usage_shared : null;
+  const own = agentUsage && totalsText(agentUsage);
+
   return {
     tokens: {
       slot: history,
-      text: agentUsage
-        ? `${compactCount(agentUsage.input_tokens)} in · ${compactCount(agentUsage.output_tokens)} out · ${compactCount(agentUsage.cache_read_input_tokens)} cached · ${agentUsage.message_count} msgs`
-        : null,
+      text: own && (shared ? `${own} · ${compactCount(shared.message_count)} shared` : own),
+      title:
+        own && shared
+          ? `This account: ${own}\nShared with another account of this profile: ${totalsText(shared)}. Puddle cannot tell which account answered them.`
+          : null,
     },
     context: {
       slot: history || windowsKnown || live !== null,

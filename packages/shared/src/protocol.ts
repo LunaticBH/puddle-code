@@ -441,7 +441,9 @@
 // its reply, sent only for a named target: whether the agent there asks to trust the folder.
 // 28.71: optional `limit_model` on transcript error entries and the tail's `last_error`, and the
 // local/SSH `GET /api/sessions/:id/continue-capacity`: other accounts' capacity for the model.
-export const PROTOCOL_VERSION = { major: 28, minor: 71 } as const;
+// 28.72: account usage's `agent_usage` counts only the turns the account answered, and optional
+// `agent_usage_shared` the turns Puddle cannot place between the profile's accounts.
+export const PROTOCOL_VERSION = { major: 28, minor: 72 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

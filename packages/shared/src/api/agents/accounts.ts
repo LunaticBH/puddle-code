@@ -45,6 +45,15 @@ export const loginResponseSchema = z.object({
 });
 export type LoginResponse = z.infer<typeof loginResponseSchema>;
 
+/** Token totals summed from an agent's own history. */
+const agentUsageTotals = z.object({
+  input_tokens: z.number().int().nonnegative(),
+  output_tokens: z.number().int().nonnegative(),
+  cache_read_input_tokens: z.number().int().nonnegative(),
+  cache_creation_input_tokens: z.number().int().nonnegative(),
+  message_count: z.number().int().nonnegative(),
+});
+
 /**
  * GET /api/accounts/:id/usage. Puddle-side counts are always present; the
  * agent-derived token totals are optional (only adapters that can read their
@@ -57,15 +66,19 @@ export const accountUsageSchema = z.looseObject({
   session_count: z.number().int().nonnegative(),
   active_session_count: z.number().int().nonnegative(),
   last_activity_at: isoTimestamp.nullable(),
-  agent_usage: z
-    .object({
-      input_tokens: z.number().int().nonnegative(),
-      output_tokens: z.number().int().nonnegative(),
-      cache_read_input_tokens: z.number().int().nonnegative(),
-      cache_creation_input_tokens: z.number().int().nonnegative(),
-      message_count: z.number().int().nonnegative(),
-    })
-    .nullable(),
+  /**
+   * Since 28.72 only the turns this account answered, where the agent's
+   * conversations are shared between a profile's accounts (K18). Before, every
+   * conversation the account could read counted as its own.
+   */
+  agent_usage: agentUsageTotals.nullable(),
+  /**
+   * Turns this account may have answered, or another account of its profile:
+   * Puddle cannot tell which (28.72). Counted here for each of those accounts
+   * and in no account's `agent_usage`. Absent from older daemons and for
+   * agents whose history is not shared.
+   */
+  agent_usage_shared: agentUsageTotals.optional(),
   /**
    * When `agent_usage` was summed from the agent's history (28.56). The daemon
    * answers from its last scan and rescans behind the reply. Null before the

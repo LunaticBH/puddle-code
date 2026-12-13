@@ -2,8 +2,15 @@ import { open, readdir, realpath, type FileHandle } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { sameNativeCwd } from '../native-cwd.js';
 
-/** Native project buckets can be symlinked into a profile's shared store. */
-export async function* transcriptFiles(configDir: string): AsyncGenerator<string> {
+/**
+ * Native project buckets can be symlinked into a profile's shared store.
+ * `linked` says the file was reached through a link (a symlinked or, on
+ * Windows, junctioned bucket, or a symlinked file), so other accounts of the
+ * profile can read it too. Node reports a junction as a symbolic link.
+ */
+export async function* transcriptEntries(
+  configDir: string,
+): AsyncGenerator<{ path: string; linked: boolean }> {
   const root = join(configDir, 'projects');
   const projects = await readdir(root, { withFileTypes: true }).catch(() => []);
   for (const project of projects) {
@@ -12,8 +19,15 @@ export async function* transcriptFiles(configDir: string): AsyncGenerator<string
     const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
     for (const entry of entries)
       if ((entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith('.jsonl'))
-        yield join(directory, entry.name);
+        yield {
+          path: join(directory, entry.name),
+          linked: project.isSymbolicLink() || entry.isSymbolicLink(),
+        };
   }
+}
+
+export async function* transcriptFiles(configDir: string): AsyncGenerator<string> {
+  for await (const { path } of transcriptEntries(configDir)) yield path;
 }
 
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
