@@ -1198,6 +1198,18 @@ An independent review of `3904661b..3bf9a359` reported five findings. Four were 
 - The phone banner was measured only at 390 px with the labels "Work" and "Home".
 - The three ungated parity and usage files on Windows, as above.
 
+### K17: no bookkeeping rows, plain task notices, a marker that reads the same from the start
+
+**What was seen on the real accounts** (results of 2026-12-11, Puddle 0.5.12 at `ca29c2af`, Claude Code 2.1.303, Windows, and again on the fixed builds of 2026-12-12).
+
+1. After every turn the chat showed "1 permission-mode record not shown. The terminal holds it." and "1 system:turn_duration record not shown. The terminal holds it.", three rows per turn where one was the reply.
+2. A background subagent's notice showed as a raw `<task-id>...</task-id>` row.
+3. After the automatic switch the marker read "Moved from a to b" for about 5 s, then "Continued on b".
+
+**What was built.** No wire shape changed and the protocol stays 28.71.
+
+- Bookkeeping rows. `records.ts` in the Claude adapter now names `permission-mode` among its housekeeping types and gives the hidden `system` subtypes their own allow list, `CLAUDE_HIDDEN_SYSTEM_SUBTYPES` (`stop_hook_summary`, `informational` and now `turn_duration`). Both are counted in the page's hidden labels, which the chat shows once in its "records are not shown" note. Any other type or subtype still projects as `unknown` and keeps its row, a name close to a listed one included.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.

@@ -14,7 +14,13 @@ import { Cut } from '../../../sessions/transcript/bounded-json.js';
 /**
  * Record types outside the conversation that are bookkeeping: counted as
  * hidden and never projected, and skipped without being built when their
- * line is over 64 KiB.
+ * line is over 64 KiB. A named allow list: a type not listed here still
+ * shows as `unknown`, so nothing Puddle does not know vanishes.
+ *
+ * `permission-mode` is the CLI's own record, outside the desktop-app survey.
+ * Claude Code 2.1.303 wrote one after every turn on a real account
+ * (2026-12-11, K17). Only its type was seen, so nothing reads its keys. The
+ * chat shows no permission mode, and the terminal shows the current one.
  */
 export const CLAUDE_HOUSEKEEPING_TYPES: readonly string[] = Object.freeze([
   'queue-operation',
@@ -27,6 +33,7 @@ export const CLAUDE_HOUSEKEEPING_TYPES: readonly string[] = Object.freeze([
   'agent-name',
   'ai-title',
   'mode',
+  'permission-mode',
   'relocated',
   'file-history-delta',
   'file-history-snapshot',
@@ -38,6 +45,25 @@ export const CLAUDE_HOUSEKEEPING_TYPES: readonly string[] = Object.freeze([
   'result',
   'launched',
 ]);
+
+/**
+ * `system` record subtypes that are bookkeeping, hidden under the label
+ * `system:<subtype>`: hook summaries and informational notes from the survey,
+ * and `turn_duration`, which Claude Code 2.1.303 wrote after every turn on a
+ * real account (2026-12-11, K17). Any other subtype shows as `unknown`.
+ */
+export const CLAUDE_HIDDEN_SYSTEM_SUBTYPES: readonly string[] = Object.freeze([
+  'stop_hook_summary',
+  'informational',
+  'turn_duration',
+]);
+
+const hiddenSystem: ReadonlySet<string> = new Set(CLAUDE_HIDDEN_SYSTEM_SUBTYPES);
+
+/** Whether a `system` record of this subtype is hidden whatever it holds. */
+export function isClaudeHiddenSystemSubtype(subtype: string): boolean {
+  return hiddenSystem.has(subtype);
+}
 
 const housekeeping: ReadonlySet<string> = new Set(CLAUDE_HOUSEKEEPING_TYPES);
 

@@ -11,6 +11,7 @@ import {
   firstLine,
   headBytes,
   ident,
+  isClaudeHiddenSystemSubtype,
   isClaudeHiddenType,
   isObject,
   items,
@@ -664,8 +665,8 @@ function system(record: JsonObject, bytes: number): Collected {
     return { bodies: [{ kind: 'marker', marker: 'compaction', detail }], hidden: [] };
   }
   if (subtype === 'api_error') return { bodies: [systemApiError(record)], hidden: [] };
-  if (subtype === 'stop_hook_summary' || subtype === 'informational') {
-    return { bodies: [], hidden: [`system:${subtype}`] };
+  if (subtype !== null && isClaudeHiddenSystemSubtype(subtype)) {
+    return { bodies: [], hidden: [hiddenLabel(`system:${subtype}`)] };
   }
   return { bodies: [unknown(subtype ? `system:${subtype}` : 'system', bytes)], hidden: [] };
 }

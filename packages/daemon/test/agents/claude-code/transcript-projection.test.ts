@@ -6,6 +6,7 @@ import { transcriptEntrySchema, type TranscriptEntry } from '@puddle/shared';
 import { readLines, type TranscriptLine } from '../../../src/sessions/transcript/lines.js';
 import { projectClaudeLine } from '../../../src/agents/claude-code/transcript/project.js';
 import {
+  CLAUDE_HIDDEN_SYSTEM_SUBTYPES,
   CLAUDE_HOUSEKEEPING_TYPES,
   claudeChainLink,
   claudeSkipType,
@@ -691,6 +692,54 @@ describe('hidden and unknown records', () => {
     for (const [record, label] of cases) {
       expect(project(record), label).toEqual({ entries: [], hidden: [label] });
     }
+  });
+
+  // K17: Claude Code 2.1.303 writes these after every turn, and each showed as
+  // "1 ... record not shown" in the chat on a real account (2026-12-11).
+  it('hides the per-turn permission-mode and turn_duration records by name', () => {
+    expect(CLAUDE_HOUSEKEEPING_TYPES).toContain('permission-mode');
+    expect(CLAUDE_HIDDEN_SYSTEM_SUBTYPES).toContain('turn_duration');
+    expect(
+      project(t.housekeeping('permission-mode', { permissionMode: 'auto', uuid: 'pm-1' })),
+    ).toEqual({ entries: [], hidden: ['permission-mode'] });
+    expect(project(t.system('turn_duration', { durationMs: 4200 }))).toEqual({
+      entries: [],
+      hidden: ['system:turn_duration'],
+    });
+    expect(claudeSkipType('permission-mode')).toBe(true);
+  });
+
+  it('hides every allow-listed system subtype under its own label', () => {
+    for (const subtype of CLAUDE_HIDDEN_SYSTEM_SUBTYPES) {
+      expect(project(t.system(subtype, { content: 'x' })), subtype).toEqual({
+        entries: [],
+        hidden: [`system:${subtype}`],
+      });
+    }
+  });
+
+  it('still shows a record whose name is only close to an allow-listed one', () => {
+    for (const type of [
+      'permission-modes',
+      'permission_mode',
+      'Permission-Mode',
+      'turn_duration',
+    ]) {
+      expect(only(t.housekeeping(type, { permissionMode: 'auto' })), type).toMatchObject({
+        kind: 'unknown',
+        type,
+      });
+    }
+    for (const subtype of ['turn_durations', 'Turn_Duration', 'permission-mode']) {
+      expect(only(t.system(subtype, {})), subtype).toMatchObject({
+        kind: 'unknown',
+        type: `system:${subtype}`,
+      });
+    }
+    expect(only(t.housekeeping('system', { level: 'info' }))).toMatchObject({
+      kind: 'unknown',
+      type: 'system',
+    });
   });
 
   it('hides a reminder block inside a user record and keeps the rest', () => {

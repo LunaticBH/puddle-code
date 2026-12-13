@@ -145,6 +145,47 @@ describe('backward pages', () => {
     });
   });
 
+  // K17: the per-turn bookkeeping is counted once at the top, never as rows,
+  // and a record Puddle does not know still shows wherever it sits.
+  it('counts per-turn bookkeeping as hidden and keeps unknown records between it', async () => {
+    const t = new ClaudeTranscriptBuilder();
+    const bookkeeping = () => {
+      t.housekeeping('permission-mode', { permissionMode: 'auto' });
+      t.system('turn_duration', { durationMs: 1200 });
+    };
+    t.user('question 0');
+    t.assistant([textBlock('answer 0')]);
+    bookkeeping();
+    t.housekeeping('poll-result', { votes: 1 });
+    bookkeeping();
+    t.housekeeping('poll-result', { votes: 2 });
+    t.user('question 1');
+    t.assistant([textBlock('answer 1')]);
+    bookkeeping();
+    await t.write(file);
+    const result = await page();
+    expect(texts(result.entries)).toEqual([
+      'question 0',
+      'answer 0',
+      'unknown',
+      'unknown',
+      'question 1',
+      'answer 1',
+    ]);
+    expect(result.entries.filter((entry) => entry.kind === 'unknown')).toEqual([
+      expect.objectContaining({ type: 'poll-result' }),
+      expect.objectContaining({ type: 'poll-result' }),
+    ]);
+    expect(result.hidden).toBe(6);
+    expect(result.hidden_types).toEqual({ 'permission-mode': 3, 'system:turn_duration': 3 });
+    // The reply is the newest entry, so the chat reads the turn as answered.
+    expect(result.tail?.last_kind).toBe('assistant_text');
+    // An older page and the forward page after it count the same records once.
+    const newest = await page({ limit: 2 });
+    const older = await page({ before: newest.older!, limit: 4 });
+    expect(newest.hidden + older.hidden).toBe(6);
+  });
+
   it('leaves an unfinished last line out until it is complete', async () => {
     const t = conversation(1);
     await t.write(file);

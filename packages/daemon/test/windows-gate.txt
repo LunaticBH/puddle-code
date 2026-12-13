@@ -14,6 +14,7 @@ packages/daemon/test/agents/claude-code/job-hooks.test.ts
 packages/daemon/test/agents/claude-code/jobs.test.ts
 packages/daemon/test/agents/claude-code/shell-wrapper.test.ts
 packages/daemon/test/agents/claude-code/transcript-io.test.ts
+packages/daemon/test/agents/claude-code/transcript-projection.test.ts
 packages/daemon/test/agents/claude-code/usage-scopes.test.ts
 packages/daemon/test/agents/claude-code/windows-jobs.test.ts
 packages/daemon/test/agents/claude-hooks.test.ts
@@ -368,6 +369,7 @@ packages/daemon/test/sessions/shared-sessions.test.ts
 packages/daemon/test/sessions/terminal-agent-monitor.test.ts
 packages/daemon/test/sessions/terminal-command.test.ts
 packages/daemon/test/sessions/terminal-sessions.test.ts
+packages/daemon/test/sessions/transcript/pages.test.ts
 packages/daemon/test/sessions/unborn-sessions.test.ts
 packages/daemon/test/sessions/windows-prompt.test.ts
 packages/daemon/test/sessions/windows-terminal-refusal.test.ts
