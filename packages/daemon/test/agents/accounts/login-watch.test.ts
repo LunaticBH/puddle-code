@@ -241,7 +241,7 @@ describe('login watch', () => {
       expect(f.states).toEqual([[1, 'signed_in']]);
       // The dialog has time to say so, then the agent is asked to end, then forced.
       expect(f.kills).toEqual([]);
-      await f.clock.advance(LOGIN_TIMING.finishDelayMs);
+      await f.clock.advance(LOGIN_TIMING.quietMs);
       expect(f.kills).toEqual([[f.stream, undefined]]);
       await f.clock.advance(LOGIN_TIMING.stopGraceMs);
       expect(f.kills).toEqual([
@@ -266,9 +266,72 @@ describe('login watch', () => {
       f.signIn();
       await f.clock.advance(LOGIN_TIMING.firstPollMs);
       expect(f.account.logged_in).toBe(true);
-      await f.clock.advance(LOGIN_TIMING.finishDelayMs);
+      await f.clock.advance(LOGIN_TIMING.quietMs);
       f.exit(0);
       await f.clock.advance(LOGIN_TIMING.stopGraceMs * 2);
+      expect(f.kills).toEqual([[f.stream, undefined]]);
+    });
+  });
+
+  // K21 review: the agent may still be writing after the first positive check
+  // (Claude Code's `.claude.json`, which also holds its onboarding seed).
+  it('waits for the login to go quiet before it hangs up the agent', async () => {
+    const f = fixture();
+    await run(f, async () => {
+      f.open();
+      await f.clock.advance(0);
+      f.signIn();
+      f.output();
+      await f.clock.advance(LOGIN_TIMING.outputDelayMs);
+      expect(f.account.logged_in).toBe(true);
+      // The agent keeps drawing for 20 s after the check: nothing is ended.
+      for (let tick = 0; tick < 10; tick++) {
+        f.output();
+        await f.clock.advance(2_000);
+      }
+      expect(f.kills).toEqual([]);
+      // Quiet for long enough: then the hang-up.
+      await f.clock.advance(LOGIN_TIMING.quietMs);
+      expect(f.kills).toEqual([[f.stream, undefined]]);
+    });
+  });
+
+  it('keeps the agent running while the files it declared still change after the check', async () => {
+    const f = fixture();
+    await run(f, async () => {
+      f.open();
+      await f.clock.advance(0);
+      f.signIn();
+      await f.clock.advance(LOGIN_TIMING.firstPollMs);
+      expect(f.account.logged_in).toBe(true);
+      // Its files are written again every 3 s, with no output.
+      for (let tick = 0; tick < 4; tick++) {
+        f.files.set(join(f.account.config_dir, 'evidence'), `later ${tick}`);
+        await f.clock.advance(3_000);
+      }
+      expect(f.kills).toEqual([]);
+      await f.clock.advance(LOGIN_TIMING.quietMs);
+      expect(f.kills).toEqual([[f.stream, undefined]]);
+    });
+  });
+
+  it('hangs up at the cap however busy the login stays', async () => {
+    const f = fixture();
+    await run(f, async () => {
+      f.open();
+      await f.clock.advance(0);
+      f.signIn();
+      await f.clock.advance(LOGIN_TIMING.firstPollMs);
+      expect(f.account.logged_in).toBe(true);
+      for (let tick = 0; tick < LOGIN_TIMING.finishCapMs / 1_000 - 1; tick++) {
+        f.output();
+        await f.clock.advance(1_000);
+      }
+      expect(f.kills).toEqual([]);
+      for (let tick = 0; tick < 3; tick++) {
+        f.output();
+        await f.clock.advance(1_000);
+      }
       expect(f.kills).toEqual([[f.stream, undefined]]);
     });
   });
@@ -329,7 +392,7 @@ describe('login watch', () => {
       await f.clock.advance(LOGIN_TIMING.maxPollMs);
       expect(f.account.logged_in).toBe(true);
       expect(f.states).toEqual([[1, 'signed_in']]);
-      await f.clock.advance(LOGIN_TIMING.finishDelayMs);
+      await f.clock.advance(LOGIN_TIMING.quietMs);
       expect(f.kills).toEqual([[f.stream, undefined]]);
     });
   });
@@ -380,7 +443,7 @@ describe('login watch', () => {
         running: false,
       });
       expect(f.states).toEqual([[1, 'signed_in']]);
-      await f.clock.advance(LOGIN_TIMING.finishDelayMs);
+      await f.clock.advance(LOGIN_TIMING.quietMs);
       expect(f.kills).toEqual([[f.stream, undefined]]);
       // Closing again while it ends asks nothing more.
       expect(await f.observer.closeLogin(1)).toEqual({
@@ -521,7 +584,7 @@ describe('login watch', () => {
       // The user typed /exit before the stop came, then opened Login again.
       f.exit(0);
       f.open();
-      await f.clock.advance(LOGIN_TIMING.finishDelayMs + LOGIN_TIMING.stopGraceMs);
+      await f.clock.advance(LOGIN_TIMING.quietMs + LOGIN_TIMING.stopGraceMs);
       expect(f.kills).toEqual([]);
       expect(f.ptys.listenerCount('data')).toBe(1);
     });

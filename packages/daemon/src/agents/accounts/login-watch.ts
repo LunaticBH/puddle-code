@@ -29,8 +29,14 @@ export const LOGIN_TIMING = {
   maxPollMs: 15_000,
   /** The agent's check can start a process: at most one per this interval. */
   checkIntervalMs: 5_000,
-  /** After a verified sign-in, the dialog has this long to say so before the agent is asked to end. */
-  finishDelayMs: 2_000,
+  /**
+   * After a verified sign-in the agent may still write (K21 review): it is
+   * asked to end once the login has had no output and no change to its
+   * evidence for this long, which also leaves the dialog time to say so...
+   */
+  quietMs: 5_000,
+  /** ...or this long after the verification, however busy it stays. */
+  finishCapMs: 30_000,
   /** An agent that did not end by itself this long after being asked is killed. */
   stopGraceMs: 5_000,
 } as const;
@@ -104,6 +110,8 @@ interface Watch {
   force: boolean;
   unviewedSince: number | null;
   stopping: 'finish' | 'abandon' | null;
+  /** While a verified login settles before its hang-up: when it was verified, last active, and its evidence. */
+  settling: { since: number; active: number; print: string } | null;
   closing: Promise<LoginCheckResult> | null;
   cancelPoll: (() => void) | null;
   cancelOutput: (() => void) | null;
@@ -166,6 +174,7 @@ export class LoginWatches {
       force: false,
       unviewedSince: null,
       stopping: null,
+      settling: null,
       closing: null,
       cancelPoll: null,
       cancelOutput: null,
@@ -211,7 +220,7 @@ export class LoginWatches {
           phase: 'close',
         });
         if (result === 'signed_in' && this.current(watch) && this.evidenced(watch, print, verdict))
-          this.stop(watch, 'finish');
+          this.stop(watch, 'finish', print);
         return result;
       } finally {
         watch.closing = null;
@@ -252,7 +261,13 @@ export class LoginWatches {
     const id = loginStreamAccount(event.stream);
     if (id === null) return;
     const watch = this.watches.get(id);
-    if (!watch || watch.stopping || watch.cancelOutput) return;
+    if (!watch) return;
+    // A verified login still drawing is not quiet yet: no timer, only the time.
+    if (watch.settling) {
+      watch.settling.active = this.deps.clock.now();
+      return;
+    }
+    if (watch.stopping || watch.cancelOutput) return;
     watch.cancelOutput = this.deps.clock.after(LOGIN_TIMING.outputDelayMs, () => {
       watch.cancelOutput = null;
       this.wake(watch);
@@ -334,7 +349,8 @@ export class LoginWatches {
       phase: 'watch',
     });
     if (!this.current(watch) || watch.stopping) return;
-    if (result === 'signed_in' && this.evidenced(watch, print, verdict)) this.stop(watch, 'finish');
+    if (result === 'signed_in' && this.evidenced(watch, print, verdict))
+      this.stop(watch, 'finish', print);
     else this.poll(watch);
   }
 
@@ -381,29 +397,59 @@ export class LoginWatches {
   /**
    * Ends the login agent: the hang-up (a console close on Windows) lets it
    * exit by itself, and a kill follows if it is still there after the grace.
-   * Both act only while this watch is still the account's, so a later login
-   * of the same account is never touched.
+   * After a verified sign-in the hang-up waits until the login has been quiet
+   * for `quietMs` (no output, unchanged evidence), at most `finishCapMs`.
+   * Everything acts only while this watch is still the account's, so a later
+   * login of the same account is never touched.
    */
-  private stop(watch: Watch, reason: 'finish' | 'abandon'): void {
+  private stop(watch: Watch, reason: 'finish' | 'abandon', print?: string): void {
     if (watch.stopping) return;
     watch.stopping = reason;
     this.cancel(watch);
+    if (reason === 'abandon') {
+      this.hangUp(watch);
+      return;
+    }
+    const now = this.deps.clock.now();
+    watch.settling = { since: now, active: now, print: print ?? watch.primed ?? '' };
+    this.settleAfter(watch, LOGIN_TIMING.quietMs);
+  }
+
+  private settleAfter(watch: Watch, ms: number): void {
+    watch.cancelStop = this.deps.clock.after(ms, () => {
+      watch.cancelStop = null;
+      void this.settle(watch);
+    });
+  }
+
+  /** One look at a verified login that is settling: hang up once quiet or at the cap. */
+  private async settle(watch: Watch): Promise<void> {
+    const settling = watch.settling;
+    if (!settling || !this.current(watch)) return;
+    const print = await this.deps.fingerprint(watch.paths).catch(() => settling.print);
+    // Read again after the await: an exit, a deletion or closure may have come.
+    if (!this.current(watch) || watch.settling !== settling) return;
+    const now = this.deps.clock.now();
+    if (print !== settling.print) {
+      settling.print = print;
+      settling.active = now;
+    }
+    const left = LOGIN_TIMING.finishCapMs - (now - settling.since);
+    const quiet = now - settling.active;
+    if (left <= 0 || quiet >= LOGIN_TIMING.quietMs) this.hangUp(watch);
+    else this.settleAfter(watch, Math.min(LOGIN_TIMING.quietMs - quiet, left));
+  }
+
+  private hangUp(watch: Watch): void {
+    watch.settling = null;
     const kill = (signal?: string): void => {
       if (this.current(watch)) this.deps.ptys.kill(watch.stream, 'agent', signal);
     };
-    const ask = (): void => {
-      kill();
-      watch.cancelStop = this.deps.clock.after(LOGIN_TIMING.stopGraceMs, () => {
-        watch.cancelStop = null;
-        kill('SIGKILL');
-      });
-    };
-    if (reason === 'abandon') ask();
-    else
-      watch.cancelStop = this.deps.clock.after(LOGIN_TIMING.finishDelayMs, () => {
-        watch.cancelStop = null;
-        ask();
-      });
+    kill();
+    watch.cancelStop = this.deps.clock.after(LOGIN_TIMING.stopGraceMs, () => {
+      watch.cancelStop = null;
+      kill('SIGKILL');
+    });
   }
 
   private current(watch: Watch): boolean {
@@ -420,6 +466,7 @@ export class LoginWatches {
     this.cancel(watch);
     watch.cancelStop?.();
     watch.cancelStop = null;
+    watch.settling = null;
     if (this.watches.get(watch.id) === watch) this.watches.delete(watch.id);
     if (this.watches.size === 0 && this.listening) {
       this.deps.ptys.off('data', this.output);
