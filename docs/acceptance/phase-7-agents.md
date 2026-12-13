@@ -32,6 +32,19 @@ and native catalogue ancestry. No paid provider is contacted. The V1 server
 loader and V2 TUI entry remain separate; `session.viewed` is never selection
 evidence. Installed-profile and busy-fork acceptance below remain separate.
 
+Gemini CLI **0.73.0** (K22, 2026-12-12) was read in its bundle with grep and
+sed, not run, and the adapter follows what was read: chats named
+`session-<ISO minute>-<first 8 of the id>.jsonl` with the full id in the first
+record, Gemini's own rule for which chats hold resumable content, `--resume`
+matching a full UUID among the chats it lists, `--session-id` refusing an id a
+chat file already holds, the LoadingIndicator and composer strings, the login
+error strings, `GEMINI_FORCE_FILE_STORAGE` keeping an API key in the account, the
+`GEMINI_CLI_TRUST_WORKSPACE` switch and the package entry `bundle/gemini.js`.
+One run on 2026-12-12 saw Google accept a personal sign-in and then refuse the
+client ("no longer supported for Gemini Code Assist for individuals"). No
+signed-in 0.73.0 session has run in Puddle, so sections 1 to 3 below still need
+a live run with an API key, a Code Assist licence or Vertex AI.
+
 Claude 2.1.318 background forks have an opt-in native regression:
 `PUDDLE_NATIVE_CLAUDE_BINARY=/absolute/path/to/claude pnpm exec vitest run packages/daemon/test/agents/claude-code/native-jobs.test.ts`.
 It uses synthetic saved history and a loopback model server. It verifies separate
@@ -98,6 +111,17 @@ find ~/.puddle/profiles/<pid>/accounts/gemini-cli/<label> -maxdepth 3 | head
 Expect `sessions/` under the codex account, `data/opencode/auth.json` under the
 opencode account, and `.gemini/` under the gemini account.
 
+**gemini-cli specifically (0.73.0, K22):** sign in two Gemini accounts with two
+different API keys. Each key must land in its own account's
+`.gemini/gemini-credentials.json`, nothing may be added to the system keychain or
+Windows credential store, and a session in each account must answer with its own
+key. The login terminal must run in `<account>/puddle-login`, ask no trust
+question there, and a session in a user's project must still ask whether to
+trust it. With `GEMINI_API_KEY` set in the daemon's environment, neither account
+may use it. Gemini's own `.env` lookup is not blocked: a `.env` or trusted
+`.gemini/.env` in the project or a folder above it (the real home included)
+still supplies a key to every account working there.
+
 **opencode specifically:** run `opencode debug paths` with the account's env and
 confirm every path points inside the puddle account dir.
 
@@ -126,12 +150,17 @@ confirm every path points inside the puddle account dir.
   Confirm both refs are distinct and `ses_`-prefixed, and that creation-time
   `discoverSessionRef` finds each one (the on-disk store layout under a
   redirected `XDG_DATA_HOME` is the part inferred rather than observed).
-- **gemini-cli — the known open risk.** `--resume` is documented as taking
-  `latest` or an *index*, but the adapter presets a UUID via `--session-id` and
-  resumes by that UUID. Verify `gemini --resume <uuid>` actually restores the
-  conversation. If it only accepts an index, change `resumeArgs` to map the ref
-  to an index via `--list-sessions`, or set `capabilities.resume: false` and let
-  the documented degradation path take over.
+- **gemini-cli (read in the 0.73.0 bundle, K22, not yet run).** `--resume`
+  matches a full UUID among the chats it lists, and lists only chats with
+  resumable content. Verify on a signed-in account: a session with one prompt,
+  interrupted and resumed from the UI, comes back with its history and the same
+  `agent_session_ref`. Then create a session, send nothing, interrupt it and
+  resume it: it must start a new conversation in the same placement, with a new
+  `agent_session_ref`, a `session_ref_restarted` event naming the old ref and
+  reason `unstarted`, and no prompt sent. With a runtime release from before
+  `freshRefs: 1`, that Resume must answer 409 `conversation_restart_unsupported`
+  and leave the placement as it was. For 0.53.1, whether `--resume` took a UUID
+  was never verified.
 
 ## 4. Missing-binary detection
 

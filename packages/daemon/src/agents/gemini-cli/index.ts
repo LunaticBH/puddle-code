@@ -27,22 +27,38 @@ const GEMINI_DIR = '.gemini';
  * Gemini CLI adapter.
  *
  * Verified against @google/gemini-cli 0.53.1 (2026-07-31) with `--help` and a
- * scratch-install probe:
+ * scratch-install probe, and against 0.73.0 (2026-12-12, K22) by reading its
+ * bundle with grep and sed, without running it. What 0.73.0 still needs from a
+ * live signed-in run is listed at the end.
  * - **Isolation is `GEMINI_CLI_HOME`, not a config-dir variable.** gemini-cli
  *   hardcodes `.gemini` and resolves its parent through its own `homedir()`,
- *   which checks `GEMINI_CLI_HOME` before `os.homedir()`. Verified: with it set,
+ *   which checks `GEMINI_CLI_HOME` before `os.homedir()` (0.53.1 probe, same
+ *   function in the 0.73.0 bundle). Verified: with it set,
  *   `<dir>/.gemini/{projects.json,history/,tmp/}` appeared there. The widely
  *   cited **`GEMINI_CONFIG_DIR` does NOTHING** — verified: with it set the CLI
  *   still read the real `~/.gemini/settings.json`, which would violate SPEC §2
  *   by writing into a config dir puddle did not create. Do not switch to it.
+ * - **Credentials stay in the account (0.73.0 bundle).** With
+ *   `GEMINI_FORCE_FILE_STORAGE=true` an API key goes to the account's
+ *   encrypted `.gemini/gemini-credentials.json` instead of the one keychain
+ *   entry the machine shares, and Google sign-in to `.gemini/oauth_creds.json`.
+ *   Inherited keys, Google credential variables and `CI` are removed
+ *   (account-env.ts). Gemini's own `.env` lookup walks up from the working
+ *   folder and still reads a `.env` or trusted `.gemini/.env` there or above it,
+ *   the user's real home included: Puddle neither reads nor blocks those.
  * - `--session-id <uuid>` ("Start a new session with a manually provided UUID")
  *   means ids ARE presettable, so `presetSessionId: true` and
- *   `agent_session_ref === sessions.id`, as for claude-code.
- * - `-r/--resume` is documented as `latest` or an index (`--resume 5`). Whether
- *   it also accepts a full UUID is **unverified** (needs an authenticated run)
- *   and is the main open risk here — see docs/acceptance/phase-7-agents.md. If
- *   it turns out to be index-only, resume must map the ref to an index via
- *   `--list-sessions` instead.
+ *   `agent_session_ref === sessions.id`, as for claude-code. In 0.73.0 it
+ *   refuses an id any chat file already holds ("already exists").
+ * - **`-r/--resume` takes a full UUID in 0.73.0** (bundle: it matches the id
+ *   against the chats it lists), but lists only chats with resumable content,
+ *   so a chat that was never prompted can neither resume nor start again under
+ *   its id. `unstartedConversation` reports that case and the session service
+ *   starts a new conversation in the same placement (SPEC §5). 0.53.1 documented
+ *   only `latest` or an index; whether it took a UUID was never verified.
+ * - Chats are `chats/session-<ISO minute>-<first 8 of the id>.jsonl` in 0.73.0,
+ *   with a counter before the short id when the name is taken and the full id
+ *   in the first record only (history.ts). 0.53.1 wrote `.json`.
  * - `-i/--prompt-interactive <text>` seeds a prompt and stays interactive.
  *   `-p/--prompt` is HEADLESS (prints and exits), so using it for a session
  *   would make every session exit immediately.
@@ -50,10 +66,14 @@ const GEMINI_DIR = '.gemini';
  *   the explicit mode is used as the newer, unambiguous spelling.
  * - **There is no `auth` subcommand** (only mcp/extensions/skills/hooks/gemma),
  *   so there is no `gemini auth login` or `auth status`. Login is the first-run
- *   interactive picker: loginArgs launches the TUI bare and the user completes
- *   it, and checkLoggedIn inspects the credentials file instead of asking the
- *   CLI. Unauthenticated runs fail with "Please set an Auth method in your
- *   <home>/.gemini/settings.json …".
+ *   interactive picker, run in an empty folder inside the account that only the
+ *   login trusts (`loginFolder`). The check is presence-only: the files Gemini
+ *   writes before Google refuses a personal sign-in prove nothing, so a login
+ *   counts only when the screen shows the composer with no auth error
+ *   (login.ts), and no credential file is ever opened. Personal Google sign-in
+ *   ended for 0.73.0: Google refused the client on 2026-12-12 and points users
+ *   to Antigravity. An API key, a Code Assist licence and Vertex AI remain.
+ * - Status strings (screen.ts) are 0.73.0's LoadingIndicator and composer.
  * - Projects are keyed in `<home>/.gemini/projects.json` (absolute cwd → short
  *   name) with per-project `history/<name>/` and `tmp/<name>/` dirs. On
  *   Windows the keys are lower-cased (gemini-cli source reading), so they are
@@ -61,11 +81,16 @@ const GEMINI_DIR = '.gemini';
  * - On Windows state also lives under `GEMINI_CLI_HOME`, since its homedir()
  *   override is platform-neutral, and hooks get Puddle's one shell string that
  *   cmd.exe, Windows PowerShell and Git Bash run alike (managed-helpers.ts).
- *   Which shell Gemini CLI really uses there, and its install shape, are
- *   unverified: no Gemini CLI was installed on the port machine.
+ *   0.73.0 was installed on the port machine for one test only (npm, outside
+ *   any home): which shell it uses for hooks there is still unverified.
  * - Additive SessionStart/SessionEnd hooks carry native identity without
  *   replacing user hooks. Fixtures pin their configuration shape; repeat the
  *   logged-in lifecycle acceptance when upgrading beyond 0.53.1.
+ * - **Needs a live signed-in 0.73.0 run** (none has run in Puddle): the status
+ *   strings on a real screen, `--resume <uuid>` restoring a prompted chat, the
+ *   never-prompted restart, the login screen verdicts after an API key, Code
+ *   Assist or Vertex AI sign-in, the lifecycle hooks and headless turns
+ *   (docs/acceptance/phase-7-agents.md).
  *
  * No `conversationShare` and `migratableSessions: false`: chats are per-project
  * files, not per-conversation directories.

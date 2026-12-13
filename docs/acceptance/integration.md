@@ -1761,6 +1761,35 @@ SPEC (the watch, the binary guard and failed checks, OpenCode's check, login scr
 - Copy (`agents/adapter.ts`, `http/routes/agents.ts`, `web/features/accounts/account-import.ts`, Settings, Accounts). The add-account dialog suggested `~/.claude` to every agent, and every agent but Claude Code then refused the import. Application 28.74 adds `account_import` `{example?}` to `GET /api/agents`, sent only for an adapter with `importConfigDir`, with the adapter's new `importExample` (`~/.claude` for Claude Code). The dialog offers the folder field and its sentence only for such an agent, with that example. On an older host it keeps the field without an example. Gemini's login hint (see Sign-in) names the API key, a Code Assist licence and Vertex AI, and says personal Google sign-in moved to Antigravity.
 - Recognition (`agents/gemini-cli/index.ts`). 0.73.0's package `bin` is its one bundle, `bundle/gemini.js`, where 0.53.1 started `dist/index.js`, so a Gemini CLI started by hand in a terminal session lost its icon hint and idle notification wherever it is started through Node, as npm's `gemini.cmd` does on Windows. `matchesProcess` now accepts both entry points.
 
+**Decisions** the owner can overrule.
+
+1. Removed beyond the brief's list: `GITHUB_ACTIONS`, which Gemini reads as a CI run like `CI`, the nested-session flags `GEMINI_CLI_IN_SHELL` and `GEMINI_CLI_NESTED_SESSION` that a daemon started from a Gemini shell would pass on, and an inherited `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE`. `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_PROJECT_ID` and `GOOGLE_CLOUD_LOCATION` are kept: they name a project, not a credential, and Vertex AI needs them.
+2. The variables are removed, not set empty. Gemini's `.env` lookup walks up from the working folder and stops at the first `.env`, or trusted `.gemini/.env`, it finds, the real home included, and it fills only variables that are absent. So a key in such a file in the project or a folder above it still reaches every account working there. Empty values would block that, since 0.73.0 reads an empty `GEMINI_API_KEY` as none and falls back to the account's stored key, but they were not chosen: how the ConPTY helper and 0.53.1 treat an empty value was not checked, and a project's `.env` is the user's own documented setting. Puddle neither reads nor writes those files.
+3. A confirmation prompt reads as waiting for input, never idle and never busy.
+4. Only `session-*.json[l]` files are chats. `logs.json` and anything else in the folder are ignored.
+5. A chat is judged by Gemini's own rule, read in its metadata mode, and anything Puddle cannot read counts as content, so a conversation is replaced only when it is certainly empty.
+6. The login folder is `puddle-login`. Trust comes from `GEMINI_CLI_TRUST_WORKSPACE=true`, not `--skip-trust`, which 0.53.1 does not have.
+7. Presence evidence includes `.gemini/.env` and `<config_dir>/.env` beside the two credential files. Vertex AI counts when `settings.json` chose it and the daemon's environment names a project and a location, as Gemini requires. A Vertex AI setup that uses the machine's gcloud credentials is shared by every account and cannot be separated. Compute ADC (Cloud Shell, a metadata server) is not counted.
+8. The refusal patterns are specific. The word Antigravity alone is not a refusal, because 0.73.0 shows remote banners naming it on every start, and an MCP server's auth failure is not the account's.
+9. The login hint dropped the Ctrl+C advice: the K21 watch ends the agent once Gemini shows its prompt.
+10. A never-prompted Resume starts with a new UUID. The placement's ref changes only just before intent, after every check that can refuse. No interruption note is sent. A kept continue message, the user's own text that was never delivered, is still sent. Only interactive sessions of an agent with preset ids are restarted, never headless ones or a Resume naming an exact ref. `conversation_missing` is passed over only in this certain case. It needs a runtime with `freshRefs: 1`: an older one gets 409 and the placement is kept. Each Resume of a session that is still never prompted mints another id and leaves Gemini's own empty chat file behind.
+11. The minimum Gemini version stays 0.53.1. Every change works there (`--session-id` and the trust variable exist in 0.53.1), so nothing is refused by version.
+12. `account_import` is sent only for an agent with `importConfigDir`. On a host before 28.74 the dialog keeps the field without an example rather than guessing from the agent id.
+13. 0.73.0's IDE protocol (`loadSession`) can open an empty chat by UUID, but Puddle drives the CLI's `--resume`, which cannot.
+
+**Review fixes.** No independent review has run on K22 yet. Walking the review angles over the finished work found two things. The 0.73.0 package starts `bundle/gemini.js`, which `matchesProcess` did not know: fixed in `6abec8e1` with failing-first cases on both recognition tests. Gemini's `.env` lookup can still carry a key from outside the account: recorded as decision 2, not changed. Earlier, `headless-agents.test.ts` failed at `0ef4b22f` because the new storage switch is not an account path. `7611df54` allows exactly `GEMINI_FORCE_FILE_STORAGE=true` there and nothing else.
+
+**Not tested.**
+
+- No signed-in Gemini CLI 0.73.0 session has run in Puddle. No API key, Code Assist licence or Vertex AI sign-in was tried. Everything above about 0.73.0 was read in its bundle with grep and sed and pinned by fixtures shaped like it. `gemini --help` and `--version` were not run.
+- The status strings on a real screen, the login screen verdicts after a real sign-in or refusal, and the K21 watch ending a Gemini login on its composer were not seen.
+- `--resume <uuid>` restoring a prompted chat, and the never-prompted restart, were not run against a real Gemini. The restart ran only with a fake adapter and a fake runtime launcher.
+- That 0.73.0 writes an API key to the account's `gemini-credentials.json` and nothing to the Windows credential store was read, not observed.
+- Gemini's `.env` lookup reaching the real home (decision 2) was not tried.
+- `unsetEnv` was tested through `PtyManager`, `planPtySpawn` and the ConPTY lifecycle with test variables, not with Gemini.
+- A runtime release from before this one applies no `unsetEnv` and declares no `freshRefs`. The 409 was tested with a fake launcher and a capability file, not with an installed older release.
+- 0.53.1 was not run again. The desktop shell and the remote and mobile apps were not run. The add dialog was seen only in the headless preview.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
