@@ -64,6 +64,7 @@ async function refusedSecond(page, shot) {
   await dialog.getByPlaceholder('label, e.g. personal').press('Enter');
   const toast = page.locator('[data-sonner-toast]').filter({ hasText: SINGLE_NOTE });
   await toast.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(600); // the toast's entrance, for the picture
   if (shots && shot) await page.screenshot({ path: join(shots, shot) });
   assert.equal(await dialog.isVisible(), true, 'the dialog stays open after the refusal');
   await page.keyboard.press('Escape');
@@ -116,6 +117,7 @@ try {
     });
     const { page, errors } = await mount(context, '?antigravity=held');
     await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    await page.waitForTimeout(400); // the theme's colour transition, for the picture
     assert.equal(await page.getByRole('button', { name: 'Add account' }).nth(2).isDisabled(), true);
     assert.equal(
       await page.getByRole('button', { name: 'Add account' }).nth(0).isDisabled(),
