@@ -252,6 +252,7 @@ Past releases: see docs/changelogs/.
 - Check an account's sign-in after its login agent exits with any code, including Windows -1 and a signal, not only after a clean exit, so a sign-in finished before the window was closed is noticed and a stale signed-in flag is cleared.
 - Keep a login terminal's screen in memory only, never saved beside the logs, since it can show sign-in addresses, and delete one an older daemon saved when the account's next login starts.
 - Keep an account's signed-in flag when its Claude Code or Codex sign-in check times out, is stopped, cannot be read or finds the agent missing, instead of storing it as logged out. A launch is still refused then, with a message that says the check did not answer, and an import keeps the new account as created.
+- Find Gemini CLI 0.73.0 chats (`session-<time>-<short id>.jsonl`) by the full id in their first record, judge a chat empty by Gemini's own rule, so `$set`, `$rewindTo` and `$patch` rows are not content, and stop listing Gemini's `logs.json`, checkpoints and subagent chats as conversations.
 
 ### Runtime
 

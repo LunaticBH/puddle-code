@@ -1,8 +1,8 @@
 import { prepareGeminiInteractive } from './control.js';
 import { prepareGeminiHeadless } from './headless.js';
 import { geminiRuntimeAssets } from './runtime-assets.js';
-import { geminiHistory } from './history.js';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { geminiHistory, isGeminiChatFile } from './history.js';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import type { AgentAdapter } from '../adapter.js';
@@ -138,16 +138,26 @@ export const geminiCli: AgentAdapter = {
   lifecycleSignals: true,
   checkLifecycleSupport: () => lifecycleVersionAtLeast('gemini', ['--version'], [0, 53, 1]),
 
-  discoverSessionRef(worktreePath, account) {
+  /**
+   * The newest chat in the worktree's project that Gemini could resume, by the
+   * full id in its first record: a 0.73.0 file name holds only the id's first 8
+   * characters. Refs another session owns are skipped.
+   */
+  async discoverSessionRef(worktreePath, account, context) {
     const dir = chatsDir(account.config_dir, worktreePath);
     if (dir === null) return null;
     let best: { id: string; mtimeMs: number } | null = null;
-    for (const name of safeReaddir(dir)) {
-      if (!name.endsWith('.json')) continue;
+    for (const name of await safeReaddir(dir)) {
+      if (!isGeminiChatFile(name)) continue;
       try {
-        const mtimeMs = statSync(join(dir, name)).mtimeMs;
-        const id = name.slice(0, -'.json'.length);
-        if (best === null || mtimeMs > best.mtimeMs) best = { id, mtimeMs };
+        const path = join(dir, name);
+        const stats = await stat(path);
+        if (!stats.isFile()) continue;
+        const chat = await geminiHistory(path, name, stats);
+        if (chat.id === null || chat.empty || chat.subagent) continue;
+        if (context?.excludeRefs?.has(chat.id)) continue;
+        if (best === null || stats.mtimeMs > best.mtimeMs)
+          best = { id: chat.id, mtimeMs: stats.mtimeMs };
       } catch {
         /* vanished between readdir and stat */
       }
@@ -243,9 +253,9 @@ function windowsProjectName(map: Record<string, string>, worktreePath: string): 
   return matches.find(([cwd]) => cwd === lowered)?.[1];
 }
 
-function safeReaddir(dir: string): string[] {
+async function safeReaddir(dir: string): Promise<string[]> {
   try {
-    return readdirSync(dir);
+    return await readdir(dir);
   } catch {
     return [];
   }
@@ -281,17 +291,17 @@ async function discoverGeminiConversations(
         continue;
       }
       for (const filename of names) {
-        if (!/\.jsonl?$/.test(filename)) continue;
+        if (!isGeminiChatFile(filename)) continue;
         try {
           const path = join(dir, filename);
           const stats = await stat(path);
           if (!stats.isFile()) continue;
-          const { ref, empty } = await geminiHistory(
+          const { ref, empty, subagent } = await geminiHistory(
             path,
             filename.replace(/\.jsonl?$/, ''),
             stats,
           );
-          if (empty || seen.has(ref)) continue;
+          if (empty || subagent || seen.has(ref)) continue;
           seen.add(ref);
           result.push({
             ref,

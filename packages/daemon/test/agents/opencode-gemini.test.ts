@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -336,13 +336,56 @@ describe('gemini-cli adapter', () => {
       join(dir, 'projects.json'),
       JSON.stringify({ projects: { '/wt': 'puddle' } }, null, 2),
     );
-    writeFileSync(join(dir, 'tmp', 'puddle', 'chats', 'sess-1.json'), '{}');
-    expect(geminiCli.discoverSessionRef?.('/wt', account(cfg, 'gemini-cli'))).toBe('sess-1');
+    // A 0.73.0 chat: the file name holds only the id's first 8 characters.
+    const id = '3f1c2b9a-6d4e-4f7a-9b2c-1d2e3f4a5b6c';
+    writeFileSync(
+      join(dir, 'tmp', 'puddle', 'chats', 'session-2026-12-12T10-15-3f1c2b9a.jsonl'),
+      JSON.stringify({ sessionId: id, projectHash: 'h', kind: 'main' }) +
+        '\n' +
+        JSON.stringify({ id: 'm1', type: 'user', content: [{ text: 'Hello' }] }) +
+        '\n',
+    );
+    expect(await geminiCli.discoverSessionRef?.('/wt', account(cfg, 'gemini-cli'))).toBe(id);
     // An unmapped worktree is a miss, not a wrong answer.
-    expect(geminiCli.discoverSessionRef?.('/other', account(cfg, 'gemini-cli'))).toBeNull();
+    expect(await geminiCli.discoverSessionRef?.('/other', account(cfg, 'gemini-cli'))).toBeNull();
     expect(await geminiCli.conversationDiscovery?.discover(account(cfg, 'gemini-cli'))).toEqual([
-      expect.objectContaining({ ref: 'sess-1', cwd: '/wt' }),
+      expect.objectContaining({ ref: id, cwd: '/wt' }),
     ]);
+  });
+
+  it('recovers only a chat Gemini could resume, newest first, and never an excluded one', async () => {
+    const cfg = mkdtempSync(join(tmpdir(), 'gm-cfg-'));
+    const chats = join(cfg, '.gemini', 'tmp', 'puddle', 'chats');
+    mkdirSync(chats, { recursive: true });
+    writeFileSync(
+      join(cfg, '.gemini', 'projects.json'),
+      JSON.stringify({ projects: { '/wt': 'puddle' } }),
+    );
+    const chat = (name: string, sessionId: string | null, prompted: boolean, mtime: number) => {
+      const file = join(chats, name);
+      writeFileSync(
+        file,
+        (sessionId === null
+          ? '{"projectHash":"h"}'
+          : JSON.stringify({ sessionId, projectHash: 'h' })) +
+          '\n' +
+          (prompted ? JSON.stringify({ id: 'm1', type: 'user', content: 'Hi' }) + '\n' : ''),
+      );
+      utimesSync(file, mtime, mtime);
+    };
+    chat('session-2026-12-12T10-15-aaaaaaaa.jsonl', 'aaaaaaaa-old', true, 1_000);
+    chat('session-2026-12-12T10-16-bbbbbbbb.jsonl', 'bbbbbbbb-new', true, 2_000);
+    chat('session-2026-12-12T10-17-cccccccc.jsonl', 'cccccccc-empty', false, 3_000);
+    chat('session-2026-12-12T10-18-dddddddd.jsonl', null, true, 4_000);
+    const gemini = account(cfg, 'gemini-cli');
+    expect(await geminiCli.discoverSessionRef?.('/wt', gemini)).toBe('bbbbbbbb-new');
+    const context = {
+      sessionId: 'p',
+      worktreePath: '/wt',
+      createdAt: '2026-12-12T10:00:00Z',
+      excludeRefs: new Set(['bbbbbbbb-new']),
+    };
+    expect(await geminiCli.discoverSessionRef?.('/wt', gemini, context)).toBe('aaaaaaaa-old');
   });
 });
 
@@ -386,7 +429,7 @@ describe('Windows-spelt native directories', () => {
       join(dir, 'projects.json'),
       JSON.stringify({ projects: { 'c:\\users\\me\\projects\\wt': 'wt' } }),
     );
-    writeFileSync(join(dir, 'tmp', 'wt', 'chats', 'sess-1.json'), '{}');
+    writeFileSync(join(dir, 'tmp', 'wt', 'chats', 'session-1.json'), '{}');
     expect(geminiChatsDir(cfg, WORKTREE, 'win32')).toBe(join(dir, 'tmp', 'wt', 'chats'));
     expect(geminiChatsDir(cfg, 'C:/Users/Me/Projects/wt', 'win32')).toBe(
       join(dir, 'tmp', 'wt', 'chats'),
@@ -402,7 +445,7 @@ describe('Windows-spelt native directories', () => {
     );
     expect(geminiChatsDir(cfg, WORKTREE, 'win32')).toBe(join(dir, 'tmp', 'exact', 'chats'));
     expect(await geminiCli.conversationDiscovery?.discover(account(cfg, 'gemini-cli'))).toEqual([
-      expect.objectContaining({ ref: 'sess-1', cwd: 'c:\\users\\me\\projects\\wt' }),
+      expect.objectContaining({ ref: 'session-1', cwd: 'c:\\users\\me\\projects\\wt' }),
     ]);
   });
 

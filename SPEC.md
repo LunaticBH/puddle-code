@@ -2544,7 +2544,11 @@ when native files subsequently disappear. Catalogue evidence arriving before ref
 binding is retained too. Codex requires its rollout to exist; Claude excludes recognised
 startup-only bookkeeping while retaining native background jobs; Gemini excludes empty
 JSON/JSONL startup records using bounded, cached inspection and keeps the native session
-ID. Unknown or oversized records are retained conservatively. OpenCode's persisted
+ID. Gemini's chats are only its `session-*.json[l]` files (0.73.0:
+`session-<time>-<short id>.jsonl`, a counter before the short id on a collision), whose
+full ID is read from the first record only. Emptiness follows Gemini's own resumability
+rule, applying its `$set`, `$rewindTo` and `$patch` rows (K22). Its logs, checkpoints and
+subagent chats are not conversations. Unknown or oversized records are retained conservatively. OpenCode's persisted
 session metadata is sufficient even before a first message.
 
 Placement orchestration stays in `sessions/service.ts`; `sessions/legacy/owner.ts`

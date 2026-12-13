@@ -1741,6 +1741,19 @@ SPEC (the watch, the binary guard and failed checks, OpenCode's check, login scr
 - Whether a real agent goes quiet within 30 s of signing in, and how long Claude Code, Codex and Gemini CLI keep writing after it, was not observed.
 - Whether a real Claude Code or Codex check times out or exits oddly often enough for the new refusal to show was not observed.
 
+### K22: the Gemini CLI adapter works with Gemini CLI 0.73.0 and keeps accounts apart
+
+**What was seen** (2026-12-12, Windows, recorded above under "Gemini CLI 0.73.0"). The login terminal asked Gemini to trust Puddle's own home (G1). The add dialog suggested `~/.claude` for a Gemini account (G2). Gemini wrote `google_accounts.json` before the sign-in and `oauth_creds.json` although Google then refused the client, and the check counted either file as signed in (G3). An API key would have gone to one Windows credential store entry shared by every account (G4). The hint did not say that personal Google sign-in has ended (G5).
+
+**Why** (read in the 0.73.0 bundle with grep and sed, `bundle/chunk-ZNXJHYID.js`, `chunk-OK5CYNMV.js`, `gemini-RCN4S65C.js` and `interactiveCli-4RVOVUZV.js`, nothing run).
+
+- Chats are `chats/session-<ISO minute>-<first 8 of the id>.jsonl`, with a counter before the short id when the name is taken, one JSON record per line, the metadata record first and written at start-up before any prompt. Puddle looked for `.json` files named by the whole id. Gemini's `logs.json` sits in the project folder Puddle also scanned, so it was listed as a conversation named "logs".
+- Gemini lists, resumes and refuses a chat by its own rule: a user message counts unless it is blank or starts with `/`, `?`, `<session_context>` or `<hook_context>`, a reply counts when it has text, tool calls or thoughts, `$set` rows are metadata, `$rewindTo` removes its target and what follows (everything when the target is unknown), and `$patch` removes messages or changes their text. Puddle counted any row without a type as content, so a never-prompted chat full of `$set` rows looked resumable.
+
+**What was built.**
+
+- Chats (`agents/gemini-cli/history.ts`). Only `session-*.json[l]` files are chats. The full id comes from the first record only, never from the file name or a later record. Emptiness follows Gemini's rule above, read in its metadata mode, which `--resume` lists sessions with. A record Gemini does not write, a line that cannot be read and a chat larger than the 64 KiB window count as content, so a chat is called empty only when that is certain. Subagent chats are skipped. `discoverSessionRef` returns the newest chat Gemini could resume, skipping refs another session owns.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
