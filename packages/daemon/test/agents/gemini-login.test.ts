@@ -266,4 +266,19 @@ describe('gemini-cli login folder and copy (K22)', () => {
     expect(hint).toMatch(/Antigravity/);
     expect(hint).not.toMatch(/Ctrl\+C/);
   });
+
+  // K22 review: GOOGLE_APPLICATION_CREDENTIALS is taken out of the agent, so
+  // Vertex AI signs in through the host's gcloud application-default
+  // credentials (google-auth-library reads them from HOME or APPDATA, not the
+  // account), and a re-login of a signed-in account is never closed for the
+  // user, since no check can tell the new sign-in from the old one.
+  it('says what Vertex AI needs now and how a re-login ends', () => {
+    const hint = geminiCli.loginHint ?? '';
+    expect(hint).toMatch(/gcloud application-default credentials/);
+    expect(hint).toMatch(/GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION/);
+    expect(hint).not.toMatch(/Vertex AI \(GOOGLE_CLOUD_PROJECT/);
+    expect(hint).toMatch(/A first sign-in closes this window by itself\./);
+    expect(hint).toMatch(/type \/auth, then type \/quit when you are done/i);
+    expect(hint).not.toMatch(/Puddle closes the agent once/);
+  });
 });

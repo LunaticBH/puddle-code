@@ -136,5 +136,14 @@ export const GEMINI_LOGIN_FOLDER = {
   env: { GEMINI_CLI_TRUST_WORKSPACE: 'true' },
 } as const;
 
+/**
+ * The login dialog's guidance. Vertex AI signs in through the host's gcloud
+ * application-default credentials, which google-auth-library reads from HOME
+ * or APPDATA, not the account (0.73.0 bundle), because a key file named by
+ * `GOOGLE_APPLICATION_CREDENTIALS` is taken out of the agent. The login watch
+ * closes a first sign-in, while a re-login of a signed-in account is the
+ * user's to end: `/auth` opens Gemini's sign-in picker and `/quit` (or
+ * `/exit`) leaves it (quitCommand and authCommand, read in the bundle).
+ */
 export const GEMINI_LOGIN_HINT =
-  'Gemini CLI signs in with a Gemini API key, a Gemini Code Assist licence (Sign in with Google on a licensed account) or Vertex AI (GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION set for the Puddle daemon). Personal Google accounts can no longer use Gemini CLI: Google moved them to Antigravity. Puddle closes the agent once Gemini shows its prompt.';
+  'Gemini CLI signs in with a Gemini API key, a Gemini Code Assist licence (Sign in with Google on a licensed account) or Vertex AI, which needs gcloud application-default credentials on the host and GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION set for the Puddle daemon. Personal Google accounts can no longer use Gemini CLI: Google moved them to Antigravity. A first sign-in closes this window by itself. Already signed in and switching? Type /auth, then type /quit when you are done.';
