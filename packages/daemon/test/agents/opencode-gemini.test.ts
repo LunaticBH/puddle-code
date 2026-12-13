@@ -286,7 +286,8 @@ describe('gemini-cli adapter', () => {
     // Verified 0.53.1: GEMINI_CONFIG_DIR is ignored and the CLI falls back to
     // the real ~/.gemini, which would breach SPEC §2.
     const env = geminiCli.env(account('/cfg', 'gemini-cli'));
-    expect(env).toEqual({ GEMINI_CLI_HOME: '/cfg' });
+    // K22: and an API key in the account's own encrypted file, not the keychain.
+    expect(env).toEqual({ GEMINI_CLI_HOME: '/cfg', GEMINI_FORCE_FILE_STORAGE: 'true' });
     expect(env['GEMINI_CONFIG_DIR']).toBeUndefined();
   });
 

@@ -1,4 +1,5 @@
 import {
+  deleteEnv,
   resolveSpawn,
   restoreCurrentDirectorySearch,
   setEnv,
@@ -57,17 +58,25 @@ export function planPtySpawn(
   file: string,
   args: readonly string[],
   overrides: Record<string, string> | undefined,
-  opts: { platform?: NodeJS.Platform; base?: Environment } = {},
+  opts: {
+    platform?: NodeJS.Platform;
+    base?: Environment;
+    /** Taken out after the overrides, every Windows spelling (K22). */
+    unset?: readonly string[];
+  } = {},
 ): PtySpawnPlan {
   const platform = opts.platform ?? process.platform;
   const base = opts.base ?? process.env;
   if (platform !== 'win32') {
-    return { file, args: [...args], env: { ...base, ...overrides } as Record<string, string> };
+    const env = { ...base, ...overrides } as Record<string, string>;
+    for (const key of opts.unset ?? []) delete env[key];
+    return { file, args: [...args], env };
   }
   const env: Environment = {};
   for (const [key, value] of Object.entries(base)) if (value !== undefined) env[key] = value;
   restoreCurrentDirectorySearch(env, platform);
   for (const [key, value] of Object.entries(overrides ?? {})) setEnv(env, key, value, platform);
+  for (const key of opts.unset ?? []) deleteEnv(env, key, platform);
   setEnv(env, 'TERM', 'xterm-256color', platform);
   const resolved = resolveSpawn(file, args, { platform, env });
   for (const [key, value] of Object.entries(resolved.env ?? {})) setEnv(env, key, value, platform);

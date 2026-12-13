@@ -2,12 +2,13 @@ import type { LifecycleLaunchContext } from '../adapter.js';
 import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
 import { prepareHeadless } from '../headless/control.js';
 import { record, schemaPrompt, type HeadlessDriver } from '../headless/codec.js';
+import { geminiAccountEnv } from './account-env.js';
 
 /** Stream-json fields verified against @google/gemini-cli-core 0.53.1 output/types.d.ts. */
 export function geminiDriver(context: LifecycleLaunchContext): HeadlessDriver {
   return {
     binary: 'gemini',
-    env: { GEMINI_CLI_HOME: context.account.config_dir },
+    env: geminiAccountEnv(context.account),
     command: (ref, prompt, schema) => ({
       args: [
         '--output-format',

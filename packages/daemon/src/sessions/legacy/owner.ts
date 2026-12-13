@@ -413,6 +413,7 @@ export class LegacySessionOwner {
                 }
               : {}),
           },
+          ...(adapter.unsetEnv ? { unsetEnv: adapter.unsetEnv } : {}),
         },
       );
     } catch (e) {

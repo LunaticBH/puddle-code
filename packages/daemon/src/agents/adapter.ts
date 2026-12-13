@@ -575,6 +575,16 @@ export interface AgentAdapter {
   };
   /** Config-dir isolation env for a puddle-managed account. */
   env(account: Pick<Account, 'config_dir'>): Record<string, string>;
+  /**
+   * Variables taken out of the agent's own environment (K22), after every
+   * layer has been applied: the daemon's and the owner's environment, captured
+   * shell values and command overrides. For inherited variables that would
+   * sign the agent in past its account (a key or credential path every account
+   * would share) or make its TUI refuse to run. Every Windows spelling goes.
+   * Disjoint from `env()`'s keys. The login terminal drops them too. A
+   * session's extra shells keep them. Absent → nothing is taken out.
+   */
+  unsetEnv?: readonly string[];
   /** Provider-owned executable helper sources copied once into an independent runtime. */
   runtimeAssets?(): Readonly<Record<string, string>>;
   /**

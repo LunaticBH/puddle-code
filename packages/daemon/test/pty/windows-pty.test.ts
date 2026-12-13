@@ -134,6 +134,39 @@ describe('planPtySpawn', () => {
     expect(() => plan(`${fits.slice(3)}"`)).toThrow(WindowsCommandLineTooLongError);
   });
 
+  it('takes the variables an agent must not inherit out of every layer, every spelling on win32', () => {
+    // K22: an inherited key or flag would let an agent bypass its account.
+    const linux = planPtySpawn(
+      'gemini',
+      [],
+      { GEMINI_CLI_HOME: '/cfg', CI: 'true' },
+      {
+        platform: 'linux',
+        base: { GEMINI_API_KEY: 'k', gemini_api_key: 'other', HOME: '/h' },
+        unset: ['GEMINI_API_KEY', 'CI'],
+      },
+    );
+    // POSIX names are exact: another spelling is another variable.
+    expect(linux.env).toEqual({ GEMINI_CLI_HOME: '/cfg', gemini_api_key: 'other', HOME: '/h' });
+    const dir = dirs.make('puddle-plan-');
+    writeFileSync(join(dir, 'gemini.exe'), '');
+    const windows = planPtySpawn(
+      'gemini',
+      [],
+      { PATH: dir, ci: 'true', GEMINI_CLI_HOME: 'C:\\cfg' },
+      {
+        platform: 'win32',
+        base: { Path: 'C:\\Windows', Gemini_Api_Key: 'k', GEMINI_API_KEY: 'k2' },
+        unset: ['GEMINI_API_KEY', 'CI'],
+      },
+    );
+    expect(windows.env).toEqual({
+      Path: dir,
+      GEMINI_CLI_HOME: 'C:\\cfg',
+      TERM: 'xterm-256color',
+    });
+  });
+
   it('never limits a POSIX argv', () => {
     const arg = 'x'.repeat(100_000);
     expect(planPtySpawn('agent', [arg], undefined, { platform: 'linux' }).args).toEqual([arg]);

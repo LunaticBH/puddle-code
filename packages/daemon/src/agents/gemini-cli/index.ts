@@ -2,6 +2,7 @@ import { prepareGeminiInteractive } from './control.js';
 import { prepareGeminiHeadless } from './headless.js';
 import { geminiRuntimeAssets } from './runtime-assets.js';
 import { geminiHistory, isGeminiChatFile } from './history.js';
+import { GEMINI_UNSET_ENV, geminiAccountEnv } from './account-env.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
@@ -90,9 +91,8 @@ export const geminiCli: AgentAdapter = {
     migratableSessions: false,
   },
 
-  env(account) {
-    return { GEMINI_CLI_HOME: account.config_dir };
-  },
+  env: geminiAccountEnv,
+  unsetEnv: GEMINI_UNSET_ENV,
 
   prepareConfigDir(configDir) {
     installGeminiLifecycleHooks(configDir);

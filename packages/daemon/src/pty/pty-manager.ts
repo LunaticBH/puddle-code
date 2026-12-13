@@ -46,6 +46,8 @@ export interface PtyCwdEvent {
 export interface PtySpawnOptions {
   cwd: string;
   env?: Record<string, string>;
+  /** Variables taken out of the merged environment, every Windows spelling (K22). */
+  unsetEnv?: readonly string[];
   record?: boolean;
   persistScreen?: boolean;
 }
@@ -211,7 +213,7 @@ export class PtyManager extends EventEmitter {
         cols: size.cols,
         rows: size.rows,
         cwd: opts.cwd,
-        env: { ...process.env, ...opts.env } as Record<string, string>,
+        env: withoutVariables({ ...process.env, ...opts.env }, opts.unsetEnv),
       });
     const filter = new EnvOscFilter();
     const live: Live = {
@@ -564,4 +566,13 @@ export class PtyManager extends EventEmitter {
   private key(stream: string, term: string): string {
     return `${stream} ${term}`;
   }
+}
+
+/** POSIX names are exact: only the named variables leave, other spellings are other variables. */
+function withoutVariables(
+  env: NodeJS.ProcessEnv,
+  unset: readonly string[] | undefined,
+): Record<string, string> {
+  for (const key of unset ?? []) delete env[key];
+  return env as Record<string, string>;
 }

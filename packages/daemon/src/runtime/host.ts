@@ -128,6 +128,8 @@ export class RuntimeHost {
   private readonly nativeTurns: RuntimeNativeTurnJournal | null;
   private binding: RuntimePlacementBinding | null;
   private agent: RuntimeAgent | null = null;
+  /** The provider adapter's `unsetEnv`, for the agent PTY only (K22). */
+  private agentUnsetEnv: readonly string[] | undefined;
   private releaseLifetime: (() => void) | null = null;
   private closingAgent: Promise<void> | null = null;
   private readonly authority: RuntimeLaunchAuthority;
@@ -262,10 +264,12 @@ export class RuntimeHost {
             },
           },
         };
+        const adapter = adapters.get(host.launch.provider.id);
+        host.agentUnsetEnv = adapter.unsetEnv;
         host.agent = new RuntimeAgent(
           home,
           providerLaunch,
-          adapters.get(host.launch.provider.id),
+          adapter,
           {
             writeInput: (data) => {
               // An automated ask reaches an open dialog like a typed key.
@@ -449,6 +453,8 @@ export class RuntimeHost {
           // Captured values override the recorded daemon baseline; PtyManager adds
           // the owner's process environment underneath these explicit layers.
           env: { ...this.launch.environment, ...this.observations.environment(), ...command.env },
+          // The provider's inherited variables leave the agent only, after every layer (K22).
+          ...(term === 'agent' && this.agentUnsetEnv ? { unsetEnv: this.agentUnsetEnv } : {}),
           record: false,
         },
         { cols: command.cols, rows: command.rows },

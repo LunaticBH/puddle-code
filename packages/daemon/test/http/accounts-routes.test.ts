@@ -488,7 +488,7 @@ describe('a sign-in check that does not answer on import (K21 review)', () => {
 });
 
 describe('login watch routes (K21)', () => {
-  function watched() {
+  function watched(adapter?: AgentAdapter) {
     const calls: string[] = [];
     const spawned: object[] = [];
     const live = new Set<string>();
@@ -526,6 +526,7 @@ describe('login watch routes (K21)', () => {
         reconcileWatchers: () => {},
         refreshProject: () => {},
       } as unknown as ConversationCatalogue,
+      ...(adapter ? { adapters: new AdapterRegistry([adapter]) } : {}),
     };
     routes.route('/api/accounts', accountRoutes({ ...deps, logins }));
     const bare = new Hono();
@@ -555,6 +556,14 @@ describe('login watch routes (K21)', () => {
     const account = await w.make('kept-off-disk');
     expect((await w.send('POST', `/${account.id}/login`)).status).toBe(200);
     expect(w.spawned).toEqual([expect.objectContaining({ record: false, persistScreen: false })]);
+  });
+
+  // K22: an inherited key would sign the login in as some other account.
+  it('starts the login agent without the variables its adapter takes out', async () => {
+    const w = watched({ ...fakeAdapter(), unsetEnv: ['PUDDLE_TEST_KEY', 'CI'] });
+    const account = await w.make('unset-login');
+    expect((await w.send('POST', `/${account.id}/login`)).status).toBe(200);
+    expect(w.spawned).toEqual([expect.objectContaining({ unsetEnv: ['PUDDLE_TEST_KEY', 'CI'] })]);
   });
 
   it('watches a login when it opens and again when it is opened again', async () => {

@@ -173,6 +173,8 @@ export const runtimeTestAdapter: AgentAdapter = {
     migratableSessions: false,
   },
   env: () => ({}),
+  // Owner tests check that no layer hands the agent these (K22).
+  unsetEnv: ['PUDDLE_TEST_UNSET', 'PUDDLE_TEST_UNSET_CAPTURED'],
   runtimeAssets: () => ({
     'puddle-signal.mjs': 'process.stdout.write("pinned-runtime-helper\\n");',
   }),

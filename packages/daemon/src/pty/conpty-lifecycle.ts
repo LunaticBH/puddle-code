@@ -74,7 +74,7 @@ export interface ConptyPtys {
   spawn(
     file: string,
     args: string[],
-    opts: { cwd: string; env?: Record<string, string> },
+    opts: { cwd: string; env?: Record<string, string>; unsetEnv?: readonly string[] },
     size: { cols: number; rows: number },
   ): ConptySpawn;
   attach(
@@ -302,10 +302,13 @@ export class ConptyLifecycle implements ConptyPtys {
   spawn(
     file: string,
     args: string[],
-    opts: { cwd: string; env?: Record<string, string> },
+    opts: { cwd: string; env?: Record<string, string>; unsetEnv?: readonly string[] },
     size: { cols: number; rows: number },
   ): ConptySpawn {
-    const plan = planPtySpawn(file, args, opts.env, { platform: 'win32' });
+    const plan = planPtySpawn(file, args, opts.env, {
+      platform: 'win32',
+      ...(opts.unsetEnv ? { unset: opts.unsetEnv } : {}),
+    });
     const startedAtMs = Date.now();
     const proc = this.spawnPty(plan.file, plan.args, {
       name: 'xterm-256color',

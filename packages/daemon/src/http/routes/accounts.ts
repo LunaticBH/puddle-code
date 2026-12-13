@@ -381,6 +381,8 @@ export function accountRoutes(deps: AccountRouteDeps): Hono {
         deps.ptys.spawn(stream, 'agent', adapter.binary, adapter.loginArgs(), {
           cwd: deps.paths.home,
           env: adapter.env(account),
+          // An inherited key would sign the login in past the account (K22).
+          ...(adapter.unsetEnv ? { unsetEnv: adapter.unsetEnv } : {}),
           record: false,
           persistScreen: false,
         });

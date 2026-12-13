@@ -75,6 +75,7 @@ interface Spawned {
 /** A ConPTY lifecycle that records what PtyManager asks of it. */
 class FakeConpty implements ConptyPtys {
   readonly spawns: { file: string; args: string[]; cwd: string; size: object }[] = [];
+  readonly unset: (readonly string[] | undefined)[] = [];
   readonly terminals: FakeTerminal[] = [];
   readonly settled: number[] = [];
   prepared = 0;
@@ -89,10 +90,11 @@ class FakeConpty implements ConptyPtys {
   spawn(
     file: string,
     args: string[],
-    opts: { cwd: string; env?: Record<string, string> },
+    opts: { cwd: string; env?: Record<string, string>; unsetEnv?: readonly string[] },
     size: { cols: number; rows: number },
   ): ConptySpawn {
     this.spawns.push({ file, args, cwd: opts.cwd, size: { ...size } });
+    this.unset.push(opts.unsetEnv);
     // A cast: PtyManager uses only these members of node-pty's IPty.
     const proc = fakeProc(this.next++) as unknown as ConptySpawn['proc'];
     return { proc, startedAtMs: 1, spawnedAtMs: 2 };
@@ -198,6 +200,26 @@ describe('PtyManager on POSIX (injected)', () => {
     expect(conpty.terminals).toEqual([]);
   });
 
+  it('takes the variables an agent must not inherit out of the merged environment (K22)', () => {
+    const { ptys } = manager();
+    const inherited = process.env['PUDDLE_SEAM_INHERITED'];
+    process.env['PUDDLE_SEAM_INHERITED'] = 'daemon';
+    try {
+      ptys.spawn('s', 'agent', 'gemini', [], {
+        cwd: '/tmp',
+        env: { PUDDLE_SEAM: '1', PUDDLE_SEAM_OVERRIDE: 'captured' },
+        unsetEnv: ['PUDDLE_SEAM_INHERITED', 'PUDDLE_SEAM_OVERRIDE'],
+      });
+    } finally {
+      if (inherited === undefined) delete process.env['PUDDLE_SEAM_INHERITED'];
+      else process.env['PUDDLE_SEAM_INHERITED'] = inherited;
+    }
+    const { env } = (nodePty.spawned as Spawned[])[0]!.options;
+    expect(env['PUDDLE_SEAM']).toBe('1');
+    expect('PUDDLE_SEAM_INHERITED' in env).toBe(false);
+    expect('PUDDLE_SEAM_OVERRIDE' in env).toBe(false);
+  });
+
   it('passes each signal to node-pty, by PTY and by stream', () => {
     const { ptys, conpty } = manager();
     ptys.spawn('a', 'agent', '/bin/sh', [], { cwd: '/tmp' });
@@ -276,6 +298,12 @@ describe('PtyManager on Windows (injected)', () => {
     expect(() => ptys.spawn('s', 'agent', 'claude', [], { cwd: 'C:\\work' })).toThrow(
       'Terminal already live',
     );
+  });
+
+  it('hands the lifecycle the variables an agent must not inherit (K22)', () => {
+    const { ptys, conpty } = manager();
+    ptys.spawn('s', 'agent', 'gemini', [], { cwd: 'C:\\work', unsetEnv: ['GEMINI_API_KEY'] });
+    expect(conpty.unset).toEqual([['GEMINI_API_KEY']]);
   });
 
   it('turns every kill into a lifecycle stop, by PTY and by stream, and no signal reaches node-pty', () => {

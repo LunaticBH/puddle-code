@@ -87,6 +87,33 @@ describe('runtime-owned provider resources', () => {
     await waitForSnapshot(client, term.generation, 'captured-seed');
   });
 
+  it('takes the adapter’s listed variables out of the agent, from the daemon’s and captured values alike', async () => {
+    const { home, launch, controller, directory } = prepare('interactive');
+    launch.environment = { ...launch.environment, PUDDLE_TEST_UNSET: 'from-daemon' };
+    launch.capture_env = {
+      enabled: true,
+      values: { PUDDLE_TEST_UNSET_CAPTURED: 'from-shell', CAPTURED_FOR_TEST: 'kept' },
+    };
+    atomicPrivateJson(join(directory, 'launch.json'), launch);
+    const owner = launchOwner(home, launch.identity.runtime_id, 'provider-owner.mjs');
+    await waitForOwner(owner, directory);
+    const client = await RuntimeClient.open(home, launch, controller.record);
+    clients.push(client);
+    const term = terminal(client.state);
+    await client.request({
+      placement: placement(client),
+      t: 'input',
+      term: 'agent',
+      generation: term.generation,
+      source: 'human',
+      data: fixtureLine(
+        'printf \'gone-[%s][%s]-%s\\n\' "$PUDDLE_TEST_UNSET" "$PUDDLE_TEST_UNSET_CAPTURED" "$CAPTURED_FOR_TEST"\n',
+        "console.log('gone-[' + (process.env.PUDDLE_TEST_UNSET ?? '') + '][' + (process.env.PUDDLE_TEST_UNSET_CAPTURED ?? '') + ']-' + process.env.CAPTURED_FOR_TEST)",
+      ),
+    });
+    await waitForSnapshot(client, term.generation, 'gone-[][]-kept');
+  });
+
   it.each(['interactive', 'headless'] as const)(
     'retains %s sidecars and exact lifecycle observations without a controller',
     async (mode) => {

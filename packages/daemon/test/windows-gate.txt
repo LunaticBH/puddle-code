@@ -43,6 +43,7 @@ packages/daemon/test/agents/codex/threads-contention.test.ts
 packages/daemon/test/agents/codex/windows-identity.test.ts
 packages/daemon/test/agents/fake-executable.test.ts
 packages/daemon/test/agents/gemini-history.test.ts
+packages/daemon/test/agents/gemini-isolation.test.ts
 packages/daemon/test/agents/gemini-status.test.ts
 packages/daemon/test/agents/headless-agents.test.ts
 packages/daemon/test/agents/headless/console-stop.test.ts
