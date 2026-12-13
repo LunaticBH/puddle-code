@@ -27,7 +27,13 @@ describe('native structured agent protocols', () => {
       // Windows drivers may join the account's roots natively (`\account\data`).
       const inAccount = (path: string) =>
         (process.platform === 'win32' ? path.replaceAll('\\', '/') : path).startsWith('/account');
-      expect(Object.values(driver.env).every(inAccount)).toBe(true);
+      // The one switch that holds no path: it keeps Gemini's key store in the account (K22).
+      const switches = new Map([['GEMINI_FORCE_FILE_STORAGE', 'true']]);
+      expect(
+        Object.entries(driver.env).every(
+          ([key, value]) => switches.get(key) === value || inAccount(value),
+        ),
+      ).toBe(true);
       const decode = driver.decoder();
       const events = item.records.map((record) => decode(record));
       expect(events.some((event) => event.ref === ref)).toBe(true);
