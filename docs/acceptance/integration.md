@@ -1470,6 +1470,21 @@ An independent review of `26ef0369..f6b4c2de` reported ten findings. All ten hel
 - A limit on the model's own window whose text named no model can still store a reset that is too early, as in the K13 list.
 - The whole daemon suite was not run.
 
+### K14: stale notes
+
+**What was asked** (continuity fix F25). Correct the stale notes about where a Claude conversation's files live, and check that `sessionFiles` names a session's task list.
+
+**The task list in `sessionFiles`.**
+
+- `claudeConversationShare.sessionFiles` named only the legacy `todos/<id>*.json` files as a session's per-account files. Claude Code 2.1.303 keeps a session's list in `tasks/<id>/` (`claude-code/carry.ts`), and the migration carry copies that folder's task files into the target account, never moving them. `sessionFiles` now also names the files of the list a carry copies: regular files, locks left out, nothing through a link or past the 4096 entry bound. `claudeTaskFiles` in `carry.ts` keeps that rule beside the carry's own.
+- The list's only reader is `ConversationShare.removeSessionData`, which has had no caller since archiving became reversible (`153be928`). So nothing the owner uses changes, and the CHANGELOG has no line for it.
+
+**Runs.**
+
+- Failing first, on Windows. The new test in `claude-carry.test.ts` failed with only the todo listed (`expected [ Array(1) ] to deeply equal [ …(4) ]`). The link test passed before as a guard, then failed with the list read through links (`expected [ Array(1) ] to deeply equal []`) and passed with the code restored.
+- Windows: `pnpm typecheck` and `pnpm lint` exit 0 (windowsHide 101 test calls in 51 files, gate lists daemon 430, cli 73, connector 10, cli e2e 4). The 24 daemon gate files that load a changed module, directly or through the Claude adapter, in four batches of six: 96 passed and 2 skipped, 110, 105 and 5 skipped, then 95. None needed a second run.
+- Linux: typecheck and lint exit 0. The 46 daemon files that load a changed module, in four batches: 223 passed and 1 skipped, 142 and 5, 120 and 3, then 263 and 2. Two files were skipped whole by their own conditions, `claude-code/native-jobs` and `runtime/execution/windows-claude-owner`. The other skips are existing platform skips. None failed.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.

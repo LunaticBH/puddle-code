@@ -12,9 +12,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Account } from '@puddle/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
 import { carryClaudeAccountState, claudeTaskListName } from '../../src/agents/claude-code/carry.js';
+import { claudeConversationShare } from '../../src/agents/claude-code/share.js';
 import { fileLinksAvailable, linkDirectory } from '../helpers/links.js';
 
 // A file symlink on Windows needs Developer Mode or an administrator. Without
@@ -194,6 +196,56 @@ describe('Claude task carry-over', () => {
     expect(readFileSync(join(f.target.config_dir, 'tasks', 'own', '1.json'), 'utf8')).toBe(
       'own list',
     );
+  });
+});
+
+/**
+ * `sessionFiles` names a session's per-account files for the shared store
+ * (SPEC §5). The carry copies the task list into the other account, so the
+ * list names the same files there.
+ */
+describe('Claude session files', () => {
+  const perAccount = (account: { config_dir: string }) =>
+    claudeConversationShare
+      .sessionFiles(REF, join(tmpdir(), 'store'), account as Account)
+      .perAccount.slice()
+      .sort();
+  const entries = (dir: string) => readdirSync(dir).map((entry) => join(dir, entry));
+
+  it("lists the session's task files, the ones the carry copies, as per-account files", () => {
+    const f = fixture();
+    const list = join(f.source.config_dir, 'tasks', REF);
+    f.write(join(list, '1.json'), 'one');
+    f.write(join(list, '2.json'), 'two');
+    f.write(join(list, '.highwatermark'), '2');
+    f.write(join(list, '.lock'), '');
+    mkdirSync(join(list, '2.json.lock'));
+    f.write(join(f.source.config_dir, 'tasks', 'other-session', '1.json'), 'other');
+    const todo = join(f.source.config_dir, 'todos', `${REF}.json`);
+    f.write(todo, '[]');
+    expect(perAccount(f.source)).toEqual(
+      [join(list, '.highwatermark'), join(list, '1.json'), join(list, '2.json'), todo].sort(),
+    );
+
+    expect(f.carry()).toMatchObject({ copied: 4, skipped: 0 });
+    expect(perAccount(f.target)).toEqual(
+      [
+        ...entries(join(f.target.config_dir, 'tasks', REF)),
+        ...entries(join(f.target.config_dir, 'todos')),
+      ].sort(),
+    );
+  });
+
+  it('lists nothing through a linked tasks folder or task list, as the carry reads nothing there', () => {
+    const f = fixture();
+    const elsewhere = join(f.root, 'elsewhere');
+    mkdirSync(join(elsewhere, 'tasks', REF), { recursive: true });
+    writeFileSync(join(elsewhere, 'tasks', REF, '1.json'), 'foreign task');
+    linkDirectory(join(elsewhere, 'tasks'), join(f.source.config_dir, 'tasks'));
+    expect(perAccount(f.source)).toEqual([]);
+    mkdirSync(join(f.target.config_dir, 'tasks'));
+    linkDirectory(join(elsewhere, 'tasks', REF), join(f.target.config_dir, 'tasks', REF));
+    expect(perAccount(f.target)).toEqual([]);
   });
 });
 

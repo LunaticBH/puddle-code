@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Account } from '@puddle/shared';
 import type { ConversationShareHooks } from '../adapter.js';
+import { claudeTaskFiles } from './carry.js';
 
 /**
  * Shared conversation store for Claude Code (Workstream S). Agent-specific
@@ -31,6 +32,10 @@ import type { ConversationShareHooks } from '../adapter.js';
  *   (glob because Claude has historically suffixed an agent id) and do NOT
  *   travel with the conversation dir.
  *
+ * 2.1.303 keeps a session's task list in `<config>/tasks/<id>/` instead, also
+ * per account (read from the binary's strings, not run: see carry.ts).
+ * `sessionFiles` lists the files of that list a carry copies, and the todos.
+ *
  * DEFERRED to docs/acceptance/tier1-migration.md (Task 18): the full tier-1
  * flow end to end — adopt under account A, then `--resume` under account B via
  * B's mirror symlink with B's real credentials — needs two logged-in accounts
@@ -56,7 +61,8 @@ export const claudeConversationShare: ConversationShareHooks = {
   sessionFiles(ref: string, storeDir: string, account: Account) {
     const inStore = [join(storeDir, `${ref}.jsonl`)];
     const todosDir = join(account.config_dir, 'todos');
-    const perAccount: string[] = [];
+    // The task list 2.1.303 writes, as the carry copies it (carry.ts).
+    const perAccount = claudeTaskFiles(ref, account.config_dir);
     if (existsSync(todosDir)) {
       for (const file of readdirSync(todosDir)) {
         // `<uuid>.json` and any `<uuid>-<agent>.json` suffix variant.

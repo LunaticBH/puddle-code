@@ -152,6 +152,31 @@ function planTaskList(
   };
 }
 
+/**
+ * The session's own task files in one account, for `sessionFiles`: the
+ * regular files of its list that a carry copies, locks left out. Nothing is
+ * listed through a link or past the entry bound, where a carry reads nothing.
+ */
+export function claudeTaskFiles(ref: string, configDir: string): string[] {
+  const name = claudeTaskListName(ref);
+  if (name === '') return [];
+  const entries = folderEntries(configDir, ['tasks', name], MAX_LIST_ENTRIES);
+  if (entries === 'absent' || entries === 'skip') return [];
+  const list = join(configDir, 'tasks', name);
+  return entries
+    .filter((entry) => !entry.endsWith('.lock'))
+    .map((entry) => join(list, entry))
+    .filter(isRegularFile);
+}
+
+function isRegularFile(path: string): boolean {
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Removes the stale files and returns the undo that writes them back, unless replaced since. */
 function removeStale(stale: ListPlan['stale']): () => void {
   const removed: ListPlan['stale'] = [];
