@@ -1854,7 +1854,7 @@ In the WSL clone at `fcbc06fa` (typecheck, lint, build, the whole test run in fo
 - `login --status` printed `Error: not signed in; run 'cli_windows_x64.exe login' to sign in` and exited 1. None of these runs wrote anything to the scratch home.
 - Afterwards no `cli_windows_x64.exe` or language server process was running.
 - The earlier hands-on run of the same day (research notes, outside the repository) had found that state follows `USERPROFILE` only, `HOME` set elsewhere being ignored, that nothing went to `APPDATA` or `LOCALAPPDATA`, and that the log names `<home>\.gemini\antigravity\conversations`. The bundled docs name `~/.gemini/antigravity-cli/conversations/<id>.db`, `brain/<id>/` and `cache/last_conversations.json`.
-- Git for Windows 2.51.0 looks for its global config in `HOME`, then `HOMEDRIVE`+`HOMEPATH` when that is a folder, then `USERPROFILE`. Windows OpenSSH and Linux OpenSSH 9.6p1 find the home from the system (the profile, the password database), not from `HOME`.
+- Git for Windows 2.51.0 looks for its global config in `HOME`, then `HOMEDRIVE`+`HOMEPATH` when that is a folder, then `USERPROFILE`. Windows OpenSSH and Linux OpenSSH 9.6p1 find the home from the system (the profile, the password database), not from `HOME`. Corrected by the K23 review: no run had been recorded for Windows (the research said inferred). The run is now recorded under "K23 review fixes" (below), which also found that Git for Windows' own ssh follows `HOME`.
 
 **What was built.** Eight commits from `bccfbaeb` to `0965a502` and one documentation commit, `7de860ab`, each with a test that failed first wherever the behaviour can be tested.
 

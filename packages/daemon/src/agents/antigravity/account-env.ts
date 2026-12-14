@@ -33,10 +33,12 @@ export function antigravityHome(configDir: string): string {
  * before the move. On POSIX HOME itself moves, and `GIT_CONFIG_GLOBAL` names the
  * owner's global git config by path, never opening it. Git then reads that one
  * file where it would otherwise have read both `~/.gitconfig` and the XDG file,
- * so the second is lost when both exist. OpenSSH reads the home from the
- * password database, not HOME (observed with OpenSSH 9.6p1 on Linux and the
- * Windows OpenSSH client), so the owner's SSH keys and known hosts stay where
- * they are.
+ * so the second is lost when both exist. The owner's SSH keys and known hosts
+ * stay where they are (observed on 2026-12-13 with `ssh -G` and a scratch home
+ * holding a config for a made-up host): OpenSSH 9.6p1 on Linux ignores HOME,
+ * and Windows OpenSSH 9.5p2 ignores HOME and USERPROFILE, both taking the home
+ * from the system. Git for Windows' own ssh (OpenSSH 10.0p2) follows HOME,
+ * which Windows keeps, or pins as above. macOS was not run.
  *
  * `AGY_CLI_DISABLE_AUTO_UPDATE=true` keeps the CLI from replacing itself in the
  * middle of a session (read in the 1.5.30 help and docs). This is a decision the
