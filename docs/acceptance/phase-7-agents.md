@@ -179,7 +179,10 @@ while the subagent works (this needs `rootConversationId` on the subagent's
 events, which the 1.5.30 example does not show). Add a hook of your own to the
 same file and restart the daemon: it must still be there, and Puddle's must
 still run. Switch Puddle's hook off (`"enabled": false`): the next launch must
-report `native_sync: fallback` and capture its ref from snapshots again. Note
+report `native_sync: fallback` and capture its ref from snapshots again. With an
+agy older than 1.5.30, if one can be had, the hook may still run but must report
+nothing: the session's status follows the screen and its ref comes from the
+snapshot capture alone. Note
 how long each `PreInvocation` hook takes on Windows: a test run of the longer
 PowerShell form of the command took about one second per hook there.
 

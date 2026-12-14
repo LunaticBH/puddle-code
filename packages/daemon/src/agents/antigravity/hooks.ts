@@ -43,6 +43,13 @@ import { antigravityHome } from './account-env.js';
 /** The hook name Puddle owns in hooks.json. */
 export const ANTIGRAVITY_HOOK_NAME = 'puddle-lifecycle';
 
+/**
+ * The launch switch (K24 review): set only by a launch that verified the hooks
+ * (launch.ts), to that launch's signal nonce. Without it the helper reports
+ * nothing, whatever agy runs.
+ */
+export const ANTIGRAVITY_HOOKS_ENV = 'PUDDLE_ANTIGRAVITY_HOOKS';
+
 /** The helper's name: one the V1 dispatchers already allow. */
 const HELPER = 'puddle-signal.mjs';
 /** Seconds Antigravity waits for one handler before failing it open. */
@@ -65,6 +72,8 @@ export type AntigravityHookMode = (typeof EVENTS)[number][1];
  * session. Only `SessionStart` names a conversation for Puddle. `cwd` is the
  * agent's working directory, not the hook's (which is the folder holding
  * hooks.json), so a start that names neither it nor a workspace is not sent.
+ * Nothing is sent unless {@link ANTIGRAVITY_HOOKS_ENV} holds this launch's
+ * signal nonce (K24 review).
  */
 export const ANTIGRAVITY_SIGNAL_SOURCE = `// puddle Antigravity lifecycle signal (managed by puddled — safe to delete, reinstalled at boot)
 // An Antigravity hook: it always prints {} and exits 0, so it never blocks the agent.
@@ -76,6 +85,8 @@ setTimeout(() => {
 const mode = process.argv[2];
 const url = process.env.PUDDLE_AGENT_SIGNAL_URL;
 const nonce = process.env.PUDDLE_AGENT_SIGNAL_NONCE;
+// Only a launch that verified the hooks switches them on, for itself alone.
+const verified = !!nonce && process.env.${ANTIGRAVITY_HOOKS_ENV} === nonce;
 const events = { session_start: 'SessionStart', busy: 'PreInvocation', idle: 'Stop' };
 const ids = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
 const chunks = [];
@@ -93,7 +104,7 @@ try {
   chunks.length = 0;
 }
 const signal = (() => {
-  if (!url || !nonce || !Object.hasOwn(events, mode)) return null;
+  if (!url || !verified || !Object.hasOwn(events, mode)) return null;
   let input;
   try {
     input = JSON.parse(Buffer.concat(chunks).toString('utf8'));

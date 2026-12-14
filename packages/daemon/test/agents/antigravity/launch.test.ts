@@ -150,6 +150,8 @@ describe('Antigravity version gate (K23)', () => {
       expect(resource.binary).toBeUndefined();
       // K24: the hooks' payload is read from 1.5.30's docs, so an older agy keeps the fallback.
       expect(reportLifecycleUnavailable).toHaveBeenCalledOnce();
+      // K24 review: and its hooks, still in the account's file, act on nothing.
+      expect(resource.env?.['PUDDLE_ANTIGRAVITY_HOOKS']).toBeUndefined();
       // The account's home is there before agy starts.
       expect(existsSync(antigravityHome(configDir))).toBe(true);
       await resource.dispose();
@@ -164,6 +166,9 @@ describe('Antigravity version gate (K23)', () => {
       expect(resource.args).toEqual(['--model', 'm']);
       expect(resource.binary).toBeUndefined();
       expect(reportLifecycleUnavailable).not.toHaveBeenCalled();
+      // K24 review: only the launch that verified them lets its hooks report,
+      // bound to its own signal nonce.
+      expect(resource.env).toEqual({ PUDDLE_ANTIGRAVITY_HOOKS: 'n' });
       // An account made before K24 gets its hooks at its first launch.
       expect(ensureAntigravityHooks(configDir)).toBe(true);
       await resource.dispose();
@@ -178,6 +183,7 @@ describe('Antigravity version gate (K23)', () => {
     const resource = await antigravity.prepareLifecycleLaunch!(ctx);
     expect(resource.args).toEqual(['--model', 'm']);
     expect(reportLifecycleUnavailable).toHaveBeenCalledOnce();
+    expect(resource.env?.['PUDDLE_ANTIGRAVITY_HOOKS']).toBeUndefined();
     expect(readFileSync(file, 'utf8')).toBe('{ "owner": ');
     await resource.dispose();
   });

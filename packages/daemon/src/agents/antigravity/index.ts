@@ -88,6 +88,8 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  * - **Native sync** (launch.ts, K24): `full` only when agy is 1.5.30 or newer
  *   and Puddle's hook is in place and on. Anything less runs with
  *   `native_sync: fallback`, and the conversation is captured from snapshots.
+ *   The hook reports only for a launch that verified it (K24 review), so the
+ *   capture is then the one writer.
  * - **Status**: no screen patterns, since no screen text has been seen. With
  *   the hooks the status follows them. Without them it shows running while
  *   output flows.

@@ -5,7 +5,7 @@ import { AgentLaunchError } from '../launch-error.js';
 import { versionAtLeast } from '../lifecycle-version.js';
 import type { CliVersion } from '../version-cache.js';
 import { antigravityAccountEnv, ensureAntigravityHome } from './account-env.js';
-import { ensureAntigravityHooks } from './hooks.js';
+import { ANTIGRAVITY_HOOKS_ENV, ensureAntigravityHooks } from './hooks.js';
 import { antigravityVersion, antigravityVersionRefusal } from './login.js';
 
 /**
@@ -49,6 +49,13 @@ export const ANTIGRAVITY_LAUNCH_OPTIONS: AgentLaunchOptions = {
  * first). Anything less reports native synchronisation unavailable
  * (`native_sync: fallback`), and the conversation is then captured from
  * snapshots as K23 does.
+ *
+ * K24 review: the hook stays in the account's file whatever this launch
+ * found, so only a launch that verified it lets it report. Such a launch sets
+ * {@link ANTIGRAVITY_HOOKS_ENV} to its own signal nonce, and the helper sends
+ * nothing without that match. An older agy that runs the hook anyway, a
+ * headless turn and an agy that inherited another launch's switch report
+ * nothing, so the snapshot capture is the one writer of their conversation.
  */
 export async function prepareAntigravityLaunch(
   context: LifecycleLaunchContext,
@@ -57,8 +64,15 @@ export async function prepareAntigravityLaunch(
   const hooks =
     versionAtLeast(version, ANTIGRAVITY_HOOKS_VERSION) &&
     ensureAntigravityHooks(context.account.config_dir);
-  if (!hooks) context.reportLifecycleUnavailable?.();
-  return { args: context.args, dispose() {} };
+  if (!hooks) {
+    context.reportLifecycleUnavailable?.();
+    return { args: context.args, dispose() {} };
+  }
+  return {
+    args: context.args,
+    env: { [ANTIGRAVITY_HOOKS_ENV]: context.signalNonce },
+    dispose() {},
+  };
 }
 
 /**

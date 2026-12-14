@@ -264,8 +264,44 @@ describe('Antigravity lifecycle hooks in a runtime (K24)', () => {
     expect(puddleRuns(runs)[0]!.timedOut).toBe(false);
   });
 
-  it('claims no native synchronisation for an agy older than 1.5.30', async () => {
+  it('claims no native synchronisation for an agy older than 1.5.30, and its hooks report nothing', async () => {
     const o = await owner('1.5.29');
     expect(o.agent.state().native_sync).toBe('fallback');
+    // K24 review: the account's file still holds Puddle's hook, and an older
+    // agy may run it, but only a launch that verified the hooks lets them
+    // report. Otherwise the daemon's snapshot capture and the hook would both
+    // name the conversation.
+    const id = conversation();
+    const runs = await o.play([
+      { event: 'SessionStart', conversationId: id },
+      { event: 'PreInvocation', conversationId: id },
+      { event: 'Stop', conversationId: id },
+    ]);
+    expect(puddleRuns(runs)).toHaveLength(3);
+    for (const run of puddleRuns(runs)) {
+      expect(run).toMatchObject({ code: 0, timedOut: false });
+      expect(JSON.parse(run.stdout)).toEqual({});
+    }
+    expect(o.lifecycle).not.toHaveBeenCalled();
+    expect(o.agent.state().status).toBe('starting');
+  });
+
+  it("reports nothing from a hook whose launch switch is not this launch's", async () => {
+    const o = await owner();
+    expect(o.command.env['PUDDLE_ANTIGRAVITY_HOOKS']).toBe(
+      o.command.env['PUDDLE_AGENT_SIGNAL_NONCE'],
+    );
+    const id = conversation();
+    for (const value of ['1', 'another launch']) {
+      await o.play(
+        [
+          { event: 'SessionStart', conversationId: id },
+          { event: 'Stop', conversationId: id },
+        ],
+        { PUDDLE_ANTIGRAVITY_HOOKS: value },
+      );
+    }
+    expect(o.lifecycle).not.toHaveBeenCalled();
+    expect(o.agent.state().status).toBe('starting');
   });
 });
