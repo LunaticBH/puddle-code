@@ -14,6 +14,7 @@ import {
 } from './rollout.js';
 import { codexThread, codexThreadIndex, threadTitle } from './threads.js';
 import { prepareCodexLaunch } from './launch.js';
+import { CODEX_LOGIN_FOLDER, codexLoginHint } from './login.js';
 import { lastJsonlOutput } from '../notification-output.js';
 
 const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
@@ -122,8 +123,10 @@ export const codex: AgentAdapter = {
     // Phase 7 acceptance run.
     return [];
   },
-  loginHint:
-    'Pick a sign-in method on Codex’s own screen. A first sign-in closes this window by itself. Otherwise press Ctrl+C twice to close the agent and finish.',
+  // K25: in an empty folder of the account's, and on Windows the hint names the
+  // sandbox prompt Codex may show after sign-in, which Puddle never answers (login.ts).
+  loginFolder: CODEX_LOGIN_FOLDER,
+  loginHint: codexLoginHint(process.platform),
 
   loginEvidence(account) {
     // Metadata only (K21): the login watch never opens it. CODEX_HOME holds

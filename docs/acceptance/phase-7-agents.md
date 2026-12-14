@@ -204,6 +204,18 @@ events as the adapter reads them, the `result` must say `SUCCESS` with exit 0,
 and a second run with `--conversation <id>` must report the same id. Try an
 unknown id too, and a run that needs a tool approval.
 
+**codex login (0.177.4, K25):** sign in through Settings, Accounts. The login
+terminal must run in `<account>/puddle-login`: Codex's folder-trust question, if
+it asks one, must name that folder, and `config.toml` in the account may then
+list it under `[projects]`, never Puddle's home. On Windows, after a first
+sign-in, Codex may show its sandbox setup prompt (Set up default sandbox, which
+needs Administrator, Use non-admin sandbox, or Quit). Puddle must not answer it:
+nothing may be typed into the terminal by Puddle and no Windows permission prompt
+may appear unless you choose the default option yourself. Choose Quit: the login
+must end and the account must read signed in, noticed by the login watch (K21)
+with the login in the new folder. The Windows login hint must name the prompt,
+and the hint on Linux and macOS must not.
+
 **gemini-cli specifically (0.73.0, K22):** sign in two Gemini accounts with two
 different API keys. Each key must land in its own account's
 `.gemini/gemini-credentials.json`, nothing may be added to the system keychain or

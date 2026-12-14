@@ -47,6 +47,7 @@ packages/daemon/test/agents/codex/lifecycle/control-budget.test.ts
 packages/daemon/test/agents/codex/lifecycle/messages.test.ts
 packages/daemon/test/agents/codex/lifecycle/native-observation.test.ts
 packages/daemon/test/agents/codex/lifecycle/signals.test.ts
+packages/daemon/test/agents/codex/login.test.ts
 packages/daemon/test/agents/codex/native-turns.test.ts
 packages/daemon/test/agents/codex/threads-contention.test.ts
 packages/daemon/test/agents/codex/windows-identity.test.ts

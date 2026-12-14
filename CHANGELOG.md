@@ -267,6 +267,7 @@ Past releases: see docs/changelogs/.
 - Start a Gemini CLI session again under its own id when Gemini saved no chat for it, after a launch that failed or was quit before Gemini saved anything or after the chat was deleted, instead of asking Gemini on every Resume to resume a chat it cannot find. A notice says a new conversation started, and the event records `reason: "absent"`.
 - Run a Gemini CLI 0.73.0 session in a folder Gemini does not trust yet as an ordinary terminal with conversation switching not synchronised, and refuse a headless one before its first turn, instead of claiming hooks that Gemini does not load there. The next Resume after you trust the folder synchronises again. Puddle never trusts a folder for you.
 - Recognise a Gemini CLI 0.73.0 started in a terminal session, whose npm package now starts `bundle/gemini.js`, so its tab shows the Gemini icon.
+- Run a Codex login in an empty folder Puddle makes inside the account (`puddle-login`) instead of Puddle's home, so a folder-trust choice Codex records during sign-in names that folder. On Windows the login hint also says that Codex may ask to set up its sandbox after you sign in, that its default option needs Administrator and shows a Windows permission prompt, and that Quit finishes the sign-in. Puddle never answers that prompt and never runs `codex sandbox setup`.
 
 ### Runtime
 
