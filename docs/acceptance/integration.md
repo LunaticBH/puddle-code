@@ -2115,7 +2115,7 @@ Failing first, all on Windows before the code existed: the bridge test failed 9 
 - (h) No credential, `auth.json`, owner `.codex` or test account folder was opened. The real binary ran only as above.
 - (i), (j) The runs are below as they ran, and no signed-in Codex has run the fix.
 
-**Review fixes.** None yet. No independent review of K25 has run.
+**Review fixes.** The independent review's three findings are under "K25 review fixes" below. Decision 4 here is brought up to date with them.
 
 **Deviations** (2026-12-13, against the brief).
 
@@ -2159,6 +2159,47 @@ Failing first, all on Windows before the code existed: the bridge test failed 9 
 - The login in `puddle-login` was not run with a real Codex, so Codex's trust question there, the sandbox prompt after it and the login watch noticing the sign-in from the new folder were not seen.
 - The spelling of the observed `codex.exe` title is unknown, so the new rule was checked only against the spellings in the test.
 - Codex on Linux and macOS did not run.
+
+### K25 review fixes
+
+An independent review of K25 (`fd838aa1` to `5566dbdc`) reported three findings. On 2026-12-14 each was checked against the code. All three hold and none was rejected, so no deviation was recorded. Each fix is a new commit on `5566dbdc`, with a test that failed before it. Nothing was rewritten.
+
+**Findings.**
+
+1. (medium) In the lifecycle bridge's upstream handler, `refused` was set for each pass of `forward`. When a pass refused a reply and then waited for capacity (the signal admission or the forward budget), the receiver flow retried it. The retry started with `refused` false and forwarded the original bytes, so the refused result reached the TUI as well as the release. Real. Fixed in `a3c483a7`: the flag now lives with the inspection, beside `observed`, so a retry rebuilds the body from the replaced list. The new bridge test sends one batched frame with the refused reply and a second thread's start, denies that start's `session_start` admission until the release has gone, then lets it through, for skip on and skip off. It checks that the refused resume reaches the TUI once, as an error with no result, that the release goes once, and that only the second thread is recorded. Failing first on Windows: both cases failed, 2 failed and 15 passed, with "expected { …(3) } to be undefined" (the original result reached the TUI). Then 17 passed on Windows, and 21 on Linux with `native-observation`.
+2. (medium) The skip-off refusal told the owner to allow skip-permissions for the account and profile. A session's skip-permissions is fixed when it is created (a session `PATCH` takes only a title), so that advice can never make a skip-off session resume. Real. Fixed in `bf63842c`. The message now says Puddle cannot open the conversation with the prompts back on, and to open it with `/resume` in a session that has skip-permissions on, or directly in Codex. Decision 4 above now says that a fresh skip-off `thread/start` is not checked while a resume is, which placements meet the refusal, and what is not built. The downgrade message keeps its advice, which holds for a real downgrade. Failing first on Windows: the unit test failed 2 and passed 16 (the old text did not say "this session has skip-permissions off" and named the opt-in). Two bridge assertions that matched the old wording then failed, 2 failed and 33 passed in the two Codex files. They now match the new wording and still check the refusal. Then 35 passed on Windows and Linux.
+3. (low) The migration dialog said prompts return, but a switch by hand to a Codex 0.154+ account that would turn skip-permissions off is refused with 409 `skip_downgrade_unsupported`, and Move session stayed offered. Real. Fixed in `8856cde7`, with protocol 28.76. `GET /api/agents` marks an agent whose host checks such a switch with `skip_downgrade_check: true`, set when its adapter has `promptsRestoreRefusal`. The migration preflight, asked with `permissions=1`, answers `skip_downgrade_refused` from the same hook that refuses the launch. It reads the opt-in gate again after the hook's await, and answers nothing for an account that is not a switch target. A request without `permissions=1` gets the reply it got before, so a strict older client is safe. For a checked agent the dialog waits for that answer, with an empty line and Move session disabled, then says the switch is refused and keeps Move session disabled. An agent the host does not check, such as Claude Code, keeps K12's prompts warning from the first frame. SPEC §11.4 now says the dialog names which of the two happens. Failing first on Windows: the shared tests failed 3 and passed 46 (the protocol was 28.75 and the new fields were stripped), the daemon route tests failed 6 and passed 6 (no flag on the agent list, no answer in the preflight, `permissions=true` not refused) and the line test failed 3 and passed 8. Then 49, 19 (with the folder-trust route test) and 15 passed.
+
+**Corrections to the K25 record.**
+
+- "What was built" says no wire shape changed. Since `8856cde7` the protocol is 28.76.
+- Decision 4 was rewritten in `bf63842c`, as finding 2 says.
+
+**Decisions** the owner can overrule.
+
+1. The flag on the agent list comes from the adapter having the hook, not from the installed version. The answer for one account comes only from the preflight.
+2. The preflight answers only a request with `permissions=1`, which the dialog sends only to a 28.76 host.
+3. The dialog reads the agent list from the cache (`useAgents({ cached: true })`), so opening it adds no request when the list is held. Until the list is read, any agent on a 28.76 host waits for the preflight.
+4. On a 28.76 host the permission line keeps room for two lines, so the dialog never changes height when the answer arrives. The K12 Claude Code case grew from 422 to 442 px for this.
+5. Move session is disabled when the switch is refused, rather than offered and then refused by the daemon. The daemon still refuses it, so an older client is no less safe.
+6. A preflight that fails leaves the line saying it could not check. Move session then follows the review's own rule, and the daemon still refuses the switch.
+
+**Runs.**
+
+- Windows: at `a3c483a7` prettier and eslint on the changed files and `pnpm typecheck` exit 0. At `8856cde7` `pnpm lint` exit 0 (windowsHide 101 test calls in 51 files, gate lists daemon 466, cli 73, connector 11, cli e2e 4, tokens pass) and `pnpm typecheck` exit 0.
+- Windows tests, one command at a time. At `a3c483a7` the bridge permissions test, 17 passed. At `bf63842c` the two Codex permission files, 35 passed. For `8856cde7`: the 12 migration files that import `sessions/service.ts`, 235 passed in 208 s, the slowest batch. The nine `test/http` files that import it or a changed route: 90 passed and 4 skipped, and 5 failed in `session-transcript-route` and `session-transcript-subagent`. Those two are off the gate list and fail here before any changed code runs, for the directory symlink their fixture needs (see K17). Nine more gate importers of `sessions/service.ts` (`ports`, `push-notifications`, `ws-gateway-output`, `exit-notices`, `native-background`, `native-creation`, `unstarted-resume`, `gateway-transcript`, `owner-input`): 89 passed. The 19 Codex gate files (`agents/codex*`, `runtime/execution/codex*`, `runtime/lifecycle/launcher`): 159 passed and 7 skipped. `@puddle/shared`: 679 passed and 17 skipped. Web, not on a gate list: the five files under `test/workspace/sessions/migration`, 53 passed. None needed a second run.
+- Linux: at `a3c483a7` the bridge permissions test and `native-observation`, 21 passed. At `bf63842c` the two Codex permission files, 35 passed. At `8856cde7` typecheck and lint exit 0. The 21 migration and `test/http` files, 328 passed and 6 skipped. The nine other gate importers named above with `notification-limit`, `pre-launch` and the two Codex permission files, 149 passed and 1 skipped. The 19 Codex gate files with the two opt-in files, 163 passed and 10 skipped. `@puddle/shared`, 631 passed and 65 skipped. The web migration files, 53 passed.
+- Browser, headless in WSL at `8856cde7`: `migration-preflight.mjs` passed (K12 line 442.125 then 442.125 px, refused switch 384.9375 then 384.9375 px), and so did `migration-folder-trust.mjs`. An earlier run of `migration-preflight.mjs` failed at its K12 step, reading prompts where unknown was expected, because the WSL clone's shared `dist` was still 28.75. The Linux typecheck rebuilt it, and the check then passed. The kept checks `perf-dialogs.mjs`, `perf-focus.mjs` and `shutdown.mjs` passed. `perf-popups.mjs` ran last and passed, medians in ms (mount, settle, inner, frames, worst): Settings 77, 106, 157, 16, 33. New agent 35, 102, 0, 17, 17. Layouts 16, 96, 146, 17, 17. Host menu 22, 96, 0, 17, 17.
+- The screenshots `migrate-permissions-refused-light.png` and `-dark.png` show the refused line in the warning colour over two lines, with Move session greyed out.
+- One test file joined the Windows daemon gate list, which now holds 466. The posix-invariance snapshot is untouched. The real Codex did not run.
+- After the browser checks `wsl-leak-clean2.sh 300` asked nothing to stop and found no node process in WSL. On Windows no node, PowerShell, cmd, conhost or Puddle helper process naming these runs' temporary folders or the worktree was left.
+
+**Not tested.**
+
+- No signed-in Codex has run these fixes. The retried refusal was seen only with a denied admission in the test, and how Codex 0.177.4's TUI shows the refusal and the new message was not seen.
+- The migration dialog was checked only against the UI preview's fixtures, not against a daemon with two real Codex accounts.
+- The four tests of `permissionDowngrade` were written after the code and passed at once.
+- An older 28.75 client against a 28.76 host was checked only by the route test (no field without `permissions=1`) and the shared schema tests, not with a built older frontend.
 
 ## Not tested
 
