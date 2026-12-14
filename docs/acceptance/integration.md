@@ -1984,7 +1984,7 @@ Existing tests whose expectations changed with the behaviour, none weakened: `ws
 - `--disable-slash-commands` was added after reading the help, so a programme prompt that starts with `/` stays a prompt.
 - The phase-7 script's hook checks had split K23's keyring note from its paragraph. Moved back in `dc68b6d0`.
 
-**Decisions** the owner can overrule.
+**Decisions** the owner can overrule. Decisions 5, 8, 9 and 10 changed with the review fixes below.
 
 1. Puddle's hook is `puddle-lifecycle` in the account's hooks.json. The helper and dispatcher sit in the config dir, outside anything agy reads, beside the moved home.
 2. The owner's `enabled: false` on Puddle's hook is kept, and the session then runs with fallback sync.
@@ -2024,6 +2024,56 @@ Existing tests whose expectations changed with the behaviour, none weakened: `ws
 - A headless turn also fires the account's hooks. Their `session_start` and status signals beside the structured binding were not tried.
 - Antigravity's own app, IDE and plugins writing to the same hooks.json were not tried.
 - agy was not run on macOS or Linux, so the POSIX hook command (`sh -c`, the shell dispatcher) ran only against the fake.
+
+### K24 review fixes
+
+An independent review of K24 (`c5de08bb` to `f11bc2f4`) reported six findings. On 2026-12-13 each was checked against the code. All six hold and none was rejected, so no deviation was recorded. Finding 3 is fixed in part, as it says below. Each fix is a new commit on `f11bc2f4`, with a test that failed before it wherever the behaviour can be tested. Nothing was rewritten.
+
+**Findings.**
+
+1. (medium) One agy process can run more than one top-level conversation (the bundled conversations skill starts one, and a subagent may name no root), and each fires Puddle's hook with this launch's signal address. Another conversation's `SessionStart` rebound the session, and its `PreInvocation` and `Stop` drove the status. Real. Fixed in `c99875e0`. The pinned helper keeps the runtime's record in `antigravity-conversation.json` in the owner's private `hook-state/` folder (`PUDDLE_AGENT_TURN_STATE_DIR`): the bound conversation, and the one whose turn runs. `PreInvocation` and `Stop` of any other conversation are dropped. Another conversation's `SessionStart` rebinds only while no turn runs, which is how a clear or an in-agent resume looks, and is dropped mid-turn. A resumed launch seeds the record with its conversation, and a launch whose seed cannot be written runs without its hooks. The record is replaced whole by a rename, retried briefly where Windows refuses to replace a file another hook is reading. Failing first on Linux: 2 failed and 8 passed in the lifecycle test ("expected [ …(2) ] to deeply equal [ Array(1) ]" and "expected 'running' to be 'starting'"). Then 51 passed on Linux (lifecycle, launch, hooks) and 83 on Windows (with headless). The two launch tests for the seed were written after the fix and passed at once.
+2. (medium) Full native sync was decided from the hook file alone, and the live snapshot capture then stood aside for good, so a hook that never fired left the placement without a ref for the whole session. Real. Fixed in `a84bcda0`. The capture is now a delayed fallback. While a natively synchronised session's launch window is open nothing captures (`SessionRefs.inLaunchWindow`), and the window looks only at its last step, once 10 seconds have passed with no ref. After that, typed lines and status changes capture as they do for a fallback session while the ref is empty. Failing first on Linux: 3 failed and 32 passed in 2 files (the ref stayed null after the window and after a typed line, and `inLaunchWindow` did not exist). With the window guard switched off for one run (restored before the commit), the test of a typed line inside the window failed. Then 35 passed.
+3. (medium) Each hook ran `cmd`, the Node dispatcher and a second Node for the helper and its report, on the agent's critical path before every model call. Real. Fixed in part in `cbe56877`. On Windows Antigravity's handlers now name their own dispatcher, `puddle-agy-hooks-v1.mjs`. It selects exactly as V1 does, failing rather than falling back, and allows only Antigravity's helper. When the Node running it is the pinned Node (the same file once links are resolved, compared without case on Windows), it imports the helper with the argv a direct start gives, so one Node starts instead of two. Any other Node is spawned as V1 does. POSIX keeps V1's `/bin/sh` line, which already starts one Node, and a test checks that line is unchanged. The encoded PowerShell form stays for a Node or account path that is not plain (Decision 4 below). Failing first on Linux: 6 failed and 13 passed in the hooks test (the dispatcher did not exist). With the in-process branch switched off for one run (restored), the two process checks failed. Then 89 passed on Windows and Linux (hooks, lifecycle, launch, headless). Timings are under "Runs".
+4. (low) The hook stayed installed for every agy version, so on 1.5.28 and 1.5.29 it bound conversations and drove status while the session reported fallback and the snapshot capture also ran. Real. Fixed in `e2531f42`. Only a launch that verified the hooks sets `PUDDLE_ANTIGRAVITY_HOOKS` to its own signal nonce, and the helper sends nothing without that match. An older agy, a headless turn and an agy that inherited another launch's value report nothing. Failing first on Linux: 5 failed and 31 passed (launch and lifecycle). Then 79 passed on Linux and Windows (lifecycle, launch, hooks, headless).
+5. (low) The CHANGELOG said a removed hook keeps fallback, but Puddle puts a deleted hook back before the next launch. Real. Fixed in `e2531f42`. The line now names `"enabled": false`, an older agy and an unreadable `hooks.json`, and says a deleted hook is put back. Documentation only, so no failing test.
+6. (low) Two assertions could not fail: the hooks test checked a project folder nothing was given, and the lifecycle test's marker helper used `require` in an `.mjs` file, so it could never have written its marker. Real. Fixed in `9a6e9632`. The hooks test drops its unused folder, the lifecycle test checks that its own workspace stays empty after the hooks ran, and the marker helper is an ES module. With the dispatcher made to fall back to the account helper for one run (restored), the marker check failed with "expected true to be false". Then 20 passed on Windows and Linux (lifecycle, hooks).
+
+Existing tests whose expectations changed with the behaviour, none weakened: in `sessions/snapshot-launch.test.ts` the K24 case that expected no capture at all under full sync became four cases (nothing during the window, a capture at its end, a capture after a typed line once it has passed, nothing once a hook named the conversation). `hooks.test.ts` expects Antigravity's dispatcher instead of V1's two files on Windows. The old-version lifecycle case now expects its hooks to report nothing.
+
+**Corrections to the K24 record.** These no longer hold as written above.
+
+- Decision 5: on Windows a hook now starts `cmd` and one Node. The measured times are under "Runs" below.
+- Decision 8: a subagent's events without `rootConversationId` drive nothing while the parent's turn runs, and its `SessionStart` is dropped then. One that starts while no turn runs still takes the session.
+- Decision 9: only the hook of a launch that verified it reports. A hook removed during a session still leaves it reported full until its next launch.
+- Decision 10: the live capture no longer stands aside for the whole session (Decision 5 below).
+- Own review (a) and (c) cited the two checks of finding 6, which could not fail then. (f) and (i) describe V1's Windows chain, now replaced by Antigravity's dispatcher.
+
+**Decisions** the owner can overrule.
+
+1. The helper's record lives in the owner's private `hook-state/` folder, never in the account. A conversation's turn runs from its `PreInvocation` to its `Stop`. Before any `SessionStart`, the conversation at work counts as bound for status.
+2. A conversation agy starts while no turn runs cannot be told apart from `/clear`, so it takes the session. If agy did not fire `SessionStart` on `/clear`, the new conversation's status would be dropped until the next launch. The docs say it fires once per new conversation.
+3. A resumed launch whose record cannot be seeded runs with fallback sync, as a hook that cannot be checked does.
+4. The encoded PowerShell form stays on Windows for a Node or account path that is not plain, for example one holding a space. How agy hands `cmd /c` its command has not been seen: if it quotes the way Go's argument escaping does, a quoted form would break, and the encoded form needs no quotes. An installed Puddle names `<home>\bin\current\bin\node.exe`, which is plain unless the user folder's name is not, so the owner's machine uses the plain form.
+5. The delayed capture: a natively synchronised session's launch window looks only at its end, 10 seconds after the launch. Typed lines and status changes during the window wait for it, and capture afterwards while the ref is empty. A known risk remains: if the owner loses the first `SessionStart` (a report waits at most 1.5 seconds), the capture binds that conversation, and a later hook names another one in the same segment, the reconciler refuses that event ("Native conversation changed without a segment boundary"), and the runtime's later events are not committed.
+6. Windows accounts set up by K24 before these fixes keep V1's two dispatcher files in their config dir. Nothing names them now, and they are not removed.
+
+**Runs.**
+
+- Windows at `a84bcda0`: `pnpm typecheck` exit 0 and `pnpm lint` exit 0 (windowsHide 101 test calls in 51 files, gate lists daemon 461, cli 73, connector 11, cli e2e 4, tokens pass).
+- Windows tests, one command at a time. At `9a6e9632` lifecycle and hooks: 20 passed. At `e2531f42` lifecycle, launch, hooks and headless: 79 passed. At `c99875e0` the same four: 83 passed. At `cbe56877` the same four: 89 passed. At `a84bcda0`: nine session files (both session-refs tests, snapshot-launch, snapshot-capture, native-creation, native-background, pre-launch, unstarted-resume, session-service), 136 passed and 2 skipped (the existing POSIX-only cases in `session-service`). Seven more importers of `sessions/service.ts` (owner-input, exit-notices, notification-limit, runtime-provider, launch-options, launch-options-fallback, switch-watch): 58 passed. The other Antigravity and agent files (conversations, isolation, login, unsupported, windows-recognition, agent-capabilities, launcher, scripted-providers): 81 passed and 8 skipped (existing platform skips). The eight other gate files that import `sessions/service.ts`: 162 passed.
+- Linux: typecheck and lint exit 0 at `a84bcda0`. The same files, plus the three importers of `sessions/service.ts` off the Windows gate list (`http/session-prompt-answer-route`, `http/session-transcript-route`, `http/session-transcript-subagent`): the four Antigravity files 89 passed at `cbe56877`, then at `a84bcda0` 138, 58, 87 with 2 skipped, and 187.
+- Hook timing (finding 3), Windows, with a temporary test that was not committed: `cmd.exe /c` started the command as the fake agy does, in the account folder, with a `PreInvocation` payload, a local signal server answering 204 and the pinned helper. Three warm-up runs, then the median of ten. Plain form (Node hard-linked into a temporary folder whose path is plain): V1 581 ms (542 to 628), Antigravity's dispatcher 417 ms (370 to 460). Encoded form (Node in `C:\Program Files`): V1 1,110 ms (1,062 to 1,168), Antigravity's dispatcher 955 ms (874 to 988). On the same machine a bare Node start took a median of 204 ms and one with a `fetch` to a local server 299 ms, so most of what remains is one Node start and its report.
+- No shared, web or CLI file changed, so those were not rerun, and no wire shape changed. No test file was added, so the Windows gate list is unchanged. The posix-invariance snapshot is untouched.
+- The real agy did not run. The tests use the fake agy.
+- After the last check `wsl-leak-clean2.sh 300` asked nothing to stop and found no node process in WSL. On Windows no node, PowerShell, cmd, conhost or Puddle helper process naming these runs' temporary folders was left, and no temporary folder of theirs remained.
+
+**Not tested.**
+
+- No live hook payload has been seen still: that agy fires `SessionStart` on `/clear`, that a conversation the conversations skill starts fires the hooks with this launch's environment, and whether `SessionStart` comes at the launch or at the first prompt.
+- Hook timing was measured with test processes only. Whether agy's `cmd /c` runs the encoded form as the fake runs it was not seen.
+- Antigravity's dispatcher ran only in tests on Windows and Linux, never under a real agy.
+- The known risk of Decision 5 was not reproduced: it needs a lost report.
+- A Windows account set up before these fixes was not upgraded by hand.
 
 ## Not tested
 
