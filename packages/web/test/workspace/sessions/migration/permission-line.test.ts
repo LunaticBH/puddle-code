@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { permissionLine } from '../../../../src/features/workspace/sessions/migration/permission-line';
+import {
+  permissionDowngrade,
+  permissionLine,
+  skipDowngradeSupported,
+} from '../../../../src/features/workspace/sessions/migration/permission-line';
 
 /**
  * The Continue on dialog's permission line (K12): whether a session that runs
@@ -43,6 +47,60 @@ describe('the permission line of the Continue on dialog', () => {
     expect(permissionLine({ ...skips, allowed: null })).toEqual({ state: 'unknown', text: '' });
   });
 
+  // K25 review (28.76): for an agent whose host checks the downgrade, the line
+  // waits for the preflight before it says prompts return, and says when the
+  // host would refuse the switch instead.
+  describe('for an agent whose host checks the downgrade', () => {
+    const asks = { ...skips, targetOptedIn: false };
+    const closed = { ...skips, allowed: false };
+
+    it('stays unknown until the preflight answers, rather than promise prompts', () => {
+      expect(permissionLine({ ...asks, downgrade: { refused: null } })).toEqual({
+        state: 'unknown',
+        text: '',
+      });
+      expect(permissionLine({ ...closed, downgrade: { refused: null } })).toEqual({
+        state: 'unknown',
+        text: '',
+      });
+    });
+
+    it('says the switch is refused when the host would refuse it', () => {
+      expect(permissionLine({ ...asks, downgrade: { refused: true } })).toEqual({
+        state: 'refused',
+        text: 'Switching is refused, since personal does not skip permission prompts and this agent would keep running the conversation without them.',
+      });
+      expect(permissionLine({ ...closed, downgrade: { refused: true } })).toEqual({
+        state: 'refused',
+        text: 'Switching is refused, since this profile no longer allows skipping permission prompts and this agent would keep running the conversation without them.',
+      });
+    });
+
+    it('says prompts return when the host would put them back', () => {
+      expect(permissionLine({ ...asks, downgrade: { refused: false } })).toEqual(
+        permissionLine(asks),
+      );
+      expect(permissionLine({ ...closed, downgrade: { refused: false } })).toEqual(
+        permissionLine(closed),
+      );
+    });
+
+    it('says it could not check when the preflight failed', () => {
+      expect(permissionLine({ ...asks, downgrade: { refused: null, unread: true } })).toEqual({
+        state: 'unchecked',
+        text: 'Could not check whether permission prompts return on personal.',
+      });
+    });
+
+    it('changes nothing when prompts would not return', () => {
+      for (const refused of [null, true, false])
+        expect(permissionLine({ ...skips, downgrade: { refused } })).toEqual(permissionLine(skips));
+      expect(
+        permissionLine({ ...skips, sessionSkips: false, downgrade: { refused: true } }),
+      ).toBeNull();
+    });
+  });
+
   it('says it could not check when the gate cannot be read', () => {
     // K12 review: a failed settings read must not leave the row empty for good.
     expect(permissionLine({ ...skips, allowed: null, unread: true })).toEqual({
@@ -56,5 +114,48 @@ describe('the permission line of the Continue on dialog', () => {
         text: 'Permission prompts return on personal, which does not skip them.',
       },
     );
+  });
+});
+
+/**
+ * K25 review (28.76): which sessions' lines wait for the preflight's answer.
+ * Only an agent the agent list marks, or one it does not name yet, on a host
+ * that checks the switch.
+ */
+describe('what the permission line knows of a refused switch', () => {
+  const agents = [{ id: 'claude-code' }, { id: 'codex', skip_downgrade_check: true as const }];
+  const base = { supported: true, agents, agent: 'codex', review: undefined, failed: false };
+
+  it('needs a host from 28.76', () => {
+    expect(skipDowngradeSupported({ major: 28, minor: 75 })).toBe(false);
+    expect(skipDowngradeSupported({ major: 28, minor: 76 })).toBe(true);
+    expect(skipDowngradeSupported(undefined)).toBe(false);
+    expect(permissionDowngrade({ ...base, supported: false })).toBeUndefined();
+  });
+
+  it('leaves an agent the host does not check to say prompts return at once', () => {
+    expect(permissionDowngrade({ ...base, agent: 'claude-code' })).toBeUndefined();
+    expect(permissionDowngrade({ ...base, agent: 'gemini-cli' })).toBeUndefined();
+  });
+
+  it('waits for the review of a checked agent, or of any agent while the list is unread', () => {
+    expect(permissionDowngrade(base)).toEqual({ refused: null });
+    expect(permissionDowngrade({ ...base, agents: undefined, agent: 'claude-code' })).toEqual({
+      refused: null,
+    });
+    expect(permissionDowngrade({ ...base, failed: true })).toEqual({
+      refused: null,
+      unread: true,
+    });
+  });
+
+  it('takes the review’s answer, and reads a review without it as not refused', () => {
+    expect(permissionDowngrade({ ...base, review: { skip_downgrade_refused: true } })).toEqual({
+      refused: true,
+    });
+    expect(permissionDowngrade({ ...base, review: { skip_downgrade_refused: false } })).toEqual({
+      refused: false,
+    });
+    expect(permissionDowngrade({ ...base, review: {} })).toEqual({ refused: false });
   });
 });

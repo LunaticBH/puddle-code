@@ -103,6 +103,24 @@ describe('migration preflight schemas', () => {
     expect(() => migrationPreflightQuerySchema.parse({ account_id: '1.5' })).toThrow();
   });
 
+  it('carries the optional refused downgrade of 28.76, asked for with permissions=1', () => {
+    const base = { busy: false, processes: [], omitted: 0, reason: null, fingerprint };
+    for (const skip_downgrade_refused of [true, false])
+      expect(migrationPreflightSchema.parse({ ...base, skip_downgrade_refused })).toEqual({
+        ...base,
+        skip_downgrade_refused,
+      });
+    expect(migrationPreflightSchema.parse(base)).toEqual(base);
+    expect(() =>
+      migrationPreflightSchema.parse({ ...base, skip_downgrade_refused: 'yes' }),
+    ).toThrow();
+    expect(migrationPreflightQuerySchema.parse({ account_id: '7', permissions: '1' })).toEqual({
+      account_id: 7,
+      permissions: '1',
+    });
+    expect(() => migrationPreflightQuerySchema.parse({ permissions: 'true' })).toThrow();
+  });
+
   it('takes an optional reviewed fingerprint on migrate', () => {
     expect(migrateSessionRequestSchema.parse({ account_id: 2 })).toEqual({ account_id: 2 });
     expect(

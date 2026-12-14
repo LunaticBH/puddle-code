@@ -364,6 +364,76 @@ try {
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await dialog.waitFor({ state: 'detached' });
 
+  // K25 review (28.76): Codex keeps running a conversation with the permissions it saved, so a
+  // switch of the Codex session without prompts to `codex-personal`, which does not skip them,
+  // is refused. The line waits for the review rather than promise prompts, then says so at the
+  // same height, and the move is not offered.
+  await page.evaluate(() => {
+    window.releaseK25 = window.migrationPreflightFixture.hold();
+  });
+  await page.mouse.move(890, 690);
+  await rows.nth(7).hover();
+  await rows.nth(7).getByRole('button', { name: 'Session actions' }).click();
+  await page.getByRole('menuitem', { name: /Continue on/ }).click();
+  await page.getByRole('menuitem', { name: 'codex-personal' }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  const codexLine = dialog.locator('[data-migration-permissions]');
+  assert.equal(await codexLine.getAttribute('data-migration-permissions'), 'unknown');
+  assert.equal(
+    await dialog.getByRole('button', { name: 'Move session' }).isDisabled(),
+    true,
+    'Nothing is offered before the review answers',
+  );
+  await page.waitForTimeout(300);
+  const codexHeld = (await dialog.boundingBox()).height;
+  await page.evaluate(() => window.releaseK25());
+  const refusedLine = dialog.locator('[data-migration-permissions="refused"]');
+  assert.equal(
+    (await refusedLine.innerText()).trim(),
+    'Switching is refused, since codex-personal does not skip permission prompts and this agent would keep running the conversation without them.',
+  );
+  await dialog.locator('[data-migration-preflight="fresh"]').waitFor();
+  const codexFresh = (await dialog.boundingBox()).height;
+  assert.equal(
+    codexFresh,
+    codexHeld,
+    `The refusal changed the height: ${codexHeld} then ${codexFresh} px`,
+  );
+  console.log(`K25 refused switch: height ${codexHeld} then ${codexFresh} px`);
+  assert.equal(
+    await dialog.getByRole('button', { name: 'Move session' }).isDisabled(),
+    true,
+    'A switch the host would refuse is not offered',
+  );
+  assert.equal(
+    (await page.evaluate(() => window.migrationPreflightFixture.preflightPermissions)).at(-1),
+    true,
+    'The review asked whether the switch is refused',
+  );
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    await page.waitForTimeout(150);
+    const colours = await refusedLine.evaluate((element) => ({
+      ink: getComputedStyle(element).color,
+      warning: (() => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--warning)';
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      })(),
+    }));
+    assert.equal(colours.ink, colours.warning, `${theme}: the refusal uses the warning token`);
+    if (process.env.SCREENSHOT_DIR)
+      await page.screenshot({
+        path: join(process.env.SCREENSHOT_DIR, `migrate-permissions-refused-${theme}.png`),
+      });
+  }
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
+
   // A host from before the preflight: no preflight read and no fingerprint.
   const old = await browser.newPage({ viewport: { width: 900, height: 700 } });
   old.on('pageerror', (error) => errors.push(error.message));

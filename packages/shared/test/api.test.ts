@@ -52,8 +52,8 @@ import {
 } from '../src/index.js';
 
 describe('shared API schemas', () => {
-  it('declares protocol 28.75 for the Antigravity agent and its one-account rule', () => {
-    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 75 });
+  it('declares protocol 28.76 for the refused downgrade in the migration preflight', () => {
+    expect(PROTOCOL_VERSION).toEqual({ major: 28, minor: 76 });
   });
 
   it('reads and replaces a stored model and effort as a whole (28.54)', () => {

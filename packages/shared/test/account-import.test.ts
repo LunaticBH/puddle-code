@@ -23,6 +23,18 @@ describe('account import on the agent list (K22, 28.74)', () => {
   });
 });
 
+describe('the checked downgrade on the agent list (K25 review, 28.76)', () => {
+  it('marks an agent whose switch the host may refuse, and keeps older replies readable', () => {
+    expect(agentTypeSchema.parse(agent)).not.toHaveProperty('skip_downgrade_check');
+    expect(
+      agentTypeSchema.parse({ ...agent, skip_downgrade_check: true }).skip_downgrade_check,
+    ).toBe(true);
+    expect(agentTypeSchema.safeParse({ ...agent, skip_downgrade_check: false }).success).toBe(
+      false,
+    );
+  });
+});
+
 describe('the one-account rule on the agent list (K23, 28.75)', () => {
   it('carries the adapter note, and keeps older replies readable', () => {
     expect(agentTypeSchema.parse(agent)).not.toHaveProperty('single_account');

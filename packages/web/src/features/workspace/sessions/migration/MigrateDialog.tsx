@@ -31,7 +31,7 @@ import {
   runningContinueSupported,
   useContinueLine,
 } from './continue-line';
-import { usePermissionLine } from './permission-line';
+import { skipDowngradeSupported, usePermissionLine } from './permission-line';
 import { folderTrustLine, folderTrustSupported } from './folder-trust-line';
 
 /**
@@ -46,7 +46,9 @@ import { folderTrustLine, folderTrustSupported } from './folder-trust-line';
  * switch continues the interrupted turn (`continue-line.ts`). For a session that runs without
  * permission prompts, another says whether that stays so on the target (`permission-line.ts`).
  * From 28.70 a third says whether the agent on the target asks to trust the folder
- * (`folder-trust-line.ts`), from the same review.
+ * (`folder-trust-line.ts`), from the same review. From 28.76 the review also says whether the
+ * host would refuse the switch for turning skip-permissions off, which the permission line says
+ * instead of promising prompts, and the move is then not offered (K25 review).
  */
 export function MigrateDialog({
   session,
@@ -65,15 +67,21 @@ export function MigrateDialog({
   const host = migrationHost(version);
   const supported = host === 'preflight';
   // Per target: from 28.70 the review also says whether the agent there asks to trust the
-  // folder. An older host ignores the query.
-  const key = ['migration-preflight', session.id, target.id];
+  // folder, and from 28.76, asked with permissions=1, whether the switch is refused for turning
+  // skip-permissions off. An older host ignores the query. Asked only of a 28.76 host: the
+  // reply's schema is strict, and the field is sent only to a request that asks for it.
+  const downgradeChecked = skipDowngradeSupported(version.data?.protocol);
+  const key = ['migration-preflight', session.id, target.id, downgradeChecked];
   // Read afresh on every opening. The last review is kept a while, so an opening shows it at
   // once, marked, while this read runs. Only the review read in this opening can be confirmed.
   const query = useQuery({
     queryKey: key,
     queryFn: async () =>
       migrationPreflightSchema.parse(
-        await api('GET', `/api/sessions/${session.id}/migrate/preflight?account_id=${target.id}`),
+        await api(
+          'GET',
+          `/api/sessions/${session.id}/migrate/preflight?account_id=${target.id}${downgradeChecked ? '&permissions=1' : ''}`,
+        ),
       ),
     enabled: supported,
     retry: false,
@@ -110,8 +118,14 @@ export function MigrateDialog({
     { label: target.label, running: runningContinueSupported(version.data?.protocol) },
   );
   // K12: whether a session that runs without permission prompts keeps doing so on the target.
-  // Known from the first frame when the target did not opt in, on every host version.
-  const permission = usePermissionLine(session, target);
+  // Known from the first frame when the target did not opt in, unless the host checks this
+  // agent's switch (28.76): then the review says whether it is refused (K25 review).
+  const permission = usePermissionLine(session, target, {
+    supported: downgradeChecked,
+    review: query.data,
+    failed: query.isError,
+  });
+  const refused = permission?.state === 'refused';
   // Whether the agent on the target asks to trust the folder (28.70). It comes with the review,
   // so this line never waits for a read of its own. The source's label is usually cached by the
   // account list the menu was opened from.
@@ -138,7 +152,7 @@ export function MigrateDialog({
     if (!migrate.isPending) onClose();
   };
   const send = () => {
-    if (migrate.isPending || !ready) return;
+    if (migrate.isPending || !ready || refused) return;
     const expectedPreflight = supported ? query.data?.fingerprint : undefined;
     setChanged(false);
     migrate.mutate(
@@ -193,11 +207,13 @@ export function MigrateDialog({
         )}
         {permission && (
           // One line, empty at its full height while the profile gate is unread. It wraps
-          // rather than truncates, since touch screens have no tooltip.
+          // rather than truncates, since touch screens have no tooltip. On a 28.76 host it keeps
+          // two lines whatever it says, so the dialog never grows when the review says refused.
           <p
-            className={
-              permission.state === 'prompts' ? 'text-xs text-warning' : 'text-xs text-fg-muted'
-            }
+            className={[
+              permission.state === 'prompts' || refused ? 'text-warning' : 'text-fg-muted',
+              downgradeChecked ? 'min-h-[2lh] break-words text-xs' : 'text-xs',
+            ].join(' ')}
             aria-hidden={permission.state === 'unknown' ? true : undefined}
             data-migration-permissions={permission.state}
           >
@@ -339,11 +355,12 @@ export function MigrateDialog({
             </Button>
           )}
           {/* Shown from the start, so the footer does not grow when the check answers, and
-              enabled only by a review read in this opening. */}
+              enabled only by a review read in this opening, never for a switch the host
+              would refuse (K25 review). */}
           {host !== 'unknown' && (
             <Button
               variant={warns ? 'danger' : 'default'}
-              disabled={!ready || migrate.isPending}
+              disabled={!ready || migrate.isPending || refused}
               onClick={send}
             >
               {warns ? 'Switch anyway' : 'Move session'}

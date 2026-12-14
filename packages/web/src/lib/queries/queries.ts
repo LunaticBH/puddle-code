@@ -317,7 +317,7 @@ export function hostLabel(host: HostInfo | undefined): string | undefined {
   return host ? host.displayName || host.hostname : undefined;
 }
 
-export function useAgents() {
+export function useAgents(options: { cached?: boolean } = {}) {
   return useQuery({
     queryKey: ['agents'],
     queryFn: ({ signal }) => api<AgentType[]>('GET', '/api/agents', undefined, signal),
@@ -325,8 +325,9 @@ export function useAgents() {
     // tracks whether each agent's CLI is on PATH — so installing one mid-session
     // must show up without a daemon restart or a reload. A view that mounts it
     // (the New agent dialog) reads it again once it is 30 s old. A return to the
-    // window reads nothing (D5).
-    staleTime: 30_000,
+    // window reads nothing (D5). `cached` takes whatever list is held and reads
+    // one only when none is, for a view that needs adapter metadata alone.
+    staleTime: options.cached ? Infinity : 30_000,
   });
 }
 

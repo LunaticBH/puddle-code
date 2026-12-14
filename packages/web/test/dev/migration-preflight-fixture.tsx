@@ -30,7 +30,10 @@ import '../../src/features/workspace/sessions/session-sidebar.css';
  * The profile parity report gives `personal` 62 percent left, and each read is recorded.
  * A 28.70 host also says for each session whether Claude Code asks on `personal` to trust its
  * folder (`folderTrust`), unless `state.noFolderTrust` is set. Two Codex accounts and a seventh
- * session on the first of them have no folder trust question (K16 review).
+ * session on the first of them have no folder trust question (K16 review). An eighth Codex
+ * session runs without permission prompts: a 28.76 host marks Codex in the agent list and, asked
+ * with `permissions=1`, says a switch to `codex-personal`, which did not opt in, is refused (K25
+ * review).
  */
 const accounts = ['work', 'personal', 'codex-work', 'codex-personal'].map((label, index) =>
   accountSchema.parse({
@@ -80,6 +83,8 @@ const sessions = [
   agentSession(6, 'Runs without prompts', 'waiting_input', undefined, true),
   // K16 review: an agent without the folder trust question.
   agentSession(7, 'Codex session', 'waiting_input', undefined, false, 'codex'),
+  // K25 review: Codex keeps running a conversation with the permissions it saved.
+  agentSession(8, 'Codex without prompts', 'waiting_input', undefined, true, 'codex'),
 ];
 const parityAccount = (id: number, label: string, remaining: number) => ({
   account_id: id,
@@ -156,6 +161,7 @@ const preflights = new Map<string, MigrationPreflight[]>(
     [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('f') }],
     [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('1') }],
     [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('2') }],
+    [{ busy: false, processes: [], omitted: 0, reason: null, fingerprint: fingerprint('3') }],
   ].map((answers, index) => [
     sessions[index]!.id,
     answers.map((answer) => migrationPreflightSchema.parse(answer)),
@@ -188,7 +194,16 @@ const transcripts = new Map(
  * second session's folder was never trusted where it would go, so Claude Code asks there. The
  * Codex session's agent has no such question, so the host sends nothing for it.
  */
-const folderTrust = ['carried', 'asks', 'trusted', 'carried', 'carried', 'carried', null] as const;
+const folderTrust = [
+  'carried',
+  'asks',
+  'trusted',
+  'carried',
+  'carried',
+  'carried',
+  null,
+  null,
+] as const;
 /** The preflight each session currently answers: the first until a migration finds it changed. */
 const current = new Map(sessions.map((session) => [session.id, 0]));
 const preflightOf = (id: string) => preflights.get(id)![current.get(id)!]!;
@@ -205,6 +220,8 @@ export function mountMigrationPreflightFixture() {
   const preflightReads: string[] = [];
   // The `account_id` each preflight read named (28.70), null when it named none.
   const preflightTargets: (string | null)[] = [];
+  // Whether each preflight read asked whether the switch is refused (28.76).
+  const preflightPermissions: boolean[] = [];
   const transcriptReads: string[] = [];
   const parityReads: string[] = [];
   // When each parity read was made (performance.now()), so a long run can tell a read the
@@ -267,10 +284,21 @@ export function mountMigrationPreflightFixture() {
   // The session's next preflight answer, as if a background command started since.
   const advance = (id: string) =>
     current.set(id, Math.min(current.get(id)! + 1, preflights.get(id)!.length - 1));
+  // A 28.76 host marks the agent whose switch it checks (K25 review).
+  const checksDowngrade = protocol.major === 28 && protocol.minor >= 76;
   installBrowserTransport({
     scope: 'ui-preview',
     request: async (method, path, body) => {
       if (method === 'GET' && path.startsWith('/api/accounts')) return Response.json(accounts);
+      if (method === 'GET' && path === '/api/agents')
+        return Response.json(
+          (['claude-code', 'codex'] as const).map((id) => ({
+            id,
+            display_name: id === 'codex' ? 'Codex' : 'Claude Code',
+            capabilities: { resume: true, skip_permissions: true },
+            ...(id === 'codex' && checksDowngrade ? { skip_downgrade_check: true } : {}),
+          })),
+        );
       if (method === 'GET' && path === `/api/profiles/${profile.id}/settings` && state.settingsFail)
         return Response.json(
           { error: { code: 'internal', message: 'The settings could not be read' } },
@@ -293,8 +321,10 @@ export function mountMigrationPreflightFixture() {
       const preflight = /^\/api\/sessions\/([^/?]+)\/migrate\/preflight(?:\?(.*))?$/.exec(path);
       if (method === 'GET' && preflight) {
         preflightReads.push(preflight[1]!);
-        const target = new URLSearchParams(preflight[2] ?? '').get('account_id');
+        const query = new URLSearchParams(preflight[2] ?? '');
+        const target = query.get('account_id');
         preflightTargets.push(target);
+        preflightPermissions.push(query.get('permissions') === '1');
         if (state.held) await state.held;
         const answer = preflightOf(preflight[1]!);
         // Only a 28.70 host answers it, and only for a named target.
@@ -307,7 +337,20 @@ export function mountMigrationPreflightFixture() {
           !state.noFolderTrust
             ? { folder_trust: outlook }
             : {};
-        return Response.json({ ...answer, ...trust });
+        // Asked with permissions=1, a 28.76 host says whether the switch is refused: only the
+        // Codex session without prompts, whose targets do not skip them, is.
+        const session = sessions.find((s) => s.id === preflight[1])!;
+        const downgrade =
+          target !== null && checksDowngrade && query.get('permissions') === '1'
+            ? {
+                skip_downgrade_refused:
+                  session.agent_type === 'codex' &&
+                  session.skip_permissions &&
+                  !accounts.find((account) => String(account.id) === target)
+                    ?.skip_permissions_default,
+              }
+            : {};
+        return Response.json({ ...answer, ...trust, ...downgrade });
       }
       const transcript = /^\/api\/sessions\/([^/?]+)\/transcript(?:\?(.*))?$/.exec(path);
       if (method === 'GET' && transcript) {
@@ -383,6 +426,7 @@ export function mountMigrationPreflightFixture() {
     requests,
     preflightReads,
     preflightTargets,
+    preflightPermissions,
     transcriptReads,
     parityReads,
     parityReadTimes,

@@ -33,6 +33,8 @@ export function agentRoutes(deps: { adapters: AdapterRegistry }): Hono {
         ...(adapter.singleAccountPerHost
           ? { single_account: { note: adapter.singleAccountPerHost.note } }
           : {}),
+        // The host may refuse a resume or switch that turns skip-permissions off (28.76).
+        ...(adapter.promptsRestoreRefusal ? { skip_downgrade_check: true as const } : {}),
       })),
     ),
   );

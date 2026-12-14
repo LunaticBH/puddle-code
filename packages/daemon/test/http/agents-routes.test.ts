@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { agentTypeSchema } from '@puddle/shared';
 import { AdapterRegistry } from '../../src/agents/registry.js';
 import { claudeCode } from '../../src/agents/claude-code/index.js';
+import { codex } from '../../src/agents/codex/index.js';
 import { geminiCli } from '../../src/agents/gemini-cli/index.js';
 import { agentRoutes } from '../../src/http/routes/agents.js';
 import { fakeAdapter } from '../helpers/daemon-fixtures.js';
@@ -53,4 +54,25 @@ it('names the one-account rule of an agent that has it, and nothing for one that
   const agents = agentTypeSchema.array().parse(await (await routes.request('/')).json());
   expect(agents.find((agent) => agent.id === 'single')!.single_account).toEqual({ note });
   expect(agents.find((agent) => agent.id === claudeCode.id)).not.toHaveProperty('single_account');
+});
+
+/**
+ * K25 review (28.76): an agent whose adapter may refuse a resume or switch
+ * that turns skip-permissions off says so, so the migration dialog waits for
+ * the preflight's answer before saying that prompts return. Codex is one.
+ */
+it('marks an agent whose downgrade the host checks, and nothing for one it does not', async () => {
+  const routes = agentRoutes({
+    adapters: new AdapterRegistry([
+      claudeCode,
+      codex,
+      { ...fakeAdapter({ id: 'checked' }), promptsRestoreRefusal: async () => null },
+    ]),
+  });
+  const agents = agentTypeSchema.array().parse(await (await routes.request('/')).json());
+  expect(agents.find((agent) => agent.id === 'checked')!.skip_downgrade_check).toBe(true);
+  expect(agents.find((agent) => agent.id === codex.id)!.skip_downgrade_check).toBe(true);
+  expect(agents.find((agent) => agent.id === claudeCode.id)).not.toHaveProperty(
+    'skip_downgrade_check',
+  );
 });

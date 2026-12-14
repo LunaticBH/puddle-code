@@ -451,7 +451,9 @@
 // sign-in for the computer user. `POST /api/accounts` refuses a second account of such an agent,
 // in any profile, with 409 `single_account`. The new agent id `antigravity` appears in every
 // `agent_type`: ids were always open strings, so an older client lists it with a fallback icon.
-export const PROTOCOL_VERSION = { major: 28, minor: 75 } as const;
+// 28.76: optional `skip_downgrade_check` on `GET /api/agents`, and the migration preflight's
+// optional `permissions=1` query with its reply's optional `skip_downgrade_refused`.
+export const PROTOCOL_VERSION = { major: 28, minor: 76 } as const;
 
 /** A feature floor is distinct from compatibility with this client's application major. */
 export function supportsApplicationFeature(

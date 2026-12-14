@@ -63,5 +63,14 @@ export const agentTypeSchema = z.object({
         .regex(/^\P{Cc}+$/u),
     })
     .optional(),
+  /**
+   * Present when the host checks a resume or account switch of this agent
+   * that would turn skip-permissions off, and may refuse it because the agent
+   * keeps running a conversation with the permissions it saved (28.76, K25
+   * review). Whether it refuses depends on the installed version, so the
+   * migration preflight says for one switch (`skip_downgrade_refused`).
+   * Older hosts omit it.
+   */
+  skip_downgrade_check: z.literal(true).optional(),
 });
 export type AgentType = z.infer<typeof agentTypeSchema>;

@@ -130,14 +130,20 @@ export function sessionRoutes(deps: {
       })
       .get('/:id/migrate/preflight', async (c) => {
         // 28.70: a named target adds whether its agent asks to trust the folder.
+        // 28.76: with permissions=1 it adds whether the switch is refused for
+        // turning skip-permissions off.
         const query = migrationPreflightQuerySchema.safeParse(c.req.query());
         if (!query.success)
-          throw ApiError.badRequest('invalid_query', 'account_id must be a positive whole number');
+          throw ApiError.badRequest(
+            'invalid_query',
+            'account_id must be a positive whole number, and permissions only 1',
+          );
         return c.json<MigrationPreflight>(
           await deps.service.migrationPreflight(
             c.req.param('id'),
             requestAuthority(c),
             query.data.account_id,
+            { permissions: query.data.permissions === '1' },
           ),
         );
       })

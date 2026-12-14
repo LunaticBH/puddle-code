@@ -38,7 +38,8 @@ export type MigrationFolderTrust = z.infer<typeof migrationFolderTrustSchema>;
 /**
  * The preflight's optional query (28.70): `account_id` names the switch's
  * target, and the reply then carries `folder_trust` for it when the agent has
- * the question. An older host ignores it.
+ * the question. With a target, `permissions=1` (28.76) also asks for
+ * `skip_downgrade_refused`. An older host ignores both.
  */
 export const migrationPreflightQuerySchema = z.object({
   account_id: z
@@ -46,6 +47,7 @@ export const migrationPreflightQuerySchema = z.object({
     .regex(/^[1-9]\d{0,15}$/)
     .transform(Number)
     .optional(),
+  permissions: z.literal('1').optional(),
 });
 
 /**
@@ -55,7 +57,13 @@ export const migrationPreflightQuerySchema = z.object({
  * past the list bound. Send `fingerprint` back as `expected_preflight` on migrate.
  * `folder_trust` (28.70) is sent only when the request named a target account,
  * so a client that names none never receives it, and it is not part of the
- * fingerprint.
+ * fingerprint. `skip_downgrade_refused` (28.76, K25 review) is sent only when
+ * the request named a switch target and asked with `permissions=1`, since this
+ * schema is strict and a 28.70 browser names a target without asking: true
+ * when the switch would turn the session's skip-permissions off for an agent
+ * that cannot put the prompts back, so migrate answers 409
+ * `skip_downgrade_unsupported` before stopping anything. It is not part of the
+ * fingerprint either, and migrate checks again.
  */
 export const migrationPreflightSchema = z
   .object({
@@ -68,6 +76,7 @@ export const migrationPreflightSchema = z
     reason: z.enum(['unsupported_platform', 'runtime_unavailable', 'inspection_failed']).nullable(),
     fingerprint: migrationPreflightFingerprintSchema,
     folder_trust: migrationFolderTrustSchema.optional(),
+    skip_downgrade_refused: z.boolean().optional(),
   })
   .strict()
   .refine((value) => (value.processes === null) === (value.reason !== null), {

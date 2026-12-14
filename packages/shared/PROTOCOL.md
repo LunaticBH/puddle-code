@@ -74,6 +74,20 @@ daemon refuses. No request or reply schema changes. The error body is the usual
 `{error: {code, message}}`, and the message names the key, never its value. An
 older daemon applies without the check.
 
+Application **28.76** (K25 review) lets the migration dialog say when a switch by hand would be
+refused for turning skip-permissions off. `GET /api/agents` gains an optional
+`skip_downgrade_check: true`, sent only for an agent whose host may refuse a resume or switch that
+turns skip-permissions off, because the agent keeps running a conversation with the permissions it
+saved (Codex 0.154+). The agent object is not strict, so an older browser ignores it.
+`GET /api/sessions/:id/migrate/preflight` takes an optional `permissions=1` beside `account_id`,
+and only then does its reply carry an optional boolean `skip_downgrade_refused`, true when migrate
+would answer 409 `skip_downgrade_unsupported` before stopping anything. The reply schema is strict
+and a 28.70 browser already names a target, so the host sends the field only to a request that asks
+for it: an older browser never receives it. An older host ignores the query key, so a 28.76 browser
+asks only a 28.76 host and reads a missing field there as not refused. The field is not part of the
+fingerprint, and migrate checks again. Local/SSH only, like the route. No runtime, database or
+remote-framing version changes.
+
 Unversioned, on 28.75 and runtime 1.3 (K23): `RUNTIME_AGENT_CAPABILITIES.json` gains an
 optional `providers`, the adapter ids the release's owner registers (at most 64, each 1 to 64
 characters), written by `puddler --agent-capabilities`. An agent added after releases began

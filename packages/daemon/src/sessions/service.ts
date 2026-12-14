@@ -1949,29 +1949,40 @@ export class SessionService extends EventEmitter {
   /**
    * What a migration would interrupt, with the fingerprint migrate rechecks
    * (SPEC §5). Given a target account (28.70), it also says whether the agent
-   * there asks to trust the session's folder. That read is bounded, writes
-   * nothing and is not part of the fingerprint.
+   * there asks to trust the session's folder, and when asked with
+   * `permissions` (28.76) whether the switch is refused for turning
+   * skip-permissions off. Those reads are bounded, write nothing and are not
+   * part of the fingerprint.
    */
   async migrationPreflight(
     id: string,
     authorised: () => boolean,
     targetAccountId?: number,
+    opts: { permissions?: boolean } = {},
   ): Promise<MigrationPreflight> {
     const preflight = await this.preflights.inspect(id, authorised);
     if (targetAccountId === undefined) return preflight;
+    const refused = opts.permissions
+      ? await this.migrationSkipDowngradeRefused(id, targetAccountId)
+      : null;
     // Read after the inspection's awaits: the session may have moved meanwhile.
     const folderTrust = this.migrationFolderTrust(id, targetAccountId);
-    return folderTrust === null ? preflight : { ...preflight, folder_trust: folderTrust };
+    return {
+      ...preflight,
+      ...(folderTrust === null ? {} : { folder_trust: folderTrust }),
+      ...(refused === null ? {} : { skip_downgrade_refused: refused }),
+    };
   }
 
   /**
-   * Whether the agent on `targetAccountId` would ask to trust the session's
-   * folder after a switch (SPEC §5, "Folder trust"), or null when the account
-   * is not a switch target of the session or the agent has no such question.
+   * The session and both accounts of a switch of `id` to `targetAccountId`,
+   * or null when the account is not a switch target of the session: the same
+   * account, another profile or agent, an unknown account or not an agent.
    */
-  migrationFolderTrust(id: string, targetAccountId: number): FolderTrustOutlook | null {
-    const accountPaths = this.deps.accountPaths;
-    if (!accountPaths) return null;
+  private switchTarget(
+    id: string,
+    targetAccountId: number,
+  ): { session: Session; profile: string; source: Account; target: Account } | null {
     try {
       const session = this.deps.sessions.get(id);
       if (session.kind !== 'agent' || session.account_id === null || session.agent_type === null)
@@ -1986,17 +1997,61 @@ export class SessionService extends EventEmitter {
         )
       )
         return null;
-      return folderTrustOutlook(
-        { paths: accountPaths, sessions: this.deps.sessions, runtimes: this.deps.runtimes },
-        this.deps.adapters.get(session.agent_type),
-        source,
-        target,
-        session.worktree_path,
-      );
+      return { session, profile, source, target };
     } catch {
       // An unknown account or session names no target.
       return null;
     }
+  }
+
+  /**
+   * Whether the agent on `targetAccountId` would ask to trust the session's
+   * folder after a switch (SPEC §5, "Folder trust"), or null when the account
+   * is not a switch target of the session or the agent has no such question.
+   */
+  migrationFolderTrust(id: string, targetAccountId: number): FolderTrustOutlook | null {
+    const accountPaths = this.deps.accountPaths;
+    if (!accountPaths) return null;
+    const found = this.switchTarget(id, targetAccountId);
+    if (!found) return null;
+    try {
+      return folderTrustOutlook(
+        { paths: accountPaths, sessions: this.deps.sessions, runtimes: this.deps.runtimes },
+        this.deps.adapters.get(found.session.agent_type!),
+        found.source,
+        found.target,
+        found.session.worktree_path,
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether a switch of `id` to `targetAccountId` would be refused because it
+   * turns the session's skip-permissions off for an agent that cannot put the
+   * prompts back (28.76, K25 review): the check `prepareLaunch` makes before a
+   * switch stops anything (`assertPromptsRestorable`). Null when the account
+   * is not a switch target. The gate, the opt-in and the session are read
+   * again after the adapter's answer, which may run a version probe.
+   */
+  private async migrationSkipDowngradeRefused(
+    id: string,
+    targetAccountId: number,
+  ): Promise<boolean | null> {
+    const downgrade = () => {
+      const found = this.switchTarget(id, targetAccountId);
+      if (!found) return null;
+      const adapter = this.deps.adapters.get(found.session.agent_type!);
+      if (!found.session.skip_permissions || !adapter.promptsRestoreRefusal) return false;
+      if (this.evaluateSkip(found.profile, found.target, adapter, true)) return false;
+      return { adapter, target: found.target };
+    };
+    const first = downgrade();
+    if (!first) return first;
+    if ((await first.adapter.promptsRestoreRefusal!(first.target)) === null) return false;
+    const again = downgrade();
+    return again === null ? null : again !== false;
   }
 
   /**

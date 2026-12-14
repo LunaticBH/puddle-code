@@ -263,7 +263,10 @@ confirm every path points inside the puddle account dir.
   refused, and each must keep Full Access. Then turn the account's opt-in off
   (or close the profile gate) and Resume: Puddle must refuse with 409
   `skip_downgrade_unsupported` and its message, the session must still show
-  skip permissions, and no "continuing with prompts on" notice may appear. Turn
+  skip permissions, and no "continuing with prompts on" notice may appear. With
+  a second Codex account that did not opt in, open Continue on for the skip
+  session: the dialog must say the switch is refused, keep Move session
+  disabled, and never say that prompts return. Turn
   the opt-in back on and Resume: it must open with Full Access again. Create a
   session with skip off, Resume it, and check `/status` shows the account's
   ordinary permissions. In that skip-off session run `/resume` on a
