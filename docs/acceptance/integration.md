@@ -2205,11 +2205,40 @@ An independent review of K25 (`fd838aa1` to `5566dbdc`) reported three findings.
 
 In the WSL clone at `2fcaf1a8` (typecheck, lint, build, the whole test run in four parts, then `pnpm test:e2e`): typecheck, lint and build exit 0. 9,718 tests passed and 4 failed in 3 files, all known upstream failures (`web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` with 2). `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`. No node process was left running. The whole Windows daemon gate list was not run at this tip. Neither Antigravity nor the Codex fixes have run with a signed-in account.
 
+### Real accounts after K25 (2026-12-14)
+
+The same throwaway test home, upgraded in place from 0.5.13 to this build at `f52e19d2` as 0.5.14. Codex CLI 0.177.4 ran on the owner's ChatGPT subscription. Antigravity CLI 1.5.30 was Google's signed release file, with `agy.exe` a hard link beside it on the test PATH. The owner approved about two Codex turns and a few Antigravity turns. Conversation text was test prompts only. The opt-in gate and Codex's skip opt-in were turned on for the Codex checks and off again afterwards.
+
+**Codex (K25), two model turns.**
+
+- Resume of a skip-off placement over a Full Access thread, PASS. Placement `f6803a7d`, whose skip-permissions was already off, launched. The proxy refused the resume reply. Codex printed Puddle's reason and its advice to open the conversation with `/resume` in a skip-on session or in Codex, then `(code -32600)`, and exited. Before K25 this resume failed with Codex's own error.
+- A new skip-on session, PASS. Codex showed its no-prompts header, `/status` said Full Access, native sync was full and the agent ref was captured. No folder trust question came. Kill then Resume opened it with no "Permission overrides" error, `/status` still said Full Access, and a recall question was answered right.
+- The refusal's advice, PASS. `/resume` of the old conversation inside the skip-on session moved the runtime to `f6803a7d`, which became skip on, with full sync and Full Access.
+- Refused before launch, PASS. With Codex's opt-in off, Resume of the skip-on placement answered 409 `skip_downgrade_unsupported` with the adapter's reason. No Codex process started.
+- Findings.
+  - L1. The K25 title fix does not hold live. The session's title became `codex.exe`'s path again. `extractOscTitle` (`pty/ansi.ts`) cuts a title to 80 characters before `RuntimeTitles` compares it with the launched program and with the console host pattern, and the test's path has 107 characters. Any program path longer than 80 characters gets through. The legacy owner applies the same order.
+  - L2. The 409 toast stays about 4.2 s, short for a refusal of about 60 words.
+
+**Antigravity (K23, K24), two model turns.**
+
+- Sign-in, PASS. Adding the account showed the one-sign-in note and no folder field. The login window ran `agy login --no-browser`, which printed a Google address to open and asked for the code. The owner signed in through it, and the account became signed in. The account folder holds `home\.gemini\config\hooks.json` with Puddle's SessionStart, PreInvocation and Stop hooks, Antigravity's cache and an empty session marker. It holds no sign-in file, as fits the Windows credential store.
+- First launch. Antigravity asked for a colour scheme (the default was taken), then showed its "Terms of Service & Data Use" screen with a data-use box ticked in advance. The owner answered it. Puddle's launch text was then delivered and answered, and the status became `waiting_input` through the Stop hook.
+- Exact conversation, PASS. Native sync was full and the agent ref was set while the first-run question still waited, so SessionStart fires at launch. The ref names the conversation's `antigravity-cli\conversations\<id>.db` and `brain\<id>` in the account's home.
+- Kill then Resume, PASS. Kill left no Antigravity process and kept the ref. Resume launched `agy.exe --conversation <ref>`, the screen showed the earlier turn, and a recall question was answered right. Native sync stayed full, and the status became `waiting_input` when the turn ended.
+- The owner's own `~\.gemini` still does not exist, `~\.agents` kept its October time, and neither test project gained a `.agents` or `.gemini` folder.
+- Findings.
+  - L3. The status says `running` while Antigravity waits at its first-run screens, and again after a resume until the first turn ends. The adapter has no screen patterns, and K15's rule that a start with no prompt waits needs turn control, which Antigravity does not offer.
+  - L4. Antigravity runs in its own `auto` mode ("edits & safe commands auto-approved"), which it now says is its default. With skip-permissions off it ran `git status` without asking. Puddle passes no `--mode`, so what Puddle shows as prompts on is not what Antigravity does. Which mode skip on and skip off should mean is the owner's choice.
+  - L5. Antigravity sets no terminal title and Puddle reads no title from its store, so the sidebar shows only the session id.
+- Not run: headless turns (unreachable, see K24), a second Antigravity account (the one-sign-in rule refuses it), hook timing and a limit.
+
+Teardown: plain `teardown.mjs` stopped the runtime, the daemon and the supervisor, found no process naming the run folder and no scheduled task, and kept the sign-ins. No Codex or Antigravity process and no listener on 7434 or 7453 was left.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
-- No Antigravity session has run in Puddle (see K23 and K24): the sign-in, its screens, the one-sign-in rule, its hook payloads and its headless turns were not seen live.
+- Antigravity ran live once, on one account (see "Real accounts after K25"). Its headless turns, the one-sign-in refusal of a second account and a limit were not seen.
 - No Gemini CLI turn has run in Puddle. Google refused the personal sign-in for Gemini CLI 0.73.0 (see "Gemini CLI 0.73.0"), and no API key, Code Assist licence or Vertex AI project was tried.
 - K12 ran only with fake accounts and the fake `claude`. That Claude Code 2.1.303 with `--dangerously-skip-permissions` really asks nothing on an account that opted in, and asks on one that did not, was not seen. A session whose flag a switch by hand already turned off before K12 stays with prompts: nothing turns it back on. The dialog's lines were seen only in the preview with synthetic accounts. The wider daemon importer runs listed above were made once, at the daemon commit, and not repeated after the dialog was finished, which changed no daemon file.
 - Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
