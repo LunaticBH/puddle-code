@@ -29,6 +29,10 @@ function fixture(
     /** Place the config dir inside the profiles tree (true) or outside it. */
     owned?: boolean;
     days?: number;
+    /** The adapter's check reads the OS credential store (K23 review). */
+    keyring?: boolean;
+    /** The host the observations decide by; the real one by default. */
+    platform?: NodeJS.Platform;
   } = {},
 ) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-observations-'));
@@ -57,6 +61,7 @@ function fixture(
     checkLoggedIn: options.noCheck ? undefined : check,
     ...(options.reconcile ? { reconcileConfigDir: options.reconcile } : {}),
     ...(options.floor ? { applyTranscriptRetention: options.floor } : {}),
+    ...(options.keyring ? { loginCheckKeyring: true as const } : {}),
   };
   // As AccountStore.setLoggedIn: whether the stored flag changed.
   const save = vi.fn((_id: number, value: boolean) => {
@@ -91,6 +96,7 @@ function fixture(
     background,
     loginRenewed: renewed,
     loginAnswers: answers,
+    ...(options.platform ? { platform: options.platform } : {}),
   });
   return {
     account,
@@ -308,6 +314,57 @@ describe('account authentication observations', () => {
       expect(g.account.logged_in).toBe(true);
     } finally {
       await g.close();
+    }
+  });
+
+  /**
+   * K23 review, finding 2: a check that asks a CLI reading the OS credential
+   * store (Antigravity) may raise a keyring unlock or access prompt on a Linux
+   * or macOS desktop. The checks nobody started (the boot sweep and Settings'
+   * background re-check) skip such an agent there, leaving the flag as it is.
+   * A login the owner runs is still checked, and Windows checks as before.
+   */
+  it.each(['linux', 'darwin'] as const)(
+    'leaves a keyring check out of the unattended checks on %s',
+    async (platform) => {
+      const f = fixture({ keyring: true, platform });
+      f.account.logged_in = true;
+      try {
+        f.observer.refresh();
+        expect(f.observer.verify('fixture')).toBe(0);
+        const hold = f.background.pause();
+        await hold.drain();
+        hold.release();
+        expect(f.check).not.toHaveBeenCalled();
+        expect(f.save).not.toHaveBeenCalled();
+        f.exit();
+        await f.close();
+        expect(f.check).toHaveBeenCalledOnce();
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  it('still runs the unattended checks for a keyring check on Windows, and for any other check', async () => {
+    for (const [keyring, platform] of [
+      [true, 'win32'],
+      [false, 'linux'],
+      [false, 'darwin'],
+    ] as const) {
+      const f = fixture({ keyring, platform });
+      try {
+        f.observer.refresh();
+        const hold = f.background.pause();
+        await hold.drain();
+        hold.release();
+        expect(f.check, platform).toHaveBeenCalledOnce();
+        expect(f.observer.verify('fixture'), platform).toBe(1);
+        await f.close();
+        expect(f.check, platform).toHaveBeenCalledTimes(2);
+      } finally {
+        await f.close();
+      }
     }
   });
 

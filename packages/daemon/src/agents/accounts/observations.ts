@@ -8,7 +8,7 @@ import type { HostBackgroundTasks } from '../../host/lifecycle/background.js';
 import type { PuddlePaths } from '../../paths.js';
 import type { PtyExitEvent, PtyManager } from '../../pty/pty-manager.js';
 import { isBinaryAvailable } from '../binary.js';
-import type { LoginVerdict } from '../adapter.js';
+import type { AgentAdapter, LoginVerdict } from '../adapter.js';
 import type { AdapterRegistry } from '../registry.js';
 import type { LoginAnswers } from './login-answers.js';
 import { loginOutcome, type LoginPhase } from './login-outcome.js';
@@ -75,6 +75,8 @@ export class AccountObservations {
       /** The login watch's clock and evidence reader. Tests inject them. */
       clock?: LoginClock;
       fingerprint?: (paths: readonly string[]) => Promise<string>;
+      /** The host platform; `process.platform` unless a test injects one. */
+      platform?: NodeJS.Platform;
     },
   ) {
     this.clock = deps.clock ?? systemLoginClock;
@@ -153,7 +155,7 @@ export class AccountObservations {
       if (this.watches.has(account.id)) return false;
       if (this.verified.has(`${account.id}:${account.created_at}`)) return false;
       try {
-        return this.deps.adapters.get(account.agent_type).checkLoggedIn !== undefined;
+        return this.unattendedCheck(this.deps.adapters.get(account.agent_type));
       } catch {
         return false;
       }
@@ -322,7 +324,7 @@ export class AccountObservations {
           }
         }
         // Missing binaries must not turn stored credentials into a logout.
-        if (!adapter.checkLoggedIn || !isBinaryAvailable(adapter)) return;
+        if (!this.unattendedCheck(adapter) || !isBinaryAvailable(adapter)) return;
         // A presence-only check may clear the flag here but never set it.
         write = (await loginOutcome(adapter, account, { phase: 'boot' })).write;
       } catch {
@@ -331,6 +333,15 @@ export class AccountObservations {
       }
       if (write !== null) this.deps.accounts.setLoggedIn(id, write);
     });
+  }
+
+  /**
+   * Whether a check nobody started may ask this adapter: it has a check, and
+   * that check cannot raise a keyring prompt on this host (K23 review).
+   */
+  private unattendedCheck(adapter: AgentAdapter): boolean {
+    if (!adapter.checkLoggedIn) return false;
+    return !adapter.loginCheckKeyring || (this.deps.platform ?? process.platform) === 'win32';
   }
 
   private async collectLaunchSettings(account: Account): Promise<void> {

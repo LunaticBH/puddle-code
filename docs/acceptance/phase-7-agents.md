@@ -147,7 +147,9 @@ may take the conversation, and Resume says another session could own it until
 one of them is archived. Run one with a subagent too: two new conversations
 appear, so the ref stays unset rather than guessed.
 On a Linux host without a keyring service, note where the file fallback keeps
-the sign-in.
+the sign-in. On a Linux or macOS desktop, lock the keyring and restart the
+daemon, then open Settings, Accounts: no keyring prompt may appear, and the
+account keeps its flag. A launch may ask the keyring, since you started it.
 
 **gemini-cli specifically (0.73.0, K22):** sign in two Gemini accounts with two
 different API keys. Each key must land in its own account's

@@ -181,6 +181,8 @@ describe('Antigravity sign-in check (K23)', () => {
     expect(antigravity.loginCheck).toBeUndefined(); // an exit code, not file presence
     expect(antigravity.loginEvidence).toBeUndefined(); // nothing on disk to compare
     expect(antigravity.loginScreen).toBeUndefined(); // no screen text seen yet
+    // K23 review: it reads the OS credential store, so no unattended POSIX check asks it.
+    expect(antigravity.loginCheckKeyring).toBe(true);
     expect(JSON.stringify(antigravity.loginArgs())).not.toContain('logout');
   });
 });

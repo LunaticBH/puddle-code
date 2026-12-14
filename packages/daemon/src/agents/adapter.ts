@@ -690,6 +690,15 @@ export interface AgentAdapter {
    */
   checkLoggedIn?(account: Account): Promise<boolean>;
   /**
+   * K23 review: `checkLoggedIn` asks a CLI that reads the OS credential store,
+   * which on Linux or macOS may show a keyring unlock or access prompt on the
+   * host's desktop. The checks nobody started there (the boot sweep and
+   * Settings' background re-check) skip such an adapter and leave the flag as
+   * it is. A launch, a login and an import still check. Windows' credential
+   * store shows no prompt, so every check runs there.
+   */
+  loginCheckKeyring?: true;
+  /**
    * Like `checkLoggedIn`, but asks about the account's own subscription login
    * only, ignoring API credentials the daemon's environment may carry (SPEC §5,
    * "Profile parity"). Used by the parity check and continue target selection,

@@ -125,6 +125,9 @@ export const antigravity: AgentAdapter = {
   loginHint: ANTIGRAVITY_LOGIN_HINT,
   loginFolder: ANTIGRAVITY_LOGIN_FOLDER,
   checkLoggedIn: (account) => antigravitySignedIn(account.config_dir),
+  // `agy login --status` reads the OS credential store, which may prompt on a
+  // Linux or macOS desktop (unverified), so no unattended check asks it there.
+  loginCheckKeyring: true,
 
   async existingSessionRefs(_worktreePath, account) {
     return antigravitySnapshot(account.config_dir);
