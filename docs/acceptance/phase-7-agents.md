@@ -255,6 +255,21 @@ confirm every path points inside the puddle account dir.
   for approval, the flag is accepted but not honoured on resume: record that in
   the adapter header and surface it in the UI rather than silently misleading
   the user.
+- **codex permissions on resume (0.177.4, K25)** — with the lifecycle bridge
+  (`native_sync: full`), create a session with skip permissions on. Kill it and
+  Resume: it must open with no "Permission overrides are not supported" error,
+  the header must say YOLO mode and `/status` must say Full Access with
+  approvals never. Use `/resume` and `/fork` inside Codex too: neither may be
+  refused, and each must keep Full Access. Then turn the account's opt-in off
+  (or close the profile gate) and Resume: Puddle must refuse with 409
+  `skip_downgrade_unsupported` and its message, the session must still show
+  skip permissions, and no "continuing with prompts on" notice may appear. Turn
+  the opt-in back on and Resume: it must open with Full Access again. Create a
+  session with skip off, Resume it, and check `/status` shows the account's
+  ordinary permissions. With the bridge unavailable (`native_sync: fallback`,
+  `--no-daemon` on 0.164+), skip on must still resume with Full Access. With a
+  Codex before 0.154, if one can be had, Resume must behave as before K25. A
+  headless session's resume with skip on must keep Full Access.
 - **opencode** — same interrupt/resume and concurrent shared-worktree cycle.
   Confirm both refs are distinct and `ses_`-prefixed, and that creation-time
   `discoverSessionRef` finds each one (the on-disk store layout under a

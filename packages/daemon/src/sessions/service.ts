@@ -341,6 +341,12 @@ export class SessionService extends EventEmitter {
   private readonly switching = new Map<string, SessionStatus>();
   /** A switch kept shown across the model fallback's launch (K4). */
   private readonly switchHold: SwitchHold;
+  /**
+   * Session and account pairs whose adapter said, in `prepareLaunch`, that it
+   * can put the prompts back on a resume that turns skip-permissions off (K25).
+   * `resumeSpawn` takes the entry. Memory only.
+   */
+  private readonly promptsRestorable = new Set<string>();
 
   constructor(private readonly deps: SessionServiceDeps) {
     super();
@@ -1409,7 +1415,13 @@ export class SessionService extends EventEmitter {
     }
     assertBinaryAvailable(adapter); // before assertLoggedIn — see its doc comment
     await this.assertLoggedIn(account, adapter);
-    if (!launchPrepared) await this.prepareLaunch(id, account, adapter);
+    if (!launchPrepared)
+      await this.prepareLaunch(id, account, adapter, {
+        // Nothing saved is resumed: an unstarted conversation starts again (K22),
+        // and a headless session without a ref starts a new one.
+        freshConversation:
+          restartFrom !== null || (session.agent_mode === 'headless' && !session.agent_session_ref),
+      });
     // A live native creation identified both conversations. Legacy repair can
     // select a sibling born in the same worktree and is only for manual resume.
     let ref = exactRef;
@@ -1527,6 +1539,14 @@ export class SessionService extends EventEmitter {
     this.assertRuntimeProvider(adapter);
     const skip = this.evaluateSkip(profileId, account, adapter, session.skip_permissions);
     const downgraded = session.skip_permissions && !skip;
+    // K25: prepareLaunch asked the adapter about this downgrade. One it never
+    // asked about (the gate closed after it ran) is refused, never assumed safe.
+    const restorable = this.promptsRestorable.delete(promptsRestoreKey(session.id, account.id));
+    if (downgraded && ref !== undefined && adapter.promptsRestoreRefusal && !restorable)
+      throw ApiError.conflict(
+        'skip_downgrade_unsupported',
+        `Skip-permissions was turned off while this session was resuming, and ${adapter.displayName} may keep running its conversation without prompts. Resume it again.`,
+      );
     if (downgraded) this.deps.sessions.setSkipPermissions(session.id, false);
     // The interruption note is the profile's `restartTemplate` (Settings →
     // Sessions), falling back to the built-in default; a cleared template sends
@@ -2291,11 +2311,18 @@ export class SessionService extends EventEmitter {
     sessionId: string,
     account: Account,
     adapter: AgentAdapter,
+    opts: { freshConversation?: boolean } = {},
   ): Promise<void> {
     // Resume, restart and migrate call this before anything is stopped or written.
     this.assertStoredLaunchOptions(sessionId, adapter);
     this.assertAccountEnv(adapter);
     this.assertRuntimeProvider(adapter);
+    await this.assertPromptsRestorable(
+      sessionId,
+      account,
+      adapter,
+      opts.freshConversation === true,
+    );
     const launchDir = this.deps.sessions.get(sessionId).worktree_path;
     const sharedConfigError = await this.prepareLaunchQuietly(
       sessionId,
@@ -2304,6 +2331,31 @@ export class SessionService extends EventEmitter {
       launchDir,
     );
     this.raisePreLaunchNotice(sessionId, account, sharedConfigError);
+  }
+
+  /**
+   * K25: a resume of a saved conversation that would turn skip-permissions off
+   * (the profile gate or the account opt-in closed) is refused with the
+   * adapter's reason when the agent cannot put the prompts back, so Puddle
+   * never says "continuing with prompts on" over a conversation that keeps
+   * running without them. An allowed answer is kept for `resumeSpawn`.
+   */
+  private async assertPromptsRestorable(
+    sessionId: string,
+    account: Account,
+    adapter: AgentAdapter,
+    freshConversation: boolean,
+  ): Promise<void> {
+    const key = promptsRestoreKey(sessionId, account.id);
+    this.promptsRestorable.delete(key);
+    if (!adapter.promptsRestoreRefusal || freshConversation) return;
+    const session = this.deps.sessions.get(sessionId);
+    if (!session.skip_permissions) return;
+    const profileId = this.deps.projects.get(session.project_id).profile_id;
+    if (this.evaluateSkip(profileId, account, adapter, true)) return;
+    const refusal = await adapter.promptsRestoreRefusal(account);
+    if (refusal !== null) throw ApiError.conflict('skip_downgrade_unsupported', refusal);
+    this.promptsRestorable.add(key);
   }
 
   /**
@@ -2720,4 +2772,9 @@ export class SessionService extends EventEmitter {
       : { ...session, worktree_missing: true };
     return this.legacy.staleRunning(computed) ? { ...computed, stale_running: true } : computed;
   }
+}
+
+/** `promptsRestorable`'s key: one session's launch under one account. */
+function promptsRestoreKey(sessionId: string, accountId: number): string {
+  return `${sessionId}\u0000${accountId}`;
 }

@@ -20,13 +20,25 @@ import { CodexSocketWrites, type CodexPacket } from './lifecycle/writes.js';
 import { CodexMessageInspection } from './lifecycle/messages.js';
 import { CodexSignalQueue } from './lifecycle/signals.js';
 import {
+  CODEX_REMOTE_PERMISSIONS,
+  expectedThreadPermissions,
+  threadPermissionRefusal,
+  withThreadPermissions,
+  withoutRemotePermissionArgs,
+} from './permissions.js';
+import {
   clearPending,
   inspectRequest,
   inspectMessages,
   rawBuffer,
+  type JsonRpcMessage,
   type PendingRequest,
   type CodexSignalState,
 } from './lifecycle/observations.js';
+
+/** JSON-RPC "invalid request", as the app-server answers a refused request. */
+const REFUSED_REQUEST = -32600;
+const PERMISSION_RELEASE = 'puddle:permission-release:';
 
 /**
  * Runtime-owned Codex app-server proxy. Verified against codex-cli 0.147.0:
@@ -55,6 +67,18 @@ export async function prepareCodexLifecycle(
   );
   const unloadConfig = 'thread_unload_delay_secs=0';
   const unloadArgs = immediateUnload ? ['-c', unloadConfig] : [];
+  // K25: 0.154+ refuses a permission override on a remote resume or fork and
+  // restores the thread's saved settings instead. The bridge sets and checks
+  // them through the app-server requests (permissions.ts). Older CLIs keep
+  // their arguments and replies exactly as before.
+  const remotePermissions = await lifecycleVersionAtLeast(
+    'codex',
+    ['--version'],
+    CODEX_REMOTE_PERMISSIONS,
+    context.env,
+  );
+  const skip = context.opts.skipPermissions === true;
+  const terminalArgs = remotePermissions ? withoutRemotePermissionArgs(context.args) : context.args;
   const appPort = await freePort();
   const appUrl = `ws://127.0.0.1:${appPort}`;
   const startedAtMs = Date.now();
@@ -288,6 +312,10 @@ export async function prepareCodexLifecycle(
           if (closing || owner !== client) return true;
           const messages = inspection.read();
           if (messages === null) return false;
+          const requests = remotePermissions
+            ? messages.map((message) => withThreadPermissions(message, skip) ?? message)
+            : messages;
+          const rewritten = requests.some((message, index) => message !== messages[index]);
           const forkRequest =
             forkViewer &&
             !forkViewer.child &&
@@ -331,12 +359,15 @@ export async function prepareCodexLifecycle(
             inspections.delete(inspection);
             return true;
           }
-          const packet = forkRequest
+          const forkSent = forkRequest ? requests[0]! : null;
+          const packet = forkSent
             ? writes.json({
-                ...forkRequest,
-                params: { ...forkRequest.params, deferGoalContinuation: true },
+                ...forkSent,
+                params: { ...forkSent.params, deferGoalContinuation: true },
               })
-            : writes.forward(body, binary, clientFlow);
+            : rewritten
+              ? writes.json(batched(body) ? requests : requests[0])
+              : writes.forward(body, binary, clientFlow);
           if (!packet) return false;
           try {
             if (!inspectRequest(messages, pending, context.opts.worktreePath, budgets.pending)) {
@@ -346,6 +377,11 @@ export async function prepareCodexLifecycle(
             if (forkRequest && forkRequest.id !== undefined) {
               pending.get(String(forkRequest.id))!.detachedFork = true;
             }
+            if (remotePermissions)
+              for (const message of messages) {
+                const expected = expectedThreadPermissions(message, skip);
+                if (expected) pending.get(String(message.id))!.permissions = expected;
+              }
             if (freshStart && single?.id !== undefined && state.activeRef)
               pending.get(String(single.id))!.freshSource = state.activeRef;
             for (const message of messages) control.client(message as Record<string, unknown>);
@@ -401,6 +437,32 @@ export async function prepareCodexLifecycle(
           if (closing || owner !== client) return true;
           const messages = inspection.read();
           if (messages === null) return false;
+          // Replaced in the inspection's own list, so a deferred retry sees the
+          // refusal and never releases the thread twice.
+          let refused = false;
+          for (let index = observed; index < messages.length; index++) {
+            const message = messages[index]!;
+            const request = message.id === undefined ? undefined : pending.get(String(message.id));
+            const refusal =
+              request?.permissions && threadPermissionRefusal(message, request.permissions);
+            if (!refusal) continue;
+            const thread = (message.result?.['thread'] as { id?: unknown } | undefined)?.id;
+            const release =
+              typeof thread === 'string' && thread.length <= 200
+                ? writes.json({
+                    id: PERMISSION_RELEASE + thread,
+                    method: 'thread/unsubscribe',
+                    params: { threadId: thread },
+                  })
+                : undefined;
+            if (release === null) return false;
+            messages[index] = {
+              id: message.id,
+              error: { code: REFUSED_REQUEST, message: refusal },
+            } satisfies JsonRpcMessage;
+            refused = true;
+            if (release && !writes.send(upstream, release, closePair)) closePair();
+          }
           const visible = messages.filter(
             (message) =>
               !(
@@ -409,10 +471,11 @@ export async function prepareCodexLifecycle(
                   message.id === forkReleaseId ||
                   message.id.startsWith('puddle:detach-source:') ||
                   message.id.startsWith('puddle:save-fresh:') ||
+                  message.id.startsWith(PERMISSION_RELEASE) ||
                   message.id === initialSaveId)
               ),
           );
-          const filtered = visible.length !== messages.length;
+          const filtered = refused || visible.length !== messages.length;
           // Strings/forwarding copies remain covered by admitted receive bytes.
           const body = filtered
             ? visible.length
@@ -557,8 +620,8 @@ export async function prepareCodexLifecycle(
 
   const remoteUrl = `ws://127.0.0.1:${proxyPort}`;
   const terminalCommand = forkViewer
-    ? forkViewer.command(remoteUrl, context, unloadConfig)
-    : { args: codexRemoteArgs(remoteUrl, context, unloadArgs) };
+    ? forkViewer.command(remoteUrl, context.opts.worktreePath, unloadConfig, terminalArgs)
+    : { args: codexRemoteArgs(remoteUrl, { opts: context.opts, args: terminalArgs }, unloadArgs) };
   return {
     ...(scriptedTurns ? { control } : {}),
     // Remote mode delegates workspace creation to app-server. Keep `-C`
@@ -600,6 +663,15 @@ export function codexAppServerSpawnOptions(
     env: agentEnv({ ...context.env, CODEX_HOME: context.account.config_dir }, platform),
     stdio: ['ignore', 'ignore', 'pipe'],
   };
+}
+
+/** Whether a client frame was a JSON-RPC batch, so a rewrite keeps its shape. */
+function batched(body: Buffer): boolean {
+  for (const byte of body) {
+    if (byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d) continue;
+    return byte === 0x5b;
+  }
+  return false;
 }
 
 function freePort(): Promise<number> {

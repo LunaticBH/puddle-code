@@ -6,16 +6,16 @@ import type { LifecycleLaunchContext } from '../../adapter.js';
 // The native remote TUI exits cleanly when its displayed fork closes. The shell
 // keeps the PTY and only replaces that display client after an exact close.
 // Each invocation inherits the original terminal directly, including SIGWINCH.
+// The replayed resume names no permission: the viewer needs Codex 0.172, which
+// refuses one remotely, and the bridge sets the session's on the request (K25).
 const viewer = `
-receipt=$1 endpoint=$2 workspace=$3 config=$4 permissions=$5
-shift 5
+receipt=$1 endpoint=$2 workspace=$3 config=$4
+shift 4
 while :; do
   codex --remote "$endpoint" -C "$workspace" -c "$config" "$@" || exit "$?"
   [ -f "$receipt" ] || exit 0
   IFS= read -r ref < "$receipt" && rm -f "$receipt" || exit 1
-  set -- resume
-  if [ "$permissions" = skip ]; then set -- "$@" --dangerously-bypass-approvals-and-sandbox; fi
-  set -- "$@" "$ref"
+  set -- resume "$ref"
 done
 `;
 
@@ -32,7 +32,8 @@ export class CodexForkViewer {
     this.receipt = join(forkTarget.directory, 'codex-view-' + randomUUID());
   }
 
-  command(remoteUrl: string, context: LifecycleLaunchContext, unloadConfig: string) {
+  /** `args`: the first launch's, already without any permission override. */
+  command(remoteUrl: string, workspace: string, unloadConfig: string, args: readonly string[]) {
     return {
       binary: '/bin/sh',
       args: [
@@ -41,10 +42,9 @@ export class CodexForkViewer {
         'puddle-codex',
         this.receipt,
         remoteUrl,
-        context.opts.worktreePath,
+        workspace,
         unloadConfig,
-        context.opts.skipPermissions ? 'skip' : 'normal',
-        ...context.args,
+        ...args,
       ],
     };
   }

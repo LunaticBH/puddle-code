@@ -14,6 +14,7 @@ import {
 } from './rollout.js';
 import { codexThread, codexThreadIndex, threadTitle } from './threads.js';
 import { prepareCodexLaunch } from './launch.js';
+import { codexPromptsRestoreRefusal } from './permissions.js';
 import { CODEX_LOGIN_FOLDER, codexLoginHint } from './login.js';
 import { lastJsonlOutput } from '../notification-output.js';
 
@@ -29,9 +30,27 @@ const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
  *   variable is enough, unlike opencode.
  * - `--dangerously-bypass-approvals-and-sandbox` is the skip-permissions flag.
  *   **`--yolo` does NOT exist in 0.147.0** despite appearing in older docs;
- *   only the long form is accepted. `resume` accepts the flag too, so it is
- *   passed on both paths — but openai/codex#9144 reports it is not always
- *   HONOURED on resume, which is a runtime check (see docs/acceptance).
+ *   only the long form is accepted (0.177.4 adds `--yolo` as an alias).
+ *   `resume` accepts the flag too, so launchArgs and resumeArgs pass it.
+ * - Remote resume and permissions (K25, source read through the GitHub API at
+ *   rust-v0.147.0, 0.153.4, 0.154.0 and 0.177.4, 2026-12-13). From 0.154.0 a
+ *   `--remote` TUI refuses any explicit permission override on a resume or
+ *   fork and restores the thread's saved permissions, so the lifecycle bridge
+ *   strips those flags from every remote launch and sets the permissions on
+ *   the app-server request instead, checking each reply (permissions.ts). A
+ *   resume that would turn skip-permissions off is refused on 0.154+
+ *   (`promptsRestoreRefusal`). Before 0.154.0 nothing changes. The
+ *   `--no-daemon` fallback (0.164+) is the embedded app-server, which accepts
+ *   the flag and sends it, so it keeps resumeArgs as they are.
+ * - Headless `codex exec resume` (exec/src/lib.rs at 0.177.4): no remote
+ *   refusal. The bypass flag is one of exec's global arguments, so
+ *   `exec resume --json --dangerously-bypass-approvals-and-sandbox <ref> -` is
+ *   accepted and sent as explicit Never plus DangerFullAccess. Without it, exec
+ *   resume sends approval and sandbox only when set explicitly, so the thread
+ *   keeps its saved settings. At 0.147.0, 0.153.4 and 0.154.0 it still sent
+ *   the account's resolved approval and sandbox on every resume (read
+ *   2026-12-13). headless.ts is unchanged; a skip-off resume of a conversation
+ *   that ran without prompts is refused from 0.154 by the same daemon check.
  * - `codex resume [SESSION_ID] [PROMPT]` — both positional; also `--last`,
  *   `--all`. Flags are emitted before the positionals.
  * - Login runs the bare TUI (see loginArgs); `codex login status` **exits 1
@@ -94,6 +113,9 @@ export const codex: AgentAdapter = {
     // same way is unverified (no live Codex was available to check).
     return { CODEX_HOME: account.config_dir, SSH_TTY: process.env['SSH_TTY'] ?? '' };
   },
+
+  // K25: Codex 0.154+ resumes with the permissions the conversation saved (permissions.ts).
+  promptsRestoreRefusal: (account) => codexPromptsRestoreRefusal(account),
 
   launchArgs(opts) {
     return [

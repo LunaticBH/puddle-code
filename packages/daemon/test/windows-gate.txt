@@ -46,9 +46,11 @@ packages/daemon/test/agents/codex/lifecycle/buffers.test.ts
 packages/daemon/test/agents/codex/lifecycle/control-budget.test.ts
 packages/daemon/test/agents/codex/lifecycle/messages.test.ts
 packages/daemon/test/agents/codex/lifecycle/native-observation.test.ts
+packages/daemon/test/agents/codex/lifecycle/permissions.test.ts
 packages/daemon/test/agents/codex/lifecycle/signals.test.ts
 packages/daemon/test/agents/codex/login.test.ts
 packages/daemon/test/agents/codex/native-turns.test.ts
+packages/daemon/test/agents/codex/permissions.test.ts
 packages/daemon/test/agents/codex/threads-contention.test.ts
 packages/daemon/test/agents/codex/windows-identity.test.ts
 packages/daemon/test/agents/fake-executable.test.ts
@@ -403,6 +405,7 @@ packages/daemon/test/sessions/runtime-provider.test.ts
 packages/daemon/test/sessions/runtime/inspection.test.ts
 packages/daemon/test/sessions/session-service.test.ts
 packages/daemon/test/sessions/shared-sessions.test.ts
+packages/daemon/test/sessions/skip-downgrade.test.ts
 packages/daemon/test/sessions/snapshot-capture.test.ts
 packages/daemon/test/sessions/snapshot-launch.test.ts
 packages/daemon/test/sessions/terminal-agent-monitor.test.ts

@@ -4,6 +4,7 @@ import type { LifecycleLaunchContext } from '../../adapter.js';
 import type { RuntimeBufferBudget } from '../../../runtime/resources/budget.js';
 import { CodexBridgeBudgets } from './limits.js';
 import { CodexSignalQueue } from './signals.js';
+import type { CodexThreadPermissions } from '../permissions.js';
 
 export interface PendingRequest {
   release?: () => void;
@@ -14,6 +15,8 @@ export interface PendingRequest {
   ephemeral: boolean;
   detachedFork?: boolean;
   freshSource?: string;
+  /** What the reply must confirm before the TUI sees it (K25, Codex 0.154+). */
+  permissions?: CodexThreadPermissions;
 }
 
 export interface JsonRpcMessage {

@@ -11,10 +11,13 @@ import { assertFakeExecutable, writeFakeExecutable } from '../fake-executable.js
 import type { RuntimeByteAllowance } from '../../../src/runtime/resources/budget.js';
 import { prepareCodexLifecycle } from '../../../src/agents/codex/lifecycle.js';
 
-export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
+export async function codexBridgeFixture(
+  allowance?: RuntimeByteAllowance,
+  options: { version?: string; skipPermissions?: boolean; args?: string[] } = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), 'puddle-codex-bridge-'));
   const nonce = randomUUID();
-  writeCodexFixture(directory);
+  writeCodexFixture(directory, options.version);
   // Windows: the fake codex.cmd, node for it and System32, never the inherited
   // PATH, whose Node directory can hold a real npm-installed codex.cmd.
   const path =
@@ -32,8 +35,12 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
   try {
     const resource = await prepareCodexLifecycle({
       account: { config_dir: directory },
-      opts: { sessionId: randomUUID(), worktreePath: directory, skipPermissions: false },
-      args: [],
+      opts: {
+        sessionId: randomUUID(),
+        worktreePath: directory,
+        skipPermissions: options.skipPermissions ?? false,
+      },
+      args: options.args ?? [],
       env: { PATH: path },
       signalUrl: 'http://127.0.0.1:1/unused-direct-delivery',
       signalNonce: nonce,
@@ -85,12 +92,14 @@ export async function codexBridgeFixture(allowance?: RuntimeByteAllowance) {
 /**
  * Pinned native-protocol fixture executable; never calls an installed provider.
  * POSIX runs it through its shebang; Windows through an npm-style `codex.cmd`
- * (writeFakeExecutable), as an ES module with the same behaviour.
+ * (writeFakeExecutable), as an ES module with the same behaviour. The
+ * app-server appends each frame it receives to `upstream.jsonl` beside it.
  */
-export function writeCodexFixture(directory: string): void {
+export function writeCodexFixture(directory: string, version = '0.166.0'): void {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid fixture version');
   const ws = createRequire(import.meta.url).resolve('ws');
   const body = `
-    if (process.argv.includes('--version')) { console.log('codex-cli 0.166.0'); process.exit(0); }
+    if (process.argv.includes('--version')) { console.log('codex-cli ${version}'); process.exit(0); }
     const { WebSocketServer, WebSocket } = require(${JSON.stringify(ws)});
     if (process.argv.includes('--remote')) {
       const fs = require('node:fs'), path = require('node:path');
@@ -110,7 +119,9 @@ export function writeCodexFixture(directory: string): void {
     const url = new URL(process.argv[process.argv.indexOf('--listen') + 1]);
     const server = new WebSocketServer({ host: '127.0.0.1', port: Number(url.port), perMessageDeflate: false });
     let serial = 0;
+    const received = require('node:path').join(__dirname, 'upstream.jsonl');
     server.on('connection', socket => socket.on('message', bytes => {
+      require('node:fs').appendFileSync(received, String(bytes) + '\\n');
       const body = JSON.parse(String(bytes));
       for (const message of Array.isArray(body) ? body : [body]) {
         if (message.method === 'fixture/batch') socket.send(JSON.stringify(message.params.messages));

@@ -615,6 +615,17 @@ export interface AgentAdapter {
    */
   acceptSkipPermissions?(account: Account): void;
   /**
+   * Why this agent cannot resume a conversation that ran without permission
+   * prompts with the prompts back on, or null when it can (K25). SessionService
+   * asks only when a resume of an existing conversation would turn
+   * skip-permissions off (the profile gate or the account opt-in closed), and
+   * refuses that resume with this text (409 `skip_downgrade_unsupported`)
+   * before anything is stopped, written or launched. For an agent whose resume
+   * restores the permissions its conversation saved, such as Codex 0.154+.
+   * Absent → the resume continues with prompts on and says so.
+   */
+  promptsRestoreRefusal?(account: Pick<Account, 'config_dir'>): Promise<string | null>;
+  /**
    * One-off seeding of a freshly created (empty) config dir, before any
    * login or session runs — e.g. marking the agent's first-run onboarding
    * complete so it never hijacks a puddle session with its setup wizard.
