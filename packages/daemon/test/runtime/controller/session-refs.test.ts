@@ -333,6 +333,48 @@ it('leaves an agent that names its own conversations to its existing capture', a
   );
 });
 
+/**
+ * K24: Antigravity's hooks name the conversation of a natively synchronised
+ * session, and the live capture stands aside for it. A session whose hook
+ * never fired still takes its first ref from the launch snapshot at Resume,
+ * and an ambiguous one is still refused rather than guessed.
+ */
+it('recovers at Resume a natively synchronised placement its hook never named (K24)', async () => {
+  await withRefs(
+    (f) => new Map([[f.session.id, new Set(['old'])]]),
+    async (f, refs) => {
+      f.sessions.setNativeSync(f.session.id, 'full');
+      await expect(
+        refs.resolveForResume(
+          f.sessions.get(f.session.id),
+          f.account!,
+          snapshotAdapter(),
+          new Set(['old']),
+        ),
+      ).resolves.toBe('new');
+      expect(f.sessions.get(f.session.id).agent_session_ref).toBe('new');
+    },
+  );
+});
+
+it('refuses an ambiguous Resume of a natively synchronised placement (K24)', async () => {
+  await withRefs(
+    (f) => new Map([[f.session.id, new Set(['old'])]]),
+    async (f, refs) => {
+      f.sessions.setNativeSync(f.session.id, 'full');
+      const adapter: AgentAdapter = {
+        ...snapshotAdapter(),
+        existingSessionRefs: async () => new Set(['old', 'new', 'another-new']),
+        discoverSessionRef: async () => null,
+      };
+      await expect(
+        refs.resolveForResume(f.sessions.get(f.session.id), f.account!, adapter, new Set(['old'])),
+      ).rejects.toMatchObject({ code: 'conversation_missing' });
+      expect(f.sessions.get(f.session.id).agent_session_ref).toBeNull();
+    },
+  );
+});
+
 it('reads a sibling launch snapshot only for a placement an owner launched', async () => {
   const f = runtimeDatabase('interactive');
   try {
