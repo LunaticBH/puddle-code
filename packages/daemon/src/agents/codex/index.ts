@@ -49,7 +49,7 @@ const SESSION_START_WINDOW_MS = 5 * 60 * 1000;
  *   resume sends approval and sandbox only when set explicitly, so the thread
  *   keeps its saved settings. At 0.147.0, 0.153.4 and 0.154.0 it still sent
  *   the account's resolved approval and sandbox on every resume (read
- *   2026-12-13). headless.ts is unchanged; a skip-off resume of a conversation
+ *   2026-12-13). headless.ts is unchanged. A skip-off resume of a conversation
  *   that ran without prompts is refused from 0.154 by the same daemon check.
  * - `codex resume [SESSION_ID] [PROMPT]` — both positional; also `--last`,
  *   `--all`. Flags are emitted before the positionals.

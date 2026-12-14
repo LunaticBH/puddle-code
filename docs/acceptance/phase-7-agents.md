@@ -255,7 +255,7 @@ confirm every path points inside the puddle account dir.
   for approval, the flag is accepted but not honoured on resume: record that in
   the adapter header and surface it in the UI rather than silently misleading
   the user.
-- **codex permissions on resume (0.177.4, K25)** — with the lifecycle bridge
+- **codex permissions on resume (0.177.4, K25):** with the lifecycle bridge
   (`native_sync: full`), create a session with skip permissions on. Kill it and
   Resume: it must open with no "Permission overrides are not supported" error,
   the header must say YOLO mode and `/status` must say Full Access with

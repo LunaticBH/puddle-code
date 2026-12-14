@@ -2694,7 +2694,7 @@ export interface AgentAdapter {
   resumeArgs(ref: string, opts: LaunchOpts): string[]; // restore session
   // K25: why a resume of a saved conversation that would turn skip-permissions
   // off cannot put the prompts back, or null when it can. Asked only for that
-  // downgrade, before anything is stopped or written; a refusal is 409
+  // downgrade, before anything is stopped or written. A refusal is 409
   // skip_downgrade_unsupported with this text (§11). Codex 0.154+ refuses.
   promptsRestoreRefusal?(account: Pick<AccountRow, 'config_dir'>): Promise<string | null>;
   loginArgs(): string[]; // interactive login flow

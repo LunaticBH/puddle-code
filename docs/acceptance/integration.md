@@ -2075,6 +2075,91 @@ Existing tests whose expectations changed with the behaviour, none weakened: in 
 - The known risk of Decision 5 was not reproduced: it needs a lost report.
 - A Windows account set up before these fixes was not upgraded by hand.
 
+### K25: Codex sessions resume, and resume with the permissions Puddle shows
+
+**What was seen** (2026-12-13, Windows, Puddle 0.5.13 at `3d96cb21`, Codex CLI 0.177.4, the owner's ChatGPT subscription, recorded first in PROGRESS.md).
+
+1. Sign-in worked in Puddle's login terminal. Codex keeps it in `auth.json` in the account folder (`CODEX_HOME`), and `codex doctor` reported file storage. The login TUI ran with Puddle's home (`~\.puddle`) as its working folder.
+2. Right after sign-in Codex showed a sandbox setup prompt: "1. Set up default sandbox (requires Administrator permissions)", "2. Use non-admin sandbox (higher risk if prompt injected)", "3. Quit". Quit ended the login, and the account showed signed in. In the source the prompt shows at startup only when a trust decision was made in that startup (`should_prompt_windows_sandbox_nux_at_startup = trust_decision_was_made`, `tui/src/lib.rs`, Windows only).
+3. A session with skip-permissions on started fine: Codex's folder-trust prompt, then the header "permissions: YOLO mode", Puddle's launch text delivered and answered, status running then waiting_input, `native_sync` full, `agent_session_ref` equal to the rollout id and `agent_title` from Codex's thread name. The session's `osc_title` first held `codex.exe`'s full path until Codex named the thread.
+4. Bug A. Kill then Resume failed at once: "Error: Permission overrides are not supported when resuming a remote task." Puddle passed `--dangerously-bypass-approvals-and-sandbox` to `resume`, and the lifecycle bridge adds `--remote ws://…`. Not Windows-specific.
+5. Bug B, a safety bug. With the profile gate and the account opt-in off, Resume omitted the flag and Puddle showed "Permission prompts enabled: skip-permissions no longer permitted; continuing with prompts on". Codex's `/status` then showed "Permissions: Full Access" and the header said YOLO mode.
+6. Continuity held: the resumed Codex showed the whole earlier conversation and answered a question about its previous reply correctly.
+
+**Why** (Codex source read through `gh api` on 2026-12-13 at `rust-v0.147.0`, `0.153.4`, `0.154.0` and `0.177.4`, cited by file in `agents/codex/permissions.ts`).
+
+- From 0.154.0 a `--remote` TUI refuses any explicit permission override on a resume or fork (`tui/src/app/startup.rs`, the Resume and Fork arms, and `lib.rs` for `--approve-for-me`). It also strips approval, reviewer, sandbox and named permissions from its own `thread/resume` (`app_server_session.rs`), so the app-server restores the permissions the thread saved. At 0.147.0 and 0.153.4 the refusal is absent and `thread/resume` always carried the TUI's resolved approval and sandbox. That is bug A, and with the flag simply left out it is bug B.
+- What counts as an override is `has_explicit_resume_permission_override` (`app/config_persistence.rs`) over `ResumePermissions::from_overrides`: approval policy, approvals reviewer, sandbox mode, permission profile, default permissions, extra writable roots, and the `-c` keys `approval_policy`, `approvals_reviewer`, `default_permissions`, `sandbox_mode`, `sandbox_workspace_write`, `permissions` and `network`. Their flags are the bypass flag (alias `--yolo`), `--approve-for-me` (alias `--not-so-yolo`), `-s/--sandbox`, `-a/--ask-for-approval` and `--add-dir`. The in-TUI resume picker is refused the same way while the TUI holds such an override (`reject_remote_resume_permission_override`).
+- The exact mechanism is in the app-server protocol (`app-server-protocol/src/protocol/v2/thread.rs`, the same fields at 0.154.0): `ThreadStartParams`, `ThreadResumeParams` and `ThreadForkParams` carry `approvalPolicy` (`never`) and `sandbox` (`danger-full-access`). The server applies explicit values over the saved ones on a resume or fork (`thread_processor.rs`), and each reply carries the thread's `approvalPolicy` and `sandbox`, which the TUI adopts for its later turns. A resume of a thread already loaded keeps its settings and a prediction fork refuses overrides, so a reply can differ from the request.
+- No request returns or restores the account's own default for an existing thread: `config/read` returns configured layers only, and the default is resolved from trust, platform and requirements. So a downgrade cannot be put right on 0.154+.
+- Headless `codex exec resume` has no remote refusal. The bypass flag is a global exec argument, sent as approvals never with full access. Without it, exec resume at 0.177.4 sends approval and sandbox only when set explicitly, so the thread keeps its saved settings. At 0.147.0, 0.153.4 and 0.154.0 it still sent the account's resolved approval and sandbox. The `--no-daemon` fallback (0.164+) is the embedded app-server and accepts the flag.
+- I ran the real `codex.exe` 0.177.4 only as `--version` and `--help`, with `USERPROFILE`, `HOME`, `CODEX_HOME`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` all set to one fresh empty scratch folder, stdin closed and a hidden window. Both exited 0 and wrote nothing to the folder, which was then deleted. The help lists `-s/--sandbox`, `-a/--ask-for-approval`, `--add-dir`, `--approve-for-me`, the bypass flag, `-C/--cd`, `-p/--profile`, `--remote` and `--no-daemon`. Hidden aliases such as `--yolo` are not printed.
+
+**What was built.** Three commits, then this record. Each behaviour has a test that failed first. No wire shape changed, so the protocol stays as it was.
+
+1. `fd838aa1`, the title rule (item 6 of the brief). The main PTY remembers the file its ConPTY lifecycle resolved and started (`PtyManager.programFor`), and on Windows a runtime owner drops a title equal to that path, compared without case, slash direction, surrounding quotes or a `\\?\` prefix (`pty/windows-console.ts` `isLaunchedProgramTitle`, `runtime/state/titles.ts`). It is agent-agnostic and lives with the terminal title code. Every other title, and every title on Linux and macOS, is kept.
+2. `5f715e67`, the login (items 4 and 5). The Codex login terminal runs in K22's `loginFolder`, `<config_dir>/puddle-login`, with no extra variable (`agents/codex/login.ts`). K21's login watch reads `auth.json` in `CODEX_HOME`, which the folder does not change. On Windows only, the login hint adds that Codex may ask to set up its sandbox after sign-in, that the default option needs Administrator and shows a Windows permission prompt on the host, and that Quit finishes the sign-in. Puddle never answers the prompt and never runs `codex sandbox setup`.
+3. `1340cb73`, the permissions (items 1 to 3). On Codex 0.154+ the lifecycle bridge strips every counted override from each remote launch (`withoutRemotePermissionArgs`, keeping `-C`, `-p`, option values and anything after `--`). With skip on, the proxy sets `approvalPolicy: "never"` and `sandbox: "danger-full-access"` on each top-level `thread/start`, `thread/resume` and `thread/fork`, dropping the experimental `permissions` field that cannot be combined with `sandbox`, and keeps a batched frame batched. It checks each resume and fork reply, and a skip-on start reply. Skip on needs approvals never with a `dangerFullAccess` or `externalSandbox` sandbox. Skip off needs neither. A reply that differs reaches the TUI as a JSON-RPC error (-32600) saying why, the proxy sends `thread/unsubscribe` for that thread, and no `session_start` is recorded. The fork viewer no longer passes the flag: its replayed `resume` goes through the proxy like any other. A new optional adapter hook, `promptsRestoreRefusal`, lets SessionService refuse a resume of a saved conversation that would turn skip-permissions off, with 409 `skip_downgrade_unsupported` and the adapter's reason, inside `prepareLaunch`, before anything is stopped, written or launched. Codex refuses from 0.154 and when `codex --version` cannot be read. A gate that closes after that check while the resume runs is refused in `resumeSpawn` too. Below 0.154 nothing changes, so the notice "continuing with prompts on" stays true there.
+
+Failing first, all on Windows before the code existed: the bridge test failed 9 of 15 cases, on assertions such as the bypass flag still in the remote arguments and a TypeError from the fork viewer's old signature, the permissions unit test and the login test failed to import their modules, the downgrade test failed 2 of 3 (the resume resolved instead of rejecting, and the hook was never asked), and the title and seam tests failed 3 cases (`programFor` missing, the path title still reported).
+
+**Own review** against the brief's angles, before handing over. Nothing here has had an independent review yet.
+
+- (a) On 0.154+ no remote launch keeps a counted flag or `-c` key, in any of the separate, `=` or attached forms. Fresh launches lose them too, so `/resume` and `/fork` inside Codex are not refused. The fork viewer passes none. The `--no-daemon` fallback and headless keep the flag, which their paths accept.
+- (b) Skip on: every thread request carries the permissions and every resume, fork and start reply is checked. Skip off: the server keeps the thread's saved settings, and a reply with approvals never or full access is refused. A downgrade on 0.154+ is refused before anything is written. An upgrade back to skip resumes with the permissions set on the request. A native resume or fork inside Codex goes through the same proxy. A daemon restart does not relaunch a runtime owner, and the next launch is checked again.
+- (c) The mechanism and every refusal are cited by file in `permissions.ts`, at the tags read.
+- (d) Below 0.154, or with an unreadable version, the bridge passes the flag and forwards requests unchanged (tested at 0.153.4).
+- (e) The login watch reads `CODEX_HOME`, which the folder does not change. K22's folder checks are shared with Gemini CLI and Antigravity.
+- (f) Nothing in Puddle answers the sandbox prompt or runs `codex sandbox setup`. The hint only describes it.
+- (g) The title rule is in `pty/` and `runtime/state/`, used only when the platform is win32.
+- (h) No credential, `auth.json`, owner `.codex` or test account folder was opened. The real binary ran only as above.
+- (i), (j) The runs are below as they ran, and no signed-in Codex has run the fix.
+
+**Review fixes.** None yet. No independent review of K25 has run.
+
+**Deviations** (2026-12-13, against the brief).
+
+- The brief's item 1 names resume and fork. On 0.154+ the overrides are stripped from every remote launch, fresh ones included, because the TUI refuses its own resume picker while it holds an override. The thread's permissions are then set on the app-server request instead.
+- Item 2 asks for the account's ordinary default after a downgrade. 0.177.4 has no request that restores it on an existing thread, so the brief's fallback applies: the resume is refused with a plain message, on 0.154+.
+- The context says the refusal is absent at 0.147.0. It first appears at 0.154.0 (absent at 0.153.4), and that is the version the bridge checks.
+- At `3d96cb21` the runtime owner already dropped a backslashed absolute `.exe` title (`isConsoleHostTitle`), so the observed `codex.exe` title must have had another spelling, such as forward slashes, quotes or a `\\?\` prefix. Which one is not known. The new rule covers those spellings.
+
+**Decisions** the owner can overrule.
+
+1. On 0.154+ the overrides are stripped from every remote launch, fresh ones included (see Deviations).
+2. Permissions are written on the app-server request only when skip is on. With skip off nothing is sent, so a resume keeps the thread's saved settings and a fresh start takes the account's default.
+3. The skip-on check refuses any start, resume or fork reply without approvals never and a full-access or external sandbox. An `externalSandbox` reply counts as full access.
+4. The skip-off check refuses a resume or fork reply with approvals never or a full-access sandbox. Known false positive: an account whose own Codex configuration makes approvals never or full access its default has its skip-off resumes refused, with the message to allow skip-permissions.
+5. A downgrade is refused on Codex 0.154+, and when the version cannot be read, for every mode: interactive with the bridge, the `--no-daemon` fallback (whose embedded server would apply the account's settings) and headless (whose exec resume sent the account's sandbox through 0.154.0). The daemon decides before it knows whether the bridge will start. A resume that starts a new conversation (a restart, or a headless session without a ref) is not refused. The alternative, resuming with an explicit Read Only or workspace-write sandbox, would not be the account's own default, so it was not built.
+6. A gate that closes between the check and the launch refuses the resume, including a migration after its source stopped. The session then stays stopped until it is resumed again.
+7. With an unreadable version and skip on, the bridge passes the flag as before, so a Codex 0.154+ would refuse the resume itself with its own message in the terminal.
+8. A refused reply becomes a JSON-RPC error with code -32600 and Puddle unsubscribes the thread. How Codex 0.177.4's TUI shows that error was not seen.
+9. Prediction forks (`experimentalPredictionMode`) are neither rewritten nor checked: Codex refuses overrides on them, and they are ephemeral side threads.
+10. Option values are skipped only for `-m`, `-p`, `-C`, `--local-provider`, `--remote` and `--remote-auth-token-env` (with their long forms). The 0.177.4 help also lists `--enable`, `--disable`, `--env` and `-i/--image`, which Puddle never passes, so they are not skipped. `-p/--profile` is left alone, since it layers a file Puddle never names.
+11. Puddle never answers the Windows sandbox prompt, and the hint names it on Windows only.
+12. The title rule applies in the runtime owner only. The legacy owner, used only by migration fixtures, keeps every title as before.
+
+**Runs.** "A test that imports a changed module" means a test file importing it directly, or importing the agent registry, which imports the Codex adapter. The Codex tests and `sessions/session-service.test.ts`, which reach the changed code through helpers, were added.
+
+- Windows, on the whole change before it was split into commits (the code of `1340cb73` but one comment): `pnpm lint` exit 0 (windowsHide 101 test calls in 51 files, gate lists daemon 465, cli 73, connector 11, cli e2e 4, tokens pass) and `pnpm typecheck` exit 0. 99 gate files that import a changed module, in 13 batches one at a time: 146 passed and 7 skipped (16 files, plus the two real-Codex opt-in files `native-switch` and `native-tui`, which are off the gate list and skip without their variable), then 172, 96 with 4 skipped, 112, 74 with 19 skipped, 59, 30, 21 with 1 skipped, 84 with 2 skipped, 202, 149, 63 and 92. A comparison with the Linux list then found one more gate file, `runtime/execution/codex.test.ts`, run alone at `1340cb73`: 1 passed. So 100 gate files, 1,301 tests passed and 33 skipped, every skip an existing platform or opt-in skip.
+- Windows, per commit: at `fd838aa1` prettier and eslint on the changed files, `pnpm typecheck` exit 0, and the title, seam, runtime host, ConPTY records and Windows PTY tests, 57 passed and 1 skipped. At `5f715e67` the same checks, the gate list check (daemon 462), and the login, adapter, login folder, login watch, login outcome and accounts route tests, 118 passed. At `1340cb73` `pnpm lint` and `pnpm typecheck` exit 0 and the five Codex and downgrade files, 72 passed.
+- Linux, on the same whole change: typecheck and lint exit 0. 107 daemon files, 91 on the Windows gate list and 16 off it (the two opt-in files among them), in six batches: 261 passed and 5 skipped, then 181 with 16 skipped, 188 with 54 skipped, 163 with 3 skipped, 299 and 115. The nine registry importers the Windows list had and this one lacked ran at `1340cb73`: 210 passed. So 112 files and 1,417 tests passed, 4 files and 78 tests skipped (Windows-only cases and the opt-in files).
+- Linux, per commit: typecheck exit 0 at each. At `fd838aa1` six title and PTY files, 79 passed and 10 skipped. At `5f715e67` the six login files, 113 passed and 5 skipped. At `1340cb73` lint exit 0 and the five files, 72 passed.
+- With this record in place: `pnpm lint` exit 0 on Windows and lint exit 0 on Linux.
+- No test file failed on a time limit. The slowest Windows batch, seven session files, took 151 seconds.
+- No shared, web or CLI file changed, so those packages were not rerun, and the posix-invariance snapshot is untouched. Four test files joined the Windows daemon gate list, which now holds 465.
+- The real Codex ran only as `--version` and `--help`, as above. The tests use the fake `codex` and a fake app-server.
+
+**Not tested.**
+
+- No signed-in Codex has run the fix. That a 0.177.4 resume with skip on opens without the refusal and with Full Access, that `/status` agrees, that `/resume` and `/fork` inside Codex are not refused, and how the TUI shows a refused reply were not seen.
+- The 409 refusal of a downgrade was seen only in tests, not in the UI with a real account.
+- A Codex between 0.154 and 0.177.4 other than the tags read, and any Codex older than 0.154, did not run. Where exec resume stopped sending the account's sandbox, between 0.154.0 and 0.177.4, was not read.
+- An account whose own configuration makes approvals never or full access its default (Decision 4) was not tried.
+- The login in `puddle-login` was not run with a real Codex, so Codex's trust question there, the sandbox prompt after it and the login watch noticing the sign-in from the new folder were not seen.
+- The spelling of the observed `codex.exe` title is unknown, so the new rule was checked only against the spellings in the test.
+- Codex on Linux and macOS did not run.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
