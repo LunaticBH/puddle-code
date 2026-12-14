@@ -155,7 +155,7 @@ describe('Codex 0.154+ through the lifecycle bridge', () => {
 
   it.each([
     ['skip on, the thread kept prompts', true, prompts, /did not confirm Full Access/],
-    ['skip off, the thread runs without prompts', false, fullAccess, /skip-permissions is off/],
+    ['skip off, the thread runs without prompts', false, fullAccess, /has skip-permissions off/],
   ])(
     'refuses a resume whose confirmed permissions differ from the session (%s)',
     async (_case, skip, settings, message) => {
@@ -207,7 +207,7 @@ describe('Codex 0.154+ through the lifecycle bridge', () => {
       false,
       fullAccess,
       prompts,
-      /skip-permissions is off/,
+      /has skip-permissions off/,
     ],
   ])(
     'keeps a refusal when the pass that made it is retried (%s)',

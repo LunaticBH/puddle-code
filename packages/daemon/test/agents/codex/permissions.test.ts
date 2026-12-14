@@ -216,9 +216,22 @@ describe('the confirmed thread permissions (K25)', () => {
       response('untrusted', { type: 'externalSandbox' }),
     ]) {
       const refusal = threadPermissionRefusal(confirmed, 'prompts');
-      expect(refusal).toMatch(/skip-permissions is off for this session/);
+      expect(refusal).toMatch(/this session has skip-permissions off/);
       expect(refusal).not.toMatch(/—|;/);
     }
+  });
+
+  // K25 review: a session's skip-permissions is fixed when it is created, so
+  // widening the gate or the account opt-in can never make this resume open.
+  it('gives the skip-off refusal only advice that can work', () => {
+    const refusal = threadPermissionRefusal(
+      response('never', { type: 'dangerFullAccess' }),
+      'prompts',
+    )!;
+    expect(refusal).not.toMatch(/allow skip-permissions|opt-in|profile/i);
+    expect(refusal).toMatch(/cannot open it with the prompts back on/);
+    expect(refusal).toMatch(/\/resume inside a session that has skip-permissions on/);
+    expect(refusal).toMatch(/directly in Codex/);
   });
 
   it('accepts prompt settings for a skip-off session, and ignores an error reply', () => {

@@ -266,7 +266,12 @@ confirm every path points inside the puddle account dir.
   skip permissions, and no "continuing with prompts on" notice may appear. Turn
   the opt-in back on and Resume: it must open with Full Access again. Create a
   session with skip off, Resume it, and check `/status` shows the account's
-  ordinary permissions. With the bridge unavailable (`native_sync: fallback`,
+  ordinary permissions. In that skip-off session run `/resume` on a
+  conversation that ran with Full Access: Codex must show Puddle's refusal,
+  which says the session has skip-permissions off and to open the conversation
+  with `/resume` in a session with skip-permissions on, or in Codex, and never
+  says to allow skip-permissions. Do that from a skip-on session: it must open
+  with Full Access, and its placement must show skip permissions. With the bridge unavailable (`native_sync: fallback`,
   `--no-daemon` on 0.164+), skip on must still resume with Full Access. With a
   Codex before 0.154, if one can be had, Resume must behave as before K25. A
   headless session's resume with skip on must keep Full Access.

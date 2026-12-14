@@ -202,10 +202,18 @@ const FULL_ACCESS_REFUSAL =
   'which is what this session shows, so Puddle did not open it. ' +
   'Resume the session again, or start a new one.';
 
+/**
+ * A session's skip-permissions is fixed when it is created (no route turns it
+ * on later), so this never suggests widening the profile gate or the account
+ * opt-in: that could not make this session open the conversation (K25 review).
+ * A skip-on session's own /resume sets Full Access on the request, and a
+ * native switch carries that session's skip-permissions to the placement.
+ */
 const PROMPTS_REFUSAL =
-  'Codex would run this conversation without permission prompts (approvals never or Full Access), ' +
-  'but skip-permissions is off for this session, so Puddle did not open it. ' +
-  'Allow skip-permissions for this account and profile to resume it, or start a new session.';
+  'Codex keeps this conversation running without permission prompts (approvals never or Full Access), ' +
+  'and this session has skip-permissions off. Puddle cannot open it with the prompts back on, ' +
+  'so it did not open it. To continue it, open it with /resume inside a session that has ' +
+  'skip-permissions on, or directly in Codex.';
 
 /**
  * Why a confirmed thread contradicts the permissions Puddle shows, or null
