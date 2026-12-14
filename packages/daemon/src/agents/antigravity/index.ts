@@ -13,6 +13,7 @@ import {
   antigravitySnapshot,
   resolveAntigravityRef,
 } from './conversations.js';
+import { prepareAntigravityHeadless } from './headless.js';
 import { ANTIGRAVITY_SIGNAL_SOURCE, installAntigravityHooks } from './hooks.js';
 import {
   ANTIGRAVITY_LAUNCH_OPTIONS,
@@ -90,12 +91,19 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  * - **Status**: no screen patterns, since no screen text has been seen. With
  *   the hooks the status follows them. Without them it shows running while
  *   output flows.
- * - **Not offered**: the chat view, puddlang control and headless mode
- *   (`scriptedTurns` absent: K24 keeps the refusal, since no ask can yet be
- *   matched to its reply through the hooks), usage reading, shared profile
- *   config, account import, account switching and session migration. Each is
- *   absent here, so the core refuses it as it does for any agent without the
- *   hook.
+ * - **Headless** (headless.ts, K24): `agy -p <prompt> --output-format
+ *   stream-json`, resuming with `--conversation`, from 1.5.30. Read in the
+ *   docs: the flags, the `init`, `step_update` and `result` events, the
+ *   statuses and the exit codes. Needs a live run: everything, since no
+ *   headless turn has run signed in. Only a programme asks a headless
+ *   session, and puddlang control is not offered, so the core still refuses
+ *   to open one.
+ * - **Not offered**: the chat view, puddlang control (`scriptedTurns` absent:
+ *   K24 keeps the refusal, since no interactive ask can yet be matched to its
+ *   reply through the hooks, and no headless turn has run), usage reading,
+ *   shared profile config, account import, account switching and session
+ *   migration. Each is absent here, so the core refuses it as it does for any
+ *   agent without the hook.
  *
  * Process names: the release archives install `agy` (macOS and Linux tarballs
  * hold `antigravity`), and Windows downloads are `cli_windows_x64.exe` and
@@ -141,6 +149,7 @@ export const antigravity: AgentAdapter = {
     return ['--conversation', ref, ...antigravityLaunchArgs(opts)];
   },
   prepareLifecycleLaunch: prepareAntigravityLaunch,
+  prepareHeadlessLaunch: prepareAntigravityHeadless,
 
   loginArgs() {
     return ['login', '--no-browser'];

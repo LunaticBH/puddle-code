@@ -13,6 +13,7 @@ packages/daemon/test/agents/agent-not-installed.test.ts
 packages/daemon/test/agents/agent-notifications.test.ts
 packages/daemon/test/agents/agent-process.test.ts
 packages/daemon/test/agents/antigravity/conversations.test.ts
+packages/daemon/test/agents/antigravity/headless.test.ts
 packages/daemon/test/agents/antigravity/hooks.test.ts
 packages/daemon/test/agents/antigravity/isolation.test.ts
 packages/daemon/test/agents/antigravity/launch.test.ts

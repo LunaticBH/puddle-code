@@ -16,9 +16,11 @@ import { fixture, type Fixture } from '../../helpers/daemon-fixtures.js';
 /**
  * What Antigravity does not offer in Puddle yet (K23), each refused by the
  * core because the adapter leaves the hook out, as for any agent without it:
- * the chat view, puddlang control and headless mode (K24), usage reading,
- * shared profile config, and moving a session to another account. No agent is
- * started: session rows are written directly.
+ * the chat view, puddlang control, usage reading, shared profile config, and
+ * moving a session to another account. K24 gives the adapter headless turns,
+ * but only a programme asks a headless session, so without puddlang control
+ * the core still refuses to open one. No agent is started: session rows are
+ * written directly.
  */
 const fixtures: Fixture[] = [];
 afterEach(() => {
@@ -70,7 +72,7 @@ async function refusal(promise: Promise<unknown>): Promise<ApiError> {
 describe('what Antigravity does not offer (K23)', () => {
   it('leaves out every hook of a feature it does not have', () => {
     expect(antigravity.scriptedTurns).toBeUndefined();
-    expect(antigravity.prepareHeadlessLaunch).toBeUndefined();
+    // K24: its headless launch exists (headless.test.ts), and stays unreachable below.
     expect(antigravity.chatTranscript).toBeUndefined();
     expect(antigravity.usageStats).toBeUndefined();
     expect(antigravity.readSubscriptionUsage).toBeUndefined();
@@ -81,7 +83,8 @@ describe('what Antigravity does not offer (K23)', () => {
     expect(antigravity.capabilities.migratableSessions).toBe(false);
   });
 
-  it('refuses a headless session before anything is written', async () => {
+  it('refuses a headless session before anything is written, though it has headless turns (K24)', async () => {
+    expect(antigravity.prepareHeadlessLaunch).toBeDefined();
     const fx = setup();
     const error = await refusal(
       fx.service.create({ project_id: fx.ids.project, account_id: fx.ids.account }, 'headless'),

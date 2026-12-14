@@ -53,7 +53,8 @@ export class PuddlangService {
         scripted_turns: a.scriptedTurns === true,
         modes: [
           ...(a.scriptedTurns ? ['interactive' as const] : []),
-          ...(a.prepareHeadlessLaunch ? ['headless' as const] : []),
+          // A headless session is asked only by a programme (sessions/service.ts).
+          ...(a.scriptedTurns && a.prepareHeadlessLaunch ? ['headless' as const] : []),
         ],
       })),
     };

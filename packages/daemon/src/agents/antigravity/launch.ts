@@ -18,11 +18,17 @@ import { antigravityVersion, antigravityVersionRefusal } from './login.js';
  * stores.
  */
 export function antigravityLaunchArgs(opts: LaunchOpts): string[] {
+  return [...antigravityChoiceArgs(opts), ...(opts.prompt ? ['-i', opts.prompt] : [])];
+}
+
+/** The stored model and effort, and the skip gate's flag: the same for headless turns. */
+export function antigravityChoiceArgs(
+  opts: Pick<LaunchOpts, 'model' | 'effort' | 'skipPermissions'>,
+): string[] {
   return [
     ...(opts.model ? ['--model', opts.model] : []),
     ...(opts.effort ? ['--effort', opts.effort] : []),
     ...(opts.skipPermissions ? ['--dangerously-skip-permissions'] : []),
-    ...(opts.prompt ? ['-i', opts.prompt] : []),
   ];
 }
 

@@ -804,7 +804,9 @@ export class SessionService extends EventEmitter {
       );
     }
     const adapter = this.deps.adapters.get(account.agent_type);
-    if (agentMode === 'headless' && !adapter.prepareHeadlessLaunch)
+    // Only a programme asks a headless session, so an agent without exact
+    // programme control (Antigravity, K24) cannot open one either.
+    if (agentMode === 'headless' && (!adapter.prepareHeadlessLaunch || !adapter.scriptedTurns))
       throw ApiError.badRequest(
         'agent_mode',
         `${adapter.displayName} does not support headless mode`,

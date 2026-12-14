@@ -32,6 +32,11 @@ import { antigravityHome } from './account-env.js';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
 
+/** A conversation id Puddle accepts from Antigravity: 8 to 128 letters, digits, `_` or `-`. */
+export function isAntigravityConversationId(value: unknown): value is string {
+  return typeof value === 'string' && ID.test(value);
+}
+
 /** More entries than this in one folder are not listed past. */
 const LIST_LIMIT = 16_384;
 /** A workspace cache larger than this is not read. */
