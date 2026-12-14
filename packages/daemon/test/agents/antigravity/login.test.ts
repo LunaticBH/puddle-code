@@ -14,6 +14,7 @@ import {
   ANTIGRAVITY_LOGIN_HINT,
   antigravitySignedIn,
 } from '../../../src/agents/antigravity/login.js';
+import { AgentLaunchError } from '../../../src/agents/launch-error.js';
 import { AdapterRegistry } from '../../../src/agents/registry.js';
 import { ApiError } from '../../../src/http/errors.js';
 import { accountRoutes } from '../../../src/http/routes/accounts.js';
@@ -141,20 +142,31 @@ describe('Antigravity sign-in check (K23)', () => {
     );
     expect(timedOut?.message).toBe('Antigravity did not say whether it is signed in');
     expect(Date.now() - started).toBeLessThan(15_000);
+    // K23 review: a missing agy names no version, so the check says that instead.
     const nowhere = temp('puddle-agy-empty-');
     const missing = await failure(
       antigravitySignedIn(temp('puddle-agy-acct-'), {
         base: { ...process.env, PATH: nowhere, Path: undefined },
       }),
     );
-    expect(missing?.message).toBe('Antigravity did not say whether it is signed in');
+    expect(missing).toBeInstanceOf(AgentLaunchError);
+    expect(missing?.message).toMatch(/^Could not read agy's version/);
   });
 
+  /**
+   * K23 review, finding 3: an old agy and one whose version cannot be read
+   * used to read alike, as a sign-in that did not answer. Each now says what
+   * it is, through a launch error the guard before a launch shows as it is.
+   */
   it('does not trust the status of an agy older than 1.5.28, or of one it cannot read', async () => {
-    for (const version of ['1.5.27', 'not a version']) {
+    for (const [version, expected] of [
+      ['1.5.27', /^Antigravity CLI 1\.5\.27 is installed, and 1\.5\.28 or newer is needed/],
+      ['not a version', /^Could not read agy's version, so its sign-in was not asked/],
+    ] as const) {
       const agy = fakeAgy({ FAKE_AGY_EXIT: '0', FAKE_AGY_VERSION: version });
       const error = await failure(antigravitySignedIn(agy.configDir, { base: agy.base }));
-      expect(error?.message, version).toBe('Antigravity did not say whether it is signed in');
+      expect(error, version).toBeInstanceOf(AgentLaunchError);
+      expect(error?.message, version).toMatch(expected);
       expect(
         agy.calls().some((call) => call.args[0] === 'login'),
         version,

@@ -63,7 +63,8 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  * - **Launch** (launch.ts): `--model`, `--effort`, the skip-permissions gate's
  *   `--dangerously-skip-permissions`, `-i <prompt>` and `--conversation <id>`.
  *   `--mode` (accept-edits, auto, plan) equals nothing Puddle stores and is not
- *   passed. Each launch refuses an agy older than 1.5.28 with a launch error.
+ *   passed. Each launch refuses an agy older than 1.5.28 with a launch error
+ *   naming its version, or saying the version could not be read (K23 review).
  * - **Conversations** (conversations.ts): Antigravity mints its own ids. Puddle
  *   snapshots them before a launch and adopts only one that appeared since and
  *   that Antigravity's workspace cache names for this worktree. The folders

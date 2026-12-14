@@ -3,7 +3,7 @@ import type { LaunchOpts, LifecycleLaunchContext, LifecycleLaunchResource } from
 import { mergeAgentEnv } from '../agent-process.js';
 import { AgentLaunchError } from '../launch-error.js';
 import { antigravityAccountEnv, ensureAntigravityHome } from './account-env.js';
-import { antigravityVersionSupported } from './login.js';
+import { antigravityVersion, antigravityVersionRefusal } from './login.js';
 
 /**
  * `agy` flags, read in `agy --help` on 1.5.30 (2026-12-13), with no session
@@ -31,7 +31,8 @@ export const ANTIGRAVITY_LAUNCH_OPTIONS: AgentLaunchOptions = {
 /**
  * Before each interactive launch: the account's home exists, and agy is
  * 1.5.28 or newer. An older or unreadable agy refuses the launch rather than
- * starting without the account's isolation checked. Antigravity has no
+ * starting without the account's isolation checked, and the refusal names the
+ * old version or says the version could not be read (K23 review). Antigravity has no
  * lifecycle hooks Puddle installs yet (K24), so native synchronisation is
  * reported unavailable and the session runs with `native_sync: fallback`.
  */
@@ -44,10 +45,8 @@ export async function prepareAntigravityLaunch(
     throw new AgentLaunchError((error as Error).message);
   }
   const env = mergeAgentEnv([context.env ?? {}, antigravityAccountEnv(context.account)]);
-  if (!(await antigravityVersionSupported(env)))
-    throw new AgentLaunchError(
-      'Antigravity CLI 1.5.28 or newer is needed. Run agy --version to see the installed one, then agy update.',
-    );
+  const refusal = antigravityVersionRefusal(await antigravityVersion(env), 'launch');
+  if (refusal !== null) throw new AgentLaunchError(refusal);
   context.reportLifecycleUnavailable?.();
   return { args: context.args, dispose() {} };
 }

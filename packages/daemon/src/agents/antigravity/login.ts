@@ -1,6 +1,7 @@
 import { deleteEnvNames } from '@puddle/shared/node/platform';
 import { agentEnv, execAgent } from '../agent-process.js';
-import { lifecycleVersionAtLeast } from '../lifecycle-version.js';
+import { AgentLaunchError } from '../launch-error.js';
+import { cliVersion, versionAtLeast } from '../lifecycle-version.js';
 import { ANTIGRAVITY_UNSET_ENV, antigravityAccountEnv } from './account-env.js';
 
 /**
@@ -48,7 +49,9 @@ export interface SignedInOptions {
  * True on exit 0 and false on exit 1 of `agy login --status`, run with the
  * account's environment and nothing inherited that could sign in past it.
  * Any other answer, a timeout, a missing agy or one older than 1.5.28 (which
- * would not know the flag) throws, so callers keep what they knew. The
+ * would not know the flag) throws, so callers keep what they knew. An agy too
+ * old, or whose version cannot be read, throws an `AgentLaunchError` saying
+ * which (K23 review), so the guard before a launch shows it as it is. The
  * error never repeats the command's output.
  */
 export async function antigravitySignedIn(
@@ -61,7 +64,8 @@ export async function antigravitySignedIn(
     ...base,
   });
   deleteEnvNames(env, ANTIGRAVITY_UNSET_ENV, platform);
-  if (!(await antigravityVersionSupported(env, platform))) throw new Error(UNKNOWN);
+  const refusal = antigravityVersionRefusal(await antigravityVersion(env, platform), 'sign-in');
+  if (refusal !== null) throw new AgentLaunchError(refusal);
   const failure = await execAgent(
     'agy',
     ['login', '--status'],
@@ -83,20 +87,39 @@ export async function antigravitySignedIn(
   throw new Error(UNKNOWN);
 }
 
-/** Whether `agy --version`, run with `env`, names 1.5.28 or newer. Unreadable is false. */
-export async function antigravityVersionSupported(
+/**
+ * What `agy --version`, run with `env`, says (K23 review): 1.5.28 or newer, an
+ * older version (named), or nothing readable in time (missing, failed, too
+ * slow or unparsable), which is never taken for an old agy.
+ */
+export type AntigravityVersion =
+  { state: 'supported' } | { state: 'older'; version: string } | { state: 'unreadable' };
+
+export async function antigravityVersion(
   env: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform = process.platform,
-): Promise<boolean> {
+): Promise<AntigravityVersion> {
   const defined: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) if (value !== undefined) defined[key] = value;
-  return lifecycleVersionAtLeast(
-    'agy',
-    ['--version'],
-    ANTIGRAVITY_MINIMUM_VERSION,
-    defined,
-    false,
-    undefined,
-    platform,
-  );
+  const found = await cliVersion('agy', ['--version'], defined, false, undefined, platform);
+  if (found === null) return { state: 'unreadable' };
+  return versionAtLeast(found, ANTIGRAVITY_MINIMUM_VERSION)
+    ? { state: 'supported' }
+    : { state: 'older', version: found.join('.') };
+}
+
+/** Why this agy cannot launch (`launch`) or report its sign-in (`sign-in`), or null when it can. */
+export function antigravityVersionRefusal(
+  observed: AntigravityVersion,
+  purpose: 'launch' | 'sign-in',
+): string | null {
+  const minimum = ANTIGRAVITY_MINIMUM_VERSION.join('.');
+  if (observed.state === 'supported') return null;
+  if (observed.state === 'older')
+    return purpose === 'launch'
+      ? `Antigravity CLI ${observed.version} is installed, and ${minimum} or newer is needed. Run agy update.`
+      : `Antigravity CLI ${observed.version} is installed, and ${minimum} or newer is needed to report its sign-in. Run agy update.`;
+  return purpose === 'launch'
+    ? `Could not read agy's version: agy --version named none in time. Antigravity CLI ${minimum} or newer is needed, so run agy --version to check it.`
+    : `Could not read agy's version, so its sign-in was not asked. Antigravity CLI ${minimum} or newer is needed, so run agy --version to check it.`;
 }

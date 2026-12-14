@@ -25,6 +25,7 @@ import { existsSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import type { LoginAnswers } from '../agents/accounts/login-answers.js';
 import { trustedLoginAnswer } from '../agents/accounts/login-outcome.js';
+import { AgentLaunchError } from '../agents/launch-error.js';
 import type { AgentAdapter, LaunchOpts, UnstartedConversation } from '../agents/adapter.js';
 import { assertBinaryAvailable } from '../agents/binary.js';
 import type { AdapterRegistry } from '../agents/registry.js';
@@ -2244,7 +2245,11 @@ export class SessionService extends EventEmitter {
         ? answers.fresh(account, ['launch', 'subscription']) ||
           (await answers.check(account, 'launch', () => check(account)))
         : await check(account);
-    } catch {
+    } catch (error) {
+      // An agent too old to be asked, or whose version cannot be read, says
+      // which through a launch error, shown as it is (K23 review).
+      if (error instanceof AgentLaunchError)
+        throw ApiError.conflict('agent_launch_failed', error.message);
       // The check did not answer (K21 review): nothing launches on a guess,
       // and the stored flag stays as it was. The error may hold no output.
       throw ApiError.conflict(

@@ -33,6 +33,50 @@ export async function lifecycleVersionAtLeast(
   cacheDirectory?: string,
   platform: NodeJS.Platform = process.platform,
 ): Promise<boolean> {
+  const found = await cliVersion(
+    binary,
+    args,
+    environment,
+    requireVersion,
+    cacheDirectory,
+    platform,
+  );
+  if (!found) {
+    if (requireVersion)
+      throw new AgentLaunchError(
+        `Cannot verify ${binary} version; refusing a launch that may use an unowned background server`,
+      );
+    return false;
+  }
+  return versionAtLeast(found, minimum);
+}
+
+/** Whether `found` is `minimum` or newer. */
+export function versionAtLeast(
+  found: CliVersion,
+  minimum: readonly [number, number, number],
+): boolean {
+  for (let index = 0; index < minimum.length; index++) {
+    if (found[index]! > minimum[index]!) return true;
+    if (found[index]! < minimum[index]!) return false;
+  }
+  return true;
+}
+
+/**
+ * The version the CLI printed, from the same cached, bounded probe, or null
+ * when it named none in time (missing, failed, too slow or unparsable). A
+ * caller that must tell an older CLI from an unreadable one uses this
+ * (K23 review), and `lifecycleVersionAtLeast` for a plain floor.
+ */
+export async function cliVersion(
+  binary: string,
+  args: string[],
+  environment?: Record<string, string>,
+  requireVersion = false,
+  cacheDirectory?: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<CliVersion | null> {
   // Windows keys are case-insensitive: a launch `PATH` replaces the daemon's `Path`.
   const env = agentEnv(environment ?? {}, platform);
   // Version commands do not execute managed hooks. Keep runtime-specific paths
@@ -98,17 +142,5 @@ export async function lifecycleVersionAtLeast(
     check = { at: cached?.at ?? Date.now(), observed: !cached, version };
     checks.set(key, check);
   }
-  const found = await check.version;
-  if (!found) {
-    if (requireVersion)
-      throw new AgentLaunchError(
-        `Cannot verify ${binary} version; refusing a launch that may use an unowned background server`,
-      );
-    return false;
-  }
-  for (let index = 0; index < minimum.length; index++) {
-    if (found[index]! > minimum[index]!) return true;
-    if (found[index]! < minimum[index]!) return false;
-  }
-  return true;
+  return check.version;
 }

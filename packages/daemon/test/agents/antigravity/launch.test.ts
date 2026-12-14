@@ -164,6 +164,26 @@ describe('Antigravity version gate (K23)', () => {
       expect(reportLifecycleUnavailable).not.toHaveBeenCalled();
     },
   );
+
+  // K23 review, finding 3: an old agy is named, and an unreadable one is not called old.
+  it.each([
+    [
+      '1.5.27',
+      /^Antigravity CLI 1\.5\.27 is installed, and 1\.5\.28 or newer is needed\. Run agy update\.$/,
+    ],
+    ['1.4.99', /^Antigravity CLI 1\.4\.99 is installed/],
+    ['agy version unknown', /^Could not read agy's version/],
+    ['', /^Could not read agy's version/],
+  ])('says why agy %j cannot launch', async (version, expected) => {
+    const { ctx } = context(version);
+    const error = await antigravity.prepareLifecycleLaunch!(ctx).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.message).toMatch(expected);
+    if (version === '' || version.startsWith('agy'))
+      expect(error?.message).not.toMatch(/agy update/);
+  });
 });
 
 describe('Antigravity process recognition (K23)', () => {
