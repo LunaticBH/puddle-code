@@ -209,6 +209,29 @@ describe('git identity inside the agent’s tools (K23)', () => {
     },
   );
 
+  // K23 review, finding 6: the case the pin exists for. With HOME unset and no
+  // HOMEDRIVE plus HOMEPATH folder, Git for Windows takes USERPROFILE, which
+  // the move points at the account. Windows only, for the reason above.
+  it.runIf(process.platform === 'win32')(
+    'keeps the owner’s identity on Windows when only USERPROFILE named the home',
+    () => {
+      const { real, configDir, base } = owner();
+      for (const fallback of [
+        {},
+        { HOMEDRIVE: real.slice(0, 2), HOMEPATH: join(real.slice(2), 'missing') },
+      ]) {
+        const before = { ...base, ...fallback, USERPROFILE: real };
+        const env = { ...before, ...antigravityAccountEnv(account(configDir), before) };
+        expect(env['USERPROFILE']).toBe(antigravityHome(configDir));
+        expect(env['HOME']).toBe(real);
+        expect(gitName(env, configDir)).toBe('Fixture Owner');
+        // Without the pinned HOME Git looks in the account home and finds nobody.
+        const { HOME: _pinned, ...unpinned } = env;
+        expect(gitName(unpinned, configDir)).not.toBe('Fixture Owner');
+      }
+    },
+  );
+
   // POSIX only: Git for Windows reads HOME, which Puddle leaves alone there,
   // so GIT_CONFIG_GLOBAL is never set on Windows and there is nothing to show.
   it.runIf(process.platform !== 'win32')('keeps the owner’s identity on POSIX', () => {
