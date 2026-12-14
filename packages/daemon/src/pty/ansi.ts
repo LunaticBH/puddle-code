@@ -24,6 +24,9 @@ const OSC_TITLE = /\u001b\][012];([^\u0007\u001b]*)(?:\u0007|\u001b\\)/g;
 // like ✳; the run is only stripped from the START, so real titles are intact.
 const LEADING_GLYPHS = /^[\s\p{S}]+/u;
 
+/** The longest terminal title Puddle stores. */
+export const OSC_TITLE_LENGTH = 80;
+
 /**
  * The terminal title a process last set in `data` via an OSC 0/1/2 escape,
  * normalised to a single ≤80-char line with any leading spinner/status glyphs
@@ -32,10 +35,19 @@ const LEADING_GLYPHS = /^[\s\p{S}]+/u;
  * title split across PTY chunks is picked up once complete rather than partway.
  */
 export function extractOscTitle(data: string): string | null {
+  return extractFullOscTitle(data)?.slice(0, OSC_TITLE_LENGTH) ?? null;
+}
+
+/**
+ * `extractOscTitle` before the cut to 80 characters. A check that compares the
+ * whole title, such as a Windows program path, must read this one: a cut path
+ * equals no program.
+ */
+export function extractFullOscTitle(data: string): string | null {
   let last: string | null = null;
   OSC_TITLE.lastIndex = 0;
   for (let m = OSC_TITLE.exec(data); m !== null; m = OSC_TITLE.exec(data)) last = m[1] ?? '';
   if (last === null) return null;
-  const cleaned = last.replace(LEADING_GLYPHS, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const cleaned = last.replace(LEADING_GLYPHS, '').replace(/\s+/g, ' ').trim();
   return cleaned === '' ? null : cleaned;
 }

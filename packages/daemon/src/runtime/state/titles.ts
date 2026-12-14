@@ -1,4 +1,4 @@
-import { extractOscTitle } from '../../pty/ansi.js';
+import { extractFullOscTitle, OSC_TITLE_LENGTH } from '../../pty/ansi.js';
 import { isConsoleHostTitle, isLaunchedProgramTitle } from '../../pty/windows-console.js';
 
 // eslint-disable-next-line no-control-regex
@@ -23,7 +23,7 @@ export class RuntimeTitles {
 
   read(data: string): string | null {
     const text = this.carry + data;
-    const title = extractOscTitle(text);
+    const full = extractFullOscTitle(text);
     const start = text.lastIndexOf('\u001b]');
     const tail = start < 0 ? '' : text.slice(start);
     // Retain only an unfinished title introducer/payload (including half an ST).
@@ -33,12 +33,16 @@ export class RuntimeTitles {
         : text.endsWith('\u001b')
           ? '\u001b'
           : '';
-    if (title === null || title === this.last) return null;
+    if (full === null) return null;
+    // The Windows checks compare whole paths, so they read the title before
+    // the cut: a long path cut to 80 characters equals no program (seen live).
     if (
       this.platform === 'win32' &&
-      (isConsoleHostTitle(title) || isLaunchedProgramTitle(title, this.program()))
+      (isConsoleHostTitle(full) || isLaunchedProgramTitle(full, this.program()))
     )
       return null;
+    const title = full.slice(0, OSC_TITLE_LENGTH);
+    if (title === this.last) return null;
     this.last = title;
     return title;
   }

@@ -2216,7 +2216,7 @@ The same throwaway test home, upgraded in place from 0.5.13 to this build at `f5
 - The refusal's advice, PASS. `/resume` of the old conversation inside the skip-on session moved the runtime to `f6803a7d`, which became skip on, with full sync and Full Access.
 - Refused before launch, PASS. With Codex's opt-in off, Resume of the skip-on placement answered 409 `skip_downgrade_unsupported` with the adapter's reason. No Codex process started.
 - Findings.
-  - L1. The K25 title fix does not hold live. The session's title became `codex.exe`'s path again. `extractOscTitle` (`pty/ansi.ts`) cuts a title to 80 characters before `RuntimeTitles` compares it with the launched program and with the console host pattern, and the test's path has 107 characters. Any program path longer than 80 characters gets through. The legacy owner applies the same order.
+  - L1. The K25 title fix does not hold live. The session's title became `codex.exe`'s path again. `extractOscTitle` (`pty/ansi.ts`) cuts a title to 80 characters before `RuntimeTitles` compares it with the launched program and with the console host pattern, and the test's path has 107 characters. Any program path longer than 80 characters gets through. The legacy owner applies the same order. Fixed: `extractFullOscTitle` returns the title before the cut, `RuntimeTitles` runs both Windows checks on it and cuts afterwards. The new case in `test/runtime/state/titles.test.ts`, a 94-character path, failed first on Windows (the cut path came back) and passes after. The legacy owner, which has no Windows title checks, is unchanged.
   - L2. The 409 toast stays about 4.2 s, short for a refusal of about 60 words.
 
 **Antigravity (K23, K24), two model turns.**

@@ -61,3 +61,24 @@ it('never reports the launched program’s own path on Windows, and reports it e
   const unknown = new RuntimeTitles('win32', () => null);
   expect(unknown.read(`\u001b]0;${program}\u0007`)).toBe(program);
 });
+
+// Seen live on 2026-12-14: the test's codex.exe path had 107 characters, and
+// the title was cut to 80 before either check compared it, so it got through.
+it('drops a Windows program or console path longer than the stored title', () => {
+  const program =
+    'C:\\Users\\u\\puddle-accept-runs\\tools\\codex-cli-0.177.4\\node_modules\\@openai\\codex\\bin\\codex.exe';
+  expect(program.length).toBeGreaterThan(80);
+  const windows = new RuntimeTitles('win32', () => program);
+  expect(windows.read(`\u001b]0;${program}\u0007`)).toBeNull();
+  expect(windows.read(`\u001b]0;${program.replace(/\\/g, '/')}\u0007`)).toBeNull();
+  // Another program's long path is still the console's own title.
+  const host = new RuntimeTitles('win32', () => null);
+  expect(host.read(`\u001b]0;${program.replace('codex.exe', 'helper.exe')}\u0007`)).toBeNull();
+  // A long ordinary title is still kept, cut as before.
+  const long = 'a useful title '.repeat(10).trim();
+  expect(windows.read(`\u001b]0;${long}\u0007`)).toBe(long.slice(0, 80));
+  // POSIX keeps it, cut as before.
+  expect(new RuntimeTitles('linux', () => program).read(`\u001b]0;${program}\u0007`)).toBe(
+    program.slice(0, 80),
+  );
+});

@@ -1249,8 +1249,9 @@ placement. Existing session invalidation updates connected frontends.
 On Windows the owner never journals the console's own title: a backslashed
 absolute `.exe` path, or (K25) a title equal to the path of the main PTY's
 launched program (the file its ConPTY lifecycle resolved and started), compared
-without case, slash direction, surrounding quotes or a `\\?\` prefix. Every
-other title is kept, and other platforms keep every title.
+without case, slash direction, surrounding quotes or a `\\?\` prefix. Both
+checks read the whole title, before the 80-character cut. Every other title is
+kept, and other platforms keep every title.
 Default daemon composition routes terminal and interactive/headless agent
 creation/resume through `RuntimeLauncher`, using `installed: true` to resolve
 `runtime-current` anew on each launch. Explicit dependency overrides support
