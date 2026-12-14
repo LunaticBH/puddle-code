@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -122,18 +123,19 @@ describe('Antigravity lifecycle hooks in a runtime (K24)', () => {
     expect(readFileSync(join(o.directory, 'helpers', 'puddle-signal.mjs'), 'utf8')).toBe(
       ANTIGRAVITY_SIGNAL_SOURCE,
     );
-    // An account helper changed after the launch would leave a mark if it ran.
+    // An account helper changed after the launch would leave a mark if it ran
+    // (an ES module, as the helper is, so the mark is made if it ever runs).
     const marker = join(o.config, 'account-helper-ran');
     writeFileSync(
       join(o.config, 'puddle-signal.mjs'),
-      `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '');\n`,
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, '');\nprocess.stdout.write('{}\\n');\n`,
     );
     const id = conversation();
     const runs = await o.play([{ event: 'SessionStart', conversationId: id }]);
     expect(puddleRuns(runs)).toMatchObject([{ code: 0, timedOut: false }]);
     expect(JSON.parse(puddleRuns(runs)[0]!.stdout)).toEqual({});
-    expect(refs(o.lifecycle)).toEqual([id]);
     expect(existsSync(marker)).toBe(false);
+    expect(refs(o.lifecycle)).toEqual([id]);
   });
 
   it('binds the conversation SessionStart names, then follows busy and idle', async () => {
@@ -157,6 +159,9 @@ describe('Antigravity lifecycle hooks in a runtime (K24)', () => {
     expect(o.agent.state().status).toBe('waiting_input');
     const times = puddleRuns(runs).map((run) => run.ms);
     console.log(`Antigravity Stop hook: ${times.join(', ')} ms (${process.platform})`);
+    // The payloads named the workspace as the agent's folder: nothing, its
+    // `.agents/` least of all, was written there.
+    expect(readdirSync(o.workspace)).toEqual([]);
   });
 
   it('rebinds to the new conversation a native clear or resume starts, and only then', async () => {

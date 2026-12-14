@@ -92,7 +92,6 @@ function puddleSpec(configDir: string) {
 describe('Antigravity hooks.json (K24)', () => {
   it('writes three handlers into the account home and nothing anywhere else', () => {
     const config = temp('puddle-agy-hooks-');
-    const project = temp('puddle-agy-project-');
     antigravity.prepareConfigDir!(config);
     expect(antigravityHooksFile(config)).toBe(
       join(antigravityHome(config), '.gemini', 'config', 'hooks.json'),
@@ -116,9 +115,9 @@ describe('Antigravity hooks.json (K24)', () => {
       ].sort(),
     );
     expect(readFileSync(join(config, 'puddle-signal.mjs'), 'utf8')).toBe(ANTIGRAVITY_SIGNAL_SOURCE);
-    // The project is the agent's workspace, whose `.agents/` belongs to the owner.
     expect(ensureAntigravityHooks(config)).toBe(true);
-    expect(readdirSync(project)).toEqual([]);
+    // A project's `.agents/` is never touched: the lifecycle test checks the
+    // agent's workspace after its hooks ran (K24 review).
   });
 
   it('makes its folders private on POSIX', () => {
