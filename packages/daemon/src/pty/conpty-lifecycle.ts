@@ -47,6 +47,8 @@ export interface ConptySpawn {
   proc: pty.IPty;
   startedAtMs: number;
   spawnedAtMs: number;
+  /** The program node-pty was handed, as planPtySpawn resolved it (K25). */
+  program?: string;
 }
 
 /** One live ConPTY, as PtyManager drives it. */
@@ -321,7 +323,7 @@ export class ConptyLifecycle implements ConptyPtys {
     guardConsoleListKill(proc);
     // So that no process of this spawn's is taken for another's (conpty-jobs.ts).
     noteConptySpawn({ startedAtMs, spawnedAtMs });
-    return { proc, startedAtMs, spawnedAtMs };
+    return { proc, startedAtMs, spawnedAtMs, program: plan.file };
   }
 
   attach(

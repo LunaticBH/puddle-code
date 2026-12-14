@@ -1246,6 +1246,11 @@ observation runs, never across lifecycle/control boundaries. Reconciliation
 commits each title to its own placement with the observation cursor, preserving
 user overrides and native conversation titles. Extra shells cannot rename the
 placement. Existing session invalidation updates connected frontends.
+On Windows the owner never journals the console's own title: a backslashed
+absolute `.exe` path, or (K25) a title equal to the path of the main PTY's
+launched program (the file its ConPTY lifecycle resolved and started), compared
+without case, slash direction, surrounding quotes or a `\\?\` prefix. Every
+other title is kept, and other platforms keep every title.
 Default daemon composition routes terminal and interactive/headless agent
 creation/resume through `RuntimeLauncher`, using `installed: true` to resolve
 `runtime-current` anew on each launch. Explicit dependency overrides support

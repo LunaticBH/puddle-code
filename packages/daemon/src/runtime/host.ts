@@ -124,7 +124,10 @@ export class RuntimeHost {
   private expectedExit = false;
   private terminalAgents: TerminalAgentMonitor | null = null;
   private terminalProcesses: TerminalProcessReader | null = null;
-  private readonly titles = new RuntimeTitles();
+  // Read when a title arrives: the main PTY's program, never another shell's.
+  private readonly titles = new RuntimeTitles(process.platform, () =>
+    this.ptys.programFor(this.launch.identity.runtime_id, 'agent'),
+  );
   private readonly nativeTurns: RuntimeNativeTurnJournal | null;
   private binding: RuntimePlacementBinding | null;
   private agent: RuntimeAgent | null = null;

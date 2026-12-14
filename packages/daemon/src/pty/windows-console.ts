@@ -38,6 +38,26 @@ export function isConsoleHostTitle(title: string): boolean {
   return /^(?:[A-Za-z]:\\|\\\\).*\.exe$/i.test(title);
 }
 
+/**
+ * Whether `title` is the launched `program`'s own path (K25): the title a new
+ * console takes from the program it started, spelt as that program was
+ * launched, which need not be `isConsoleHostTitle`'s backslashed form.
+ * Compared as Windows compares paths: case, separators, surrounding quotes
+ * and a `\\?\` prefix aside.
+ */
+export function isLaunchedProgramTitle(title: string, program: string | null): boolean {
+  if (program === null || program === '') return false;
+  return windowsPathKey(title) === windowsPathKey(program);
+}
+
+function windowsPathKey(path: string): string {
+  const unquoted = path.trim().replace(/^"(.*)"$/, '$1');
+  return unquoted
+    .replace(/\//g, '\\')
+    .replace(/^\\\\\?\\/, '')
+    .toLowerCase();
+}
+
 /** An exit code as Windows tools print it: NTSTATUS values in hexadecimal. */
 export function windowsExitCodeLabel(code: number): string {
   return code < 0 ? `0x${(code >>> 0).toString(16).toUpperCase()}` : String(code);

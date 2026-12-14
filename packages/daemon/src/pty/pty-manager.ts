@@ -67,6 +67,8 @@ interface Live {
   queryTail: string;
   /** Windows only (null elsewhere): the ConPTY's lifecycle (conpty-lifecycle.ts). */
   conpty: ConptyTerminal | null;
+  /** The program node-pty was handed: the lifecycle's resolved path, else the file (K25). */
+  program: string;
 }
 
 /** PtyManager's Windows options; every one is ignored on POSIX. */
@@ -227,6 +229,7 @@ export class PtyManager extends EventEmitter {
       quiesced: null,
       queryTail: '',
       conpty: null,
+      program: spawned?.program ?? file,
     };
     if (spawned) {
       live.conpty = this.conpty!.attach(spawned, size, {
@@ -501,6 +504,11 @@ export class PtyManager extends EventEmitter {
   }
 
   /** Exact PTY root, excluding other shell tabs and lifecycle sidecars. */
+  /** The live PTY's launched program (`Live.program`), or null when none is live (K25). */
+  programFor(stream: string, term: string): string | null {
+    return this.live.get(this.key(stream, term))?.program ?? null;
+  }
+
   pidFor(stream: string, term: string): number | null {
     return this.live.get(this.key(stream, term))?.proc.pid ?? null;
   }

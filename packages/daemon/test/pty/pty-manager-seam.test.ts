@@ -97,7 +97,8 @@ class FakeConpty implements ConptyPtys {
     this.unset.push(opts.unsetEnv);
     // A cast: PtyManager uses only these members of node-pty's IPty.
     const proc = fakeProc(this.next++) as unknown as ConptySpawn['proc'];
-    return { proc, startedAtMs: 1, spawnedAtMs: 2 };
+    // As planPtySpawn resolves a bare name on the child's Path.
+    return { proc, startedAtMs: 1, spawnedAtMs: 2, program: `C:\\tools\\${file}.exe` };
   }
 
   attach(
@@ -293,6 +294,15 @@ describe('PtyManager on POSIX (injected)', () => {
     expect(seen.exits).toEqual([{ stream: 'new', term: 'agent', exitCode: 3 }]);
     expect(ptys.has('new', 'agent')).toBe(false);
   });
+
+  it('names the program it launched, the file as given, while the PTY lives (K25)', () => {
+    const { ptys } = manager();
+    expect(ptys.programFor('s', 'agent')).toBeNull();
+    ptys.spawn('s', 'agent', '/usr/bin/codex', [], { cwd: '/tmp', record: false });
+    expect(ptys.programFor('s', 'agent')).toBe('/usr/bin/codex');
+    (nodePty.spawned as Spawned[])[0]!.proc.emitExit(0);
+    expect(ptys.programFor('s', 'agent')).toBeNull();
+  });
 });
 
 describe('PtyManager on Windows (injected)', () => {
@@ -318,6 +328,13 @@ describe('PtyManager on Windows (injected)', () => {
     expect(() => ptys.spawn('s', 'agent', 'claude', [], { cwd: 'C:\\work' })).toThrow(
       'Terminal already live',
     );
+  });
+
+  it('names the program the lifecycle resolved and launched (K25)', () => {
+    const { ptys } = manager();
+    ptys.spawn('s', 'agent', 'codex', [], { cwd: 'C:\\work' });
+    expect(ptys.programFor('s', 'agent')).toBe('C:\\tools\\codex.exe');
+    expect(ptys.programFor('s', 'shell')).toBeNull();
   });
 
   it('hands the lifecycle the variables an agent must not inherit (K22)', () => {

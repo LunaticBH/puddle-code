@@ -36,3 +36,28 @@ it('never reports the title Windows ConPTY sets by itself, and reports it elsewh
   // POSIX keeps every title, as before.
   expect(new RuntimeTitles('linux').read(own)).toBe('C:\\Program Files\\nodejs\\node.exe');
 });
+
+// K25: Windows titles a new console with the program it started, in whatever
+// spelling that program was launched by (seen on 2026-12-13 as codex.exe's
+// full path). That title names no session, so it never becomes one.
+it('never reports the launched program’s own path on Windows, and reports it elsewhere', () => {
+  const program = 'C:/Users/u/tools/codex-cli/bin/codex.exe';
+  const windows = new RuntimeTitles('win32', () => program);
+  expect(windows.read(`\u001b]0;${program}\u0007`)).toBeNull();
+  expect(windows.read('\u001b]0;c:\\USERS\\u\\tools\\codex-cli\\bin\\CODEX.EXE\u0007')).toBeNull();
+  expect(windows.read(`\u001b]2;"${program}"\u0007`)).toBeNull();
+  expect(
+    windows.read('\u001b]0;\\\\?\\C:\\Users\\u\\tools\\codex-cli\\bin\\codex.exe\u0007'),
+  ).toBeNull();
+  // Any other title is kept, as before: a thread name, or another program's path.
+  expect(windows.read('\u001b]0;Fix the build\u0007')).toBe('Fix the build');
+  expect(windows.read('\u001b]0;C:/Users/u/other/codex.exe\u0007')).toBe(
+    'C:/Users/u/other/codex.exe',
+  );
+  // POSIX keeps every title, the program's path included.
+  const posix = new RuntimeTitles('linux', () => '/usr/local/bin/codex');
+  expect(posix.read('\u001b]0;/usr/local/bin/codex\u0007')).toBe('/usr/local/bin/codex');
+  // Before a program is known nothing more is dropped.
+  const unknown = new RuntimeTitles('win32', () => null);
+  expect(unknown.read(`\u001b]0;${program}\u0007`)).toBe(program);
+});
