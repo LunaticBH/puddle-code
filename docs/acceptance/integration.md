@@ -1953,11 +1953,83 @@ Existing tests whose expectations changed with the behaviour, none weakened: `ws
 - An old or slow real agy was not run. The three answers were tested with a fake.
 - macOS ssh, and Windows ssh through `core.sshCommand` or `GIT_SSH`, were not tried.
 
+### K24: Antigravity sessions follow the exact conversation through its hooks, and have headless turns
+
+**What was seen** (2026-12-13, Windows 11, Antigravity CLI 1.5.30). `--help` ran once more, as K23 ran it: a fresh empty scratch home for `USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP`, auto-update off, stdin closed, a hidden window. It exited 0, wrote nothing to the scratch home, and the home was deleted. It lists `-p` (alias of `--print` and `--prompt`), `--output-format text|json|stream-json`, `--input-format`, `--json-schema`, `--disable-slash-commands` and `--print-timeout` ("0 waits until the turn completes (default 0s)"). The `hooks.md` bundled in the binary was read whole, and Google's public headless docs (`docs/cli/headless.md`) were read on the same day. **No hook payload has been seen live, no headless turn has run, and no signed-in session has run.**
+
+**What was built.** Three commits, `c5de08bb`, `dc68b6d0` and `9b24d011`, then this record. Each behaviour has a test that failed first.
+
+1. `c5de08bb`, hooks. `agents/antigravity/hooks.ts` merges one hook, `puddle-lifecycle`, into `<config_dir>/home/.gemini/config/hooks.json`, the global customisation root in the account's own home, at account creation, at boot and before each launch. `SessionStart` sends `session_start` with the payload's exact `conversationId` and `cwd`, `PreInvocation` sends working and `Stop` sends waiting for input. The helper, `puddle-signal.mjs`, is a provider runtime asset, so each owner runs its own pinned copy through the V1 dispatcher, with its digest and exact Node recorded. A launch reports full native sync only for agy 1.5.30 or newer with the three handlers in place and on (`launch.ts`), and fallback otherwise. Under full sync the daemon's live snapshot capture stands aside (`sessions/service.ts`, `sessions/session-refs.ts`). Programme asks now also need the adapter's `scriptedTurns` (`runtime/controller/programme-turns.ts`, the legacy `scriptRuntime`), so full native sync alone never opens puddlang or huddle asks. The deterministic fake agy (`test/helpers/agents/fake-agy.ts`) reads the installed hooks.json and runs each handler as agy does, through `cmd.exe /c` on Windows and `/bin/sh -c` elsewhere, with stdin shaped like the docs' example. Failing first: `hooks.test.ts` could not import its module. With the adapter's wiring (`index.ts`, `launch.ts`, `login.ts`) stashed, the lifecycle and launch tests failed 13 times and passed 7. `snapshot-launch.test.ts` failed once ("expected vi.fn() to not be called at all, but actually been called 1 times") and passed 7. `scripted-providers.test.ts` failed twice ("expected a refusal" and a `TypeError` where an `ApiError` was expected) and passed 2. Then all passed.
+2. `dc68b6d0`, headless. `agents/antigravity/headless.ts` runs `agy --output-format stream-json --disable-slash-commands [--conversation <ref>] [--model, --effort, --dangerously-skip-permissions as a launch passes them] [--json-schema <schema>] -p <prompt>` per ask, from 1.5.30. The conversation is bound from the `init` event. Only `agent_response` steps of that conversation are shown, so a subagent's are not. Only a `result` with status `SUCCESS` completes a turn, and the shared control also needs exit 0. A prompt the command line cannot carry is refused before anything runs. Only a programme asks a headless session, so `create` now refuses headless mode for any agent without `scriptedTurns`, and the puddlang context lists no headless mode for it. Every other agent with headless turns has that flag, so nothing changes for them. Failing first: `headless.test.ts` could not import its module, and `unsupported.test.ts` failed with "expected undefined to be defined". With the core gate and the context change stashed, the adapter wired, it failed twice ("expected 'headless_mode_unavailable' to be 'agent_mode'", and the context listed a headless mode). Then 36 passed.
+3. `9b24d011`, two tests that pin the brief's first bind: a natively synchronised placement whose hook never fired takes its one new conversation from the launch snapshot at Resume, and an ambiguous one is refused. Both passed on the existing code, so they guard rather than add behaviour.
+
+**Own review** against the brief's angles (a) to (l), before handing over. Nothing here has had an independent review yet.
+
+- (a) Puddle writes only `<config_dir>/home/.gemini/config/hooks.json`, the helper and the dispatcher in `<config_dir>`, and each owner's private helper copy. Each folder on the way is created private or accepted only as a real folder, never a link, and a linked or non-plain hooks.json is refused. A test checks that the project folder and its `.agents/` stay untouched, and that only the expected files appear in the account.
+- (b) Every key, hook, group and handler the owner wrote is kept, Puddle's own hook included with his handlers and his `enabled` switch. A handler is Puddle's only when it runs Puddle's managed helper. A file Puddle cannot read as a JSON object of at most 1 MiB is never written. Installing twice changes nothing.
+- (c) The account's dispatcher runs the owner's pinned helper on the pinned Node whenever the owner names them, and fails rather than fall back. The lifecycle test replaces the account helper with a marker writer whose marker never appears. A legacy owner (migration fixtures only) names no pinned copy and runs the account helper, as every adapter's V1 hooks do there. No released owner runs Antigravity without K24, since K23 and K24 ship together.
+- (d) Catalogue recency is never used: the snapshot adopts only one new id named for this worktree, and only for a session without a ref. Only `SessionStart` names a conversation. `PreInvocation` and `Stop` carry no ref. An event whose `rootConversationId` names another conversation is ignored (tested), but that field comes from the public docs and is absent from the 1.5.30 example (Decision 8).
+- (e) Below 1.5.30, with the hook missing, off or unreadable, the launch reports lifecycle unavailable. A version check that fails refuses the launch, as in K23.
+- (f) The helper always prints `{}` and exits 0, within 4 seconds, its report waits at most 1.5 seconds, and each handler has a 5-second timeout. Agy fails these events open. Tested: an owner's failing handler beside Puddle's, an unreachable signal address (exit 0 in under 5 seconds), and a missing pinned helper (a non-zero exit, not a timeout). It still costs a process per model call (Decision 5).
+- (g) Tested: exit 0 without a result, a `SUCCESS` result followed by exit 3, and a non-success result with exit 0 all fail. A result naming another conversation fails.
+- (h) The helper reads at most 1 MiB of stdin and accepts an id of 8 to 128 letters, digits, `_` or `-`, and a `cwd` of at most 4,096 characters. hooks.json is read up to 1 MiB. Headless lines, events and replies are bounded by the shared control, and an error shows at most 1,000 characters.
+- (i) On Windows the command is the managed form every shell-only agent uses: Node runs the dispatcher, plain or through the encoded System32 PowerShell form, with no `/bin/sh`. The Windows runs of the lifecycle test go through `cmd.exe /c`.
+- (j) `scriptedTurns` stays absent. Puddlang and huddle spawns refuse the agent, programme asks refuse it by name with 409 `scripted_turns_unavailable` even under full sync (tested), the context lists no mode, and a headless session cannot be opened.
+- (k), (l) The runs below are as they ran, and the record says no live payload has been seen.
+
+**Found during this review.**
+
+- The first headless plan read the stream as flat records keyed by `type`. The docs nest each event under `event` with `step_update` and `result` objects. The driver was written to the docs' shape, and the tests use it.
+- The brief keeps K23's snapshot discovery "for the first bind when the hook has not fired yet". The live capture stands aside under full sync (Decision 10). Resume recovery still uses the snapshot whatever the native sync says, and `9b24d011` pins that.
+- `--disable-slash-commands` was added after reading the help, so a programme prompt that starts with `/` stays a prompt.
+- The phase-7 script's hook checks had split K23's keyring note from its paragraph. Moved back in `dc68b6d0`.
+
+**Decisions** the owner can overrule.
+
+1. Puddle's hook is `puddle-lifecycle` in the account's hooks.json. The helper and dispatcher sit in the config dir, outside anything agy reads, beside the moved home.
+2. The owner's `enabled: false` on Puddle's hook is kept, and the session then runs with fallback sync.
+3. Puddle rewrites hooks.json, as two-space JSON, only when its content changes, which drops the owner's own layout. An owner's edit saved in the same moment as Puddle's write can be lost: the write replaces the file atomically, with no lock.
+4. A handler timeout of 5 seconds, a helper deadline of 4 seconds and a report timeout of 1.5 seconds.
+5. `PreInvocation`, before every model call, gives working. It is the only event that says work resumed, and the screen detector stops once a status signal arrives. It costs a hook process on the agent's critical path per model call. On this machine the Windows plain command form (`cmd`, the Node dispatcher, the Node helper) cost about half a second: the same process chain timed 490 to 533 ms in six runs. With a Node path holding a space the encoded form took 1,177 ms for one `Stop` hook in the test. POSIX runs `sh`, the shell dispatcher and one Node.
+6. `PreToolUse` and `PostToolUse` are not used: the docs give them no meaning of waiting for approval.
+7. `SessionStart` always sends source `startup`. The independent owner follows any new id. The legacy owner binds only a first id, so a clear there does not rebind.
+8. A subagent is told apart only by `rootConversationId`. If agy sends a subagent's `SessionStart` without it, the session moves to the subagent's conversation.
+9. Native sync is decided at each launch. A hook removed during a session leaves it reported full until its next launch.
+10. Under full sync the live capture stands aside, so the owner's lifecycle journal is the one live writer of a placement's conversation. A capture and a hook naming different ids in one segment would stop reconciliation ("Native conversation changed without a segment boundary"). A session whose hook never fires has no ref until Resume recovers it from the snapshot.
+11. Programme asks need `scriptedTurns` as well as full native sync, for every agent.
+12. Puddlang stays refused. An interactive ask needs an exact ask-to-reply correlation through native hooks, and Antigravity's `Stop` names no reply, only a transcript path. Headless turns meet the headless rules on paper, but none has run.
+13. Headless turns pass the prompt as the last argument, refuse one over 100,000 bytes in an argument on POSIX or over 30,000 characters of the quoted Windows command line, and leave `--print-timeout` at its default. A tool approval agy soft-denies still completes the turn, since its notice goes only to stderr.
+14. Opening a headless session needs `scriptedTurns`, and the puddlang context lists headless only with it.
+15. Headless turns need agy 1.5.30 or newer, refused with an `AgentLaunchError` naming the installed version.
+
+**Runs.** "A test that imports a changed module" means a test file importing it directly, as in K23. Test helpers are not run on their own.
+
+- Windows, `c5de08bb`: `pnpm lint` exit 0 (2m37s, windowsHide 101 test calls in 51 files, gate lists daemon 460, cli 73, connector 11, cli e2e 4, tokens pass). `pnpm typecheck` exit 0 (1m42s) on the same code before its last comment edits. 30 gate files that import a changed module, in six batches of five: 71 passed and 1 skipped, then 24, 54, 128, 59 and 33. So 369 passed and 1 skipped (the POSIX-only git identity case).
+- Windows, `dc68b6d0`: `pnpm typecheck` exit 0 (1m45s) and `pnpm lint` exit 0 (2m42s, gate lists daemon 461). 25 gate files in five batches: 94 passed and 1 skipped, then 41, 113, 77 and 41. So 366 passed and 1 skipped.
+- Windows, `9b24d011`: `runtime/controller/session-refs.test.ts`, 23 passed.
+- Linux, `c5de08bb`: typecheck exit 0 and lint exit 0. 47 daemon files, the 30 above plus 17 off the Windows gate list, in five batches: 92 passed and 2 skipped, then 57, 177, 107 and 33. So 466 passed and 2 skipped (two Windows-only isolation cases).
+- Linux, `dc68b6d0`: typecheck and lint exit 0. 30 daemon files in three batches: 129 passed and 2 skipped, then 179 and 108. So 416 passed and 2 skipped.
+- Linux, `9b24d011`: `runtime/controller/session-refs.test.ts`, 23 passed.
+- With this record in place: `pnpm lint` exit 0 on Windows (2m47s, gate lists daemon 461) and lint exit 0 on Linux.
+- No test file failed on a time limit. The Windows lifecycle test took about 31 seconds, its slowest case 7.2 seconds.
+- No shared, web or CLI file changed, so those packages were not rerun, and the posix-invariance snapshot is untouched.
+- The real binary ran only for `--help`, as above. The tests use the fake agy and fake headless records.
+
+**Not tested.**
+
+- No live hook payload has been seen. That agy 1.5.30 reads hooks.json in the moved home, that hooks inherit agy's environment (the helper needs Puddle's signal address and pinned helper variables), and the payload fields come from `hooks.md` alone.
+- No signed-in Antigravity session has run, so `SessionStart` after `/clear` or an in-agent resume, whether `SessionStart` fires when Puddle resumes with `--conversation`, and `rootConversationId` on a subagent's events were not seen.
+- Hook latency was measured only with test processes on this machine, not with a real agy.
+- No headless turn has run. The `init`, `step_update` and `result` shapes, `-p` taking a prompt that starts with `-`, `--json-schema` with a JSON string, `--conversation` with an unknown id, and the soft-denied approval come from the docs or were not tried. Headless turns cannot be reached in Puddle until Antigravity has puddlang control.
+- A headless turn also fires the account's hooks. Their `session_start` and status signals beside the structured binding were not tried.
+- Antigravity's own app, IDE and plugins writing to the same hooks.json were not tried.
+- agy was not run on macOS or Linux, so the POSIX hook command (`sh -c`, the shell dispatcher) ran only against the fake.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
 - The owner's own Puddle home was not used. Real accounts were used only in a throwaway test home (see "Real accounts after K16").
-- No Antigravity session has run in Puddle (see K23): the sign-in, its screens and the one-sign-in rule were not seen live.
+- No Antigravity session has run in Puddle (see K23 and K24): the sign-in, its screens, the one-sign-in rule, its hook payloads and its headless turns were not seen live.
 - No Gemini CLI turn has run in Puddle. Google refused the personal sign-in for Gemini CLI 0.73.0 (see "Gemini CLI 0.73.0"), and no API key, Code Assist licence or Vertex AI project was tried.
 - K12 ran only with fake accounts and the fake `claude`. That Claude Code 2.1.303 with `--dangerously-skip-permissions` really asks nothing on an account that opted in, and asks on one that did not, was not seen. A session whose flag a switch by hand already turned off before K12 stays with prompts: nothing turns it back on. The dialog's lines were seen only in the preview with synthetic accounts. The wider daemon importer runs listed above were made once, at the daemon commit, and not repeated after the dialog was finished, which changed no daemon file.
 - Shut down on Windows was run only against scratch homes that the tests made. The owner's own home, a start by the logon task at sign-in, a supervisor that really does not exit, a connector the supervisor runs and SSH to a real Windows host were not run. `docs/acceptance/shutdown.md` has the manual script for the owner.
