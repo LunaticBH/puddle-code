@@ -2201,6 +2201,10 @@ An independent review of K25 (`fd838aa1` to `5566dbdc`) reported three findings.
 - The four tests of `permissionDowngrade` were written after the code and passed at once.
 - An older 28.75 client against a 28.76 host was checked only by the route test (no field without `permissions=1`) and the shared schema tests, not with a built older frontend.
 
+### Whole runs after K23 to K25
+
+In the WSL clone at `2fcaf1a8` (typecheck, lint, build, the whole test run in four parts, then `pnpm test:e2e`): typecheck, lint and build exit 0. 9,718 tests passed and 4 failed in 3 files, all known upstream failures (`web test/ports/forward-link.test.ts`, `daemon test/huddle/authoring/executable.test.ts`, `daemon test/updates/continuity/legacy-transition.test.ts` with 2). `pnpm test:e2e`: 26 passed and 1 failed, the known `e2e/updates/frontend-inspection.test.ts`. No node process was left running. The whole Windows daemon gate list was not run at this tip. Neither Antigravity nor the Codex fixes have run with a signed-in account.
+
 ## Not tested
 
 - No whole run of the Windows daemon gate list was green at `ca29c2af` or later. The record above has the three red runs, the files run alone and the comparison with `a53ebd97`. A green whole run on this machine is still owed.
