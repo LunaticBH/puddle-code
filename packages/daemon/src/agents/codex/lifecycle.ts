@@ -433,13 +433,16 @@ export async function prepareCodexLifecycle(
         const inspection = new CodexMessageInspection(raw, budgets.metadata);
         inspections.add(inspection);
         let observed = 0;
+        // Per inspection, not per pass: a pass that refused a reply and then
+        // waits for capacity is retried, and the retry must still rebuild the
+        // body from the replaced list rather than forward the original bytes.
+        let refused = false;
         const forward = () => {
           if (closing || owner !== client) return true;
           const messages = inspection.read();
           if (messages === null) return false;
           // Replaced in the inspection's own list, so a deferred retry sees the
           // refusal and never releases the thread twice.
-          let refused = false;
           for (let index = observed; index < messages.length; index++) {
             const message = messages[index]!;
             const request = message.id === undefined ? undefined : pending.get(String(message.id));

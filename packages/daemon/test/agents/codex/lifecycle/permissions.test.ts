@@ -2,6 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexForkViewer } from '../../../../src/agents/codex/lifecycle/fork-viewer.js';
+import {
+  RuntimeBufferBudget,
+  type RuntimeByteAllowance,
+} from '../../../../src/runtime/resources/budget.js';
 import { codexBridgeFixture } from '../../../helpers/agents/codex.js';
 
 // K25: the lifecycle bridge sets a thread's permissions through the app-server
@@ -18,10 +22,25 @@ const BYPASS = '--dangerously-bypass-approvals-and-sandbox';
 
 type Fixture = Awaited<ReturnType<typeof codexBridgeFixture>>;
 
-async function bridge(version: string, skipPermissions: boolean, args: string[]) {
-  const f = await codexBridgeFixture(undefined, { version, skipPermissions, args });
+async function bridge(
+  version: string,
+  skipPermissions: boolean,
+  args: string[],
+  allowance?: RuntimeByteAllowance,
+) {
+  const f = await codexBridgeFixture(allowance, { version, skipPermissions, args });
   cleanups.push(() => f.close());
   return f;
+}
+
+/** Every frame the client received, flattened, for one id. */
+function answers(f: Fixture, id: number): Array<Record<string, unknown>> {
+  return f.received
+    .flatMap((frame) => (Array.isArray(frame) ? frame : [frame]))
+    .filter(
+      (message): message is Record<string, unknown> =>
+        typeof message === 'object' && message !== null && (message as { id?: unknown }).id === id,
+    );
 }
 
 /** What the fake app-server received, one parsed frame per entry. */
@@ -178,6 +197,91 @@ describe('Codex 0.154+ through the lifecycle bridge', () => {
       result: { thread: { id: REF } },
     });
   });
+
+  // K25 review: a pass that refused a reply and then ran out of capacity is
+  // retried. The retry must forward the refusal, never the original bytes.
+  it.each([
+    ['skip on, the thread kept prompts', true, prompts, fullAccess, /did not confirm Full Access/],
+    [
+      'skip off, the thread runs without prompts',
+      false,
+      fullAccess,
+      prompts,
+      /skip-permissions is off/,
+    ],
+  ])(
+    'keeps a refusal when the pass that made it is retried (%s)',
+    async (_case, skip, refusedSettings, otherSettings, message) => {
+      const budget = new RuntimeBufferBudget({ bytes: 64 * 1024 * 1024, count: 1000 });
+      let denied = 0;
+      let denials = 0;
+      const f = await bridge('0.177.4', skip, [], {
+        reserve: (bytes) => {
+          if (bytes === denied) {
+            denials++;
+            return null;
+          }
+          return budget.reserve(bytes);
+        },
+      });
+      // The second thread's session_start is admitted after the refusal loop
+      // ran, so its denial makes the pass return and wait for capacity.
+      denied =
+        4 *
+          Buffer.byteLength(
+            JSON.stringify({
+              nonce: f.nonce,
+              event: 'session_start',
+              agent_session_ref: 'other',
+              cwd: f.directory,
+              source: 'startup',
+            }),
+          ) +
+        512;
+      f.socket.send(
+        JSON.stringify([
+          { id: 5, method: 'thread/resume', params: { threadId: REF } },
+          { id: 7, method: 'thread/start', params: {} },
+          {
+            method: 'fixture/batch',
+            params: {
+              messages: [
+                { id: 5, result: { thread: { id: REF }, ...refusedSettings } },
+                { id: 7, result: { thread: { id: 'other' }, ...otherSettings } },
+              ],
+            },
+          },
+        ]),
+      );
+      await vi.waitFor(() =>
+        expect(upstreamMessages(f)).toContainEqual(
+          expect.objectContaining({ id: 'puddle:permission-release:' + REF }),
+        ),
+      );
+      await vi.waitFor(() => expect(denials).toBeGreaterThan(0));
+      expect(f.received).toEqual([]);
+      denied = 0;
+      await vi.waitFor(() => expect(answered(f, 7)).toBeDefined());
+      // The client only ever sees the refusal, once, and the thread is released once.
+      const fives = answers(f, 5);
+      expect(fives).toHaveLength(1);
+      expect(fives[0]!['result']).toBeUndefined();
+      expect((fives[0]!['error'] as { message?: string }).message).toMatch(message);
+      expect(
+        upstreamMessages(f).filter((entry) => entry['id'] === 'puddle:permission-release:' + REF),
+      ).toHaveLength(1);
+      await vi.waitFor(() =>
+        expect(f.signals).toContainEqual(
+          expect.objectContaining({ event: 'session_start', agent_session_ref: 'other' }),
+        ),
+      );
+      expect(
+        f.signals.some(
+          (signal) => 'agent_session_ref' in signal && signal.agent_session_ref === REF,
+        ),
+      ).toBe(false);
+    },
+  );
 });
 
 describe('Codex before 0.154 through the lifecycle bridge', () => {
