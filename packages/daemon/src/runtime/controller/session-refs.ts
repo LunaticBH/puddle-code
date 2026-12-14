@@ -26,3 +26,22 @@ export function runtimePriorRefs(
     ? undefined
     : new Set(launch.provider.prior_refs);
 }
+
+/**
+ * K23 review: a placement's launch snapshot for the sibling rule of an agent
+ * its launch snapshot alone identifies. Undefined when no owner ever launched
+ * the placement (it opened nothing), null when its snapshot was not recorded
+ * or cannot be read (it could have opened anything).
+ */
+export function runtimeRivalSnapshot(
+  home: string,
+  runtimes: RuntimeStore,
+  sessionId: string,
+): ReadonlySet<string> | null | undefined {
+  if (!runtimes.selectedOwner(sessionId)) return undefined;
+  try {
+    return runtimePriorRefs(home, runtimes, sessionId) ?? null;
+  } catch {
+    return null;
+  }
+}

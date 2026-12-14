@@ -5,7 +5,15 @@ import type { EventStore } from '../db/stores/events.js';
 import type { SessionStore } from '../db/stores/sessions.js';
 import { KeyedMutex } from '../git/mutex.js';
 import { HostAdmission } from '../host/lifecycle/admission.js';
+import { sameHostPath } from '../host-path.js';
 import { ApiError } from '../http/errors.js';
+
+/**
+ * K23 review: the waits between capture attempts after a fresh launch of an
+ * agent its launch snapshot alone identifies, 10 seconds in all, as Codex's
+ * capture after a launch waits.
+ */
+export const SNAPSHOT_LAUNCH_WINDOW_MS: readonly number[] = [500, 1000, 1500, 2000, 2500, 2500];
 
 export interface SessionRefDeps {
   sessions: SessionStore;
@@ -13,6 +21,12 @@ export interface SessionRefDeps {
   events: EventStore;
   /** The selected owner's pre-spawn snapshot (`prior_refs`), for late discovery (K23). */
   runtimePriorRefs?: (sessionId: string) => ReadonlySet<string> | undefined;
+  /**
+   * K23 review: another placement's launch snapshot, for the sibling rule of
+   * an agent with `refsBySnapshot`. Undefined when no owner ever launched it,
+   * null when its snapshot was not recorded or cannot be read.
+   */
+  runtimeRivalSnapshot?: (sessionId: string) => ReadonlySet<string> | null | undefined;
 }
 
 /**
@@ -27,11 +41,14 @@ export class SessionRefs {
   private readonly launchMutex = new KeyedMutex();
   /** Status/title ticks may ask for the same unresolved ref concurrently. */
   private readonly refreshes = new Map<string, Promise<boolean>>();
+  /** Ends every launch window's wait at shutdown. */
+  private readonly stopped = new AbortController();
 
   constructor(private readonly deps: SessionRefDeps) {}
 
   beginShutdown(): void {
     this.closing = true;
+    this.stopped.abort();
     this.admission.close();
   }
 
@@ -107,6 +124,76 @@ export class SessionRefs {
       .catch((error: unknown) =>
         console.warn('Native conversation capture callback failed:', error),
       );
+  }
+
+  /**
+   * K23 review: snapshot → spawn → a bounded capture window for an agent whose
+   * conversation only its launch snapshot tells apart (`refsBySnapshot`) on
+   * the independent backend, where no lifecycle channel binds one. The whole
+   * sequence runs one launch at a time per account and folder, so the next
+   * launch's snapshot holds this one's conversation once it appeared. Resolves
+   * (or rejects) with the spawn: the window goes on in the background, and only
+   * a second launch in that folder waits for it, never this caller.
+   */
+  launchBySnapshot(
+    session: Session,
+    account: Account,
+    adapter: AgentAdapter,
+    spawn: () => Promise<void>,
+    onCaptured: () => void,
+    windowMs: readonly number[] = SNAPSHOT_LAUNCH_WINDOW_MS,
+  ): Promise<void> {
+    this.assertOpen();
+    let spawned!: () => void;
+    let failed!: (error: unknown) => void;
+    const started = new Promise<void>((resolve, reject) => {
+      spawned = resolve;
+      failed = reject;
+    });
+    void this.launchMutex
+      .run(`session-ref:${adapter.id}:${account.id}:${session.worktree_path}`, async () => {
+        try {
+          this.assertOpen();
+          await spawn();
+        } catch (error) {
+          failed(error);
+          return;
+        }
+        spawned();
+        for (const ms of windowMs) {
+          await this.wait(ms);
+          if (this.closing) return;
+          let current: Session;
+          try {
+            current = this.deps.sessions.get(session.id);
+          } catch {
+            return; // the placement is gone
+          }
+          if (current.agent_session_ref !== null || current.status === 'archived') return;
+          if (await this.refreshAvailable(current, account, adapter).catch(() => false)) {
+            onCaptured();
+            return;
+          }
+        }
+      })
+      .catch((error: unknown) => console.warn('Native conversation capture window failed:', error));
+    return started;
+  }
+
+  /** Waits `ms`, or less when shutdown begins. */
+  private wait(ms: number): Promise<void> {
+    const signal = this.stopped.signal;
+    if (signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      timer.unref?.();
+      signal.addEventListener('abort', done, { once: true });
+    });
   }
 
   /**
@@ -216,6 +303,11 @@ export class SessionRefs {
             `${adapter.displayName} has no conversation matching this puddle session; it cannot resume`,
           );
         }
+        if (this.siblingCouldOwn(session, account, adapter, recovered))
+          throw ApiError.conflict(
+            'conversation_ambiguous',
+            `Another ${adapter.displayName} session in this folder has no conversation recorded and could own this one. Archive the session that is not yours, then resume.`,
+          );
         const previousRef = ref;
         ref = recovered;
         await this.releaseInvalidOwners(session, adapter, account, ref);
@@ -317,10 +409,48 @@ export class SessionRefs {
     if (source === 'late' && (await adapter.sessionRefMatches?.(ref, context, account)) === false) {
       return false;
     }
+    if (this.siblingCouldOwn(current, account, adapter, ref)) return false;
     await this.releaseInvalidOwners(current, adapter, account, ref);
     this.deps.sessions.setAgentSessionRef(current.id, ref);
     this.deps.events.record(current.id, 'session_ref_captured', { ref, source });
     return true;
+  }
+
+  /**
+   * K23 review: for an agent with `refsBySnapshot`, whether another placement
+   * of the account in the same folder could have opened `ref`: it has no ref
+   * of its own, is not archived, and an owner launched it with a snapshot that
+   * is unreadable or lacks `ref`. Such a ref is never claimed, at a live capture
+   * or a Resume, until that placement is resolved or archived.
+   */
+  private siblingCouldOwn(
+    session: Session,
+    account: Account,
+    adapter: AgentAdapter,
+    ref: string,
+  ): boolean {
+    const snapshotOf = this.deps.runtimeRivalSnapshot;
+    if (!adapter.refsBySnapshot || !snapshotOf) return false;
+    for (const other of this.deps.sessions.list()) {
+      if (
+        other.id === session.id ||
+        other.account_id !== account.id ||
+        other.kind !== 'agent' ||
+        other.status === 'archived' ||
+        other.agent_session_ref !== null ||
+        !sameHostPath(other.worktree_path, session.worktree_path)
+      )
+        continue;
+      let snapshot: ReadonlySet<string> | null | undefined;
+      try {
+        snapshot = snapshotOf(other.id);
+      } catch {
+        snapshot = null;
+      }
+      if (snapshot === undefined) continue; // never launched: it opened nothing
+      if (snapshot === null || !snapshot.has(ref)) return true;
+    }
+    return false;
   }
 
   private contextOf(session: Session): SessionRefContext {

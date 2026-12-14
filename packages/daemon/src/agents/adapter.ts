@@ -715,6 +715,16 @@ export interface AgentAdapter {
    */
   resumeCandidates?(worktreePath: string, account: Account): StorageLookup<ReadonlySet<string>>;
   /**
+   * K23 review: the agent names no conversation through a lifecycle channel, so
+   * only its launch snapshot tells a new conversation apart (Antigravity until
+   * K24's hooks). On the independent backend the core then captures the ref
+   * itself: in a bounded window after each fresh launch, serialised per account
+   * and folder, and again after a typed line and on status changes. It never
+   * claims a ref another unresolved placement of the account in that folder
+   * could have opened (its own snapshot unreadable or lacking the ref).
+   */
+  refsBySnapshot?: true;
+  /**
    * Recovers the conversation ref for a worktree when the recorded one
    * matches nothing, is duplicated, or does not belong to this puddle session.
    * `context.createdAt` lets minted-id adapters recover the conversation born

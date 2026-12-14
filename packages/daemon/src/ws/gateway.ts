@@ -69,9 +69,10 @@ export interface WsGatewayDeps {
   /**
    * What a viewer sent to one of a session's terminals, before it is
    * forwarded: the owner's use, which withdraws automatic continue's second
-   * decision (K13, `owner-activity.ts`).
+   * decision (K13, `owner-activity.ts`), and a typed line may open a
+   * conversation the daemon captures itself (K23 review).
    */
-  ownerInput?(sessionId: string, data: string): void;
+  ownerInput?(sessionId: string, data: string, term: string): void;
 }
 
 interface WsEventHandlers {
@@ -421,7 +422,7 @@ export class WsGateway {
             const data =
               responder === undefined || responder === ws ? msg.data : stripDeviceReplies(msg.data);
             if (data !== '') {
-              this.deps.ownerInput?.(msg.session, data);
+              this.deps.ownerInput?.(msg.session, data, msg.term);
               if (external)
                 this.externalCommand(admission, ws, msg.session, msg.term, (view) =>
                   view.input(data),

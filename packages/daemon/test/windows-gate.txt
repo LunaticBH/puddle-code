@@ -397,6 +397,8 @@ packages/daemon/test/sessions/runtime-provider.test.ts
 packages/daemon/test/sessions/runtime/inspection.test.ts
 packages/daemon/test/sessions/session-service.test.ts
 packages/daemon/test/sessions/shared-sessions.test.ts
+packages/daemon/test/sessions/snapshot-capture.test.ts
+packages/daemon/test/sessions/snapshot-launch.test.ts
 packages/daemon/test/sessions/terminal-agent-monitor.test.ts
 packages/daemon/test/sessions/terminal-command.test.ts
 packages/daemon/test/sessions/terminal-sessions.test.ts

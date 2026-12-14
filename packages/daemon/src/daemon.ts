@@ -130,7 +130,7 @@ import {
   acquireRuntimeControllerWhenAvailable,
   runtimeDirectory,
 } from './runtime/ownership/storage.js';
-import { runtimePriorRefs } from './runtime/controller/session-refs.js';
+import { runtimePriorRefs, runtimeRivalSnapshot } from './runtime/controller/session-refs.js';
 import { RuntimeProgrammeTurns } from './runtime/controller/programme-turns.js';
 import { ProgrammeTurnStore } from './puddlang/runtime-turn-store.js';
 import { WorktreeManager } from './worktrees/manager.js';
@@ -496,6 +496,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimeTurnIdle: (id) => runtimeTurnIdle({ runtimes, connections: runtimeConnections }, id),
       runtimeShellHooks: (id) => readRuntimeShellHooks(runtimeDirectory(paths.home, id)),
       runtimePriorRefs: (id) => runtimePriorRefs(paths.home, runtimes, id),
+      runtimeRivalSnapshot: (id) => runtimeRivalSnapshot(paths.home, runtimes, id),
       runtimeSwitchSettled: (id, open) =>
         runtimeSwitchSettled(
           { reconciler: runtimeReconciler, connections: runtimeConnections, runtimes },
@@ -803,7 +804,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       catalogue,
       theme: terminalTheme,
       transcripts: transcriptFollowers,
-      ownerInput: (id, data) => ownerActivity.input(id, data),
+      ownerInput: (id, data, term) => {
+        ownerActivity.input(id, data);
+        service.observeInput(id, data, term);
+      },
     });
     late.gateway = gateway;
     // Login verification lands after the login PTY exits, when no request is in

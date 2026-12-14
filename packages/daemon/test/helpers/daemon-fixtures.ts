@@ -266,6 +266,12 @@ export function fixture(
     ownerActivity?: SessionServiceDeps['ownerActivity'];
     /** Independent runtime controls (prompt answers, stops); absent → none. */
     runtimeControls?: SessionServiceDeps['runtimeControls'];
+    /** The selected owner's launch snapshot, as the runtime store would read it (K23). */
+    runtimePriorRefs?: SessionServiceDeps['runtimePriorRefs'];
+    /** A sibling placement's launch snapshot for the capture rule (K23 review). */
+    runtimeRivalSnapshot?: SessionServiceDeps['runtimeRivalSnapshot'];
+    /** Shorter capture delays for an agent its launch snapshot identifies (K23 review). */
+    snapshotCaptureDelays?: SessionServiceDeps['snapshotCaptureDelays'];
   } = {},
 ): Fixture {
   const paths = resolvePaths(mkdtempSync(join(tmpdir(), 'puddle-home-')));
@@ -361,6 +367,9 @@ export function fixture(
     ...(opts.conversationActivity ? { conversationActivity: opts.conversationActivity } : {}),
     ...(opts.ownerActivity ? { ownerActivity: opts.ownerActivity } : {}),
     ...(opts.runtimeControls ? { runtimeControls: opts.runtimeControls } : {}),
+    ...(opts.runtimePriorRefs ? { runtimePriorRefs: opts.runtimePriorRefs } : {}),
+    ...(opts.runtimeRivalSnapshot ? { runtimeRivalSnapshot: opts.runtimeRivalSnapshot } : {}),
+    ...(opts.snapshotCaptureDelays ? { snapshotCaptureDelays: opts.snapshotCaptureDelays } : {}),
   });
 
   const repoPath = initRepo();

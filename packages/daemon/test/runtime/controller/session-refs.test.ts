@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { atomicPrivateJson } from '@puddle/shared/node';
-import { runtimePriorRefs } from '../../../src/runtime/controller/session-refs.js';
+import {
+  runtimePriorRefs,
+  runtimeRivalSnapshot,
+} from '../../../src/runtime/controller/session-refs.js';
 import { SessionRefs } from '../../../src/sessions/session-refs.js';
 import type { AgentAdapter } from '../../../src/agents/adapter.js';
 import { runtimeDatabase } from '../../helpers/runtime-database.js';
@@ -157,4 +160,301 @@ it('counts resume candidates from resumeCandidates when the adapter has it', asy
     await f.reconciler.close();
     f.db.close();
   }
+});
+
+/**
+ * K23 review, finding 1: an agent that names no conversation itself
+ * (`refsBySnapshot`, Antigravity) leaves every placement of the account in a
+ * folder unresolved until the daemon captures one. A conversation that
+ * appeared after two of those launches could be either's, so neither claims
+ * it while the other is unresolved: not at a live capture, not at a Resume.
+ */
+type RuntimeFixture = ReturnType<typeof runtimeDatabase>;
+
+function sibling(f: RuntimeFixture, worktree = f.session.worktree_path) {
+  return f.sessions.create({
+    id: randomUUID(),
+    project_id: f.project.id,
+    account_id: f.account!.id,
+    worktree_path: worktree,
+    base_branch: 'main',
+    branch: 'main',
+    separate_branch: false,
+    branch_owned: false,
+    kind: 'agent',
+    agent_type: f.account!.agent_type,
+    agent_mode: 'interactive',
+    title: null,
+    skip_permissions: false,
+  });
+}
+
+function snapshotAdapter(found = 'new'): AgentAdapter {
+  return {
+    ...runtimeTestAdapter,
+    refsBySnapshot: true,
+    existingSessionRefs: async () => new Set(['old', found]),
+    discoverSessionRef: async (_cwd, _account, context) =>
+      context?.excludeRefs?.has(found) ? null : found,
+    sessionRefMatches: async () => true,
+  };
+}
+
+async function withRefs(
+  snapshots: (f: RuntimeFixture) => Map<string, ReadonlySet<string> | null>,
+  body: (f: RuntimeFixture, refs: SessionRefs) => Promise<void>,
+) {
+  const f = runtimeDatabase('interactive');
+  try {
+    const recorded = snapshots(f);
+    const refs = new SessionRefs({
+      ...f,
+      runtimePriorRefs: (id) => recorded.get(id) ?? undefined,
+      runtimeRivalSnapshot: (id) => recorded.get(id),
+    });
+    await body(f, refs);
+    await refs.close();
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+}
+
+it('refuses to resume onto a conversation an unresolved sibling could have opened', async () => {
+  let rival = '';
+  await withRefs(
+    (f) => {
+      rival = sibling(f).id;
+      return new Map([
+        [f.session.id, new Set(['old'])],
+        [rival, new Set(['old'])],
+      ]);
+    },
+    async (f, refs) => {
+      const adapter = snapshotAdapter();
+      const resume = () =>
+        refs.resolveForResume(f.sessions.get(f.session.id), f.account!, adapter, new Set(['old']));
+      await expect(resume()).rejects.toMatchObject({ code: 'conversation_ambiguous' });
+      expect(f.sessions.get(f.session.id).agent_session_ref).toBeNull();
+      expect(f.events.list(f.session.id).map((e) => e.type)).not.toContain('session_ref_recovered');
+      // Archiving the other placement says it was not the one: the Resume may choose.
+      f.sessions.setStatus(rival, 'archived');
+      await expect(resume()).resolves.toBe('new');
+    },
+  );
+});
+
+it.each([
+  { label: 'launched before it appeared', snapshot: new Set(['old']), captured: false },
+  { label: 'whose launch record cannot be read', snapshot: null, captured: false },
+  { label: 'whose launch already held it', snapshot: new Set(['old', 'new']), captured: true },
+  { label: 'that no owner ever launched', snapshot: undefined, captured: true },
+])(
+  'captures a live conversation only when no unresolved sibling $label could own it',
+  async ({ snapshot, captured }) => {
+    await withRefs(
+      (f) => {
+        const recorded = new Map<string, ReadonlySet<string> | null>([
+          [f.session.id, new Set(['old'])],
+        ]);
+        const rival = sibling(f).id;
+        if (snapshot !== undefined) recorded.set(rival, snapshot);
+        return recorded;
+      },
+      async (f, refs) => {
+        await expect(
+          refs.refreshAvailable(f.sessions.get(f.session.id), f.account!, snapshotAdapter()),
+        ).resolves.toBe(captured);
+        expect(f.sessions.get(f.session.id).agent_session_ref).toBe(captured ? 'new' : null);
+      },
+    );
+  },
+);
+
+it.each([
+  {
+    label: 'one with its own conversation',
+    prepare: (f: RuntimeFixture, id: string) => f.sessions.setAgentSessionRef(id, 'theirs'),
+  },
+  {
+    label: 'an archived one',
+    prepare: (f: RuntimeFixture, id: string) => f.sessions.setStatus(id, 'archived'),
+  },
+])('does not count $label as a sibling', async ({ prepare }) => {
+  await withRefs(
+    (f) => {
+      const rival = sibling(f).id;
+      prepare(f, rival);
+      return new Map([
+        [f.session.id, new Set(['old'])],
+        [rival, new Set(['old'])],
+      ]);
+    },
+    async (f, refs) => {
+      await expect(
+        refs.refreshAvailable(f.sessions.get(f.session.id), f.account!, snapshotAdapter()),
+      ).resolves.toBe(true);
+    },
+  );
+});
+
+it('does not count a placement in another folder as a sibling', async () => {
+  await withRefs(
+    (f) => {
+      const rival = sibling(f, join(f.session.worktree_path, 'elsewhere')).id;
+      return new Map([
+        [f.session.id, new Set(['old'])],
+        [rival, new Set(['old'])],
+      ]);
+    },
+    async (f, refs) => {
+      await expect(
+        refs.refreshAvailable(f.sessions.get(f.session.id), f.account!, snapshotAdapter()),
+      ).resolves.toBe(true);
+    },
+  );
+});
+
+it('leaves an agent that names its own conversations to its existing capture', async () => {
+  await withRefs(
+    (f) => {
+      const rival = sibling(f).id;
+      return new Map([
+        [f.session.id, new Set(['old'])],
+        [rival, new Set(['old'])],
+      ]);
+    },
+    async (f, refs) => {
+      const { refsBySnapshot: _flag, ...named } = snapshotAdapter();
+      await expect(
+        refs.refreshAvailable(f.sessions.get(f.session.id), f.account!, named),
+      ).resolves.toBe(true);
+    },
+  );
+});
+
+it('reads a sibling launch snapshot only for a placement an owner launched', async () => {
+  const f = runtimeDatabase('interactive');
+  try {
+    const unlaunched = sibling(f).id;
+    expect(runtimeRivalSnapshot(f.home, f.runtimes, unlaunched)).toBeUndefined();
+    // The fixture's owner recorded no snapshot: it could have opened anything.
+    expect(runtimeRivalSnapshot(f.home, f.runtimes, f.session.id)).toBeNull();
+    f.launch.provider!.prior_refs = ['old'];
+    atomicPrivateJson(join(f.directory, 'launch.json'), f.launch);
+    expect(runtimeRivalSnapshot(f.home, f.runtimes, f.session.id)).toEqual(new Set(['old']));
+    f.launch.identity.incarnation = randomUUID();
+    atomicPrivateJson(join(f.directory, 'launch.json'), f.launch);
+    expect(runtimeRivalSnapshot(f.home, f.runtimes, f.session.id)).toBeNull();
+  } finally {
+    await f.reconciler.close();
+    f.db.close();
+  }
+});
+
+/**
+ * The launch window: snapshot, spawn and a bounded capture run one launch at
+ * a time per account and folder, so the second launch's snapshot holds the
+ * first one's conversation. The caller waits for its spawn, never the window.
+ */
+it('serialises snapshot launches in one folder behind the first window', async () => {
+  let snapshots = new Map<string, ReadonlySet<string> | null>();
+  await withRefs(
+    () => (snapshots = new Map()),
+    async (f, refs) => {
+      const order: string[] = [];
+      const listed = new Set(['old']);
+      const a = f.sessions.get(f.session.id);
+      const b = sibling(f);
+      const adapter: AgentAdapter = {
+        ...snapshotAdapter(),
+        existingSessionRefs: async () => new Set(listed),
+        discoverSessionRef: async (_cwd, _account, context) => {
+          order.push(`attempt ${context?.sessionId === a.id ? 'A' : 'B'}`);
+          const fresh = [...listed].filter(
+            (id) => !context?.priorRefs?.has(id) && !context?.excludeRefs?.has(id),
+          );
+          return fresh.length === 1 ? fresh[0]! : null;
+        },
+      };
+      const launch = (session: typeof b, name: string, conversation: string) =>
+        refs
+          .launchBySnapshot(
+            session,
+            f.account!,
+            adapter,
+            async () => {
+              snapshots.set(session.id, new Set(listed));
+              order.push(`spawn ${name}`);
+              listed.add(conversation);
+            },
+            () => order.push(`captured ${name}`),
+            [1, 1, 1],
+          )
+          .then(() => order.push(`returned ${name}`));
+      await Promise.all([launch(a, 'A', 'conv-a'), launch(b, 'B', 'conv-b')]);
+      await vi.waitFor(() => expect(order).toContain('captured B'));
+      expect(order.slice(0, 4)).toEqual(['spawn A', 'returned A', 'attempt A', 'captured A']);
+      expect(order.indexOf('spawn B')).toBeGreaterThan(order.indexOf('captured A'));
+      expect(snapshots.get(b.id)).toEqual(new Set(['old', 'conv-a']));
+      expect(f.sessions.get(a.id).agent_session_ref).toBe('conv-a');
+      expect(f.sessions.get(b.id).agent_session_ref).toBe('conv-b');
+    },
+  );
+});
+
+it('stops a launch window at shutdown and reports a failed spawn to its caller', async () => {
+  await withRefs(
+    (f) => new Map([[f.session.id, new Set(['old'])]]),
+    async (f, refs) => {
+      let attempts = 0;
+      const adapter: AgentAdapter = {
+        ...snapshotAdapter(),
+        discoverSessionRef: async () => {
+          attempts++;
+          return null;
+        },
+      };
+      await refs.launchBySnapshot(
+        f.sessions.get(f.session.id),
+        f.account!,
+        adapter,
+        async () => {},
+        () => {},
+        [1, 60_000, 60_000],
+      );
+      await vi.waitFor(() => expect(attempts).toBe(1));
+      refs.beginShutdown();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(attempts).toBe(1);
+      const other = sibling(f);
+      const fresh = new SessionRefs(f);
+      await expect(
+        fresh.launchBySnapshot(
+          other,
+          f.account!,
+          adapter,
+          async () => {
+            throw new Error('spawn refused');
+          },
+          () => {},
+          [1],
+        ),
+      ).rejects.toThrow('spawn refused');
+      // The failed launch released the folder: the next one spawns.
+      let spawned = false;
+      await fresh.launchBySnapshot(
+        other,
+        f.account!,
+        adapter,
+        async () => {
+          spawned = true;
+        },
+        () => {},
+        [],
+      );
+      expect(spawned).toBe(true);
+      await fresh.close();
+    },
+  );
 });

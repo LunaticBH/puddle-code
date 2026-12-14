@@ -133,6 +133,10 @@ export const antigravity: AgentAdapter = {
     return antigravityResumeCandidates(account.config_dir, worktreePath);
   },
 
+  // No lifecycle channel names the conversation until K24's hooks, so the
+  // core captures it from this snapshot while the session runs (K23 review).
+  refsBySnapshot: true,
+
   async resolveSessionRef(opts, account, excludeRefs = new Set()) {
     // The placement id means "not visible yet": resume recovers the real ref
     // through discoverSessionRef with the launch's snapshot.

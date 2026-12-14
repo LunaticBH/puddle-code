@@ -90,6 +90,7 @@ import { providerResumeGuard } from './runtime/provider.js';
 import { SessionRuntimeService } from './runtime/service.js';
 import { attachNativeBackground, type NativeBackgroundFork } from './native-background.js';
 import { preserveNativeSource } from './native-creation.js';
+import { SnapshotCapture } from './snapshot-capture.js';
 import { terminalCommandSpawn, type TerminalCommand } from './terminal-command.js';
 import type { PowerShellLanguageProbe } from '../pty/powershell-language.js';
 
@@ -120,6 +121,14 @@ export interface SessionServiceDeps {
   /** Bounded wait for a switched runtime to confirm its placement; false once `open` is. */
   runtimeSwitchSettled?: (runtimeId: string, open: () => boolean) => Promise<boolean>;
   runtimePriorRefs?: (sessionId: string) => ReadonlySet<string> | undefined;
+  /** Another placement's launch snapshot, for the sibling rule (K23 review, `SessionRefs`). */
+  runtimeRivalSnapshot?: (sessionId: string) => ReadonlySet<string> | null | undefined;
+  /**
+   * Waits between capture attempts for an agent its launch snapshot alone
+   * identifies (K23 review): after a fresh launch and after a typed line.
+   * Overridable for tests.
+   */
+  snapshotCaptureDelays?: { launch?: readonly number[]; input?: readonly number[] };
   runtimeProgrammeTurns?: RuntimeProgrammeTurns;
   runtimeTerminalAgent?: (sessionId: string) => string | null;
   /** The serving owner's open prompt (chat-mode C23): undefined is unknown, null is none. */
@@ -312,6 +321,8 @@ export class SessionService extends EventEmitter {
   private readonly legacy: LegacySessionOwner;
   private readonly environment: SessionEnvironment;
   private readonly identity: SessionIdentity;
+  /** Capture bursts for an agent its launch snapshot alone identifies (K23 review). */
+  private readonly snapshotCapture: SnapshotCapture;
   private shuttingDown = false;
   private readonly persistence: RuntimePersistence;
 
@@ -348,6 +359,10 @@ export class SessionService extends EventEmitter {
       (id) => this.legacy.bindRuntimeConversation(id),
       (event) => this.emit('renamed', event),
     );
+    this.snapshotCapture = new SnapshotCapture({
+      attempt: (id) => this.captureBySnapshot(id),
+      ...(deps.snapshotCaptureDelays?.input ? { delays: deps.snapshotCaptureDelays.input } : {}),
+    });
     this.legacy = new LegacySessionOwner(deps, this.environment, this.identity, this.persistence, {
       transition: (id, status) => this.transition(id, status),
       assertLegacyRuntime: (id) => this.assertLegacyRuntime(id),
@@ -432,6 +447,11 @@ export class SessionService extends EventEmitter {
       for (const id of this.switchHold.sweep()) this.announceHeld(id);
     });
     this.on('session-switched', (event: SessionSwitchEvent) => this.switchWatch.switched(event));
+    // A status change is another chance to see the conversation; an exit is the last.
+    this.on('status', (event: StatusEvent) => {
+      this.snapshotCapture.once(event.session);
+      if (!LIVE_STATUSES.includes(event.status)) this.snapshotCapture.cancel(event.session);
+    });
     this.on('status', (event: StatusEvent) => {
       if (LIVE_STATUSES.includes(event.status)) return;
       if (this.deps.sessions.pendingHistoryIds(event.session).has(event.session)) {
@@ -484,8 +504,71 @@ export class SessionService extends EventEmitter {
     this.switchWatch.close();
     this.switchHold.close();
     this.lifecycleAdmission.close();
+    this.snapshotCapture.close();
     this.identity.beginShutdown();
     this.legacy.beginShutdown();
+  }
+
+  /**
+   * The owner typed into a session (the gateway's stdin). A line typed into the
+   * agent's terminal may open the conversation of an agent its launch snapshot
+   * alone identifies, so it starts a short capture burst (K23 review).
+   */
+  observeInput(sessionId: string, data: string, term: string): void {
+    if (term !== 'agent' || !/[\r\n]/.test(data)) return;
+    if (this.snapshotTarget(sessionId) !== null) this.snapshotCapture.burst(sessionId);
+  }
+
+  /**
+   * A placement the daemon itself must capture a ref for (K23 review): an
+   * interactive agent on the independent backend whose adapter has
+   * `refsBySnapshot`, with no ref yet and not archived.
+   */
+  private snapshotTarget(
+    sessionId: string,
+  ): { session: Session; account: Account; adapter: AgentAdapter } | null {
+    if (this.shuttingDown || this.launchBackend.kind !== 'independent') return null;
+    try {
+      const session = this.deps.sessions.get(sessionId);
+      if (
+        session.kind !== 'agent' ||
+        session.account_id === null ||
+        session.agent_mode === 'headless' ||
+        session.agent_session_ref !== null ||
+        session.status === 'archived'
+      )
+        return null;
+      const account = this.deps.accounts.get(session.account_id);
+      const adapter = this.deps.adapters.get(session.agent_type ?? account.agent_type);
+      return adapter.refsBySnapshot ? { session, account, adapter } : null;
+    } catch {
+      return null; // gone, or its account or agent is
+    }
+  }
+
+  /** One capture attempt; true while the placement still waits for its ref. */
+  private async captureBySnapshot(sessionId: string): Promise<boolean> {
+    const target = this.snapshotTarget(sessionId);
+    if (target === null) return false;
+    try {
+      const captured = await this.identity.refs.refreshAvailable(
+        target.session,
+        target.account,
+        target.adapter,
+      );
+      if (!captured) return true;
+      this.snapshotCaptured(target.session);
+      return false;
+    } catch (error) {
+      this.deps.storage?.noteFailure(error);
+      return true;
+    }
+  }
+
+  private snapshotCaptured(session: Session): void {
+    if (this.shuttingDown) return;
+    this.identity.refreshAgentIdentity(session.id);
+    this.emit('sessions-changed', { projectIds: [session.project_id] });
   }
 
   /** Drain native capture before pausing the shared-store adoption it can trigger. */
@@ -837,7 +920,22 @@ export class SessionService extends EventEmitter {
         undefined,
         creation,
       );
-    if (agentMode === 'headless' || this.launchBackend.kind === 'independent') await spawn();
+    if (
+      agentMode !== 'headless' &&
+      this.launchBackend.kind === 'independent' &&
+      adapter.refsBySnapshot
+    )
+      await this.identity.refs.launchBySnapshot(
+        session,
+        account,
+        adapter,
+        spawn,
+        () => this.snapshotCaptured(session),
+        ...(this.deps.snapshotCaptureDelays?.launch
+          ? [this.deps.snapshotCaptureDelays.launch]
+          : []),
+      );
+    else if (agentMode === 'headless' || this.launchBackend.kind === 'independent') await spawn();
     else
       await this.identity.refs.launchAndCapture(
         session,

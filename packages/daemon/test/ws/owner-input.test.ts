@@ -30,7 +30,7 @@ function fixture() {
     expectExit: vi.fn(),
   });
   const authority = new LeaseRegistry();
-  const ownerInput = vi.fn<(sessionId: string, data: string) => void>();
+  const ownerInput = vi.fn<(sessionId: string, data: string, term: string) => void>();
   const gateway = new WsGateway({
     admission: new HostAdmission(),
     authority,
@@ -59,7 +59,8 @@ describe('owner input for automatic continue (K13)', () => {
     await new Promise((resolve) => setImmediate(resolve));
     f.ownerInput.mockImplementation(() => expect(f.ptys.write).not.toHaveBeenCalled());
     receive({ t: 'stdin', session: 'session-1', term: 'agent', data: 'y' });
-    expect(f.ownerInput).toHaveBeenCalledWith('session-1', 'y');
+    // The terminal it went to, so a typed agent line can start a capture (K23 review).
+    expect(f.ownerInput).toHaveBeenCalledWith('session-1', 'y', 'agent');
     expect(f.ptys.write).toHaveBeenCalledWith('session-1', 'agent', 'y');
   });
 

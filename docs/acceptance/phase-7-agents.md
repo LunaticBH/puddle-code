@@ -138,9 +138,14 @@ in this profile or another, must be refused with the one-sign-in message. Start
 a session: its first launch should show Antigravity's first-run questions, the
 agent's own git commands must still use your identity (`git config user.name`
 inside the agent's shell), `GEMINI_API_KEY` in the daemon's environment must not
-reach it, and the session must get its conversation ref after the first prompt,
-or at the latest on Resume, which must reopen it with `--conversation`. Run one with a subagent
-too: two new conversations appear, so the ref stays unset rather than guessed.
+reach it, and the session must get its conversation ref while it runs: within
+10 seconds of a launch with a prompt, or within 30 seconds of the first line you
+type into one without (check `agent_session_ref` in the session list or the
+`session_ref_captured` event). Resume must then reopen it with `--conversation`.
+Start a second session in the same worktree while the first has no ref: neither
+may take the conversation, and Resume says another session could own it until
+one of them is archived. Run one with a subagent too: two new conversations
+appear, so the ref stays unset rather than guessed.
 On a Linux host without a keyring service, note where the file fallback keeps
 the sign-in.
 

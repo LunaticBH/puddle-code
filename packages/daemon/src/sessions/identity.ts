@@ -15,6 +15,7 @@ type IdentityDeps = Pick<
   | 'share'
   | 'storage'
   | 'runtimePriorRefs'
+  | 'runtimeRivalSnapshot'
 >;
 
 /** Native reference capture, titles and shared-store adoption, independent of PTY ownership. */

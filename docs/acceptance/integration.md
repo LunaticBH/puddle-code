@@ -1859,7 +1859,7 @@ In the WSL clone at `fcbc06fa` (typecheck, lint, build, the whole test run in fo
 **What was built.** Eight commits from `bccfbaeb` to `0965a502` and one documentation commit, `7de860ab`, each with a test that failed first wherever the behaviour can be tested.
 
 1. `bccfbaeb`: a login watch with no files to compare and no screen verdict asks `checkLoggedIn` again after login output, rate-limited, and never ends the agent on the answer. Failing first: "expected vi.fn() to be called once, but got 0 times", then 32 passed.
-2. `78c31321`: late native-ref discovery (the runtime controller's refresh and the legacy path) receives the launch's own pre-spawn snapshot as `priorRefs`. Failing first: "expected [ undefined ] to deeply equal [ [ 'old' ] ]".
+2. `78c31321`: late native-ref discovery receives the launch's own pre-spawn snapshot as `priorRefs`. Failing first: "expected [ undefined ] to deeply equal [ [ 'old' ] ]". Corrected by the K23 review: on the independent backend nothing ran late discovery while a session lived, only resume recovery did. The review fixes add that capture ("K23 review fixes", below).
 3. `5bd619a6`: `unsetEnv` names ending in `*` take out a whole family of variables (`deleteEnvNames` in shared `node/environment.ts`, used by both PTY spawn paths). Failing first: `deleteEnvNames` was not a function and `CLAUDECODE` survived.
 4. `9006d573`: adapter metadata `singleAccountPerHost`, sent as `single_account: {note}` in `GET /api/agents` (application 28.75). `POST /api/accounts` refuses a second account of such an agent in any profile with 409 `single_account`, before any filesystem change and again in the insert's own tick. Failing first: the schema had no field, and two requests answered 201 instead of 409.
 5. `d7e198f4`: a runtime release lists the adapter ids its owner registers (`providers` in `RUNTIME_AGENT_CAPABILITIES.json`). An adapter declaring `runtimeProviderListed` launches only on a release naming it, else 409 `agent_runtime_unsupported` before anything is written. Failing first: the module was missing, the refusal resolved instead of rejecting, and the launcher waited until its time limit.
@@ -1887,7 +1887,7 @@ In the WSL clone at `fcbc06fa` (typecheck, lint, build, the whole test run in fo
 6. The version gate runs in the sign-in check as well as the launch, so an agy older than 1.5.28 reads as unknown rather than signed out.
 7. `APPDATA` and `LOCALAPPDATA` stay the user's (Antigravity wrote nothing there), and on POSIX inherited `XDG_*` variables pass through (Antigravity was not seen to read one).
 8. The Add account button rests when this profile holds the account. An account held by another profile shows only as the host's refusal.
-9. The sign-in check waits 5 seconds on POSIX and 10 on Windows. Capture after a launch waits up to 10 seconds, as Codex's does.
+9. The sign-in check waits 5 seconds on POSIX and 10 on Windows. Capture after a launch waits up to 10 seconds, as Codex's does. Corrected by the K23 review: that wait ran only on the legacy backend. The independent backend gained its own 10-second window in the review fixes (below).
 10. Compare accounts still shows under Antigravity, as it does for any agent with an account.
 
 **Runs.**
