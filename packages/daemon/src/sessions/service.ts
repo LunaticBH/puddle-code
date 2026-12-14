@@ -526,9 +526,10 @@ export class SessionService extends EventEmitter {
   /**
    * A placement the daemon itself must capture a ref for (K23 review): an
    * interactive agent on the independent backend whose adapter has
-   * `refsBySnapshot`, with no ref yet and not archived. K24: not while it
-   * synchronises natively, when its lifecycle channel alone names the
-   * conversation.
+   * `refsBySnapshot`, with no ref yet and not archived. K24 review: one that
+   * synchronises natively too, as the fallback for hooks that never named its
+   * conversation, but only once its launch window has passed
+   * (captureBySnapshot).
    */
   private snapshotTarget(
     sessionId: string,
@@ -541,7 +542,6 @@ export class SessionService extends EventEmitter {
         session.account_id === null ||
         session.agent_mode === 'headless' ||
         session.agent_session_ref !== null ||
-        session.native_sync === 'full' ||
         session.status === 'archived'
       )
         return null;
@@ -557,6 +557,10 @@ export class SessionService extends EventEmitter {
   private async captureBySnapshot(sessionId: string): Promise<boolean> {
     const target = this.snapshotTarget(sessionId);
     if (target === null) return false;
+    // K24 review: while the launch window waits for a natively synchronised
+    // session's hooks, nothing captures; a burst keeps waiting past it.
+    if (target.session.native_sync === 'full' && this.identity.refs.inLaunchWindow(sessionId))
+      return true;
     try {
       const captured = await this.identity.refs.refreshAvailable(
         target.session,

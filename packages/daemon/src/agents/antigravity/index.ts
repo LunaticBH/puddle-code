@@ -92,7 +92,9 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  *   and Puddle's hook is in place and on. Anything less runs with
  *   `native_sync: fallback`, and the conversation is captured from snapshots.
  *   The hook reports only for a launch that verified it (K24 review), so the
- *   capture is then the one writer.
+ *   capture is then the one writer. Under `full` the capture waits out the
+ *   launch window and stands in only while no hook has named the
+ *   conversation (K24 review).
  * - **Status**: no screen patterns, since no screen text has been seen. With
  *   the hooks the status follows them. Without them it shows running while
  *   output flows.

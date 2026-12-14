@@ -43,6 +43,8 @@ export class SessionRefs {
   private readonly refreshes = new Map<string, Promise<boolean>>();
   /** Ends every launch window's wait at shutdown. */
   private readonly stopped = new AbortController();
+  /** Placements whose launch window is open, from before their spawn (K24 review). */
+  private readonly launchWindows = new Set<string>();
 
   constructor(private readonly deps: SessionRefDeps) {}
 
@@ -129,12 +131,17 @@ export class SessionRefs {
   /**
    * K23 review: snapshot → spawn → a bounded capture window for an agent whose
    * conversation only its launch snapshot tells apart (`refsBySnapshot`) on
-   * the independent backend, where no lifecycle channel binds one. The window
-   * closes once the launch reports full native synchronisation (K24). The whole
+   * the independent backend, where no lifecycle channel binds one. The whole
    * sequence runs one launch at a time per account and folder, so the next
    * launch's snapshot holds this one's conversation once it appeared. Resolves
    * (or rejects) with the spawn: the window goes on in the background, and only
    * a second launch in that folder waits for it, never this caller.
+   *
+   * K24 review: a launch that reports full native synchronisation has its
+   * hooks name the conversation, so its window looks only at its last step,
+   * once the whole window has passed with no ref. A hook that never fires then
+   * still leaves the placement its ref. {@link inLaunchWindow} tells the other
+   * capture paths to wait for that too.
    */
   launchBySnapshot(
     session: Session,
@@ -153,38 +160,67 @@ export class SessionRefs {
     });
     void this.launchMutex
       .run(`session-ref:${adapter.id}:${account.id}:${session.worktree_path}`, async () => {
+        this.launchWindows.add(session.id);
         try {
-          this.assertOpen();
-          await spawn();
-        } catch (error) {
-          failed(error);
-          return;
-        }
-        spawned();
-        for (const ms of windowMs) {
-          await this.wait(ms);
-          if (this.closing) return;
-          let current: Session;
-          try {
-            current = this.deps.sessions.get(session.id);
-          } catch {
-            return; // the placement is gone
-          }
-          // K24: a session that synchronises natively has its conversation named by its hooks.
-          if (
-            current.agent_session_ref !== null ||
-            current.native_sync === 'full' ||
-            current.status === 'archived'
-          )
-            return;
-          if (await this.refreshAvailable(current, account, adapter).catch(() => false)) {
-            onCaptured();
-            return;
-          }
+          await this.launchWindow(
+            session,
+            account,
+            adapter,
+            spawn,
+            spawned,
+            failed,
+            onCaptured,
+            windowMs,
+          );
+        } finally {
+          this.launchWindows.delete(session.id);
         }
       })
       .catch((error: unknown) => console.warn('Native conversation capture window failed:', error));
     return started;
+  }
+
+  /** Whether the placement's launch window is still open (K24 review). */
+  inLaunchWindow(sessionId: string): boolean {
+    return this.launchWindows.has(sessionId);
+  }
+
+  private async launchWindow(
+    session: Session,
+    account: Account,
+    adapter: AgentAdapter,
+    spawn: () => Promise<void>,
+    spawned: () => void,
+    failed: (error: unknown) => void,
+    onCaptured: () => void,
+    windowMs: readonly number[],
+  ): Promise<void> {
+    try {
+      this.assertOpen();
+      await spawn();
+    } catch (error) {
+      failed(error);
+      return;
+    }
+    spawned();
+    for (const [index, ms] of windowMs.entries()) {
+      await this.wait(ms);
+      if (this.closing) return;
+      let current: Session;
+      try {
+        current = this.deps.sessions.get(session.id);
+      } catch {
+        return; // the placement is gone
+      }
+      if (current.agent_session_ref !== null || current.status === 'archived') return;
+      // K24 review: a session that synchronises natively waits the whole
+      // window for its hooks, and looks only if none named the conversation.
+      if (current.native_sync === 'full' && index < windowMs.length - 1) continue;
+      if (await this.refreshAvailable(current, account, adapter).catch(() => false)) {
+        onCaptured();
+        return;
+      }
+    }
   }
 
   /** Waits `ms`, or less when shutdown begins. */

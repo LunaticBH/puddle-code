@@ -500,3 +500,58 @@ it('stops a launch window at shutdown and reports a failed spawn to its caller',
     },
   );
 });
+
+/**
+ * K24 review, finding 2: the hooks of a session that synchronises natively
+ * name its conversation, so its launch window looks only once the window has
+ * passed with no ref. A hook that never fired then still leaves the placement
+ * with its ref, captured live.
+ */
+it('waits out the launch window for the hooks of a natively synchronised session', async () => {
+  await withRefs(
+    (f) => new Map([[f.session.id, new Set(['old'])]]),
+    async (f, refs) => {
+      const session = () => f.sessions.get(f.session.id);
+      let found: string | null = null;
+      let attempts = 0;
+      const adapter: AgentAdapter = {
+        ...snapshotAdapter(),
+        discoverSessionRef: async () => {
+          attempts++;
+          return found;
+        },
+      };
+      const window = async (onCaptured: () => void = () => {}) => {
+        attempts = 0;
+        const open: boolean[] = [];
+        await refs.launchBySnapshot(
+          session(),
+          f.account!,
+          adapter,
+          async () => {
+            open.push(refs.inLaunchWindow(f.session.id));
+          },
+          onCaptured,
+          [1, 1, 1],
+        );
+        await vi.waitFor(() => expect(refs.inLaunchWindow(f.session.id)).toBe(false));
+        expect(open).toEqual([true]);
+      };
+      // Without its hooks every step looks.
+      f.sessions.setNativeSync(f.session.id, 'fallback');
+      await window();
+      expect(attempts).toBe(3);
+      // With them only the last one does, once no hook named the conversation.
+      f.sessions.setNativeSync(f.session.id, 'full');
+      await window();
+      expect(attempts).toBe(1);
+      expect(session().agent_session_ref).toBeNull();
+      found = 'new';
+      const captured = vi.fn();
+      await window(captured);
+      expect(attempts).toBe(1);
+      expect(captured).toHaveBeenCalledOnce();
+      expect(session().agent_session_ref).toBe('new');
+    },
+  );
+});

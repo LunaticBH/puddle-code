@@ -172,7 +172,10 @@ hook, and the project's `.agents/` and the real `~/.gemini` must be unchanged.
 Start a session: it must report `native_sync: full`, take its conversation ref
 from `SessionStart` as soon as the agent starts, show running while the model
 works and waiting once it stops. Check the ref names the conversation
-`agy conversations list` shows. Run `/clear`, or resume another conversation
+`agy conversations list` shows. Note whether `SessionStart` fires at the launch
+or only at the first prompt. If no hook fires at all, the ref must still arrive
+within about ten seconds of the launch, or within 30 seconds of the first
+prompt, from the snapshot capture (K24 review). Run `/clear`, or resume another conversation
 inside the agent: the session must move to the new id. Run a task that starts
 a subagent: the session must keep the parent's id and must not show waiting
 while the subagent works (this needs `rootConversationId` on the subagent's
