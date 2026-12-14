@@ -189,8 +189,10 @@ report `native_sync: fallback` and capture its ref from snapshots again. With an
 agy older than 1.5.30, if one can be had, the hook may still run but must report
 nothing: the session's status follows the screen and its ref comes from the
 snapshot capture alone. Note
-how long each `PreInvocation` hook takes on Windows: a test run of the longer
-PowerShell form of the command took about one second per hook there.
+how long each `PreInvocation` hook takes on Windows, and which form the command
+has. With the fake (K24 review) the plain form took a median of 417 ms and the
+encoded PowerShell form, which a path with a space needs, 955 ms. Check that
+`cmd /c` runs both forms as agy starts it.
 
 **antigravity headless (1.5.30, K24):** before puddlang control is offered for
 Antigravity, run `agy -p "Reply with OK" --output-format stream-json` signed

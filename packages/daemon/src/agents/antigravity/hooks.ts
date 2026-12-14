@@ -2,8 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   installHookDispatcher,
-  managedHookEntry,
-  NODE_DISPATCHER,
+  managedShellCommand,
   runsManagedHelper,
   writeManagedHelper,
 } from '../managed-helpers.js';
@@ -36,8 +35,12 @@ import { antigravityHome } from './account-env.js';
  *   handler carries a five-second timeout.
  * - **Windows**: Antigravity runs a hook command through `cmd /c` (and `sh -c`
  *   elsewhere), so the command is the managed shell form every shell-only
- *   agent uses (windows-hook-command.ts): Node runs the dispatcher, with no
- *   `/bin/sh`.
+ *   agent uses (windows-hook-command.ts): Node runs a dispatcher, with no
+ *   `/bin/sh`. Hooks run synchronously and `PreInvocation` comes before every
+ *   model call, so Antigravity has its own dispatcher there
+ *   ({@link ANTIGRAVITY_NODE_DISPATCHER}, K24 review), which runs the pinned
+ *   helper inside its own Node when that is the helper's Node. POSIX keeps
+ *   the V1 `/bin/sh` dispatcher, which already `exec`s one Node.
  */
 
 /** The hook name Puddle owns in hooks.json. */
@@ -58,6 +61,69 @@ export const ANTIGRAVITY_STATE_FILE = 'antigravity-conversation.json';
 
 /** The helper's name: one the V1 dispatchers already allow. */
 const HELPER = 'puddle-signal.mjs';
+/** The V1 `/bin/sh` dispatcher installHookDispatcher writes, used on POSIX. */
+const SH_DISPATCHER = 'puddle-hooks-v1.sh';
+
+/** Antigravity's Windows dispatcher (K24 review), in the account's config dir. */
+export const ANTIGRAVITY_NODE_DISPATCHER = 'puddle-agy-hooks-v1.mjs';
+
+/**
+ * Antigravity's Windows dispatcher (K24 review). It selects exactly as the V1
+ * Node dispatcher does (managed-helpers.ts): with `PUDDLE_AGENT_HELPER_DIR`
+ * set it runs that pinned helper on `PUDDLE_AGENT_HELPER_NODE`, failing, never
+ * falling back, when the Node variable is empty or the helper cannot run, and
+ * without it the account's helper beside this file. It allows only
+ * Antigravity's helper.
+ *
+ * The difference is speed: Antigravity runs its hooks synchronously, before
+ * every model call. When the Node running this file is the selected Node (the
+ * same file once links are resolved, compared without case as Windows does),
+ * the helper runs here, imported with the argv a direct start would give it,
+ * so one Node starts instead of two. Any other Node is spawned as V1 does.
+ * The helper reads its own stdin, bounds its own lifetime and does not use
+ * `import.meta`, so running it here changes nothing it sees. Like V1 its
+ * selection rule must not change across builds, since an older live owner
+ * runs whatever the account file names.
+ */
+export const ANTIGRAVITY_DISPATCHER_SOURCE = `// puddle Antigravity hook dispatcher V1 (managed by puddled — safe to delete, reinstalled at boot)
+import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+const helper = process.argv[2];
+if (helper !== ${JSON.stringify(HELPER)}) process.exit(1);
+const pinned = process.env.PUDDLE_AGENT_HELPER_DIR;
+let node = process.execPath;
+let script = join(dirname(fileURLToPath(import.meta.url)), helper);
+if (pinned) {
+  node = process.env.PUDDLE_AGENT_HELPER_NODE;
+  if (!node) process.exit(1);
+  script = join(pinned, helper);
+}
+const canonical = (path) => {
+  try {
+    const real = realpathSync.native(path);
+    return process.platform === 'win32' ? real.toLowerCase() : real;
+  } catch {
+    return null;
+  }
+};
+const here = canonical(process.execPath);
+if (here !== null && here === canonical(node)) {
+  process.argv = [process.execPath, script, ...process.argv.slice(3)];
+  try {
+    await import(pathToFileURL(script).href);
+  } catch {
+    process.exit(1);
+  }
+} else {
+  const result = spawnSync(node, [script, ...process.argv.slice(3)], {
+    stdio: 'inherit',
+    windowsHide: true,
+  });
+  process.exit(result.error || result.status === null ? 1 : result.status);
+}
+`;
 /** Seconds Antigravity waits for one handler before failing it open. */
 const HANDLER_TIMEOUT_SECONDS = 5;
 const HOOKS_FILE_LIMIT = 1024 * 1024;
@@ -227,20 +293,33 @@ export function antigravityHooksFile(configDir: string): string {
   return join(antigravityHome(configDir), '.gemini', 'config', 'hooks.json');
 }
 
-/** The handler Puddle writes for one event: the managed command plus its timeout. */
+/**
+ * The handler Puddle writes for one event: the managed command plus its
+ * timeout. On POSIX that is the V1 `/bin/sh` line every shell-only agent
+ * writes. On Windows the command names {@link ANTIGRAVITY_NODE_DISPATCHER}.
+ */
 export function antigravityHookEntry(
   configDir: string,
   mode: AntigravityHookMode,
   platform: NodeJS.Platform = process.platform,
 ): { type: 'command'; command: string; timeout: number } {
   return {
-    ...managedHookEntry(configDir, HELPER, [mode], platform),
+    type: 'command',
+    command: managedShellCommand(
+      configDir,
+      SH_DISPATCHER,
+      ANTIGRAVITY_NODE_DISPATCHER,
+      HELPER,
+      [mode],
+      platform,
+    ),
     timeout: HANDLER_TIMEOUT_SECONDS,
   };
 }
 
 /**
- * Writes the helper and the V1 dispatcher into the config dir (beside the
+ * Writes the helper and its dispatcher (V1's `/bin/sh` one on POSIX,
+ * {@link ANTIGRAVITY_NODE_DISPATCHER} on Windows) into the config dir (beside the
  * home, outside anything agy reads) and merges Puddle's hook into hooks.json.
  * Throws, naming a path and never file content, when a folder on the way is a
  * link or not a folder, or when hooks.json cannot be read as a JSON object;
@@ -251,7 +330,9 @@ export function installAntigravityHooks(
   platform: NodeJS.Platform = process.platform,
 ): void {
   writeIfChanged(join(configDir, HELPER), ANTIGRAVITY_SIGNAL_SOURCE);
-  installHookDispatcher(configDir, platform);
+  if (platform === 'win32')
+    writeIfChanged(join(configDir, ANTIGRAVITY_NODE_DISPATCHER), ANTIGRAVITY_DISPATCHER_SOURCE);
+  else installHookDispatcher(configDir, platform);
   mergeHooksFile(configDir, platform);
 }
 
@@ -286,12 +367,12 @@ export function ensureAntigravityHooks(
 }
 
 function helpersInstalled(configDir: string, platform: NodeJS.Platform): boolean {
-  const dispatcher = platform === 'win32' ? NODE_DISPATCHER : 'puddle-hooks-v1.sh';
   try {
-    return (
-      readFileSync(join(configDir, HELPER), 'utf8') === ANTIGRAVITY_SIGNAL_SOURCE &&
-      existsSync(join(configDir, dispatcher))
-    );
+    if (readFileSync(join(configDir, HELPER), 'utf8') !== ANTIGRAVITY_SIGNAL_SOURCE) return false;
+    return platform === 'win32'
+      ? readFileSync(join(configDir, ANTIGRAVITY_NODE_DISPATCHER), 'utf8') ===
+          ANTIGRAVITY_DISPATCHER_SOURCE
+      : existsSync(join(configDir, SH_DISPATCHER));
   } catch {
     return false;
   }

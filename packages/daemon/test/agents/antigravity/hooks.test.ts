@@ -1,4 +1,7 @@
+import { spawn } from 'node:child_process';
 import {
+  existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -10,11 +13,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, relative, win32 } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { antigravityHome } from '../../../src/agents/antigravity/account-env.js';
 import {
+  ANTIGRAVITY_DISPATCHER_SOURCE,
   ANTIGRAVITY_HOOK_NAME,
+  ANTIGRAVITY_NODE_DISPATCHER,
   ANTIGRAVITY_SIGNAL_SOURCE,
   antigravityHookEntry,
   antigravityHooksFile,
@@ -22,7 +27,9 @@ import {
   installAntigravityHooks,
 } from '../../../src/agents/antigravity/hooks.js';
 import { antigravity } from '../../../src/agents/antigravity/index.js';
-import { hookArgs } from '../../helpers/hook-commands.js';
+import { managedHookEntry } from '../../../src/agents/managed-helpers.js';
+import { windowsShellTokens } from '../../../src/agents/windows-hook-command.js';
+import { hookArgs, hookEnv } from '../../helpers/hook-commands.js';
 import { fileLinksAvailable, linkDirectory } from '../../helpers/links.js';
 
 /**
@@ -105,12 +112,12 @@ describe('Antigravity hooks.json (K24)', () => {
       // The command's last words, in either Windows form.
       expect(hookArgs(entry).slice(-2)).toEqual(['puddle-signal.mjs', mode]);
     }
-    // The helper and its dispatcher sit beside the home, outside anything agy reads.
+    // The helper and its dispatcher sit beside the home, outside anything agy
+    // reads: V1's `/bin/sh` one on POSIX, Antigravity's own on Windows.
     expect(files(config)).toEqual(
       [
         'home/.gemini/config/hooks.json',
-        'puddle-hooks-v1.sh',
-        ...(windows ? ['puddle-hooks-v1.mjs'] : []),
+        windows ? ANTIGRAVITY_NODE_DISPATCHER : 'puddle-hooks-v1.sh',
         'puddle-signal.mjs',
       ].sort(),
     );
@@ -264,5 +271,166 @@ describe('Antigravity hooks.json (K24)', () => {
     const gone = join(temp('puddle-agy-gone-'), 'account');
     antigravity.reconcileConfigDir!({ config_dir: gone } as never);
     expect(() => statSync(gone)).toThrow();
+  });
+});
+
+/**
+ * K24 review: Antigravity runs its hooks synchronously, `PreInvocation` before
+ * every model call, so on Windows its handlers name a dispatcher of their own
+ * that runs the pinned helper inside its own Node when that is the pinned
+ * Node. It selects exactly as V1 does and never falls back. The dispatcher is
+ * plain Node, so these run on every OS, started as a hook would start it.
+ */
+describe("Antigravity's Windows dispatcher (K24 review)", () => {
+  it('names its own dispatcher on Windows and leaves the POSIX line as V1 writes it', () => {
+    const config = temp('puddle-agy-hooks-');
+    for (const mode of ['session_start', 'busy', 'idle'] as const) {
+      expect(antigravityHookEntry(config, mode, 'linux')).toEqual({
+        ...managedHookEntry(config, 'puddle-signal.mjs', [mode], 'linux'),
+        timeout: 5,
+      });
+      const tokens = windowsShellTokens(antigravityHookEntry(config, mode, 'win32').command);
+      expect(tokens?.slice(1).map((token) => token.replaceAll('\\', '/'))).toEqual([
+        win32.join(config, ANTIGRAVITY_NODE_DISPATCHER).replaceAll('\\', '/'),
+        'puddle-signal.mjs',
+        mode,
+      ]);
+    }
+  });
+
+  it('writes the Windows dispatcher and puts back a changed one', () => {
+    const config = temp('puddle-agy-hooks-');
+    installAntigravityHooks(config, 'win32');
+    const file = join(config, ANTIGRAVITY_NODE_DISPATCHER);
+    expect(readFileSync(file, 'utf8')).toBe(ANTIGRAVITY_DISPATCHER_SOURCE);
+    expect(existsSync(join(config, 'puddle-hooks-v1.mjs'))).toBe(false);
+    writeFileSync(file, '// changed\n');
+    expect(ensureAntigravityHooks(config, 'win32')).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe(ANTIGRAVITY_DISPATCHER_SOURCE);
+  });
+
+  /** A helper that records its process, argv and stdin, and prints `{}`. */
+  function probe(dir: string, record: string): void {
+    writeFileSync(
+      join(dir, 'puddle-signal.mjs'),
+      `import { writeFileSync } from 'node:fs';\n` +
+        `let input = '';\n` +
+        `for await (const chunk of process.stdin) input += chunk;\n` +
+        `writeFileSync(${JSON.stringify(record)}, JSON.stringify({ pid: process.pid, argv: process.argv.slice(1), input }));\n` +
+        `process.stdout.write('{}\\n');\n`,
+    );
+  }
+
+  /** The dispatcher beside an account helper that records itself, and a pinned folder. */
+  function fixture() {
+    const root = temp('puddle-agy-dispatch-');
+    const account = join(root, 'account');
+    const pinned = join(root, 'helpers');
+    for (const dir of [account, pinned]) mkdirSync(dir);
+    writeFileSync(join(account, ANTIGRAVITY_NODE_DISPATCHER), ANTIGRAVITY_DISPATCHER_SOURCE);
+    const records = {
+      account: join(root, 'account-ran.json'),
+      pinned: join(root, 'pinned-ran.json'),
+    };
+    probe(account, records.account);
+    probe(pinned, records.pinned);
+    return { root, account, pinned, records };
+  }
+
+  async function dispatch(
+    account: string,
+    env: Record<string, string>,
+    helper = 'puddle-signal.mjs',
+  ): Promise<{ code: number | null; stdout: string; pid: number }> {
+    const child = spawn(
+      process.execPath,
+      [join(account, ANTIGRAVITY_NODE_DISPATCHER), helper, 'busy'],
+      { env: hookEnv(env), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true },
+    );
+    let stdout = '';
+    child.stdout.on('data', (data) => {
+      stdout += String(data);
+    });
+    child.stdin.end('{"conversationId":"payload"}');
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', resolve);
+    });
+    return { code, stdout, pid: child.pid! };
+  }
+
+  const ran = (file: string) =>
+    existsSync(file)
+      ? (JSON.parse(readFileSync(file, 'utf8')) as { pid: number; argv: string[]; input: string })
+      : null;
+
+  it('runs the pinned helper inside its own Node when that is the pinned Node', async () => {
+    const f = fixture();
+    const result = await dispatch(f.account, {
+      PUDDLE_AGENT_HELPER_DIR: f.pinned,
+      PUDDLE_AGENT_HELPER_NODE: process.execPath,
+    });
+    expect(result).toMatchObject({ code: 0, stdout: '{}\n' });
+    // One process: the helper saw what a direct start would have given it.
+    expect(ran(f.records.pinned)).toEqual({
+      pid: result.pid,
+      argv: [join(f.pinned, 'puddle-signal.mjs'), 'busy'],
+      input: '{"conversationId":"payload"}',
+    });
+    expect(ran(f.records.account)).toBeNull();
+  });
+
+  it('starts any other pinned Node, as V1 does', async () => {
+    const f = fixture();
+    const node = join(f.root, windows ? 'node.exe' : 'node');
+    try {
+      linkSync(process.execPath, node);
+    } catch {
+      // A hard link needs Node's binary on the temp folder's volume, which
+      // some hosts do not have; the case is then not run there.
+      return;
+    }
+    const result = await dispatch(f.account, {
+      PUDDLE_AGENT_HELPER_DIR: f.pinned,
+      PUDDLE_AGENT_HELPER_NODE: node,
+    });
+    expect(result).toMatchObject({ code: 0, stdout: '{}\n' });
+    const record = ran(f.records.pinned);
+    expect(record?.pid).not.toBe(result.pid);
+    expect(record).toMatchObject({
+      argv: [join(f.pinned, 'puddle-signal.mjs'), 'busy'],
+      input: '{"conversationId":"payload"}',
+    });
+    expect(ran(f.records.account)).toBeNull();
+  });
+
+  it('fails, never falling back, when the pinned Node or helper is missing', async () => {
+    const f = fixture();
+    const empty = join(f.root, 'empty');
+    mkdirSync(empty);
+    for (const env of [
+      { PUDDLE_AGENT_HELPER_DIR: f.pinned, PUDDLE_AGENT_HELPER_NODE: '' },
+      { PUDDLE_AGENT_HELPER_DIR: empty, PUDDLE_AGENT_HELPER_NODE: process.execPath },
+      { PUDDLE_AGENT_HELPER_DIR: empty, PUDDLE_AGENT_HELPER_NODE: join(f.root, 'no-such-node') },
+    ]) {
+      const result = await dispatch(f.account, env);
+      expect(result.code).not.toBe(0);
+      expect(result.stdout).toBe('');
+    }
+    expect(ran(f.records.pinned)).toBeNull();
+    expect(ran(f.records.account)).toBeNull();
+  });
+
+  it("runs the account helper without a pinned folder, and only Antigravity's helper", async () => {
+    const f = fixture();
+    expect(await dispatch(f.account, {}, 'puddle-turn.mjs')).toMatchObject({ code: 1, stdout: '' });
+    expect(ran(f.records.account)).toBeNull();
+    const result = await dispatch(f.account, {});
+    expect(result).toMatchObject({ code: 0, stdout: '{}\n' });
+    expect(ran(f.records.account)).toMatchObject({
+      pid: result.pid,
+      argv: [join(f.account, 'puddle-signal.mjs'), 'busy'],
+    });
+    expect(ran(f.records.pinned)).toBeNull();
   });
 });
