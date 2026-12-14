@@ -55,6 +55,16 @@ The one-account rule follows the research (the sign-in is said to live in the
 OS credential store, shared with the Antigravity app) and needs the live check
 in section 2.
 
+Antigravity's lifecycle hooks (K24, 2026-12-13) were read in the `hooks.md`
+bundled in 1.5.30, and `--help` was run again against an empty scratch home.
+Read in the docs: the global customisation root `~/.gemini/config/hooks.json`,
+the hook file shape, the event names, the payload fields (`conversationId`,
+`workspacePaths`, `hookEventName`, `cwd`), `cmd /c` on Windows and `sh -c`
+elsewhere, and failing open on a non-zero exit, a timeout or invalid output. The
+tests run a fake `agy` that sends payloads shaped like the docs' example through
+the installed command. **No live hook payload has been seen**, and no signed-in
+session has run, so the hook checks in section 2 are still open.
+
 Claude 2.1.318 background forks have an opt-in native regression:
 `PUDDLE_NATIVE_CLAUDE_BINARY=/absolute/path/to/claude pnpm exec vitest run packages/daemon/test/agents/claude-code/native-jobs.test.ts`.
 It uses synthetic saved history and a loopback model server. It verifies separate
@@ -94,7 +104,7 @@ The current patterns and where they came from:
 | --- | --- | --- | --- |
 | codex | `/›[^\r\n]{0,1000}\s·\s/` | `/to interrupt/i` | observed in a live 0.146.0 PTY on 2026-08-03 |
 | opencode | `/esc\s+interrupt/i`, `/^\s*>\s*$/m` | `/working/i`, `/thinking/i` | guessed — **most likely to be wrong** |
-| antigravity | none | none | no screen text seen (K23): a session shows running while output flows and never waiting. Needs a signed-in 1.5.28+ PTY: the signed-out, idle, busy, approval and first-run (colour scheme, rendering mode, workspace trust) screens |
+| antigravity | none | none | no screen text seen (K23). From 1.5.30 with Puddle's hook in place, `PreInvocation` and `Stop` give working and waiting (K24, read in the docs). Without the hook a session shows running while output flows and never waiting. Needs a signed-in PTY: the signed-out, idle, busy, approval and first-run (colour scheme, rendering mode, workspace trust) screens |
 | gemini-cli | the confirmation tip `Waiting for user confirmation...`, the dialog titles `Do you trust the files in this folder?`, `How would you like to authenticate for this project?` and `Enter Gemini API Key`, and the composer placeholders (`Type your message or @path/to/file`, `Type your shell command`, the two vim-mode hints) | `/\(esc to cancel, \d[\d.hms ]*\)/`, drawn only while the model responds | read in the 0.73.0 bundle (K22), not yet seen in a signed-in PTY. The composer stays drawn while Gemini responds, so the rendered screen decides busy first |
 
 ## 2. Config-dir isolation (SPEC §2 — a hard requirement)
@@ -146,6 +156,22 @@ Start a second session in the same worktree while the first has no ref: neither
 may take the conversation, and Resume says another session could own it until
 one of them is archived. Run one with a subagent too: two new conversations
 appear, so the ref stays unset rather than guessed.
+**antigravity hooks (1.5.30, K24):** after the account is made,
+`<account>/home/.gemini/config/hooks.json` must hold the `puddle-lifecycle`
+hook, and the project's `.agents/` and the real `~/.gemini` must be unchanged.
+Start a session: it must report `native_sync: full`, take its conversation ref
+from `SessionStart` as soon as the agent starts, show running while the model works and waiting once it stops. Check the ref
+names the conversation `agy conversations list` shows. Run `/clear`, or resume
+another conversation inside the agent: the session must move to the new id.
+Run a task that starts a subagent: the session must keep the parent's id and
+must not show waiting while the subagent works (this needs
+`rootConversationId` on the subagent's events, which the 1.5.30 example does
+not show). Add a hook of your own to the same file and restart the daemon: it
+must still be there, and Puddle's must still run. Switch Puddle's hook off
+(`"enabled": false`): the next launch must report `native_sync: fallback` and
+capture its ref from snapshots again. Note how long each `PreInvocation` hook
+takes on Windows: a test run of the longer PowerShell form of the command took
+about one second per hook there.
 On a Linux host without a keyring service, note where the file fallback keeps
 the sign-in. On a Linux or macOS desktop, lock the keyring and restart the
 daemon, then open Settings, Accounts: no keyring prompt may appear, and the

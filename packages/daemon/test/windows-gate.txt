@@ -13,8 +13,10 @@ packages/daemon/test/agents/agent-not-installed.test.ts
 packages/daemon/test/agents/agent-notifications.test.ts
 packages/daemon/test/agents/agent-process.test.ts
 packages/daemon/test/agents/antigravity/conversations.test.ts
+packages/daemon/test/agents/antigravity/hooks.test.ts
 packages/daemon/test/agents/antigravity/isolation.test.ts
 packages/daemon/test/agents/antigravity/launch.test.ts
+packages/daemon/test/agents/antigravity/lifecycle.test.ts
 packages/daemon/test/agents/antigravity/login.test.ts
 packages/daemon/test/agents/antigravity/unsupported.test.ts
 packages/daemon/test/agents/claude-carry.test.ts
@@ -253,6 +255,7 @@ packages/daemon/test/runtime/controller/processes.test.ts
 packages/daemon/test/runtime/controller/programmes/host-result-capacity.test.ts
 packages/daemon/test/runtime/controller/programmes/programme-spawn-store.test.ts
 packages/daemon/test/runtime/controller/programmes/programme-turns.test.ts
+packages/daemon/test/runtime/controller/programmes/scripted-providers.test.ts
 packages/daemon/test/runtime/controller/programmes/turn-retention.test.ts
 packages/daemon/test/runtime/controller/reconcile.test.ts
 packages/daemon/test/runtime/controller/recovery.test.ts

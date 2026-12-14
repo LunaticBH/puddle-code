@@ -85,6 +85,7 @@ export function huddleSpawnServiceFixture(
     connections,
     f.reconciler,
     new ProgrammeTurnStore(f.db),
+    () => true,
   );
   const logs = new LogStore(f.paths.logsDir, 256 * 1024);
   const ptys = new PtyManager(logs);

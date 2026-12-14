@@ -477,6 +477,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       runtimeConnections,
       runtimeReconciler,
       new ProgrammeTurnStore(db),
+      (type) => adapters.has(type) && adapters.get(type).scriptedTurns === true,
     );
     // Automatic continue's claims and stored second decisions (K13), and the
     // owner's use that withdraws those: typing, prompt answers, his session events.

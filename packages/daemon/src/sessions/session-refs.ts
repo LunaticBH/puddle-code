@@ -129,7 +129,8 @@ export class SessionRefs {
   /**
    * K23 review: snapshot → spawn → a bounded capture window for an agent whose
    * conversation only its launch snapshot tells apart (`refsBySnapshot`) on
-   * the independent backend, where no lifecycle channel binds one. The whole
+   * the independent backend, where no lifecycle channel binds one. The window
+   * closes once the launch reports full native synchronisation (K24). The whole
    * sequence runs one launch at a time per account and folder, so the next
    * launch's snapshot holds this one's conversation once it appeared. Resolves
    * (or rejects) with the spawn: the window goes on in the background, and only
@@ -169,7 +170,13 @@ export class SessionRefs {
           } catch {
             return; // the placement is gone
           }
-          if (current.agent_session_ref !== null || current.status === 'archived') return;
+          // K24: a session that synchronises natively has its conversation named by its hooks.
+          if (
+            current.agent_session_ref !== null ||
+            current.native_sync === 'full' ||
+            current.status === 'archived'
+          )
+            return;
           if (await this.refreshAvailable(current, account, adapter).catch(() => false)) {
             onCaptured();
             return;

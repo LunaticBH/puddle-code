@@ -208,7 +208,13 @@ it('replaces both controller connections and reconciliation while owners finish 
     );
     await connections.connect();
     const turns = new HuddleAgentTurns(
-      new RuntimeProgrammeTurns(f.runtimes, connections, reconciler, new ProgrammeTurnStore(f.db)),
+      new RuntimeProgrammeTurns(
+        f.runtimes,
+        connections,
+        reconciler,
+        new ProgrammeTurnStore(f.db),
+        () => true,
+      ),
       new HuddleTurnStore(f.db),
     );
     dispatcher = new HuddleAgentDispatcher({ ...f, connections, reconciler, turns });

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -7,6 +7,10 @@ import { AGENT_EFFORTS, type Account } from '@puddle/shared';
 import { getEnv } from '@puddle/shared/node/platform';
 import type { LaunchOpts, LifecycleLaunchContext } from '../../../src/agents/adapter.js';
 import { antigravityHome } from '../../../src/agents/antigravity/account-env.js';
+import {
+  antigravityHooksFile,
+  ensureAntigravityHooks,
+} from '../../../src/agents/antigravity/hooks.js';
 import { antigravity } from '../../../src/agents/antigravity/index.js';
 import { AgentLaunchError } from '../../../src/agents/launch-error.js';
 import { writeFakeExecutable } from '../../helpers/fake-executable.js';
@@ -137,19 +141,46 @@ describe('Antigravity version gate (K23)', () => {
     return { ctx, reportLifecycleUnavailable, configDir };
   }
 
-  it.each(['1.5.28', '1.5.30', '1.6.0', '2.0.0'])(
+  it.each(['1.5.28', '1.5.29'])(
     'launches agy %s unchanged, without native synchronisation',
     async (version) => {
       const { ctx, reportLifecycleUnavailable, configDir } = context(version);
       const resource = await antigravity.prepareLifecycleLaunch!(ctx);
       expect(resource.args).toEqual(['--model', 'm']);
       expect(resource.binary).toBeUndefined();
+      // K24: the hooks' payload is read from 1.5.30's docs, so an older agy keeps the fallback.
       expect(reportLifecycleUnavailable).toHaveBeenCalledOnce();
       // The account's home is there before agy starts.
       expect(existsSync(antigravityHome(configDir))).toBe(true);
       await resource.dispose();
     },
   );
+
+  it.each(['1.5.30', '1.6.0', '2.0.0'])(
+    'launches agy %s unchanged, with its lifecycle hooks in place (K24)',
+    async (version) => {
+      const { ctx, reportLifecycleUnavailable, configDir } = context(version);
+      const resource = await antigravity.prepareLifecycleLaunch!(ctx);
+      expect(resource.args).toEqual(['--model', 'm']);
+      expect(resource.binary).toBeUndefined();
+      expect(reportLifecycleUnavailable).not.toHaveBeenCalled();
+      // An account made before K24 gets its hooks at its first launch.
+      expect(ensureAntigravityHooks(configDir)).toBe(true);
+      await resource.dispose();
+    },
+  );
+
+  it('launches agy 1.5.30 without native synchronisation when the hooks cannot be put in place', async () => {
+    const { ctx, reportLifecycleUnavailable, configDir } = context('1.5.30');
+    const file = antigravityHooksFile(configDir);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, '{ "owner": ');
+    const resource = await antigravity.prepareLifecycleLaunch!(ctx);
+    expect(resource.args).toEqual(['--model', 'm']);
+    expect(reportLifecycleUnavailable).toHaveBeenCalledOnce();
+    expect(readFileSync(file, 'utf8')).toBe('{ "owner": ');
+    await resource.dispose();
+  });
 
   it.each(['1.5.27', '1.4.99', 'agy version unknown', ''])(
     'refuses agy %j with a launch error, never a silent fallback',

@@ -54,6 +54,7 @@ it('adopts pending cleanup with fresh controller connections and confirms Stop w
       connections,
       reconciler,
       new ProgrammeTurnStore(f.db),
+      () => true,
     );
     const spawns = new HuddleAgentSpawns({ ...f.deps, connections, controls, turns: nativeTurns });
     const turns = new HuddleAgentTurns(nativeTurns, new HuddleTurnStore(f.db));

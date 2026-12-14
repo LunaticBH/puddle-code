@@ -2,6 +2,7 @@ import { deleteEnvNames } from '@puddle/shared/node/platform';
 import { agentEnv, execAgent } from '../agent-process.js';
 import { AgentLaunchError } from '../launch-error.js';
 import { cliVersion, versionAtLeast } from '../lifecycle-version.js';
+import type { CliVersion } from '../version-cache.js';
 import { ANTIGRAVITY_UNSET_ENV, antigravityAccountEnv } from './account-env.js';
 
 /**
@@ -93,7 +94,9 @@ export async function antigravitySignedIn(
  * slow or unparsable), which is never taken for an old agy.
  */
 export type AntigravityVersion =
-  { state: 'supported' } | { state: 'older'; version: string } | { state: 'unreadable' };
+  | { state: 'supported'; version: CliVersion }
+  | { state: 'older'; version: string }
+  | { state: 'unreadable' };
 
 export async function antigravityVersion(
   env: Readonly<Record<string, string | undefined>>,
@@ -104,7 +107,7 @@ export async function antigravityVersion(
   const found = await cliVersion('agy', ['--version'], defined, false, undefined, platform);
   if (found === null) return { state: 'unreadable' };
   return versionAtLeast(found, ANTIGRAVITY_MINIMUM_VERSION)
-    ? { state: 'supported' }
+    ? { state: 'supported', version: found }
     : { state: 'older', version: found.join('.') };
 }
 

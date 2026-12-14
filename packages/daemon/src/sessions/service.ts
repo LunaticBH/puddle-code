@@ -245,7 +245,10 @@ export class SessionService extends EventEmitter {
     const live = this.legacy.runtime(reference) ?? this.legacy.session(reference);
     if (!live) throw ApiError.conflict('agent_not_live', 'The agent has no live runtime');
     const control = live.lifecycleResource?.control;
-    if (!control)
+    const agentType = this.get(live.activeSessionId).agent_type;
+    // Only an adapter that declares exact automated turns (K24: Antigravity's
+    // headless channel is exact, but puddlang control stays refused for it).
+    if (!control || agentType === null || this.deps.adapters.get(agentType).scriptedTurns !== true)
       throw ApiError.conflict(
         'scripted_turns_unavailable',
         'This runtime has no exact automated-turn channel; use a supported agent with full native synchronisation',
@@ -523,7 +526,9 @@ export class SessionService extends EventEmitter {
   /**
    * A placement the daemon itself must capture a ref for (K23 review): an
    * interactive agent on the independent backend whose adapter has
-   * `refsBySnapshot`, with no ref yet and not archived.
+   * `refsBySnapshot`, with no ref yet and not archived. K24: not while it
+   * synchronises natively, when its lifecycle channel alone names the
+   * conversation.
    */
   private snapshotTarget(
     sessionId: string,
@@ -536,6 +541,7 @@ export class SessionService extends EventEmitter {
         session.account_id === null ||
         session.agent_mode === 'headless' ||
         session.agent_session_ref !== null ||
+        session.native_sync === 'full' ||
         session.status === 'archived'
       )
         return null;

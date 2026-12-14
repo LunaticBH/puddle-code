@@ -26,6 +26,12 @@ export class RuntimeProgrammeTurns {
     private readonly connections: RuntimeConnections,
     private readonly reconciler: RuntimeReconciler,
     private readonly operations: ProgrammeTurnStore,
+    /**
+     * Whether an agent type has an exact automated-turn channel (its adapter's
+     * `scriptedTurns`). Native synchronisation alone is not one: Antigravity's
+     * hooks name the conversation and its status, but carry no reply (K24).
+     */
+    private readonly scriptedTurns: (agentType: string) => boolean,
   ) {}
 
   inspect(reference: string) {
@@ -38,7 +44,10 @@ export class RuntimeProgrammeTurns {
       this.reconciler.pendingIds().includes(owner.runtime_id)
     )
       throw ApiError.conflict('agent_not_live', 'The agent runtime is not yet reconciled');
-    if (client.state.agent.native_sync !== 'full')
+    if (
+      client.state.agent.native_sync !== 'full' ||
+      (owner.agent_type !== null && !this.scriptedTurns(owner.agent_type))
+    )
       throw ApiError.conflict(
         'scripted_turns_unavailable',
         'This runtime has no supported automated-turn channel',

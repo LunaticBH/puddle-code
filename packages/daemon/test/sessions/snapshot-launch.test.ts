@@ -20,7 +20,7 @@ afterEach(() => {
   }
 });
 
-function setup(options: { bySnapshot?: boolean } = {}) {
+function setup(options: { bySnapshot?: boolean; nativeSync?: 'full' | 'fallback' } = {}) {
   const listed = new Set(['old']);
   const priors = new Map<string, ReadonlySet<string>>();
   /** What each launch opens, in order, and after how many milliseconds. */
@@ -46,6 +46,8 @@ function setup(options: { bySnapshot?: boolean } = {}) {
   const launch = vi.fn<RuntimeLauncher['launch']>(async (session, _command, opts = {}) => {
     opts.beforeIntent?.();
     priors.set(session, new Set(opts.provider?.prior_refs ?? []));
+    // What the reconciler records from the owner's first state, before the launch returns.
+    if (options.nativeSync) f.stores.sessions.setNativeSync(session, options.nativeSync);
     const open = opens.shift();
     if (open) setTimeout(() => listed.add(open.conversation), open.afterMs);
   });
@@ -152,5 +154,25 @@ describe('capturing a conversation the launch snapshot alone tells apart (K23 re
     await settle(100);
     expect(discover).not.toHaveBeenCalled();
     expect(f.service.get(session.id).agent_session_ref).toBeNull();
+  });
+
+  it('leaves the conversation to the hooks of a session that synchronises natively (K24)', async () => {
+    const { f, listed, opens, discover, create } = setup({ nativeSync: 'full' });
+    opens.push({ conversation: 'conv-a', afterMs: 1 });
+    const session = await create();
+    await settle(150);
+    listed.add('conv-b');
+    f.service.observeInput(session.id, 'start\r', 'agent');
+    f.service.emit('status', { session: session.id, status: 'exited', last_activity_at: null });
+    await settle(80);
+    expect(discover).not.toHaveBeenCalled();
+    expect(f.service.get(session.id).agent_session_ref).toBeNull();
+  });
+
+  it('still captures for a session whose hooks are not in place (K24)', async () => {
+    const { opens, create, ref } = setup({ nativeSync: 'fallback' });
+    opens.push({ conversation: 'conv-a', afterMs: 5 });
+    const session = await create();
+    await vi.waitFor(() => expect(ref(session.id)).toBe('conv-a'));
   });
 });

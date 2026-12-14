@@ -13,6 +13,7 @@ import {
   antigravitySnapshot,
   resolveAntigravityRef,
 } from './conversations.js';
+import { ANTIGRAVITY_SIGNAL_SOURCE, installAntigravityHooks } from './hooks.js';
 import {
   ANTIGRAVITY_LAUNCH_OPTIONS,
   antigravityLaunchArgs,
@@ -25,7 +26,7 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
   'Antigravity keeps one sign-in for this computer user, shared with the Antigravity app. Puddle can use only that one.';
 
 /**
- * Antigravity CLI (`agy`) adapter (K23).
+ * Antigravity CLI (`agy`) adapter (K23, K24).
  *
  * Verified against 1.5.30 on Windows, 2026-12-13. What was run, each time with
  * USERPROFILE, HOME, APPDATA, LOCALAPPDATA, TEMP and TMP pointing at a fresh
@@ -35,7 +36,9 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  * servers and plugins, and started the backend once, which logged where its
  * conversations live. What was only read: Google's docs and changelog, the
  * docs bundled in the binary and the binary's strings. No signed-in session
- * has run, and no screen text of the agent has been seen.
+ * has run, and no screen text of the agent has been seen. K24 ran `--help`
+ * again the same way and read the bundled `hooks.md`. No hook payload has
+ * been seen live.
  *
  * - **Isolation** (account-env.ts): each account gets a home folder of its own,
  *   `<config dir>/home`. Windows moves USERPROFILE there (state follows it
@@ -72,13 +75,27 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  *   `antigravity-cli/brain/<id>/`) and the 1.5.30 log
  *   (`antigravity/conversations`); all three are read. Two new ids, as a
  *   subagent or a second launch in the same worktree leaves, block adoption.
- * - **Status**: no patterns, since no screen text has been seen, and no
- *   lifecycle hooks yet, so sessions run with `native_sync: fallback` and show
- *   running while output flows (K24 adds hooks and headless turns).
+ * - **Hooks** (hooks.ts, K24): Puddle's own hook in the account's
+ *   `<config dir>/home/.gemini/config/hooks.json`. `SessionStart` binds the
+ *   exact conversation, `PreInvocation` means working and `Stop` means
+ *   waiting for input. Each runtime runs its pinned copy of the helper.
+ *   Read in the docs: the file's place and shape, the event names, the
+ *   payload fields, `cmd /c` on Windows and failing open. Needs a live run:
+ *   that agy 1.5.30 reads this file in the moved home, that hooks see agy's
+ *   environment, that `SessionStart` fires with the new id after a clear or
+ *   a resume, and that a subagent's events carry `rootConversationId`.
+ * - **Native sync** (launch.ts, K24): `full` only when agy is 1.5.30 or newer
+ *   and Puddle's hook is in place and on. Anything less runs with
+ *   `native_sync: fallback`, and the conversation is captured from snapshots.
+ * - **Status**: no screen patterns, since no screen text has been seen. With
+ *   the hooks the status follows them. Without them it shows running while
+ *   output flows.
  * - **Not offered**: the chat view, puddlang control and headless mode
- *   (`scriptedTurns` absent), usage reading, shared profile config, account
- *   import, account switching and session migration. Each is absent here, so
- *   the core refuses it as it does for any agent without the hook.
+ *   (`scriptedTurns` absent: K24 keeps the refusal, since no ask can yet be
+ *   matched to its reply through the hooks), usage reading, shared profile
+ *   config, account import, account switching and session migration. Each is
+ *   absent here, so the core refuses it as it does for any agent without the
+ *   hook.
  *
  * Process names: the release archives install `agy` (macOS and Linux tarballs
  * hold `antigravity`), and Windows downloads are `cli_windows_x64.exe` and
@@ -106,11 +123,17 @@ export const antigravity: AgentAdapter = {
 
   prepareConfigDir(configDir) {
     ensureAntigravityHome(configDir);
+    installAntigravityHooks(configDir);
   },
 
   reconcileConfigDir(account) {
-    if (existsSync(account.config_dir)) ensureAntigravityHome(account.config_dir);
+    if (!existsSync(account.config_dir)) return;
+    ensureAntigravityHome(account.config_dir);
+    installAntigravityHooks(account.config_dir);
   },
+
+  // Each runtime runs its own pinned copy of the hook helper (K24).
+  runtimeAssets: () => ({ 'puddle-signal.mjs': ANTIGRAVITY_SIGNAL_SOURCE }),
 
   launchOptions: ANTIGRAVITY_LAUNCH_OPTIONS,
   launchArgs: antigravityLaunchArgs,
@@ -137,8 +160,9 @@ export const antigravity: AgentAdapter = {
     return antigravityResumeCandidates(account.config_dir, worktreePath);
   },
 
-  // No lifecycle channel names the conversation until K24's hooks, so the
-  // core captures it from this snapshot while the session runs (K23 review).
+  // Without the hooks (native_sync: fallback) the core captures the
+  // conversation from this snapshot while the session runs (K23 review).
+  // With them, SessionStart names it and the capture stands aside (K24).
   refsBySnapshot: true,
 
   async resolveSessionRef(opts, account, excludeRefs = new Set()) {

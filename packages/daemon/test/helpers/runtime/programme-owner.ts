@@ -28,7 +28,13 @@ export async function programmeOwnerFixture() {
   runs.create(f.profile.id, input);
   const scope = { runId: input.id, operationId: 1, profileId: f.profile.id };
   const operations = new ProgrammeTurnStore(f.db);
-  const turns = new RuntimeProgrammeTurns(f.runtimes, connections, f.reconciler, operations);
+  const turns = new RuntimeProgrammeTurns(
+    f.runtimes,
+    connections,
+    f.reconciler,
+    operations,
+    () => true,
+  );
   const client = connections.get(f.binding.runtime_id)!;
   return {
     ...f,

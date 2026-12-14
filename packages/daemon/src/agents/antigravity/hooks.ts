@@ -1,0 +1,337 @@
+import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  installHookDispatcher,
+  managedHookEntry,
+  NODE_DISPATCHER,
+  runsManagedHelper,
+  writeManagedHelper,
+} from '../managed-helpers.js';
+import { antigravityHome } from './account-env.js';
+
+/**
+ * Antigravity's lifecycle hooks (K24), from the docs bundled in 1.5.30
+ * (`hooks.md`, `json_configs.md`). Nothing here has run against a signed-in
+ * agy: no live hook payload has been seen.
+ *
+ * - **Where**: the global customisation root of the Antigravity Puddle starts,
+ *   `<home>/.gemini/config/hooks.json`, where `<home>` is the account's own
+ *   home (account-env.ts). A project's `.agents/` is the owner's workspace
+ *   root and is never written, and neither is the owner's real `~/.gemini`.
+ * - **What**: one hook named {@link ANTIGRAVITY_HOOK_NAME} with three handlers
+ *   running Puddle's helper: `SessionStart` (the exact conversation id),
+ *   `PreInvocation` (before every model call: working) and `Stop` (the turn
+ *   ended: waiting for input). `PreToolUse` and `PostToolUse` are not used:
+ *   the docs give them no meaning of "waiting for approval".
+ * - **Sharing**: the file holds whatever the owner adds. A handler is Puddle's
+ *   only when it runs Puddle's helper; every other entry, key and switch,
+ *   including the owner's `enabled: false` on Puddle's own hook, is kept as
+ *   written. A file Puddle cannot read as a JSON object, or one larger than
+ *   1 MiB, is left exactly as it is, and the session then runs without the
+ *   hooks (`native_sync: fallback`).
+ * - **Failing open**: Antigravity logs a failing `SessionStart`,
+ *   `PreInvocation` or `Stop` handler and carries on (hooks.md, "Error
+ *   Handling"). The helper adds its own bound: it always prints `{}` (a valid
+ *   empty output for every event) and exits 0, within four seconds, and each
+ *   handler carries a five-second timeout.
+ * - **Windows**: Antigravity runs a hook command through `cmd /c` (and `sh -c`
+ *   elsewhere), so the command is the managed shell form every shell-only
+ *   agent uses (windows-hook-command.ts): Node runs the dispatcher, with no
+ *   `/bin/sh`.
+ */
+
+/** The hook name Puddle owns in hooks.json. */
+export const ANTIGRAVITY_HOOK_NAME = 'puddle-lifecycle';
+
+/** The helper's name: one the V1 dispatchers already allow. */
+const HELPER = 'puddle-signal.mjs';
+/** Seconds Antigravity waits for one handler before failing it open. */
+const HANDLER_TIMEOUT_SECONDS = 5;
+const HOOKS_FILE_LIMIT = 1024 * 1024;
+
+/** The events Puddle hooks, and the helper's argument for each. */
+const EVENTS = [
+  ['SessionStart', 'session_start'],
+  ['PreInvocation', 'busy'],
+  ['Stop', 'idle'],
+] as const;
+export type AntigravityHookMode = (typeof EVENTS)[number][1];
+
+/**
+ * The hook helper. Payload fields per hooks.md (camelCase, protojson):
+ * `conversationId`, `workspacePaths`, `hookEventName` and `cwd` on every
+ * event. `rootConversationId` (CLI 1.5.22+, in the public docs, not in the
+ * 1.5.30 example) names a subagent's parent: such an event never moves the
+ * session. Only `SessionStart` names a conversation for Puddle. `cwd` is the
+ * agent's working directory, not the hook's (which is the folder holding
+ * hooks.json), so a start that names neither it nor a workspace is not sent.
+ */
+export const ANTIGRAVITY_SIGNAL_SOURCE = `// puddle Antigravity lifecycle signal (managed by puddled — safe to delete, reinstalled at boot)
+// An Antigravity hook: it always prints {} and exits 0, so it never blocks the agent.
+const reply = () => process.stdout.write('{}\\n');
+setTimeout(() => {
+  reply();
+  process.exit(0);
+}, 4000).unref();
+const mode = process.argv[2];
+const url = process.env.PUDDLE_AGENT_SIGNAL_URL;
+const nonce = process.env.PUDDLE_AGENT_SIGNAL_NONCE;
+const events = { session_start: 'SessionStart', busy: 'PreInvocation', idle: 'Stop' };
+const ids = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/;
+const chunks = [];
+let size = 0;
+try {
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > 1024 * 1024) {
+      reply();
+      process.exit(0);
+    }
+    chunks.push(chunk);
+  }
+} catch {
+  chunks.length = 0;
+}
+const signal = (() => {
+  if (!url || !nonce || !Object.hasOwn(events, mode)) return null;
+  let input;
+  try {
+    input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return null;
+  const id = input.conversationId;
+  const root = input.rootConversationId;
+  if (typeof id !== 'string' || !ids.test(id)) return null;
+  if (input.hookEventName !== undefined && input.hookEventName !== events[mode]) return null;
+  if (typeof root === 'string' && root !== '' && root !== id) return null;
+  if (mode === 'busy') return { nonce, state: 'working' };
+  if (mode === 'idle') return { nonce, state: 'waiting_input' };
+  const paths = Array.isArray(input.workspacePaths) ? input.workspacePaths : [];
+  const cwd = [input.cwd, paths[0]].find(
+    (value) => typeof value === 'string' && value.length > 0 && value.length <= 4096,
+  );
+  if (cwd === undefined) return null;
+  return { nonce, event: 'session_start', agent_session_ref: id, cwd, source: 'startup' };
+})();
+if (signal) {
+  try {
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(signal),
+      signal: AbortSignal.timeout(1500),
+    });
+  } catch {
+    // Reporting must never disturb Antigravity.
+  }
+}
+reply();
+`;
+
+type JsonObject = Record<string, unknown>;
+const isObject = (value: unknown): value is JsonObject =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** `<config dir>/home/.gemini/config/hooks.json`. */
+export function antigravityHooksFile(configDir: string): string {
+  return join(antigravityHome(configDir), '.gemini', 'config', 'hooks.json');
+}
+
+/** The handler Puddle writes for one event: the managed command plus its timeout. */
+export function antigravityHookEntry(
+  configDir: string,
+  mode: AntigravityHookMode,
+  platform: NodeJS.Platform = process.platform,
+): { type: 'command'; command: string; timeout: number } {
+  return {
+    ...managedHookEntry(configDir, HELPER, [mode], platform),
+    timeout: HANDLER_TIMEOUT_SECONDS,
+  };
+}
+
+/**
+ * Writes the helper and the V1 dispatcher into the config dir (beside the
+ * home, outside anything agy reads) and merges Puddle's hook into hooks.json.
+ * Throws, naming a path and never file content, when a folder on the way is a
+ * link or not a folder, or when hooks.json cannot be read as a JSON object;
+ * hooks.json is then left exactly as it was.
+ */
+export function installAntigravityHooks(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  writeIfChanged(join(configDir, HELPER), ANTIGRAVITY_SIGNAL_SOURCE);
+  installHookDispatcher(configDir, platform);
+  mergeHooksFile(configDir, platform);
+}
+
+/**
+ * Before a launch: puts back anything missing, then says whether Puddle's
+ * hook is in place and on. False, never a throw, when it cannot be (the
+ * session then runs with `native_sync: fallback`).
+ */
+export function ensureAntigravityHooks(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  try {
+    if (!helpersInstalled(configDir, platform)) installAntigravityHooks(configDir, platform);
+    else mergeHooksFile(configDir, platform);
+    const spec = readHooksFile(antigravityHooksFile(configDir))?.[ANTIGRAVITY_HOOK_NAME];
+    return (
+      isObject(spec) &&
+      spec['enabled'] !== false &&
+      EVENTS.every(([event, mode]) => {
+        const handlers = spec[event];
+        const expected = JSON.stringify(antigravityHookEntry(configDir, mode, platform));
+        return (
+          Array.isArray(handlers) &&
+          handlers.some((handler) => JSON.stringify(handler) === expected)
+        );
+      })
+    );
+  } catch {
+    return false;
+  }
+}
+
+function helpersInstalled(configDir: string, platform: NodeJS.Platform): boolean {
+  const dispatcher = platform === 'win32' ? NODE_DISPATCHER : 'puddle-hooks-v1.sh';
+  try {
+    return (
+      readFileSync(join(configDir, HELPER), 'utf8') === ANTIGRAVITY_SIGNAL_SOURCE &&
+      existsSync(join(configDir, dispatcher))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeIfChanged(file: string, source: string): void {
+  try {
+    if (readFileSync(file, 'utf8') === source) return;
+  } catch {
+    // Missing or unreadable: write it.
+  }
+  writeManagedHelper(file, source);
+}
+
+function mergeHooksFile(configDir: string, platform: NodeJS.Platform): void {
+  const home = antigravityHome(configDir);
+  const gemini = join(home, '.gemini');
+  const root = join(gemini, 'config');
+  for (const folder of [home, gemini, root]) privateFolder(folder);
+  const file = antigravityHooksFile(configDir);
+  const current = readHooksFile(file);
+  const next = mergeHooks(current ?? {}, configDir, platform);
+  if (current !== null && JSON.stringify(next) === JSON.stringify(current)) return;
+  writeManagedHelper(file, `${JSON.stringify(next, null, 2)}\n`);
+}
+
+/** Creates a private folder, or accepts one that is a real folder (never a link). */
+function privateFolder(path: string): void {
+  try {
+    const info = lstatSync(path);
+    if (info.isDirectory() && !info.isSymbolicLink()) return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    mkdirSync(path, { mode: 0o700 });
+    return;
+  }
+  throw new Error(`${path} is not a folder Puddle made`);
+}
+
+/** The parsed file, or null when there is none. Throws for anything else but a JSON object. */
+function readHooksFile(file: string): JsonObject | null {
+  let info;
+  try {
+    info = lstatSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!info.isFile() || info.isSymbolicLink()) throw new Error(`${file} is not a plain file`);
+  if (info.size > HOOKS_FILE_LIMIT) throw new Error(`${file} is larger than 1 MiB`);
+  const text = readFileSync(file, 'utf8');
+  if (Buffer.byteLength(text) > HOOKS_FILE_LIMIT) throw new Error(`${file} is larger than 1 MiB`);
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error(`${file} is not valid JSON`);
+  }
+  if (!isObject(value)) throw new Error(`${file} does not hold a JSON object`);
+  return value;
+}
+
+/**
+ * Every hook as it was, less the handlers that run Puddle's helper, with
+ * Puddle's three handlers appended to its own hook (in its old place, or
+ * last). A list, group or hook emptied only by that removal goes too.
+ */
+function mergeHooks(current: JsonObject, configDir: string, platform: NodeJS.Platform): JsonObject {
+  const next: JsonObject = {};
+  for (const [name, spec] of Object.entries(current)) {
+    if (name === ANTIGRAVITY_HOOK_NAME) {
+      next[name] = ownSpec(spec, configDir, platform);
+      continue;
+    }
+    if (!isObject(spec)) {
+      next[name] = spec;
+      continue;
+    }
+    const stripped = withoutPuddle(spec);
+    // A hook that held only Puddle's handlers (and perhaps a switch) goes.
+    if (!stripped.removed || Object.keys(stripped.spec).some((key) => key !== 'enabled'))
+      next[name] = stripped.spec;
+  }
+  if (!(ANTIGRAVITY_HOOK_NAME in next))
+    next[ANTIGRAVITY_HOOK_NAME] = ownSpec(undefined, configDir, platform);
+  return next;
+}
+
+/** Puddle's own hook: whatever the owner put in it (his handlers, his switch), plus Puddle's. */
+function ownSpec(spec: unknown, configDir: string, platform: NodeJS.Platform): JsonObject {
+  const own: JsonObject = isObject(spec) ? withoutPuddle(spec).spec : {};
+  for (const [event, mode] of EVENTS) {
+    const handlers = Array.isArray(own[event]) ? (own[event] as unknown[]) : [];
+    own[event] = [...handlers, antigravityHookEntry(configDir, mode, platform)];
+  }
+  return own;
+}
+
+/** The hook without Puddle's handlers, and whether it had any. */
+function withoutPuddle(spec: JsonObject): { spec: JsonObject; removed: boolean } {
+  const next: JsonObject = {};
+  let removed = false;
+  for (const [key, list] of Object.entries(spec)) {
+    if (!Array.isArray(list)) {
+      next[key] = list;
+      continue;
+    }
+    const kept: unknown[] = [];
+    let changed = false;
+    for (const item of list) {
+      if (runsManagedHelper(item, HELPER)) {
+        changed = true;
+        continue;
+      }
+      if (isObject(item) && Array.isArray(item['hooks'])) {
+        const hooks = (item['hooks'] as unknown[]).filter(
+          (handler) => !runsManagedHelper(handler, HELPER),
+        );
+        if (hooks.length !== (item['hooks'] as unknown[]).length) {
+          changed = true;
+          if (hooks.length > 0) kept.push({ ...item, hooks });
+          continue;
+        }
+      }
+      kept.push(item);
+    }
+    if (changed) removed = true;
+    if (!changed || kept.length > 0) next[key] = changed ? kept : list;
+  }
+  return { spec: next, removed };
+}

@@ -2,7 +2,10 @@ import { AGENT_EFFORTS, type AgentLaunchOptions } from '@puddle/shared';
 import type { LaunchOpts, LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
 import { mergeAgentEnv } from '../agent-process.js';
 import { AgentLaunchError } from '../launch-error.js';
+import { versionAtLeast } from '../lifecycle-version.js';
+import type { CliVersion } from '../version-cache.js';
 import { antigravityAccountEnv, ensureAntigravityHome } from './account-env.js';
+import { ensureAntigravityHooks } from './hooks.js';
 import { antigravityVersion, antigravityVersionRefusal } from './login.js';
 
 /**
@@ -32,21 +35,43 @@ export const ANTIGRAVITY_LAUNCH_OPTIONS: AgentLaunchOptions = {
  * Before each interactive launch: the account's home exists, and agy is
  * 1.5.28 or newer. An older or unreadable agy refuses the launch rather than
  * starting without the account's isolation checked, and the refusal names the
- * old version or says the version could not be read (K23 review). Antigravity has no
- * lifecycle hooks Puddle installs yet (K24), so native synchronisation is
- * reported unavailable and the session runs with `native_sync: fallback`.
+ * old version or says the version could not be read (K23 review).
+ *
+ * K24: the session runs with `native_sync: full` only when agy is
+ * {@link ANTIGRAVITY_HOOKS_VERSION} or newer and Puddle's hook is in place
+ * and on in the account's hooks.json (hooks.ts puts back anything missing
+ * first). Anything less reports native synchronisation unavailable
+ * (`native_sync: fallback`), and the conversation is then captured from
+ * snapshots as K23 does.
  */
 export async function prepareAntigravityLaunch(
   context: LifecycleLaunchContext,
 ): Promise<LifecycleLaunchResource> {
+  const version = await supportedAntigravity(context);
+  const hooks =
+    versionAtLeast(version, ANTIGRAVITY_HOOKS_VERSION) &&
+    ensureAntigravityHooks(context.account.config_dir);
+  if (!hooks) context.reportLifecycleUnavailable?.();
+  return { args: context.args, dispose() {} };
+}
+
+/**
+ * The version whose bundled `hooks.md` the hook payloads are read from. An
+ * older agy may well send the same, but nothing checked it.
+ */
+export const ANTIGRAVITY_HOOKS_VERSION = [1, 5, 30] as const;
+
+/** The account's home is in place and agy is 1.5.28 or newer, or a launch error says why not. */
+export async function supportedAntigravity(context: LifecycleLaunchContext): Promise<CliVersion> {
   try {
     ensureAntigravityHome(context.account.config_dir);
   } catch (error) {
     throw new AgentLaunchError((error as Error).message);
   }
   const env = mergeAgentEnv([context.env ?? {}, antigravityAccountEnv(context.account)]);
-  const refusal = antigravityVersionRefusal(await antigravityVersion(env), 'launch');
-  if (refusal !== null) throw new AgentLaunchError(refusal);
-  context.reportLifecycleUnavailable?.();
-  return { args: context.args, dispose() {} };
+  const version = await antigravityVersion(env);
+  const refusal = antigravityVersionRefusal(version, 'launch');
+  if (refusal !== null || version.state !== 'supported')
+    throw new AgentLaunchError(refusal ?? 'Antigravity CLI could not be checked');
+  return version.version;
 }
