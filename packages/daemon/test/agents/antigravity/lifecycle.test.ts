@@ -39,7 +39,7 @@ afterEach(async () => {
 /** A conversation id as Antigravity mints them (a UUID). */
 const conversation = () => randomUUID();
 
-async function owner(version = '1.5.30') {
+async function owner(version = '1.5.30', options: { resumeRef?: string } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'puddle-agy-runtime-'));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const bin = join(home, 'bin');
@@ -72,6 +72,7 @@ async function owner(version = '1.5.30') {
       config_dir: config,
       mode: 'interactive',
       skip_permissions: false,
+      ...(options.resumeRef === undefined ? {} : { resume_ref: options.resumeRef }),
     },
   };
   const directory = runtimeDirectory(home, launch.identity.runtime_id);
@@ -198,6 +199,61 @@ describe('Antigravity lifecycle hooks in a runtime (K24)', () => {
     // The parent is still at work while its subagent stopped.
     expect(o.agent.state().status).toBe('running');
     await o.play([{ event: 'Stop', conversationId: parent, rootConversationId: parent }]);
+    expect(o.agent.state().status).toBe('waiting_input');
+  });
+
+  // K24 review, finding 1: agy's language server can run more than one
+  // top-level conversation (its conversations skill starts one over
+  // ANTIGRAVITY_LS_ADDRESS), and its hooks carry this launch's signal address.
+  it('never lets another top-level conversation take the session over or drive its status', async () => {
+    const o = await owner();
+    const main = conversation();
+    const other = conversation();
+    await o.play([
+      { event: 'SessionStart', conversationId: main },
+      { event: 'PreInvocation', conversationId: main },
+      // Started by a tool call while the turn runs: no rootConversationId, as
+      // a conversation of its own (or a subagent whose events leave it out).
+      { event: 'SessionStart', conversationId: other },
+      { event: 'PreInvocation', conversationId: other },
+      { event: 'Stop', conversationId: other },
+    ]);
+    expect(refs(o.lifecycle)).toEqual([main]);
+    expect(o.agent.state().status).toBe('running');
+    await o.play([{ event: 'Stop', conversationId: main }]);
+    expect(o.agent.state().status).toBe('waiting_input');
+    // It goes on after the turn ended: its model calls change nothing.
+    await o.play([{ event: 'PreInvocation', conversationId: other }]);
+    expect(o.agent.state().status).toBe('waiting_input');
+    await o.play([{ event: 'Stop', conversationId: other }]);
+    expect(refs(o.lifecycle)).toEqual([main]);
+    // At the prompt a clear or an in-agent resume starts a new conversation,
+    // and that one rebinds.
+    const cleared = conversation();
+    await o.play([
+      { event: 'SessionStart', conversationId: cleared },
+      { event: 'PreInvocation', conversationId: cleared },
+    ]);
+    expect(refs(o.lifecycle)).toEqual([main, cleared]);
+    expect(o.agent.state().status).toBe('running');
+    expect(o.collision).not.toHaveBeenCalled();
+  });
+
+  it('keeps a resumed session on its own conversation before any hook named it', async () => {
+    const resumed = conversation();
+    const o = await owner('1.5.30', { resumeRef: resumed });
+    const other = conversation();
+    // Another conversation's model call reports nothing.
+    await o.play([{ event: 'PreInvocation', conversationId: other }]);
+    expect(o.agent.state().status).toBe('starting');
+    await o.play([
+      { event: 'PreInvocation', conversationId: resumed },
+      { event: 'SessionStart', conversationId: other },
+    ]);
+    expect(o.agent.state().status).toBe('running');
+    expect(o.agent.state().agent_session_ref).toBe(resumed);
+    expect(o.lifecycle).not.toHaveBeenCalled();
+    await o.play([{ event: 'Stop', conversationId: resumed }]);
     expect(o.agent.state().status).toBe('waiting_input');
   });
 

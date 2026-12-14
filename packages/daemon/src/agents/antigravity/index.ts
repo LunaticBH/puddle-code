@@ -79,8 +79,10 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  * - **Hooks** (hooks.ts, K24): Puddle's own hook in the account's
  *   `<config dir>/home/.gemini/config/hooks.json`. `SessionStart` binds the
  *   exact conversation, `PreInvocation` means working and `Stop` means
- *   waiting for input. Each runtime runs its pinned copy of the helper.
- *   Read in the docs: the file's place and shape, the event names, the
+ *   waiting for input. Each runtime runs its pinned copy of the helper, which
+ *   keeps the runtime's conversation in its private hook-state folder, so
+ *   another top-level conversation of the same agy drives nothing and
+ *   rebinds only while no turn runs (K24 review). Read in the docs: the file's place and shape, the event names, the
  *   payload fields, `cmd /c` on Windows and failing open. Needs a live run:
  *   that agy 1.5.30 reads this file in the moved home, that hooks see agy's
  *   environment, that `SessionStart` fires with the new id after a clear or

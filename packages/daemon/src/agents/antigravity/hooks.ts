@@ -50,6 +50,12 @@ export const ANTIGRAVITY_HOOK_NAME = 'puddle-lifecycle';
  */
 export const ANTIGRAVITY_HOOKS_ENV = 'PUDDLE_ANTIGRAVITY_HOOKS';
 
+/**
+ * The helper's record of the runtime's conversation, in the owner's private
+ * `PUDDLE_AGENT_TURN_STATE_DIR` (K24 review).
+ */
+export const ANTIGRAVITY_STATE_FILE = 'antigravity-conversation.json';
+
 /** The helper's name: one the V1 dispatchers already allow. */
 const HELPER = 'puddle-signal.mjs';
 /** Seconds Antigravity waits for one handler before failing it open. */
@@ -74,9 +80,26 @@ export type AntigravityHookMode = (typeof EVENTS)[number][1];
  * hooks.json), so a start that names neither it nor a workspace is not sent.
  * Nothing is sent unless {@link ANTIGRAVITY_HOOKS_ENV} holds this launch's
  * signal nonce (K24 review).
+ *
+ * K24 review: agy's language server can run more than one top-level
+ * conversation in one process (its bundled conversations skill starts one),
+ * and their hooks all carry this launch's signal address. So the helper keeps
+ * the runtime's own record in {@link ANTIGRAVITY_STATE_FILE} under
+ * `PUDDLE_AGENT_TURN_STATE_DIR` (the owner's private `hook-state/`): the bound
+ * conversation, and the one whose turn is running (`PreInvocation` seen, no
+ * `Stop` yet). `PreInvocation` and `Stop` of any other conversation are
+ * dropped. A `SessionStart` of another conversation rebinds only while no
+ * turn runs, which is when a clear or an in-agent resume happens at the
+ * prompt, and is dropped mid-turn, when a tool call started it. A resumed
+ * launch seeds the record with its conversation (launch.ts). The record is
+ * replaced whole by a rename, and a record that cannot be written leaves the
+ * decision as made. Without the state folder (the legacy owner, which binds
+ * only a first id) nothing is filtered.
  */
 export const ANTIGRAVITY_SIGNAL_SOURCE = `// puddle Antigravity lifecycle signal (managed by puddled — safe to delete, reinstalled at boot)
 // An Antigravity hook: it always prints {} and exits 0, so it never blocks the agent.
+import { closeSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 const reply = () => process.stdout.write('{}\\n');
 setTimeout(() => {
   reply();
@@ -103,6 +126,48 @@ try {
 } catch {
   chunks.length = 0;
 }
+// The runtime's record: { ref, active } (see hooks.ts), or null without a state folder.
+const stateDir = process.env.PUDDLE_AGENT_TURN_STATE_DIR;
+const stateFile = stateDir ? join(stateDir, ${JSON.stringify(ANTIGRAVITY_STATE_FILE)}) : null;
+const known = (value) => (typeof value === 'string' && ids.test(value) ? value : null);
+function readState() {
+  if (stateFile === null) return null;
+  let text = '';
+  try {
+    const fd = openSync(stateFile, 'r');
+    try {
+      const buffer = Buffer.alloc(4096);
+      const length = readSync(fd, buffer, 0, buffer.length, 0);
+      if (length < buffer.length) text = buffer.subarray(0, length).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+    const value = JSON.parse(text);
+    return { ref: known(value?.ref), active: known(value?.active) };
+  } catch {
+    return { ref: null, active: null };
+  }
+}
+function writeState(state) {
+  const temporary = stateFile + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.tmp';
+  try {
+    writeFileSync(temporary, JSON.stringify(state), { flag: 'wx', mode: 0o600 });
+    // Windows refuses to replace a file another hook is reading for a moment.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(temporary, stateFile);
+        break;
+      } catch (error) {
+        if (attempt >= 9 || !['EPERM', 'EACCES', 'EBUSY'].includes(error?.code)) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
+    }
+  } catch {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {}
+  }
+}
 const signal = (() => {
   if (!url || !verified || !Object.hasOwn(events, mode)) return null;
   let input;
@@ -117,13 +182,25 @@ const signal = (() => {
   if (typeof id !== 'string' || !ids.test(id)) return null;
   if (input.hookEventName !== undefined && input.hookEventName !== events[mode]) return null;
   if (typeof root === 'string' && root !== '' && root !== id) return null;
-  if (mode === 'busy') return { nonce, state: 'working' };
-  if (mode === 'idle') return { nonce, state: 'waiting_input' };
+  const state = readState();
+  if (mode !== 'session_start') {
+    // Only the bound conversation (or, before any, the one at work) says busy or idle.
+    const bound = state === null ? null : (state.ref ?? state.active);
+    if (bound !== null && bound !== id) return null;
+    const active = mode === 'busy' ? id : null;
+    if (state !== null && state.active !== active) writeState({ ref: state.ref, active });
+    return { nonce, state: mode === 'busy' ? 'working' : 'waiting_input' };
+  }
   const paths = Array.isArray(input.workspacePaths) ? input.workspacePaths : [];
   const cwd = [input.cwd, paths[0]].find(
     (value) => typeof value === 'string' && value.length > 0 && value.length <= 4096,
   );
   if (cwd === undefined) return null;
+  if (state !== null && state.ref !== id) {
+    // Another conversation's turn is running: a tool call started this one.
+    if (state.active !== null && state.active !== id) return null;
+    writeState({ ref: id, active: state.active });
+  }
   return { nonce, event: 'session_start', agent_session_ref: id, cwd, source: 'startup' };
 })();
 if (signal) {

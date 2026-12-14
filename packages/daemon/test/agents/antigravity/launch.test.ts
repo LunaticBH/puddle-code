@@ -188,6 +188,39 @@ describe('Antigravity version gate (K23)', () => {
     await resource.dispose();
   });
 
+  // K24 review, finding 1: the helper keeps the runtime's conversation in the
+  // owner's private hook-state folder, and a resumed launch seeds it.
+  it('seeds the hook record with the conversation a resumed launch opens', async () => {
+    const { ctx, reportLifecycleUnavailable } = context('1.5.30');
+    const state = temp('puddle-agy-state-');
+    const resource = await antigravity.prepareLifecycleLaunch!({
+      ...ctx,
+      resumeRef: 'conv-resumed-0001',
+      env: { ...ctx.env, PUDDLE_AGENT_TURN_STATE_DIR: state },
+    });
+    expect(reportLifecycleUnavailable).not.toHaveBeenCalled();
+    expect(resource.env).toEqual({ PUDDLE_ANTIGRAVITY_HOOKS: 'n' });
+    expect(JSON.parse(readFileSync(join(state, 'antigravity-conversation.json'), 'utf8'))).toEqual({
+      ref: 'conv-resumed-0001',
+      active: null,
+    });
+    await resource.dispose();
+  });
+
+  it('runs a resumed launch without its hooks when the record cannot be seeded', async () => {
+    const { ctx, reportLifecycleUnavailable } = context('1.5.30');
+    const blocker = join(temp('puddle-agy-state-'), 'not-a-folder');
+    writeFileSync(blocker, '');
+    const resource = await antigravity.prepareLifecycleLaunch!({
+      ...ctx,
+      resumeRef: 'conv-resumed-0001',
+      env: { ...ctx.env, PUDDLE_AGENT_TURN_STATE_DIR: join(blocker, 'state') },
+    });
+    expect(reportLifecycleUnavailable).toHaveBeenCalledOnce();
+    expect(resource.env?.['PUDDLE_ANTIGRAVITY_HOOKS']).toBeUndefined();
+    await resource.dispose();
+  });
+
   it.each(['1.5.27', '1.4.99', 'agy version unknown', ''])(
     'refuses agy %j with a launch error, never a silent fallback',
     async (version) => {

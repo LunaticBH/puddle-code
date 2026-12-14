@@ -176,7 +176,13 @@ works and waiting once it stops. Check the ref names the conversation
 inside the agent: the session must move to the new id. Run a task that starts
 a subagent: the session must keep the parent's id and must not show waiting
 while the subagent works (this needs `rootConversationId` on the subagent's
-events, which the 1.5.30 example does not show). Add a hook of your own to the
+events, which the 1.5.30 example does not show, or the helper's own record of
+the conversation, K24 review). Ask the agent to start another conversation
+through its conversations skill while a turn runs: the session must keep its id
+and its status. Check that `/clear` fires `SessionStart` for the new id, since
+the helper rebinds only on that event once the turn has stopped. Resume a
+session and let a second conversation's hook run before the first
+`SessionStart`: it must not take the session. Add a hook of your own to the
 same file and restart the daemon: it must still be there, and Puddle's must
 still run. Switch Puddle's hook off (`"enabled": false`): the next launch must
 report `native_sync: fallback` and capture its ref from snapshots again. With an

@@ -1,11 +1,14 @@
+import { join } from 'node:path';
 import { AGENT_EFFORTS, type AgentLaunchOptions } from '@puddle/shared';
+import { atomicPrivateJson } from '@puddle/shared/node';
+import { getEnv } from '@puddle/shared/node/platform';
 import type { LaunchOpts, LifecycleLaunchContext, LifecycleLaunchResource } from '../adapter.js';
 import { mergeAgentEnv } from '../agent-process.js';
 import { AgentLaunchError } from '../launch-error.js';
 import { versionAtLeast } from '../lifecycle-version.js';
 import type { CliVersion } from '../version-cache.js';
 import { antigravityAccountEnv, ensureAntigravityHome } from './account-env.js';
-import { ANTIGRAVITY_HOOKS_ENV, ensureAntigravityHooks } from './hooks.js';
+import { ANTIGRAVITY_HOOKS_ENV, ANTIGRAVITY_STATE_FILE, ensureAntigravityHooks } from './hooks.js';
 import { antigravityVersion, antigravityVersionRefusal } from './login.js';
 
 /**
@@ -56,6 +59,11 @@ export const ANTIGRAVITY_LAUNCH_OPTIONS: AgentLaunchOptions = {
  * nothing without that match. An older agy that runs the hook anyway, a
  * headless turn and an agy that inherited another launch's switch report
  * nothing, so the snapshot capture is the one writer of their conversation.
+ *
+ * A resumed launch also seeds the helper's record with its conversation
+ * (hooks.ts), so another conversation's hooks are told apart before any
+ * `SessionStart` names this one. A seed that cannot be written runs the
+ * launch without its hooks.
  */
 export async function prepareAntigravityLaunch(
   context: LifecycleLaunchContext,
@@ -63,7 +71,8 @@ export async function prepareAntigravityLaunch(
   const version = await supportedAntigravity(context);
   const hooks =
     versionAtLeast(version, ANTIGRAVITY_HOOKS_VERSION) &&
-    ensureAntigravityHooks(context.account.config_dir);
+    ensureAntigravityHooks(context.account.config_dir) &&
+    seedConversation(context);
   if (!hooks) {
     context.reportLifecycleUnavailable?.();
     return { args: context.args, dispose() {} };
@@ -73,6 +82,21 @@ export async function prepareAntigravityLaunch(
     env: { [ANTIGRAVITY_HOOKS_ENV]: context.signalNonce },
     dispose() {},
   };
+}
+
+/** Writes a resumed launch's conversation into the helper's record; false when it cannot. */
+function seedConversation(context: LifecycleLaunchContext): boolean {
+  const directory = getEnv(context.env ?? {}, 'PUDDLE_AGENT_TURN_STATE_DIR');
+  if (context.resumeRef === undefined || !directory) return true;
+  try {
+    atomicPrivateJson(join(directory, ANTIGRAVITY_STATE_FILE), {
+      ref: context.resumeRef,
+      active: null,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
