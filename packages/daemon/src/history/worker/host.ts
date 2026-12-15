@@ -11,8 +11,8 @@
  *   exited there is no thread, port or timer left.
  * - A thread that crashes, exits early or runs out of memory rejects its
  *   pending requests with `history_worker_failed`. A task that throws
- *   unexpectedly fails its request and retires the thread. The next request
- *   starts a new one.
+ *   unexpectedly fails its request and retires the thread, which is terminated
+ *   after `drainMs` if it does not exit. The next request starts a new one.
  * - `drain()` refuses new requests, cancels the running one at its next safe
  *   boundary, closes the thread and resolves only after its `exit` event. A
  *   thread that ignores the close is terminated after `drainMs`.
@@ -247,7 +247,12 @@ export class HistoryWorker {
       return;
     }
     this.running = null;
-    if (message.retiring) thread.expectingExit = true;
+    // A retiring thread closes its own port. If something it left behind keeps it alive, the
+    // drain deadline still ends it, so the requests waiting behind it move on.
+    if (message.retiring) {
+      thread.expectingExit = true;
+      this.closeThread(thread);
+    }
     if (message.type === 'failed') {
       const { code, ...details } = message.error;
       this.settle(request, new HistoryError(code, details));

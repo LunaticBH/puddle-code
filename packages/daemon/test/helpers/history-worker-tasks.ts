@@ -41,6 +41,14 @@ export const throwContract = defineContract({
   progress: z.never(),
 });
 
+/** Throws while a ref'd timer keeps the thread alive after its port closes. */
+export const throwHoldingTimerContract = defineContract({
+  name: 'test-throw-holding-timer',
+  input: none,
+  output: z.never(),
+  progress: z.never(),
+});
+
 export const exitContract = defineContract({
   name: 'test-exit',
   input: none,
@@ -128,6 +136,14 @@ export const TEST_TASKS: readonly HistoryTask[] = [
     contract: throwContract,
     run: async () => {
       throw new Error('a task failed with text that must not cross the thread');
+    },
+  }),
+  defineTask({
+    contract: throwHoldingTimerContract,
+    run: async () => {
+      // Never cleared: only a terminate ends this thread.
+      setInterval(() => {}, 60_000);
+      throw new Error('a task failed while it held a timer');
     },
   }),
   defineTask({

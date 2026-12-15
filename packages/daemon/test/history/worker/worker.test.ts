@@ -15,6 +15,7 @@ import {
   spinContract,
   threadIdContract,
   throwContract,
+  throwHoldingTimerContract,
   untilCancelledContract,
 } from '../../helpers/history-worker-tasks.js';
 import { expectLoopDelayGate, gateLoopDelay, judgeLoopDelay } from '../../helpers/loop-delay.js';
@@ -154,6 +155,22 @@ describe('history worker', () => {
     expect(error.code).toBe('history_worker_task_failed');
     expect(error.message).not.toContain('must not cross');
     const next = await pool.run('a1b2c3d4e5', threadIdContract, {});
+    expect(next).not.toBe(first);
+  });
+
+  it('terminates a retiring thread that does not exit after the drain deadline, so the queue moves on', async () => {
+    const clock = manualClock();
+    const exit = nextExit();
+    const pool = harness.pool({ clock, drainMs: 1_000, onExit: exit.onExit });
+    const first = await pool.run('a1b2c3d4e5', threadIdContract, {});
+    const failing = pool.run('a1b2c3d4e5', throwHoldingTimerContract, {});
+    const queued = pool.run('a1b2c3d4e5', threadIdContract, {});
+    expect((await rejection(failing)).code).toBe('history_worker_task_failed');
+    // The thread's timer keeps it alive after it closes its port: only the deadline ends it.
+    expect(clock.pending()).toBe(1);
+    clock.advance(1_000);
+    expect((await exit.exited).id).toBe(first);
+    const next = await queued;
     expect(next).not.toBe(first);
   });
 
