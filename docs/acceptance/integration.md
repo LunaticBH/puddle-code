@@ -2228,7 +2228,7 @@ The same throwaway test home, upgraded in place from 0.5.13 to this build at `f5
 - The owner's own `~\.gemini` still does not exist, `~\.agents` kept its October time, and neither test project gained a `.agents` or `.gemini` folder.
 - Findings.
   - L3. The status says `running` while Antigravity waits at its first-run screens, and again after a resume until the first turn ends. The adapter has no screen patterns, and K15's rule that a start with no prompt waits needs turn control, which Antigravity does not offer.
-  - L4. Antigravity runs in its own `auto` mode ("edits & safe commands auto-approved"), which it now says is its default. With skip-permissions off it ran `git status` without asking. Puddle passes no `--mode`, so what Puddle shows as prompts on is not what Antigravity does. Which mode skip on and skip off should mean is the owner's choice.
+  - L4. Antigravity runs in its own `auto` mode ("edits & safe commands auto-approved"), which it now says is its default. With skip-permissions off it ran `git status` without asking. Puddle passes no `--mode`, so what Puddle shows as prompts on is not what Antigravity does. Which mode skip on and skip off should mean is the owner's choice. Decided 2026-12-15: leave Antigravity in its own mode. Puddle still passes no `--mode`, so skip-permissions off does not mean Antigravity asks before every command.
   - L5. Antigravity sets no terminal title and Puddle reads no title from its store, so the sidebar shows only the session id.
 - Not run: headless turns (unreachable, see K24), a second Antigravity account (the one-sign-in rule refuses it), hook timing and a limit.
 

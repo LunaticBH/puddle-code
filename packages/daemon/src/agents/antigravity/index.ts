@@ -36,10 +36,16 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  * signed in"). Earlier hands-on runs that day also listed conversations, MCP
  * servers and plugins, and started the backend once, which logged where its
  * conversations live. What was only read: Google's docs and changelog, the
- * docs bundled in the binary and the binary's strings. No signed-in session
- * has run, and no screen text of the agent has been seen. K24 ran `--help`
- * again the same way and read the bundled `hooks.md`. No hook payload has
- * been seen live.
+ * docs bundled in the binary and the binary's strings. K24 ran `--help`
+ * again the same way and read the bundled `hooks.md`.
+ *
+ * One signed-in interactive session ran live on 2026-12-14, on 1.5.30 on
+ * Windows, in a throwaway Puddle home with one account
+ * (`docs/acceptance/integration.md`, "Real accounts after K25"). Seen there:
+ * the sign-in through `agy login --no-browser`, Puddle's hooks read from the
+ * moved home, the conversation bound at launch, Kill, and Resume with
+ * `--conversation`. Not run live yet: a headless turn, a second account on
+ * the host, a limit, a clear and a subagent.
  *
  * - **Isolation** (account-env.ts): each account gets a home folder of its own,
  *   `<config dir>/home`. Windows moves USERPROFILE there (state follows it
@@ -60,15 +66,20 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  *   when the keyring fails; whether that file follows the home is unknown, so
  *   the rule holds everywhere until a live run shows otherwise.
  * - **Login** (login.ts): `agy login --no-browser` in an empty folder inside
- *   the account; the owner opens the address and pastes the code himself.
+ *   the account; the owner opens the address and pastes the code (seen live).
  *   `agy login --status` decides signed in (exit 0) or not (exit 1), after
  *   checking agy is 1.5.28 or newer. Nothing on disk shows a sign-in, so the
  *   login watch asks again after login output. Puddle never runs `agy logout`.
  * - **Launch** (launch.ts): `--model`, `--effort`, the skip-permissions gate's
  *   `--dangerously-skip-permissions`, `-i <prompt>` and `--conversation <id>`.
  *   `--mode` (accept-edits, auto, plan) equals nothing Puddle stores and is not
- *   passed. Each launch refuses an agy older than 1.5.28 with a launch error
- *   naming its version, or saying the version could not be read (K23 review).
+ *   passed. Seen live: Antigravity then runs in its own `auto` mode, which
+ *   approves edits and safe commands by itself, so skip-permissions off does
+ *   not mean it asks before every command. The owner decided on 2026-12-15 to
+ *   leave Antigravity in its own mode, so do not add a `--mode` mapping
+ *   without asking. Each launch refuses an agy older than 1.5.28 with a launch
+ *   error naming its version, or saying the version could not be read (K23
+ *   review).
  * - **Conversations** (conversations.ts): Antigravity mints its own ids. Puddle
  *   snapshots them before a launch and adopts only one that appeared since and
  *   that Antigravity's workspace cache names for this worktree. The folders
@@ -83,11 +94,13 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  *   keeps the runtime's conversation in its private hook-state folder, so
  *   another top-level conversation of the same agy drives nothing and
  *   rebinds only while no turn runs (K24 review). On Windows Antigravity's
- *   own dispatcher runs it in one Node (K24 review). Read in the docs: the file's place and shape, the event names, the
- *   payload fields, `cmd /c` on Windows and failing open. Needs a live run:
- *   that agy 1.5.30 reads this file in the moved home, that hooks see agy's
- *   environment, that `SessionStart` fires with the new id after a clear or
- *   a resume, and that a subagent's events carry `rootConversationId`.
+ *   own dispatcher runs it in one Node (K24 review). Read in the docs: the
+ *   file's place and shape, the event names, the payload fields, `cmd /c` on
+ *   Windows and failing open. Seen live on 1.5.30: agy reads this file in the
+ *   moved home, `SessionStart` fires at launch, before the first-run screens
+ *   are answered, and `Stop` ends a turn, also after a resume with
+ *   `--conversation`. Needs a live run: that `SessionStart` fires with the new
+ *   id after a clear, and that a subagent's events carry `rootConversationId`.
  * - **Native sync** (launch.ts, K24): `full` only when agy is 1.5.30 or newer
  *   and Puddle's hook is in place and on. Anything less runs with
  *   `native_sync: fallback`, and the conversation is captured from snapshots.
@@ -95,9 +108,13 @@ export const ANTIGRAVITY_SINGLE_ACCOUNT_NOTE =
  *   capture is then the one writer. Under `full` the capture waits out the
  *   launch window and stands in only while no hook has named the
  *   conversation (K24 review).
- * - **Status**: no screen patterns, since no screen text has been seen. With
- *   the hooks the status follows them. Without them it shows running while
- *   output flows.
+ * - **Status**: no screen patterns. With the hooks the status follows them.
+ *   Without them it shows running while output flows. Seen live: the status
+ *   says running while agy waits at its first-run screens (colour scheme,
+ *   terms), and again after a resume until the first turn ends, because no
+ *   hook fires for a wait that no turn began. Not fixed.
+ * - **Title**: agy sets no terminal title and Puddle reads none from its
+ *   store, so a session shows its id until the owner names it (seen live).
  * - **Headless** (headless.ts, K24): `agy -p <prompt> --output-format
  *   stream-json`, resuming with `--conversation`, from 1.5.30. Read in the
  *   docs: the flags, the `init`, `step_update` and `result` events, the
