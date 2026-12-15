@@ -1,0 +1,157 @@
+/**
+ * The worker thread's side of the history worker (memory and history M3,
+ * roadmap D17). It runs one task at a time, as the host sends them, and ends
+ * the thread by closing its port when the host asks or when a task failed in
+ * an unexpected way (its state can no longer be trusted, so the next request
+ * gets a fresh thread).
+ *
+ * Expected failures (`HistoryError`, cancellation) leave the worker running.
+ */
+import { parentPort } from 'node:worker_threads';
+import { performance } from 'node:perf_hooks';
+import { HistoryError, isHistoryError } from '../errors.js';
+import type { HistoryTask, HistoryTaskContext } from './contract.js';
+import {
+  decodePayload,
+  encodePayload,
+  fromWorkerSchema,
+  HISTORY_MESSAGE_BYTES,
+  HISTORY_PROGRESS_BYTES,
+  HISTORY_PROGRESS_INTERVAL_MS,
+  HISTORY_WORKER_PROTOCOL,
+  toWorkerSchema,
+  wireError,
+  type FromWorker,
+} from './protocol.js';
+
+interface Running {
+  id: number;
+  cancelled: boolean;
+}
+
+/** Starts serving `tasks` on this worker thread's parent port. */
+export function runHistoryWorker(tasks: readonly HistoryTask[]): void {
+  const port = parentPort;
+  if (!port) throw new Error('the history worker runs only inside a worker thread');
+  const registry = new Map<string, HistoryTask>();
+  for (const task of tasks) {
+    if (registry.has(task.contract.name)) throw new Error('duplicate history task');
+    registry.set(task.contract.name, task);
+  }
+  let running: Running | null = null;
+  let closing = false;
+
+  const post = (message: FromWorker) => {
+    // A worker-side check too, so a bug here can never post an unbounded shape.
+    port.postMessage(fromWorkerSchema.parse(message));
+  };
+  const close = () => {
+    closing = true;
+    if (!running) port.close();
+  };
+
+  port.on('message', (raw: unknown) => {
+    const parsed = toWorkerSchema.safeParse(raw);
+    if (!parsed.success) {
+      // Nothing can be answered without a valid id. Retire: the host sees the exit.
+      close();
+      return;
+    }
+    const message = parsed.data;
+    if (message.type === 'close') {
+      if (running) running.cancelled = true;
+      close();
+      return;
+    }
+    if (message.type === 'cancel') {
+      if (running?.id === message.id) running.cancelled = true;
+      return;
+    }
+    if (running || closing) {
+      post({
+        v: HISTORY_WORKER_PROTOCOL,
+        type: 'failed',
+        id: message.id,
+        error: { code: 'history_worker_bad_message' },
+        retiring: closing,
+      });
+      return;
+    }
+    const task = registry.get(message.task);
+    const current: Running = { id: message.id, cancelled: false };
+    running = current;
+    void execute(task, message.payload, current, post, () => closing).then((retire) => {
+      running = null;
+      if (retire) closing = true;
+      if (closing) port.close();
+    });
+  });
+}
+
+/** Runs one request and posts its reply. Resolves true when the worker must retire. */
+async function execute(
+  task: HistoryTask | undefined,
+  payload: Uint8Array,
+  current: Running,
+  post: (message: FromWorker) => void,
+  closing: () => boolean,
+): Promise<boolean> {
+  let lastProgress = -Infinity;
+  const context: HistoryTaskContext<unknown> = {
+    get cancelled() {
+      return current.cancelled;
+    },
+    throwIfCancelled() {
+      if (current.cancelled) throw new HistoryError('history_worker_cancelled');
+    },
+    progress(value: unknown) {
+      if (!task) return;
+      const now = performance.now();
+      if (now - lastProgress < HISTORY_PROGRESS_INTERVAL_MS) return;
+      const checked = task.contract.progress.parse(value);
+      const bytes = encodePayload(
+        checked,
+        HISTORY_PROGRESS_BYTES,
+        'history_worker_reply_too_large',
+      );
+      lastProgress = now;
+      post({ v: HISTORY_WORKER_PROTOCOL, type: 'progress', id: current.id, payload: bytes });
+    },
+  };
+  const fail = (error: HistoryError, retire: boolean) => {
+    const retiring = retire || closing();
+    post({
+      v: HISTORY_WORKER_PROTOCOL,
+      type: 'failed',
+      id: current.id,
+      error: wireError(error),
+      retiring,
+    });
+    return retiring;
+  };
+  if (!task) return fail(new HistoryError('history_worker_bad_message'), false);
+  let input: unknown;
+  try {
+    input = task.contract.input.parse(decodePayload(payload, HISTORY_MESSAGE_BYTES));
+  } catch {
+    return fail(new HistoryError('history_worker_bad_message'), false);
+  }
+  let output: unknown;
+  try {
+    output = task.contract.output.parse(await task.run(input, context));
+  } catch (error) {
+    if (isHistoryError(error)) return fail(error, false);
+    // An unexpected throw: its message may quote data, and its state is suspect.
+    return fail(new HistoryError('history_worker_task_failed'), true);
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = encodePayload(output, HISTORY_MESSAGE_BYTES, 'history_worker_reply_too_large');
+  } catch (error) {
+    if (isHistoryError(error)) return fail(error, false);
+    return fail(new HistoryError('history_worker_task_failed'), true);
+  }
+  const retiring = closing();
+  post({ v: HISTORY_WORKER_PROTOCOL, type: 'done', id: current.id, payload: bytes, retiring });
+  return retiring;
+}

@@ -1,0 +1,409 @@
+import { threadId } from 'node:worker_threads';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { HistoryError } from '../../../src/history/errors.js';
+import { historyWorkerEntry } from '../../../src/history/worker/entry-path.js';
+import { HISTORY_MESSAGE_BYTES } from '../../../src/history/worker/protocol.js';
+import { selfTestContract } from '../../../src/history/worker/tasks/contracts.js';
+import { historyWorkerHarness, manualClock } from '../../helpers/history-worker.js';
+import {
+  bigReplyContract,
+  echoContract,
+  exitContract,
+  outOfMemoryContract,
+  spinContract,
+  threadIdContract,
+  throwContract,
+  untilCancelledContract,
+} from '../../helpers/history-worker-tasks.js';
+import { expectLoopDelayGate, gateLoopDelay, judgeLoopDelay } from '../../helpers/loop-delay.js';
+import { smokeHistoryWorker } from '../../../../../scripts/lib/history-worker-smoke.mjs';
+
+const harness = historyWorkerHarness();
+
+async function rejection(promise: Promise<unknown>): Promise<HistoryError> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof HistoryError) return error;
+    throw error;
+  }
+  throw new Error('expected a rejection');
+}
+
+/**
+ * Active handles and requests by type, without the test runner's own timers,
+ * pipes and pending pipe writes, which come and go during a run. A worker thread and its port do
+ * not appear in this list at all (checked on Node 24), so a thread's end is
+ * shown by its `exit` event and the host's own count, and this list shows no
+ * file, socket or request was left behind.
+ */
+function resources(): string[] {
+  return process
+    .getActiveResourcesInfo()
+    .filter(
+      (type) =>
+        !['Timeout', 'Immediate', 'PipeWrap', 'TTYWrap', 'SimpleWriteWrap', 'WriteWrap'].includes(
+          type,
+        ),
+    )
+    .sort();
+}
+
+/** Resolves with the next thread's end. */
+function nextExit(): {
+  onExit: (end: string, id: number) => void;
+  exited: Promise<{ end: string; id: number }>;
+} {
+  let resolve!: (value: { end: string; id: number }) => void;
+  const exited = new Promise<{ end: string; id: number }>((r) => (resolve = r));
+  return { onExit: (end, id) => resolve({ end, id }), exited };
+}
+
+describe('history worker', () => {
+  it('opens better-sqlite3 and yauzl inside the worker and runs a statement there', async () => {
+    const pool = harness.pool({ entry: harness.product });
+    const result = await pool.run('a1b2c3d4e5', selfTestContract, {});
+    expect(result.sqlite).toMatch(/^3\.\d+\.\d+$/);
+    expect(result.fts5).toBe(true);
+    expect(result.zip).toBe(true);
+    expect(result.threadId).not.toBe(threadId);
+  });
+
+  it('passes the archive smoke check: the bundle self-tests and its process exits by itself', () => {
+    // The same check scripts/build-tarball.mjs runs on the staged bundle with the staged Node.
+    const line = smokeHistoryWorker(harness.product, process.execPath, { timeoutMs: 30_000 });
+    expect(line).toMatch(/^puddle history worker ok sqlite 3\.\d+\.\d+$/);
+  });
+
+  it('starts on the first request and leaves no thread, handle or timer after the idle period', async () => {
+    const clock = manualClock();
+    const exit = nextExit();
+    const before = resources();
+    const pool = harness.pool({ clock, idleMs: 1_000, onExit: exit.onExit });
+    expect(pool.threads()).toBe(0);
+    expect(clock.pending()).toBe(0);
+    expect(resources()).toEqual(before);
+
+    const worker = await pool.run('a1b2c3d4e5', threadIdContract, {});
+    expect(pool.threads()).toBe(1);
+    expect(clock.pending()).toBe(1); // the idle timer, armed only while the thread is idle
+
+    clock.advance(999);
+    expect(pool.threads()).toBe(1);
+    clock.advance(1);
+    const { end, id } = await exit.exited;
+    expect(end).toBe('closed');
+    expect(id).toBe(worker);
+    expect(pool.threads()).toBe(0);
+    expect(clock.pending()).toBe(0);
+    expect(resources()).toEqual(before);
+  });
+
+  it('keeps one thread for a burst of requests and restarts it after the idle end', async () => {
+    const clock = manualClock();
+    const exit = nextExit();
+    const pool = harness.pool({ clock, idleMs: 1_000, onExit: exit.onExit });
+    const first = await pool.run('a1b2c3d4e5', threadIdContract, {});
+    clock.advance(500);
+    expect(await pool.run('a1b2c3d4e5', threadIdContract, {})).toBe(first);
+    clock.advance(500);
+    expect(pool.threads()).toBe(1); // the second request reset the idle period
+    clock.advance(500);
+    await exit.exited;
+    const second = await pool.run('a1b2c3d4e5', threadIdContract, {});
+    expect(second).not.toBe(first);
+  });
+
+  it('runs one worker per profile', async () => {
+    const pool = harness.pool();
+    const [a, b] = await Promise.all([
+      pool.run('aaaaaaaaaa', threadIdContract, {}),
+      pool.run('bbbbbbbbbb', threadIdContract, {}),
+    ]);
+    expect(a).not.toBe(b);
+    expect(pool.threads()).toBe(2);
+  });
+
+  it('keeps the calling thread within the loop-delay gate while the worker blocks, and the gate catches a block on the calling thread', async (context) => {
+    const blocked = await gateLoopDelay(async () => {
+      const end = performance.now() + 100;
+      while (performance.now() < end) {
+        // A synchronous 100 ms loop on the calling thread.
+      }
+    });
+    console.log(`calling thread blocked: ${blocked.verdict.summary}`);
+    if (blocked.verdict.status === 'inconclusive') {
+      context.skip(`the idle baseline breaks the gate: ${blocked.verdict.summary}`);
+    }
+    expect(blocked.verdict.status).toBe('fail');
+
+    const pool = harness.pool();
+    await pool.run('a1b2c3d4e5', threadIdContract, {}); // start the thread outside the measurement
+    const inWorker = await gateLoopDelay(() => pool.run('a1b2c3d4e5', spinContract, { ms: 100 }));
+    console.log(`worker blocked: ${inWorker.verdict.summary}`);
+    expect(inWorker.result).toBeGreaterThan(0);
+    expectLoopDelayGate(inWorker.verdict, (note) => context.skip(note));
+  });
+
+  it('rejects a task that throws with a typed error, without its text, and starts a new worker next', async () => {
+    const pool = harness.pool();
+    const first = await pool.run('a1b2c3d4e5', threadIdContract, {});
+    const error = await rejection(pool.run('a1b2c3d4e5', throwContract, {}));
+    expect(error.code).toBe('history_worker_task_failed');
+    expect(error.message).not.toContain('must not cross');
+    const next = await pool.run('a1b2c3d4e5', threadIdContract, {});
+    expect(next).not.toBe(first);
+  });
+
+  it('rejects the pending requests of a worker that exits early and starts a new worker next', async () => {
+    const pool = harness.pool();
+    const first = await pool.run('a1b2c3d4e5', threadIdContract, {});
+    const exiting = pool.run('a1b2c3d4e5', exitContract, {});
+    const queued = pool.run('a1b2c3d4e5', echoContract, { text: 'queued' });
+    const error = await rejection(exiting);
+    expect(error.code).toBe('history_worker_failed');
+    expect(error.details.reason).toBe('exited');
+    expect((await rejection(queued)).code).toBe('history_worker_failed');
+    const next = await pool.run('a1b2c3d4e5', threadIdContract, {});
+    expect(next).not.toBe(first);
+  });
+
+  it('rejects a worker that runs out of memory and keeps the daemon running', async () => {
+    const pool = harness.pool({
+      resourceLimits: { maxOldGenerationSizeMb: 24, maxYoungGenerationSizeMb: 4 },
+    });
+    const error = await rejection(pool.run('a1b2c3d4e5', outOfMemoryContract, {}));
+    expect(error.code).toBe('history_worker_failed');
+    expect(error.details.reason).toBe('out_of_memory');
+    expect(await pool.run('a1b2c3d4e5', echoContract, { text: 'after' })).toBe('after');
+  });
+
+  it('refuses work beyond the queue limit with a typed busy error', async () => {
+    const pool = harness.pool({ queueLimit: 2 });
+    const controller = new AbortController();
+    let started!: () => void;
+    const running = pool.run(
+      'a1b2c3d4e5',
+      untilCancelledContract,
+      {},
+      { signal: controller.signal, onProgress: () => started() },
+    );
+    await new Promise<void>((resolve) => (started = resolve));
+    const queued = [
+      pool.run('a1b2c3d4e5', echoContract, { text: 'one' }),
+      pool.run('a1b2c3d4e5', echoContract, { text: 'two' }),
+    ];
+    expect((await rejection(pool.run('a1b2c3d4e5', echoContract, { text: 'three' }))).code).toBe(
+      'history_busy',
+    );
+    controller.abort();
+    expect((await rejection(running)).code).toBe('history_worker_cancelled');
+    expect(await Promise.all(queued)).toEqual(['one', 'two']);
+  });
+
+  it('refuses a reply or an input over the message bound, never cutting it', async () => {
+    const pool = harness.pool();
+    const error = await rejection(
+      pool.run('a1b2c3d4e5', bigReplyContract, { bytes: HISTORY_MESSAGE_BYTES + 1 }),
+    );
+    expect(error.code).toBe('history_worker_reply_too_large');
+    expect(await pool.run('a1b2c3d4e5', bigReplyContract, { bytes: 1024 })).toHaveLength(1024);
+    const tooLarge = await rejection(
+      pool.run('a1b2c3d4e5', echoContract, { text: 'x'.repeat(HISTORY_MESSAGE_BYTES) }),
+    );
+    expect(tooLarge.code).toBe('history_worker_input_too_large');
+  });
+
+  it('drains: resolves only after the exit event, cancels the running task, and refuses later work', async () => {
+    const exit = nextExit();
+    let exited = false;
+    const pool = harness.pool({
+      onExit: (end, id) => {
+        exited = true;
+        exit.onExit(end, id);
+      },
+    });
+    let started!: () => void;
+    const running = pool.run(
+      'a1b2c3d4e5',
+      untilCancelledContract,
+      {},
+      {
+        onProgress: () => started(),
+      },
+    );
+    await new Promise<void>((resolve) => (started = resolve));
+    const runningError = rejection(running);
+    const queuedError = rejection(pool.run('a1b2c3d4e5', echoContract, { text: 'queued' }));
+    const drained = pool.drain().then(() => exited);
+    expect(await drained).toBe(true);
+    expect((await runningError).code).toBe('history_worker_cancelled');
+    expect((await queuedError).code).toBe('history_worker_draining');
+    expect(pool.threads()).toBe(0);
+    expect((await rejection(pool.run('a1b2c3d4e5', echoContract, { text: 'late' }))).code).toBe(
+      'history_worker_draining',
+    );
+  });
+
+  it('drains one profile: refuses that profile while its thread ends, leaves the others, then starts afresh', async () => {
+    const exit = nextExit();
+    const pool = harness.pool({ onExit: exit.onExit });
+    const first = await pool.run('aaaaaaaaaa', threadIdContract, {});
+    const other = await pool.run('bbbbbbbbbb', threadIdContract, {});
+    const drained = pool.drainProfile('aaaaaaaaaa');
+    // While the profile's thread ends (as before its folder is removed), nothing may reopen it.
+    expect((await rejection(pool.run('aaaaaaaaaa', echoContract, { text: 'early' }))).code).toBe(
+      'history_worker_draining',
+    );
+    await drained;
+    expect((await exit.exited).id).toBe(first);
+    expect(pool.threads()).toBe(1);
+    expect(await pool.run('bbbbbbbbbb', threadIdContract, {})).toBe(other);
+    const fresh = await pool.run('aaaaaaaaaa', threadIdContract, {});
+    expect(fresh).not.toBe(first);
+    expect(pool.threads()).toBe(2);
+  });
+
+  it('cancels a running task at its next boundary, and a queued or already aborted request at once', async () => {
+    const pool = harness.pool();
+    const controller = new AbortController();
+    const running = pool.run(
+      'a1b2c3d4e5',
+      untilCancelledContract,
+      {},
+      {
+        signal: controller.signal,
+        onProgress: () => controller.abort(),
+      },
+    );
+    expect((await rejection(running)).code).toBe('history_worker_cancelled');
+
+    const blocker = new AbortController();
+    let started!: () => void;
+    const blocking = pool.run(
+      'a1b2c3d4e5',
+      untilCancelledContract,
+      {},
+      {
+        signal: blocker.signal,
+        onProgress: () => started(),
+      },
+    );
+    await new Promise<void>((resolve) => (started = resolve));
+    const queuedController = new AbortController();
+    const queued = pool.run(
+      'a1b2c3d4e5',
+      echoContract,
+      { text: 'never' },
+      {
+        signal: queuedController.signal,
+      },
+    );
+    queuedController.abort();
+    expect((await rejection(queued)).code).toBe('history_worker_cancelled');
+    blocker.abort();
+    expect((await rejection(blocking)).code).toBe('history_worker_cancelled');
+
+    const aborted = new AbortController();
+    aborted.abort();
+    const fresh = harness.pool();
+    expect(
+      (
+        await rejection(
+          fresh.run('a1b2c3d4e5', echoContract, { text: 'x' }, { signal: aborted.signal }),
+        )
+      ).code,
+    ).toBe('history_worker_cancelled');
+    expect(fresh.threads()).toBe(0);
+    // The worker is still usable after cancellations.
+    expect(await pool.run('a1b2c3d4e5', echoContract, { text: 'still here' })).toBe('still here');
+  });
+
+  it('refuses to start TypeScript source as a worker', async () => {
+    const pool = harness.pool({ entry: undefined });
+    // Under vitest the default entry is the source layout, which needs a build first.
+    expect((await rejection(pool.run('a1b2c3d4e5', echoContract, { text: 'x' }))).code).toBe(
+      'history_worker_unavailable',
+    );
+    expect(pool.threads()).toBe(0);
+  });
+});
+
+describe('loop-delay gate rule', () => {
+  const delay = (p50Ms: number, p99Ms: number, maxMs: number) => ({
+    p50Ms,
+    p99Ms,
+    maxMs,
+    samples: 40,
+  });
+  const linuxIdle = delay(0.1, 0.5, 0.8);
+  const windowsIdle = delay(14.6, 15.4, 15.6);
+
+  it('passes work within the gate and fails work past it on a quiet machine', () => {
+    expect(judgeLoopDelay(linuxIdle, delay(0.1, 3, 12), linuxIdle).status).toBe('pass');
+    expect(judgeLoopDelay(linuxIdle, delay(0.1, 17, 20), linuxIdle).status).toBe('fail');
+    expect(judgeLoopDelay(linuxIdle, delay(0.1, 2, 51), linuxIdle).status).toBe('fail');
+  });
+
+  it('takes the timer floor off, so a Windows tick is not counted as delay and a stall still is', () => {
+    const tickOnly = judgeLoopDelay(windowsIdle, delay(14.6, 16.2, 30), windowsIdle);
+    expect(tickOnly.floorMs).toBe(14.6);
+    expect(tickOnly.status).toBe('pass');
+    expect(judgeLoopDelay(windowsIdle, delay(14.6, 100.9, 100.9), windowsIdle).status).toBe('fail');
+  });
+
+  it('is inconclusive, never passing or failing, when an idle baseline alone breaks the gate', () => {
+    const busy = delay(0.1, 40, 120);
+    const verdict = judgeLoopDelay(busy, delay(0.1, 30, 90), linuxIdle);
+    expect(verdict.status).toBe('inconclusive');
+    expect(verdict.summary).toContain('idle before p99 40.0 ms');
+    const skipped: string[] = [];
+    expectLoopDelayGate(verdict, (note) => {
+      skipped.push(note);
+    });
+    expect(skipped[0]).toMatch(/idle baseline alone breaks/);
+    expect(() => expectLoopDelayGate(judgeLoopDelay(linuxIdle, busy, linuxIdle), () => {})).toThrow(
+      /quiet machine/,
+    );
+  });
+});
+
+describe('history worker entry resolution', () => {
+  const root = process.platform === 'win32' ? 'C:\\puddle' : '/puddle';
+  const url = (...parts: string[]) => pathToFileURL(join(root, ...parts));
+  const existing =
+    (...files: string[][]) =>
+    (path: string) =>
+      files.some((parts) => join(root, ...parts) === path);
+
+  it('finds the bundle beside the daemon bundle in a host archive', () => {
+    const exists = existing(['daemon', 'history-worker.mjs'], ['daemon', 'puddled.mjs']);
+    expect(historyWorkerEntry(url('daemon', 'puddled.mjs'), exists)).toEqual({
+      layout: 'bundle',
+      path: join(root, 'daemon', 'history-worker.mjs'),
+    });
+  });
+
+  it('finds entry.js beside entry-path.js in the tsc output', () => {
+    const exists = existing(['dist', 'history', 'worker', 'entry.js']);
+    expect(historyWorkerEntry(url('dist', 'history', 'worker', 'entry-path.js'), exists)).toEqual({
+      layout: 'dist',
+      path: join(root, 'dist', 'history', 'worker', 'entry.js'),
+    });
+  });
+
+  it('reports the TypeScript entry under vitest, which must be built before it runs', () => {
+    expect(
+      historyWorkerEntry(url('src', 'history', 'worker', 'entry-path.ts'), () => false),
+    ).toEqual({ layout: 'source', path: join(root, 'src', 'history', 'worker', 'entry.ts') });
+  });
+
+  it('finds nothing when no entry is beside the module', () => {
+    expect(historyWorkerEntry(url('daemon', 'puddled.mjs'), () => false)).toBeNull();
+    expect(
+      historyWorkerEntry(url('dist', 'history', 'worker', 'entry-path.js'), () => false),
+    ).toBeNull();
+  });
+});

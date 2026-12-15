@@ -1,0 +1,55 @@
+/**
+ * Typed failures of history work (memory and history M3). One class for the
+ * worker host, the worker's tasks and the export reader, so a failure crosses
+ * the thread boundary as its code and a few numbers, never as free text: an
+ * error message from a parser or a file system can quote the owner's data or a
+ * path.
+ */
+
+export const HISTORY_ERROR_CODES = [
+  // The worker host.
+  'history_busy',
+  'history_worker_draining',
+  'history_worker_cancelled',
+  'history_worker_failed',
+  'history_worker_task_failed',
+  'history_worker_input_too_large',
+  'history_worker_reply_too_large',
+  'history_worker_bad_message',
+  'history_worker_unavailable',
+  // The export reader.
+  'history_import_too_large',
+  'history_import_not_zip',
+  'history_import_unreadable',
+  'history_import_cancelled',
+] as const;
+
+export type HistoryErrorCode = (typeof HISTORY_ERROR_CODES)[number];
+
+/** Numbers and fixed words that say which part or limit, never data from an export. */
+export interface HistoryErrorDetails {
+  /** The ZIP part, counted from 1. */
+  part?: number;
+  /** Which limit was passed, by its name in `IMPORT_LIMITS`. */
+  limit?: string;
+  /** Why a worker failed: `crashed`, `exited` or `out_of_memory`. */
+  reason?: string;
+}
+
+export class HistoryError extends Error {
+  constructor(
+    readonly code: HistoryErrorCode,
+    readonly details: HistoryErrorDetails = {},
+  ) {
+    super(code);
+    this.name = 'HistoryError';
+  }
+}
+
+export function isHistoryError(error: unknown): error is HistoryError {
+  return error instanceof HistoryError;
+}
+
+export function isHistoryErrorCode(value: unknown): value is HistoryErrorCode {
+  return typeof value === 'string' && (HISTORY_ERROR_CODES as readonly string[]).includes(value);
+}

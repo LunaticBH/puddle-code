@@ -1,0 +1,340 @@
+/**
+ * One profile's history worker, seen from the daemon's thread (memory and
+ * history M3, roadmap D17). Every piece of history work (the export reader
+ * now, the index and search later) runs in a `worker_threads` worker, because
+ * `better-sqlite3` cannot be interrupted and a large conversation takes seconds
+ * to parse. The daemon's thread only passes messages.
+ *
+ * - Nothing exists until the first request. The thread then serves requests one
+ *   at a time from a bounded queue (`history_busy` beyond it).
+ * - After `idleMs` with no work the thread is asked to close. When it has
+ *   exited there is no thread, port or timer left.
+ * - A thread that crashes, exits early or runs out of memory rejects its
+ *   pending requests with `history_worker_failed`. A task that throws
+ *   unexpectedly fails its request and retires the thread. The next request
+ *   starts a new one.
+ * - `drain()` refuses new requests, cancels the running one at its next safe
+ *   boundary, closes the thread and resolves only after its `exit` event. A
+ *   thread that ignores the close is terminated after `drainMs`.
+ */
+import type { ResourceLimits } from 'node:worker_threads';
+import { HistoryError } from '../errors.js';
+import type { HistoryTaskContract } from './contract.js';
+import { defaultHistoryWorkerEntry } from './entry-path.js';
+import {
+  decodePayload,
+  encodePayload,
+  HISTORY_MESSAGE_BYTES,
+  HISTORY_PROGRESS_BYTES,
+  HISTORY_WORKER_PROTOCOL,
+  type FromWorker,
+} from './protocol.js';
+import { HISTORY_WORKER_RESOURCE_LIMITS, WorkerThread, type ThreadEnd } from './thread.js';
+
+/** Requests that may wait behind the running one. */
+export const HISTORY_QUEUE_LIMIT = 8;
+/**
+ * A thread with no work for this long ends. Long enough that a burst of
+ * requests (a search typed letter by letter, an import's follow-up reads)
+ * reuses one warm thread, short enough that nothing lingers once the owner
+ * stops. The idle timer exists only while a thread exists and has no work.
+ */
+export const HISTORY_WORKER_IDLE_MS = 15_000;
+/** How long a close may take before the thread is terminated, inside maintenance's 30 s drain. */
+export const HISTORY_DRAIN_TERMINATE_MS = 20_000;
+
+/** Timers the host uses, injected so tests never wait on a real clock. */
+export interface HistoryClock {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export const realHistoryClock: HistoryClock = {
+  setTimeout(callback, ms) {
+    const handle = setTimeout(callback, ms);
+    // The timer only ends an idle thread: it never keeps the daemon alive.
+    handle.unref();
+    return handle;
+  },
+  clearTimeout(handle) {
+    clearTimeout(handle as ReturnType<typeof setTimeout>);
+  },
+};
+
+export interface HistoryWorkerOptions {
+  /** The entry file to start. By default the one beside this daemon (`entry-path.ts`). */
+  entry?: string;
+  idleMs?: number;
+  drainMs?: number;
+  queueLimit?: number;
+  clock?: HistoryClock;
+  resourceLimits?: ResourceLimits;
+  /** Called after a thread's `exit` event, with how it ended. */
+  onExit?: (end: ThreadEnd, threadId: number) => void;
+}
+
+export interface HistoryRunOptions<P> {
+  signal?: AbortSignal;
+  onProgress?: (progress: P) => void;
+}
+
+interface Request {
+  id: number;
+  contract: HistoryTaskContract<unknown, unknown, unknown>;
+  payload: Uint8Array;
+  resolve(value: unknown): void;
+  reject(error: HistoryError): void;
+  onProgress?: (progress: unknown) => void;
+  detach(): void;
+}
+
+export class HistoryWorker {
+  private thread: WorkerThread | null = null;
+  private running: Request | null = null;
+  private readonly queue: Request[] = [];
+  private idleTimer: unknown = null;
+  private deadline: unknown = null;
+  private draining = false;
+  private nextId = 1;
+  private readonly clock: HistoryClock;
+
+  constructor(private readonly options: HistoryWorkerOptions = {}) {
+    this.clock = options.clock ?? realHistoryClock;
+  }
+
+  /** Whether a thread exists now. */
+  get alive(): boolean {
+    return this.thread !== null;
+  }
+
+  run<I, O, P>(
+    contract: HistoryTaskContract<I, O, P>,
+    input: I,
+    options: HistoryRunOptions<P> = {},
+  ): Promise<O> {
+    if (this.draining) return Promise.reject(new HistoryError('history_worker_draining'));
+    if (options.signal?.aborted) {
+      return Promise.reject(new HistoryError('history_worker_cancelled'));
+    }
+    let payload: Uint8Array;
+    try {
+      payload = encodePayload(
+        contract.input.parse(input),
+        HISTORY_MESSAGE_BYTES,
+        'history_worker_input_too_large',
+      );
+    } catch (error) {
+      if (error instanceof HistoryError) return Promise.reject(error);
+      return Promise.reject(new HistoryError('history_worker_bad_message'));
+    }
+    if (this.queue.length >= (this.options.queueLimit ?? HISTORY_QUEUE_LIMIT)) {
+      return Promise.reject(new HistoryError('history_busy'));
+    }
+    return new Promise<O>((resolve, reject) => {
+      const signal = options.signal;
+      const onAbort = () => this.cancel(request);
+      const request: Request = {
+        id: this.nextId++,
+        contract: contract as HistoryTaskContract<unknown, unknown, unknown>,
+        payload,
+        resolve: (value) => resolve(value as O),
+        reject,
+        ...(options.onProgress
+          ? { onProgress: options.onProgress as (progress: unknown) => void }
+          : {}),
+        detach: () => signal?.removeEventListener('abort', onAbort),
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.queue.push(request);
+      this.pump();
+    });
+  }
+
+  /** Stops accepting work, ends the thread and resolves after its `exit` event. */
+  async drain(): Promise<void> {
+    this.draining = true;
+    this.clearIdle();
+    for (const request of this.queue.splice(0)) {
+      this.settle(request, new HistoryError('history_worker_draining'));
+    }
+    const thread = this.thread;
+    if (!thread) return;
+    if (this.running) {
+      thread.send({ v: HISTORY_WORKER_PROTOCOL, type: 'cancel', id: this.running.id });
+    }
+    this.closeThread(thread);
+    await thread.ended;
+  }
+
+  private cancel(request: Request): void {
+    const queued = this.queue.indexOf(request);
+    if (queued >= 0) {
+      this.queue.splice(queued, 1);
+      this.settle(request, new HistoryError('history_worker_cancelled'));
+      return;
+    }
+    if (this.running === request && this.thread) {
+      this.thread.send({ v: HISTORY_WORKER_PROTOCOL, type: 'cancel', id: request.id });
+    }
+  }
+
+  private pump(): void {
+    if (this.running) return;
+    if (this.queue.length === 0) {
+      if (this.thread && !this.thread.expectingExit && !this.draining) this.armIdle();
+      return;
+    }
+    // A closing thread finishes first; its exit pumps again.
+    if (this.thread?.expectingExit) return;
+    this.clearIdle();
+    if (!this.thread) {
+      const thread = this.startThread();
+      if (!thread) return;
+    }
+    const request = this.queue.shift()!;
+    this.running = request;
+    this.thread!.send({
+      v: HISTORY_WORKER_PROTOCOL,
+      type: 'run',
+      id: request.id,
+      task: request.contract.name,
+      payload: request.payload,
+    });
+  }
+
+  private startThread(): WorkerThread | null {
+    const entry = this.options.entry ?? usableDefaultEntry();
+    if (!entry) {
+      for (const request of this.queue.splice(0)) {
+        this.settle(request, new HistoryError('history_worker_unavailable'));
+      }
+      return null;
+    }
+    const thread = new WorkerThread(
+      entry,
+      this.options.resourceLimits ?? HISTORY_WORKER_RESOURCE_LIMITS,
+      {
+        message: (message) => this.onMessage(thread, message),
+        invalid: () => this.onInvalid(thread),
+      },
+    );
+    this.thread = thread;
+    void thread.ended.then((end) => this.onExit(thread, end));
+    return thread;
+  }
+
+  private onMessage(thread: WorkerThread, message: FromWorker): void {
+    const request = this.running;
+    if (thread !== this.thread || !request || message.id !== request.id) {
+      this.onInvalid(thread);
+      return;
+    }
+    if (message.type === 'progress') {
+      let value: unknown;
+      try {
+        value = request.contract.progress.parse(
+          decodePayload(message.payload, HISTORY_PROGRESS_BYTES),
+        );
+      } catch {
+        this.onInvalid(thread);
+        return;
+      }
+      try {
+        request.onProgress?.(value);
+      } catch {
+        // A listener's failure is the listener's own.
+      }
+      return;
+    }
+    this.running = null;
+    if (message.retiring) thread.expectingExit = true;
+    if (message.type === 'failed') {
+      const { code, ...details } = message.error;
+      this.settle(request, new HistoryError(code, details));
+    } else {
+      let value: unknown;
+      try {
+        value = request.contract.output.parse(
+          decodePayload(message.payload, HISTORY_MESSAGE_BYTES),
+        );
+      } catch {
+        this.settle(request, new HistoryError('history_worker_bad_message'));
+        this.closeThread(thread);
+        return;
+      }
+      request.detach();
+      request.resolve(value);
+    }
+    this.pump();
+  }
+
+  /** A thread that posts nonsense is not trusted with more work. */
+  private onInvalid(thread: WorkerThread): void {
+    if (thread !== this.thread) return;
+    if (this.running) {
+      this.settle(this.running, new HistoryError('history_worker_bad_message'));
+      this.running = null;
+    }
+    this.closeThread(thread);
+  }
+
+  private onExit(thread: WorkerThread, end: ThreadEnd): void {
+    if (this.deadline !== null) this.clock.clearTimeout(this.deadline);
+    this.deadline = null;
+    if (thread === this.thread) {
+      this.thread = null;
+      this.clearIdle();
+      const failed = end !== 'closed' || this.running !== null;
+      if (failed) {
+        const error = new HistoryError('history_worker_failed', {
+          reason: end === 'closed' ? 'exited' : end,
+        });
+        if (this.running) this.settle(this.running, error);
+        this.running = null;
+        for (const request of this.queue.splice(0)) this.settle(request, error);
+      }
+    }
+    try {
+      this.options.onExit?.(end, thread.threadId);
+    } catch {
+      // Observers cannot affect the worker.
+    }
+    if (!this.draining) this.pump();
+  }
+
+  private closeThread(thread: WorkerThread): void {
+    this.clearIdle();
+    if (!thread.expectingExit) thread.close();
+    if (this.deadline === null) {
+      this.deadline = this.clock.setTimeout(() => {
+        this.deadline = null;
+        thread.terminate();
+      }, this.options.drainMs ?? HISTORY_DRAIN_TERMINATE_MS);
+    }
+  }
+
+  private armIdle(): void {
+    if (this.idleTimer !== null) return;
+    this.idleTimer = this.clock.setTimeout(() => {
+      this.idleTimer = null;
+      if (this.thread && !this.running && this.queue.length === 0) this.closeThread(this.thread);
+    }, this.options.idleMs ?? HISTORY_WORKER_IDLE_MS);
+  }
+
+  private clearIdle(): void {
+    if (this.idleTimer === null) return;
+    this.clock.clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+  }
+
+  private settle(request: Request, error: HistoryError): void {
+    request.detach();
+    request.reject(error);
+  }
+}
+
+function usableDefaultEntry(): string | null {
+  const entry = defaultHistoryWorkerEntry();
+  // TypeScript source cannot be started as it is (entry-path.ts says why).
+  return entry && entry.layout !== 'source' ? entry.path : null;
+}

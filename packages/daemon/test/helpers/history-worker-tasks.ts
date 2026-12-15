@@ -1,0 +1,234 @@
+/**
+ * Test-only history worker tasks (memory and history M3). They are registered
+ * in `history-worker-entry.ts` beside the product's tasks, exactly as a later
+ * package registers its own, so the host is tested unchanged. Each misbehaves
+ * in one way the host must survive, or drives the export reader with a hook a
+ * test needs.
+ */
+import { threadId } from 'node:worker_threads';
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { setImmediate as yieldNow } from 'node:timers/promises';
+import type { Readable } from 'node:stream';
+import { z } from 'zod';
+import { digestMessages } from '../../src/history/archive/digest.js';
+import { HistoryError } from '../../src/history/errors.js';
+import { readExport } from '../../src/history/import/reader.js';
+import { importReadReportSchema } from '../../src/history/import/report.js';
+import { openEntry, rawName } from '../../src/history/import/zip.js';
+import { defineContract, defineTask, type HistoryTask } from '../../src/history/worker/contract.js';
+
+const none = z.object({}).strict();
+
+export const threadIdContract = defineContract({
+  name: 'test-thread-id',
+  input: none,
+  output: z.number().int(),
+  progress: z.never(),
+});
+
+export const echoContract = defineContract({
+  name: 'test-echo',
+  input: z.object({ text: z.string() }).strict(),
+  output: z.string(),
+  progress: z.never(),
+});
+
+export const throwContract = defineContract({
+  name: 'test-throw',
+  input: none,
+  output: z.never(),
+  progress: z.never(),
+});
+
+export const exitContract = defineContract({
+  name: 'test-exit',
+  input: none,
+  output: z.never(),
+  progress: z.never(),
+});
+
+export const outOfMemoryContract = defineContract({
+  name: 'test-out-of-memory',
+  input: none,
+  output: z.never(),
+  progress: z.never(),
+});
+
+export const spinContract = defineContract({
+  name: 'test-spin',
+  input: z.object({ ms: z.number().int().positive().max(10_000) }).strict(),
+  output: z.number(),
+  progress: z.never(),
+});
+
+export const bigReplyContract = defineContract({
+  name: 'test-big-reply',
+  input: z.object({ bytes: z.number().int().positive() }).strict(),
+  output: z.string(),
+  progress: z.never(),
+});
+
+/** Reports `started`, then waits at safe boundaries until it is cancelled. */
+export const untilCancelledContract = defineContract({
+  name: 'test-until-cancelled',
+  input: none,
+  output: z.string(),
+  progress: z.object({ stage: z.literal('started') }).strict(),
+});
+
+const listed = z
+  .object({
+    part: z.number(),
+    index: z.number(),
+    uuid: z.string(),
+    messages: z.number(),
+    digest: z.string(),
+    header: z.array(z.string()),
+  })
+  .strict();
+
+/** The export reader with every test hook. */
+export const readExportContract = defineContract({
+  name: 'test-read-export',
+  input: z
+    .object({
+      parts: z.array(z.string()),
+      spool: z.string(),
+      limits: z.record(z.string(), z.number()).optional(),
+      /** Throw from the visitor after this many conversations. */
+      throwAfter: z.number().int().optional(),
+      /** After this many conversations, wait at a boundary until cancelled. */
+      waitAfter: z.number().int().optional(),
+    })
+    .strict(),
+  output: z
+    .object({
+      report: importReadReportSchema,
+      /** Raw names of every entry the reader opened, as latin1. */
+      opened: z.array(z.string()),
+      /** The most string bytes held at once. */
+      maxHeld: z.number(),
+      conversations: z.array(listed),
+      projects: z.number(),
+      memories: z.number(),
+      /** Spool files present while the first conversation was offered. */
+      spoolDuringFirst: z.number(),
+      /** Their permission bits. */
+      spoolModes: z.array(z.number()),
+    })
+    .strict(),
+  progress: z.object({ conversations: z.number() }).strict(),
+});
+
+export const TEST_TASKS: readonly HistoryTask[] = [
+  defineTask({ contract: threadIdContract, run: async () => threadId }),
+  defineTask({ contract: echoContract, run: async ({ text }) => text }),
+  defineTask({
+    contract: throwContract,
+    run: async () => {
+      throw new Error('a task failed with text that must not cross the thread');
+    },
+  }),
+  defineTask({
+    contract: exitContract,
+    run: async () => {
+      process.exit(3);
+    },
+  }),
+  defineTask({
+    contract: outOfMemoryContract,
+    run: async () => {
+      const hoard: string[][] = [];
+      for (;;) hoard.push(new Array<string>(1_000_000).fill(`x${hoard.length}`));
+    },
+  }),
+  defineTask({
+    contract: spinContract,
+    run: async ({ ms }) => {
+      const end = performance.now() + ms;
+      let spins = 0;
+      while (performance.now() < end) spins++;
+      return spins;
+    },
+  }),
+  defineTask({ contract: bigReplyContract, run: async ({ bytes }) => 'x'.repeat(bytes) }),
+  defineTask({
+    contract: untilCancelledContract,
+    run: async (_input, context) => {
+      context.progress({ stage: 'started' });
+      for (;;) {
+        context.throwIfCancelled();
+        await yieldNow();
+      }
+    },
+  }),
+  defineTask({
+    contract: readExportContract,
+    run: async (input, context) => {
+      const opened: string[] = [];
+      let maxHeld = 0;
+      let spoolDuringFirst = -1;
+      let spoolModes: number[] = [];
+      let projects = 0;
+      let memories = 0;
+      const conversations: z.infer<typeof listed>[] = [];
+      const report = await readExport(
+        {
+          parts: input.parts,
+          spool: input.spool,
+          ...(input.limits ? { limits: input.limits } : {}),
+          cancelled: () => context.cancelled,
+          openEntry: (zip, entry): Promise<Readable> => {
+            opened.push(rawName(entry).toString('latin1'));
+            return openEntry(zip, entry);
+          },
+          hold: (bytes) => {
+            if (bytes > maxHeld) maxHeld = bytes;
+          },
+        },
+        {
+          async conversation(item) {
+            if (spoolDuringFirst < 0) {
+              const names = readdirSync(input.spool);
+              spoolDuringFirst = names.length;
+              spoolModes = names.map((name) => statSync(join(input.spool, name)).mode & 0o777);
+            }
+            if (input.throwAfter !== undefined && conversations.length >= input.throwAfter) {
+              throw new HistoryError('history_import_unreadable');
+            }
+            const digest = await digestMessages(item.conversation.messages());
+            conversations.push({
+              part: item.part,
+              index: item.index,
+              uuid: item.uuid,
+              messages: digest.count,
+              digest: digest.digest(),
+              header: Object.keys(item.conversation.header).sort(),
+            });
+            context.progress({ conversations: conversations.length });
+            if (input.waitAfter !== undefined && conversations.length >= input.waitAfter) {
+              while (!context.cancelled) await yieldNow();
+            }
+          },
+          async project() {
+            projects++;
+          },
+          async memories() {
+            memories++;
+          },
+        },
+      );
+      return {
+        report,
+        opened,
+        maxHeld,
+        conversations,
+        projects,
+        memories,
+        spoolDuringFirst,
+        spoolModes,
+      };
+    },
+  }),
+];

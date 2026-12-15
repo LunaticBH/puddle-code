@@ -36,6 +36,7 @@ const COMMON = [
   'RUNTIME_PROTOCOL',
   'VERSION',
   'daemon/connector.mjs',
+  'daemon/history-worker.mjs',
   'daemon/host-control.mjs',
   'daemon/host-update.mjs',
   'daemon/huddle/runner.js',

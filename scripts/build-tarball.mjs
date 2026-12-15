@@ -26,6 +26,7 @@
  *       ├── puddled.mjs    # esbuild bundle (daemon + shared + hono + ws + zod + yazl)
  *       ├── puddler.mjs    # independent runtime owner, from the same bundle configuration
  *       ├── host-update.mjs # bounded one-shot updater, using the canonical installer
+ *       ├── history-worker.mjs # history worker thread entry, a sibling of puddled.mjs
  *       ├── install.sh     # the same embedded host installer used by CLI/desktop
  *       ├── host-control.mjs # private control relay and host-only legacy inspection
  *       └── node_modules/  # pruned node-pty, better-sqlite3, bindings, file-uri-to-path
@@ -76,6 +77,7 @@ import { compileConptyHelper } from '../packages/daemon/scripts/build-conpty-hel
 import { compilePuddleHidden } from '../packages/daemon/scripts/build-puddle-hidden.mjs';
 import { smokePuddlang } from './lib/puddlang-smoke.mjs';
 import { smokeHuddleWorker } from './lib/huddle-smoke.mjs';
+import { smokeHistoryWorker } from './lib/history-worker-smoke.mjs';
 import { puddlangEntryPoints } from './lib/puddlang-build.mjs';
 import { buildHuddleNative } from './lib/huddle/native.mjs';
 import { readReleasePlan, legacyReleasePlan } from './lib/releases/plan.mjs';
@@ -148,6 +150,9 @@ async function bundleHostProcesses() {
       puddled: join(repoRoot, 'packages/daemon/src/index.ts'),
       puddler: join(repoRoot, 'packages/daemon/src/runtime/index.ts'),
       'host-update': join(repoRoot, 'packages/daemon/src/updates/worker/index.ts'),
+      // Started by puddled as a worker thread, found beside its bundle
+      // (packages/daemon/src/history/worker/entry-path.ts).
+      'history-worker': join(repoRoot, 'packages/daemon/src/history/worker/entry.ts'),
       // The resident supervisor the logon task starts: Windows only.
       ...(windows
         ? { 'windows-supervisor': join(repoRoot, 'packages/daemon/src/windows-supervisor.ts') }
@@ -192,6 +197,7 @@ async function bundleHostProcesses() {
     'puddled',
     'puddler',
     'host-update',
+    'history-worker',
     ...(windows ? ['windows-supervisor'] : []),
   ])
     log(
@@ -421,6 +427,15 @@ function smokeTest() {
     windowsHide: true,
   });
   if (updater.trim() !== `puddle host updater ${version}`) fail('updater smoke test failed');
+  let history;
+  try {
+    history = smokeHistoryWorker(join(stage, 'daemon/history-worker.mjs'), stagedNode, {
+      cwd: stage,
+    });
+  } catch (error) {
+    fail(error.message);
+  }
+  log(`history worker smoke test passed: ${history}`);
   log(`smoke test passed: ${out.trim()}; ${connector.trim()}; ${runtime.trim()}`);
   if (windows) smokeTestWindows();
 }

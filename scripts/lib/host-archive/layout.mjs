@@ -36,6 +36,7 @@ const METADATA = [
 /** The bundles and native packages under `daemon/` on every platform. */
 const DAEMON = [
   'daemon/connector.mjs',
+  'daemon/history-worker.mjs',
   'daemon/host-control.mjs',
   'daemon/host-update.mjs',
   'daemon/huddle/runner.js',
