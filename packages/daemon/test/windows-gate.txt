@@ -346,6 +346,7 @@ packages/daemon/test/runtime/transport/requests.test.ts
 packages/daemon/test/runtime/transport/stop-discovery.test.ts
 packages/daemon/test/runtime/windows-command-terminal.test.ts
 packages/daemon/test/runtime/windows-daemon.test.ts
+packages/daemon/test/scripts/claude-export-shapes.test.ts
 packages/daemon/test/security/claims-reparse.test.ts
 packages/daemon/test/security/connection-authority.test.ts
 packages/daemon/test/security/host-control-proof.test.ts
