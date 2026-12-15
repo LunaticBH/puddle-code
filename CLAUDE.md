@@ -25,6 +25,8 @@ packages/
 │   ├── src/host/         # shared service definitions/commands plus supervision/ identity inspection
 │   ├── src/agents/       # adapters own flags, cached native catalogue discovery, and exact lifecycle integration
 │   ├── src/puddlang/     # trusted TypeScript runner, bounded operations and durable run/event records
+│   ├── src/history/      # past chats (phase 3): archive/ renders a streamed Claude app chat as
+│   │                     # Markdown with fence-aware markers and a canonical source digest
 │   ├── src/huddle/       # definitions/, components/, control/: inactive authoring and bounded source capture
 │   ├── src/compilation/  # provider-neutral compile modes, scheduling, dependency observation, and artefacts
 │   ├── src/code/         # manual single-file execution recipes, host tool discovery and managed output
