@@ -15,9 +15,11 @@
  * - a `tool_use` whose name contains "artifact", with `command`, `id`, `title`,
  *   `content`, `old_str` and `new_str` in its input. Create and rewrite give a
  *   whole version. Update replaces its old text once, in order. An update whose
- *   old text is not found, or is found more than once (ambiguous, so refused as
- *   well), fails: the artifact keeps its last whole version, says so, and later
- *   updates are not applied until the next whole version.
+ *   old text is missing or empty, is not found, is found more than once
+ *   (ambiguous, so refused as well), or is over the spool threshold (too large
+ *   to match without holding it), fails: the artifact keeps its last whole
+ *   version, says so, and later updates are not applied until the next whole
+ *   version.
  * - `<antArtifact ...>...</antArtifact>` tags in assistant text. A tag left
  *   open at the end of a text is not recovered.
  *
@@ -32,6 +34,7 @@ import {
   field,
   isArchiveText,
   readText,
+  SPOOL_THRESHOLD_BYTES,
   stringField,
   textBytes,
   type ArchiveText,
@@ -263,7 +266,8 @@ export class ArtifactRecovery {
     }
     const old = field(input, 'old_str');
     const replacement = field(input, 'new_str');
-    if (!isArchiveText(old) || !isArchiveText(replacement)) {
+    // Empty old text names no place to replace, so it is refused like a missing one.
+    if (!isArchiveText(old) || !isArchiveText(replacement) || textBytes(old) === 0) {
       entry.failure = `Its update in message ${message} did not apply because it named no old or new text`;
       return;
     }
@@ -271,6 +275,12 @@ export class ArtifactRecovery {
     // Old text longer than the content cannot be found, so it is never read whole.
     if (textBytes(old) > textBytes(current)) {
       entry.failure = `Its update in message ${message} did not apply because its old text was not found`;
+      return;
+    }
+    // Matching needs the old text whole in memory, so one over the spool
+    // threshold is not matched: no large string is ever joined.
+    if (textBytes(old) > SPOOL_THRESHOLD_BYTES) {
+      entry.failure = `Its update in message ${message} did not apply because its old text is too large to match`;
       return;
     }
     const needle = await readText(old);

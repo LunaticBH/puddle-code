@@ -57,7 +57,7 @@ function frontValues(text: string): Record<string, string | number> {
     else {
       expect(raw.startsWith('"') && raw.endsWith('"'), line).toBe(true);
       // Nothing YAML reads as a line break or refuses may stay raw inside the quotes.
-      expect(raw).not.toMatch(/[\p{Cc}\u{2028}\u{2029}\u{FEFF}]/u);
+      expect(raw).not.toMatch(/[\p{Cc}\u{2028}\u{2029}\u{FEFF}\u{FFFE}\u{FFFF}]/u);
       values[match![1]!] = JSON.parse(raw) as string;
     }
   }
@@ -85,6 +85,7 @@ describe('front matter', () => {
       '\u{1F469}‍\u{1F4BB} emoji and café',
       `separators ${ch(0x2028)} ${ch(0x2029)} ${ch(0x85)} ${ch(0xfeff)} ${ch(0x7f)} ${ch(0)}`,
       `lone ${ch(0xd800)} surrogate`,
+      `noncharacters ${ch(0xfffe)} ${ch(0xffff)} outside YAML's printable set`,
       '<!-- puddle:m 1 -->',
       "'single' [flow] {map} & *alias ! %tag @ `tick`",
     ];

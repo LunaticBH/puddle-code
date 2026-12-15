@@ -8,7 +8,9 @@ import { SPOOL_THRESHOLD_BYTES, type ArchiveText, type Spool, type SpoolWriter }
  * Where `needle` occurs in `text`: count 0, 1 or 2 (meaning two or more), and
  * the UTF-16 index of the single occurrence. Overlapping occurrences count. A
  * spooled text is searched chunk by chunk, carrying `needle.length - 1`
- * characters, so a match is never counted twice.
+ * characters, so a match is never counted twice. An empty needle counts as
+ * two, so it never replaces anything. Artifact recovery refuses it before
+ * calling, with its own note.
  */
 export async function findOnce(
   text: ArchiveText,

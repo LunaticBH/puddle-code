@@ -71,8 +71,12 @@ export interface ArchiveWriteResult {
   artifacts: ArchiveArtifact[];
 }
 
-/** Characters YAML may not hold raw, written as `\u` escapes after JSON's own. */
-const YAML_UNSAFE = /[\p{Cc}\u{2028}\u{2029}\u{FEFF}]/gu;
+/**
+ * Characters YAML may not hold raw, written as `\u` escapes after JSON's own:
+ * controls, the two Unicode line breaks, the byte order mark, and U+FFFE and
+ * U+FFFF, which lie outside YAML 1.2's printable set.
+ */
+const YAML_UNSAFE = /[\p{Cc}\u{2028}\u{2029}\u{FEFF}\u{FFFE}\u{FFFF}]/gu;
 /** Characters that would break a one-line heading or table cell. */
 const LINE_BREAKING = /[\p{Cc}\u{2028}\u{2029}]/gu;
 

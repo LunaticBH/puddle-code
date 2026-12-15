@@ -210,6 +210,38 @@ describe('recovery', () => {
     expect(await content(recovered)).toBe(`${half}centre${half}`);
   });
 
+  it('refuses an update with empty old text as naming none, not as an ambiguous match', async () => {
+    const { result } = await render([
+      assistant(1, [artifactToolUse('create', { id: 'e', title: 'Empty', content: 'keep me' })]),
+      assistant(2, [artifactToolUse('update', { id: 'e', old_str: '', new_str: 'x' })]),
+    ]);
+    expect(await content(result.artifacts[0]!.content)).toBe('keep me');
+    expect(result.artifacts[0]!.notes).toEqual([
+      'Its update in message 2 did not apply because it named no old or new text, so this is the last whole version.',
+    ]);
+  });
+
+  it('never reads an old text over the spool threshold, and says it is too large to match', async () => {
+    const half = 'a'.repeat(SPOOL_THRESHOLD_BYTES);
+    const body = spooled(`${half}${half}${half}`, 64 * 1024);
+    const large = 'a'.repeat(SPOOL_THRESHOLD_BYTES + 1);
+    const old = spooled(large, 64 * 1024);
+    // The same text in an update recovery ignores (no such artifact): its reads
+    // are the writer's own streaming passes, never a whole read.
+    const ignored = spooled(large, 64 * 1024);
+    const { result } = await render([
+      assistant(1, [artifactToolUse('create', { id: 'big', title: 'Big', content: body })]),
+      assistant(2, [artifactToolUse('update', { id: 'big', old_str: old, new_str: 'x' })]),
+      assistant(3, [artifactToolUse('update', { id: 'none', old_str: ignored, new_str: 'x' })]),
+    ]);
+    expect(ignored.reads).toBeGreaterThan(0);
+    expect(old.reads).toBe(ignored.reads);
+    expect(result.artifacts[0]!.notes).toEqual([
+      'Its update in message 2 did not apply because its old text is too large to match, so this is the last whole version.',
+    ]);
+    expect(await content(result.artifacts[0]!.content)).toBe(`${half}${half}${half}`);
+  });
+
   it('counts occurrences in a spooled text without counting one twice', async () => {
     for (const size of [1, 2, 3, 5]) {
       expect(await findOnce(spooled('xxabxx', size), 'ab')).toEqual({ count: 1, at: 2 });

@@ -126,6 +126,20 @@ Runs on 2026-12-15 at `060d8e88` with this package applied:
 - Windows 11 x64: `pnpm typecheck` and `pnpm lint` pass (the daemon gate list now holds 472 files). The five new files with `claude-export-shapes.test.ts`: 6 files, 59 passed, 8.1 s. The whole `@puddle/shared` project, run once the matcher had moved (`a709b5ca`): 78 files passed and 1 skipped, 684 tests passed and 17 skipped.
 - Linux (WSL Ubuntu 24.04): typecheck and lint pass. The same six files: 59 passed, 2.8 s. The whole `@puddle/shared` project: 76 files passed and 3 skipped, 636 tests passed and 65 skipped. No other test imports the matcher.
 
+### M2 review fixes (2026-12-15)
+
+Four findings, all accepted.
+
+- An artifact update whose old text was over the spool threshold was read into one string, up to 16 MiB. Such an update now fails with the note "its old text is too large to match" and keeps the last whole version, and the old text is never read whole.
+- An update with empty old text was noted as "found more than once". It now fails as naming no old or new text.
+- A title holding U+FFFE or U+FFFF was written raw into the front matter, outside YAML 1.2's printable set. Both are now written as `\u` escapes.
+- Both roadmaps still cited the removed web matcher file, and phase 4's A3 still planned to move it. They now cite `packages/shared/src/api/artifacts.ts` and say M2 made the move.
+
+Failing first. A new `artifacts.test.ts` case updates an artifact with an empty old text: before the fix its note said "found more than once". Another updates a 3 MiB spooled artifact with a spooled old text one byte over 1 MiB, beside the same text in an update recovery ignores: before the fix the first was read four times against three for the ignored one (the writer's own streaming passes), and the note was "not found". `format.test.ts` gained a title holding both noncharacters, and its check refused the raw U+FFFE before the fix. All three pass after it.
+
+- Windows 11 x64: `pnpm typecheck` and `pnpm lint` pass. The five archive files with `claude-export-shapes.test.ts`: 6 files, 61 passed, 8.2 s. The whole `@puddle/shared` project: 78 files passed and 1 skipped, 684 tests passed and 17 skipped.
+- Linux (WSL Ubuntu 24.04): typecheck and lint pass. The same six files: 61 passed, 2.7 s. The whole `@puddle/shared` project: 76 files passed and 3 skipped, 636 tests passed and 65 skipped.
+
 ## Not tested
 
 - The script has never run on a real Claude app export. Its fixed lists (member names, fields, senders, block types, tool names, artifact commands, `<antArtifact` attributes and types, hosts and path words) are guesses from community parsers or plain guesses, as each list's comment says.
