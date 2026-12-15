@@ -18,7 +18,8 @@
 // name, a member name that is not on a fixed list, an object key that is not on a fixed
 // list, a URL host that is not on the fixed list, a URL path segment that is not on a
 // fixed word list, a query or fragment, and any library error message (those can quote
-// names and text). `users.json` is listed by name and size and never opened.
+// names and text). `users.json`, in any letter case, is listed by name and size and never
+// opened.
 //
 // --reveal-names is off by default. With it, a hidden key, member name, sender, block
 // type, tool name, command or attribute name is printed when, and only when, it is one
@@ -51,7 +52,10 @@ const KNOWN_MEMBERS = new Set([
   'users.json',
 ]);
 
-/** Never opened (D16): it holds the account's name and email. */
+/**
+ * Never opened (D16): it holds the account's name and email. Compared in lower case, so
+ * `Users.json` or `users.JSON` in a re-zipped copy is not opened either.
+ */
 const UNOPENED_MEMBERS = new Set(['users.json']);
 
 /** Folder names printed as they are. Source: the Londeren gist (`projects/`), others a guess. */
@@ -327,10 +331,14 @@ export function memberPattern(raw, { utf8 = true, reveal = false } = {}) {
   const shaped = parts.map((part) =>
     DIR_WORDS.has(part) ? part : reveal && revealable(part) ? part : '<dir>',
   );
+  const unopened = file !== null && UNOPENED_MEMBERS.has(file.toLowerCase());
   let fileLabel;
   if (file !== null) {
     if (KNOWN_MEMBERS.has(file)) {
       fileLabel = file;
+    } else if (unopened) {
+      // The fixed name, never the variant's own spelling.
+      fileLabel = file.toLowerCase();
     } else {
       const dot = file.lastIndexOf('.');
       const base = dot > 0 ? file.slice(0, dot) : file;
@@ -345,7 +353,8 @@ export function memberPattern(raw, { utf8 = true, reveal = false } = {}) {
     unsafe,
     isDir,
     file: file ?? '',
-    known: file !== null && parts.length === 0 && KNOWN_MEMBERS.has(file),
+    unopened,
+    known: file !== null && parts.length === 0 && (KNOWN_MEMBERS.has(file) || unopened),
   };
 }
 
@@ -1105,7 +1114,7 @@ async function readZip(file, index, context) {
           name: kind,
           compressed: entry.compressedSize,
           uncompressed: entry.uncompressedSize,
-          opened: !UNOPENED_MEMBERS.has(kind),
+          opened: !shape.unopened,
         });
       } else {
         const known = report.patterns.get(kind) ?? { count: 0, uncompressed: 0 };
@@ -1116,7 +1125,7 @@ async function readZip(file, index, context) {
       const json =
         !shape.isDir &&
         !shape.unsafe &&
-        !UNOPENED_MEMBERS.has(shape.file) &&
+        !shape.unopened &&
         shape.file.toLowerCase().endsWith('.json');
       if (!json) continue;
       if (entry.isEncrypted() || (entry.compressionMethod !== 0 && entry.compressionMethod !== 8)) {

@@ -417,6 +417,33 @@ describe('claude-export-shapes', () => {
     ]);
   });
 
+  it('never opens users.json under another letter case', async () => {
+    const dir = scratch();
+    const secret = JSON.stringify({ full_name: M.userName, email_address: M.email });
+    const file = await writeZip(join(dir, 'case.zip'), [
+      ['Users.json', secret],
+      ['users.JSON', secret],
+      ['projects/USERS.json', secret],
+      ['conversations.json', '[]'],
+    ]);
+    const opened: string[] = [];
+    const report: Report = await describeExport([file], {
+      openEntry(zip: unknown, entry: { fileName: Buffer }) {
+        opened.push(entry.fileName.toString('utf8'));
+        return openEntryStream(zip, entry);
+      },
+    });
+    expect(opened).toEqual(['conversations.json']);
+    const members = report.zips[0]!.members;
+    expect(members.filter((member) => member.name === 'users.json')).toHaveLength(2);
+    for (const member of members.filter((entry) => entry.name === 'users.json')) {
+      expect(member.opened).toBe(false);
+    }
+    const output = formatReport(report) + JSON.stringify(report);
+    expect(output).not.toContain(M.userName);
+    expect(output).not.toContain(M.email);
+  });
+
   it('holds no more than one 64 KiB piece of a 5 MiB string', async () => {
     const { file } = await mainZip();
     let most = 0;

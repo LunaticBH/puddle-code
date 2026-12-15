@@ -92,6 +92,15 @@ Runs on 2026-12-15 at the tip this package started from, `ba42fb0b`, with this p
 - Windows 11 x64: `pnpm typecheck` and `pnpm lint` pass (the daemon gate list now holds 467 files). `claude-export-shapes.test.ts` with `transcript-shapes.test.ts`: 2 files, 24 passed and 3 skipped (the precedent's POSIX-only cases), 5.0 s.
 - Linux (WSL Ubuntu 24.04): typecheck and lint pass. The same two files: 27 passed, 1.9 s.
 
+### M1 review fixes (2026-12-15)
+
+One finding, accepted. The never-open rule for `users.json` compared the name exactly, while the JSON check lower-cased the extension. So `Users.json` or `users.JSON` in a re-zipped copy was inflated and walked, and listed as `<name>.json`. No value reached the output, but D16 says the file is never opened. The rule now compares the name in lower case. A root-level variant is listed as `users.json` with its sizes and never opened, and a nested one is listed by its pattern and never opened.
+
+A new test puts `Users.json`, `users.JSON` and `projects/USERS.json` in one ZIP with an injected entry opener. Before the fix it recorded all three as opened. After it, only `conversations.json` is opened, both root variants are listed as `users.json` not opened, and the name and email markers appear in neither output.
+
+- Windows 11 x64: `pnpm typecheck` and `pnpm lint` pass. `claude-export-shapes.test.ts` with `transcript-shapes.test.ts`: 2 files, 25 passed and 3 skipped (the precedent's POSIX-only cases).
+- Linux (WSL Ubuntu 24.04): typecheck and lint pass. The same two files: 28 passed, 1.9 s.
+
 ## Not tested
 
 - The script has never run on a real Claude app export. Its fixed lists (member names, fields, senders, block types, tool names, artifact commands, `<antArtifact` attributes and types, hosts and path words) are guesses from community parsers or plain guesses, as each list's comment says.
