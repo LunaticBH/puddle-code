@@ -9,6 +9,7 @@ import {
   type MouseEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { artifactLinksIn, type ArtifactLink } from '@puddle/shared';
 // KaTeX's glyph layout. Without it maths shows as its unstyled MathML fallback.
 import 'katex/dist/katex.min.css';
 import { currentTheme, onThemeChange } from '../../lib/appearance/theme';
@@ -17,7 +18,6 @@ import { renderMermaidDiagrams } from '../editor/previews/markdown/markdown-merm
 import { sanitizeMarkdownHtml } from '../editor/previews/markdown/sanitize';
 import { CodeBlock, takeCodeBlocks, type CodeBlockSlot } from './CodeBlock';
 import { ArtifactCard } from './ArtifactCard';
-import { artifactLinksIn, type ArtifactLink } from './artifact-links';
 import { InlineHtml } from './InlineHtml';
 import { inlinePreviewKind } from './inline-preview';
 

@@ -13,6 +13,7 @@ export * from './api/config.js';
 export * from './api/fs.js';
 export * from './api/connection/host.js';
 export * from './api/profiles.js';
+export * from './api/artifacts.js';
 export * from './api/agents/accounts.js';
 export * from './api/agents/agents.js';
 export * from './api/agents/launch-options.js';

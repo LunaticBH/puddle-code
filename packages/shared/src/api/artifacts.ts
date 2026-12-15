@@ -5,6 +5,10 @@
  * of fact R23, unconfirmed against a real Claude Code session. Only https on
  * the exact host `claude.ai`, with no user, password or port, counts. The card
  * opens a canonical address built from the id, never the link as written.
+ *
+ * Shared because the chat's artifact cards and the daemon's archive writer
+ * (memory and history M2) must tell the two shapes apart the same way. Not a
+ * wire shape.
  */
 export interface ArtifactLink {
   kind: 'artifact' | 'code';

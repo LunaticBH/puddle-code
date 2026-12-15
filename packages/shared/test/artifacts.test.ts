@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  ARTIFACT_CARD_LIMIT,
-  artifactLinkOf,
-  artifactLinksIn,
-} from '../../src/features/chat/artifact-links';
+import { ARTIFACT_CARD_LIMIT, artifactLinkOf, artifactLinksIn } from '../src/api/artifacts.js';
 
 const UUID = '0f8e2c3a-5b1d-4e7f-9a6b-2c4d8e0f1a3b';
 
@@ -76,5 +72,14 @@ describe('artifact links (chat-mode C19, fact R23 unconfirmed)', () => {
     expect(links[0]?.id).toBe('a1');
     expect(links[1]?.id).toBe('a0');
     expect(new Set(links.map((link) => link.url)).size).toBe(links.length);
+  });
+});
+
+describe('artifact links in the shared package (memory and history M2)', () => {
+  it('are exported from the package entry point for the web and the daemon', async () => {
+    const entry = await import('../src/index.js');
+    expect(entry.artifactLinkOf).toBe(artifactLinkOf);
+    expect(entry.artifactLinksIn).toBe(artifactLinksIn);
+    expect(entry.ARTIFACT_CARD_LIMIT).toBe(ARTIFACT_CARD_LIMIT);
   });
 });

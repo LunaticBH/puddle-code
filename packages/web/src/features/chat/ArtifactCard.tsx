@@ -1,7 +1,7 @@
 import { AppWindow, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
+import type { ArtifactLink } from '@puddle/shared';
 import { openBrowserLink } from '../ports/forward-link';
-import type { ArtifactLink } from './artifact-links';
 
 /**
  * An artifact on claude.ai that Claude linked to (chat-mode C19, roadmap 3.7),
