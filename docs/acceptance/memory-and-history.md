@@ -10,7 +10,7 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 
 | Package | State | How it was verified | Where |
 | --- | --- | --- | --- |
-| M1 export shape script, early artifact facts and doc skeletons | done. The owner has not run the script on a real export (H1 to H3), and H4 and H8 have not run | unit and subprocess tests on synthetic ZIPs, on Windows and Linux, see Automated coverage | `packages/daemon/scripts/claude-export-shapes.mjs`, this document |
+| M1 export shape script, early artifact facts and doc skeletons | done. The owner has not run the script on a real export (H1 to H3). H4 and H8 ran on a test page on 2026-12-15, see H4 and H8 results | unit and subprocess tests on synthetic ZIPs, on Windows and Linux, see Automated coverage | `packages/daemon/scripts/claude-export-shapes.mjs`, this document |
 | M2 archive Markdown writer | done, not reachable yet (M4 calls it). Unverified against a real export until H1 and H2 run. The two H2 tests wait for the export | unit tests on synthetic conversations, on Windows and Linux, see Automated coverage | `packages/daemon/src/history/archive/`, `packages/daemon/test/helpers/claude-export.ts`, `packages/shared/src/api/artifacts.ts` |
 | M3 history worker and streaming export reader | not built | | |
 | M4 archive store and import service | not built | | |
@@ -25,7 +25,7 @@ The owner's Claude app export is not available yet. Asked on 2026-12-14, the own
 | M12 history grant, route file and agent routes | not built | | |
 | M13 the puddle-history skill | not built | | |
 | M14 installing the skill | not built | | |
-| M15 continue builder | not built, waits for H4 | | |
+| M15 continue builder | not built. H4 no longer blocks it: it ran on a test page on 2026-12-15, see H4 and H8 results | | |
 | M16 continue route and session start | not built | | |
 | M17 continue UI | not built | | |
 | M18 memory view and imported memory | not built | | |
@@ -41,11 +41,11 @@ The ids match section 12 of the roadmap. A fact moves to "confirmed" only with t
 | H1 | not run | none | the owner's export | the script's output: member names per ZIP, key paths of conversations, messages and blocks, empty names, missing uuids, sizes |
 | H2 | not run | none | the owner's export | from the same output: `tool_use` names and the artifact tool's input keys and commands, `<antArtifact` counts, attributes and types, `claude.ai` URL shapes, and any member that lists artifacts |
 | H3 | not run | none | the owner's export | from the same output: whether `memories.json` or another memory member exists, and its key paths |
-| H4 | not run | the account that made the artifact | the owner | whether a file was saved, whether Claude asked before reading, where the file landed, its extension |
+| H4 | confirmed on a test page, Claude Code 2.1.303, auto mode (2026-12-15). Not run on an artifact made in a Claude app chat | the account that made the artifact | H2, for the address of a chat artifact | whether a file was saved, whether Claude asked before reading, where the file landed, its extension |
 | H5 | not run | either | M15 | whether the Read tool returns a 60 KB, 1,500-line Markdown file whole |
 | H6 | not run | either | M13, M14 | whether the skill is listed and used, which rules pre-approve it, which tool runs it on Windows |
 | H7 | not run | either | M16 | whether a launch prompt runs after the trust dialog in a fresh chat folder |
-| H8 | not run | the other account | the owner | what the Artifact tool does with the other account's private artifact |
+| H8 | confirmed on a test page, Claude Code 2.1.303, auto mode (2026-12-15) | the other account | nothing | what the Artifact tool does with the other account's private artifact |
 | H9 | not run | either | M17 (manual step 9) | whether a compacted continue resumes from `progress.md` without rereading parts |
 | H10 | not run | both | M18 | where auto memory lands for a chat project with shared config off and on |
 | H11 | not run | either | M16 (manual step 9) | whether the continue seed's rules stop the write questions and allow `Artifact` |
@@ -76,6 +76,22 @@ H4. In a session signed in to the account that made the artifact, the owner send
 Record only: whether a file was saved (yes or no), whether Claude asked before reading (yes or no), whether the file landed in that folder or elsewhere, and the file's extension. Nothing else. Record `claude --version` beside it.
 
 H8. The same message, in a session signed in to the other account. Record one of: read it anyway, asked for it to be shared, refused with an error. Record `claude --version` beside it.
+
+### H4 and H8 results (2026-12-15)
+
+The check did not run as the steps above say. The owner chose the test app over a plain terminal and had no artifact address to hand. So the agent published a private test page of 792 bytes through the Claude desktop app's artifact connector, and sent the H4 message itself in two Claude Code sessions started through Puddle, one on each of the owner's two accounts. Nothing the owner wrote was involved. Both sessions ran Claude Code 2.1.303 on Haiku 5.5 in auto mode, in a test repository folder both accounts already trusted. The address had the shape `https://claude.ai/artifact/<22 letters and digits>`.
+
+| Fact | Account | Result |
+| --- | --- | --- |
+| H4 | the account that made the page | File saved: yes. Asked before reading: no. Landed in the session's folder. Extension `.html`. The tool line was `Artifact(read <address>)`, which received 792 bytes with 200 OK. `Write` then saved them under a name Claude chose, `artifact-<id>.html`. The saved file was byte for byte the published source |
+| H8 | the other account | Refused with an error. `Artifact(read <address>)` received 0 bytes with 404 Not Found. No file was written, and nothing offered to share the page or to ask for access. Claude's reply said the artifact may be deleted or not shared with the signed-in account. The first attempt did not run at all (`auto mode's check had no usable answer`) and Claude tried once more by itself |
+
+What these results do not cover:
+
+- An artifact made inside a Claude app chat. The test page was published through the artifact connector. Whether a chat artifact has an address of the same shape, or any address, waits for H2.
+- A session outside auto mode. In the default permission mode Claude Code may ask before `Artifact` or `Write`. H11 covers the rules that stop those questions.
+- Claude Code newer than 2.1.303, the version the test app pins.
+- A large artifact, an artifact of several files, and an artifact shared with the other account.
 
 ## Automated coverage
 
