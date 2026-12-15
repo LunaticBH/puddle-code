@@ -15,12 +15,14 @@
  * - `M`, one message, as tagged JSON (`record.ts`).
  * - `H`, the conversation's other fields, written last.
  *
- * Names come from the reader's counter, never from the export. Files are
- * created exclusively and private (0600 on POSIX).
+ * Names come from the reader (a random token for each read and a counter),
+ * never from the export. Files are created exclusively and private (0600 on
+ * POSIX).
  */
 import { open, rm, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BacktickMeasure, Utf8Measure } from '../archive/fences.js';
+import { HistoryError } from '../errors.js';
 import { SPOOLED, type Spool, type SpooledText, type SpoolWriter } from '../archive/model.js';
 
 const KIND_TEXT = 0x54; // T
@@ -35,6 +37,9 @@ const TEXT_RECORD_CHARS = 32 * 1024;
 const READ_AHEAD_BYTES = 64 * 1024;
 /** The largest `M` or `H` record (a held value of 8 MiB, every character escaped). */
 export const RECORD_BYTES = 64 * 1024 * 1024;
+/** Retries of a removal that Windows refused for a moment, and the step between them. */
+const REMOVE_RETRIES = 3;
+const REMOVE_RETRY_MS = 50;
 
 export type RecordKind = 'message' | 'header';
 
@@ -72,10 +77,19 @@ export class SpoolFile implements Spool {
     this.handle = handle;
   }
 
-  /** Creates `name` in `dir`, failing if it exists. `onRemoved` runs once it is deleted. */
+  /**
+   * Creates `name` in `dir`, refusing a name that exists. `onRemoved` runs once it is deleted.
+   * Any failure is `history_import_unreadable` with reason `spool`: a file system message
+   * names a path, so it never crosses the thread.
+   */
   static async create(dir: string, name: string, onRemoved?: () => void): Promise<SpoolFile> {
     const path = join(dir, name);
-    const handle = await open(path, 'wx', 0o600);
+    let handle: FileHandle;
+    try {
+      handle = await open(path, 'wx', 0o600);
+    } catch {
+      throw new HistoryError('history_import_unreadable', { reason: 'spool' });
+    }
     return new SpoolFile(path, handle, onRemoved);
   }
 
@@ -139,17 +153,27 @@ export class SpoolFile implements Spool {
     }
   }
 
-  /** Closes and deletes the file. Safe to call more than once. */
-  async remove(): Promise<void> {
-    if (this.removed) return;
-    this.removed = true;
+  /**
+   * Closes and deletes the file. Never throws, so a cleanup failure never replaces what the
+   * read returns or throws. Resolves to whether the file is gone. One that is not stays this
+   * object's to remove, so a later call tries again. Node retries a Windows `EBUSY` or
+   * `EPERM` (an indexer or a virus scanner holding the file) a few times first.
+   */
+  async remove(): Promise<boolean> {
+    if (this.removed) return true;
     const handle = this.handle;
     this.handle = null;
     this.pending = [];
     this.pendingBytes = 0;
     if (handle) await handle.close().catch(() => {});
-    await rm(this.path, { force: true });
+    try {
+      await rm(this.path, { force: true, maxRetries: REMOVE_RETRIES, retryDelay: REMOVE_RETRY_MS });
+    } catch {
+      return false;
+    }
+    this.removed = true;
     this.onRemoved?.();
+    return true;
   }
 
   /** The messages in order, as the raw JSON text of each `M` record, stopping at the header. */

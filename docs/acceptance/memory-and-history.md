@@ -191,6 +191,25 @@ Loop-delay numbers (lateness past the 5 ms resolution, raw, then the floor taken
 
 The Windows 200 MiB read took 9.5 s when its file ran alone and 20.8 s beside the other files. Both finish in well under a minute on both OSes, so the test uses the roadmap's full 200 MiB.
 
+### M3 review fixes (2026-12-15)
+
+Five findings, all accepted. Four were real defects and one asked for missing tests.
+
+- Spool files were named `s1.spool`, `s2.spool` and so on, created exclusively. A worker terminated mid-read runs no cleanup, so its files stayed, and the next read of the same spool folder failed on the first name with an untyped `EEXIST` that retired the worker. Each read now starts its names with a fresh random token, and leaves files it did not make alone. A spool file that cannot be created is `history_import_unreadable` with reason `spool`, never an untyped failure. Removing what a terminated worker left is the spool folder owner's job (Deviations).
+- Cancellation was polled only before a member and between conversations, so a drain during one large conversation waited for its end, and the 20 s terminate could cut the read and skip its cleanup. It is now also polled before each 64 KiB parsing piece.
+- A thread that retired after an unexpected task failure had no terminate deadline. If the failed task left something that kept it alive, every later request for that profile waited behind it. A retiring reply now arms the drain deadline.
+- One spool file whose removal failed stopped the cleanup of the others and replaced the read's result or its typed error with an untyped one. Removal now never throws, retries a Windows `EBUSY` or `EPERM` through `rm`'s own retries, stays pending after a failure so a later call tries again, and the read reports how many of its files it could not remove (`spoolNotRemoved`).
+- Cancellation at a conversation boundary inside a parse had no test. One now cancels after two kept conversations, in the second part's member.
+
+Failing first. The new worker test saw no deadline armed after a retiring failure ("expected +0 to be 1"). The new spool tests failed with the untyped `EEXIST` and with `rm`'s "Path is a directory" thrown out of the removal and out of the read. The mid-conversation test saw 6,390 string holds after the cancel flag was set, of 6,391 in the whole read, against a bound of a quarter. All pass with the fixes. The boundary cancellation test passed before the fixes as well, as expected: that finding asked for coverage, not a change.
+
+New tests: `worker.test.ts` gains a task that throws while a ref'd timer keeps its thread alive (an injected clock fires the deadline, the queued request runs on a new thread). `reader.test.ts` gains four: stale files of both name forms are left alone and the read succeeds, a spool file replaced by a directory leaves the result intact with `spoolNotRemoved` 1 and the other files removed, a cancel at the boundary after two kept conversations in a second part leaves no spool file and no pending part close, and a cancel inside one 400-message conversation stops within one piece and leaves no spool file. `spool.test.ts` is new: a name that exists is refused with the typed error, and a removal that fails resolves false and succeeds on a later call. It joins the daemon gate list.
+
+Runs on 2026-12-15 at `4e5c888a` with the reader fixes applied:
+
+- Windows 11 x64: `pnpm typecheck`, `pnpm lint` (daemon gate list 475 files) and `pnpm build` pass. `packages/daemon/test/history` (8 files): 92 passed, 15.9 s. Reader, worker and `claude-export-shapes.test.ts`: 57 passed. The 200 MiB read alone took 10.1 s, floor 10.3 ms, during p99 15.3 ms and max 16.6 ms raw, idle before p99 15.0 ms, after 13.5 ms: pass. One host archive build into a separate folder, 12 s: "history worker smoke test passed: puddle history worker ok sqlite 3.53.2".
+- Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. `packages/daemon/test/history` with `claude-export-shapes.test.ts`: 9 files, 106 passed, 16.8 s. The 200 MiB read took 11.4 s, floor 0.1 ms, during p99 0.3 ms and max 22.6 ms, idle before p99 4.5 ms: pass. A 100 ms loop on the calling thread read p99 98.4 ms (fail, as it must), the same loop in the worker 0.8 ms. One host archive build from the cached pinned Node: the same smoke line, and the tarball holds `daemon/history-worker.mjs`.
+
 ## Not tested
 
 - The script has never run on a real Claude app export. Its fixed lists (member names, fields, senders, block types, tool names, artifact commands, `<antArtifact` attributes and types, hosts and path words) are guesses from community parsers or plain guesses, as each list's comment says.
@@ -201,7 +220,9 @@ The Windows 200 MiB read took 9.5 s when its file ran alone and 20.8 s beside th
 - The reader's caps of 8 parts, 2 GiB a part, 8 GiB in all, 100,000 entries, 16 GiB inflated and 250,000 conversations were not reached at full size. Parts and the inflated cap were checked with nine parts and an injected 1,000-byte cap, and the entry cap with an injected cap of 0.
 - A ZIP64 file was read only in the form `yazl` writes (forced ZIP64 records on a small file), not a file over 4 GiB.
 - An encrypted entry or one with a compression method other than stored or deflate is counted as unreadable and was not tested.
-- The worker's 20 s terminate deadline for a thread that ignores a close, and the 250 ms progress coalescing, were not tested with a real wait. Progress was seen only as the first event of a task.
+- The worker's 20 s terminate deadline and the 250 ms progress coalescing were not tested with a real wait. The deadline was tested with an injected clock, for a retiring thread kept alive by a timer. Progress was seen only as the first event of a task.
+- Cancellation inside a conversation was tested in the daemon's thread, not by an `AbortSignal` or a drain reaching the worker during a large read.
+- A Windows removal refused by `EBUSY` or `EPERM` was not reproduced. A removal failure was tested with a directory in the file's place.
 - Memory use was bounded by design and by the hold observer, not measured as the worker's heap. The 256 MiB worker heap limit was not reached by the reader. The out-of-memory path was tested with a 24 MiB limit.
 - The spool holds a copy of every kept conversation until the last part has been read, with spooled strings as UTF-16. Its disk use against storage admission belongs to M4 and M5 and was not measured.
 - The worker was never started by the daemon itself, through `daemon.ts`, maintenance or shutdown. `drain()` and `drainProfile()` were tested only on their own.

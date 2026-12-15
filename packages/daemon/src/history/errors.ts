@@ -26,14 +26,25 @@ export const HISTORY_ERROR_CODES = [
 
 export type HistoryErrorCode = (typeof HISTORY_ERROR_CODES)[number];
 
+/**
+ * Why a worker failed (`crashed`, `exited`, `out_of_memory`), or `spool` when
+ * the reader could not create a spool file.
+ */
+export const HISTORY_ERROR_REASONS = ['crashed', 'exited', 'out_of_memory', 'spool'] as const;
+
+export type HistoryErrorReason = (typeof HISTORY_ERROR_REASONS)[number];
+
 /** Numbers and fixed words that say which part or limit, never data from an export. */
 export interface HistoryErrorDetails {
   /** The ZIP part, counted from 1. */
   part?: number;
   /** Which limit was passed, by its name in `IMPORT_LIMITS`. */
   limit?: string;
-  /** Why a worker failed: `crashed`, `exited` or `out_of_memory`. */
-  reason?: string;
+  reason?: HistoryErrorReason;
+}
+
+export function isHistoryErrorReason(value: unknown): value is HistoryErrorReason {
+  return typeof value === 'string' && (HISTORY_ERROR_REASONS as readonly string[]).includes(value);
 }
 
 export class HistoryError extends Error {

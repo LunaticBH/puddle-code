@@ -466,6 +466,110 @@ describe('export reader', () => {
     expect(readdirSync(spool)).toEqual([]);
   });
 
+  it('reads past spool files an ended earlier read left behind, and leaves them alone', async () => {
+    // A worker terminated mid-read runs no cleanup. Its files belong to the folder's owner.
+    const part = await zipOf({ conversations: [chat(1, 2), chat(2, 1)] });
+    const stale = ['s1.spool', 's2.spool', '0000000000000000-1.spool'];
+    for (const name of stale) writeFileSync(join(spool, name), 'left by an earlier read');
+    const report = await readExport({ parts: [part], spool }, { conversation: async () => {} });
+    expect(report.conversations.offered).toBe(2);
+    expect(readdirSync(spool).sort()).toEqual([...stale].sort());
+    for (const name of stale) {
+      expect(readFileSync(join(spool, name), 'utf8')).toBe('left by an earlier read');
+    }
+  });
+
+  it('keeps the result when a spool file cannot be removed, and still removes the others', async () => {
+    const part = await zipOf({ conversations: [chat(1, 2), chat(2, 1), chat(3, 1)] });
+    let blocked: string | undefined;
+    const report = await readExport(
+      { parts: [part], spool },
+      {
+        conversation: async () => {
+          if (blocked) return;
+          // The first conversation's file, by the counter in its name: a directory in its place
+          // makes its removal fail on every OS.
+          const first = readdirSync(spool).sort(
+            (a, b) => Number(/(\d+)\.spool$/.exec(a)![1]) - Number(/(\d+)\.spool$/.exec(b)![1]),
+          )[0]!;
+          blocked = join(spool, first);
+          rmSync(blocked);
+          mkdirSync(blocked);
+        },
+      },
+    );
+    expect(report.conversations.offered).toBe(3);
+    expect(report.spoolNotRemoved).toBe(1);
+    expect(readdirSync(spool).map((name) => join(spool, name))).toEqual([blocked]);
+  });
+
+  it('stops at a conversation boundary in a later part, with kept conversations and the member open, and leaves nothing behind', async () => {
+    const pendingCloses = () =>
+      process.getActiveResourcesInfo().filter((type) => type === 'FSReqCallback').length;
+    const first = await zipOf({ conversations: [chat(1, 2)] });
+    const second = await zipOf({ conversations: [chat(2, 2), chat(3, 1), chat(4, 1)] });
+    const before = pendingCloses();
+    let offered = 0;
+    // Two kept conversations: the first part's and the second part's first. Each is checked at
+    // the boundary after it, so the read stops there, inside the second part's member.
+    const cancelled = await rejection(
+      readExport(
+        { parts: [first, second], spool, cancelled: () => readdirSync(spool).length >= 2 },
+        {
+          conversation: async () => {
+            offered++;
+          },
+        },
+      ),
+    );
+    expect(cancelled.code).toBe('history_import_cancelled');
+    expect(offered).toBe(0);
+    expect(readdirSync(spool)).toEqual([]);
+    expect(pendingCloses()).toBe(before);
+  });
+
+  it('stops inside one large conversation, not only after it, and leaves nothing behind', async () => {
+    // About 2 MiB of messages in one conversation: many parsing pieces.
+    const piece = 'x'.repeat(5_000);
+    const large = await zipOf({
+      conversations: [
+        conversation({
+          uuid: uuidFor(1),
+          chat_messages: Array.from({ length: 400 }, (_, i) =>
+            human(i, [textBlock(`${i} ${piece}`)]),
+          ),
+        }),
+      ],
+    });
+    let total = 0;
+    await readExport(
+      { parts: [large], spool, hold: () => total++ },
+      { conversation: async () => {} },
+    );
+    expect(total).toBeGreaterThan(1_000);
+
+    let holds = 0;
+    let flagged = -1;
+    const cancelled = await rejection(
+      readExport(
+        {
+          parts: [large],
+          spool,
+          hold: () => {
+            holds++;
+            if (flagged < 0) flagged = holds;
+          },
+          cancelled: () => flagged >= 0,
+        },
+        { conversation: async () => {} },
+      ),
+    );
+    expect(cancelled.code).toBe('history_import_cancelled');
+    // Within the parsing piece the flag was set in, never the rest of the conversation.
+    expect(holds - flagged).toBeLessThan(total / 4);
+    expect(readdirSync(spool)).toEqual([]);
+  });
+
   it('has closed every part when it returns, after success, a refusal and a failure', async () => {
     // In this thread, so a close still pending when the read resolves shows as an fs request.
     const pendingCloses = () =>

@@ -85,6 +85,8 @@ export const importReadReportSchema = z
     memories: z.object({ offered: count, skipped: count }).strict(),
     /** Bytes inflated from every member read. */
     inflatedBytes: count,
+    /** Spool files this read made and could not remove. The spool folder's owner removes them. */
+    spoolNotRemoved: count,
   })
   .strict();
 
@@ -104,6 +106,7 @@ export function emptyReport(): ImportReadReport {
     projects: { offered: 0, skipped: 0 },
     memories: { offered: 0, skipped: 0 },
     inflatedBytes: 0,
+    spoolNotRemoved: 0,
   };
 }
 

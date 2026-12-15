@@ -8,7 +8,12 @@
  */
 import { deserialize, serialize } from 'node:v8';
 import { z } from 'zod';
-import { HISTORY_ERROR_CODES, HistoryError } from '../errors.js';
+import {
+  HISTORY_ERROR_CODES,
+  HISTORY_ERROR_REASONS,
+  HistoryError,
+  isHistoryErrorReason,
+} from '../errors.js';
 
 export const HISTORY_WORKER_PROTOCOL = 1;
 
@@ -30,7 +35,7 @@ const errorSchema = z
       .string()
       .regex(/^[a-zA-Z]{1,40}$/)
       .optional(),
-    reason: z.enum(['crashed', 'exited', 'out_of_memory']).optional(),
+    reason: z.enum(HISTORY_ERROR_REASONS).optional(),
   })
   .strict();
 
@@ -111,8 +116,6 @@ export function wireError(error: HistoryError): WireError {
     out.limit = error.details.limit;
   }
   const reason = error.details.reason;
-  if (reason === 'crashed' || reason === 'exited' || reason === 'out_of_memory') {
-    out.reason = reason;
-  }
+  if (isHistoryErrorReason(reason)) out.reason = reason;
   return out;
 }

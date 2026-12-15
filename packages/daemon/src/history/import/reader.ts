@@ -19,9 +19,11 @@
  *   part-way keeps everything complete before the fault. Caps stop the read
  *   with `history_import_too_large`.
  * - Every spool file is removed once the caller is done with its item, and all
- *   that remain are removed when the read ends, fails or is cancelled.
+ *   that remain are removed when the read ends, fails or is cancelled. A file
+ *   that cannot be removed is counted in the report, never thrown.
  * - The report holds counts and reasons only (`report.ts`).
  */
+import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import type { Readable } from 'node:stream';
 import * as core from 'stream-json/core/parser.js';
@@ -67,7 +69,10 @@ export interface ReadExportOptions {
   spool: string;
   /** Lower caps, for tests. */
   limits?: Partial<ImportLimits>;
-  /** Polled at conversation and member boundaries. True stops the read with `history_import_cancelled`. */
+  /**
+   * Polled before each member, at each conversation boundary and before each parsing piece
+   * (64 KiB) inside a member. True stops the read with `history_import_cancelled`.
+   */
   cancelled?: () => boolean;
   /** Opens an entry's stream. Tests inject one to see what is opened. */
   openEntry?: EntryOpener;
@@ -114,10 +119,11 @@ export async function readExport(
   try {
     for (let i = 0; i < options.parts.length; i++) await read.part(options.parts[i]!, i + 1);
     await read.offer();
-    return read.report;
   } finally {
-    await read.removeAll();
+    // Never throws: a cleanup failure never replaces the read's result or its error.
+    read.report.spoolNotRemoved = await read.removeAll();
   }
+  return read.report;
 }
 
 function checkSpool(path: string): void {
@@ -134,6 +140,12 @@ class ExportRead {
   readonly report = emptyReport();
   private readonly kept = new Map<string, Kept>();
   private readonly files = new Set<SpoolFile>();
+  /**
+   * Starts every spool name of this read. A worker that was terminated mid-read ran no
+   * cleanup, so files of an earlier read may still be in the folder: a fresh token keeps this
+   * read from colliding with them, and they stay for the folder's owner to remove.
+   */
+  private readonly token = randomBytes(8).toString('hex');
   private counter = 0;
   private inflated = 0;
 
@@ -202,8 +214,11 @@ class ExportRead {
     }
   }
 
-  async removeAll(): Promise<void> {
-    for (const file of [...this.files]) await file.remove();
+  /** Tries every file still held, and resolves to how many could not be removed. */
+  async removeAll(): Promise<number> {
+    let left = 0;
+    for (const file of [...this.files]) if (!(await file.remove())) left++;
+    return left;
   }
 
   private async member(
@@ -255,6 +270,9 @@ class ExportRead {
           throw new HistoryError('history_import_too_large', { part, limit: 'uncompressedBytes' });
         }
         for (let at = 0; at < buffer.length && ended === 'complete'; at += PARSE_PIECE_BYTES) {
+          // Also inside a conversation: one of hundreds of megabytes takes seconds, and a drain
+          // must not wait for its end. Every file is removed on the way out.
+          this.checkCancelled();
           const piece = buffer.subarray(at, Math.min(buffer.length, at + PARSE_PIECE_BYTES));
           const text = decoder.decode(piece, { stream: true });
           ended = await this.guard(() => feed(text));
@@ -416,8 +434,10 @@ class ExportRead {
 
   private async newFile(): Promise<SpoolFile> {
     this.counter++;
-    const file = await SpoolFile.create(this.options.spool, `s${this.counter}.spool`, () =>
-      this.files.delete(file),
+    const file = await SpoolFile.create(
+      this.options.spool,
+      `${this.token}-${this.counter}.spool`,
+      () => this.files.delete(file),
     );
     this.files.add(file);
     return file;
