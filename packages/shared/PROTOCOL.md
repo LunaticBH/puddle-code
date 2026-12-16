@@ -89,12 +89,17 @@ archive is 404 `not_found`. Messages are fixed sentences, never a title, text or
   account ids and continued projects were lost. 400 `invalid_query` or `invalid_range` (a cursor
   this archive never gave), 409 `history_archive_newer`, 503 `history_busy` when the worker stays
   busy for two seconds.
-- `GET .../archive/:uuid?from=&limit=` answers the chat's header (front matter and artifact
-  table, at most 1000 entries) and up to 100 messages from message `from`, at most 256 KiB. Each
-  message is typed parts: `prose`, `thinking`, `tool-call`, `tool-result`, `attachment` and
-  `unknown`, each with its file `offset` and `length` and the bytes `shown`. A fenced part over
-  64 KiB is cut at a character boundary. 503 `history_archive_changed` when the file changed
-  while read, `history_busy` as above.
+- `GET .../archive/:uuid?from=&before=&part=&limit=` answers the chat's header (front matter
+  and artifact table, at most 1000 entries) and up to 100 messages, at most 256 KiB: forward from
+  message `from`, or backward ending at message `before - 1` (a number past the end is the end),
+  so paging back from a page's `first` meets every message once. `from` and `before` are
+  exclusive. Each message is typed parts: `prose`, `thinking`, `tool-call`, `tool-result`,
+  `attachment` and `unknown`, each with its file `offset` and `length` and the bytes `shown`, and
+  `first_part`, the index of its first listed part. A fenced part over 64 KiB is cut at a
+  character boundary. A message lists at most 1000 parts, and one sent alone lists parts until
+  one spends the page. Then `rest` {offset, length, part} names the next part, and
+  `?from=<n>&part=<part>` answers that message alone from there (`part` needs `from`). 503
+  `history_archive_changed` when the file changed while read, `history_busy` as above.
 - `GET .../archive/:uuid/block?offset=&length=` answers at most 256 KiB of raw bytes as
   `application/octet-stream`, only inside one part (a fence's content or a prose run), checked
   against the file. The client joins ranges before decoding. 400 `invalid_range` otherwise.

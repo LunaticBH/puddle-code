@@ -3146,10 +3146,14 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # case-insensitive plain substring of the title, matched here. A missing manifest is rebuilt and a
                                              # corrupt one kept beside, `rebuilt` naming what was lost. 409 history_archive_newer, 400
                                              # invalid_range for a foreign cursor, 503 history_busy after two seconds behind an import.
-           GET  /api/profiles/:id/history/archive/:uuid?from=&limit= # 28.78, local/SSH: {chat (header), total, first, last, messages}. At most
-                                             # 100 messages and 256 KiB, each typed parts (prose, thinking, tool-call, tool-result, attachment,
-                                             # unknown) with offset, length and shown. Fences over 64 KiB are cut. Found at the .offsets records,
-                                             # each checked against its marker. Stale offsets are rebuilt in the worker. 400 invalid_chat, 404.
+           GET  /api/profiles/:id/history/archive/:uuid?from=&before=&part=&limit= # 28.78, local/SSH: {chat (header), total, first, last,
+                                             # messages}. At most 100 messages and 256 KiB, forward from `from` or backward ending at `before - 1`
+                                             # (exclusive). Each message is typed parts (prose, thinking, tool-call, tool-result, attachment,
+                                             # unknown) with offset, length and shown, and its `first_part` index. Fences over 64 KiB are cut. At
+                                             # most 1000 parts, and a message sent alone stops at the part that spends the page: `rest`
+                                             # {offset, length, part} names the next part, read with `from=<n>&part=<part>`. Found at the .offsets
+                                             # records, each checked against its marker. Stale offsets are rebuilt in the worker. 400
+                                             # invalid_chat or invalid_query, 404.
            GET  /api/profiles/:id/history/archive/:uuid/block?offset=&length= # 28.78, local/SSH: at most 256 KiB of raw bytes inside one part,
                                              # application/octet-stream, as a download with nosniff. 400 invalid_range otherwise.
            GET  /api/profiles/:id/history/archive/:uuid/artifacts/:n # 28.78, local/SSH: recovered artifact n as text/plain, at most 16 MiB

@@ -50,8 +50,22 @@ describe('history archive schemas (28.78)', () => {
       from: 4200,
       limit: 100,
     });
-    for (const bad of [{ from: '0' }, { from: '-1' }, { limit: '101' }])
-      expect(historyArchivePageQuerySchema.safeParse(bad).success).toBe(false);
+    expect(historyArchivePageQuerySchema.parse({ before: '4200' })).toEqual({ before: 4200 });
+    expect(historyArchivePageQuerySchema.parse({ from: '7', part: '1000' })).toEqual({
+      from: 7,
+      part: 1000,
+    });
+    for (const bad of [
+      { from: '0' },
+      { from: '-1' },
+      { limit: '101' },
+      { before: '0' },
+      { from: '3', before: '9' },
+      { part: '2' },
+      { before: '9', part: '2' },
+      { from: '3', part: '-1' },
+    ])
+      expect(historyArchivePageQuerySchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     expect(historyArchiveBlockQuerySchema.parse({ offset: '0', length: '262144' })).toEqual({
       offset: 0,
       length: HISTORY_ARCHIVE_LIMITS.rangeBytes,
@@ -129,6 +143,7 @@ describe('history archive schemas (28.78)', () => {
           sender: 'human',
           time: null,
           uuid: null,
+          first_part: 0,
           parts: [
             {
               type: 'tool-result',
@@ -139,11 +154,14 @@ describe('history archive schemas (28.78)', () => {
               shown: 1,
             },
           ],
-          rest: null,
+          rest: { offset: 70_100, length: 900, part: 1 },
         },
       ],
     };
     expect(historyArchivePageSchema.parse(page)).toEqual(page);
+    const noPart = structuredClone(page);
+    delete (noPart.messages[0]!.rest as { part?: number }).part;
+    expect(historyArchivePageSchema.safeParse(noPart).success).toBe(false);
     const badPart = structuredClone(page);
     (badPart.messages[0]!.parts[0] as { type: string }).type = 'script';
     expect(historyArchivePageSchema.safeParse(badPart).success).toBe(false);

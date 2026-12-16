@@ -24,7 +24,7 @@ import type { HistoryTaskContract } from '../worker/contract.js';
 import { realHistoryClock, type HistoryClock } from '../worker/host.js';
 import type { HistoryWorkers } from '../worker/pool.js';
 import { archiveListContract, archiveOffsetsContract } from '../worker/tasks/contracts.js';
-import { readBlock, readPage, type ArchiveReadDeps } from './reader.js';
+import { readBlock, readPage, type ArchiveReadDeps, type PageQuery } from './reader.js';
 import {
   listArtifactFolder,
   openArchiveText,
@@ -130,11 +130,7 @@ export class HistoryArchive {
     return parsed.data;
   }
 
-  page(
-    profile: string,
-    uuid: string,
-    query: { from?: number; limit?: number },
-  ): Promise<HistoryArchivePage> {
+  page(profile: string, uuid: string, query: PageQuery): Promise<HistoryArchivePage> {
     return readPage(this.readDeps(profile), uuid, query);
   }
 

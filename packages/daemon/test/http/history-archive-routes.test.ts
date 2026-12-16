@@ -339,6 +339,17 @@ describe('a chat, its blocks and artifacts', () => {
     // Paging queries out of range.
     expect((await r.get(`/archive/${UUID}?from=0`)).status).toBe(400);
     expect((await r.get(`/archive/${UUID}?limit=101`)).status).toBe(400);
+    for (const bad of ['from=1&before=2', 'part=1', 'before=2&part=0', 'before=0'])
+      expect((await r.get(`/archive/${UUID}?${bad}`)).status, bad).toBe(400);
+    // Backward from the end, and one message's parts from an index.
+    const back = historyArchivePageSchema.parse(
+      await (await r.get(`/archive/${UUID}?before=3`)).json(),
+    );
+    expect(back).toMatchObject({ first: 1, last: 2 });
+    const parts = historyArchivePageSchema.parse(
+      await (await r.get(`/archive/${UUID}?from=2&part=1`)).json(),
+    );
+    expect(parts.messages[0]!.first_part).toBe(1);
   });
 
   it('serves a <script> artifact as a plain-text download a browser never runs', async () => {

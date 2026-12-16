@@ -14,8 +14,10 @@
  * - A page holds at most `pageMessages` messages and `pageBytes` of text. A
  *   fenced block shows at most `blockPreviewBytes`. A message that does not
  *   fit a page holding others starts the next page, and one that does not
- *   fit an empty page is sent alone with its parts cut to what is left.
- *   Every part says its offset, length and the bytes it shows.
+ *   fit an empty page is sent alone: its parts are listed until one spends
+ *   the page, and `rest` names the next part, which `part` continues from.
+ *   Every part says its offset, length and the bytes it shows. A page reads
+ *   forward from `from` or backward before `before`, under the same caps.
  * - `readBlock` serves a byte range only when it lies inside one part of the
  *   message holding it, checked from the file by `partHolding`, which reads
  *   from the message's marker only as far as the range's end proves it.
@@ -30,7 +32,13 @@ import type { HistoryPaths } from '../paths.js';
 import type { MessageOffset } from './format.js';
 import { HEADER_BYTES, parseChatHeader } from './header.js';
 import { readOffsetsFrom, type OffsetsRead } from './offsets.js';
-import { layoutMessage, partHolding, partText, type MessageLayout } from './parts.js';
+import {
+  layoutMessage,
+  partHolding,
+  partText,
+  type MessageLayout,
+  type PartSpan,
+} from './parts.js';
 import { withArchiveText, type ArchiveTextFile, type TextReaderOptions } from './text-reader.js';
 
 /** What a part and a message cost a page beyond their text, for their other fields. */
@@ -103,6 +111,11 @@ async function header(file: ArchiveTextFile, uuid: string, firstOffset: number) 
   return parsed;
 }
 
+/** What a part may show at most in a page: a fenced block its preview, prose all of it. */
+function capOf(span: PartSpan): number {
+  return span.type === 'prose' ? Infinity : HISTORY_ARCHIVE_LIMITS.blockPreviewBytes;
+}
+
 async function messageOf(
   file: ArchiveTextFile,
   layout: MessageLayout,
@@ -111,8 +124,7 @@ async function messageOf(
   budget.remaining -= MESSAGE_OVERHEAD_BYTES;
   const parts = [];
   for (const span of layout.parts) {
-    const cap = span.type === 'prose' ? Infinity : HISTORY_ARCHIVE_LIMITS.blockPreviewBytes;
-    const allowance = Math.max(0, Math.min(cap, budget.remaining - PART_OVERHEAD_BYTES));
+    const allowance = Math.max(0, Math.min(capOf(span), budget.remaining - PART_OVERHEAD_BYTES));
     const { text, shown } = await partText(file, span, allowance);
     budget.remaining -= PART_OVERHEAD_BYTES + shown;
     parts.push({ ...span, text, shown });
@@ -122,51 +134,96 @@ async function messageOf(
     sender: layout.sender,
     time: layout.time,
     uuid: layout.uuid,
+    first_part: layout.firstPart,
     parts,
     rest: layout.rest,
   };
 }
 
-/** What a message costs a page holding others: every part shown up to its cap. */
-function fullCost(layout: MessageLayout): number {
-  let cost = MESSAGE_OVERHEAD_BYTES;
-  for (const span of layout.parts) {
-    const cap = span.type === 'prose' ? Infinity : HISTORY_ARCHIVE_LIMITS.blockPreviewBytes;
-    cost += PART_OVERHEAD_BYTES + Math.min(span.length, cap);
-  }
-  return cost;
+/**
+ * Message `record` for a page with `budget` left, or `'full'` when it does not
+ * fit beside the messages the page already holds. A message on a page of its
+ * own always fits: its listing stops at the part that spends the page, and
+ * `rest` says where the next part starts, so a long message is never read to
+ * its end for one page.
+ */
+async function take(
+  file: ArchiveTextFile,
+  record: MessageOffset,
+  budget: { remaining: number },
+  alone: boolean,
+  skip = 0,
+): Promise<HistoryArchiveMessage | 'full' | Stale> {
+  // A message whose bytes pass what is left never fits beside others: it starts the next page.
+  if (!alone && record.length + MESSAGE_OVERHEAD_BYTES > budget.remaining) return 'full';
+  let left = budget.remaining - MESSAGE_OVERHEAD_BYTES;
+  let overflow = false;
+  const layout = await layoutMessage(file, record, {
+    skip,
+    full: (span) => {
+      left -= PART_OVERHEAD_BYTES + Math.min(span.length, capOf(span));
+      if (left < 0) overflow = true;
+      return left <= PART_OVERHEAD_BYTES;
+    },
+  });
+  if (!layout) return STALE;
+  if (!alone && (overflow || layout.restCause === 'full')) return 'full';
+  return messageOf(file, layout, budget);
 }
 
-/** The chat's header and the page of messages from `from`. */
+/** Which messages a page holds: forward from `from`, backward before `before`, or one message's parts. */
+export interface PageQuery {
+  from?: number;
+  before?: number;
+  part?: number;
+  limit?: number;
+}
+
+/**
+ * The chat's header and one page of messages: forward from `from` (1 when
+ * neither is given), or backward from `before - 1` under the same caps, so a
+ * client paging back from a page's `first` meets every message once. With
+ * `part`, message `from` alone, listed from that part.
+ */
 export function readPage(
   deps: ArchiveReadDeps,
   uuid: string,
-  query: { from?: number; limit?: number },
+  query: PageQuery,
 ): Promise<HistoryArchivePage> {
-  const from = query.from ?? 1;
   const limit = Math.min(
     query.limit ?? HISTORY_ARCHIVE_LIMITS.pageMessages,
     HISTORY_ARCHIVE_LIMITS.pageMessages,
   );
+  const backward = query.before !== undefined && query.from === undefined;
+  const skip = query.part !== undefined && !backward ? query.part : null;
   return withFreshOffsets(deps, uuid, () =>
     withArchiveText(deps.paths, { kind: 'chat', uuid }, deps.text ?? {}, async (file) => {
-      const reads = await withOffsets(deps, uuid, file.size, async (read) => [
-        await read({ from: 1, to: 1 }),
-        await read({ from, to: from + limit - 1 }),
-      ]);
+      const reads = await withOffsets(deps, uuid, file.size, async (read) => {
+        const first = await read({ from: 1, to: 1 });
+        if (first.state !== 'ok') return [first, first];
+        let range: { from: number; to: number };
+        if (backward) {
+          const before = Math.min(query.before!, first.total + 1);
+          range = { from: Math.max(1, before - limit), to: before - 1 };
+        } else {
+          const from = query.from ?? 1;
+          range = { from, to: skip === null ? from + limit - 1 : from };
+        }
+        return [first, await read(range)];
+      });
       if (reads === STALE || reads.some((read) => read.state !== 'ok')) return STALE;
       const [first, page] = reads as [OffsetsOk, OffsetsOk];
       const chat = await header(file, uuid, first.messages[0]?.offset ?? file.size);
       const budget = { remaining: HISTORY_ARCHIVE_LIMITS.pageBytes };
       const messages: HistoryArchiveMessage[] = [];
-      for (const record of page.messages) {
-        // A message whose bytes pass what is left never fits beside others: it starts the next page.
-        if (messages.length > 0 && record.length + MESSAGE_OVERHEAD_BYTES > budget.remaining) break;
-        const layout = await layoutMessage(file, record);
-        if (!layout) return STALE;
-        if (messages.length > 0 && fullCost(layout) > budget.remaining) break;
-        messages.push(await messageOf(file, layout, budget));
+      const records = backward ? [...page.messages].reverse() : page.messages;
+      for (const record of records) {
+        const message = await take(file, record, budget, messages.length === 0, skip ?? 0);
+        if (message === STALE) return STALE;
+        if (message === 'full') break;
+        messages.push(message);
       }
+      if (backward) messages.reverse();
       return {
         chat,
         total: page.total,

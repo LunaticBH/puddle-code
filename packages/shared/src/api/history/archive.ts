@@ -136,13 +136,29 @@ export const historyArchiveListResponseSchema = z
   .strict();
 export type HistoryArchiveListResponse = z.infer<typeof historyArchiveListResponseSchema>;
 
+/**
+ * Which messages a page holds. `from` reads forward from a message number
+ * (past the end gives an empty page). `before` reads backward: the messages
+ * just before number `before`, ending at `before - 1`, so paging back from a
+ * page's `first` covers every message once. A number past the end is the end.
+ * `part`, with `from` only, continues message `from`'s parts from that part
+ * index (a `rest.part` a page gave): the page then holds that message alone.
+ * Without either, a page reads forward from 1.
+ */
 export const historyArchivePageQuerySchema = z
   .object({
-    /** The first message number to read, from 1. Past the end gives an empty page. */
     from: decimal(1, 999_999_999).optional(),
+    before: decimal(1, 999_999_999).optional(),
+    part: decimal(0, 999_999_999).optional(),
     limit: decimal(1, HISTORY_ARCHIVE_LIMITS.pageMessages).optional(),
   })
-  .strict();
+  .strict()
+  .refine((query) => query.from === undefined || query.before === undefined, {
+    message: 'from and before are exclusive',
+  })
+  .refine((query) => query.part === undefined || query.from !== undefined, {
+    message: 'part needs from',
+  });
 
 export const HISTORY_ARCHIVE_PART_TYPES = [
   'prose',
@@ -175,7 +191,14 @@ export const historyArchivePartSchema = z
   .strict();
 export type HistoryArchivePart = z.infer<typeof historyArchivePartSchema>;
 
-export const historyArchiveRangeSchema = z.object({ offset: position, length: count }).strict();
+/**
+ * The parts a page left unlisted: the index of the first of them, to ask for
+ * with `?from=<number>&part=<part>`, and the bytes from its start to the
+ * message's end.
+ */
+export const historyArchiveRestSchema = z
+  .object({ offset: position, length: count, part: count })
+  .strict();
 
 export const historyArchiveMessageSchema = z
   .object({
@@ -183,9 +206,15 @@ export const historyArchiveMessageSchema = z
     sender: z.string().nullable(),
     time: z.string().nullable(),
     uuid: historyArchiveUuidSchema.nullable(),
+    /** The index of the first listed part: 0, or the `part` the page was asked from. */
+    first_part: count,
     parts: z.array(historyArchivePartSchema).max(HISTORY_ARCHIVE_LIMITS.parts),
-    /** Bytes of a message with more than `parts` parts, left unlisted. Null when every part is listed. */
-    rest: historyArchiveRangeSchema.nullable(),
+    /**
+     * Set when the message has more parts than the page lists: past the
+     * `parts` cap, or past what a page sent alone can hold. Null when every
+     * part from `first_part` on is listed.
+     */
+    rest: historyArchiveRestSchema.nullable(),
   })
   .strict();
 export type HistoryArchiveMessage = z.infer<typeof historyArchiveMessageSchema>;

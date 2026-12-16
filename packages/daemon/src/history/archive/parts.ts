@@ -16,9 +16,12 @@
  *   read back as one part. Prose keeps the archive's one escape in the file,
  *   and `unescapeProse` removes it from the text a page shows.
  *
- * A layout reads the whole message, in calls of at most `TEXT_CALL_BYTES`,
- * and lists at most `HISTORY_ARCHIVE_LIMITS.parts` parts: the bytes of the
- * rest are reported as one range.
+ * A layout reads the message from its marker, in calls of at most
+ * `TEXT_CALL_BYTES`. It passes over the first `skip` parts unlisted and lists
+ * parts until `HISTORY_ARCHIVE_LIMITS.parts` are listed or the caller's
+ * `full` says the page is spent. It stops reading where the next part starts
+ * and reports that part's index and the bytes from there as `rest`, so the
+ * listing can go on from it.
  */
 import { HISTORY_ARCHIVE_LIMITS, type HistoryArchivePartType } from '@puddle/shared';
 import { ArchiveLines, unescapeProse, type ArchiveLine, type FenceInfo } from './fences.js';
@@ -32,24 +35,46 @@ export interface PartSpan {
   length: number;
 }
 
+/** Where a listing stopped: the next part's index and the bytes from its start. */
+export interface LayoutRest {
+  offset: number;
+  length: number;
+  part: number;
+}
+
 export interface MessageLayout {
   number: number;
   sender: string | null;
   time: string | null;
   uuid: string | null;
+  /** The index of the first listed part. */
+  firstPart: number;
   parts: PartSpan[];
-  /** The bytes of parts past the listing cap, else null. */
-  rest: { offset: number; length: number } | null;
+  /** The parts left unlisted, else null. */
+  rest: LayoutRest | null;
+  /** Why the listing stopped early: the part cap or the caller's `full`. */
+  restCause: 'cap' | 'full' | null;
+}
+
+export interface LayoutOptions {
+  /** Parts passed over before the listing starts. */
+  skip?: number;
+  maxParts?: number;
+  /** Called after each listed part. True ends the listing there. */
+  full?: (span: PartSpan) => boolean;
 }
 
 class Layout {
   readonly parts: PartSpan[] = [];
-  rest: { offset: number; length: number } | null = null;
+  rest: LayoutRest | null = null;
+  closed: 'cap' | 'full' | null = null;
   stale = false;
   sender: string | null = null;
   time: string | null = null;
   uuid: string | null = null;
   private index = 0;
+  /** Parts met so far, listed or passed over. */
+  private count = 0;
   private proseStart: number | null = null;
   private proseEnd = 0;
   private fence: { info: FenceInfo; contentStart: number } | null = null;
@@ -57,7 +82,9 @@ class Layout {
 
   constructor(
     private readonly record: MessageOffset,
+    private readonly skip: number,
     private readonly maxParts: number,
+    private readonly full: ((span: PartSpan) => boolean) | undefined,
   ) {}
 
   get done(): boolean {
@@ -91,16 +118,15 @@ class Layout {
     if (index === 1 && line.kind === 'text' && line.head?.startsWith('### ')) return;
     if (line.kind === 'text') {
       if (line.contentEnd > line.start) {
-        if (this.proseStart === null) this.proseStart = line.start;
+        if (this.proseStart === null) {
+          if (this.startsRest(line.start)) return;
+          this.proseStart = line.start;
+        }
         this.proseEnd = line.contentEnd;
       }
     } else if (line.kind === 'opener') {
       this.flushProse();
-      if (this.done) return;
-      if (this.parts.length >= this.maxParts) {
-        this.rest = { offset: line.start, length: this.messageEnd - line.start };
-        return;
-      }
+      if (this.done || this.startsRest(line.start)) return;
       this.fence = { info: line.info, contentStart: line.end };
     } else if (line.kind === 'closer' && this.fence) {
       const start = this.fence.contentStart;
@@ -119,21 +145,32 @@ class Layout {
     }
   }
 
+  /** A part starting at `start` after the listing closed: the rest begins there. */
+  private startsRest(start: number): boolean {
+    if (this.closed === null) return false;
+    this.rest = { offset: start, length: this.messageEnd - start, part: this.count };
+    return true;
+  }
+
+  private emit(span: PartSpan): void {
+    const index = this.count++;
+    if (index < this.skip) return;
+    this.parts.push(span);
+    if (this.parts.length >= this.maxParts) this.closed = 'cap';
+    else if (this.full?.(span)) this.closed = 'full';
+  }
+
   private pushFence(offset: number, length: number): void {
     const info = this.fence!.info;
     this.fence = null;
-    this.parts.push({ type: info.kind, name: info.name, offset, length });
+    this.emit({ type: info.kind, name: info.name, offset, length });
   }
 
   private flushProse(): void {
     if (this.proseStart === null) return;
     const offset = this.proseStart;
     this.proseStart = null;
-    if (this.parts.length >= this.maxParts) {
-      this.rest = { offset, length: this.messageEnd - offset };
-      return;
-    }
-    this.parts.push({ type: 'prose', name: null, offset, length: this.proseEnd - offset });
+    this.emit({ type: 'prose', name: null, offset, length: this.proseEnd - offset });
   }
 }
 
@@ -144,10 +181,16 @@ class Layout {
 export async function layoutMessage(
   file: ArchiveTextFile,
   record: MessageOffset,
-  maxParts: number = HISTORY_ARCHIVE_LIMITS.parts,
+  options: LayoutOptions = {},
 ): Promise<MessageLayout | null> {
   if (record.length <= 0 || record.offset + record.length > file.size) return null;
-  const layout = new Layout(record, maxParts);
+  const skip = options.skip ?? 0;
+  const layout = new Layout(
+    record,
+    skip,
+    options.maxParts ?? HISTORY_ARCHIVE_LIMITS.parts,
+    options.full,
+  );
   const lines = new ArchiveLines((line) => layout.line(line), record.offset);
   const end = record.offset + record.length;
   for (let position = record.offset; position < end && !layout.done;) {
@@ -168,8 +211,10 @@ export async function layoutMessage(
     sender: layout.sender,
     time: layout.time,
     uuid: layout.uuid,
+    firstPart: skip,
     parts: layout.parts,
     rest: layout.rest,
+    restCause: layout.rest ? layout.closed : null,
   };
 }
 

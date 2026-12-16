@@ -115,6 +115,8 @@ async function importChat(messages: JsonValue[], title = 'Mixed chat'): Promise<
   return world;
 }
 
+type PageArgs = Parameters<typeof readPage>[2];
+
 const offsetsPath = (w: ArchiveWorld) => join(w.paths.conversations, `${UUID}.offsets`);
 
 describe('paging', () => {
@@ -147,16 +149,19 @@ describe('paging', () => {
     expect(forward.size).toBe(5000);
     expect([...forward.values()].every((n) => n === 1)).toBe(true);
     expect(pages).toBeGreaterThanOrEqual(50);
+    // Backward from past the end, each page ending just before the last one's first.
     const backward = new Map<number, number>();
-    let from = 5000 - 99;
+    page = await readPage(deps, UUID, { before: 999_999 });
+    expect(page.last).toBe(5000);
     for (;;) {
-      page = await readPage(deps, UUID, { from, limit: 100 });
-      const wanted = page.messages.filter((m) => !backward.has(m.number));
-      check({ ...page, messages: wanted }, backward);
+      check(page, backward);
       if (page.first === 1) break;
-      from = Math.max(1, page.first! - 100);
+      const before: number = page.first!;
+      page = await readPage(deps, UUID, { before });
+      expect(page.last).toBe(before - 1);
     }
     expect(backward.size).toBe(5000);
+    expect([...backward.values()].every((n) => n === 1)).toBe(true);
     // The reveal of message 4,200 opens there in one read.
     page = await readPage(deps, UUID, { from: 4200, limit: 1 });
     expect(page.first).toBe(4200);
@@ -164,6 +169,38 @@ describe('paging', () => {
     page = await readPage(deps, UUID, { from: 5001 });
     expect(page).toMatchObject({ first: null, last: null, messages: [], total: 5000 });
   }, 120_000);
+
+  it('pages both ways over messages too large for 100 to fit a page, each exactly once', async () => {
+    // About 6 KiB a message: a page stops at its byte cap long before 100 messages.
+    const w = await importChat(
+      Array.from({ length: 400 }, (_, i) =>
+        (i % 2 ? assistant : human)(10_000 + i, [textBlock(`${i} ${'z'.repeat(6000)}`)]),
+      ),
+    );
+    const deps = readDeps(w.paths, countingFs());
+    const walk = async (step: (page: HistoryArchivePage) => PageArgs | null, start: PageArgs) => {
+      const seen: number[] = [];
+      let page = await readPage(deps, UUID, start);
+      for (;;) {
+        expect(page.messages.length).toBeLessThan(HISTORY_ARCHIVE_LIMITS.pageMessages);
+        expect(page.messages.map((m) => m.number)).toEqual(
+          Array.from({ length: page.messages.length }, (_, i) => page.first! + i),
+        );
+        seen.push(...page.messages.map((m) => m.number));
+        const next = step(page);
+        if (!next) return seen;
+        page = await readPage(deps, UUID, next);
+      }
+    };
+    const forward = await walk((p) => (p.last === p.total ? null : { from: p.last! + 1 }), {});
+    const backward = await walk((p) => (p.first === 1 ? null : { before: p.first! }), {
+      before: 401,
+    });
+    const all = Array.from({ length: 400 }, (_, i) => i + 1);
+    expect(forward).toEqual(all);
+    expect([...backward].sort((a, b) => a - b)).toEqual(all);
+    expect(new Set(backward).size).toBe(400);
+  }, 60_000);
 
   it('reads the first page of a 40 MiB chat within its raw read budget', async () => {
     const long = 'w'.repeat(8.5 * 1024);
@@ -317,15 +354,61 @@ describe('cut blocks and ranges', () => {
     expect(first.messages.map((m) => m.number)).toEqual([1]);
     const alone = await readPage(deps, UUID, { from: 2 });
     expect(alone.messages.map((m) => m.number)).toEqual([2]);
-    const parts = alone.messages[0]!.parts;
-    expect(parts).toHaveLength(8);
+    const message = alone.messages[0]!;
+    expect(message.first_part).toBe(0);
     let shown = 0;
-    for (const part of parts) {
+    for (const part of message.parts) {
       expect(part.length).toBe(100 * 1024);
       shown += part.shown;
     }
     expect(shown).toBeLessThanOrEqual(HISTORY_ARCHIVE_LIMITS.pageBytes);
-    expect(parts.at(-1)!.shown).toBe(0);
+    // The listing stops at the part that spent the page, and says where the next one starts.
+    expect(message.parts.length).toBeLessThan(8);
+    const rest = message.rest!;
+    expect(rest.part).toBe(message.parts.length);
+    const names = message.parts.map((p) => p.name);
+    let next = rest;
+    while (next) {
+      const more = await readPage(deps, UUID, { from: 2, part: next.part });
+      expect(more.messages.map((m) => m.number)).toEqual([2]);
+      const continued = more.messages[0]!;
+      expect(continued.first_part).toBe(next.part);
+      // The rest starts at the opener line of the first part it names.
+      expect(continued.parts[0]!.offset).toBeGreaterThan(next.offset);
+      expect(continued.parts[0]!.offset - next.offset).toBeLessThan(40);
+      names.push(...continued.parts.map((p) => p.name));
+      next = continued.rest!;
+    }
+    expect(names).toEqual(['t0', 't1', 't2', 't3', 't4', 't5', 't6', 't7']);
+    // A part index past the message's parts lists nothing.
+    const past = await readPage(deps, UUID, { from: 2, part: 99 });
+    expect(past.messages[0]).toMatchObject({ first_part: 99, parts: [], rest: null });
+  });
+
+  it('lists a message of more than 1,000 parts across pages, and serves ranges past the cap', async () => {
+    const blocks: JsonValue[] = [textBlock('many tools')];
+    const names: string[] = [];
+    for (let i = 0; i < 700; i++) {
+      blocks.push(toolUseBlock(`tool${i}`, { i }, `use-${i}`));
+      blocks.push(toolResultBlock(`out ${i}`, { toolUseId: `use-${i}` }));
+      names.push(`tool${i}`, `tool${i}`);
+    }
+    const w = await importChat([assistant(1, blocks), human(2, [textBlock('done')])]);
+    const deps = readDeps(w.paths, countingFs());
+    const first = await readPage(deps, UUID, {});
+    const message = first.messages[0]!;
+    expect(message.parts).toHaveLength(HISTORY_ARCHIVE_LIMITS.parts);
+    expect(message.rest!.part).toBe(HISTORY_ARCHIVE_LIMITS.parts);
+    const more = await readPage(deps, UUID, { from: 1, part: message.rest!.part });
+    const tail = more.messages[0]!;
+    expect(tail.rest).toBeNull();
+    const all = [...message.parts, ...tail.parts];
+    expect(all).toHaveLength(1401);
+    expect(all.slice(1).map((p) => p.name)).toEqual(names);
+    expect(all.at(-1)!.text).toBe('out 699');
+    // A range inside a part past the listing cap is served like any other.
+    const last = all.at(-1)!;
+    expect((await readBlock(deps, UUID, last.offset, last.length)).toString()).toBe('out 699');
   });
 });
 
