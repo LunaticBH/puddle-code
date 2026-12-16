@@ -1284,9 +1284,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         // Close admission synchronously, before any asynchronous cleanup yields.
         admission.close();
         terminalIO.close();
-        // Ends uploads at once and imports at their next conversation boundary,
+        // Ends uploads at once and imports inside the chat being written,
         // removes their staging and ends every history worker thread (28.77).
-        const historyClosed = historyImports.close();
+        // Started here, awaited only before admission drains: closing history
+        // does file and thread work, and nothing may run ahead of the launcher's
+        // close below, or a launch in flight slips past its fence.
+        const historyClosed = historyImports.close().catch(() => undefined);
         upkeep.beginShutdown();
         // Ends a Shut down loop's authority; its owner in hand settles with the controls below.
         const shutdownClosed = shutdownAttempts.close();
@@ -1309,8 +1312,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           huddleCrashRecovery?.close(),
         ]);
         stopping = (async () => {
-          // An upload holds admission, so it ends before admission drains below.
-          await historyClosed.catch(() => undefined);
           await huddlesClosed;
           await collectionClosed;
           await runtimeLauncher?.close();
@@ -1343,6 +1344,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
           // Disposing execution managers settles their outstanding HTTP calls.
           // Finish admitted handlers before closing terminal state or SQLite;
           // closing a socket alone does not cancel its asynchronous handler.
+          // An upload holds admission, so history has ended before it drains.
+          await historyClosed;
           await Promise.all([admission.drain(), terminalIO.drain()]);
           await service.drainObservations();
           await upkeep.close();
