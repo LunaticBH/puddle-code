@@ -10,10 +10,10 @@
 import { isMainThread } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { runHistoryWorker } from './runner.js';
-import { HISTORY_TASKS } from './tasks/index.js';
+import { beforeHistoryTask, HISTORY_TASKS } from './tasks/index.js';
 
 if (!isMainThread) {
-  runHistoryWorker(HISTORY_TASKS);
+  runHistoryWorker(HISTORY_TASKS, beforeHistoryTask);
 } else if (process.argv.includes('--self-test')) {
   const { HistoryWorker } = await import('./host.js');
   const { selfTestContract } = await import('./tasks/contracts.js');

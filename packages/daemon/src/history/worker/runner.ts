@@ -29,8 +29,15 @@ interface Running {
   cancelled: boolean;
 }
 
-/** Starts serving `tasks` on this worker thread's parent port. */
-export function runHistoryWorker(tasks: readonly HistoryTask[]): void {
+/**
+ * Starts serving `tasks` on this worker thread's parent port. `beforeTask`
+ * runs with each accepted task's name before the task does, so the entry can
+ * drop state one task keeps that another must not share memory with.
+ */
+export function runHistoryWorker(
+  tasks: readonly HistoryTask[],
+  beforeTask: (name: string) => void = () => {},
+): void {
   const port = parentPort;
   if (!port) throw new Error('the history worker runs only inside a worker thread');
   const registry = new Map<string, HistoryTask>();
@@ -80,6 +87,7 @@ export function runHistoryWorker(tasks: readonly HistoryTask[]): void {
     const task = registry.get(message.task);
     const current: Running = { id: message.id, cancelled: false };
     running = current;
+    beforeTask(message.task);
     void execute(task, message.payload, current, post, () => closing).then((retire) => {
       running = null;
       if (retire) closing = true;

@@ -158,7 +158,18 @@ export const testImportContract = defineContract({
   progress: importContract.progress,
 });
 
+/** Whether the list cache was held before and after the hook, per task (X1, F16). */
+export const listCacheLog: Array<{ name: string; held: boolean; after: boolean }> = [];
+
+export const listCacheLogContract = defineContract({
+  name: 'test-list-cache-log',
+  input: none,
+  output: z.array(z.object({ name: z.string(), held: z.boolean(), after: z.boolean() }).strict()),
+  progress: z.never(),
+});
+
 export const TEST_TASKS: readonly HistoryTask[] = [
+  defineTask({ contract: listCacheLogContract, run: async () => [...listCacheLog] }),
   defineTask({
     contract: testImportContract,
     run: async ({ faults, ...input }, context) => {

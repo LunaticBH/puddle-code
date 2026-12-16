@@ -33,6 +33,7 @@ import {
   type RenameRetry,
 } from '../files.js';
 import { historyDirExists, historyPaths } from '../paths.js';
+import { listCache, setListCache, type ListCache } from './list-cache.js';
 import { cutTitle } from './title.js';
 import {
   loadManifest,
@@ -120,18 +121,6 @@ function chatOf(entry: ManifestEntry, superseded: number): HistoryArchiveChat {
   };
 }
 
-/** One profile's sorted manifest and superseded counts, as the last request read them. */
-interface ListCache {
-  key: string;
-  entries: ManifestEntry[];
-  /** Each entry's title in lower case, for `q`. */
-  titles: string[];
-  superseded: Map<string, number>;
-}
-
-/** The worker serves one profile, so one entry is enough. It dies with the worker. */
-let cache: ListCache | null = null;
-
 /** A path's size, change time and identity, or null when it is not there. */
 async function stamp(fs: ArchiveFs, path: string): Promise<string | null> {
   try {
@@ -176,6 +165,7 @@ export async function listArchive(
   const key = `${manifestPath}|${manifestStamp}|${conversations ? await stamp(fs, conversations) : '-'}`;
   let listed: ListCache;
   let rebuilt: HistoryArchiveListResponse['rebuilt'] = null;
+  const cache = listCache();
   if (manifestStamp !== null && cache?.key === key) {
     listed = cache;
   } else {
@@ -209,7 +199,7 @@ export async function listArchive(
       superseded: await supersededCounts(fs, conversations),
     };
     // A rebuilt manifest was just written anew, so its stamp is not the key: the next request reads it.
-    cache = loaded.rebuilt ? null : listed;
+    setListCache(loaded.rebuilt ? null : listed);
   }
   const needle = input.q?.toLowerCase() ?? null;
   const after = input.cursor === null ? null : decodeCursor(input.cursor);
