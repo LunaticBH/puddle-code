@@ -31,7 +31,7 @@
  * The file layer is a parameter, so tests count the bytes read and can serve a
  * file larger than the disk holds.
  */
-import { constants as fsConstants } from 'node:fs';
+import { constants as fsConstants, type BigIntStats } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { basename, join, relative, sep, win32 } from 'node:path';
 import { isPathWithin, stripLongPathPrefix } from '../../agents/accounts/owned-dir.js';
@@ -45,10 +45,15 @@ export const TEXT_CHUNK_BYTES = 64 * 1024;
 /** Bytes one call may read. */
 export const TEXT_CALL_BYTES = 8 * 1024 * 1024;
 
+/**
+ * A file's stats. `dev` and `ino` are compared exactly: the node layer reads
+ * them as bigints, because a Windows file index can pass 2^53, where indices
+ * a few apart round to one double.
+ */
 export interface TextStats {
   size: number;
-  dev: number;
-  ino: number;
+  dev: number | bigint;
+  ino: number | bigint;
   isFile(): boolean;
   isDirectory(): boolean;
   isSymbolicLink(): boolean;
@@ -79,11 +84,29 @@ export interface TextReaderFs {
 const OPEN_FLAGS =
   fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
 
+function exactStats(stats: BigIntStats): TextStats {
+  return {
+    size: Number(stats.size),
+    dev: stats.dev,
+    ino: stats.ino,
+    isFile: () => stats.isFile(),
+    isDirectory: () => stats.isDirectory(),
+    isSymbolicLink: () => stats.isSymbolicLink(),
+  };
+}
+
 export const nodeTextReaderFs: TextReaderFs = {
-  lstat: (path) => fsp.lstat(path),
+  lstat: async (path) => exactStats(await fsp.lstat(path, { bigint: true })),
   realpath: (path) => fsp.realpath(path),
   readdir: (path) => fsp.readdir(path),
-  open: (path) => fsp.open(path, OPEN_FLAGS),
+  open: async (path) => {
+    const handle = await fsp.open(path, OPEN_FLAGS);
+    return {
+      read: (buffer, offset, length, position) => handle.read(buffer, offset, length, position),
+      stat: async () => exactStats(await handle.stat({ bigint: true })),
+      close: () => handle.close(),
+    };
+  },
 };
 
 export type ArchiveTextTarget =

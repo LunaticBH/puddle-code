@@ -2,11 +2,13 @@ import { mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  nodeTextReaderFs,
   openArchiveText,
   TEXT_CALL_BYTES,
   TEXT_CHUNK_BYTES,
   utf8Boundary,
   withArchiveText,
+  type TextStats,
 } from '../../../src/history/archive/text-reader.js';
 import { HistoryError } from '../../../src/history/errors.js';
 import { assistant, human, textBlock, uuidFor } from '../../helpers/claude-export.js';
@@ -23,6 +25,18 @@ afterEach(() => {
   world?.dispose();
   world = undefined;
 });
+
+/** Stats as a plain object, so a test can replace one field. */
+function plainStats(stats: TextStats): TextStats {
+  return {
+    size: stats.size,
+    dev: stats.dev,
+    ino: stats.ino,
+    isFile: () => stats.isFile(),
+    isDirectory: () => stats.isDirectory(),
+    isSymbolicLink: () => stats.isSymbolicLink(),
+  };
+}
 
 async function oneChat(): Promise<ArchiveWorld> {
   world = archiveWorld();
@@ -153,6 +167,45 @@ describe('the guard', () => {
     const w = await oneChat();
     const fs = countingFs();
     fs.swap(w.chatPath(1));
+    expect(
+      (await refusal(openArchiveText(w.paths, { kind: 'chat', uuid: uuidFor(1) }, { fs }))).code,
+    ).toBe('history_path_unsafe');
+  });
+
+  it('compares file identities exactly, never through a rounded number', async () => {
+    const w = await oneChat();
+    // A Windows file index can pass 2^53, where two indices a few apart round to one number.
+    const seen = await nodeTextReaderFs.lstat(w.chatPath(1));
+    expect(typeof seen.ino).toBe('bigint');
+    expect(typeof seen.dev).toBe('bigint');
+    const handle = await nodeTextReaderFs.open(w.chatPath(1));
+    try {
+      const info = await handle.stat();
+      expect(typeof info.ino).toBe('bigint');
+      expect(info.ino).toBe(seen.ino);
+      expect(info.size).toBe(fileBytes(w.chatPath(1)).length);
+    } finally {
+      await handle.close();
+    }
+    // Indices that a double would round together are still told apart.
+    const big = 2n ** 60n;
+    const fs = {
+      ...nodeTextReaderFs,
+      lstat: async (path: string) => {
+        const stats = await nodeTextReaderFs.lstat(path);
+        return path === w.chatPath(1) ? { ...plainStats(stats), ino: big } : stats;
+      },
+      open: async (path: string) => {
+        const opened = await nodeTextReaderFs.open(path);
+        return {
+          ...opened,
+          read: opened.read.bind(opened),
+          close: opened.close.bind(opened),
+          stat: async () => ({ ...plainStats(await opened.stat()), ino: big + 1n }),
+        };
+      },
+    };
+    expect(Number(big)).toBe(Number(big + 1n));
     expect(
       (await refusal(openArchiveText(w.paths, { kind: 'chat', uuid: uuidFor(1) }, { fs }))).code,
     ).toBe('history_path_unsafe');

@@ -81,7 +81,9 @@ export function countingFs(base: TextReaderFs = nodeTextReaderFs): CountingFs {
         async stat() {
           const stats = await handle.stat();
           const sized = served ? withSize(stats, served.size) : stats;
-          return swapped.has(path) ? { ...plain(sized), ino: sized.ino + 1 } : sized;
+          if (!swapped.has(path)) return sized;
+          const ino = typeof sized.ino === 'bigint' ? sized.ino + 1n : sized.ino + 1;
+          return { ...plain(sized), ino };
         },
         close: () => handle.close(),
       };
