@@ -10,6 +10,12 @@ import type { z } from 'zod';
 
 export interface HistoryTaskContract<I = unknown, O = unknown, P = unknown> {
   readonly name: string;
+  /**
+   * A task that can run for hours, such as an import. The pool lets long tasks
+   * hold at most all but one of its threads, so another profile's short read
+   * always finds one (X2 review). Host side only: never sent to the worker.
+   */
+  readonly long?: boolean;
   readonly input: z.ZodType<I>;
   readonly output: z.ZodType<O>;
   readonly progress: z.ZodType<P>;

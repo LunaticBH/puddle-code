@@ -70,7 +70,15 @@ export const realHistoryClock: HistoryClock = {
  * from its thread's start to that thread's `exit` event.
  */
 export interface ThreadPermits {
-  acquire(worker: HistoryWorker, grant: () => void): boolean;
+  /** `long` when the request the thread starts for is a long task (`HistoryTaskContract.long`). */
+  acquire(worker: HistoryWorker, grant: () => void, long: boolean): boolean;
+  /**
+   * Whether a worker that holds a permit may start a long task now. False when
+   * long tasks already hold every thread but one (X2 review).
+   */
+  startLong(worker: HistoryWorker): boolean;
+  /** The worker no longer runs or waits to run a long task. */
+  endLong(worker: HistoryWorker): void;
   /** Withdraws a request that was not granted yet. */
   withdraw(worker: HistoryWorker): void;
   release(worker: HistoryWorker): void;
@@ -218,6 +226,9 @@ export class HistoryWorker {
 
   private pump(): void {
     if (this.running) return;
+    const permits = this.options.permits;
+    const long = this.queue[0]?.contract.long === true;
+    if (!long) permits?.endLong(this);
     if (this.queue.length === 0) {
       this.withdrawPermit();
       if (this.thread && !this.thread.expectingExit && !this.draining) {
@@ -231,12 +242,19 @@ export class HistoryWorker {
     if (this.thread?.expectingExit) return;
     this.clearIdle();
     if (!this.thread) {
-      if (!this.takePermit()) return;
+      if (!this.takePermit(long)) return;
       const thread = this.startThread();
       if (!thread) {
         this.releasePermit();
         return;
       }
+    }
+    if (long && permits && !permits.startLong(this)) {
+      // Long tasks hold every thread they may: this idle thread closes, so
+      // another profile's read can have its permit. Its exit pumps again, and
+      // the long task then waits for a permit of its own.
+      this.closeThread(this.thread!);
+      return;
     }
     const request = this.queue.shift()!;
     this.running = request;
@@ -372,20 +390,24 @@ export class HistoryWorker {
   }
 
   /** True when this worker may start a thread now. Otherwise it waits for the pool's grant. */
-  private takePermit(): boolean {
+  private takePermit(long: boolean): boolean {
     const permits = this.options.permits;
     if (!permits || this.permit === 'held') return true;
     if (this.permit === 'waiting') return false;
     this.permit = 'waiting';
-    const granted = permits.acquire(this, () => {
-      if (this.permit !== 'waiting') return;
-      this.permit = 'held';
-      if (this.draining || this.queue.length === 0 || this.thread) {
-        this.releasePermit();
-        return;
-      }
-      this.pump();
-    });
+    const granted = permits.acquire(
+      this,
+      () => {
+        if (this.permit !== 'waiting') return;
+        this.permit = 'held';
+        if (this.draining || this.queue.length === 0 || this.thread) {
+          this.releasePermit();
+          return;
+        }
+        this.pump();
+      },
+      long,
+    );
     if (granted) this.permit = 'held';
     return granted;
   }

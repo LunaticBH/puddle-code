@@ -4397,7 +4397,9 @@ at any level is refused.
   folder until an upload arrives. At most two history worker threads live at once across every
   profile (`HISTORY_WORKER_THREADS`): another profile's request waits for one inside its bounded
   queue and the read's two second wait, and an idle thread of another profile closes early to
-  make room. A running task is never ended for it. One import per profile runs at a time. A host maintenance pause
+  make room. A running task is never ended for it. An import may hold at most one of the two
+  threads, so another profile's list or page always finds one: while one profile imports, a second
+  profile's import waits for a thread and shows phase `reading`. One import per profile runs at a time. A host maintenance pause
   stops new uploads, ends running uploads at once and running imports at their next message or
   write, and waits for their staging to go, in the first pause phase beside request admission.
   A cancel, a pause, shutdown and profile deletion all stop an import inside the chat being

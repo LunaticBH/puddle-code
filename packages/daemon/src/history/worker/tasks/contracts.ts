@@ -36,6 +36,7 @@ export const IMPORT_READ_LISTED = 10_000;
  */
 export const importReadContract = defineContract({
   name: 'import-read',
+  long: true,
   input: z
     .object({
       parts: z.array(z.string().min(1).max(4096)).min(1).max(8),
@@ -88,6 +89,7 @@ export const importInputSchema = z
  */
 export const importContract = defineContract({
   name: 'import',
+  long: true,
   input: importInputSchema,
   output: z
     .object({

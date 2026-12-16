@@ -9,7 +9,9 @@
  * of profiles (X2, F20). A profile whose worker has no thread waits for a
  * permit inside its own bounded queue (and the archive's 2 s read wait), and
  * an idle thread of another profile is closed early to make room. A running
- * task is never ended for it.
+ * task is never ended for it. Long tasks (imports) hold at most all threads
+ * but one, so two profiles importing at once never stop a third profile's
+ * archive reads: the second import waits for the first to end (X2 review).
  */
 import { HistoryError } from '../errors.js';
 import type { HistoryTaskContract } from './contract.js';
@@ -88,28 +90,51 @@ export class HistoryWorkers {
   }
 }
 
-/** The pool's live-thread cap: grants in order of asking, closing idle threads to make room. */
+/**
+ * The pool's live-thread cap: grants in order of asking, closing idle threads
+ * to make room. Long tasks (imports) may hold at most `cap - 1` threads, so a
+ * short read of another profile always finds a thread it can start or reclaim
+ * (X2 review). A short request never waits behind a long one that cannot run.
+ */
 class Permits implements ThreadPermits {
-  private held = new Set<HistoryWorker>();
-  private readonly waiting = new Map<HistoryWorker, () => void>();
+  private readonly held = new Set<HistoryWorker>();
+  /** Holders running, or about to run, a long task. Always a subset of `held`. */
+  private readonly long = new Set<HistoryWorker>();
+  private readonly waiting = new Map<HistoryWorker, { grant: () => void; long: boolean }>();
+  private readonly longCap: number;
 
   constructor(
     private readonly cap: number,
     private readonly workers: () => Iterable<HistoryWorker>,
-  ) {}
+  ) {
+    this.longCap = Math.max(1, cap - 1);
+  }
 
-  acquire(worker: HistoryWorker, grant: () => void): boolean {
+  acquire(worker: HistoryWorker, grant: () => void, long: boolean): boolean {
     if (this.held.has(worker)) return true;
-    if (this.held.size < this.cap && this.waiting.size === 0) {
-      this.held.add(worker);
+    if (this.fits(long)) {
+      this.take(worker, long);
       return true;
     }
-    this.waiting.set(worker, grant);
-    // One idle thread is enough to make room for this request.
-    for (const other of this.workers()) {
-      if (other !== worker && this.held.has(other) && other.closeIfIdle()) break;
+    this.waiting.set(worker, { grant, long });
+    // One idle thread is enough to make room, when a thread is what this request lacks.
+    if (this.held.size >= this.cap && (!long || this.long.size < this.longCap)) {
+      for (const other of this.workers()) {
+        if (other !== worker && this.held.has(other) && other.closeIfIdle()) break;
+      }
     }
     return false;
+  }
+
+  startLong(worker: HistoryWorker): boolean {
+    if (this.long.has(worker)) return true;
+    if (!this.held.has(worker) || this.long.size >= this.longCap) return false;
+    this.long.add(worker);
+    return true;
+  }
+
+  endLong(worker: HistoryWorker): void {
+    if (this.long.delete(worker)) this.grantWaiting();
   }
 
   withdraw(worker: HistoryWorker): void {
@@ -117,16 +142,35 @@ class Permits implements ThreadPermits {
   }
 
   release(worker: HistoryWorker): void {
-    if (!this.held.delete(worker)) return;
-    while (this.held.size < this.cap && this.waiting.size > 0) {
-      const [next, grant] = this.waiting.entries().next().value as [HistoryWorker, () => void];
-      this.waiting.delete(next);
-      this.held.add(next);
-      grant();
-    }
+    this.long.delete(worker);
+    if (this.held.delete(worker)) this.grantWaiting();
   }
 
+  /** Whether a waiting request would be served by one more free thread. */
   wanted(): boolean {
-    return this.waiting.size > 0;
+    for (const request of this.waiting.values()) {
+      if (!request.long || this.long.size < this.longCap) return true;
+    }
+    return false;
+  }
+
+  private fits(long: boolean): boolean {
+    return this.held.size < this.cap && (!long || this.long.size < this.longCap);
+  }
+
+  private take(worker: HistoryWorker, long: boolean): void {
+    this.held.add(worker);
+    if (long) this.long.add(worker);
+  }
+
+  /** Grants waiting requests in order of asking, skipping a long one that cannot run yet. */
+  private grantWaiting(): void {
+    for (const [worker, request] of [...this.waiting]) {
+      if (this.held.size >= this.cap) return;
+      if (this.waiting.get(worker) !== request || !this.fits(request.long)) continue;
+      this.waiting.delete(worker);
+      this.take(worker, request.long);
+      request.grant();
+    }
   }
 }

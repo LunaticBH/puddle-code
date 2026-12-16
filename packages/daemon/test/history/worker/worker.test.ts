@@ -186,6 +186,42 @@ describe('history worker', () => {
     expect(HISTORY_WORKER_THREADS).toBe(2);
   });
 
+  it('keeps one thread for short tasks: a second long task waits while a third profile reads (X2 review)', async () => {
+    const pool = harness.pool({ threads: 2, idleMs: 60_000 });
+    // The same task as `untilCancelledContract`, declared long as an import is.
+    const longTask = { ...untilCancelledContract, long: true };
+    const a = new AbortController();
+    const b = new AbortController();
+    const started: string[] = [];
+    // Both end cancelled: caught here, so a failed assertion leaves no unhandled rejection.
+    const aRunning = pool
+      .run('aaaaaaaaaa', longTask, {}, { signal: a.signal, onProgress: () => started.push('a') })
+      .catch(() => undefined);
+    await vi.waitFor(() => expect(started).toEqual(['a']));
+    const bRunning = pool
+      .run('bbbbbbbbbb', longTask, {}, { signal: b.signal, onProgress: () => started.push('b') })
+      .catch(() => undefined);
+    await new Promise((resolve) => setImmediate(resolve));
+    // Profile C's read is served at once, while B's import waits for A's to end.
+    let read = false;
+    const cRead = pool.run('cccccccccc', threadIdContract, {}).then((id) => {
+      read = true;
+      return id;
+    });
+    await vi.waitFor(() => expect(read).toBe(true), { timeout: 5_000 });
+    expect(typeof (await cRead)).toBe('number');
+    expect(started).toEqual(['a']);
+    expect(pool.threads()).toBeLessThanOrEqual(2);
+
+    // B starts once A ends, and C still reads beside it.
+    a.abort();
+    await aRunning;
+    await vi.waitFor(() => expect(started).toEqual(['a', 'b']));
+    expect(typeof (await pool.run('cccccccccc', threadIdContract, {}))).toBe('number');
+    b.abort();
+    await bRunning;
+  });
+
   it('keeps the calling thread within the loop-delay gate while the worker blocks, and the gate catches a block on the calling thread', async (context) => {
     const blocked = await gateLoopDelay(async () => {
       const end = performance.now() + 100;

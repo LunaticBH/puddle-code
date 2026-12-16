@@ -408,6 +408,12 @@ No finding was fixed that did not hold (F17 is a test only). Runs on 2026-12-16,
 - Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. `packages/daemon/test/history`: 26 files, 232 passed. The history route, maintenance and shutdown tests: 11 files, 64 passed. `packages/cli/test/serve` with attach, connect and frontend: 14 files, 72 passed. `@puddle/shared`: 646 passed, 65 skipped. `frontend-gateway.test.ts`: 1 passed. The importers of `daemon.ts` and `app.ts`: 17 files, two failures not from X2. `runtime/lifecycle/default-launch.test.ts` "fences a launch whose service-manager probe settles after shutdown starts" and `integration/e2e.test.ts` "refuses deletion while sessions are live, then cascades account and profile" (409 for 204) fail the same at `63ef1bd8`, before X2, and pass at `e4d85444`.
 - Not run: the Windows e2e files, a real full volume, and a real upload lasting past the idle or request bounds.
 
+### X2 review fixes (2026-12-16)
+
+An independent review of X2 gave four findings. Each was checked against the code and held. Each was fixed test first, with no wire change, no migration and the runtime protocol still 1.3.
+
+- Two imports took both history threads. With `HISTORY_WORKER_THREADS = 2`, imports of two profiles held both threads for hours, and a third profile's list or page answered `history_busy` after its two second wait. Import contracts are now marked long, and long tasks hold at most one thread less than the cap. A second profile's import waits for a thread (phase `reading`), and a worker that holds a thread from a short task and then wants a long one closes its idle thread and waits. Failing first: `worker.test.ts` "keeps one thread for short tasks", where the third profile's read was not served within 5 s while two long tasks ran.
+
 ## Not tested
 
 - The script has never run on a real Claude app export. Its fixed lists (member names, fields, senders, block types, tool names, artifact commands, `<antArtifact` attributes and types, hosts and path words) are guesses from community parsers or plain guesses, as each list's comment says.
