@@ -116,46 +116,69 @@ export async function readOffsets(
   if (stats.isSymbolicLink() || !stats.isFile()) return { state: 'stale' };
   const handle = await fs.open(path, 'r');
   try {
-    const head = Buffer.alloc(OFFSETS_HEADER_BYTES);
-    const { bytesRead } = await handle.read(head, 0, head.length, 0);
-    const header = parseOffsetsHeader(head.subarray(0, bytesRead).toString('latin1'));
-    if (!header || !offsetsValid(header, stats.size, chatBytes)) return { state: 'stale' };
-    const from = Math.max(1, Math.floor(range.from));
-    const to = Math.min(header.messages, Math.floor(range.to));
-    const messages: MessageOffset[] = [];
-    if (to < from) return { state: 'ok', total: header.messages, messages };
-    const length = (to - from + 1) * OFFSETS_RECORD_BYTES;
-    const body = Buffer.alloc(length);
-    let got = 0;
-    const start = OFFSETS_HEADER_BYTES + (from - 1) * OFFSETS_RECORD_BYTES;
-    while (got < length) {
-      const read = await handle.read(body, got, length - got, start + got);
-      if (read.bytesRead === 0) return { state: 'stale' };
-      got += read.bytesRead;
-    }
-    for (let i = 0; i < to - from + 1; i++) {
-      const line = body.toString(
-        'latin1',
-        i * OFFSETS_RECORD_BYTES,
-        (i + 1) * OFFSETS_RECORD_BYTES,
-      );
-      const match = RECORD.exec(line);
-      if (!match) return { state: 'stale' };
-      const offset = Number(match[1]);
-      const size = Number(match[2]);
-      if (offset + size > chatBytes) return { state: 'stale' };
-      const uuid = match[3]!;
-      messages.push({
-        number: from + i,
-        offset,
-        length: size,
-        ...(uuid === NO_UUID ? {} : { uuid }),
-      });
-    }
-    return { state: 'ok', total: header.messages, messages };
+    return await readOffsetsFrom(
+      (buffer, offset, length, position) => handle.read(buffer, offset, length, position),
+      stats.size,
+      chatBytes,
+      range,
+    );
   } finally {
     await handle.close().catch(() => {});
   }
+}
+
+/** A positioned read of an offsets file another module opened. */
+export type OffsetsReadFn = (
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: number,
+) => Promise<{ bytesRead: number }>;
+
+/**
+ * Messages `from` to `to` of an offsets file of `offsetsBytes` read through
+ * `read`, for a chat file of `chatBytes`: the header and those lines only.
+ * The archive reader (M6) passes its guarded handle.
+ */
+export async function readOffsetsFrom(
+  read: OffsetsReadFn,
+  offsetsBytes: number,
+  chatBytes: number,
+  range: { from: number; to: number },
+): Promise<OffsetsRead> {
+  const head = Buffer.alloc(OFFSETS_HEADER_BYTES);
+  const { bytesRead } = await read(head, 0, head.length, 0);
+  const header = parseOffsetsHeader(head.subarray(0, bytesRead).toString('latin1'));
+  if (!header || !offsetsValid(header, offsetsBytes, chatBytes)) return { state: 'stale' };
+  const from = Math.max(1, Math.floor(range.from));
+  const to = Math.min(header.messages, Math.floor(range.to));
+  const messages: MessageOffset[] = [];
+  if (to < from) return { state: 'ok', total: header.messages, messages };
+  const length = (to - from + 1) * OFFSETS_RECORD_BYTES;
+  const body = Buffer.alloc(length);
+  let got = 0;
+  const start = OFFSETS_HEADER_BYTES + (from - 1) * OFFSETS_RECORD_BYTES;
+  while (got < length) {
+    const step = await read(body, got, length - got, start + got);
+    if (step.bytesRead === 0) return { state: 'stale' };
+    got += step.bytesRead;
+  }
+  for (let i = 0; i < to - from + 1; i++) {
+    const line = body.toString('latin1', i * OFFSETS_RECORD_BYTES, (i + 1) * OFFSETS_RECORD_BYTES);
+    const match = RECORD.exec(line);
+    if (!match) return { state: 'stale' };
+    const offset = Number(match[1]);
+    const size = Number(match[2]);
+    if (offset + size > chatBytes) return { state: 'stale' };
+    const uuid = match[3]!;
+    messages.push({
+      number: from + i,
+      offset,
+      length: size,
+      ...(uuid === NO_UUID ? {} : { uuid }),
+    });
+  }
+  return { state: 'ok', total: header.messages, messages };
 }
 
 /** Reads the offsets file `<uuid>.offsets` in `dir` for messages `from` to `to`. */

@@ -220,6 +220,46 @@ describe('history worker', () => {
     expect(await Promise.all(queued)).toEqual(['one', 'two']);
   });
 
+  it('calls onStart once, when a request leaves the queue for the thread, and never for a withdrawn one', async () => {
+    const pool = harness.pool();
+    const blocker = new AbortController();
+    let started!: () => void;
+    const blockerStarts: number[] = [];
+    const blocking = pool.run(
+      'a1b2c3d4e5',
+      untilCancelledContract,
+      {},
+      {
+        signal: blocker.signal,
+        onStart: () => blockerStarts.push(1),
+        onProgress: () => started(),
+      },
+    );
+    await new Promise<void>((resolve) => (started = resolve));
+    expect(blockerStarts).toEqual([1]);
+    const starts: string[] = [];
+    const withdrawn = new AbortController();
+    const gone = pool.run(
+      'a1b2c3d4e5',
+      echoContract,
+      { text: 'gone' },
+      { signal: withdrawn.signal, onStart: () => starts.push('gone') },
+    );
+    const waiting = pool.run(
+      'a1b2c3d4e5',
+      echoContract,
+      { text: 'waiting' },
+      { onStart: () => starts.push('waiting') },
+    );
+    withdrawn.abort();
+    expect((await rejection(gone)).code).toBe('history_worker_cancelled');
+    expect(starts).toEqual([]);
+    blocker.abort();
+    expect((await rejection(blocking)).code).toBe('history_worker_cancelled');
+    expect(await waiting).toBe('waiting');
+    expect(starts).toEqual(['waiting']);
+  });
+
   it('refuses a reply or an input over the message bound, never cutting it', async () => {
     const pool = harness.pool();
     const error = await rejection(

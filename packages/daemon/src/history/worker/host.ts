@@ -76,6 +76,8 @@ export interface HistoryWorkerOptions {
 export interface HistoryRunOptions<P> {
   signal?: AbortSignal;
   onProgress?: (progress: P) => void;
+  /** Called once the request leaves the queue and is sent to the thread. */
+  onStart?: () => void;
 }
 
 interface Request {
@@ -85,6 +87,7 @@ interface Request {
   resolve(value: unknown): void;
   reject(error: HistoryError): void;
   onProgress?: (progress: unknown) => void;
+  onStart?: () => void;
   detach(): void;
 }
 
@@ -142,6 +145,7 @@ export class HistoryWorker {
         ...(options.onProgress
           ? { onProgress: options.onProgress as (progress: unknown) => void }
           : {}),
+        ...(options.onStart ? { onStart: options.onStart } : {}),
         detach: () => signal?.removeEventListener('abort', onAbort),
       };
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -200,6 +204,11 @@ export class HistoryWorker {
       task: request.contract.name,
       payload: request.payload,
     });
+    try {
+      request.onStart?.();
+    } catch {
+      // A listener's failure is the listener's own.
+    }
   }
 
   private startThread(): WorkerThread | null {

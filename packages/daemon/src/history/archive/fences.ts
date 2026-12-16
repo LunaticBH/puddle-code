@@ -295,18 +295,49 @@ export function unescapeProse(text: string): string {
 /** Bytes kept from the start of a line, after its leading backticks, to classify it. */
 const LINE_PREFIX_BYTES = 1024;
 
+/** A Puddle fence's info string read back: its kind and the name after it, if any. */
+export interface FenceInfo {
+  kind: FenceKind;
+  name: string | null;
+}
+
+const INFO = /^(thinking|tool-call|tool-result|attachment|unknown)(?: ([^]*))?$/;
+
+/** The info of an opener line's text after its backticks, or null when it is not an opener. */
+export function parseFenceInfo(text: string): FenceInfo | null {
+  if (!OPENER.test(text)) return null;
+  const match = INFO.exec(text);
+  if (!match) return null;
+  return { kind: match[1] as FenceKind, name: match[2] ?? null };
+}
+
 /**
- * Finds every marker in an archive file read as chunks of bytes, with each
- * marker's byte offset. It follows Puddle's fences, so a marker line inside a
- * tool result or thinking block is not a message. The carry is bounded: each
- * line keeps a count of its leading backticks and at most `LINE_PREFIX_BYTES`
- * more, enough for any marker or opener Puddle writes, and a longer line is
- * neither.
+ * What one line of an archive file is, by the rules above: a message marker,
+ * a Puddle fence's opener or closer, a line inside a fence, or text (prose,
+ * headings and the header). `start` is the line's first byte, `contentEnd`
+ * the byte after its last one before the newline, and `end` the byte after
+ * the newline (or the end of the input).
  */
-export class MarkerScanner {
-  readonly markers: ArchiveMarker[] = [];
-  private offset = 0;
-  private lineStart = 0;
+export type ArchiveLine =
+  | { kind: 'marker'; start: number; contentEnd: number; end: number; fields: MarkerFields }
+  | { kind: 'opener'; start: number; contentEnd: number; end: number; info: FenceInfo }
+  | { kind: 'closer' | 'inside'; start: number; contentEnd: number; end: number }
+  /** `head` is the line's start, decoded, when it holds at most `LINE_PREFIX_BYTES` and no backtick. */
+  | { kind: 'text'; start: number; contentEnd: number; end: number; head: string | null };
+
+/**
+ * Classifies every line of an archive file read as chunks of bytes, from
+ * `base` (the byte offset of the first chunk's first byte, which must start
+ * a line outside Puddle's fences). It follows Puddle's fences, so a marker
+ * line inside a tool result or thinking block is not a message. The carry is
+ * bounded: each line keeps a count of its leading backticks and at most
+ * `LINE_PREFIX_BYTES` more, enough for any marker or opener Puddle writes,
+ * and a longer line is neither. The marker scanner and the reader (M6) both
+ * use it, so they can never disagree about structure.
+ */
+export class ArchiveLines {
+  private offset: number;
+  private lineStart: number;
   private atStart = true;
   private ticks = 0;
   private readonly prefix = Buffer.alloc(LINE_PREFIX_BYTES);
@@ -314,6 +345,19 @@ export class MarkerScanner {
   private overflow = false;
   /** The open Puddle fence's length, or 0 outside one. */
   private fence = 0;
+
+  constructor(
+    private readonly onLine: (line: ArchiveLine) => void,
+    base = 0,
+  ) {
+    this.offset = base;
+    this.lineStart = base;
+  }
+
+  /** Whether the input so far ends inside a Puddle fence. */
+  get insideFence(): boolean {
+    return this.fence > 0;
+  }
 
   push(chunk: Uint8Array): void {
     let i = 0;
@@ -336,18 +380,17 @@ export class MarkerScanner {
       }
       if (end - i > take) this.overflow = true;
       if (newline === -1) break;
-      this.classify();
+      this.classify(this.offset + newline, this.offset + newline + 1);
       i = newline + 1;
       this.newLine(this.offset + i);
     }
     this.offset += chunk.length;
   }
 
-  /** Classifies a last line without a newline and returns every marker found. */
-  end(): ArchiveMarker[] {
-    if (this.offset > this.lineStart) this.classify();
+  /** Classifies a last line without a newline. */
+  end(): void {
+    if (this.offset > this.lineStart) this.classify(this.offset, this.offset);
     this.newLine(this.offset);
-    return this.markers;
   }
 
   private newLine(start: number): void {
@@ -358,19 +401,51 @@ export class MarkerScanner {
     this.overflow = false;
   }
 
-  private classify(): void {
+  private classify(contentEnd: number, end: number): void {
+    const start = this.lineStart;
     if (this.fence > 0) {
-      if (this.ticks === this.fence && this.prefixLength === 0 && !this.overflow) this.fence = 0;
+      if (this.ticks === this.fence && this.prefixLength === 0 && !this.overflow) {
+        this.fence = 0;
+        this.onLine({ kind: 'closer', start, contentEnd, end });
+      } else {
+        this.onLine({ kind: 'inside', start, contentEnd, end });
+      }
       return;
     }
-    if (this.overflow) return;
-    const text = this.prefix.toString('utf8', 0, this.prefixLength);
-    if (this.ticks === 0) {
+    const text = this.overflow ? null : this.prefix.toString('utf8', 0, this.prefixLength);
+    if (text !== null && this.ticks === 0) {
       const fields = parseMarkerLine(text);
-      if (fields) this.markers.push({ offset: this.lineStart, ...fields });
-    } else if (this.ticks >= 3 && OPENER.test(text)) {
-      this.fence = this.ticks;
+      if (fields) {
+        this.onLine({ kind: 'marker', start, contentEnd, end, fields });
+        return;
+      }
+    } else if (text !== null && this.ticks >= 3) {
+      const info = parseFenceInfo(text);
+      if (info) {
+        this.fence = this.ticks;
+        this.onLine({ kind: 'opener', start, contentEnd, end, info });
+        return;
+      }
     }
+    this.onLine({ kind: 'text', start, contentEnd, end, head: this.ticks === 0 ? text : null });
+  }
+}
+
+/** Finds every marker in an archive file read as chunks of bytes, with each marker's byte offset. */
+export class MarkerScanner {
+  readonly markers: ArchiveMarker[] = [];
+  private readonly lines = new ArchiveLines((line) => {
+    if (line.kind === 'marker') this.markers.push({ offset: line.start, ...line.fields });
+  });
+
+  push(chunk: Uint8Array): void {
+    this.lines.push(chunk);
+  }
+
+  /** Classifies a last line without a newline and returns every marker found. */
+  end(): ArchiveMarker[] {
+    this.lines.end();
+    return this.markers;
   }
 }
 
