@@ -7,6 +7,7 @@ import {
   ChevronRight,
   FolderGit2,
   FolderOpen,
+  History,
   MessagesSquare,
   SquareTerminal,
 } from 'lucide-react';
@@ -25,6 +26,8 @@ import { ExpandingContent } from '../../components/ui/expanding-content';
 import { NewProjectDialog } from './NewProjectDialog';
 import { NewChatProjectDialog } from '../chat/projects/NewChatProjectDialog';
 import { useChatProjectsOffered } from '../chat/projects/use-chat-projects';
+import { usePastChatsOffered } from '../past-chats/archive/use-availability';
+import { useNavigate } from 'react-router';
 import { ProjectCard } from './ProjectCard';
 import { useArrangementReady } from '../windows/arrangements/use-arrangement-ready';
 
@@ -71,6 +74,8 @@ export function Dashboard() {
   const [creating, setCreating] = useState(false);
   const [creatingChat, setCreatingChat] = useState(false);
   const chatProjects = useChatProjectsOffered();
+  const pastChats = usePastChatsOffered();
+  const navigate = useNavigate();
   const [dragging, setDragging] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const home = useHomeTerminal();
@@ -146,6 +151,14 @@ export function Dashboard() {
                 label="New chat project"
                 hint="A new folder for conversations"
                 onClick={() => setCreatingChat(true)}
+              />
+            )}
+            {pastChats.archive && (
+              <ActionTile
+                icon={History}
+                label="Claude app chats"
+                hint="Read and import chats from the Claude app"
+                onClick={() => void navigate('/archive')}
               />
             )}
             <ActionTile

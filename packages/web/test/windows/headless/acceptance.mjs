@@ -38,6 +38,7 @@ const cases = {
   'browser-drag': ['test/dev/pane-drag.mjs', {}],
   'browser-workspace': ['test/dev/workspace-transitions.mjs', {}],
   'browser-components': ['test/dev/browser.mjs', {}],
+  'archive-reload': ['test/dev/window-archive-reload.mjs', {}],
 };
 const selected = process.argv.slice(2);
 const names = selected.length ? selected : Object.keys(cases);

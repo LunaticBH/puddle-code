@@ -29,8 +29,12 @@ import { inlinePreviewKind } from './inline-preview';
  * (C14), portalled into the sanitised markup before it is first painted.
  * Fenced `html` and `svg` render inline instead (C19), and links to artifacts
  * on claude.ai also show as cards below the prose.
+ *
+ * `previews={false}` keeps every fence a code block, for text that is not
+ * Claude's live reply (the Claude app archive, memory and history M7): an
+ * export's fenced HTML must not run even in the sandboxed frame.
  */
-export function AssistantText({ source }: { source: string }) {
+export function AssistantText({ source, previews = true }: { source: string; previews?: boolean }) {
   // Footnote anchors must be unique in the page, even when two panes show
   // the same chat.
   const docId = useId().replace(/[^A-Za-z0-9_-]/g, '');
@@ -99,7 +103,7 @@ export function AssistantText({ source }: { source: string }) {
         dangerouslySetInnerHTML={html}
       />
       {codeBlocks.map((slot, index) => {
-        const kind = inlinePreviewKind(slot.language, slot.source);
+        const kind = previews ? inlinePreviewKind(slot.language, slot.source) : null;
         return createPortal(
           kind ? (
             <InlineHtml source={slot.source} language={slot.language} kind={kind} />

@@ -9,7 +9,7 @@ import { chromium } from '@playwright/test';
 // dialog's height does not change when the read is let go. For the New agent dialog it also
 // counts renders of the workspace body (WorkspaceInner) through a React devtools hook installed before the
 // page loads, so no counter ships in the app, and fails if opening the dialog renders it. It runs
-// in light and dark, and covers New agent, Continue on and Sign in. Set SCREENSHOT_DIR to keep
+// in light and dark, and covers Import (Claude app chats), New agent, Continue on and Sign in. Set SCREENSHOT_DIR to keep
 // each dialog pending and loaded, and
 // TRACE_RENDERS to print the components that rendered while the New agent dialog opened.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
@@ -521,8 +521,59 @@ async function remoteSync(scheme) {
   await context.close();
 }
 
+/**
+ * The Claude app archive's Import dialog (memory and history M7), with its account list and its
+ * look for a running import held. It opens at once with its fields empty and keeps its height
+ * when both reads answer.
+ */
+async function importChats(scheme) {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: scheme,
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(new URL('archive', base).href);
+  await page.evaluate((value) => (document.documentElement.dataset.theme = value), scheme);
+  const trigger = page
+    .locator('[data-archive-page]')
+    .getByRole('button', { name: 'Import', exact: true });
+  await trigger.waitFor();
+  const reads = ['/api/accounts', '/api/profiles/0000000001/history/imports'];
+  await hold(page, reads);
+  await arm(page, 'Import Claude app chats');
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: 'Import Claude app chats', exact: true });
+  await dialog.waitFor();
+  const mount = await page.evaluate(() => window.__dialog.mount);
+  await page.waitForTimeout(300);
+  const pending = {
+    height: await height(dialog),
+    account: (await dialog.locator('[data-archive-import-account]').textContent()).trim(),
+  };
+  if (shots) await page.screenshot({ path: join(shots, `dialog-import-pending-${scheme}.png`) });
+  await page.evaluate((list) => list.forEach((path) => window.__release[path]()), reads);
+  await page.waitForTimeout(400);
+  const loaded = await height(dialog);
+  if (shots) await page.screenshot({ path: join(shots, `dialog-import-loaded-${scheme}.png`) });
+  console.log(
+    `${scheme} Import: mount ${Math.round(mount)} ms with its reads held, height ` +
+      `${pending.height} then ${loaded} px`,
+  );
+  assert.ok(mount !== null && mount <= MOUNT_BUDGET, `Import mounted in ${mount} ms`);
+  assert.equal(pending.account, '', 'the account field held text before a choice');
+  assert.equal(loaded, pending.height, 'the Import dialog changed height');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+  await context.close();
+}
+
 try {
   for (const scheme of ['light', 'dark']) {
+    await importChats(scheme);
     await newAgent(scheme);
     await continueOn(scheme);
     await signIn(scheme);

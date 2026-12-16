@@ -7,6 +7,17 @@ import { useCurrentProfileId } from '../../profile/profile-store';
 import { desktopWindowContext } from '../window-context';
 import { navigateProjectRoute } from './project-actions';
 
+/**
+ * The Claude app archive's routes (memory and history M7). They belong to the
+ * host window and live in this renderer alone: a desktop shell's route schema
+ * does not know them, so they are never sent to it. A reload keeps them, and
+ * a project or pane window that somehow reaches one returns to its project
+ * quietly. Carrying them across a restart would need a new persistence
+ * format, which the archive does not add: a restarted window opens the
+ * dashboard.
+ */
+const ARCHIVE_ROUTE = /^\/archive(?:\/[0-9a-f-]{36})?$/;
+
 /** One routing boundary covers links, palette actions, notifications and history visits. */
 export function ProjectWindowRouter({ children }: { children: ReactNode }) {
   const navigation = useContext(UNSAFE_NavigationContext);
@@ -68,6 +79,14 @@ export function ProjectWindowRouter({ children }: { children: ReactNode }) {
       navigateProjectRoute(route);
       render((value) => value + 1);
     };
+    if (ARCHIVE_ROUTE.test(location.pathname)) {
+      if (context?.identity && context.identity.kind !== 'host') fallback();
+      else {
+        approved.current = key;
+        render((value) => value + 1);
+      }
+      return;
+    }
     void bridge
       .route({ profileId, route: location.pathname })
       .then((handled) => {

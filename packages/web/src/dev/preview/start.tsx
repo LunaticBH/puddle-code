@@ -7,6 +7,7 @@ import { tokenStore } from '../../lib/transport/auth';
 import { profileStore } from '../../features/profile/profile-store';
 import { profile, project } from './data';
 import { previewRequest } from './requests';
+import { pastChats } from './past-chats';
 
 class PreviewSocket implements FrontendSocket {
   private events = new EventTarget();
@@ -18,8 +19,14 @@ class PreviewSocket implements FrontendSocket {
       this.events.dispatchEvent(
         new MessageEvent('message', { data: JSON.stringify({ t: 'authenticated' }) }),
       );
+      // The archive's import events, as a host sends them while it runs.
+      this.stopEvents = pastChats.onEvent((event) => {
+        if (this.readyState !== WebSocket.OPEN) return;
+        this.events.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(event) }));
+      });
     });
   }
+  private stopEvents: (() => void) | null = null;
   addEventListener<K extends 'open' | 'message' | 'close'>(
     type: K,
     listener: (event: WebSocketEventMap[K]) => void,
@@ -30,6 +37,7 @@ class PreviewSocket implements FrontendSocket {
     /* No terminal processes in the preview. */
   }
   close() {
+    this.stopEvents?.();
     this.readyState = WebSocket.CLOSED;
   }
 }

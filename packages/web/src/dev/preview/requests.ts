@@ -17,6 +17,7 @@ import { previewCollection } from './collections';
 import { previewConversation, previewTranscriptReply } from './chat';
 import { patchProjectRequestSchema } from '@puddle/shared';
 import { previewShutdown, shutdownProfiles, shutdownSessions } from './shutdown';
+import { pastChats } from './past-chats';
 
 const json = (value: unknown) => Response.json(value);
 const unavailable = () =>
@@ -58,6 +59,8 @@ export async function previewRequest(
   if (shutdown) return shutdown;
   const collection = previewCollection(method, route, patch);
   if (collection) return collection;
+  const archive = pastChats.answer(method, url, body);
+  if (archive) return archive;
   if (route === `/api/projects/${project.id}` && method === 'PATCH') {
     Object.assign(project, patchProjectRequestSchema.parse(patch));
     return json(project);

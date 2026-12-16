@@ -10,7 +10,14 @@ const Inner = lazy(() =>
  * Claude's prose in the chat (`AssistantText`), loaded on first use. Until its
  * chunk arrives the source shows as plain text, so nothing is hidden.
  */
-export function LazyAssistantText({ source }: { source: string }) {
+export function LazyAssistantText({
+  source,
+  previews,
+}: {
+  source: string;
+  /** False keeps fenced HTML and SVG as code (`AssistantText`). */
+  previews?: boolean;
+}) {
   return (
     <Suspense
       fallback={
@@ -19,7 +26,7 @@ export function LazyAssistantText({ source }: { source: string }) {
         </div>
       }
     >
-      <Inner source={source} />
+      <Inner source={source} previews={previews} />
     </Suspense>
   );
 }

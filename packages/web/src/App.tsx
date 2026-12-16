@@ -24,6 +24,13 @@ const Dashboard = lazy(() =>
 const Workspace = lazy(() =>
   import('./features/workspace/Workspace').then((m) => ({ default: m.Workspace })),
 );
+// The Claude app archive (memory and history M7), loaded on first visit.
+const ArchivePage = lazy(() =>
+  import('./features/past-chats/archive/ArchivePage').then((m) => ({ default: m.ArchivePage })),
+);
+const ArchivedChat = lazy(() =>
+  import('./features/past-chats/archive/ArchivedChat').then((m) => ({ default: m.ArchivedChat })),
+);
 
 function Gated() {
   const profileId = useCurrentProfileId();
@@ -64,6 +71,8 @@ function Gated() {
                   {/* The session route is the workspace; diff and history are left-
                 sidebar navigators (SPEC §8), not routes. */}
                   <Route path="/project/:id/session/:sid" element={<Workspace />} />
+                  <Route path="/archive" element={<ArchivePage />} />
+                  <Route path="/archive/:uuid" element={<ArchivedChat />} />
                 </Route>
               </Routes>
             </Suspense>
