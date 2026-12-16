@@ -1,0 +1,248 @@
+/**
+ * Chats an import wrote but never recorded (memory and history X1, F8). An
+ * import checkpoints the manifest as it goes, and the list reconciles the
+ * manifest with the chat files on disk: a file the manifest lacks is adopted
+ * from its front matter, an entry whose file is gone is dropped, and a chat
+ * an ended import changed shows what its file now says. Every archive is
+ * written by M4's real import of a synthetic export.
+ */
+import { rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { HistoryArchiveListResponse } from '@puddle/shared';
+import { listArchive } from '../../../src/history/archive/list.js';
+import {
+  MANIFEST_FILE,
+  readManifest,
+  writeManifest,
+} from '../../../src/history/archive/manifest.js';
+import { profileHistoryCounts } from '../../../src/history/counts.js';
+import { nodeArchiveFs } from '../../../src/history/files.js';
+import { createStagingDir } from '../../../src/history/import/staging.js';
+import { archiveListContract } from '../../../src/history/worker/tasks/contracts.js';
+import type { HistoryWorkers } from '../../../src/history/worker/pool.js';
+import { exportZip, uuidFor, type ExportZipContents } from '../../helpers/claude-export.js';
+import {
+  ACCOUNT,
+  archiveWorld,
+  chat,
+  codeError,
+  hookedFs,
+  noWaitRetry,
+  NOW,
+  PROFILE,
+  type ArchiveWorld,
+} from '../../helpers/history-archive.js';
+import { historyWorkerHarness } from '../../helpers/history-worker.js';
+import { testImportContract } from '../../helpers/history-worker-tasks.js';
+
+const harness = historyWorkerHarness();
+
+let world: ArchiveWorld | undefined;
+afterEach(() => {
+  world?.dispose();
+  world = undefined;
+});
+
+/** Checkpoints that never come within these tests' sizes. */
+const NO_CHECKPOINT = { conversations: 1_000_000, bytes: 2 ** 40 };
+
+const listInput = (w: ArchiveWorld) => ({
+  profilesDir: w.profilesDir,
+  profile: PROFILE,
+  now: NOW,
+  cursor: null,
+  q: null,
+  limit: 200,
+});
+
+let imports = 0;
+
+/** Stages `contents` and runs the test import task in `pool`. */
+async function workerImport(
+  pool: HistoryWorkers,
+  w: ArchiveWorld,
+  contents: ExportZipContents,
+  faults: Record<string, unknown>,
+): Promise<unknown> {
+  const id = (0xa000 + ++imports).toString(16).padStart(16, '0');
+  const staging = await createStagingDir(w.paths, id, nodeArchiveFs);
+  const zip = join(staging.dir, 'part-1.zip');
+  await exportZip(zip, contents);
+  try {
+    return await pool.run(PROFILE, testImportContract, {
+      profilesDir: w.profilesDir,
+      profile: PROFILE,
+      importId: id,
+      parts: [zip],
+      staging: staging.dir,
+      account: ACCOUNT,
+      now: NOW,
+      faults,
+    });
+  } finally {
+    rmSync(staging.dir, { recursive: true, force: true });
+  }
+}
+
+/** The second import: chat 2 grown and renamed (replaced), then chats 4 to 7 new. */
+const second: ExportZipContents = {
+  conversations: [
+    chat(2, { messages: 4, title: 'TITLE-MARKER two renamed' }),
+    chat(4),
+    chat(5),
+    chat(6),
+    chat(7),
+  ],
+};
+
+/** Every chat on disk listed once, chat 2 as its file now says. */
+function expectReconciled(list: HistoryArchiveListResponse): void {
+  const uuids = list.chats.map((c) => c.uuid).sort();
+  expect(uuids).toEqual([1, 2, 3, 4, 5].map(uuidFor).sort());
+  expect(list.total).toBe(5);
+  const two = list.chats.find((c) => c.uuid === uuidFor(2))!;
+  expect(two).toMatchObject({ title: 'TITLE-MARKER two renamed', messages: 4 });
+  expect(list.rebuilt).toMatchObject({ reason: 'reconciled', unreadable: 0, omitted: 0 });
+}
+
+const manifestUuids = async (w: ArchiveWorld): Promise<string[]> => {
+  const read = await readManifest(nodeArchiveFs, join(w.paths.claudeApp, MANIFEST_FILE));
+  if (read.state !== 'ok') throw new Error(`manifest ${read.state}`);
+  return [...read.entries.keys()].sort();
+};
+
+describe('an import that ended after three of five chats', () => {
+  it('when its worker was terminated: the next list shows every chat on disk once', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1), chat(2), chat(3)] });
+    const pool = harness.pool();
+    await expect(
+      workerImport(pool, world, second, { exitAfter: 3, checkpoint: NO_CHECKPOINT }),
+    ).rejects.toMatchObject({ code: 'history_worker_failed' });
+    expect(await manifestUuids(world)).toEqual([1, 2, 3].map(uuidFor).sort());
+    const list = await pool.run(PROFILE, archiveListContract, listInput(world));
+    expectReconciled(list as HistoryArchiveListResponse);
+    // The manifest now records them, so the next list rebuilds nothing.
+    expect(await manifestUuids(world)).toEqual([1, 2, 3, 4, 5].map(uuidFor).sort());
+    const again = (await pool.run(
+      PROFILE,
+      archiveListContract,
+      listInput(world),
+    )) as HistoryArchiveListResponse;
+    expect(again.rebuilt).toBeNull();
+    expect(again.total).toBe(5);
+  });
+
+  it('when its worker ran out of memory', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1), chat(2), chat(3)] });
+    const pool = harness.pool({
+      resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 8 },
+    });
+    await expect(
+      workerImport(pool, world, second, { hoardAfter: 3, checkpoint: NO_CHECKPOINT }),
+    ).rejects.toMatchObject({
+      code: 'history_worker_failed',
+      details: { reason: 'out_of_memory' },
+    });
+    const list = await harness.pool().run(PROFILE, archiveListContract, listInput(world));
+    expectReconciled(list as HistoryArchiveListResponse);
+  });
+
+  it('when its closing manifest write was refused', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1), chat(2), chat(3)] });
+    const fs = hookedFs((call, args) => {
+      if (call === 'rename' && String(args[1]).endsWith(MANIFEST_FILE)) throw codeError('EIO');
+    });
+    // Offers only the first three of `second`, all written, none recorded.
+    await world.importExport(
+      { conversations: second.conversations!.slice(0, 3) },
+      { deps: { fs, checkpoint: NO_CHECKPOINT } },
+    );
+    expect(await manifestUuids(world)).toEqual([1, 2, 3].map(uuidFor).sort());
+    expectReconciled(await listArchive(listInput(world)));
+  });
+});
+
+describe('the reconcile', () => {
+  it('drops an entry whose file is gone, saying when it had continued projects', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1), chat(2), chat(3)] });
+    const manifestPath = join(world.paths.claudeApp, MANIFEST_FILE);
+    const read = await readManifest(nodeArchiveFs, manifestPath);
+    if (read.state !== 'ok') throw new Error('manifest');
+    read.entries.get(uuidFor(2))!.continued = [
+      { project_id: '0123456789', created: '2026-12-16T12:00:00Z' },
+    ];
+    await writeManifest(
+      nodeArchiveFs,
+      world.paths.claudeApp,
+      read.entries,
+      noWaitRetry(process.platform),
+    );
+    unlinkSync(world.chatPath(2));
+    const list = await listArchive(listInput(world));
+    expect(list.chats.map((c) => c.uuid).sort()).toEqual([uuidFor(1), uuidFor(3)].sort());
+    expect(list.rebuilt).toEqual({
+      reason: 'reconciled',
+      lost: ['continued_projects'],
+      unreadable: 0,
+      omitted: 0,
+    });
+    expect(await manifestUuids(world)).toEqual([uuidFor(1), uuidFor(3)].sort());
+  });
+
+  it('counts a chat file whose front matter does not read, and leaves it on disk', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1)] });
+    const stray = join(world.paths.conversations, `${uuidFor(9)}.md`);
+    writeFileSync(stray, 'not an archive file\n');
+    const list = await listArchive(listInput(world));
+    expect(list.total).toBe(1);
+    expect(list.rebuilt).toMatchObject({ reason: 'reconciled', unreadable: 1 });
+    expect(world.read(stray)).toBe('not an archive file\n');
+  });
+
+  it('writes and rebuilds nothing when the manifest matches the folder', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1), chat(2)] });
+    const before = world.mtimes();
+    const list = await listArchive(listInput(world));
+    expect(list.rebuilt).toBeNull();
+    expect(world.mtimes()).toEqual(before);
+  });
+});
+
+describe('checkpoints', () => {
+  it('record each batch, so a terminated import loses at most one', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1)] });
+    const pool = harness.pool();
+    await expect(
+      workerImport(
+        pool,
+        world,
+        { conversations: [4, 5, 6, 7, 8, 9].map((n) => chat(n)) },
+        { exitAfter: 5, checkpoint: { conversations: 2, bytes: 2 ** 40 } },
+      ),
+    ).rejects.toMatchObject({ code: 'history_worker_failed' });
+    // Checkpoints after the second and fourth chats, then the fifth was written unrecorded.
+    expect(await manifestUuids(world)).toEqual([1, 4, 5, 6, 7].map(uuidFor).sort());
+  });
+});
+
+describe('the deletion count', () => {
+  it('does not read zero for an archive whose manifest is behind', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1), chat(2)] });
+    writeFileSync(join(world.paths.claudeApp, MANIFEST_FILE), '{"version":1,"chats":0}\n');
+    const counts = await profileHistoryCounts({
+      profilesDir: world.profilesDir,
+      profile: PROFILE,
+      catalogued: () => 0,
+    });
+    expect(counts.archived_chats).toBe(2);
+  });
+});

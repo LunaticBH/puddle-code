@@ -3145,8 +3145,10 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # worker: at most 200 chats, newest first by updated, created, uuid. q (1 to 200 chars) is a
                                              # case-insensitive plain substring of the title, matched here. Each chat lists at most 50 continued
                                              # projects, `continued_cut` saying when there were more. The worker keeps the parsed manifest
-                                             # until the manifest or the conversations folder changes, or it ends. A missing manifest is rebuilt and a
-                                             # corrupt one kept beside, `rebuilt` naming what was lost. 409 history_archive_newer, 400
+                                             # until the manifest or the conversations folder changes, or another task starts, or it ends. A missing
+                                             # manifest is rebuilt and a corrupt one kept beside. A readable one is reconciled with the chat files:
+                                             # a file it lacks is adopted, an entry whose file is gone dropped, and the chats `manifest.pending` names
+                                             # read again (`rebuilt.reason` `reconciled`). `rebuilt` names what was lost. 409 history_archive_newer, 400
                                              # invalid_range for a foreign cursor, 503 history_busy after two seconds behind an import.
            GET  /api/profiles/:id/history/archive/:uuid?from=&before=&part=&limit= # 28.78, local/SSH: {chat (header), total, first, last,
                                              # messages}. At most 100 messages and 256 KiB, forward from `from` or backward ending at `before - 1`
@@ -4360,7 +4362,10 @@ under `## Full title`. An upload is staged under `history/imports/<id>/` and the
 staging is removed when its import ends, whatever the ending. Every folder is mode 0700 and a link
 at any level is refused.
 
-- **Imports (28.77).** Local and SSH only, through the routes in §6. The daemon builds its history
+- **Imports (28.77).** Local and SSH only, through the routes in §6. An import writes its manifest
+  every 1,000 changed chats or 256 MiB written, and names each chat in `manifest.pending` before it
+  commits the chat's file, so an import that ends early loses at most one batch from the manifest
+  and the next list or import reads those chats again. The daemon builds its history
   workers and import coordinator once at startup and starts nothing then: no thread, timer or
   folder until an upload arrives. One import per profile runs at a time. A host maintenance pause
   stops new uploads, ends running uploads at once and running imports at their next conversation
@@ -4393,7 +4398,7 @@ at any level is refused.
   and their files closed, and reads in flight are awaited), cancels the profile's import and
   waits for it, drains the profile's history worker, then deletes the rows and the folder. The counts are cheap: the
   catalogue's row count, or at 0 a bounded walk of the transcript store, and the manifest header's
-  chat count, or a bounded count of chat file names. A walk that stops at its bound makes the
+  chat count, or, when it is missing, unreadable or 0, a bounded count of chat file names. A walk that stops at its bound makes the
   counts a floor, and the message and the dialog say "at least". A FIFO or other special file
   where the manifest goes is never opened: the archive counts as at least one chat, as a floor,
   so the deletion still asks. Every archive file read by name (the manifest, offsets, chat files,

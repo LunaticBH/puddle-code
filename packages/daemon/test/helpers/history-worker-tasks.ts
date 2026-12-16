@@ -150,6 +150,16 @@ export const testImportContract = defineContract({
         throwAfter: z.number().int().nonnegative().optional(),
         /** After this many conversations, waits at the boundary until cancelled. */
         waitAfter: z.number().int().nonnegative().optional(),
+        /** After this many conversations, holds memory until the thread runs out of it. */
+        hoardAfter: z.number().int().nonnegative().optional(),
+        /** The manifest checkpoint interval (X1, F8). */
+        checkpoint: z
+          .object({
+            conversations: z.number().int().positive(),
+            bytes: z.number().int().positive(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -189,8 +199,13 @@ export const TEST_TASKS: readonly HistoryTask[] = [
           : {}),
         ...(f.checkBytes !== undefined ? { checkBytes: f.checkBytes } : {}),
         ...(f.renderBytes !== undefined ? { renderBytes: f.renderBytes } : {}),
+        ...(f.checkpoint !== undefined ? { checkpoint: f.checkpoint } : {}),
         afterConversation: async (done) => {
           if (f.exitAfter !== undefined && done >= f.exitAfter) process.exit(7);
+          if (f.hoardAfter !== undefined && done >= f.hoardAfter) {
+            const hoard: string[][] = [];
+            for (;;) hoard.push(new Array<string>(1_000_000).fill(`x${hoard.length}`));
+          }
           if (f.throwAfter !== undefined && done >= f.throwAfter) {
             throw new Error('a test import failed with text that must not cross the thread');
           }

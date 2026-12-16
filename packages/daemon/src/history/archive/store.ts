@@ -61,6 +61,7 @@ import { ARCHIVE_CHATS, chatFile, entryFromFrontMatter, type ManifestEntry } fro
 import { stringField, textChunks } from './model.js';
 import { artifactFileName, NameAllocator, pathFits } from './names.js';
 import { offsetsName, writeOffsets } from './offsets.js';
+import { appendPending } from './pending.js';
 import { archiveTitleOf } from './title.js';
 import {
   emptyCounts,
@@ -125,6 +126,8 @@ export class ArchiveStore {
   offsetsNotWritten = 0;
   /** True once an entry changed, so the manifest and `INDEX.md` are written. */
   dirty = false;
+  /** Manifest entries added or changed, for the import's checkpoints. */
+  changes = 0;
   /** Every uuid this import offered. */
   readonly offered = new Set<string>();
   private readonly day: string;
@@ -184,6 +187,7 @@ export class ArchiveStore {
       entries.set(uuid, entry);
       this.adopted++;
       this.dirty = true;
+      this.changes++;
     }
 
     const header = item.conversation.header;
@@ -254,6 +258,15 @@ export class ArchiveStore {
         throw error;
       }
       staged = await this.stageArtifacts(uuid, rendered.artifacts);
+
+      // Named before the commit, so an import that ends before its manifest
+      // write still leaves the next list this chat to read again (X1).
+      try {
+        await appendPending(fs, paths.claudeApp, uuid);
+      } catch (error) {
+        if (isStorageFull(error)) throw error;
+        return this.skip(item, uuid, 'write_failed');
+      }
 
       let kept: number | null = null;
       if (outcome === 'superseded') {
@@ -342,6 +355,7 @@ export class ArchiveStore {
     if (previous && JSON.stringify(previous) === JSON.stringify(next)) return;
     this.options.entries.set(uuid, next);
     this.dirty = true;
+    this.changes++;
   }
 
   /**

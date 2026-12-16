@@ -113,6 +113,18 @@ describe('history archive schemas (28.78)', () => {
     };
     expect(historyArchiveListResponseSchema.parse(list)).toEqual(list);
     expect(historyArchiveListResponseSchema.safeParse({ ...list, extra: 1 }).success).toBe(false);
+    // A readable manifest brought in line with the chat files on disk (X1).
+    const reconciled = {
+      ...list,
+      rebuilt: { reason: 'reconciled', lost: ['account_ids'], unreadable: 1, omitted: 0 },
+    };
+    expect(historyArchiveListResponseSchema.parse(reconciled)).toEqual(reconciled);
+    expect(
+      historyArchiveListResponseSchema.safeParse({
+        ...list,
+        rebuilt: { ...list.rebuilt, reason: 'other' },
+      }).success,
+    ).toBe(false);
     const page = {
       chat: {
         uuid: UUID,

@@ -12,6 +12,11 @@
  * - A missing manifest is rebuilt from front matter (M4's `rebuildManifest`)
  *   and written. A corrupt one is kept beside and rebuilt, and a newer one is
  *   refused, as M4's `loadManifest` does. The reply says what was lost.
+ * - A readable manifest is reconciled with the chat files on disk
+ *   (`reconcile.ts`, X1): from the same listing of `conversations/`, a chat
+ *   file it lacks is adopted, an entry whose file is gone is dropped, and the
+ *   chats an ended import changed are read again. When that changes the
+ *   manifest it is written, and the reply says so.
  * - The parsed, sorted manifest and the superseded counts are kept for the
  *   next request, keyed by the manifest's and the conversations folder's
  *   size, change time and identity, so a filter typed letter by letter does
@@ -25,15 +30,11 @@ import {
 } from '@puddle/shared';
 import { join } from 'node:path';
 import { HistoryError } from '../errors.js';
-import {
-  listDir,
-  nodeArchiveFs,
-  realRenameRetry,
-  type ArchiveFs,
-  type RenameRetry,
-} from '../files.js';
+import { nodeArchiveFs, realRenameRetry, type ArchiveFs, type RenameRetry } from '../files.js';
 import { historyDirExists, historyPaths } from '../paths.js';
 import { listCache, setListCache, type ListCache } from './list-cache.js';
+import { clearPending } from './pending.js';
+import { reconcileEntries, scanConversations } from './reconcile.js';
 import { cutTitle } from './title.js';
 import {
   loadManifest,
@@ -57,8 +58,6 @@ export interface ListArchiveDeps {
   retry?: RenameRetry;
 }
 
-const SUPERSEDED =
-  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.superseded-\d{8}-[1-9]\d*\.md$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type SortKey = [string | null, string | null, string];
@@ -131,16 +130,6 @@ async function stamp(fs: ArchiveFs, path: string): Promise<string | null> {
   }
 }
 
-async function supersededCounts(fs: ArchiveFs, dir: string | null): Promise<Map<string, number>> {
-  const counts = new Map<string, number>();
-  if (dir === null) return counts;
-  for (const name of await listDir(fs, dir)) {
-    const match = SUPERSEDED.exec(name);
-    if (match) counts.set(match[1]!, (counts.get(match[1]!) ?? 0) + 1);
-  }
-  return counts;
-}
-
 export async function listArchive(
   input: ListArchiveInput,
   deps: ListArchiveDeps = {},
@@ -172,34 +161,57 @@ export async function listArchive(
     const read = await readManifest(fs, manifestPath);
     if (read.state === 'newer') throw new HistoryError('history_archive_newer');
     if (read.state === 'missing' && conversations === null) return empty;
-    const loaded =
-      read.state === 'ok'
-        ? { entries: read.entries, rebuilt: null }
-        : await loadManifest(fs, paths.claudeApp, paths.conversations, input.now, undefined, read);
-    if (loaded.rebuilt) {
+    const scan = await scanConversations(fs, conversations);
+    let entries: Map<string, ManifestEntry>;
+    let write = false;
+    let pending: boolean;
+    if (read.state === 'ok') {
+      entries = read.entries;
+      const reconciled = await reconcileEntries(fs, paths, entries, scan);
+      write = reconciled.changed;
+      pending = reconciled.pending;
+      if (reconciled.rebuilt) rebuilt = { reason: 'reconciled', ...reconciled.rebuilt };
+    } else {
+      const loaded = await loadManifest(
+        fs,
+        paths.claudeApp,
+        paths.conversations,
+        input.now,
+        undefined,
+        read,
+      );
+      entries = loaded.entries;
+      pending = true;
+      if (loaded.rebuilt) {
+        write = true;
+        rebuilt = {
+          reason: loaded.rebuilt.reason,
+          lost: ['account_ids', 'continued_projects'],
+          unreadable: loaded.rebuilt.unreadable,
+          omitted: loaded.rebuilt.omitted,
+        };
+      }
+    }
+    if (write) {
       const written = await writeManifest(
         fs,
         paths.claudeApp,
-        loaded.entries,
+        entries,
         deps.retry ?? realRenameRetry(),
       );
       if (written === 'busy') throw new HistoryError('history_busy');
-      rebuilt = {
-        reason: loaded.rebuilt.reason,
-        lost: ['account_ids', 'continued_projects'],
-        unreadable: loaded.rebuilt.unreadable,
-        omitted: loaded.rebuilt.omitted,
-      };
     }
-    const entries = [...loaded.entries.values()].sort((a, b) => compareKeys(keyOf(a), keyOf(b)));
+    // The manifest now records every chat the pending file names.
+    if (pending) await clearPending(fs, paths.claudeApp);
+    const sorted = [...entries.values()].sort((a, b) => compareKeys(keyOf(a), keyOf(b)));
     listed = {
       key,
-      entries,
-      titles: entries.map((entry) => entry.title.toLowerCase()),
-      superseded: await supersededCounts(fs, conversations),
+      entries: sorted,
+      titles: sorted.map((entry) => entry.title.toLowerCase()),
+      superseded: scan.superseded,
     };
-    // A rebuilt manifest was just written anew, so its stamp is not the key: the next request reads it.
-    setListCache(loaded.rebuilt ? null : listed);
+    // A manifest just written has a new stamp, so it is not the key: the next request reads it.
+    setListCache(write ? null : listed);
   }
   const needle = input.q?.toLowerCase() ?? null;
   const after = input.cursor === null ? null : decodeCursor(input.cursor);

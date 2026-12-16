@@ -87,8 +87,10 @@ never a title, text or path.
   cursor. `q` (1 to 200 characters) is a case-insensitive substring of the title, matched as plain
   text on the server. Each chat carries uuid, title (cut at 1000 characters, `title_cut`), dates,
   message and artifact counts, account, continued projects (at most 50, `continued_cut` true
-  when there were more) and its count of superseded copies. `rebuilt` says when a missing or corrupt manifest was rebuilt and that
-  account ids and continued projects were lost. 400 `invalid_query` or `invalid_range` (a cursor
+  when there were more) and its count of superseded copies. `rebuilt` says when a missing or corrupt manifest was rebuilt, or a readable one
+  was reconciled with the chat files on disk (`reason` `reconciled`: files it lacked adopted,
+  entries whose file was gone dropped, chats an ended import changed read again), and what was
+  lost with it: account ids, continued projects. 400 `invalid_query` or `invalid_range` (a cursor
   this archive never gave), 409 `history_archive_newer`, 503 `history_busy` when the worker stays
   busy for two seconds.
 - `GET .../archive/:uuid?from=&before=&part=&limit=` answers the chat's header (front matter

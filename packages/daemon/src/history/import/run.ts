@@ -21,6 +21,7 @@ import {
   writeManifest,
   type ManifestRead,
 } from '../archive/manifest.js';
+import { applyPending, clearPending, readPending } from '../archive/pending.js';
 import {
   importReportSchema,
   type ArchiveCounts,
@@ -93,11 +94,21 @@ export interface ImportDeps {
   renderBytes?: number;
   chats?: number;
   checkBytes?: number;
+  /** The manifest checkpoint interval, `IMPORT_CHECKPOINT` by default. */
+  checkpoint?: { conversations: number; bytes: number };
   /** Runs after each offered conversation, for tests. */
   afterConversation?: (done: number) => Promise<void>;
   /** The time the report's `finished` records. */
   clock?: () => number;
 }
+
+/**
+ * How often an import writes its manifest as it goes (X1, F8): after this
+ * many changed chats or bytes written since the last write, whichever comes
+ * first. A terminated import then loses at most one batch from the manifest,
+ * and the next list adopts even that from the files.
+ */
+export const IMPORT_CHECKPOINT = { conversations: 1_000, bytes: 256 * 1024 * 1024 };
 
 export function defaultImportDeps(platform: NodeJS.Platform = process.platform): ImportDeps {
   return { fs: nodeArchiveFs, platform, probe: inspectStorage, retry: realRenameRetry(platform) };
@@ -139,6 +150,9 @@ export async function runImport(
     deps.chats,
     earlier,
   );
+  // Chats an earlier import changed but never recorded: read again before anything else.
+  const pending = await readPending(fs, paths.claudeApp);
+  const applied = await applyPending(fs, paths.conversations, manifest.entries, pending);
   const guard = new StorageGuard([paths.claudeApp, staging.dir], deps.probe, deps.checkBytes);
   const store = new ArchiveStore({
     fs,
@@ -154,6 +168,23 @@ export async function runImport(
     ...(deps.renderBytes !== undefined ? { renderBytes: deps.renderBytes } : {}),
     ...(deps.chats !== undefined ? { chats: deps.chats } : {}),
   });
+
+  if (applied.changed) store.dirty = true;
+  const checkpoint = deps.checkpoint ?? IMPORT_CHECKPOINT;
+  let checkpointChanges = 0;
+  let checkpointBytes = 0;
+  /** Writes the manifest when a batch is due. A failed write is retried at the next batch. */
+  const maybeCheckpoint = async () => {
+    const changes = store.changes - checkpointChanges;
+    if (changes === 0) return;
+    if (changes < checkpoint.conversations && guard.bytes - checkpointBytes < checkpoint.bytes)
+      return;
+    checkpointChanges = store.changes;
+    checkpointBytes = guard.bytes;
+    if (await attempt(() => writeManifest(fs, paths.claudeApp, store.entries, deps.retry))) {
+      await clearPending(fs, paths.claudeApp);
+    }
+  };
 
   let status: ImportStatus = 'completed';
   let error: HistoryErrorCode | null = null;
@@ -179,6 +210,7 @@ export async function runImport(
           await guard.boundary();
           if (context.cancelled) throw new HistoryError('history_import_cancelled');
           await store.conversation(item);
+          await maybeCheckpoint();
           done++;
           progress('writing');
           await deps.afterConversation?.(done);
@@ -210,6 +242,8 @@ export async function runImport(
       writeManifest(fs, paths.claudeApp, store.entries, deps.retry),
     );
   }
+  // Every chat the pending file names is recorded now, or was never changed.
+  if (manifestWritten || !(store.dirty || rebuilt)) await clearPending(fs, paths.claudeApp);
   let indexWritten = false;
   if (store.dirty || rebuilt || !(await exists(fs, join(paths.claudeApp, INDEX_FILE)))) {
     indexWritten = await attempt(() => writeIndex(fs, paths.claudeApp, store.entries, deps.retry));

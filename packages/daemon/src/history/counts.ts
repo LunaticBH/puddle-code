@@ -10,7 +10,7 @@
  *   following a link.
  * - `archived_chats` is the `chats` count in the first line of
  *   `manifest.jsonl`, read up to `HEADER_BYTES`. A missing or unreadable
- *   header falls back to counting `<uuid>.md` names in `conversations/`, at
+ *   header, or one of 0, falls back to counting `<uuid>.md` names in `conversations/`, at
  *   most `ARCHIVE_ENTRIES` of them. A FIFO or other special file where the
  *   manifest goes is never opened: it counts as present, at least 1 and
  *   `partial`, so deletion still asks.
@@ -116,7 +116,8 @@ async function archivedChats(profilesDir: string, profile: string, limit: number
     return none;
   }
   const header = await readHeader(join(paths.claudeApp, MANIFEST_FILE));
-  if (typeof header === 'number') return { count: header, truncated: false };
+  // A header of 0 may be behind the files (an import ended before its manifest write), so the folder is counted.
+  if (typeof header === 'number' && header > 0) return { count: header, truncated: false };
   // A FIFO or other special file where the manifest goes is present with its
   // count unknown: the folder is counted and the result is a floor of at least 1.
   const unknown = header === 'unsafe';

@@ -122,10 +122,15 @@ export const historyArchiveListResponseSchema = z
     matched: count,
     /** The cursor of the next page, null on the last. */
     next: historyArchiveCursorSchema.nullable(),
-    /** Set on the reply that rebuilt a missing or corrupt manifest. */
+    /**
+     * Set on the reply that rebuilt a missing or corrupt manifest, or that
+     * reconciled a readable one with the chat files on disk (`reconciled`):
+     * adopted files it lacked, dropped entries whose file was gone, or read
+     * again the chats an ended import changed.
+     */
     rebuilt: z
       .object({
-        reason: z.enum(['missing', 'corrupt']),
+        reason: z.enum(['missing', 'corrupt', 'reconciled']),
         lost: z.array(z.enum(HISTORY_ARCHIVE_LOST)),
         /** Chat files whose front matter could not be read. */
         unreadable: count,
