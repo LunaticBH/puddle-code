@@ -29,7 +29,11 @@
  * version 0). Any other failure (busy, too many open files, a permission, a
  * link where the file should be) is the `unavailable` coverage state and the
  * file is kept, to be tried again later (the X1 lesson: a passing fault is
- * never a reason to delete). The profile's folder must already exist: an
+ * never a reason to delete), and so is a passing fault on one of the history
+ * folders above it. The open runs no `quick_check`: it reads every page, up to
+ * 2 GiB, at every worker start. A page SQLite finds corrupt while in use
+ * (`SQLITE_CORRUPT`) makes that task discard the file instead (`hold.ts`), and
+ * the next open makes a fresh one. The profile's folder must already exist: an
  * index is never made for a deleted profile, and never inside a
  * `.deleting-*` leftover, because the path is always `profiles/<id>`.
  *
@@ -41,7 +45,7 @@ import { constants } from 'node:fs';
 import { join } from 'node:path';
 import { HistoryError, isHistoryError } from '../errors.js';
 import { errorCode, nodeArchiveFs, type ArchiveFs } from '../files.js';
-import { ensureHistoryDir, historyPaths } from '../paths.js';
+import { ensureHistoryDir, historyPaths, probeHistoryDir } from '../paths.js';
 
 export const INDEX_FILE = 'index.sqlite';
 export const INDEX_VERSION = 1;
@@ -221,7 +225,14 @@ export async function openIndex(
   } catch (error) {
     if (isHistoryError(error) && error.code === 'history_import_storage_full')
       return { state: 'storage_low' };
-    if (isHistoryError(error) && error.code === 'history_path_unsafe') throw error;
+    // `ensureHistoryDir` calls any failed level unsafe. Only a positive link
+    // or non-folder is: a passing fault on a level is coverage (M8a review).
+    if (
+      isHistoryError(error) &&
+      error.code === 'history_path_unsafe' &&
+      (await probeHistoryDir(paths, paths.index, fs)) === 'unsafe'
+    )
+      throw error;
     return { state: 'unavailable' };
   }
   const file = join(paths.index, INDEX_FILE);
@@ -264,6 +275,13 @@ export async function openIndex(
  * created private first, and the schema and version are written in one
  * transaction, so a worker ended part way leaves version 0, which the next
  * open rebuilds again.
+ *
+ * A journal is removed even when the index itself is missing (M8a review): a
+ * delete that removed the file but not its journal leaves a journal of the
+ * old file. SQLite drops a hot journal beside an empty file, but if that
+ * delete fails too it would later roll the old pages into the new file. A
+ * journal that cannot be removed now makes the open `unavailable`, to be
+ * tried again later.
  */
 async function create(
   fs: ArchiveFs,
@@ -272,13 +290,11 @@ async function create(
   reason: IndexRebuild,
 ): Promise<IndexDatabase | null> {
   try {
-    if (reason !== 'missing') {
-      for (const path of [file, `${file}-journal`]) {
-        try {
-          await fs.unlink(path);
-        } catch (error) {
-          if (errorCode(error) !== 'ENOENT') throw error;
-        }
+    for (const path of reason === 'missing' ? [`${file}-journal`] : [file, `${file}-journal`]) {
+      try {
+        await fs.unlink(path);
+      } catch (error) {
+        if (errorCode(error) !== 'ENOENT') throw error;
       }
     }
     const handle = await fs.open(

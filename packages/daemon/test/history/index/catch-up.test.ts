@@ -22,6 +22,9 @@ import { readPage } from '../../../src/history/archive/reader.js';
 import { rebuildOffsets } from '../../../src/history/archive/offsets-rebuild.js';
 import { chatSourcePage, indexAccounts } from '../../../src/history/index/catalogue.js';
 import { indexArchiveSourcesContract } from '../../../src/history/worker/tasks/index-contracts.js';
+import { archiveListContract } from '../../../src/history/worker/tasks/contracts.js';
+import { MANIFEST_FILE } from '../../../src/history/archive/manifest.js';
+import { INDEX_DEFER_TRIES } from '../../../src/history/index/slice.js';
 import { AccountStore } from '../../../src/db/stores/accounts.js';
 import { ConversationStore } from '../../../src/db/stores/conversations.js';
 import { ProfileStore } from '../../../src/db/stores/profiles.js';
@@ -248,6 +251,67 @@ describe('a chat source', () => {
     expect((await w.query('hooklessmarker')).rows).toEqual([]);
   });
 
+  it('leaves a chat for later when its account folder or lookup fails in passing', async () => {
+    const w = world();
+    const b = new ClaudeTranscriptBuilder(REF);
+    b.user('passingmarker');
+    await w.write(REF, b);
+    await w.sources(one());
+    for (const [call, code] of [
+      ['source-realpath', 'EMFILE'],
+      ['source-realpath', 'EACCES'],
+      ['locate', 'EMFILE'],
+    ] as const) {
+      const reply = await w.run(testIndexCatchUpContract, {
+        profilesDir: w.profilesDir,
+        profile: w.profile,
+        source: null,
+        faults: [{ call, suffix: w.configDir, code }],
+      });
+      expect(reply, `${call} ${code}`).toMatchObject({ outcome: 'deferred', rows: 0, waiting: 1 });
+      expect((await w.query(null)).sources[0], `${call} ${code}`).toMatchObject({ dirty: 1 });
+    }
+    expect((await w.catchUpAll()).map((reply) => reply.outcome)).toEqual(['indexed', 'none']);
+    expect((await w.query('passingmarker')).rows).toHaveLength(1);
+  });
+
+  it('sets a source aside after repeated passing faults until a page names it again', async () => {
+    const w = world();
+    const b = new ClaudeTranscriptBuilder(REF);
+    b.user('stubbornmarker');
+    await w.write(REF, b);
+    const page = [{ id: 1, ref: REF, title: null, updated: '2026-12-16T00:00:00Z' }];
+    await w.sources(page);
+    const faulty = () =>
+      w.run(testIndexCatchUpContract, {
+        profilesDir: w.profilesDir,
+        profile: w.profile,
+        source: null,
+        faults: [{ call: 'source-realpath', suffix: w.configDir, code: 'EACCES' }],
+      });
+    const replies = [];
+    for (let i = 0; i < INDEX_DEFER_TRIES + 4; i++) {
+      const reply = await faulty();
+      replies.push(reply);
+      if (reply.outcome === 'none') break;
+    }
+    expect(replies.filter((reply) => reply.outcome === 'deferred')).toHaveLength(INDEX_DEFER_TRIES);
+    expect(replies.at(-2)).toMatchObject({ outcome: 'deferred', waiting: 0, parked: 1 });
+    expect(replies.at(-1)).toMatchObject({ outcome: 'none', waiting: 0, parked: 1 });
+    expect((await w.query('stubbornmarker')).rows).toEqual([]);
+
+    // The next page names it again, unchanged: one more try, then aside again.
+    await w.sources(page);
+    expect(await faulty()).toMatchObject({ outcome: 'deferred', waiting: 0, parked: 1 });
+    expect(await faulty()).toMatchObject({ outcome: 'none' });
+
+    // Once the fault passes, the next page's try indexes it.
+    await w.sources(page);
+    expect((await w.catchUpAll()).map((reply) => reply.outcome)).toEqual(['indexed', 'none']);
+    expect(await w.catchUp(null)).toMatchObject({ waiting: 0, parked: 0 });
+    expect((await w.query('stubbornmarker')).rows).toHaveLength(1);
+  });
+
   it('holds no title, message or path in any reply, progress or error', async () => {
     const w = world();
     const b = new ClaudeTranscriptBuilder(REF);
@@ -465,5 +529,67 @@ describe('an archive source', () => {
     const replies = await w.catchUpAll();
     expect(replies.map((reply) => reply.outcome).sort()).toEqual(['indexed', 'missing', 'none']);
     expect((await w.query('TEXT')).rows.length).toBe(2);
+  });
+
+  it('leaves a chat for later when the reader meets a passing fault after the probe', async () => {
+    const { a, w } = archive();
+    await a.importExport({ conversations: [chat(1)] });
+    await sources(w);
+    const name = `${uuidFor(1)}.md`;
+    for (const [call, code] of [
+      ['text-open', 'EMFILE'],
+      ['text-realpath', 'EMFILE'],
+      ['text-open', 'EBUSY'],
+      ['text-lstat', 'EPERM'],
+    ] as const) {
+      const reply = await w.run(testIndexCatchUpContract, {
+        profilesDir: w.profilesDir,
+        profile: w.profile,
+        source: null,
+        faults: [{ call, suffix: name, code }],
+      });
+      expect(reply, `${call} ${code}`).toMatchObject({ outcome: 'deferred', rows: 0 });
+      expect((await w.query(null)).sources, `${call} ${code}`).toEqual([
+        expect.objectContaining({ kind: 'archive', state: 'live', dirty: 1 }),
+      ]);
+    }
+    const done = await w.catchUpAll();
+    expect(done.map((reply) => reply.outcome)).toEqual(['indexed', 'none']);
+    expect((await w.query('TEXT')).rows.length).toBe(2);
+  });
+
+  it('leaves the list its notice of a manifest the index pass rebuilt or reconciled', async () => {
+    const { a, w } = archive();
+    await a.importExport({ conversations: [chat(1), chat(2), chat(3)] });
+    const list = () =>
+      w.run(archiveListContract, {
+        profilesDir: w.profilesDir,
+        profile: w.profile,
+        now: NOW,
+        cursor: null,
+        q: null,
+        limit: 200,
+      }) as Promise<{ total: number; rebuilt: unknown }>;
+    expect((await list()).rebuilt).toBeNull();
+
+    // A corrupt manifest: the index's pass rebuilds it first.
+    writeFileSync(join(a.paths.claudeApp, MANIFEST_FILE), 'not a manifest\n');
+    expect(await sources(w)).toMatchObject({ state: 'ready', added: 3 });
+    const first = await list();
+    expect(first.total).toBe(3);
+    expect(first.rebuilt).toMatchObject({
+      reason: 'corrupt',
+      lost: ['account_ids', 'continued_projects'],
+    });
+    // Said once.
+    expect((await list()).rebuilt).toBeNull();
+
+    // A chat file gone: the index's pass reconciles first.
+    rmSync(a.chatPath(2));
+    expect(await sources(w)).toMatchObject({ state: 'ready', removed: 1 });
+    const second = await list();
+    expect(second.total).toBe(2);
+    expect(second.rebuilt).toMatchObject({ reason: 'reconciled' });
+    expect((await list()).rebuilt).toBeNull();
   });
 });

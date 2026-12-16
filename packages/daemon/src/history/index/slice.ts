@@ -7,9 +7,11 @@
 import type { z } from 'zod';
 import type { ChatTranscriptHooks } from '../../agents/adapter.js';
 import type { LineFiles } from '../../sessions/transcript/lines.js';
+import type { TextReaderOptions } from '../archive/text-reader.js';
 import type { ArchiveFs } from '../files.js';
 import type { StorageProbe } from '../import/storage.js';
 import type { indexCatchUpOutputSchema } from '../worker/tasks/index-contracts.js';
+import type { SourceFs } from './sources.js';
 import type { IndexText } from './text.js';
 
 /** A slice: at most this many lines or messages (D5). */
@@ -20,6 +22,11 @@ export const INDEX_SLICE_BYTES = 8 * 1024 * 1024;
 export const INDEX_DELETE_BATCH = 4_096;
 /** Messages asked of the archive reader at once: its page cap. */
 export const ARCHIVE_PAGE_MESSAGES = 100;
+/**
+ * Deferrals in a row after which a source is set aside: it leaves `waiting`
+ * and is counted as `parked` until the next source page that names it.
+ */
+export const INDEX_DEFER_TRIES = 8;
 
 export type CatchUpOutput = z.infer<typeof indexCatchUpOutputSchema>;
 
@@ -36,6 +43,10 @@ export interface CatchUpContext {
 
 export interface CatchUpDeps {
   fs: ArchiveFs;
+  /** The calls the chat source guard makes (`sources.ts`). */
+  sourceFs: SourceFs;
+  /** How the archive reader opens a chat file. Tests inject faults. */
+  text?: TextReaderOptions;
   /** How transcripts are opened. Tests count the bytes read. */
   files?: LineFiles;
   probe: StorageProbe;

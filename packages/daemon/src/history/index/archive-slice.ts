@@ -10,7 +10,7 @@ import { rebuildOffsets } from '../archive/offsets-rebuild.js';
 import { readPage } from '../archive/reader.js';
 import { isHistoryError } from '../errors.js';
 import { openRegular } from '../files.js';
-import { historyPaths } from '../paths.js';
+import { historyPaths, probeHistoryDir, type HistoryPaths } from '../paths.js';
 import type { HistoryIndex } from './db.js';
 import {
   ARCHIVE_PAGE_MESSAGES,
@@ -23,6 +23,33 @@ import {
   type SourceRow,
 } from './slice.js';
 import { archiveText, artifactTexts } from './text.js';
+
+/**
+ * After the reader refused a chat as unsafe. M6's reader calls any failed
+ * `lstat`, `realpath` or open unsafe, a passing `EMFILE` or a Windows sharing
+ * violation included, so the folders and the file are probed again: only a
+ * positive link or special file refuses the source (and so marks it gone).
+ * Anything else leaves it for a later slice (M8a review).
+ */
+async function refusedOrDeferred(
+  deps: CatchUpDeps,
+  paths: HistoryPaths,
+  uuid: string,
+): Promise<Read> {
+  try {
+    const folders = await probeHistoryDir(paths, paths.conversations, deps.fs);
+    if (folders === 'unsafe') return { kind: 'refused' };
+    if (folders === 'missing') return { kind: 'missing' };
+    if (folders === 'fault') return { kind: 'deferred' };
+    const probe = await openRegular(deps.fs, join(paths.claudeApp, chatFile(uuid)));
+    if (probe.state === 'ok') await probe.handle.close().catch(() => {});
+    if (probe.state === 'unsafe') return { kind: 'refused' };
+    if (probe.state === 'missing') return { kind: 'missing' };
+  } catch {
+    // A passing fault: below.
+  }
+  return { kind: 'deferred' };
+}
 
 export async function readArchive(
   index: HistoryIndex,
@@ -45,6 +72,7 @@ export async function readArchive(
   }
   const reader = {
     paths,
+    ...(deps.text ? { text: deps.text } : {}),
     rebuild: async (chat: string) => {
       await rebuildOffsets(
         { profilesDir: index.profilesDir, profile: index.profile, uuid: chat },
@@ -91,7 +119,7 @@ export async function readArchive(
     if (!isHistoryError(error)) return { kind: 'deferred' };
     if (error.code === 'history_worker_cancelled') throw error;
     if (error.code === 'history_archive_missing') return { kind: 'missing' };
-    if (error.code === 'history_path_unsafe') return { kind: 'refused' };
+    if (error.code === 'history_path_unsafe') return refusedOrDeferred(deps, paths, uuid);
     return { kind: 'deferred' };
   }
   return {

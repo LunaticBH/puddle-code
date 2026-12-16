@@ -61,10 +61,13 @@ export function recordArchiveSourcesTask(input: ArchiveInput): Promise<ArchiveOu
     next: null,
   });
   return withIndex<ArchiveOutput>(input, empty, async (index) => {
+    // `keep`: a rebuild or reconcile this pass does is said by the owner's
+    // next list, never used up here (M8a review).
     const view = await archiveView({
       profilesDir: input.profilesDir,
       profile: input.profile,
       now: input.now,
+      keep: true,
     });
     const entries = view?.listed.entries ?? [];
     const { page, next } = archivePage(entries, input.after);

@@ -7,6 +7,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import {
+  copyFileSync,
   existsSync,
   openSync,
   readdirSync,
@@ -17,7 +18,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   indexCloseContract,
@@ -28,6 +29,7 @@ import { indexWorld, type IndexWorld } from '../../helpers/history-index.js';
 import {
   testIndexCatchUpContract,
   testIndexHoldWriteContract,
+  testIndexLayoutContract,
   testIndexOpenContract,
 } from '../../helpers/history-index-tasks.js';
 import { historyWorkerHarness } from '../../helpers/history-worker.js';
@@ -161,6 +163,102 @@ describe('the index file', () => {
       await w.run(indexOpenContract, { profilesDir: w.profilesDir, profile: w.profile }),
     ).toEqual({ state: 'unavailable', rebuilt: null });
     expect(existsSync(join(w.top, 'kept.sqlite'))).toBe(true);
+  });
+
+  it('answers a passing fault on a history folder as coverage, never an error', async () => {
+    const w = world();
+    await oneChat(w, 'folderfault');
+    await w.run(indexCloseContract, {});
+    for (const [suffix, code] of [
+      [`${sep}history`, 'EMFILE'],
+      [`${sep}index`, 'EACCES'],
+      [`${sep}history`, 'EBUSY'],
+    ] as const) {
+      expect(
+        await w.run(testIndexOpenContract, {
+          profilesDir: w.profilesDir,
+          profile: w.profile,
+          faults: [{ call: 'lstat', suffix, code }],
+        }),
+        `${suffix} ${code}`,
+      ).toEqual({ state: 'unavailable', rebuilt: null });
+    }
+    expect((await w.query('folderfault')).rows).toHaveLength(1);
+  });
+
+  it('discards an index SQLite finds corrupt in use, with no error, and makes a fresh one', async () => {
+    const w = world();
+    const spoil = async () => {
+      const layout = await w.run(testIndexLayoutContract, {
+        profilesDir: w.profilesDir,
+        profile: w.profile,
+      });
+      const fd = openSync(indexFile(w), 'r+');
+      writeSync(
+        fd,
+        Buffer.alloc(layout.pageSize, 0xff),
+        0,
+        layout.pageSize,
+        (layout.sourcesRoot - 1) * layout.pageSize,
+      );
+      closeSync(fd);
+    };
+    await oneChat(w, 'spoiled');
+    await spoil();
+    // The open's checks pass: only the sources table's page is spoiled.
+    expect(await w.catchUp(1)).toMatchObject({ state: 'unavailable', outcome: 'none' });
+    expect(existsSync(indexFile(w))).toBe(false);
+    expect(
+      await w.run(indexOpenContract, { profilesDir: w.profilesDir, profile: w.profile }),
+    ).toEqual({ state: 'ready', rebuilt: 'missing' });
+
+    await w.sources([{ id: 1, ref: REF, title: null, updated: null }]);
+    await w.catchUpAll();
+    await spoil();
+    expect(await w.sources([{ id: 1, ref: REF, title: null, updated: 'x' }])).toMatchObject({
+      state: 'unavailable',
+    });
+    expect(existsSync(indexFile(w))).toBe(false);
+    expect(w.seen.join('\n')).not.toContain('error');
+  });
+
+  it('removes a stray journal before it makes a missing index, and waits when it cannot', async () => {
+    const pool = harness.pool({ drainMs: 200 });
+    const w = indexWorld(pool);
+    worlds.push(w);
+    await oneChat(w, 'journalled');
+    let held = false;
+    const hold = w
+      .run(
+        testIndexHoldWriteContract,
+        { profilesDir: w.profilesDir, profile: w.profile, text: 'strandedmarker' },
+        { onProgress: () => (held = true) },
+      )
+      .catch(() => 'ended');
+    await expect.poll(() => held, { interval: 10, timeout: 10_000 }).toBe(true);
+    // The hot journal of the held write, kept as it is mid-transaction.
+    const journal = `${indexFile(w)}-journal`;
+    const side = join(w.top, 'hot-journal');
+    copyFileSync(journal, side);
+    await pool.drainProfile(w.profile);
+    await hold;
+    // A delete of the index that left its journal behind.
+    rmSync(indexFile(w));
+    copyFileSync(side, journal);
+    expect(
+      await w.run(testIndexOpenContract, {
+        profilesDir: w.profilesDir,
+        profile: w.profile,
+        faults: [{ call: 'unlink', suffix: 'index.sqlite-journal', code: 'EBUSY' }],
+      }),
+    ).toEqual({ state: 'unavailable', rebuilt: null });
+    expect(readdirSync(indexDir(w))).toEqual(['index.sqlite-journal']);
+    expect(
+      await w.run(indexOpenContract, { profilesDir: w.profilesDir, profile: w.profile }),
+    ).toEqual({ state: 'ready', rebuilt: 'missing' });
+    expect((await w.query(null)).rows).toEqual([]);
+    await w.run(indexCloseContract, {});
+    expect(readdirSync(indexDir(w))).toEqual(['index.sqlite']);
   });
 
   it('never shows a slice whose worker was terminated mid-write', async () => {

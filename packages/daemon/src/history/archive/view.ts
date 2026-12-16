@@ -7,6 +7,12 @@
  * is kept in the worker's list cache, keyed by the manifest's and the
  * conversations folder's size, change time and identity.
  *
+ * What a rebuild or reconcile lost is said to the owner once, by the list.
+ * A view taken for the history index (`keep`) first records that notice in
+ * `manifest.rebuilt` (`rebuilt-notice.ts`), and leaves the manifest as it
+ * found it when it cannot. The list's view says the kept notice and removes
+ * it (M8a review).
+ *
  * Free of the protocol package's values, as the list's outline check is, so
  * the worker never loads its schemas for this.
  */
@@ -24,12 +30,18 @@ import {
   type ManifestEntry,
 } from './manifest.js';
 import { clearPending } from './pending.js';
+import { keepNotice, mergeNotices, takeNotice } from './rebuilt-notice.js';
 import { reconcileEntries, scanConversations } from './reconcile.js';
 
 export interface ArchiveViewInput {
   profilesDir: string;
   profile: string;
   now: number;
+  /**
+   * The view is not for the owner's list: a notice of a rebuild or reconcile
+   * is kept for the next list instead of returned.
+   */
+  keep?: boolean;
 }
 
 export interface ArchiveViewDeps {
@@ -78,7 +90,20 @@ export async function archiveView(
   input: ArchiveViewInput,
   deps: ArchiveViewDeps = {},
 ): Promise<ArchiveView | null> {
+  const view = await reconciledView(input, deps);
+  if (view === null || input.keep) return view;
+  // The owner's list: say what an earlier index pass kept, once.
+  const paths = historyPaths(input.profilesDir, input.profile);
+  const kept = await takeNotice(deps.fs ?? nodeArchiveFs, paths.claudeApp);
+  return { listed: view.listed, rebuilt: mergeNotices(kept, view.rebuilt) };
+}
+
+async function reconciledView(
+  input: ArchiveViewInput,
+  deps: ArchiveViewDeps,
+): Promise<ArchiveView | null> {
   const fs = deps.fs ?? nodeArchiveFs;
+  const retry = deps.retry ?? realRenameRetry();
   const paths = historyPaths(input.profilesDir, input.profile);
   // Every level is checked, and a missing archive is simply empty: nothing is created.
   if (!(await historyDirExists(paths, paths.claudeApp, fs))) return null;
@@ -126,14 +151,14 @@ export async function archiveView(
       };
     }
   }
-  let recorded = true;
+  // A view for the index keeps its notice before anything is written or
+  // cached. When it cannot, nothing is: the list does it again and says so.
+  let kept = true;
+  if (input.keep && rebuilt !== null) kept = await keepNotice(fs, paths.claudeApp, rebuilt, retry);
+  if (!kept) write = false;
+  let recorded = kept;
   if (write) {
-    const written = await writeManifest(
-      fs,
-      paths.claudeApp,
-      entries,
-      deps.retry ?? realRenameRetry(),
-    );
+    const written = await writeManifest(fs, paths.claudeApp, entries, retry);
     if (written === 'busy') {
       // A rebuild has nothing readable to serve until it is written.
       if (read.state !== 'ok') throw new HistoryError('history_busy');
@@ -152,6 +177,6 @@ export async function archiveView(
     superseded: scan.superseded,
   };
   // A manifest just written has a new stamp, so it is not the key: the next request reads it.
-  setListCache(write ? null : listed);
-  return { listed, rebuilt };
+  setListCache(write || !kept ? null : listed);
+  return { listed, rebuilt: input.keep ? null : rebuilt };
 }

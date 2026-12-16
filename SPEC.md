@@ -3176,7 +3176,9 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # until the manifest or the conversations folder changes, or another task starts, or it ends. A missing
                                              # manifest is rebuilt and a corrupt one kept beside. A readable one is reconciled with the chat files:
                                              # a file it lacks is adopted, an entry whose file is gone dropped, and the chats `manifest.pending` names
-                                             # read again (`rebuilt.reason` `reconciled`). `rebuilt` names what was lost. A reconcile whose manifest
+                                             # read again (`rebuilt.reason` `reconciled`). `rebuilt` names what was lost, once: a rebuild or
+                                             # reconcile the history index's pass did first is kept in `manifest.rebuilt` and said by the next
+                                             # list. A reconcile whose manifest
                                              # write stays busy still answers, and the next list writes it. 409 history_archive_newer, 400
                                              # invalid_range for a foreign cursor, 503 history_busy after two seconds behind an import, or when
                                              # a rebuilt manifest cannot be written.

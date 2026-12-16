@@ -152,6 +152,39 @@ export async function historyDirExists(
   return walk(paths, target, fs, false);
 }
 
+/**
+ * What stands on the way to `target`, without throwing: `unsafe` only for a
+ * positive link or non-folder at some level, `missing` when a level is not
+ * there, `fault` for any other `lstat` failure (`EMFILE`, `EACCES`, a sharing
+ * violation). `walk` turns every failure into `history_path_unsafe`, so a
+ * caller that must not take a passing fault for an unsafe path asks this
+ * after `walk` refused (M8a review).
+ */
+export async function probeHistoryDir(
+  paths: HistoryPaths,
+  target: string,
+  fs: Pick<ArchiveFs, 'lstat'> = nodeArchiveFs,
+): Promise<'present' | 'missing' | 'unsafe' | 'fault'> {
+  let chain: string[];
+  try {
+    chain = [paths.profilesDir, ...levels(paths, target)];
+  } catch {
+    return 'unsafe';
+  }
+  for (const level of chain) {
+    let stats;
+    try {
+      stats = await fs.lstat(level);
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing';
+      return 'fault';
+    }
+    if (stats.isSymbolicLink() || !stats.isDirectory()) return 'unsafe';
+  }
+  return 'present';
+}
+
 async function walk(
   paths: HistoryPaths,
   target: string,

@@ -3,7 +3,9 @@
  * worker, one transaction per page.
  *
  * A chat source is keyed by its catalogue id. A new one, or one whose updated
- * time moved, waits for catch-up. One not named by a whole pass over the
+ * time moved, waits for catch-up. So does one set aside after repeated
+ * passing faults (`INDEX_DEFER_TRIES`): each page that names it gives it one
+ * more try, and nothing else retries it. One not named by a whole pass over the
  * catalogue (`sweep`) is gone: its rows are deleted by later catch-up calls,
  * a bounded batch at a time.
  *
@@ -23,6 +25,7 @@ import {
   type IndexChatSource,
 } from '../worker/tasks/index-contracts.js';
 import type { IndexDatabase } from './db.js';
+import { INDEX_DEFER_TRIES } from './slice.js';
 
 interface SourceRow {
   id: number;
@@ -69,7 +72,7 @@ export function recordChatSources(
   );
   const update = db.prepare(
     `UPDATE sources SET agent = ?, ref = ?, account = ?, title = ?, updated = ?, seen = ?,
-       dirty = CASE WHEN ? THEN 1 ELSE dirty END,
+       dirty = CASE WHEN ? OR tries >= ${INDEX_DEFER_TRIES} THEN 1 ELSE dirty END,
        state = CASE WHEN ? THEN 'reset' ELSE state END
      WHERE id = ?`,
   );
@@ -152,7 +155,7 @@ export function recordArchiveSources(
   );
   const update = db.prepare(
     `UPDATE sources SET title = ?, updated = ?, digest = ?,
-       dirty = CASE WHEN ? THEN 1 ELSE dirty END,
+       dirty = CASE WHEN ? OR tries >= ${INDEX_DEFER_TRIES} THEN 1 ELSE dirty END,
        state = CASE WHEN ? THEN 'reset' ELSE state END
      WHERE id = ?`,
   );

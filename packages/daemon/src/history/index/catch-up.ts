@@ -28,6 +28,9 @@
  *
  * A passing fault (a file that will not open now, a sharing violation, a
  * busy index) defers the source: nothing is deleted and nothing marked gone.
+ * After `INDEX_DEFER_TRIES` deferrals in a row it is set aside (`parked`) until
+ * the next source page names it, so `waiting` always reaches 0 and a fault
+ * that does not pass is never retried in a loop.
  * Replies hold counts, ids and fixed words only.
  */
 import { loadChatTranscript } from '../../agents/chat-transcripts.js';
@@ -37,8 +40,10 @@ import { nodeArchiveFs } from '../files.js';
 import { StorageGuard } from '../import/storage.js';
 import { readArchive } from './archive-slice.js';
 import { readChat } from './chat-slice.js';
+import { nodeSourceFs } from './sources.js';
 import { isCorruptIndexError, type HistoryIndex, type IndexDatabase } from './db.js';
 import {
+  INDEX_DEFER_TRIES,
   INDEX_DELETE_BATCH,
   type CatchUpContext,
   type CatchUpDeps,
@@ -55,15 +60,20 @@ class Coverage extends Error {
   }
 }
 
+interface Queue {
+  waiting: number;
+  parked: number;
+}
+
 function reply(
   state: CatchUpOutput['state'],
   source: number | null,
   outcome: CatchUpOutput['outcome'],
   rows = 0,
   more = false,
-  waiting = 0,
+  queue: Queue = { waiting: 0, parked: 0 },
 ): CatchUpOutput {
-  return { state, source, outcome, rows, more, waiting };
+  return { state, source, outcome, rows, more, ...queue };
 }
 
 export async function catchUp(
@@ -73,6 +83,7 @@ export async function catchUp(
 ): Promise<CatchUpOutput> {
   const deps: CatchUpDeps = {
     fs: nodeArchiveFs,
+    sourceFs: nodeSourceFs,
     probe: inspectStorage,
     platform: process.platform,
     hooks: loadChatTranscript,
@@ -105,8 +116,15 @@ export async function catchUp(
   }
 }
 
-function waiting(db: IndexDatabase): number {
-  return (db.prepare(`SELECT count(*) AS n FROM sources WHERE dirty = 1`).get() as { n: number }).n;
+/** Sources waiting for work, and those set aside after repeated passing faults. */
+function waiting(db: IndexDatabase): Queue {
+  const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
+  return {
+    waiting: count(`SELECT count(*) AS n FROM sources WHERE dirty = 1`),
+    parked: count(
+      `SELECT count(*) AS n FROM sources WHERE dirty = 0 AND tries >= ${INDEX_DEFER_TRIES}`,
+    ),
+  };
 }
 
 function pick(db: IndexDatabase, id: number | null): SourceRow | undefined {
@@ -161,6 +179,16 @@ async function work(
   if (!source) return reply('ready', input.source, 'none', 0, false, waiting(db));
   const id = source.id;
   const mark = (fields: string) => db.prepare(`UPDATE sources SET ${fields} WHERE id = ?`).run(id);
+  // After INDEX_DEFER_TRIES deferrals in a row the source is set aside, so a
+  // fault that does not pass never keeps `waiting` above 0 and nothing
+  // retries it on its own. The next source page that names it tries it once
+  // more (`register.ts`). An indexed slice or a missing file clears `tries`.
+  const defer = (): CatchUpOutput => {
+    mark(
+      `tries = tries + 1, dirty = CASE WHEN tries + 1 >= ${INDEX_DEFER_TRIES} THEN 0 ELSE 1 END`,
+    );
+    return reply('ready', id, 'deferred', 0, false, waiting(db));
+  };
 
   if (source.state === 'gone') {
     const more = deleteBatch(db, id);
@@ -201,10 +229,7 @@ async function work(
       mark(`state = 'gone', dirty = 1`);
       return reply('ready', id, 'refused', 0, false, waiting(db));
     }
-    if (read.kind === 'deferred') {
-      mark(`tries = tries + 1`);
-      return reply('ready', id, 'deferred', 0, false, waiting(db));
-    }
+    if (read.kind === 'deferred') return defer();
     const textBytes = read.rows.reduce((sum, row) => sum + Buffer.byteLength(row.text), 0);
     guard.add(textBytes * 3 + read.rows.length * 128);
     try {
@@ -226,7 +251,8 @@ async function work(
       waiting(db),
     );
   }
-  return reply('ready', id, 'deferred', 0, false, waiting(db));
+  // Changed again while it was read from the start: a passing state too.
+  return defer();
 }
 
 function write(

@@ -141,7 +141,8 @@ export const indexArchiveSourcesContract = defineContract({
  * - `missing`: the file is not there; skipped and counted.
  * - `refused`: it is no source (a link, a special file, a name that does not
  *   match, a folder outside the profile, an agent without a transcript hook).
- * - `deferred`: a passing fault; left for a later call, nothing deleted.
+ * - `deferred`: a passing fault; left for a later call, nothing deleted. Set
+ *   aside after `INDEX_DEFER_TRIES` in a row (see `parked`).
  * - `removed`: a gone source's rows were deleted.
  * - `none`: nothing needed work.
  */
@@ -171,8 +172,14 @@ export const indexCatchUpOutputSchema = z
     rows: count,
     /** True when this source has more to read: call again. */
     more: z.boolean(),
-    /** Sources still waiting for work after this call. */
+    /** Sources still waiting for work after this call. Always reaches 0: see `parked`. */
     waiting: count,
+    /**
+     * Sources set aside after `INDEX_DEFER_TRIES` deferrals in a row. They are
+     * not in `waiting`, and the next source page that names one makes it wait
+     * again for one more try. A caller stops when `waiting` is 0.
+     */
+    parked: count,
   })
   .strict();
 

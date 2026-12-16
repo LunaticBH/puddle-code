@@ -34,6 +34,92 @@ async function faultyFs(match: (path: string) => boolean, code: string): Promise
   };
 }
 
+/**
+ * A fault injected into one call of one file layer, for paths ending in
+ * `suffix`: the archive layer (`lstat`, `open`, `unlink`, `mkdir`), the
+ * transcript guard's (`source-lstat`, `source-realpath`, `source-stat`), the
+ * archive reader's (`text-lstat`, `text-realpath`, `text-open`) or the
+ * adapter's transcript lookup (`locate`, any path).
+ */
+export const faultSchema = z
+  .object({
+    call: z.enum([
+      'lstat',
+      'open',
+      'unlink',
+      'mkdir',
+      'source-lstat',
+      'source-realpath',
+      'source-stat',
+      'text-lstat',
+      'text-realpath',
+      'text-open',
+      'locate',
+    ]),
+    suffix: z.string().max(4096),
+    code: z.string().regex(/^E[A-Z]+$/),
+  })
+  .strict();
+type Fault = z.infer<typeof faultSchema>;
+
+function failing(faults: readonly Fault[], call: Fault['call'], target: unknown): void {
+  const hit = faults.find((f) => f.call === call && String(target).endsWith(f.suffix));
+  if (hit) throw fault(hit.code);
+}
+
+/** Wraps each named method of `layer` so a matching fault throws before the call. */
+function wrapLayer<T extends object>(
+  layer: T,
+  prefix: string,
+  names: readonly string[],
+  faults: readonly Fault[],
+): T {
+  const wrapped = { ...layer } as Record<string, unknown>;
+  for (const name of names) {
+    const original = (layer as Record<string, unknown>)[name] as (...a: unknown[]) => unknown;
+    wrapped[name] = async (target: unknown, ...rest: unknown[]) => {
+      failing(faults, `${prefix}${name}` as Fault['call'], target);
+      return original.call(layer, target, ...rest);
+    };
+  }
+  return wrapped as T;
+}
+
+/** The catch-up dependencies `faults` change, each layer wrapped only when a fault names it. */
+async function faultDeps(faults: readonly Fault[]): Promise<Record<string, unknown>> {
+  if (faults.length === 0) return {};
+  const named = (prefix: string) => faults.some((f) => f.call.startsWith(prefix));
+  const deps: Record<string, unknown> = {};
+  const archiveCalls = ['lstat', 'open', 'unlink', 'mkdir'];
+  if (faults.some((f) => archiveCalls.includes(f.call))) {
+    const { nodeArchiveFs } = await import('../../src/history/files.js');
+    deps.fs = wrapLayer(nodeArchiveFs, '', archiveCalls, faults);
+  }
+  if (named('source-')) {
+    const { nodeSourceFs } = await import('../../src/history/index/sources.js');
+    deps.sourceFs = wrapLayer(nodeSourceFs, 'source-', ['lstat', 'realpath', 'stat'], faults);
+  }
+  if (named('text-')) {
+    const { nodeTextReaderFs } = await import('../../src/history/archive/text-reader.js');
+    deps.text = { fs: wrapLayer(nodeTextReaderFs, 'text-', ['lstat', 'realpath', 'open'], faults) };
+  }
+  if (named('locate')) {
+    const { loadChatTranscript } = await import('../../src/agents/chat-transcripts.js');
+    deps.hooks = async (agent: string) => {
+      const hooks = await loadChatTranscript(agent);
+      if (!hooks) return hooks;
+      return {
+        ...hooks,
+        locate: async (ref: string, account: { config_dir: string }) => {
+          failing(faults, 'locate', account.config_dir);
+          return hooks.locate(ref, account);
+        },
+      };
+    };
+  }
+  return deps;
+}
+
 /** Transcript reads that count the bytes they return. */
 async function countingFiles(count: { bytes: number }): Promise<LineFiles> {
   const { open } = await import('node:fs/promises');
@@ -62,6 +148,8 @@ export const testIndexOpenContract = defineContract({
       maxBytes: z.number().int().positive().optional(),
       /** `lstat` of the index file fails with EMFILE. */
       emfile: z.boolean().optional(),
+      /** Archive layer faults (`lstat`, `open`, `unlink`, `mkdir`) during the open. */
+      faults: z.array(faultSchema).max(8).optional(),
     })
     .strict(),
   output: z.object({ state: z.string(), rebuilt: z.string().nullable() }).strict(),
@@ -74,6 +162,8 @@ export const testIndexCatchUpContract = defineContract({
     probe: z.enum(['ok', 'critical']).optional(),
     /** `lstat` of archive chat files fails with EMFILE. */
     emfile: z.boolean().optional(),
+    /** Faults injected into the file layers the catch-up uses. */
+    faults: z.array(faultSchema).max(8).optional(),
     /** Reports progress at this line or message and waits for the cancel. */
     holdAt: z.number().int().nonnegative().optional(),
   }),
@@ -132,6 +222,16 @@ export const testIndexQueryContract = defineContract({
   progress: z.never(),
 });
 
+/** Where the `sources` table's root page sits in the index file, so a test can spoil it. */
+export const testIndexLayoutContract = defineContract({
+  name: 'test-index-layout',
+  input: z.object(profileInput).strict(),
+  output: z
+    .object({ pageSize: z.number().int().positive(), sourcesRoot: z.number().int().positive() })
+    .strict(),
+  progress: z.never(),
+});
+
 /** Writes uncommitted rows in a transaction and spins until the thread is terminated. */
 export const testIndexHoldWriteContract = defineContract({
   name: 'test-index-hold-write',
@@ -146,7 +246,7 @@ const testIndexOpenTask = defineTask({
     const { holdIndex } = await import('../../src/history/index/hold.js');
     const fs = input.emfile
       ? await faultyFs((p) => p.endsWith('index.sqlite'), 'EMFILE')
-      : undefined;
+      : ((await faultDeps(input.faults ?? [])).fs as ArchiveFs | undefined);
     const opened = await holdIndex(
       { profilesDir: input.profilesDir, profile: input.profile, maxBytes: input.maxBytes },
       fs ? { fs } : {},
@@ -168,6 +268,7 @@ const testIndexCatchUpTask = defineTask({
       context,
       {
         files: await countingFiles(count),
+        ...(await faultDeps(input.faults ?? [])),
         ...(fs ? { fs } : {}),
         ...(input.probe
           ? {
@@ -254,7 +355,26 @@ const testIndexHoldWriteTask = defineTask({
   },
 });
 
+const testIndexLayoutTask = defineTask({
+  contract: testIndexLayoutContract,
+  run: async (input) => {
+    const { holdIndex } = await import('../../src/history/index/hold.js');
+    const { closeOpenIndex } = await import('../../src/history/index/handle.js');
+    const opened = await holdIndex({ profilesDir: input.profilesDir, profile: input.profile });
+    if (opened.state !== 'ready') throw new Error(`index ${opened.state}`);
+    const db = opened.index.db;
+    const pageSize = Number(db.pragma('page_size', { simple: true }));
+    const root = db
+      .prepare(`SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = 'sources'`)
+      .get() as { rootpage: number };
+    // Closed, so the test may change the file's bytes.
+    closeOpenIndex();
+    return { pageSize, sourcesRoot: root.rootpage };
+  },
+});
+
 export const INDEX_TEST_TASKS: readonly HistoryTask[] = [
+  testIndexLayoutTask as HistoryTask,
   testIndexOpenTask as HistoryTask,
   testIndexCatchUpTask as HistoryTask,
   testIndexQueryTask as HistoryTask,

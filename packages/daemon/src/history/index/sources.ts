@@ -18,11 +18,20 @@
  * a folder that leads outside the profiles folder is refused by the real
  * path.
  */
-import { lstat, realpath, stat } from 'node:fs/promises';
+import * as fsp from 'node:fs/promises';
 import { basename, join, posix, win32 } from 'node:path';
 import { isPathWithin, stripLongPathPrefix } from '../../agents/accounts/owned-dir.js';
 import type { ChatTranscriptHooks } from '../../agents/adapter.js';
 import type { LineFileIdentity } from '../../sessions/transcript/lines.js';
+
+/** The file system calls the source guard makes. Tests inject faults here. */
+export type SourceFs = Pick<typeof fsp, 'lstat' | 'realpath' | 'stat'>;
+
+export const nodeSourceFs: SourceFs = {
+  lstat: fsp.lstat,
+  realpath: fsp.realpath,
+  stat: fsp.stat,
+};
 
 export type ChatSourceRefusal = 'agent' | 'home' | 'daemon' | 'accounts';
 
@@ -60,18 +69,32 @@ export function chatSourceRefusal(
   return null;
 }
 
-/** True when `configDir`'s real path lies inside the profile's own folder. */
+const MISSING = new Set(['ENOENT', 'ENOTDIR']);
+
+function codeOf(error: unknown): string | undefined {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/**
+ * Whether `configDir`'s real path lies inside the profile's own folder:
+ * `inside`, `outside` (a real path elsewhere, or no folder there at all), or
+ * `deferred` for a passing fault (`EMFILE`, `EACCES`, a sharing violation),
+ * which never makes a source missing.
+ */
 export async function accountInProfile(
   configDir: string,
   profilesDir: string,
   profile: string,
   platform: NodeJS.Platform = process.platform,
-): Promise<boolean> {
+  fs: SourceFs = nodeSourceFs,
+): Promise<'inside' | 'outside' | 'deferred'> {
   try {
-    const root = await realpath(join(profilesDir, profile));
-    return isPathWithin(root, await realpath(configDir), platform);
-  } catch {
-    return false;
+    const root = await fs.realpath(join(profilesDir, profile));
+    return isPathWithin(root, await fs.realpath(configDir), platform) ? 'inside' : 'outside';
+  } catch (error) {
+    const code = codeOf(error);
+    return code !== undefined && (MISSING.has(code) || code === 'ELOOP') ? 'outside' : 'deferred';
   }
 }
 
@@ -80,8 +103,6 @@ export type GuardedTranscript =
   | { state: 'refused' }
   | { state: 'missing' }
   | { state: 'deferred' };
-
-const MISSING = new Set(['ENOENT', 'ENOTDIR']);
 
 /**
  * The located transcript, checked. A passing fault (`EACCES`, `EMFILE`, a
@@ -93,23 +114,24 @@ export async function guardTranscript(
   ref: string,
   profilesDir: string,
   platform: NodeJS.Platform = process.platform,
+  fs: SourceFs = nodeSourceFs,
 ): Promise<GuardedTranscript> {
   try {
-    const own = await lstat(located);
+    const own = await fs.lstat(located);
     if (own.isSymbolicLink() || !own.isFile()) return { state: 'refused' };
     if (hooks.conflictCopyLabel(basename(located), ref) !== null) return { state: 'refused' };
-    const root = await realpath(profilesDir);
-    const real = await realpath(located);
+    const root = await fs.realpath(profilesDir);
+    const real = await fs.realpath(located);
     const name = basename(real);
     const expected = hooks.transcriptName(ref);
     const named =
       platform === 'win32' ? name.toLowerCase() === expected.toLowerCase() : name === expected;
     if (!named || !isPathWithin(root, real, platform)) return { state: 'refused' };
-    const info = await stat(real);
+    const info = await fs.stat(real);
     if (!info.isFile()) return { state: 'refused' };
     return { state: 'ok', path: real, identity: { dev: info.dev, ino: info.ino } };
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException | null)?.code;
+    const code = codeOf(error);
     if (code !== undefined && MISSING.has(code)) return { state: 'missing' };
     if (code === 'ELOOP') return { state: 'refused' };
     return { state: 'deferred' };
