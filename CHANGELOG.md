@@ -220,6 +220,7 @@ Past releases: see docs/changelogs/.
 - Continue a running turn on the other account when a session is moved by hand during it (protocol 28.69): the switch stops the turn and sends the profile's continue message, as it does for an interrupted turn. A tool call with no result counts as running whatever the session's status says, so a command approved at a permission prompt is continued too, and so does a reply that stopped to call a tool whose call is not written yet. A turn whose last record is a finished reply still sends nothing, and so does a running status the agent's own turn hooks show idle when the transcript cannot be read.
 - Count only automatic switches that ran toward automatic continue's 30 minute guard, so a switch refused before it stopped anything no longer blocks the next limit. The daily cap still counts every attempt.
 - Tell Claude Code and Codex users in the login dialog that a first sign-in closes the window by itself, and how to finish a switch of accounts by hand.
+- Run at most two history worker threads at once whatever the number of profiles: another profile's history work waits for a thread, and an idle one closes early to make room, never a running import.
 
 #### Fixed
 

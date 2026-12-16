@@ -1,10 +1,11 @@
 import { threadId } from 'node:worker_threads';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HistoryError } from '../../../src/history/errors.js';
 import { historyWorkerEntry } from '../../../src/history/worker/entry-path.js';
 import { HISTORY_MESSAGE_BYTES } from '../../../src/history/worker/protocol.js';
+import { HISTORY_WORKER_THREADS } from '../../../src/history/worker/pool.js';
 import { selfTestContract } from '../../../src/history/worker/tasks/contracts.js';
 import { historyWorkerHarness, manualClock } from '../../helpers/history-worker.js';
 import {
@@ -125,6 +126,64 @@ describe('history worker', () => {
     ]);
     expect(a).not.toBe(b);
     expect(pool.threads()).toBe(2);
+  });
+
+  it('keeps at most the cap of live threads, closing an idle one early and never a running one (X2, F20)', async () => {
+    const pool = harness.pool({ threads: 2, idleMs: 60_000 });
+    const a = new AbortController();
+    const started: string[] = [];
+    // Profile A runs until cancelled, profile B ends a task and stays warm.
+    const running = pool.run(
+      'aaaaaaaaaa',
+      untilCancelledContract,
+      {},
+      {
+        signal: a.signal,
+        onProgress: () => started.push('a'),
+      },
+    );
+    await vi.waitFor(() => expect(started).toEqual(['a']));
+    const warm = await pool.run('bbbbbbbbbb', threadIdContract, {});
+    expect(pool.threads()).toBe(2);
+
+    // Profile C needs a slot: B's idle thread is closed early, A keeps running.
+    const third = await pool.run('cccccccccc', threadIdContract, {});
+    expect(third).not.toBe(warm);
+    expect(pool.threads()).toBeLessThanOrEqual(2);
+
+    // With A and C both busy, B waits in its own queue rather than starting a third thread.
+    const c = new AbortController();
+    const cStarted: string[] = [];
+    const cRunning = pool.run(
+      'cccccccccc',
+      untilCancelledContract,
+      {},
+      {
+        signal: c.signal,
+        onProgress: () => cStarted.push('c'),
+      },
+    );
+    await vi.waitFor(() => expect(cStarted).toEqual(['c']));
+    let bStarted = false;
+    const waiting = pool.run(
+      'bbbbbbbbbb',
+      threadIdContract,
+      {},
+      { onStart: () => (bStarted = true) },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(bStarted).toBe(false);
+    expect(pool.threads()).toBe(2);
+
+    // A running task is never ended to make room: B starts once C ends.
+    c.abort();
+    await cRunning.catch(() => undefined);
+    expect(await waiting).not.toBe(warm);
+    expect(bStarted).toBe(true);
+    expect(pool.threads()).toBeLessThanOrEqual(2);
+    a.abort();
+    await running.catch(() => undefined);
+    expect(HISTORY_WORKER_THREADS).toBe(2);
   });
 
   it('keeps the calling thread within the loop-delay gate while the worker blocks, and the gate catches a block on the calling thread', async (context) => {

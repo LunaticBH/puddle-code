@@ -4375,7 +4375,10 @@ at any level is refused.
   import that finds it does this before writing any chat, and one that meets it later ends with
   `history_path_unsafe` at that chat. The daemon builds its history
   workers and import coordinator once at startup and starts nothing then: no thread, timer or
-  folder until an upload arrives. One import per profile runs at a time. A host maintenance pause
+  folder until an upload arrives. At most two history worker threads live at once across every
+  profile (`HISTORY_WORKER_THREADS`): another profile's request waits for one inside its bounded
+  queue and the read's two second wait, and an idle thread of another profile closes early to
+  make room. A running task is never ended for it. One import per profile runs at a time. A host maintenance pause
   stops new uploads, ends running uploads at once and running imports at their next conversation
   boundary, and waits for their staging to go, in the first pause phase beside request admission.
   Only the update pause includes imports: release collection's pause leaves them running.

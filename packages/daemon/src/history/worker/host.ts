@@ -16,6 +16,9 @@
  * - `drain()` refuses new requests, cancels the running one at its next safe
  *   boundary, closes the thread and resolves only after its `exit` event. A
  *   thread that ignores the close is terminated after `drainMs`.
+ * - With `permits`, a thread starts only once the pool grants one (X2, F20).
+ *   Requests wait in the queue meanwhile, and an idle thread closes at once
+ *   when another profile is waiting for its permit.
  */
 import type { ResourceLimits } from 'node:worker_threads';
 import { HistoryError } from '../errors.js';
@@ -61,6 +64,20 @@ export const realHistoryClock: HistoryClock = {
   },
 };
 
+/**
+ * The pool's cap on live threads, seen from one worker (X2, F20). `acquire`
+ * grants at once (true) or later, through `grant`. A worker holds its permit
+ * from its thread's start to that thread's `exit` event.
+ */
+export interface ThreadPermits {
+  acquire(worker: HistoryWorker, grant: () => void): boolean;
+  /** Withdraws a request that was not granted yet. */
+  withdraw(worker: HistoryWorker): void;
+  release(worker: HistoryWorker): void;
+  /** Whether another worker waits for a permit, so an idle thread should close now. */
+  wanted(): boolean;
+}
+
 export interface HistoryWorkerOptions {
   /** The entry file to start. By default the one beside this daemon (`entry-path.ts`). */
   entry?: string;
@@ -71,6 +88,8 @@ export interface HistoryWorkerOptions {
   resourceLimits?: ResourceLimits;
   /** Called after a thread's `exit` event, with how it ended. */
   onExit?: (end: ThreadEnd, threadId: number) => void;
+  /** The pool's cap on live threads. Without it a thread starts at once. */
+  permits?: ThreadPermits;
 }
 
 export interface HistoryRunOptions<P> {
@@ -98,6 +117,8 @@ export class HistoryWorker {
   private idleTimer: unknown = null;
   private deadline: unknown = null;
   private draining = false;
+  /** 'held' from the thread's start to its exit, 'waiting' until the pool grants one. */
+  private permit: 'none' | 'waiting' | 'held' = 'none';
   private nextId = 1;
   private readonly clock: HistoryClock;
 
@@ -108,6 +129,17 @@ export class HistoryWorker {
   /** Whether a thread exists now. */
   get alive(): boolean {
     return this.thread !== null;
+  }
+
+  /**
+   * Closes the thread now if it has no work, so another profile can have its
+   * permit. A running or queued request is never ended. True when it closes.
+   */
+  closeIfIdle(): boolean {
+    const thread = this.thread;
+    if (!thread || thread.expectingExit || this.running || this.queue.length > 0) return false;
+    this.closeThread(thread);
+    return true;
   }
 
   run<I, O, P>(
@@ -158,6 +190,7 @@ export class HistoryWorker {
   async drain(): Promise<void> {
     this.draining = true;
     this.clearIdle();
+    this.withdrawPermit();
     for (const request of this.queue.splice(0)) {
       this.settle(request, new HistoryError('history_worker_draining'));
     }
@@ -175,6 +208,7 @@ export class HistoryWorker {
     if (queued >= 0) {
       this.queue.splice(queued, 1);
       this.settle(request, new HistoryError('history_worker_cancelled'));
+      if (this.queue.length === 0 && !this.thread) this.withdrawPermit();
       return;
     }
     if (this.running === request && this.thread) {
@@ -185,15 +219,24 @@ export class HistoryWorker {
   private pump(): void {
     if (this.running) return;
     if (this.queue.length === 0) {
-      if (this.thread && !this.thread.expectingExit && !this.draining) this.armIdle();
+      this.withdrawPermit();
+      if (this.thread && !this.thread.expectingExit && !this.draining) {
+        // Another profile waits for a permit: this idle thread makes room now.
+        if (this.options.permits?.wanted()) this.closeThread(this.thread);
+        else this.armIdle();
+      }
       return;
     }
     // A closing thread finishes first; its exit pumps again.
     if (this.thread?.expectingExit) return;
     this.clearIdle();
     if (!this.thread) {
+      if (!this.takePermit()) return;
       const thread = this.startThread();
-      if (!thread) return;
+      if (!thread) {
+        this.releasePermit();
+        return;
+      }
     }
     const request = this.queue.shift()!;
     this.running = request;
@@ -298,6 +341,7 @@ export class HistoryWorker {
     if (thread === this.thread) {
       this.thread = null;
       this.clearIdle();
+      this.releasePermit();
       const failed = end !== 'closed' || this.running !== null;
       if (failed) {
         const error = new HistoryError('history_worker_failed', {
@@ -325,6 +369,37 @@ export class HistoryWorker {
         thread.terminate();
       }, this.options.drainMs ?? HISTORY_DRAIN_TERMINATE_MS);
     }
+  }
+
+  /** True when this worker may start a thread now. Otherwise it waits for the pool's grant. */
+  private takePermit(): boolean {
+    const permits = this.options.permits;
+    if (!permits || this.permit === 'held') return true;
+    if (this.permit === 'waiting') return false;
+    this.permit = 'waiting';
+    const granted = permits.acquire(this, () => {
+      if (this.permit !== 'waiting') return;
+      this.permit = 'held';
+      if (this.draining || this.queue.length === 0 || this.thread) {
+        this.releasePermit();
+        return;
+      }
+      this.pump();
+    });
+    if (granted) this.permit = 'held';
+    return granted;
+  }
+
+  private withdrawPermit(): void {
+    if (this.permit !== 'waiting') return;
+    this.permit = 'none';
+    this.options.permits?.withdraw(this);
+  }
+
+  private releasePermit(): void {
+    if (this.permit !== 'held') return;
+    this.permit = 'none';
+    this.options.permits?.release(this);
   }
 
   private armIdle(): void {

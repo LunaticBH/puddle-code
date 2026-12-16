@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll } from 'vitest';
-import { HistoryWorkers } from '../../src/history/worker/pool.js';
-import type { HistoryClock, HistoryWorkerOptions } from '../../src/history/worker/host.js';
+import { HistoryWorkers, type HistoryWorkersOptions } from '../../src/history/worker/pool.js';
+import type { HistoryClock } from '../../src/history/worker/host.js';
 
 const daemon = fileURLToPath(new URL('../../', import.meta.url));
 const shared = join(daemon, '../shared/src');
@@ -70,7 +70,7 @@ export function historyWorkerHarness() {
       return entries!.test;
     },
     /** A pool on the test entry unless `entry` is given. Drained after each test. */
-    pool(options: HistoryWorkerOptions = {}): HistoryWorkers {
+    pool(options: HistoryWorkersOptions = {}): HistoryWorkers {
       const pool = new HistoryWorkers({ entry: entries!.test, ...options });
       pools.push(pool);
       return pool;
