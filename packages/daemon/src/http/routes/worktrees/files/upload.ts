@@ -10,7 +10,7 @@ import { ApiError } from '../../../errors.js';
 import { wireRelative } from '../../../../host-path.js';
 import { assertStorableName, containedPath } from '../worktree-shared.js';
 import { admitFileTransfer } from './admission.js';
-import { attachmentName, numberedName } from './attachment-names.js';
+import { attachmentName, numberedName } from '../../../../worktrees/attachment-names.js';
 import { checkUploadsDir, ensureUploadsDir, type UploadsDir } from './uploads-dir.js';
 
 export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;

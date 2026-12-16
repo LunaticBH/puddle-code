@@ -1,6 +1,6 @@
 import { statfs } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { inspectStorage } from '../../src/storage/monitor.js';
+import { inspectStorage } from '../../src/storage/inspect.js';
 
 vi.mock('node:fs/promises', async (original) => ({
   ...(await original<typeof import('node:fs/promises')>()),
