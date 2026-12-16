@@ -397,6 +397,41 @@ describe('WsManager', () => {
     expect(ws.isConnected()).toBe(true);
   });
 
+  it('hands history events to their listeners while they listen (memory and history M7)', async () => {
+    const ws = await manager();
+    const heard = vi.fn();
+    const dispose = ws.onHistory(heard);
+    const socket = FakeWebSocket.instances[0]!;
+    socket.emit('open', {});
+    socket.emit('message', { data: JSON.stringify({ t: 'authenticated' }) });
+    const state = {
+      id: '0123456789abcdef',
+      profile_id: 'a1b2c3d4e5',
+      account_id: 1,
+      state: 'running',
+      phase: 'reading',
+      done: 0,
+      total: null,
+      bytes: 0,
+      error: null,
+    };
+    socket.emit('message', {
+      data: JSON.stringify({ t: 'history-import', profile_id: 'a1b2c3d4e5', import: state }),
+    });
+    socket.emit('message', {
+      data: JSON.stringify({ t: 'history-changed', profile_id: 'a1b2c3d4e5' }),
+    });
+    expect(heard.mock.calls).toEqual([
+      [{ t: 'history-import', profile_id: 'a1b2c3d4e5', import: state }],
+      [{ t: 'history-changed', profile_id: 'a1b2c3d4e5' }],
+    ]);
+    dispose();
+    socket.emit('message', {
+      data: JSON.stringify({ t: 'history-changed', profile_id: 'a1b2c3d4e5' }),
+    });
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a suspended socket closed when it drops, and resumes with the first backoff', async () => {
     const ws = await manager();
     ws.onStatus(() => {});

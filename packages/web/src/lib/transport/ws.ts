@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import {
   TRANSCRIPT_SUBSCRIPTION_LIMIT,
   type AgentNotification,
+  type HistoryImport,
   type LoginState,
   type SessionPrompt,
   type SessionStatus,
@@ -67,6 +68,14 @@ export interface SessionSwitchEvent {
 export interface SessionsChangedEvent {
   project_ids: string[];
 }
+
+/**
+ * A Claude app export import moved (`history-import`, 28.77), or an import
+ * that ended changed a profile's archive (`history-changed`). Local/SSH only.
+ */
+export type HistoryEvent =
+  | { t: 'history-import'; profile_id: string; import: HistoryImport }
+  | { t: 'history-changed'; profile_id: string };
 
 /** A Shut down announced its services step (`stopping`), or withdrew it. */
 export interface HostStoppingEvent {
@@ -184,6 +193,7 @@ export class WsManager {
   private readonly sessionsChangedListeners = new Set<(e: SessionsChangedEvent) => void>();
   private readonly hostUpdatesListeners = new Set<() => void>();
   private readonly hostStoppingListeners = new Set<(e: HostStoppingEvent) => void>();
+  private readonly historyListeners = new Set<(e: HistoryEvent) => void>();
   /** Set while this window shows the host stopped by Shut down: nothing reconnects. */
   private suspended = false;
   private readonly connectionListeners = new Set<ConnectionListener>();
@@ -474,6 +484,16 @@ export class WsManager {
     return () => this.hostStoppingListeners.delete(listener);
   }
 
+  /**
+   * History import progress and archive changes (28.77), for the archive views
+   * while they are mounted and an upload while it is sent.
+   */
+  onHistory(listener: (e: HistoryEvent) => void): () => void {
+    this.historyListeners.add(listener);
+    this.ensureConnected();
+    return () => this.historyListeners.delete(listener);
+  }
+
   isConnected(): boolean {
     return this.open;
   }
@@ -546,7 +566,8 @@ export class WsManager {
       this.promptListeners.size > 0 ||
       this.accountListeners.size > 0 ||
       this.switchListeners.size > 0 ||
-      this.sessionsChangedListeners.size > 0
+      this.sessionsChangedListeners.size > 0 ||
+      this.historyListeners.size > 0
     );
   }
 
@@ -734,6 +755,14 @@ export class WsManager {
       case 'host-stopping-cancelled':
         for (const listener of this.hostStoppingListeners)
           listener({ stopping: msg.t === 'host-stopping', attempt_id: msg.attempt_id });
+        break;
+      case 'history-import':
+        for (const listener of this.historyListeners)
+          listener({ t: msg.t, profile_id: msg.profile_id, import: msg.import });
+        break;
+      case 'history-changed':
+        for (const listener of this.historyListeners)
+          listener({ t: msg.t, profile_id: msg.profile_id });
         break;
       case 'transcript-changed':
         for (const handlers of [...(this.transcripts.get(msg.session)?.handlers ?? [])])
