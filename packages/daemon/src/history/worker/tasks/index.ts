@@ -1,11 +1,18 @@
 /**
- * Every task the history worker runs (memory and history M3, M4 and M6). A new task is
+ * Every task the history worker runs (memory and history M3, M4, M6 and M8a). A new task is
  * added here and its contract to `contracts.ts`; the host never changes.
  */
 import { dropListCache } from '../../archive/list-cache.js';
 import type { HistoryTask } from '../contract.js';
 import { archiveListTask, archiveOffsetsTask } from './archive.js';
 import { archiveListContract } from './contracts.js';
+import {
+  indexArchiveSourcesTask,
+  indexCatchUpTask,
+  indexChatSourcesTask,
+  indexCloseTask,
+  indexOpenTask,
+} from './history-index.js';
 import { importReadTask } from './import-read.js';
 import { importTask } from './import.js';
 import { selfTestTask } from './self-test.js';
@@ -16,12 +23,35 @@ export const HISTORY_TASKS: readonly HistoryTask[] = [
   importTask as HistoryTask,
   archiveOffsetsTask as HistoryTask,
   archiveListTask as HistoryTask,
+  indexOpenTask as HistoryTask,
+  indexChatSourcesTask as HistoryTask,
+  indexArchiveSourcesTask as HistoryTask,
+  indexCatchUpTask as HistoryTask,
+  indexCloseTask as HistoryTask,
 ];
 
+const KEEPS_LIST_CACHE: ReadonlySet<string> = new Set([
+  archiveListContract.name,
+  indexOpenTask.contract.name,
+  indexChatSourcesTask.contract.name,
+  indexArchiveSourcesTask.contract.name,
+  indexCatchUpTask.contract.name,
+  indexCloseTask.contract.name,
+]);
+
 /**
- * Runs before every task (X1, F16): any task but the list drops the list's
- * cache, so an import never holds its manifest beside the list's copy.
+ * Runs before every task (X1, F16): any task but the list and the index's
+ * drops the list's cache, so an import never holds its manifest beside the
+ * list's copy.
+ *
+ * The index's tasks keep it (M8a). Its archive source pages read the same
+ * reconciled view the list does (`archive/view.ts`), so dropping it would
+ * parse the manifest again on every page, and a catch-up slice holds at most
+ * one slice beside it, bounded by D5. Measured on a 3,000-chat archive and a
+ * catch-up of 16,000 transcript lines, the worker's heap peaked at 67.8 MiB
+ * with the cache kept and 80.4 MiB with it dropped: no cost above the noise
+ * (roadmap Deviations, 2026-12-16, M8a).
  */
 export function beforeHistoryTask(name: string): void {
-  if (name !== archiveListContract.name) dropListCache();
+  if (!KEEPS_LIST_CACHE.has(name)) dropListCache();
 }

@@ -7,6 +7,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { archiveListContract } from '../../../src/history/worker/tasks/contracts.js';
 import {
+  indexArchiveSourcesContract,
+  indexCatchUpContract,
+  indexCloseContract,
+  indexOpenContract,
+} from '../../../src/history/worker/tasks/index-contracts.js';
+import {
   archiveWorld,
   chat,
   NOW,
@@ -46,6 +52,35 @@ describe('the list cache in the worker', () => {
       // The second list keeps the first one's cache.
       { name: 'archive-list', held: true, after: true },
       // Any other task drops it before it runs.
+      { name: 'test-echo', held: true, after: false },
+      { name: 'test-list-cache-log', held: false, after: false },
+    ]);
+  });
+
+  it('is kept by the index tasks, which read the same view (M8a)', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1), chat(2)] });
+    const pool = harness.pool();
+    const profile = { profilesDir: world.profilesDir, profile: PROFILE };
+    await pool.run(PROFILE, archiveListContract, {
+      ...profile,
+      now: NOW,
+      cursor: null,
+      q: null,
+      limit: 200,
+    });
+    await pool.run(PROFILE, indexOpenContract, profile);
+    await pool.run(PROFILE, indexArchiveSourcesContract, { ...profile, now: NOW, after: null });
+    await pool.run(PROFILE, indexCatchUpContract, { ...profile, source: null });
+    await pool.run(PROFILE, indexCloseContract, {});
+    await pool.run(PROFILE, echoContract, { text: 'another task' });
+    const log = await pool.run(PROFILE, listCacheLogContract, {});
+    expect(log).toEqual([
+      { name: 'archive-list', held: false, after: false },
+      { name: 'history-index-open', held: true, after: true },
+      { name: 'history-index-archive-sources', held: true, after: true },
+      { name: 'history-index-catch-up', held: true, after: true },
+      { name: 'history-index-close', held: true, after: true },
       { name: 'test-echo', held: true, after: false },
       { name: 'test-list-cache-log', held: false, after: false },
     ]);

@@ -33,10 +33,14 @@ interface Running {
  * Starts serving `tasks` on this worker thread's parent port. `beforeTask`
  * runs with each accepted task's name before the task does, so the entry can
  * drop state one task keeps that another must not share memory with.
+ * `onClose` runs just before the thread ends, after its last task: the
+ * entry closes files a task kept open (M8a: the history index), so a drained
+ * profile's folder holds no open handle.
  */
 export function runHistoryWorker(
   tasks: readonly HistoryTask[],
   beforeTask: (name: string) => void = () => {},
+  onClose: () => void = () => {},
 ): void {
   const port = parentPort;
   if (!port) throw new Error('the history worker runs only inside a worker thread');
@@ -52,9 +56,16 @@ export function runHistoryWorker(
     // A worker-side check too, so a bug here can never post an unbounded shape.
     port.postMessage(fromWorkerSchema.parse(message));
   };
+  const end = () => {
+    try {
+      onClose();
+    } finally {
+      port.close();
+    }
+  };
   const close = () => {
     closing = true;
-    if (!running) port.close();
+    if (!running) end();
   };
 
   port.on('message', (raw: unknown) => {
@@ -91,7 +102,7 @@ export function runHistoryWorker(
     void execute(task, message.payload, current, post, () => closing).then((retire) => {
       running = null;
       if (retire) closing = true;
-      if (closing) port.close();
+      if (closing) end();
     });
   });
 }

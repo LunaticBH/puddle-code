@@ -9,11 +9,12 @@
  */
 import { isMainThread } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
+import { closeOpenIndex } from '../index/handle.js';
 import { runHistoryWorker } from './runner.js';
 import { beforeHistoryTask, HISTORY_TASKS } from './tasks/index.js';
 
 if (!isMainThread) {
-  runHistoryWorker(HISTORY_TASKS, beforeHistoryTask);
+  runHistoryWorker(HISTORY_TASKS, beforeHistoryTask, closeOpenIndex);
 } else if (process.argv.includes('--self-test')) {
   const { HistoryWorker } = await import('./host.js');
   const { selfTestContract } = await import('./tasks/contracts.js');

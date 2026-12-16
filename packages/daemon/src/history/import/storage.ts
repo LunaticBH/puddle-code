@@ -77,6 +77,20 @@ export class StorageGuard {
     });
   }
 
+  /**
+   * Probes now, before anything is counted, and throws as `boundary` does.
+   * The history index (M8a) writes in short slices that may never reach the
+   * first boundary of 1 MiB, so each slice probes once before it writes.
+   */
+  async start(): Promise<void> {
+    if (!this.full && !this.pending) {
+      this.pending = this.check(this.written).finally(() => {
+        this.pending = null;
+      });
+    }
+    await this.boundary();
+  }
+
   /** At a conversation boundary: waits for a probe under way and throws when storage ran out. */
   async boundary(): Promise<void> {
     if (this.pending) await this.pending;

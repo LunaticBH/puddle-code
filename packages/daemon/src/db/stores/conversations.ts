@@ -16,6 +16,18 @@ export interface AgentConversation {
   missing: boolean;
 }
 
+/** The columns the history index reads from the catalogue. */
+export type ConversationIndexRow = Pick<
+  AgentConversation,
+  | 'id'
+  | 'agent_type'
+  | 'agent_session_ref'
+  | 'native_cwd'
+  | 'native_title'
+  | 'preferred_account_id'
+  | 'native_updated_at'
+>;
+
 interface Row extends Omit<AgentConversation, 'missing'> {
   missing: number;
   history_registered: number;
@@ -76,6 +88,23 @@ export class ConversationStore {
       )
       .get(profileId, agentType, ref) as Row | undefined;
     return row ? toConversation(row) : undefined;
+  }
+
+  /**
+   * One page of a profile's present conversations after `afterId`, by id,
+   * with only the columns the history index needs (memory and history M8a).
+   */
+  indexPage(profileId: string, afterId: number, limit: number): ConversationIndexRow[] {
+    return this.db
+      .prepare(
+        `SELECT id, agent_type, agent_session_ref, native_cwd, native_title,
+                preferred_account_id, native_updated_at
+           FROM agent_conversations
+          WHERE id > ? AND profile_id = ? AND missing = 0
+          ORDER BY id
+          LIMIT ?`,
+      )
+      .all(afterId, profileId, limit) as ConversationIndexRow[];
   }
 
   list(

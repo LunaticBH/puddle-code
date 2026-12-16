@@ -122,6 +122,8 @@ packages/daemon/test/history/import/service.test.ts
 packages/daemon/test/history/import/spool.test.ts
 packages/daemon/test/history/import/stale-sweep.test.ts
 packages/daemon/test/history/import/storage.test.ts
+packages/daemon/test/history/index/catch-up.test.ts
+packages/daemon/test/history/index/db.test.ts
 packages/daemon/test/history/special-files.test.ts
 packages/daemon/test/history/worker/list-cache.test.ts
 packages/daemon/test/history/worker/worker.test.ts
