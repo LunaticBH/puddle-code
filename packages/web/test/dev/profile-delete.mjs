@@ -8,9 +8,10 @@ import { chromium } from '@playwright/test';
 // a 28.77 host does: 409 profile_has_history with both counts. Each theme: the dialog opens at
 // once, the typed confirmation sends the plain deletion, and the same dialog then shows one
 // plain line naming both counts, keeps the typed name and offers the deletion with history.
-// Confirming sends the second deletion, which the preview cannot carry out, so it ends with the
-// preview's refusal and the dialog closes. Reopening starts in the plain state again. Set
-// SCREENSHOT_DIR to keep a picture of the history state in each theme.
+// Closed and reopened, it starts in the plain state again. Confirming sends the second
+// deletion, which the preview answers as a host whose removal left files behind (X3): the
+// same dialog says so in one plain line, with no toast, and Done leaves Settings. Set
+// SCREENSHOT_DIR to keep a picture of the history and leftover states in each theme.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
 // The dialog mount bound of perf-popups.mjs.
@@ -44,6 +45,17 @@ try {
         (window.__previewRequestLog ?? []).filter((row) => row.startsWith('DELETE /api/profiles/')),
       );
 
+    const typeAndDelete = async () => {
+      const dialog = page.getByRole('dialog').filter({ has: page.locator('#delete-confirm-name') });
+      assert.equal(await dialog.locator('[data-history-line]').count(), 0);
+      const name = (
+        await dialog.locator('label[for="delete-confirm-name"] span').textContent()
+      ).trim();
+      await page.locator('#delete-confirm-name').fill(name);
+      await dialog.getByRole('button', { name: 'Delete profile', exact: true }).click();
+      return { dialog, name };
+    };
+
     // The dialog opens at once, in the plain state.
     const mounted = await page.evaluate(async () => {
       const start = performance.now();
@@ -57,13 +69,7 @@ try {
       }
     });
     assert.ok(mounted < MOUNT_BUDGET, `the dialog took ${Math.round(mounted)} ms to mount`);
-    const dialog = page.getByRole('dialog').filter({ has: page.locator('#delete-confirm-name') });
-    assert.equal(await dialog.locator('[data-history-line]').count(), 0);
-    const name = (
-      await dialog.locator('label[for="delete-confirm-name"] span').textContent()
-    ).trim();
-    await page.locator('#delete-confirm-name').fill(name);
-    await dialog.getByRole('button', { name: 'Delete profile', exact: true }).click();
+    const { dialog, name } = await typeAndDelete();
 
     // The host named the conversations: the same dialog says so in one line.
     const line = dialog.locator('[data-history-line]');
@@ -93,23 +99,48 @@ try {
       await page.screenshot({ path: join(shots, `profile-delete-history-${theme}.png`) });
     }
 
-    // Confirming sends the deletion with history. The preview cannot carry it out.
-    await confirm.click();
-    await page.getByText('This action needs a daemon', { exact: false }).first().waitFor();
-    assert.equal((await deletions()).length, 2);
+    // Closed and reopened, it starts in the plain state.
+    await page.keyboard.press('Escape');
     await page.locator('#delete-confirm-name').waitFor({ state: 'detached' });
-
-    // Reopened, it starts in the plain state.
     await open.click();
     await page.locator('#delete-confirm-name').waitFor();
     assert.equal(await page.locator('[data-history-line]').count(), 0);
     assert.equal(await page.locator('#delete-confirm-name').inputValue(), '');
-    await page.keyboard.press('Escape');
+
+    // Confirming sends the deletion with history. Files were left: the same dialog says so.
+    const again = await typeAndDelete();
+    await again.dialog.locator('[data-history-line]').waitFor();
+    await page.getByRole('button', { name: 'Delete profile and history', exact: true }).click();
+    const leftover = page.locator('[data-leftover-line]');
+    await leftover.waitFor();
+    assert.equal(
+      (await leftover.textContent()).trim(),
+      'The profile is deleted, but some of its files could not be removed yet. ' +
+        'Puddle removes them the next time a profile is deleted.',
+    );
+    assert.equal((await deletions()).length, 3);
+    // The log keeps paths only. The preview answers files_left only to history=delete.
+    // Said once, in the dialog: no toast repeats it.
+    assert.equal(await page.getByText('could not be removed', { exact: false }).count(), 1);
+    const leftoverDialog = page.getByRole('dialog').filter({ has: leftover });
+    const shown = await leftover.evaluate((node) => ({
+      colour: getComputedStyle(node).color,
+      background: getComputedStyle(node.closest('[role=dialog]')).backgroundColor,
+    }));
+    assert.notEqual(shown.colour, shown.background);
+    await page.mouse.move(5, 810);
+    if (shots) {
+      await page.screenshot({ path: join(shots, `profile-delete-leftover-${theme}.png`) });
+    }
+    // Done closes the dialog and Settings, back to the profile picker.
+    await leftoverDialog.getByRole('button', { name: 'Done', exact: true }).click();
+    await leftover.waitFor({ state: 'detached' });
+    await settings.waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
     await context.close();
   }
   console.log(
-    'The deletion dialog opens at once, shows the named counts in one line after the 409, keeps the typed name, sends history=delete on confirmation and resets when reopened, in both themes.',
+    'The deletion dialog opens at once, shows the named counts in one line after the 409, keeps the typed name, resets when reopened, sends history=delete on confirmation and then says files were left in one line until Done, in both themes.',
   );
 } finally {
   await browser.close();

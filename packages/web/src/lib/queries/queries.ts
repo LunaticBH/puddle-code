@@ -39,6 +39,7 @@ import { focusAwareInterval } from './poll-focus';
 import { projectListCache } from './project-cache';
 import { projectCacheScope } from './project-scope';
 import { invalidateEverywhere, setEverywhere } from './window-invalidation';
+import { deletionFilesLeft } from '../../features/settings/sections/profile-deletion';
 
 /** TanStack Query hooks per daemon resource. Types come from @puddle/shared. */
 
@@ -404,10 +405,13 @@ export function useDeleteProfile() {
     }: {
       id: string;
       history?: boolean;
-    }): Promise<{ deleted: true } | { deleted: false; refusal: ApiError }> => {
+    }): Promise<{ deleted: true; filesLeft: boolean } | { deleted: false; refusal: ApiError }> => {
       try {
-        await api<void>('DELETE', `/api/profiles/${id}${history ? '?history=delete' : ''}`);
-        return { deleted: true };
+        const body = await api<unknown>(
+          'DELETE',
+          `/api/profiles/${id}${history ? '?history=delete' : ''}`,
+        );
+        return { deleted: true, filesLeft: deletionFilesLeft(body) };
       } catch (error) {
         if (error instanceof ApiError && error.code === 'profile_has_history')
           return { deleted: false, refusal: error };
@@ -415,11 +419,18 @@ export function useDeleteProfile() {
       }
     },
     onSuccess: (result) => {
-      if (!result.deleted) return;
-      qc.clear(); // everything under the profile is gone
-      void invalidateEverywhere(qc, ['profiles']);
+      // Files left behind keep the dialog open to say so: it forgets the
+      // profile on Done instead, so its own view is not cleared under it (X3).
+      if (!result.deleted || result.filesLeft) return;
+      forgetDeletedProfile(qc);
     },
   });
+}
+
+/** Drops everything cached under a deleted profile. */
+export function forgetDeletedProfile(qc: QueryClient) {
+  qc.clear(); // everything under the profile is gone
+  void invalidateEverywhere(qc, ['profiles']);
 }
 
 export function useDeleteAccount() {

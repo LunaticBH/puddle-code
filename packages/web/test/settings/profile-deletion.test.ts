@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  deletionFilesLeft,
   deletionHistory,
   historyLine,
+  LEFTOVER_LINE,
 } from '../../src/features/settings/sections/profile-deletion';
 import { ApiError } from '../../src/lib/transport/api';
 
@@ -34,6 +36,10 @@ describe('deletionHistory', () => {
     ).toBeNull();
     expect(deletionHistory(refusal({ conversations: -1, archived_chats: 0 }), current)).toBeNull();
     expect(deletionHistory(refusal(undefined), current)).toBeNull();
+    // An import still under way holds the profile with nothing counted yet (X3).
+    expect(
+      deletionHistory(refusal({ conversations: 0, archived_chats: 0, importing: true }), current),
+    ).toEqual({ conversations: 0, archived_chats: 0, importing: true });
     expect(deletionHistory(new Error('offline'), current)).toBeNull();
   });
 });
@@ -61,6 +67,39 @@ describe('historyLine', () => {
     expect(historyLine(counts)).toBe(
       'It also holds at least 997 agent conversations and at least 4 archived Claude app chats. ' +
         'They are deleted with it and cannot be recovered.',
+    );
+  });
+});
+
+describe('a deletion that left files behind (X3)', () => {
+  it("reads only the host's files_left reply as files left", () => {
+    expect(deletionFilesLeft({ files_left: true })).toBe(true);
+    // 204 has no body, and anything else is an ordinary deletion.
+    expect(deletionFilesLeft(undefined)).toBe(false);
+    expect(deletionFilesLeft({ files_left: false })).toBe(false);
+    expect(deletionFilesLeft({ files_left: true, more: 1 })).toBe(false);
+  });
+
+  it('says the profile is gone and when the rest goes, in plain words', () => {
+    expect(LEFTOVER_LINE).toBe(
+      'The profile is deleted, but some of its files could not be removed yet. ' +
+        'Puddle removes them the next time a profile is deleted.',
+    );
+  });
+});
+
+describe('historyLine for an import under way', () => {
+  it('names the import when nothing is counted yet', () => {
+    expect(historyLine({ conversations: 0, archived_chats: 0, importing: true })).toBe(
+      'It also has a history import under way. The import is cancelled, and what it brought in ' +
+        'is deleted with the profile and cannot be recovered.',
+    );
+  });
+
+  it('adds the import to the counts', () => {
+    expect(historyLine({ conversations: 2, archived_chats: 0, importing: true })).toBe(
+      'It also holds 2 agent conversations. They are deleted with it and cannot be recovered. ' +
+        'Its history import under way is cancelled.',
     );
   });
 });

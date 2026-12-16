@@ -67,9 +67,10 @@ export async function previewRequest(
     return json(profile);
   }
   // The profile holds synthetic conversations, so a plain deletion is refused as a
-  // 28.77 host refuses it. The confirmed deletion needs a daemon.
+  // 28.77 host refuses it. The confirmed deletion answers as a host whose removal left
+  // files behind (X3), so the dialog's last state can be seen. The preview keeps its profile.
   if (route === `/api/profiles/${profile.id}` && method === 'DELETE') {
-    if (url.searchParams.get('history') === 'delete') return unavailable();
+    if (url.searchParams.get('history') === 'delete') return json({ files_left: true });
     const counts = { conversations: 12, archived_chats: 348 };
     return Response.json(
       {

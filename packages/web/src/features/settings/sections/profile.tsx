@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toastError } from '../../../lib/transport/errors';
 import { Button } from '../../../components/ui/button';
 import {
@@ -18,9 +19,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../../components/ui/select';
-import type { ProfileHistoryCounts } from '@puddle/shared';
+import type { Profile, ProfileHistoryCounts } from '@puddle/shared';
 import {
   useAccounts,
+  forgetDeletedProfile,
   useDaemonVersion,
   useDeleteProfile,
   usePatchProfile,
@@ -32,14 +34,17 @@ import { closeSettings } from '../../../lib/navigation/hash-route';
 import { profileStore, useCurrentProfileId } from '../../profile/profile-store';
 import { SectionTitle, SettingRow } from '../parts';
 import { ProfileAppearance } from './profile-appearance';
-import { deletionHistory, historyLine } from './profile-deletion';
+import { deletionHistory, historyLine, LEFTOVER_LINE } from './profile-deletion';
 
 const NONE = '__none__';
 
 export function ProfileSection() {
   const profileId = useCurrentProfileId();
   const profiles = useProfiles();
-  const profile = profiles.data?.find((p) => p.id === profileId);
+  const qc = useQueryClient();
+  // The deleted profile, kept while the dialog says files were left (X3).
+  const [leftover, setLeftover] = useState<Profile | null>(null);
+  const profile = leftover ?? profiles.data?.find((p) => p.id === profileId);
   const accounts = useAccounts(profileId ?? undefined);
   const settings = useProfileSettings(profileId ?? undefined);
   const patchProfile = usePatchProfile();
@@ -57,6 +62,16 @@ export function ProfileSection() {
     setConfirmingDelete(false);
     setTypedName('');
     setHistory(null);
+  };
+  const leaveDeletedProfile = () => {
+    closeSettings();
+    profileStore.set(null); // back to the picker
+  };
+  const finishLeftover = () => {
+    setLeftover(null);
+    closeDelete();
+    forgetDeletedProfile(qc);
+    leaveDeletedProfile();
   };
   useEffect(() => {
     if (profile) {
@@ -160,73 +175,97 @@ export function ProfileSection() {
       <Dialog
         open={confirmingDelete}
         onOpenChange={(open) => {
-          if (!open) closeDelete();
+          if (open) return;
+          if (leftover) finishLeftover();
+          else closeDelete();
         }}
       >
         <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              Delete profile <span className="text-fg">{profile.name}</span>?
-            </DialogTitle>
-            <DialogDescription>
-              Everything this profile owns goes with it: projects, workspace layouts, accounts and
-              their credential directories, and archived session history. Branches, repositories,
-              and terminal logs on disk are untouched. This cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          {history && (
-            <p data-history-line className="text-sm text-fg">
-              {historyLine(history)}
-            </p>
+          {leftover ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  Profile <span className="text-fg">{leftover.name}</span> deleted
+                </DialogTitle>
+                <DialogDescription data-leftover-line>{LEFTOVER_LINE}</DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="secondary" onClick={finishLeftover} autoFocus>
+                  Done
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  Delete profile <span className="text-fg">{profile.name}</span>?
+                </DialogTitle>
+                <DialogDescription>
+                  Everything this profile owns goes with it: projects, workspace layouts, accounts
+                  and their credential directories, and archived session history. Branches,
+                  repositories, and terminal logs on disk are untouched. This cannot be undone.
+                </DialogDescription>
+              </DialogHeader>
+              {history && (
+                <p data-history-line className="text-sm text-fg">
+                  {historyLine(history)}
+                </p>
+              )}
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="delete-confirm-name">
+                  Type <span className="text-fg">{profile.name}</span> to confirm
+                </Label>
+                <Input
+                  id="delete-confirm-name"
+                  value={typedName}
+                  onChange={(e) => setTypedName(e.target.value)}
+                  autoFocus
+                />
+              </div>
+              <DialogFooter>
+                <Button variant="ghost" onClick={closeDelete}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  disabled={typedName !== profile.name || deleteProfile.isPending}
+                  onClick={() =>
+                    deleteProfile.mutate(
+                      { id: profile.id, history: history !== null },
+                      {
+                        onSuccess: (result) => {
+                          if (result.deleted && result.filesLeft) {
+                            // The profile is gone, but the same dialog says what stayed.
+                            setLeftover(profile);
+                            return;
+                          }
+                          if (result.deleted) {
+                            leaveDeletedProfile();
+                            return;
+                          }
+                          // The host named the profile's conversations: the same dialog
+                          // says so, and its confirmation deletes them too.
+                          const counts = history
+                            ? null
+                            : deletionHistory(result.refusal, version.data?.protocol);
+                          if (counts) {
+                            setHistory(counts);
+                            return;
+                          }
+                          closeDelete();
+                          toastError(result.refusal);
+                        },
+                        onError: () => closeDelete(),
+                      },
+                    )
+                  }
+                >
+                  {history ? 'Delete profile and history' : 'Delete profile'}
+                </Button>
+              </DialogFooter>
+            </>
           )}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="delete-confirm-name">
-              Type <span className="text-fg">{profile.name}</span> to confirm
-            </Label>
-            <Input
-              id="delete-confirm-name"
-              value={typedName}
-              onChange={(e) => setTypedName(e.target.value)}
-              autoFocus
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={closeDelete}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              disabled={typedName !== profile.name || deleteProfile.isPending}
-              onClick={() =>
-                deleteProfile.mutate(
-                  { id: profile.id, history: history !== null },
-                  {
-                    onSuccess: (result) => {
-                      if (result.deleted) {
-                        closeSettings();
-                        profileStore.set(null); // back to the picker
-                        return;
-                      }
-                      // The host named the profile's conversations: the same dialog
-                      // says so, and its confirmation deletes them too.
-                      const counts = history
-                        ? null
-                        : deletionHistory(result.refusal, version.data?.protocol);
-                      if (counts) {
-                        setHistory(counts);
-                        return;
-                      }
-                      closeDelete();
-                      toastError(result.refusal);
-                    },
-                    onError: () => closeDelete(),
-                  },
-                )
-              }
-            >
-              {history ? 'Delete profile and history' : 'Delete profile'}
-            </Button>
-          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
