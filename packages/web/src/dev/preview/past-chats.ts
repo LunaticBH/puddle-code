@@ -17,8 +17,9 @@ import { profile } from './data';
  * size: a list of 1,200 chats that pages and filters, a chat of 5,000
  * messages, a 5 MiB tool result read in ranges with a three-byte character
  * across a range's end, a message with more parts than one page, a table of
- * links and recovered artifacts, hostile prose, and an import that moves
- * through its phases by events and ends with skipped chats.
+ * links and recovered artifacts, hostile prose, a 3 MiB prose part past
+ * the viewer's Markdown cap, and an import that moves through its phases by
+ * events and ends with skipped chats.
  */
 
 export const PAST_CHAT_COUNT = 1200;
@@ -26,6 +27,8 @@ export const LONG_CHAT = uuidOf(1);
 export const TOOL_CHAT = uuidOf(2);
 export const TABLE_CHAT = uuidOf(3);
 export const HOSTILE_CHAT = uuidOf(4);
+/** A chat whose message 2 is a 3 MiB prose part, cut on the page. */
+export const PROSE_CHAT = uuidOf(6);
 export const LONG_CHAT_MESSAGES = 5000;
 
 /** The 5 MiB tool result: where its bytes start in the chat file, and how much a page shows. */
@@ -34,6 +37,9 @@ export const TOOL_PART_LENGTH = 5 * 1024 * 1024;
 export const TOOL_PART_SHOWN = HISTORY_ARCHIVE_LIMITS.blockPreviewBytes;
 /** The euro sign straddles the first range's end, two bytes before and one after. */
 export const TOOL_PART_SPLIT = TOOL_PART_SHOWN + HISTORY_ARCHIVE_LIMITS.rangeBytes - 2;
+/** The 3 MiB prose part of the prose chat: where it starts, and how long it is. */
+export const PROSE_PART_OFFSET = 8192;
+export const PROSE_PART_LENGTH = 3 * 1024 * 1024;
 
 const TOPICS = [
   'trip planning',
@@ -63,6 +69,7 @@ function chatRow(n: number): HistoryArchiveChat {
     2: 'Reading a large log file',
     3: 'Artifacts and links',
     4: 'Text that tries to run',
+    6: 'A very long answer',
   };
   const topic = TOPICS[n % TOPICS.length]!;
   const title = special[n] ?? `Chat ${n} about ${topic}`;
@@ -127,6 +134,24 @@ export function toolPartBytes(): Uint8Array {
   return bytes;
 }
 
+let proseBytes: Uint8Array | null = null;
+
+/** The 3 MiB prose part's bytes: Markdown paragraphs with emphasis, links and lists. */
+export function prosePartBytes(): Uint8Array {
+  if (proseBytes) return proseBytes;
+  const bytes = new Uint8Array(PROSE_PART_LENGTH);
+  let at = 0;
+  for (let n = 1; at < bytes.length; n += 1) {
+    const paragraph = encoder.encode(
+      `Paragraph ${n} of a long answer, with **bold** and _emphasis_, a [link](https://example.com/${n}) and \`code\`.\n\n- one point\n- another point\n\n`,
+    );
+    bytes.set(paragraph.subarray(0, Math.min(paragraph.length, bytes.length - at)), at);
+    at += paragraph.length;
+  }
+  proseBytes = bytes;
+  return bytes;
+}
+
 const HOSTILE = [
   'This chat holds text that must never run.',
   '<img src="https://evil.example/pixel.png" onerror="window.__hostile = 1">',
@@ -179,6 +204,21 @@ function message(uuid: string, n: number): HistoryArchiveMessage {
     };
   }
   if (uuid === HOSTILE_CHAT && n === 2) return { ...base, parts: [prose(HOSTILE, offset)] };
+  if (uuid === PROSE_CHAT && n === 2) {
+    return {
+      ...base,
+      parts: [
+        {
+          type: 'prose',
+          name: null,
+          text: new TextDecoder().decode(prosePartBytes().subarray(0, TOOL_PART_SHOWN)),
+          offset: PROSE_PART_OFFSET,
+          length: PROSE_PART_LENGTH,
+          shown: TOOL_PART_SHOWN,
+        },
+      ],
+    };
+  }
   if (uuid === TABLE_CHAT && n === 2) {
     return { ...base, parts: [prose('Here is the trip planner as an artifact.', offset)] };
   }
@@ -323,14 +363,20 @@ function range(start: number, end: number): number[] {
 function block(uuid: string, url: URL): Response {
   const offset = Number(url.searchParams.get('offset'));
   const length = Number(url.searchParams.get('length'));
-  const start = offset - TOOL_PART_OFFSET;
-  if (uuid !== TOOL_CHAT || start < 0 || start + length > TOOL_PART_LENGTH) {
+  const [bytes, base, type] =
+    uuid === TOOL_CHAT
+      ? [toolPartBytes(), TOOL_PART_OFFSET, 'tool-result']
+      : uuid === PROSE_CHAT
+        ? [prosePartBytes(), PROSE_PART_OFFSET, 'prose']
+        : [null, 0, null];
+  const start = offset - base;
+  if (!bytes || start < 0 || start + length > bytes.length) {
     return refuse(400, 'invalid_range', 'The range or cursor is not one this archive gave');
   }
-  return new Response(toolPartBytes().slice(start, start + length), {
+  return new Response(bytes.slice(start, start + length), {
     headers: {
       'content-type': 'application/octet-stream',
-      [HISTORY_ARCHIVE_PART_HEADER]: 'tool-result',
+      [HISTORY_ARCHIVE_PART_HEADER]: type!,
     },
   });
 }
@@ -460,6 +506,14 @@ export class PastChatsFixture {
 
   constructor(private readonly clock: ImportClock = defaultClock) {}
 
+  /**
+   * Says an import changed the archive, as a host does when one ends: lets a
+   * browser check see what an open chat does then. Nothing else calls it.
+   */
+  emitChanged(): void {
+    this.emit({ t: 'history-changed', profile_id: profile.id });
+  }
+
   /** History events for the preview socket. */
   onEvent(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -577,3 +631,7 @@ export class PastChatsFixture {
 }
 
 export const pastChats = new PastChatsFixture();
+
+// A browser check's way to send that event, only in the preview.
+(globalThis as { __previewHistoryChanged?: () => void }).__previewHistoryChanged = () =>
+  pastChats.emitChanged();

@@ -76,7 +76,11 @@ export function ChatTable({
             )}
           </p>
         )}
-        {failed && <p className="text-fg-secondary">{failed}</p>}
+        {failed && (
+          <p data-archive-table-failed="" className="text-fg-secondary">
+            {failed}
+          </p>
+        )}
         <table className="w-full table-fixed border-collapse">
           <tbody>
             {header.entries.map((entry) => (
@@ -107,7 +111,14 @@ export function ChatTable({
                         data-archive-entry-link=""
                         className={action}
                         title={entry.url}
-                        onClick={() => void openBrowserLink(entry.url!).catch(() => undefined)}
+                        onClick={() => {
+                          setFailed(null);
+                          openBrowserLink(entry.url!).catch(() =>
+                            setFailed(
+                              'The link could not be opened. Its address shows when you point at Open.',
+                            ),
+                          );
+                        }}
                       >
                         Open
                       </button>

@@ -4521,13 +4521,24 @@ at any level is refused.
   the dialog listens to events only while it is mounted or an upload is in flight. The viewer
   pages forward with `from` and back with `before`, keeps at most 600 messages in the DOM and
   holds the reading position when a page is added or dropped. A message number in router state
-  (never the URL) opens the chat at that message, once. Prose renders through the chat's Markdown
+  (never the URL) opens the chat at that message, once. A number past the chat's end (a reference
+  from before a re-import made the chat shorter) opens its last page and says so below the
+  messages, and "This chat has no messages" is said only for a chat of none. Retry after a failed
+  open asks again for the message the open asked for. Prose renders through the chat's Markdown
   with raw HTML, images and non-http links off, and with Mermaid and maths kept as their source
   in a code block, never drawn or typeset. Thinking, tool calls, tool results and other parts
   start closed in a disclosure. A cut part says how much it shows and offers Show all, which reads
   the rest in ranges of at most 256 KiB, joins the bytes and decodes them once, can be cancelled
-  and stops on unmount. A part above 8 MiB is shown to that cap with a line saying so and a
-  download of the whole part. A message with further parts offers "Show more of this message".
+  and stops on unmount. Every range must carry the `x-puddle-part` kind of the part it was asked
+  for, or the read stops and offers to reload the chat, so ranges of two versions of a chat file
+  are never joined. While a chat is open the viewer listens for `history-changed` for its profile:
+  then Show all and downloads read no further range, and a line offers Reload. A plain part above
+  8 MiB, or a prose part above 1 MiB, is shown to that cap with a line saying so and a download of
+  the whole part. Prose is rendered a piece of about 16 KiB a frame, split only at blank lines
+  outside fences, with a line counting the pieces while any remain, and a long plain part is laid
+  out in runs of 400 lines the browser skips while off screen, so Show all causes no long task. A
+  failed download or link open says so in a line, with Retry beside a download. A message with
+  further parts offers "Show more of this message".
   The links and artifacts table sits in a closed disclosure. Links open through the shared link
   opener only for http and https, recovered artifacts download, and 409 `artifacts_held` says the
   files are held and offers Import. A chat that changed under the reader is loaded again once,

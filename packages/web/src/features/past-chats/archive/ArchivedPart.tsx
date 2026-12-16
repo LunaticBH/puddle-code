@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { HistoryArchivePart } from '@puddle/shared';
 import { ChatDisclosure } from '../../chat/ChatDisclosure';
 import { CodeBlock } from '../../chat/CodeBlock';
@@ -6,7 +6,8 @@ import { LazyAssistantText } from '../../chat/lazy-assistant-text';
 import { downloadBlob } from '../../../lib/download-blob';
 import { archiveErrorSentence } from './archive-text';
 import { formatBytes } from './import-text';
-import { partBlob, readPart, type RangeFetch, type ReadPart } from './ranges';
+import { splitProse } from './prose-chunks';
+import { PartChangedError, partBlob, readPart, type RangeFetch, type ReadPart } from './ranges';
 
 const KIND: Record<HistoryArchivePart['type'], string> = {
   prose: 'Text',
@@ -23,6 +24,8 @@ type Whole =
   | { kind: 'read'; result: ReadPart }
   | { kind: 'failed'; error: unknown };
 
+type Saving = { kind: 'idle' } | { kind: 'saving' } | { kind: 'failed'; error: unknown };
+
 const action = 'cursor-pointer text-fg-secondary underline-offset-2 hover:text-fg hover:underline';
 
 /**
@@ -33,7 +36,7 @@ const action = 'cursor-pointer text-fg-secondary underline-offset-2 hover:text-f
  */
 function useWhole(part: HistoryArchivePart, fetch: RangeFetch) {
   const [whole, setWhole] = useState<Whole>({ kind: 'idle' });
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<Saving>({ kind: 'idle' });
   const reading = useRef<AbortController | null>(null);
   const downloading = useRef<AbortController | null>(null);
   useEffect(
@@ -65,24 +68,49 @@ function useWhole(part: HistoryArchivePart, fetch: RangeFetch) {
   const download = () => {
     const controller = new AbortController();
     downloading.current = controller;
-    setSaving(true);
+    setSaving({ kind: 'saving' });
     partBlob(part, fetch, controller.signal).then(
       (blob) => {
-        setSaving(false);
-        if (!controller.signal.aborted) downloadBlob(blob, `part-${part.offset}.txt`);
+        if (controller.signal.aborted) return;
+        setSaving({ kind: 'idle' });
+        downloadBlob(blob, `part-${part.offset}.txt`);
       },
-      () => setSaving(false),
+      (error: unknown) => {
+        // A cancel says nothing. A failure says why, beside Retry.
+        if (!controller.signal.aborted) setSaving({ kind: 'failed', error });
+      },
     );
   };
   const stopDownload = () => {
     downloading.current?.abort();
-    setSaving(false);
+    setSaving({ kind: 'idle' });
   };
   return { whole, showAll, cancel, download, saving, stopDownload };
 }
 
+/** Retry, or Reload the chat when the chat file changed under the read. */
+function Again({
+  error,
+  onRetry,
+  onReload,
+}: {
+  error: unknown;
+  onRetry: () => void;
+  onReload: () => void;
+}) {
+  return error instanceof PartChangedError ? (
+    <button type="button" data-archive-part-reload="" className={action} onClick={onReload}>
+      Reload the chat
+    </button>
+  ) : (
+    <button type="button" className={action} onClick={onRetry}>
+      Retry
+    </button>
+  );
+}
+
 /** The cut part's line: how much it shows, then Show all and its outcome. */
-function useCutLine(part: HistoryArchivePart, fetch: RangeFetch) {
+function useCutLine(part: HistoryArchivePart, fetch: RangeFetch, onReload: () => void) {
   const { whole, showAll, cancel, download, saving, stopDownload } = useWhole(part, fetch);
   const line = (
     <p
@@ -111,10 +139,8 @@ function useCutLine(part: HistoryArchivePart, fetch: RangeFetch) {
       )}
       {whole.kind === 'failed' && (
         <>
-          <span>{archiveErrorSentence(whole.error)}</span>
-          <button type="button" className={action} onClick={showAll}>
-            Retry
-          </button>
+          <span data-archive-part-failed="">{archiveErrorSentence(whole.error)}</span>
+          <Again error={whole.error} onRetry={showAll} onReload={onReload} />
         </>
       )}
       {whole.kind === 'read' && whole.result.capped && (
@@ -123,14 +149,23 @@ function useCutLine(part: HistoryArchivePart, fetch: RangeFetch) {
             Shows {formatBytes(whole.result.read)} of {formatBytes(part.length)}: the rest is too
             large to show here.
           </span>
-          {saving ? (
+          {saving.kind === 'saving' && (
             <button type="button" className={action} onClick={stopDownload}>
               Cancel download
             </button>
-          ) : (
+          )}
+          {saving.kind === 'idle' && (
             <button type="button" className={action} onClick={download}>
               Download the whole part
             </button>
+          )}
+          {saving.kind === 'failed' && (
+            <>
+              <span data-archive-download-failed="">
+                The download failed. {archiveErrorSentence(saving.error)}
+              </span>
+              <Again error={saving.error} onRetry={download} onReload={onReload} />
+            </>
           )}
         </>
       )}
@@ -139,14 +174,47 @@ function useCutLine(part: HistoryArchivePart, fetch: RangeFetch) {
   return { whole, line };
 }
 
-/** Plain text in the chat's code block: never Markdown, never run. */
+/**
+ * Plain text in the chat's code block: never Markdown, never run. A long
+ * text is laid out in line runs the browser skips while they are off screen.
+ */
 function PlainBlock({ text }: { text: string }) {
   return (
     <div className="md-preview chat-prose">
       <div className="chat-code" data-archive-plain="">
-        <CodeBlock source={text} language={null} />
+        <CodeBlock source={text} language={null} runs />
       </div>
     </div>
+  );
+}
+
+/**
+ * Prose through the chat's Markdown, one piece a frame, so a long part never
+ * holds the main thread for its whole length. While pieces remain, a line
+ * says how far it has got: nothing is left out without saying so. The frame
+ * callbacks end when the last piece is in, and stop on unmount.
+ */
+function ProgressiveProse({ text }: { text: string }) {
+  const pieces = useMemo(() => splitProse(text), [text]);
+  const [shown, setShown] = useState({ pieces, count: 1 });
+  // A new text starts again from its first piece.
+  const count = shown.pieces === pieces ? shown.count : 1;
+  useEffect(() => {
+    if (count >= pieces.length) return;
+    const frame = window.requestAnimationFrame(() => setShown({ pieces, count: count + 1 }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [pieces, count]);
+  return (
+    <>
+      {pieces.slice(0, count).map((piece, index) => (
+        <LazyAssistantText key={index} source={piece} previews={false} />
+      ))}
+      {count < pieces.length && (
+        <p data-archive-part-laying-out="" className="text-2xs text-fg-muted" aria-live="polite">
+          Laying out {count.toLocaleString('en-GB')} of {pieces.length.toLocaleString('en-GB')}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -155,14 +223,23 @@ function PlainBlock({ text }: { text: string }) {
  * policy with previews off. Every other part sits closed in a disclosure that
  * names its kind and name, its text plain.
  */
-export function ArchivedPart({ part, fetch }: { part: HistoryArchivePart; fetch: RangeFetch }) {
+export function ArchivedPart({
+  part,
+  fetch,
+  onReload,
+}: {
+  part: HistoryArchivePart;
+  fetch: RangeFetch;
+  /** Reads the chat again from its first held message. */
+  onReload: () => void;
+}) {
   const cut = part.shown < part.length;
-  const { whole, line } = useCutLine(part, fetch);
+  const { whole, line } = useCutLine(part, fetch, onReload);
   const text = whole.kind === 'read' ? whole.result.text : part.text;
   if (part.type === 'prose') {
     return (
       <div data-archive-part="prose" className="flex flex-col gap-1">
-        <LazyAssistantText source={text} previews={false} />
+        <ProgressiveProse text={text} />
         {cut && line}
       </div>
     );

@@ -1,10 +1,14 @@
 import { ApiError } from '../../../lib/transport/api';
+import { PartChangedError } from './ranges';
 
 /**
  * The archive views' plain lines for a failed read. Nothing retries by
  * itself: each line sits beside a Retry.
  */
 export function archiveErrorSentence(error: unknown): string {
+  if (error instanceof PartChangedError) {
+    return 'The chat changed since this page was read. Reload it to read the rest.';
+  }
   const code = error instanceof ApiError ? error.code : null;
   switch (code) {
     case 'history_busy':

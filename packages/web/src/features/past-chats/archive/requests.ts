@@ -1,5 +1,6 @@
 import {
   errorResponseSchema,
+  HISTORY_ARCHIVE_PART_HEADER,
   historyImportSchema,
   type HistoryArchiveListResponse,
   type HistoryArchivePage,
@@ -12,7 +13,7 @@ import { browserTransport } from '../../../lib/transport/browser-transport';
 import { sendUpload } from '../../../lib/transport/upload';
 import { filenameFromDisposition } from '../../../lib/queries/worktree-queries';
 import type { ListQuery } from './list-controller';
-import type { Range } from './ranges';
+import type { Range, RangeReply } from './ranges';
 
 /**
  * The archive's requests (application 28.77/28.78). Every one is local and
@@ -77,18 +78,21 @@ async function raw(path: string, signal: AbortSignal): Promise<Response> {
   return res;
 }
 
-/** One `block` range's bytes. */
+/** One `block` range's bytes, with the kind of part the host says it lies in. */
 export async function readRange(
   profile: string,
   uuid: string,
   range: Range,
   signal: AbortSignal,
-): Promise<Uint8Array> {
+): Promise<RangeReply> {
   const res = await raw(
     `${history(profile)}/archive/${uuid}/block${search({ offset: range.offset, length: range.length })}`,
     signal,
   );
-  return new Uint8Array(await res.arrayBuffer());
+  return {
+    bytes: new Uint8Array(await res.arrayBuffer()),
+    part: res.headers.get(HISTORY_ARCHIVE_PART_HEADER),
+  };
 }
 
 /** A recovered artifact as a file to save, never shown inside Puddle. */

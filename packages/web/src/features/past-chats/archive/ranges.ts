@@ -1,4 +1,4 @@
-import { HISTORY_ARCHIVE_LIMITS } from '@puddle/shared';
+import { HISTORY_ARCHIVE_LIMITS, type HistoryArchivePart } from '@puddle/shared';
 
 /**
  * Reading the rest of a part the page cut (`shown < length`) through the
@@ -24,14 +24,44 @@ export const RANGE_BYTES = HISTORY_ARCHIVE_LIMITS.rangeBytes;
  */
 export const PART_DOM_BYTES = 8 * 1024 * 1024;
 
+/**
+ * The cap for a prose part, which renders through Markdown on the main thread
+ * in one pass, far slower than plain text. Past it the part says so and
+ * offers the whole part as a download, as above.
+ */
+export const PROSE_DOM_BYTES = 1024 * 1024;
+
+type PartType = HistoryArchivePart['type'];
+
+/** How much of a part of this kind may go into the page. */
+export function domCap(type: PartType): number {
+  return type === 'prose' ? PROSE_DOM_BYTES : PART_DOM_BYTES;
+}
+
 interface PartBytes {
+  type: PartType;
   offset: number;
   length: number;
   shown: number;
 }
 
+/**
+ * A range came from another kind of part than the one asked for: the chat
+ * file was rewritten (an import replaced or rendered the chat again) since
+ * the page with these offsets was read. Its bytes are never joined.
+ */
+export class PartChangedError extends Error {
+  constructor() {
+    super('The chat changed since this page was read.');
+    this.name = 'PartChangedError';
+  }
+}
+
 /** Ranges covering a part from `offset + shown` up to `limit` bytes of it. */
-export function planRanges(part: PartBytes, limit = Number.POSITIVE_INFINITY): Range[] {
+export function planRanges(
+  part: Omit<PartBytes, 'type'>,
+  limit = Number.POSITIVE_INFINITY,
+): Range[] {
   const end = part.offset + Math.min(part.length, limit);
   const ranges: Range[] = [];
   for (let start = part.offset + part.shown; start < end; start += RANGE_BYTES) {
@@ -40,11 +70,23 @@ export function planRanges(part: PartBytes, limit = Number.POSITIVE_INFINITY): R
   return ranges;
 }
 
-export type RangeFetch = (range: Range, signal: AbortSignal) => Promise<Uint8Array>;
+/** A range's bytes, and the kind of part the host says the range lies in. */
+export interface RangeReply {
+  bytes: Uint8Array;
+  /** The `x-puddle-part` header, null when the reply had none. */
+  part: string | null;
+}
 
-/** Reads ranges in order, one at a time, stopping at the first abort. */
+export type RangeFetch = (range: Range, signal: AbortSignal) => Promise<RangeReply>;
+
+/**
+ * Reads ranges in order, one at a time, stopping at the first abort. Every
+ * range must lie in a part of the kind asked for, or the read stops with
+ * `PartChangedError`.
+ */
 export async function readRanges(
   ranges: readonly Range[],
+  type: PartType,
   fetch: RangeFetch,
   signal: AbortSignal,
   progress?: (done: number, total: number) => void,
@@ -52,8 +94,10 @@ export async function readRanges(
   const chunks: Uint8Array[] = [];
   for (const [index, range] of ranges.entries()) {
     signal.throwIfAborted();
-    chunks.push(await fetch(range, signal));
+    const reply = await fetch(range, signal);
     signal.throwIfAborted();
+    if (reply.part !== type) throw new PartChangedError();
+    chunks.push(reply.bytes);
     progress?.(index + 1, ranges.length);
   }
   return chunks;
@@ -94,7 +138,7 @@ export interface ReadPart {
 }
 
 /**
- * The whole of a cut part, or its first `PART_DOM_BYTES` when it is larger.
+ * The whole of a cut part, or its first `domCap` bytes when it is larger.
  * Cancelled by the signal: Show all is cancellable and aborted on unmount.
  */
 export async function readPart(
@@ -103,14 +147,15 @@ export async function readPart(
   signal: AbortSignal,
   progress?: (done: number, total: number) => void,
 ): Promise<ReadPart> {
-  const ranges = planRanges(part, PART_DOM_BYTES);
-  const capped = part.length > PART_DOM_BYTES;
-  const joined = join(await readRanges(ranges, fetch, signal, progress));
+  const cap = domCap(part.type);
+  const ranges = planRanges(part, cap);
+  const capped = part.length > cap;
+  const joined = join(await readRanges(ranges, part.type, fetch, signal, progress));
   const bytes = capped ? joined.subarray(0, boundary(joined)) : joined;
   return {
     text: part.text + new TextDecoder().decode(bytes),
     capped,
-    read: Math.min(part.length, PART_DOM_BYTES),
+    read: Math.min(part.length, cap),
   };
 }
 
@@ -124,6 +169,12 @@ export async function partBlob(
   signal: AbortSignal,
   progress?: (done: number, total: number) => void,
 ): Promise<Blob> {
-  const chunks = await readRanges(planRanges({ ...part, shown: 0 }), fetch, signal, progress);
+  const chunks = await readRanges(
+    planRanges({ ...part, shown: 0 }),
+    part.type,
+    fetch,
+    signal,
+    progress,
+  );
   return new Blob(chunks as BlobPart[], { type: 'text/plain;charset=utf-8' });
 }

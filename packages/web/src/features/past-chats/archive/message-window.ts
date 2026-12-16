@@ -63,6 +63,15 @@ export function withPage(
   return { pages, total: reply.total };
 }
 
+/**
+ * The query of the chat's last page when a page asked from a message past
+ * the end came back empty although the chat has messages: a stale reference,
+ * after a re-import made the chat shorter. Null otherwise.
+ */
+export function pastEnd(reply: PageReply): { before: number } | null {
+  return reply.messages.length === 0 && reply.total > 0 ? { before: reply.total + 1 } : null;
+}
+
 /** The query of the page after the window, or null at the chat's end. */
 export function nextQuery(window: MessageWindow): { from: number } | null {
   const last = lastNumber(window);

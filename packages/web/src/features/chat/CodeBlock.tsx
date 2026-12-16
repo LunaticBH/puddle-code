@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { codeSource, colourCode, fenceLanguage, type CodeSegment } from './colorize';
+import { lineRuns } from './line-runs';
 
 /** A code block taken out of rendered prose, for `CodeBlock` to render in its place. */
 export interface CodeBlockSlot {
@@ -62,11 +63,18 @@ export function CodeBlock({
   source,
   language,
   actions,
+  runs = false,
 }: {
   source: string;
   language: string | null;
   /** Further actions on the block's line, before Copy (C19's Preview). */
   actions?: ReactNode;
+  /**
+   * Lays uncoloured text out in runs of lines the browser skips while they
+   * are off screen, for very long text such as an archived tool result.
+   * Copy still takes the whole source.
+   */
+  runs?: boolean;
 }) {
   // The runs belong to the source they were cut from. A block whose code
   // changed shows plain until its new runs arrive, never another's colours.
@@ -149,7 +157,17 @@ export function CodeBlock({
                   segment.text
                 ),
               )
-            : source}
+            : runs
+              ? lineRuns(source).map((run, index) => (
+                  <span
+                    key={index}
+                    className="chat-code-run"
+                    style={{ containIntrinsicSize: `auto ${run.lines}lh` }}
+                  >
+                    {run.text}
+                  </span>
+                ))
+              : source}
         </code>
       </pre>
     </>

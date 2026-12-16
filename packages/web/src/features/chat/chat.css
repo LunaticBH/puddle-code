@@ -100,6 +100,13 @@
   padding: 0.35em 1em 0.85em;
 }
 
+/* A run of lines in a very long plain block (an archived tool result). Off screen the
+   browser skips its layout and paint, keeping the height it last measured. */
+.chat-code-run {
+  display: block;
+  content-visibility: auto;
+}
+
 /* Colours of the editor theme's rules (monacoThemeFrom in lib/appearance/theme.ts). */
 .chat-code-comment {
   color: var(--text-muted);

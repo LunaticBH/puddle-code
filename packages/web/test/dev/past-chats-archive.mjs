@@ -1,4 +1,4 @@
-/* global document, window, history, performance, PopStateEvent, DataTransfer, DragEvent, File */
+/* global document, window, history, performance, PopStateEvent, PerformanceObserver, DataTransfer, DragEvent, File */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -11,16 +11,23 @@ import { chromium } from '@playwright/test';
 // skipped chats by reason under the damaged-export warning; a 5,000-message chat never holds
 // more than 600 messages in the page; a reveal of message 4,200 opens there; thinking and tool
 // parts start closed; a 5 MiB tool result shows cut and then whole, its three-byte character
-// across a range intact; and hostile prose sends no request, runs nothing and draws no
+// across a range intact; a reveal past the end opens at the last page and says so, and a
+// failed reveal retries at its message; a 3 MiB prose part stops at its 1 MiB Markdown cap;
+// after an import changes the archive, Show all reads nothing and offers a reload; and
+// hostile prose sends no request, runs nothing and draws no
 // Mermaid diagram or formula. Set
 // SCREENSHOT_DIR to keep pictures.
 const base = process.env.PREVIEW_URL ?? 'http://localhost:5174/';
 const shots = process.env.SCREENSHOT_DIR;
 const MOUNT_BUDGET = 100;
+/** The longest main-thread task Show all may cause, in ms. */
+const LONG_TASK_BUDGET = 200;
 const LONG_CHAT = '00000000-0000-4000-8000-000000000001';
 const TOOL_CHAT = '00000000-0000-4000-8000-000000000002';
 const TABLE_CHAT = '00000000-0000-4000-8000-000000000003';
 const HOSTILE_CHAT = '00000000-0000-4000-8000-000000000004';
+const PROSE_CHAT = '00000000-0000-4000-8000-000000000006';
+const PAGE_PATH = (uuid) => `/api/profiles/0000000001/history/archive/${uuid}`;
 const local = new URL(base).host;
 
 const browser = await chromium.launch({ headless: true });
@@ -41,6 +48,39 @@ async function open(viewport, scheme) {
     await page.evaluate((value) => (document.documentElement.dataset.theme = value), scheme);
   };
   return { context, page, errors, outside, go };
+}
+
+/** Long tasks (50 ms and over) on the main thread while `run` goes on. */
+async function longTasks(page, run) {
+  await page.evaluate(() => {
+    window.__longTasks = [];
+    window.__longObserver = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) window.__longTasks.push(entry.duration);
+    });
+    window.__longObserver.observe({ type: 'longtask' });
+  });
+  await run();
+  await page.waitForTimeout(300);
+  return page.evaluate(() => {
+    window.__longObserver.disconnect();
+    const tasks = window.__longTasks;
+    return {
+      count: tasks.length,
+      max: Math.round(Math.max(0, ...tasks)),
+      total: Math.round(tasks.reduce((sum, value) => sum + value, 0)),
+    };
+  });
+}
+
+/** Opens the viewer at a message through router state, as a link to it does. */
+async function revealAt(page, uuid, number, key) {
+  await page.evaluate(
+    ([chat, at, name]) => {
+      history.pushState({ usr: { archiveReveal: at }, key: name, idx: 99 }, '', `/archive/${chat}`);
+      window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+    },
+    [uuid, number, key],
+  );
 }
 
 const shot = async (page, name) => {
@@ -233,6 +273,29 @@ async function longChat(page, go, tag) {
   assert.ok(Number(top) >= 4199 && Number(top) <= 4201, `the reveal opened at ${top}`);
   assert.equal(new URL(page.url()).search, '');
   await shot(page, `archive-chat-long-${tag}`);
+  // A reveal past the end (a stale reference) opens at the last page and says so.
+  await revealAt(page, LONG_CHAT, 9000, 'beyond');
+  const beyond = page.locator('[data-archive-beyond]');
+  await beyond.waitFor();
+  await page.locator('[data-archive-message="5000"]').waitFor();
+  const said = (await beyond.textContent()).trim();
+  console.log(`${tag} reveal past the end: "${said}"`);
+  assert.match(said, /^Message 9,000 is past the end of this chat, which has 5,000 messages\./);
+  assert.equal(await page.getByText('This chat has no messages.').count(), 0);
+  await shot(page, `archive-chat-beyond-${tag}`);
+  // A reveal whose read fails: Retry opens at the message asked for, not at message 1.
+  await page.evaluate((path) => {
+    const failed = Promise.reject(new Error('history_busy'));
+    failed.catch(() => undefined);
+    window.__previewHold = { [path]: failed };
+  }, PAGE_PATH(LONG_CHAT));
+  await revealAt(page, LONG_CHAT, 4200, 'retry');
+  await page.locator('[data-archive-retry]').waitFor();
+  await page.evaluate(() => (window.__previewHold = {}));
+  await page.locator('[data-archive-retry]').click();
+  await page.locator('[data-archive-message="4200"]').waitFor();
+  assert.equal(await page.locator('[data-archive-message="1"]').count(), 0);
+  console.log(`${tag} retry after a failed reveal opened at 4,200`);
 }
 
 async function toolChat(page, go, tag) {
@@ -246,16 +309,18 @@ async function toolChat(page, go, tag) {
   assert.match((await cut.textContent()).trim(), /^Shows 64 KiB of 5 MiB\./);
   await shot(page, `archive-chat-cut-${tag}`);
   const started = Date.now();
-  await part.locator('[data-archive-show-all]').click();
-  await part.locator('[data-archive-show-all]').waitFor({ state: 'detached' });
-  await page.waitForFunction(
-    () => {
-      const node = document.querySelector('[data-archive-part="tool-result"] pre');
-      return node && node.textContent.length > 5_000_000;
-    },
-    undefined,
-    { timeout: 30000 },
-  );
+  const tasks = await longTasks(page, async () => {
+    await part.locator('[data-archive-show-all]').click();
+    await part.locator('[data-archive-show-all]').waitFor({ state: 'detached' });
+    await page.waitForFunction(
+      () => {
+        const node = document.querySelector('[data-archive-part="tool-result"] pre');
+        return node && node.textContent.length > 5_000_000;
+      },
+      undefined,
+      { timeout: 30000 },
+    );
+  });
   const text = await part.locator('pre').evaluate((node) => ({
     length: node.textContent.length,
     euros: node.textContent.split('€').length - 1,
@@ -263,14 +328,68 @@ async function toolChat(page, go, tag) {
   }));
   console.log(
     `${tag} tool result whole in ${Date.now() - started} ms: ${text.length} characters, ` +
-      `${text.euros} euro signs, replacement characters ${text.broken}`,
+      `${text.euros} euro signs, replacement characters ${text.broken}; ` +
+      `long tasks ${tasks.count}, longest ${tasks.max} ms, ${tasks.total} ms in all`,
   );
+  // Off-screen runs of lines are not laid out, so opening 5 MiB never freezes the page.
+  assert.ok(tasks.max < LONG_TASK_BUDGET, `the longest task took ${tasks.max} ms`);
   assert.equal(text.euros, 2);
   assert.equal(text.broken, false);
   await page.locator('[data-archive-message-rest]').click();
   await page.locator('[data-archive-message="3"]').getByText('And the last part').waitFor();
   assert.equal(await page.locator('[data-archive-message-rest]').count(), 0);
   await shot(page, `archive-chat-whole-${tag}`);
+}
+
+async function proseChat(page, go, tag) {
+  await go(`archive/${PROSE_CHAT}`);
+  const part = page.locator('[data-archive-message="2"] [data-archive-part="prose"]');
+  await part.waitFor();
+  const cut = part.locator('[data-archive-part-cut]');
+  assert.match((await cut.textContent()).trim(), /^Shows 64 KiB of 3 MiB\./);
+  // Prose renders as Markdown, so its cap is far below a plain part's.
+  const tasks = await longTasks(page, async () => {
+    await part.locator('[data-archive-show-all]').click();
+    await part.locator('[data-archive-part-capped]').waitFor({ timeout: 30000 });
+  });
+  const capped = (await part.locator('[data-archive-part-capped]').textContent()).trim();
+  console.log(
+    `${tag} 3 MiB prose: "${capped}"; long tasks ${tasks.count}, longest ${tasks.max} ms, ` +
+      `${tasks.total} ms in all`,
+  );
+  assert.match(capped, /^Shows 1 MiB of 3 MiB/);
+  // Its Markdown is laid out a piece a frame, never in one long task.
+  assert.ok(tasks.max < LONG_TASK_BUDGET, `the longest task took ${tasks.max} ms`);
+  assert.equal(await part.getByRole('button', { name: 'Download the whole part' }).count(), 1);
+  await shot(page, `archive-chat-prose-capped-${tag}`);
+}
+
+async function staleChat(page, go, tag) {
+  await go(`archive/${TOOL_CHAT}`);
+  const part = page.locator('[data-archive-part="tool-result"]');
+  await part.waitFor();
+  await part.locator('summary').click();
+  // An import changed the archive while the chat is open.
+  await page.evaluate(() => window.__previewHistoryChanged());
+  const stale = page.locator('[data-archive-stale]');
+  await stale.waitFor();
+  // Show all reads nothing from offsets that may now be another version's.
+  const asked = await page.evaluate(() => window.__previewRequestLog.length);
+  await part.locator('[data-archive-show-all]').click();
+  await part.locator('[data-archive-part-reload]').waitFor();
+  const blocks = await page.evaluate(
+    (start) => window.__previewRequestLog.slice(start).filter((row) => row.endsWith('/block')),
+    asked,
+  );
+  assert.equal(blocks.length, 0);
+  const said = (await part.locator('[data-archive-part-failed]').textContent()).trim();
+  console.log(`${tag} archive changed: "${(await stale.textContent()).trim()}", part "${said}"`);
+  await shot(page, `archive-chat-stale-${tag}`);
+  await part.locator('[data-archive-part-reload]').click();
+  await stale.waitFor({ state: 'detached' });
+  // The chat is read again: its parts start afresh, closed and with no failure.
+  await page.locator('[data-archive-part="tool-result"]').waitFor();
+  assert.equal(await page.locator('[data-archive-part-failed]').count(), 0);
 }
 
 async function tableAndHostile(page, go, outside, tag) {
@@ -295,9 +414,12 @@ async function tableAndHostile(page, go, outside, tag) {
       a.getAttribute('href')?.toLowerCase().startsWith('javascript:'),
     ).length,
     // Mermaid and maths stay their source: nothing is drawn or typeset.
-    drawn: document.querySelectorAll(
-      '[data-archive-chat] [data-chat-prose] svg, [data-archive-chat] .katex',
-    ).length,
+    // Code blocks' own Copy icons are the only SVG allowed.
+    drawn: [
+      ...document.querySelectorAll(
+        '[data-archive-chat] [data-chat-prose] svg, [data-archive-chat] .katex',
+      ),
+    ].filter((node) => !node.closest('.chat-code-header')).length,
     sources: [...document.querySelectorAll('[data-archive-chat] [data-chat-prose] pre')].filter(
       (node) => /graph TD|\\href/.test(node.textContent ?? ''),
     ).length,
@@ -327,6 +449,8 @@ try {
       await importFlow(page, go, tag);
       await longChat(page, go, tag);
       await toolChat(page, go, tag);
+      await proseChat(page, go, tag);
+      await staleChat(page, go, tag);
       await tableAndHostile(page, go, outside, tag);
       assert.deepEqual(errors, []);
       await context.close();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   HISTORY_ARCHIVE_LIMITS,
+  HISTORY_ARCHIVE_PART_HEADER,
   errorResponseSchema,
   historyArchiveListResponseSchema,
   historyArchivePageSchema,
@@ -13,6 +14,9 @@ import {
   LONG_CHAT,
   LONG_CHAT_MESSAGES,
   PAST_CHAT_COUNT,
+  PROSE_CHAT,
+  PROSE_PART_LENGTH,
+  PROSE_PART_OFFSET,
   PastChatsFixture,
   TABLE_CHAT,
   TOOL_CHAT,
@@ -113,6 +117,27 @@ describe('the preview archive fixtures', () => {
       await (await ask('GET', `/archive/${TOOL_CHAT}?from=3&part=${rest.rest!.part}`)).json(),
     );
     expect(more.messages[0]!.first_part).toBe(rest.rest!.part);
+  });
+
+  it('names the kind of part each range lies in', async () => {
+    const { ask } = fixture();
+    const page = historyArchivePageSchema.parse(
+      await (await ask('GET', `/archive/${PROSE_CHAT}`)).json(),
+    );
+    const part = page.messages[1]!.parts[0]!;
+    expect(part).toMatchObject({ type: 'prose', offset: PROSE_PART_OFFSET });
+    expect(part.length).toBe(PROSE_PART_LENGTH);
+    expect(part.shown).toBeLessThan(part.length);
+    const prose = await ask(
+      'GET',
+      `/archive/${PROSE_CHAT}/block?offset=${part.offset + part.shown}&length=1024`,
+    );
+    expect(prose.headers.get(HISTORY_ARCHIVE_PART_HEADER)).toBe('prose');
+    const tool = await ask(
+      'GET',
+      `/archive/${TOOL_CHAT}/block?offset=${TOOL_PART_OFFSET + TOOL_PART_SHOWN}&length=1024`,
+    );
+    expect(tool.headers.get(HISTORY_ARCHIVE_PART_HEADER)).toBe('tool-result');
   });
 
   it('has a table of links and recovered artifacts, one held', async () => {

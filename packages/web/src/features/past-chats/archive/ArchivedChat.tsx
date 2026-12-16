@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { ArrowLeft } from 'lucide-react';
-import type { HistoryArchiveHeader, HistoryArchiveMessage } from '@puddle/shared';
+import type {
+  HistoryArchiveHeader,
+  HistoryArchiveMessage,
+  HistoryArchivePage,
+} from '@puddle/shared';
 import { ApiError } from '../../../lib/transport/api';
+import { wsManager } from '../../../lib/transport/ws';
 import { anchorShift, pickAnchors, type ChatAnchor } from '../../chat/scroll-anchor';
 import { useCurrentProfileId } from '../../profile/profile-store';
 import { ArchivedPart } from './ArchivedPart';
@@ -12,12 +17,13 @@ import {
   emptyWindow,
   messagesIn,
   nextQuery,
+  pastEnd,
   previousQuery,
   withPage,
   withRest,
   type MessageWindow,
 } from './message-window';
-import type { RangeFetch } from './ranges';
+import { PartChangedError, type RangeFetch } from './ranges';
 import { readPage, readRange, type PageQuery } from './requests';
 import { usePastChatsOffered } from './use-availability';
 import '../../chat/chat.css';
@@ -81,6 +87,10 @@ function ChatView({
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [failure, setFailure] = useState<unknown>(null);
   const [reloaded, setReloaded] = useState(false);
+  /** A reveal past the chat's end: the number asked for, said once. */
+  const [beyond, setBeyond] = useState<number | null>(null);
+  /** Where the last open asked to start, kept for Retry after the reveal state is cleared. */
+  const opening = useRef<number | null>(null);
   const [after, setAfter] = useState<Edge>({ kind: 'idle' });
   const [before, setBefore] = useState<Edge>({ kind: 'idle' });
   const [rests, setRests] = useState<Record<number, Edge>>({});
@@ -88,12 +98,31 @@ function ChatView({
   const anchors = useRef<ChatAnchor[] | null>(null);
   const aborts = useRef(new Set<AbortController>());
   const generation = useRef(0);
+  /** Bumped by every open, so parts start afresh from the page just read. */
+  const [epoch, setEpoch] = useState(0);
+  /**
+   * An import changed the archive since this chat was read: offsets in the
+   * held page may now point into another version of the chat file.
+   */
+  const [stale, setStale] = useState(false);
+  const staleRef = useRef(false);
 
   useEffect(
     () => () => {
       for (const controller of aborts.current) controller.abort();
     },
     [],
+  );
+
+  // Only while this chat is open, and nothing polls.
+  useEffect(
+    () =>
+      wsManager.onHistory((event) => {
+        if (event.t !== 'history-changed' || event.profile_id !== profileId) return;
+        staleRef.current = true;
+        setStale(true);
+      }),
+    [profileId],
   );
 
   /** One page read, aborted on unmount. */
@@ -110,8 +139,15 @@ function ChatView({
     [profileId, uuid],
   );
 
+  // A Show all or download in progress stops at its next range once the
+  // archive changed, and a range answered after the change is not joined.
   const fetchRange: RangeFetch = useCallback(
-    (range, signal) => readRange(profileId, uuid, range, signal),
+    async (range, signal) => {
+      if (staleRef.current) throw new PartChangedError();
+      const reply = await readRange(profileId, uuid, range, signal);
+      if (staleRef.current) throw new PartChangedError();
+      return reply;
+    },
     [profileId, uuid],
   );
 
@@ -157,20 +193,41 @@ function ChatView({
   const open = useCallback(
     (from: number | null, again: boolean) => {
       const mine = ++generation.current;
+      opening.current = from;
+      // A change that arrives while this read runs marks it stale again.
+      staleRef.current = false;
+      setStale(false);
       setStatus('loading');
-      read(from === null ? {} : { from }).then(
-        (page) => {
+      setBeyond(null);
+      const shown = (page: HistoryArchivePage, at: number | null) => {
+        setHeader(page.chat);
+        setHeld(withPage(emptyWindow(), page, 'after'));
+        setAfter({ kind: 'idle' });
+        setBefore({ kind: 'idle' });
+        setRests({});
+        setEpoch((current) => current + 1);
+        setStatus('ready');
+        if (scroller.current) scroller.current.scrollTop = 0;
+        revealing.current = at;
+      };
+      read(from === null ? {} : { from })
+        .then(async (page) => {
           if (mine !== generation.current) return;
-          setHeader(page.chat);
-          setHeld(withPage(emptyWindow(), page, 'after'));
-          setAfter({ kind: 'idle' });
-          setBefore({ kind: 'idle' });
-          setRests({});
-          setStatus('ready');
-          if (scroller.current) scroller.current.scrollTop = 0;
-          revealing.current = from;
-        },
-        (error: unknown) => {
+          // A number past the end (the chat was imported again, shorter):
+          // open at its last page and say so, never "no messages".
+          const last = from !== null ? pastEnd(page) : null;
+          if (!last) {
+            shown(page, from);
+            return;
+          }
+          const end = await read(last);
+          if (mine !== generation.current) return;
+          setBeyond(from);
+          shown(end, null);
+          // The last page sits at the bottom, where the chat ends.
+          revealing.current = end.last;
+        })
+        .catch((error: unknown) => {
           if (mine !== generation.current) return;
           // The chat changed under the read: read it once more, then say so.
           if (changed(error) && !again) {
@@ -180,8 +237,7 @@ function ChatView({
           }
           setFailure(error);
           setStatus('failed');
-        },
-      );
+        });
     },
     [read],
   );
@@ -272,6 +328,8 @@ function ChatView({
   };
 
   const messages = messagesIn(held);
+  /** Reads the chat again from its first held message. */
+  const reload = () => open(messages[0]?.number ?? opening.current, false);
 
   return (
     <div data-archive-chat={uuid} className="flex h-full flex-col">
@@ -298,6 +356,14 @@ function ChatView({
               onMessage={revealMessage}
             />
           )}
+          {stale && status === 'ready' && (
+            <p data-archive-stale="" className="text-xs text-fg-muted">
+              An import changed the archive since this chat was read, so it may differ now.{' '}
+              <button type="button" className="text-fg underline" onClick={reload}>
+                Reload
+              </button>
+            </p>
+          )}
           {reloaded && (
             <p data-archive-reloaded="" className="text-xs text-fg-muted">
               The chat changed while it was read, so Puddle read it again.
@@ -311,8 +377,11 @@ function ChatView({
               {archiveErrorSentence(failure)}{' '}
               <button
                 type="button"
+                data-archive-retry=""
                 className="text-fg underline"
-                onClick={() => open(messages[0]?.number ?? reveal, false)}
+                // The open that failed, at the message it asked for: the
+                // reveal's router state is already cleared.
+                onClick={() => open(opening.current, false)}
               >
                 Retry
               </button>
@@ -326,10 +395,10 @@ function ChatView({
                 label={`Earlier messages`}
                 onLoad={() => edge('before')}
               />
-              {header && messages.length === 0 && (
+              {header && messages.length === 0 && held.total === 0 && (
                 <p className="text-sm text-fg-muted">This chat has no messages.</p>
               )}
-              <ol data-archive-messages="" className="flex flex-col gap-5">
+              <ol key={epoch} data-archive-messages="" className="flex flex-col gap-5">
                 {messages.map((message) => (
                   <Message
                     key={message.number}
@@ -337,9 +406,18 @@ function ChatView({
                     fetch={fetchRange}
                     rest={rests[message.number] ?? { kind: 'idle' }}
                     onRest={() => showRest(message)}
+                    onReload={reload}
                   />
                 ))}
               </ol>
+              {/* Below the list, where a reveal past the end leaves the reader. */}
+              {beyond !== null && header && (
+                <p data-archive-beyond="" className="text-xs text-fg-muted">
+                  Message {beyond.toLocaleString('en-GB')} is past the end of this chat, which has{' '}
+                  {held.total.toLocaleString('en-GB')} {held.total === 1 ? 'message' : 'messages'}.
+                  It opens at its last message.
+                </p>
+              )}
               <EdgeLine
                 edge={after}
                 more={nextQuery(held) !== null}
@@ -416,11 +494,13 @@ function Message({
   fetch,
   rest,
   onRest,
+  onReload,
 }: {
   message: HistoryArchiveMessage;
   fetch: RangeFetch;
   rest: Edge;
   onRest: () => void;
+  onReload: () => void;
 }) {
   const sender =
     message.sender === 'human' ? 'You' : message.sender === 'assistant' ? 'Claude' : message.sender;
@@ -432,7 +512,12 @@ function Message({
         {` · ${message.number.toLocaleString('en-GB')}`}
       </p>
       {message.parts.map((part, index) => (
-        <ArchivedPart key={`${index}:${part.offset}`} part={part} fetch={fetch} />
+        <ArchivedPart
+          key={`${index}:${part.offset}`}
+          part={part}
+          fetch={fetch}
+          onReload={onReload}
+        />
       ))}
       {message.rest && (
         <p className="text-2xs text-fg-muted">
