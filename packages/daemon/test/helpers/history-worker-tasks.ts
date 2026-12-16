@@ -8,7 +8,7 @@
 import { threadId } from 'node:worker_threads';
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { setImmediate as yieldNow } from 'node:timers/promises';
+import { setImmediate as yieldNow, setTimeout as sleep } from 'node:timers/promises';
 import type { Readable } from 'node:stream';
 import { z } from 'zod';
 import { digestMessages } from '../../src/history/archive/digest.js';
@@ -17,6 +17,7 @@ import { readExport } from '../../src/history/import/reader.js';
 import { importReadReportSchema } from '../../src/history/import/report.js';
 import { openEntry, rawName } from '../../src/history/import/zip.js';
 import { defineContract, defineTask, type HistoryTask } from '../../src/history/worker/contract.js';
+import { HISTORY_PROGRESS_INTERVAL_MS } from '../../src/history/worker/protocol.js';
 import { importContract, importInputSchema } from '../../src/history/worker/tasks/contracts.js';
 
 const none = z.object({}).strict();
@@ -183,10 +184,18 @@ export const TEST_TASKS: readonly HistoryTask[] = [
             throw new Error('a test import failed with text that must not cross the thread');
           }
           if (f.waitAfter !== undefined && done >= f.waitAfter) {
-            // Progress is coalesced and may drop an event, so it is repeated while waiting.
+            // The runner drops progress sent within its interval of the last, so
+            // the event that tells the test this boundary was reached is sent
+            // once, after that interval. Cancellation arrives as a port message,
+            // so the wait sleeps between checks rather than spinning a core.
+            const since = performance.now();
+            let sent = false;
             while (!context.cancelled) {
-              context.progress({ phase: 'writing', done, total: null, bytes: 0 });
-              await yieldNow();
+              if (!sent && performance.now() - since >= HISTORY_PROGRESS_INTERVAL_MS) {
+                context.progress({ phase: 'writing', done, total: null, bytes: 0 });
+                sent = true;
+              }
+              await sleep(20);
             }
           }
         },

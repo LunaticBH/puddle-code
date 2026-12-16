@@ -17,6 +17,15 @@
  *   terminated or ran out of memory. The removal never throws past the
  *   result, and a folder it could not remove is reported and retried at the
  *   next `createStaging`.
+ * - A staged import that has not started `run` within `STAGED_IMPORT_MS`
+ *   expires, so an upload abandoned without `discardStaging` cannot hold the
+ *   profile until a restart. It expires lazily, at the next `createStaging` or
+ *   `status` for that profile: no timer. M5 still calls `discardStaging` in a
+ *   `finally` when it does not reach `run`, and the deadline is only the net.
+ * - `run` reads only parts that lie directly in the import's own staging
+ *   folder, never its spool or another path.
+ * - `removeStale` is the only way in for M6's list route: it removes staging a
+ *   crash left, and does nothing while the profile has an import.
  * - Only typed `HistoryError`s leave it. No title, text or name from the
  *   export reaches an error, a progress event or the end.
  */
@@ -31,7 +40,20 @@ import { importContract } from '../worker/tasks/contracts.js';
 import type { ArchiveAccount } from '../archive/store.js';
 import type { ImportStatus } from '../archive/report.js';
 import type { ImportInput, ImportProgress, ImportSummary } from './run.js';
-import { createStagingDir, removeStaging, removeStaleStaging } from './staging.js';
+import {
+  createStagingDir,
+  isStagedPart,
+  removeStaging,
+  removeStaleStaging,
+  type StaleRemoval,
+} from './staging.js';
+
+/**
+ * How long a staged import may wait for `run`. Long enough for a slow upload
+ * of a large export over SSH, short enough that an abandoned one does not
+ * block the owner for the rest of the day.
+ */
+export const STAGED_IMPORT_MS = 6 * 60 * 60 * 1000;
 
 export interface ImportProgressEvent {
   profile: string;
@@ -84,6 +106,8 @@ interface Slot {
   controller: AbortController | null;
   progress: ImportProgress | null;
   done: Promise<ImportEnd> | null;
+  /** When it became staged, for its deadline. */
+  stagedAt: number;
 }
 
 export class HistoryImportService {
@@ -103,6 +127,8 @@ export class HistoryImportService {
    */
   async createStaging(profile: string): Promise<{ id: string; dir: string; spool: string }> {
     if (this.draining) throw new HistoryError('history_import_draining');
+    // An expired staged import's folder goes with the stale sweep below.
+    this.expire(profile);
     if (this.slots.has(profile)) throw new HistoryError('history_import_running');
     const paths = historyPaths(this.options.profilesDir, profile);
     // Reserved before the first await, so a concurrent call is refused.
@@ -114,6 +140,7 @@ export class HistoryImportService {
       controller: null,
       progress: null,
       done: null,
+      stagedAt: 0,
     };
     this.slots.set(profile, slot);
     const id = (this.options.randomId ?? (() => randomBytes(8).toString('hex')))();
@@ -128,6 +155,7 @@ export class HistoryImportService {
         throw new HistoryError('history_import_draining');
       }
       slot.state = 'staged';
+      slot.stagedAt = this.now();
       return { id, dir: staging.dir, spool: staging.spool };
     } catch (error) {
       if (this.slots.get(profile) === slot) this.slots.delete(profile);
@@ -149,11 +177,17 @@ export class HistoryImportService {
    * refusal before it starts rejects with a typed error, its staging removed.
    */
   run(profile: string, id: string, options: RunOptions): Promise<ImportEnd> {
+    this.expire(profile);
     const slot = this.slots.get(profile);
     if (!slot || slot.id !== id || slot.state === 'preparing') {
       return Promise.reject(new HistoryError('history_import_unknown'));
     }
     if (slot.state === 'running') return Promise.reject(new HistoryError('history_import_running'));
+    // Refused before anything starts: the import stays staged, to run again or discard.
+    const dir = slot.staging!.dir;
+    if (options.parts.length === 0 || !options.parts.every((part) => isStagedPart(dir, part))) {
+      return Promise.reject(new HistoryError('history_path_unsafe'));
+    }
     slot.state = 'running';
     slot.controller = new AbortController();
     slot.done = this.execute(profile, slot, id, options);
@@ -169,6 +203,7 @@ export class HistoryImportService {
   }
 
   status(profile: string): ImportState {
+    this.expire(profile);
     const last = this.last.get(profile) ?? null;
     const slot = this.slots.get(profile);
     if (!slot || slot.id === null || slot.state === 'preparing') return { state: 'idle', last };
@@ -202,6 +237,36 @@ export class HistoryImportService {
     this.draining = false;
   }
 
+  /**
+   * Removes staging folders a crash left under the profile's `imports/`, for
+   * M6's list route. Does nothing while the profile has an import, staged or
+   * running, so a live upload or spool is never removed.
+   */
+  async removeStale(profile: string): Promise<StaleRemoval> {
+    this.expire(profile);
+    if (this.slots.has(profile)) return { removed: 0, failed: 0 };
+    try {
+      return await removeStaleStaging(this.options.profilesDir, profile, { fs: this.fs });
+    } catch (error) {
+      throw typed(error);
+    }
+  }
+
+  /**
+   * Gives up a staged import that has waited past `STAGED_IMPORT_MS` for
+   * `run`. Its folder is left for the next stale sweep, which runs at the next
+   * `createStaging` and `removeStale`.
+   */
+  private expire(profile: string): void {
+    const slot = this.slots.get(profile);
+    if (slot?.state !== 'staged' || this.now() - slot.stagedAt < STAGED_IMPORT_MS) return;
+    this.slots.delete(profile);
+  }
+
+  private now(): number {
+    return (this.options.clock ?? Date.now)();
+  }
+
   private async execute(
     profile: string,
     slot: Slot,
@@ -224,7 +289,7 @@ export class HistoryImportService {
       parts: options.parts,
       staging: staging.dir,
       account: options.account,
-      now: (this.options.clock ?? Date.now)(),
+      now: this.now(),
     };
     let summary: ImportSummary | null = null;
     let status: ImportStatus;

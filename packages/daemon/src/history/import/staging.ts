@@ -4,18 +4,31 @@
  * import, and removes it when the import ends whatever the outcome, because a
  * worker that was terminated or ran out of memory runs no cleanup. A folder a
  * crash left is removed at the next import start, and by M6's list route
- * through `removeStaleStaging`.
+ * through `HistoryImportService.removeStale`, never by calling
+ * `removeStaleStaging` directly: only the service knows which import is live.
  */
-import { join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { nodeArchiveFs, listDir, type ArchiveFs } from '../files.js';
 import {
   ensureHistoryDir,
   historyDirExists,
   historyPaths,
   importPaths,
+  SPOOL_DIR,
   type HistoryPaths,
   type ImportPaths,
 } from '../paths.js';
+
+/**
+ * Whether `part` is an absolute path directly inside the staging folder, and
+ * not its spool. The service owns that folder, so no other path is read as a
+ * ZIP. The service checks it before `run`, and the worker again.
+ */
+export function isStagedPart(stagingDir: string, part: string): boolean {
+  if (!isAbsolute(part)) return false;
+  const resolved = resolve(part);
+  return dirname(resolved) === resolve(stagingDir) && basename(resolved) !== SPOOL_DIR;
+}
 
 const RM = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 } as const;
 

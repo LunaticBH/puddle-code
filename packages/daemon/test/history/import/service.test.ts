@@ -14,6 +14,7 @@ import { nodeArchiveFs } from '../../../src/history/files.js';
 import { historyPaths } from '../../../src/history/paths.js';
 import {
   HistoryImportService,
+  STAGED_IMPORT_MS,
   type HistoryImportServiceOptions,
   type ImportEnd,
   type ImportProgressEvent,
@@ -54,12 +55,21 @@ function setup(
   const workers = harness.pool();
   const progress: ImportProgressEvent[] = [];
   const ends: ImportEnd[] = [];
+  // Waiters are checked on each event as it arrives: no timer polls for them.
+  const waiters: Array<{ test: (event: ImportProgressEvent) => boolean; resolve: () => void }> = [];
   const { faults, product, ...rest } = options;
   const service = new HistoryImportService({
     workers,
     profilesDir,
     admission: async () => {},
-    onProgress: (event) => progress.push(event),
+    onProgress: (event) => {
+      progress.push(event);
+      for (const waiter of [...waiters]) {
+        if (!waiter.test(event)) continue;
+        waiters.splice(waiters.indexOf(waiter), 1);
+        waiter.resolve();
+      }
+    },
     onEnd: (end) => ends.push(end),
     ...(product
       ? {}
@@ -89,8 +99,8 @@ function setup(
   }
   const nextProgress = (test: (event: ImportProgressEvent) => boolean) =>
     new Promise<void>((resolve) => {
-      const poll = () => (progress.some(test) ? resolve() : setTimeout(poll, 10));
-      poll();
+      if (progress.some(test)) resolve();
+      else waiters.push({ test, resolve });
     });
   return { profilesDir, workers, service, progress, ends, imports, start, nextProgress };
 }
@@ -132,6 +142,64 @@ describe('one import per profile', () => {
     expect(world.imports(P1)).toEqual([]);
     // The profile was not left reserved.
     expect(world.service.status(P1)).toEqual({ state: 'idle', last: null });
+  });
+});
+
+describe('a staged import that never runs', () => {
+  it('expires after its deadline, so the profile can import again', async () => {
+    let now = Date.UTC(2026, 11, 16);
+    const world = setup({ product: true, clock: () => now });
+    const abandoned = await world.service.createStaging(P1);
+    now += STAGED_IMPORT_MS - 1;
+    await expect(world.service.createStaging(P1)).rejects.toMatchObject({
+      code: 'history_import_running',
+    });
+    expect(world.service.status(P1)).toMatchObject({ state: 'staged', id: abandoned.id });
+    now += 1;
+    expect(world.service.status(P1)).toEqual({ state: 'idle', last: null });
+    await expect(
+      world.service.run(P1, abandoned.id, { parts: [join(abandoned.dir, 'a.zip')], account: null }),
+    ).rejects.toMatchObject({ code: 'history_import_unknown' });
+    const next = await world.service.createStaging(P1);
+    expect(world.imports(P1)).toEqual([next.id]);
+  });
+});
+
+describe('stale staging removal', () => {
+  it('does nothing while the profile has an import, and removes leftovers otherwise', async () => {
+    const world = setup({ product: true });
+    const staged = await world.service.createStaging(P1);
+    writeFileSync(join(staged.dir, 'part-1.zip'), 'uploading');
+    expect(await world.service.removeStale(P1)).toEqual({ removed: 0, failed: 0 });
+    expect(world.imports(P1)).toEqual([staged.id]);
+    expect(await world.service.discardStaging(P1, staged.id)).toBe(true);
+    const imports = historyPaths(world.profilesDir, P1).imports;
+    mkdirSync(join(imports, 'ffffffffffffffff', 'spool'), { recursive: true });
+    expect(await world.service.removeStale(P1)).toEqual({ removed: 1, failed: 0 });
+    expect(world.imports(P1)).toEqual([]);
+  });
+});
+
+describe('the parts of a run', () => {
+  it('must lie directly in the staging folder, never in its spool or elsewhere', async () => {
+    const world = setup({ product: true });
+    const staged = await world.service.createStaging(P1);
+    const outside = join(world.profilesDir, 'elsewhere.zip');
+    writeFileSync(outside, 'not staged');
+    for (const part of [
+      outside,
+      join(staged.spool, 'part-1.zip'),
+      staged.spool,
+      join(staged.dir, '..', 'part-1.zip'),
+      'part-1.zip',
+    ]) {
+      await expect(
+        world.service.run(P1, staged.id, { parts: [part], account: null }),
+      ).rejects.toMatchObject({ code: 'history_path_unsafe' });
+    }
+    // A refused run leaves the import staged, to run or discard.
+    expect(world.service.status(P1)).toMatchObject({ state: 'staged', id: staged.id });
+    expect(await world.service.discardStaging(P1, staged.id)).toBe(true);
   });
 });
 

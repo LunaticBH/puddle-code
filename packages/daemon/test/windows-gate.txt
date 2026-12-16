@@ -110,6 +110,7 @@ packages/daemon/test/history/archive/store.test.ts
 packages/daemon/test/history/import/reader.test.ts
 packages/daemon/test/history/import/service.test.ts
 packages/daemon/test/history/import/spool.test.ts
+packages/daemon/test/history/import/storage.test.ts
 packages/daemon/test/history/worker/worker.test.ts
 packages/daemon/test/host/execution-stops.test.ts
 packages/daemon/test/host/installation/boot.test.ts

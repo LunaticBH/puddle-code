@@ -9,7 +9,8 @@ import { dirname } from 'node:path';
 import type { StorageStatus } from '@puddle/shared';
 
 const WARNING_BYTES = 1024 ** 3;
-const CRITICAL_BYTES = 256 * 1024 ** 2;
+/** Free bytes under which a volume is critical. The history import's running check stops above it. */
+export const CRITICAL_BYTES = 256 * 1024 ** 2;
 const WARNING_INODES = 10_000;
 const CRITICAL_INODES = 1000;
 

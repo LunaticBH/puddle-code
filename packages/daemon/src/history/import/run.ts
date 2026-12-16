@@ -14,7 +14,13 @@ import { join } from 'node:path';
 import { isStorageFull } from '../../storage/errors.js';
 import { inspectStorage } from '../../storage/inspect.js';
 import { INDEX_FILE, writeIndex } from '../archive/listing.js';
-import { loadManifest, writeManifest } from '../archive/manifest.js';
+import {
+  loadManifest,
+  MANIFEST_FILE,
+  readManifest,
+  writeManifest,
+  type ManifestRead,
+} from '../archive/manifest.js';
 import {
   importReportSchema,
   type ArchiveCounts,
@@ -34,6 +40,7 @@ import {
 } from '../files.js';
 import { ensureHistoryDir, historyDirExists, historyPaths, importPaths } from '../paths.js';
 import { readExport } from './reader.js';
+import { isStagedPart } from './staging.js';
 import type { ImportReadReport } from './report.js';
 import { StorageGuard, type StorageProbe } from './storage.js';
 
@@ -41,7 +48,7 @@ export interface ImportInput {
   profilesDir: string;
   profile: string;
   importId: string;
-  /** The staged ZIP parts, in the order the owner gave them. */
+  /** The staged ZIP parts, in the order the owner gave them. Each lies directly in `staging`. */
   parts: string[];
   /** The import's staging folder, `history/imports/<id>`, holding `spool/`. */
   staging: string;
@@ -105,21 +112,32 @@ export async function runImport(
   const started = new Date(input.now).toISOString();
   const paths = historyPaths(input.profilesDir, input.profile);
   const staging = importPaths(paths, input.importId);
-  if (staging.dir !== input.staging || !(await historyDirExists(paths, staging.spool, fs))) {
+  if (
+    staging.dir !== input.staging ||
+    !input.parts.every((part) => isStagedPart(staging.dir, part)) ||
+    !(await historyDirExists(paths, staging.spool, fs))
+  ) {
     throw new HistoryError('history_path_unsafe');
+  }
+  // A newer manifest refuses the import before anything is made, cleaned or
+  // written: its temp and aside entries may be a newer Puddle's work (M4 review).
+  let earlier: ManifestRead | undefined;
+  if (await historyDirExists(paths, paths.claudeApp, fs)) {
+    earlier = await readManifest(fs, join(paths.claudeApp, MANIFEST_FILE), deps.chats);
+    if (earlier.state === 'newer') throw new HistoryError('history_archive_newer');
   }
   const archiveDirs = [paths.claudeApp, paths.conversations, paths.artifacts, paths.reports];
   for (const dir of archiveDirs) await ensureHistoryDir(paths, dir, fs);
   let temporariesLeft = 0;
   for (const dir of archiveDirs) temporariesLeft += await cleanTemporaries(fs, dir);
 
-  // Refuses a newer manifest here, before anything is written.
   const manifest = await loadManifest(
     fs,
     paths.claudeApp,
     paths.conversations,
     input.now,
     deps.chats,
+    earlier,
   );
   const guard = new StorageGuard([paths.claudeApp, staging.dir], deps.probe, deps.checkBytes);
   const store = new ArchiveStore({
@@ -132,6 +150,7 @@ export async function runImport(
     spoolDir: staging.spool,
     retry: deps.retry,
     written: (bytes) => guard.add(bytes),
+    stopped: () => guard.stopped,
     ...(deps.renderBytes !== undefined ? { renderBytes: deps.renderBytes } : {}),
     ...(deps.chats !== undefined ? { chats: deps.chats } : {}),
   });

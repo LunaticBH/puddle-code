@@ -9,9 +9,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { readManifest } from '../../../src/history/archive/manifest.js';
 import { HistoryError } from '../../../src/history/errors.js';
-import { RENAME_RETRY_DELAYS_MS } from '../../../src/history/files.js';
-import { uuidFor } from '../../helpers/claude-export.js';
+import { nodeArchiveFs, RENAME_RETRY_DELAYS_MS } from '../../../src/history/files.js';
+import {
+  artifactToolUse,
+  assistant,
+  human,
+  textBlock,
+  uuidFor,
+} from '../../helpers/claude-export.js';
 import {
   archiveWorld,
   chat,
@@ -38,6 +45,30 @@ const isChat = (path: unknown) =>
 
 const edited = (n: number, tag: string) => chat(n, { text: (i) => `TEXT-MARKER ${tag} ${i}` });
 
+/** A chat file's temp, opened for writing. */
+const isChatsTemp = (path: unknown) =>
+  String(path).includes('conversations') && String(path).includes('.puddle-tmp-');
+
+/** Chat 1 with one recovered artifact whose body is `body`. */
+const withArtifact = (body: string) => ({
+  uuid: uuidFor(1),
+  name: 'TITLE-MARKER',
+  created_at: '2026-03-03T10:00:00.000Z',
+  updated_at: '2026-03-03T10:01:00.000Z',
+  chat_messages: [
+    human(1000, [textBlock('TEXT-MARKER ask')]),
+    assistant(1001, [
+      artifactToolUse('create', { id: 'a1', title: 'notes', type: 'text/plain', content: body }),
+    ]),
+  ],
+});
+
+const manifestOf = async (w: ArchiveWorld) => {
+  const read = await readManifest(nodeArchiveFs, join(w.paths.claudeApp, 'manifest.jsonl'));
+  if (read.state !== 'ok') throw new Error(`manifest ${read.state}`);
+  return read.entries;
+};
+
 describe('a failure at each superseding step', () => {
   // Each step names the call that fails, and which path it fails on.
   const steps: Array<{ name: string; fails: (call: string, args: unknown[]) => boolean }> = [
@@ -58,8 +89,6 @@ describe('a failure at each superseding step', () => {
       fails: (call, args) => call === 'rename' && String(args[1]).endsWith('.offsets'),
     },
   ];
-  const isChatsTemp = (path: unknown) =>
-    String(path).includes('conversations') && String(path).includes('.puddle-tmp-');
 
   for (const step of steps) {
     it(`loses nothing when ${step.name}`, async () => {
@@ -92,6 +121,56 @@ describe('a failure at each superseding step', () => {
   }
 });
 
+describe('a failure after the chat file is committed', () => {
+  it('in the artifacts step still records the superseded chat', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [withArtifact('TEXT-MARKER one')] });
+    const before = (await manifestOf(world)).get(uuidFor(1))!;
+    const home = join(world.paths.artifacts, uuidFor(1));
+    const fs = hookedFs((call, args) => {
+      if (call === 'lstat' && String(args[0]) === home) throw codeError('EIO');
+    });
+    const run = await world.importExport(
+      { conversations: [withArtifact('TEXT-MARKER two')] },
+      { deps: { fs }, id: '6000000000000001' },
+    );
+    expect(run.summary.counts).toMatchObject({ superseded: 1, skipped: 0 });
+    expect(world.read(world.chatPath(1))).toContain('TEXT-MARKER two');
+    const after = (await manifestOf(world)).get(uuidFor(1))!;
+    expect(after.source_digest).not.toBe(before.source_digest);
+    expect(world.report('6000000000000001')['artifacts']).toMatchObject({
+      written: 0,
+      not_written: 1,
+    });
+    // The older artifacts are where they were, and nothing is half moved.
+    expect(world.read(join(home, '1-notes.txt'))).toContain('one');
+    expect(temps(world)).toEqual([]);
+  });
+
+  it('from ENOSPC in the offsets step records the chat, then stops for storage', async () => {
+    world = archiveWorld();
+    let opens = 0;
+    const fs = hookedFs((call, args) => {
+      if (call === 'open' && String(args[1]) === 'wx' && isChatsTemp(args[0])) {
+        // The first is the chat file's temp, the second its offsets file's.
+        if (++opens === 2) throw codeError('ENOSPC');
+      }
+    });
+    const run = await world.importExport(
+      { conversations: [chat(1), chat(2)] },
+      { deps: { fs }, id: '6000000000000002' },
+    );
+    expect(run.summary.status).toBe('storage_full');
+    expect(run.summary.counts).toMatchObject({ new: 1, skipped: 0 });
+    expect([...(await manifestOf(world)).keys()]).toEqual([uuidFor(1)]);
+    expect(world.report('6000000000000002')).toMatchObject({
+      status: 'storage_full',
+      offsets_not_written: 1,
+    });
+    expect(temps(world)).toEqual([]);
+  });
+});
+
 describe('the manifest', () => {
   it('refuses the import when it is newer, and leaves it as it is', async () => {
     world = archiveWorld();
@@ -104,6 +183,24 @@ describe('the manifest', () => {
     });
     expect(readFileSync(manifest, 'utf8')).toBe('{"version":2,"chats":0}\n');
     expect(world.tree()).toEqual(before);
+  });
+
+  it('when newer, refuses before any temp or aside entry is cleaned', async () => {
+    world = archiveWorld();
+    await world.importExport({ conversations: [chat(1)] });
+    writeFileSync(join(world.paths.claudeApp, 'manifest.jsonl'), '{"version":2,"chats":0}\n');
+    // What a newer Puddle may have in progress, in names this one would clean.
+    const temp = join(world.paths.conversations, '.puddle-tmp-0123456789abcdef');
+    writeFileSync(temp, 'newer work');
+    const aside = join(world.paths.artifacts, `.puddle-aside-0011223344556677.${uuidFor(5)}`);
+    mkdirSync(aside);
+    writeFileSync(join(aside, '1-a.txt'), 'newer aside');
+    const before = world.tree();
+    await expect(world.importExport({ conversations: [chat(1)] })).rejects.toMatchObject({
+      code: 'history_archive_newer',
+    });
+    expect(world.tree()).toEqual(before);
+    expect(readFileSync(temp, 'utf8')).toBe('newer work');
   });
 
   it('keeps a corrupt one beside and rebuilds, saying what was lost', async () => {
@@ -157,6 +254,33 @@ describe('a storage stop', () => {
     expect(again.summary).toMatchObject({ status: 'completed', counts: { unchanged: 3 } });
   });
 
+  it('during a render stops that render at once and leaves no chat file or temp', async () => {
+    world = archiveWorld();
+    let rendering = false;
+    const fs = hookedFs((call, args) => {
+      if (call === 'open' && String(args[1]) === 'wx' && isChatsTemp(args[0])) rendering = true;
+    });
+    // About 800 KiB rendered, so the render reaches its sink in a dozen 64 KiB pieces.
+    const body = (i: number) => `TEXT-MARKER ${i} ${'lorem ipsum '.repeat(170)}`;
+    const contents = { conversations: [chat(1, { messages: 400, text: body })] };
+    const run = await world.importExport(contents, {
+      id: '2000000000000003',
+      deps: {
+        fs,
+        checkBytes: 1,
+        // Room enough while the export is read, critical once the chat is rendered.
+        probe: async () => ({ level: rendering ? 'critical' : 'ok' }),
+      },
+    });
+    expect(run.summary.status).toBe('storage_full');
+    expect(run.summary.counts).toMatchObject({ new: 0, skipped: 0 });
+    expect(world.list(world.paths.conversations)).toEqual([]);
+    expect(run.spoolLeft).toEqual([]);
+    expect(temps(world)).toEqual([]);
+    const again = await world.importExport(contents);
+    expect(again.summary).toMatchObject({ status: 'completed', counts: { new: 1 } });
+  });
+
   it('from a probe that fails reads as unknown and stops too', async () => {
     world = archiveWorld();
     const run = await world.importExport(
@@ -195,6 +319,26 @@ describe('a storage stop', () => {
     expect(temps(world)).toEqual([]);
     const again = await world.importExport({ conversations: [edited(1, 'new'), chat(2), chat(3)] });
     expect(again.summary.counts).toMatchObject({ superseded: 1, new: 2 });
+  });
+});
+
+describe('a superseded artifact folder', () => {
+  it('takes the number of the chat copy it belongs to', async () => {
+    world = archiveWorld();
+    // The first version has no artifact. Superseding it keeps chat copy 1, with no folder.
+    await world.importExport({ conversations: [chat(1)] });
+    await world.importExport({ conversations: [withArtifact('TEXT-MARKER two')] });
+    const second = world.read(world.chatPath(1));
+    // Superseding the second keeps chat copy 2, and its artifacts belong to copy 2.
+    await world.importExport({ conversations: [withArtifact('TEXT-MARKER three')] });
+    const copy2 = join(world.paths.conversations, `${uuidFor(1)}.superseded-${DAY}-2.md`);
+    expect(world.read(copy2)).toBe(second);
+    expect(world.list(world.paths.artifacts)).toEqual(
+      [uuidFor(1), `${uuidFor(1)}.superseded-${DAY}-2`].sort(),
+    );
+    expect(
+      world.read(join(world.paths.artifacts, `${uuidFor(1)}.superseded-${DAY}-2`, '1-notes.txt')),
+    ).toContain('two');
   });
 });
 

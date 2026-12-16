@@ -34,6 +34,7 @@ import {
   errorCode,
   freeName,
   keepBeside,
+  pathTaken,
   renameRetrying,
   tempName,
   utcDay,
@@ -90,6 +91,8 @@ export interface ArchiveStoreOptions {
   retry: RenameRetry;
   /** Sees every byte written, for the storage check. */
   written?: (bytes: number) => void;
+  /** True once the storage check stopped the import: the next write throws a storage stop. */
+  stopped?: () => boolean;
   renderBytes?: number;
   chats?: number;
 }
@@ -234,6 +237,7 @@ export class ArchiveStore {
               write: async (chunk) => {
                 bytes += chunk.length;
                 if (bytes > cap) throw new RenderTooLarge();
+                this.checkStorage();
                 await write(chunk);
                 this.options.written?.(chunk.length);
               },
@@ -246,29 +250,17 @@ export class ArchiveStore {
       }
       staged = await this.stageArtifacts(uuid, rendered.artifacts);
 
-      const committed =
-        outcome === 'superseded'
-          ? await this.supersede(file, temp, uuid)
-          : await renameRetrying(fs, temp, file, retry);
-      if (committed === 'busy') return this.skip(item, uuid, 'busy');
-
-      await this.commitArtifacts(uuid, staged, outcome);
-      staged = null;
-      try {
-        const offsets = await writeOffsets(
-          fs,
-          paths.conversations,
-          uuid,
-          rendered.bytes,
-          rendered.messages,
-          retry,
-        );
-        if (offsets !== 'done') this.offsetsNotWritten++;
-      } catch (error) {
-        if (isStorageFull(error)) throw error;
-        // A missing or stale offsets file is rebuilt by its reader (M6).
-        this.offsetsNotWritten++;
+      let kept: number | null = null;
+      if (outcome === 'superseded') {
+        const committed = await this.supersede(file, temp, uuid);
+        if (committed === 'busy') return this.skip(item, uuid, 'busy');
+        kept = committed.n;
+      } else if ((await renameRetrying(fs, temp, file, retry)) === 'busy') {
+        return this.skip(item, uuid, 'busy');
       }
+
+      // The chat file is committed: its outcome and manifest entry stand from
+      // here, whatever happens to its artifacts or offsets (M4 review).
       const artifactRows =
         rendered.links.filter((link) => link.kind !== 'other').length + rendered.artifacts.length;
       this.record(
@@ -290,6 +282,34 @@ export class ArchiveStore {
         item,
       );
       this.counts[outcome]++;
+
+      // A failure from here on is counted, and only a full volume ends the import.
+      const pending = staged;
+      staged = null;
+      try {
+        await this.commitArtifacts(uuid, pending, outcome, kept);
+      } catch (error) {
+        if (pending && (await pathTaken(fs, pending.dir).catch(() => true))) {
+          this.artifacts.not_written += pending.files;
+          await fs.rm(pending.dir, { recursive: true, force: true }).catch(() => {});
+        }
+        if (isStorageFull(error) || isHistoryError(error)) throw error;
+      }
+      try {
+        const offsets = await writeOffsets(
+          fs,
+          paths.conversations,
+          uuid,
+          rendered.bytes,
+          rendered.messages,
+          retry,
+        );
+        if (offsets !== 'done') this.offsetsNotWritten++;
+      } catch (error) {
+        // A missing or stale offsets file is rebuilt by its reader (M6).
+        this.offsetsNotWritten++;
+        if (isStorageFull(error)) throw error;
+      }
       return outcome;
     } finally {
       await fs.rm(temp, { force: true }).catch(() => {});
@@ -322,25 +342,45 @@ export class ArchiveStore {
    * Keeps the current chat file beside itself, then renames the new one over
    * it. The old content is never absent: the kept name is a hard link (or a
    * copy) made before the rename. A rename that fails removes only that kept
-   * name, so everything is as it was.
+   * name, so everything is as it was. The number skips one an artifacts
+   * folder already holds, so the chat copy and its folder share it. Resolves
+   * to that number.
    */
-  private async supersede(file: string, temp: string, uuid: string): Promise<'done' | 'busy'> {
+  private async supersede(
+    file: string,
+    temp: string,
+    uuid: string,
+  ): Promise<{ n: number } | 'busy'> {
     const { fs, paths, retry } = this.options;
     const kept = await keepBeside(
       fs,
       paths.conversations,
       file,
       (n) => `${uuid}.superseded-${this.day}-${n}.md`,
+      { taken: (n) => pathTaken(fs, join(paths.artifacts, this.supersededDir(uuid, n))) },
     );
     let outcome: 'done' | 'busy';
     try {
       outcome = await renameRetrying(fs, temp, file, retry);
     } catch (error) {
-      await fs.unlink(join(paths.conversations, kept)).catch(() => {});
+      await fs.unlink(join(paths.conversations, kept.name)).catch(() => {});
       throw error;
     }
-    if (outcome === 'busy') await fs.unlink(join(paths.conversations, kept)).catch(() => {});
-    return outcome;
+    if (outcome === 'busy') {
+      await fs.unlink(join(paths.conversations, kept.name)).catch(() => {});
+      return 'busy';
+    }
+    return { n: kept.n };
+  }
+
+  /** The name an artifacts folder is kept under beside its chat copy number `n`. */
+  private supersededDir(uuid: string, n: number): string {
+    return `${uuid}.superseded-${this.day}-${n}`;
+  }
+
+  /** Throws a storage stop once the running check has stopped the import. */
+  private checkStorage(): void {
+    if (this.options.stopped?.()) throw new HistoryError('history_import_storage_full');
   }
 
   /** Writes the recovered artifacts into a temp folder. Resolves to it, or null when none. */
@@ -373,12 +413,16 @@ export class ArchiveStore {
           for await (const chunk of textChunks(artifact.content)) {
             const bytes = encoder.encode(chunk);
             if (bytes.length > 0) {
+              this.checkStorage();
               await write(bytes);
               this.options.written?.(bytes.length);
             }
           }
           const tail = encoder.end();
-          if (tail.length > 0) await write(tail);
+          if (tail.length > 0) {
+            await write(tail);
+            this.options.written?.(tail.length);
+          }
         });
         staged.files++;
       }
@@ -404,6 +448,8 @@ export class ArchiveStore {
    * - `new` and `superseded`: the chat file it came from is gone or kept as a
    *   superseded copy, so the folder is kept too, renamed to
    *   `<uuid>.superseded-<yyyymmdd>-<n>`, and the new folder takes its place.
+   *   When superseded, `n` is the number of the chat copy (`kept`), so the two
+   *   pair up. Otherwise it is the first free number.
    * - `unchanged`: never reaches here, nothing is touched.
    *
    * A folder that cannot be moved is left as it is, and the new files are
@@ -413,6 +459,7 @@ export class ArchiveStore {
     uuid: string,
     staged: StagedArtifacts | null,
     outcome: Exclude<ArchiveOutcome, 'unchanged'>,
+    kept: number | null,
   ): Promise<void> {
     const { fs, paths, retry } = this.options;
     const home = join(paths.artifacts, uuid);
@@ -433,12 +480,15 @@ export class ArchiveStore {
     if (present === 'dir') {
       if (!staged && (outcome === 'rerendered' || outcome === 'replaced')) return;
       const keep = outcome === 'new' || outcome === 'superseded';
-      const aside = keep
-        ? join(
-            paths.artifacts,
-            await freeName(fs, paths.artifacts, (n) => `${uuid}.superseded-${this.day}-${n}`),
-          )
-        : join(paths.artifacts, asideName(uuid));
+      let aside = join(paths.artifacts, asideName(uuid));
+      if (keep) {
+        const paired = kept === null ? null : this.supersededDir(uuid, kept);
+        const name =
+          paired !== null && !(await pathTaken(fs, join(paths.artifacts, paired)))
+            ? paired
+            : await freeName(fs, paths.artifacts, (n) => this.supersededDir(uuid, n));
+        aside = join(paths.artifacts, name);
+      }
       if ((await renameRetrying(fs, home, aside, retry)) === 'busy') return notWritten();
       if (staged && (await this.renameIn(staged.dir, home)) !== 'done') {
         // Put the old folder back where it was, so nothing changes.

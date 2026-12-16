@@ -115,7 +115,6 @@ export function archiveWorld(options: { profilesDirLength?: number } = {}): Arch
     mkdirSync(profilesDir);
   }
   const paths = historyPaths(profilesDir, PROFILE);
-  const zips = mkdtempSync(join(tmpdir(), 'puddle-history-zips-'));
   const walk = (dir: string, prefix = ''): string[] => {
     let names: string[];
     try {
@@ -139,10 +138,11 @@ export function archiveWorld(options: { profilesDirLength?: number } = {}): Arch
     async importExport(contents, options = {}) {
       imports++;
       const id = options.id ?? imports.toString(16).padStart(16, '0');
-      const zip = join(zips, `${id}.zip`);
-      await exportZip(zip, contents);
       const fs = options.deps?.fs ?? nodeArchiveFs;
       const staging = await createStagingDir(paths, id, nodeArchiveFs);
+      // The import reads only parts inside its own staging folder.
+      const zip = join(staging.dir, 'part-1.zip');
+      await exportZip(zip, contents);
       const progress: ImportProgress[] = [];
       const deps: ImportDeps = {
         fs,
@@ -195,7 +195,6 @@ export function archiveWorld(options: { profilesDirLength?: number } = {}): Arch
     },
     dispose() {
       rmSync(top, { recursive: true, force: true });
-      rmSync(zips, { recursive: true, force: true });
     },
   };
 }

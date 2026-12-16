@@ -169,7 +169,7 @@ export async function keepCorruptManifest(
 ): Promise<string> {
   const path = join(dir, MANIFEST_FILE);
   const day = utcDay(now);
-  const name = await keepBeside(fs, dir, path, (n) => `manifest.corrupt-${day}-${n}.jsonl`);
+  const { name } = await keepBeside(fs, dir, path, (n) => `manifest.corrupt-${day}-${n}.jsonl`);
   await fs.rm(path, { force: true, recursive: true });
   return name;
 }
@@ -254,6 +254,8 @@ export interface LoadedManifest {
  * The manifest the store starts from: read, or rebuilt when missing or
  * corrupt. A newer one refuses with `history_archive_newer` and is left as it
  * is. A missing manifest beside an empty conversations folder is simply empty.
+ * `earlier` is a read the caller made already, so a newer manifest can be
+ * refused before anything else in the archive is touched.
  */
 export async function loadManifest(
   fs: ArchiveFs,
@@ -261,8 +263,9 @@ export async function loadManifest(
   conversationsDir: string,
   now: number,
   limit = ARCHIVE_CHATS,
+  earlier?: ManifestRead,
 ): Promise<LoadedManifest> {
-  const read = await readManifest(fs, join(claudeAppDir, MANIFEST_FILE), limit);
+  const read = earlier ?? (await readManifest(fs, join(claudeAppDir, MANIFEST_FILE), limit));
   if (read.state === 'ok') return { entries: read.entries, rebuilt: null };
   if (read.state === 'newer') throw new HistoryError('history_archive_newer');
   const keptAs = read.state === 'corrupt' ? await keepCorruptManifest(fs, claudeAppDir, now) : null;

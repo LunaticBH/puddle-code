@@ -165,33 +165,48 @@ export async function replaceFile(
 /**
  * Keeps the file at `path` beside itself under the first free name
  * `nameFor(n)`, n from 1, without ever leaving it absent: a hard link, or a
- * copy where the volume refuses links. Resolves to the name used.
+ * copy where the volume refuses links. `taken(n)` skips a number another
+ * entry already holds, so a kept file and its kept folder share one number.
+ * Resolves to the name used and its number.
  */
 export async function keepBeside(
   fs: ArchiveFs,
   dir: string,
   path: string,
   nameFor: (n: number) => string,
-  limit = 10_000,
-): Promise<string> {
+  options: { limit?: number; taken?: (n: number) => Promise<boolean> } = {},
+): Promise<{ name: string; n: number }> {
+  const limit = options.limit ?? 10_000;
   for (let n = 1; n <= limit; n++) {
+    if (await options.taken?.(n)) continue;
     const name = nameFor(n);
     const target = join(dir, name);
     try {
       await fs.link(path, target);
-      return name;
+      return { name, n };
     } catch (error) {
       if (errorCode(error) === 'EEXIST') continue;
     }
     try {
       await fs.copyFile(path, target, constants.COPYFILE_EXCL);
-      return name;
+      return { name, n };
     } catch (error) {
       if (errorCode(error) === 'EEXIST') continue;
       throw error;
     }
   }
   throw new Error('no free name');
+}
+
+/** Whether `path` exists. Only a missing entry reads as free: any other failure throws. */
+export async function pathTaken(fs: ArchiveFs, path: string): Promise<boolean> {
+  try {
+    await fs.lstat(path);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 /** The first `nameFor(n)` that does not exist in `dir`. */

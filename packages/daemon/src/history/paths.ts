@@ -72,11 +72,14 @@ export interface ImportPaths {
   spool: string;
 }
 
+/** The spool folder's name inside an import's staging folder. */
+export const SPOOL_DIR = 'spool';
+
 /** One import's staging folder and its spool folder. */
 export function importPaths(paths: HistoryPaths, id: string): ImportPaths {
   if (!IMPORT_ID.test(id)) throw new HistoryError('history_path_unsafe');
   const dir = join(paths.imports, id);
-  return { dir, spool: join(dir, 'spool') };
+  return { dir, spool: join(dir, SPOOL_DIR) };
 }
 
 /**
