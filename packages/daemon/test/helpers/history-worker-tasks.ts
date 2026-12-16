@@ -6,7 +6,7 @@
  * test needs.
  */
 import { threadId } from 'node:worker_threads';
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate as yieldNow, setTimeout as sleep } from 'node:timers/promises';
 import type { Readable } from 'node:stream';
@@ -152,6 +152,12 @@ export const testImportContract = defineContract({
         waitAfter: z.number().int().nonnegative().optional(),
         /** After this many conversations, holds memory until the thread runs out of it. */
         hoardAfter: z.number().int().nonnegative().optional(),
+        /**
+         * While a part is open and its first member is being parsed: exits the
+         * thread, holds memory until it runs out, or blocks it until it is
+         * terminated (X2, F17). `spin` first writes `spinning` in the staging folder.
+         */
+        whileReading: z.enum(['exit', 'hoard', 'spin']).optional(),
         /** The manifest checkpoint interval (X1, F8). */
         checkpoint: z
           .object({
@@ -187,7 +193,31 @@ export const TEST_TASKS: readonly HistoryTask[] = [
       const { defaultImportDeps, runImport } = await import('../../src/history/import/run.js');
       const deps = defaultImportDeps();
       const f = faults ?? {};
-      return runImport(input, context, {
+      // The reader polls `cancelled` at the part's start, before its member's
+      // stream opens and before each parsing piece: the third poll has the ZIP open.
+      let polls = 0;
+      let reading = true;
+      const faulty = {
+        get cancelled() {
+          if (reading && f.whileReading && ++polls >= 3) {
+            if (f.whileReading === 'exit') process.exit(9);
+            if (f.whileReading === 'hoard') {
+              const hoard: string[][] = [];
+              for (;;) hoard.push(new Array<string>(1_000_000).fill(`x${hoard.length}`));
+            }
+            writeFileSync(join(input.staging, 'spinning'), '');
+            for (;;) {
+              // Blocks the thread: only a terminate ends it.
+            }
+          }
+          return context.cancelled;
+        },
+        progress(value: Parameters<typeof context.progress>[0]) {
+          if (value.phase !== 'reading') reading = false;
+          context.progress(value);
+        },
+      };
+      return runImport(input, faulty, {
         ...deps,
         ...(f.probe
           ? {

@@ -5,10 +5,10 @@
  * and the event-loop delay gate of roadmap section 4.3 while one large
  * conversation is imported.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readManifest } from '../../../src/history/archive/manifest.js';
 import { nodeArchiveFs } from '../../../src/history/files.js';
 import { historyPaths } from '../../../src/history/paths.js';
@@ -24,6 +24,7 @@ import { exportZip, uuidFor, type ExportZipContents } from '../../helpers/claude
 import { chat } from '../../helpers/history-archive.js';
 import { historyWorkerHarness } from '../../helpers/history-worker.js';
 import { testImportContract } from '../../helpers/history-worker-tasks.js';
+import type { HistoryWorkersOptions } from '../../../src/history/worker/pool.js';
 import { expectLoopDelayGate, gateLoopDelay } from '../../helpers/loop-delay.js';
 
 const harness = historyWorkerHarness();
@@ -45,19 +46,24 @@ interface Faults {
   exitAfter?: number;
   throwAfter?: number;
   waitAfter?: number;
+  whileReading?: 'exit' | 'hoard' | 'spin';
 }
 
 function setup(
-  options: { faults?: Faults; product?: boolean } & Partial<HistoryImportServiceOptions> = {},
+  options: {
+    faults?: Faults;
+    product?: boolean;
+    pool?: HistoryWorkersOptions;
+  } & Partial<HistoryImportServiceOptions> = {},
 ) {
   const profilesDir = mkdtempSync(join(tmpdir(), 'puddle-history-service-'));
   dirs.push(profilesDir);
-  const workers = harness.pool();
+  const workers = harness.pool(options.pool);
   const progress: ImportProgressEvent[] = [];
   const ends: ImportEnd[] = [];
   // Waiters are checked on each event as it arrives: no timer polls for them.
   const waiters: Array<{ test: (event: ImportProgressEvent) => boolean; resolve: () => void }> = [];
-  const { faults, product, ...rest } = options;
+  const { faults, product, pool: _pool, ...rest } = options;
   const service = new HistoryImportService({
     workers,
     profilesDir,
@@ -271,6 +277,56 @@ describe('staging is removed', () => {
     const staged = await world.service.createStaging(P1);
     expect(world.imports(P1)).toEqual([staged.id]);
   });
+});
+
+/** Descriptors this process holds open on a path under `dir`. Linux only. */
+function openUnder(dir: string): number {
+  let count = 0;
+  for (const fd of readdirSync('/proc/self/fd')) {
+    try {
+      if (readlinkSync(`/proc/self/fd/${fd}`).startsWith(dir)) count++;
+    } catch {
+      // Closed while listed.
+    }
+  }
+  return count;
+}
+
+describe('a worker that ends while a part is open (X2, F17)', () => {
+  const cases: Array<{
+    name: string;
+    fault: Faults['whileReading'];
+    pool?: HistoryWorkersOptions;
+  }> = [
+    { name: 'exits', fault: 'exit' },
+    {
+      name: 'runs out of memory',
+      fault: 'hoard',
+      pool: { resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 8 } },
+    },
+    { name: 'is terminated after the drain deadline', fault: 'spin', pool: { drainMs: 200 } },
+  ];
+  for (const ending of cases) {
+    it(`closes the part and removes the staging when it ${ending.name}`, async () => {
+      const world = setup({
+        faults: { whileReading: ending.fault },
+        ...(ending.pool ? { pool: ending.pool } : {}),
+      });
+      const imports = historyPaths(world.profilesDir, P1).imports;
+      const run = await world.start(P1, chats(3));
+      if (ending.fault === 'spin') {
+        await vi.waitFor(() => expect(readdirSync(join(imports, run.id))).toContain('spinning'));
+        // The part is open while the thread blocks.
+        if (process.platform === 'linux') expect(openUnder(imports)).toBeGreaterThan(0);
+        await world.service.drain();
+      }
+      const end = await run.done;
+      expect(end).toMatchObject({ status: 'failed', stagingRemoved: true });
+      expect(world.imports(P1)).toEqual([]);
+      // A part's descriptor goes with the thread: none is left naming the staging folder.
+      if (process.platform === 'linux') expect(openUnder(imports)).toBe(0);
+    });
+  }
 });
 
 describe('drain', () => {
