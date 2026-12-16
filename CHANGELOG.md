@@ -223,7 +223,7 @@ Past releases: see docs/changelogs/.
 - Run at most two history worker threads at once whatever the number of profiles: another profile's history work waits for a thread, and an idle one closes early to make room, never a running import. Imports hold at most one of the two, so a second profile's import waits for the first while other profiles' archive reads go on.
 - Stop a history import inside the chat being written when it is cancelled, paused, shut down or its profile deleted: the chat's temp file is removed and the chat is left for the next import.
 - Say in each import report what the export reader met (`members`: conversations read, members cut part-way or of the wrong shape, and members that could not be opened), check each member against its CRC-32, and fail an import that read no conversation with `history_import_unreadable` instead of completing it empty.
-- Refuse an import upload without Content-Length with 411 `length_required`, end one that sends no byte for 10 minutes with 408 `history_upload_idle`, and stop one with 507 `storage_full` as the free space runs out while its bytes arrive.
+- Refuse an import upload without Content-Length with 411 `length_required`, end one whose client sends no byte for 10 minutes with 408 `history_upload_idle` (time the daemon spends writing or checking what arrived does not count), and stop one with 507 `storage_full` as the free space runs out while its bytes arrive.
 
 #### Fixed
 

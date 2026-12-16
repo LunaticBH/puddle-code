@@ -3135,7 +3135,9 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # pause or deletion, 507 storage_full. A body without Content-Length is 411 length_required before
                                              # anything is staged. The free space is probed as the bytes pass, at most every 64 MiB and closer
                                              # as the floor nears, and the upload stops with 507 storage_full before the volume would fall
-                                             # under 256 MiB. No byte for 10 minutes ends it with 408 history_upload_idle. A staging file error
+                                             # under 256 MiB. No byte from the client for 10 minutes ends it with 408 history_upload_idle. Time
+                                             # the daemon spends on bytes it has (a free-space probe, the parser, a staging write) does not
+                                             # count. A staging file error
                                              # is 500 history_import_failed and a form the parser cannot read 400 invalid_upload, both with a
                                              # fixed message and nothing logged. The import runs outside the request and never holds host
                                              # admission. A failed, cancelled, disconnected, idle or paused upload or import leaves no staging,

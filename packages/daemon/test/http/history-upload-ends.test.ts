@@ -228,6 +228,43 @@ describe('an upload that stops sending (F25)', () => {
     expect(timers.live()).toBe(0);
   });
 
+  it("never counts the daemon's own work as the client going quiet (X2 review)", async () => {
+    const time = manualTime();
+    const timers = manualTimers();
+    let probes = 0;
+    let answer!: (free: number | null) => void;
+    const w = importWorld(harness.pool(), {
+      // Admission answers at once, the next probe stalls until the test answers it.
+      freeBytes: () => {
+        probes++;
+        return probes === 2
+          ? new Promise<number | null>((resolve) => (answer = resolve))
+          : Promise.resolve(64 * 1024 * MiB);
+      },
+      coordinator: {
+        clock: time.now,
+        uploadTimers: timers,
+        uploadCheckBytes: MiB,
+      },
+    });
+    worlds.push(w);
+    const body = multipart('3', [['a.zip', await exportOf(2, 3 * MiB)]]);
+    const pending = w.post(
+      sliced(body, 16, () => {}),
+      { length: body.length },
+    );
+    await vi.waitFor(() => expect(probes).toBe(2));
+    // The free-space probe hangs past the idle bound while the client has bytes waiting.
+    time.advance(UPLOAD_IDLE_MS + 60_000);
+    timers.fire();
+    expect(timers.live()).toBe(1);
+    answer(64 * 1024 * MiB);
+    const reply = await pending;
+    expect(reply.status).toBe(202);
+    await w.final(historyImportSchema.parse(await reply.json()).id);
+    expect(timers.live()).toBe(0);
+  });
+
   it('frees the profile at once when the request ends before it is staged', async () => {
     let answer!: (free: number | null) => void;
     let asked = 0;

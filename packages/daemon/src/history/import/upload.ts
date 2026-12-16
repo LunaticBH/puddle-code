@@ -20,7 +20,9 @@
  *   its storage check. A throw there ends the upload.
  * - No byte for `idleMs` ends the upload with `history_upload_idle`. One
  *   unref'd timer per upload, which reads the clock and arms itself again for
- *   what is left, cleared when the upload ends (X2).
+ *   what is left, cleared when the upload ends (X2). Only time spent waiting
+ *   for the client counts: while the daemon works on a chunk (a probe, the
+ *   parser, a staging write) the timer arms itself again (X2 review).
  * - Every failure leaves as a typed error with a fixed message: a file
  *   system error is `history_import_failed` (or a storage stop), a form busboy
  *   cannot read is 400 `invalid_upload`. No path, browser file name or export
@@ -140,10 +142,15 @@ export async function receiveExportUpload(
   const timers = options.timers ?? realTimers;
   const idleMs = options.idleMs ?? UPLOAD_IDLE_MS;
   let lastByte = clock();
+  // True while the daemon works on a chunk (a free-space probe, the parser, a
+  // staging write). The client's bytes wait in the socket meanwhile, so that
+  // time is never counted as the client going quiet (X2 review).
+  let working = false;
   let idle: unknown = null;
   const watch = (ms: number) => {
     idle = timers.set(() => {
       idle = null;
+      if (working) return watch(idleMs);
       const quiet = clock() - lastByte;
       if (quiet >= idleMs) fail(new HistoryError('history_upload_idle'));
       else watch(idleMs - quiet);
@@ -234,7 +241,7 @@ export async function receiveExportUpload(
     let bytes = 0;
     for await (const value of input) {
       const chunk = value as Buffer;
-      lastByte = clock();
+      working = true;
       bytes += chunk.length;
       if (bytes > limits.totalBytes) throw tooLarge('totalBytes');
       await untilAborted(Promise.resolve(options.received?.(chunk.length)), signal);
@@ -252,7 +259,11 @@ export async function receiveExportUpload(
         );
         await untilAborted(priorWrites, signal);
       }
+      lastByte = clock();
+      working = false;
     }
+    // The whole body has arrived: what is left is the daemon's own work.
+    working = true;
     await untilAborted(
       new Promise<void>((resolve, reject) => {
         parser!.once('error', reject);
