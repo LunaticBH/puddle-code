@@ -5,6 +5,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -553,10 +554,11 @@ describe('the history worker', () => {
 
   it('keeps the daemon thread within the event-loop delay gate while it lists and pages', async (context) => {
     world = archiveWorld();
-    const messages = Array.from({ length: 3000 }, (_, i) =>
+    // Over 40 MiB: 4,000 messages of about 8.5 KiB and eighty 100 KB tool results.
+    const messages = Array.from({ length: 4000 }, (_, i) =>
       (i % 2 ? assistant : human)(10_000 + i, [
-        textBlock(`TEXT-MARKER ${i} ${'w'.repeat(2000)}`),
-        ...(i % 50 === 0 ? [toolResultBlock('r'.repeat(200_000), { name: 'shell' })] : []),
+        textBlock(`TEXT-MARKER ${i} ${'w'.repeat(8.5 * 1024)}`),
+        ...(i % 50 === 0 ? [toolResultBlock('r'.repeat(100_000), { name: 'shell' })] : []),
       ]),
     );
     await world.importExport({
@@ -571,6 +573,7 @@ describe('the history worker', () => {
         ...Array.from({ length: 200 }, (_, i) => chat(i + 2)),
       ],
     });
+    expect(statSync(world.chatPath(1)).size).toBeGreaterThan(40 * 1024 * 1024);
     const r = routes(world, harness.pool());
     rmSync(offsetsOf(world));
     const { result, verdict } = await gateLoopDelay(async () => {
@@ -585,7 +588,7 @@ describe('the history worker', () => {
         );
         cursor = body.next;
       }
-      for (let from = 1; from <= 3000; pages++) {
+      for (let from = 1; from <= 4000; pages++) {
         const response = await r.get(`/archive/${UUID}?from=${from}`);
         const page = historyArchivePageSchema.parse(await response.json());
         from = page.last! + 1;

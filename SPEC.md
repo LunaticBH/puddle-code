@@ -4371,7 +4371,8 @@ at any level is refused.
   reads run on the daemon's thread through one guarded text reader
   (`history/archive/text-reader.ts`): each folder from the profiles folder down and the file are
   checked with lstat, the real path must be the expected one, and the open handle must keep the
-  same device and inode, so a link or junction anywhere is refused without naming a path. Reads
+  same device and inode, so a symbolic link or junction anywhere is refused without naming a path
+  (a hard link cannot be told from the file). Reads
   are 64 KiB chunks, at most 8 MiB a call. A message is found at its `.offsets` record and its
   marker line must match the record's number and uuid, else the offsets are rebuilt once in the
   worker. Messages are split into parts by the writer's own fence rules only. The block route
