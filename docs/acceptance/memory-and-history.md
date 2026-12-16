@@ -1,6 +1,6 @@
 # Memory and history: acceptance
 
-Status: M1, M2 and M3 built (2026-12-15), M4, M5 and M6 built (2026-12-16). The daemon imports a Claude app export through local/SSH routes (28.77) and reads the archive back through local/SSH routes (28.78), but no screen reaches either yet (M7), and nothing indexes, searches or continues a chat. Design: [`docs/roadmap/memory-and-history.md`](../roadmap/memory-and-history.md). Branch: `integration`.
+Status: M1, M2 and M3 built (2026-12-15), M4, M5 and M6 built and M6 review fixes made (2026-12-16). The daemon imports a Claude app export through local/SSH routes (28.77) and reads the archive back through local/SSH routes (28.78), but no screen reaches either yet (M7), and nothing indexes, searches or continues a chat. Design: [`docs/roadmap/memory-and-history.md`](../roadmap/memory-and-history.md). Branch: `integration`.
 
 This document records what actually shipped and how it was verified. Each work package updates its row, the automated coverage and the "Not tested" list in the same commit as its behaviour.
 
@@ -326,6 +326,37 @@ Runs on 2026-12-16, on `c341c7db` with this package applied:
 - Windows 11 x64: `pnpm typecheck`, `pnpm lint` (daemon gate list 488 files) and `pnpm build` pass. `packages/daemon/test/history` (16 files) with `history-import-routes.test.ts`, `profile-delete-history.test.ts`, `history-archive-routes.test.ts` and `security/history-access.test.ts`: 20 files, 208 passed. The gated importers of `daemon.ts` and `app.ts` (`app.test.ts`, `compression.test.ts`, `revalidation.test.ts`, `host/lifecycle/shutdown.test.ts`, `continue-capacity-route.test.ts`, `storage.test.ts`): 6 files, 45 passed. The connector policy test 3 passed, web `profile-deletion.test.ts` 5 and CLI `posix-invariance.test.ts` 2. `@puddle/shared`: 693 passed, 17 skipped. Loop delay with 60 pages: floor 10.8 ms, idle before p99 21.2 ms, during p99 12.5 ms and max 20.9 ms, idle after p99 17.0 ms: pass (an earlier run: during p99 12.2 ms, max 14.8 ms).
 - Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. The same daemon files with `claude-export-shapes.test.ts`: 21 files, 222 passed. The connector policy test 3 passed. The importers of `daemon.ts` and `app.ts`, 15 files: 69 passed, and `runtime/lifecycle/default-launch.test.ts` fails "fences a launch whose service-manager probe settles after shutdown starts". It fails the same way with this package's `daemon.ts` and `app.ts` changes taken out, so it is not this package's. `@puddle/shared`: 645 passed, 65 skipped. Loop delay with 60 pages: floor 0.1 ms, idle before p99 1.1 ms, during p99 1.0 ms and max 2.2 ms, idle after p99 0.3 ms: pass.
 
+### M6 review fixes (2026-12-16)
+
+An independent review of M6 reported eight findings. All eight held and are fixed, in commits `536ae7f5` to `4edf53d9` on top of `8e0f4de7`, with every wire change inside the unreleased 28.78.
+
+- Parts past the 1,000-part cap could not be reached. A message now says `first_part`, and `rest` carries the next part's index, which `?from=<n>&part=<index>` continues from. The block probe has no listing cap.
+- A block request laid out its whole message. `partHolding` in `parts.ts` follows the same fence rules from the marker and stops once the lines read prove the range is inside one part or refuse it, including inside a fence line already longer than its closer. A page sent alone stops reading at the part that spends it.
+- Profile deletion did not end the archive readers. `HistoryArchive.end`, called by the deletion before the import and the worker, refuses new reads with 503 `host_maintenance`, withdraws reads still waiting for the worker, ends artifact streams and closes their files, and waits for reads in flight. SPEC no longer says a streamed artifact holds request admission.
+- Backward paging could skip messages. `?before=<n>` answers the messages ending at `n - 1` under the same caps.
+- Prose ranges kept the archive's escape. The escape is decided per line from that line's start in the file (`prose.ts`, using `isEscapedProseLine` from `fences.ts`), for a page's text and for every prose range, and the block reply names the part's type in `x-puddle-part`.
+- The loop-delay gate paged an 18 MiB chat. It now pages a chat over 40 MiB (4,000 messages of about 8.5 KiB and eighty 100 KB results, asserted) while the worker rebuilds its offsets. The gate can still skip when the idle baseline alone breaks it, as the shared helper does everywhere. It did not skip in these runs.
+- The changelog promised that every link is refused. It and SPEC now say symbolic links and junctions, and that a hard link cannot be told from the file.
+- Continued projects were cut without saying so, and each list request parsed the manifest again. Chats carry `continued_cut`, and the worker keeps the sorted manifest and superseded counts, keyed by the manifest's and the conversations folder's size, change time and identity. The cache lives in the worker's module and ends with it.
+
+The gates found one more fault, also fixed: the text reader compared the handle's inode with the lstat's as doubles. A Windows file index can pass 2^53, where indices a few apart round to one number, so the test that swaps a handle's inode by one failed once on Windows by chance. The node layer now reads both stats as bigints.
+
+Failing first. Each fix's test was run before its code and failed for the reason named: the range probe test read 3,151,184 bytes against a bound of 917,704, the prose test returned `\<!-- puddle:m 5 human -->` with the escape still in it, the deletion test found no `end`, the list test opened the manifest three times where once was expected and found no `continued_cut`, and the identity test found a `number` inode. The backward and part-continuation tests were written with their code, against an API that did not exist before.
+
+Tests added or changed:
+
+- `reader.test.ts`, now 14 tests. The 5,000-message test pages backward with `before` from past the end, without filtering seen messages, every message exactly once. 400 messages of about 6 KiB, so a page holds about 43, page forward and backward with every message exactly once and pages contiguous. A range 256 KiB into a 2.5 MiB part of 120,000 lines and into a 5 MiB part of one line reads less than its distance from the marker plus two chunks plus the range. Eight 100 KiB results: the alone page stops at the part that spends it, and continuing with `part` gives the rest in order, while a part index past the end lists nothing. A message of 1,401 parts lists 1,000, then 401 from `part=1000`, and a range in the last part is served. A prose part of escaped and look-alike lines reads back as written for every cut of a page and ranges of 3 bytes.
+- `text-reader.test.ts`, now 9 tests: identities come as bigints, and two indices that one double cannot tell apart are refused.
+- `list.test.ts`, new, 2 tests: the second and third list requests (one with `q` and a limit) neither open the manifest nor list the folder, another import makes the next one read again, and 60 continued projects list 50 with `continued_cut`.
+- `history-archive-routes.test.ts`, now 11 tests: `before`, `part` and their refusals over HTTP, `x-puddle-part`, and deletion's `end`: an unread artifact download is ended, a page whose rebuild waits behind a long task is withdrawn with no timer left and no offsets written, and every route answers 503 `host_maintenance` until the release.
+- `profile-delete-history.test.ts`: the order is now archive reads ended, import cancelled, worker drained, rows deleted, release.
+- `history-archive.test.ts` (shared): `before`, `part`, their exclusions, `first_part`, `rest.part`, `continued_cut` and the header name.
+
+Runs on 2026-12-16, on `4edf53d9`:
+
+- Windows 11 x64: `pnpm typecheck`, `pnpm lint` (daemon gate list 489 files, `list.test.ts` added) and `pnpm build` pass. Every file under `packages/daemon/test/history` (17 files) with `history-import-routes.test.ts`, `profile-delete-history.test.ts`, `history-archive-routes.test.ts`, `security/history-access.test.ts` and `app.test.ts`: 22 files, 226 passed. The connector policy test 3 passed. `@puddle/shared`: 693 passed, 17 skipped. Loop delay over 160 pages of the 40 MiB chat: floor 10.8 ms, idle before p99 12.6 ms, during p99 11.5 ms and max 23.3 ms, idle after p99 12.6 ms: pass. Two earlier runs: during p99 12.2 ms with max 13.9 ms, and during p99 12.0 ms with one sample of 53.6 ms against the floor of 10.9 ms, still within the gate.
+- Linux (WSL Ubuntu 24.04): typecheck, lint and build pass. The same daemon files with `claude-export-shapes.test.ts`: 23 files, 240 passed. The connector policy test 3 passed. `@puddle/shared`: 645 passed, 65 skipped. Loop delay over 160 pages: floor 0.1 ms, idle before p99 0.3 ms, during p99 1.5 ms and max 2.2 ms, idle after p99 0.3 ms: pass.
+
 ## Not tested
 
 - The script has never run on a real Claude app export. Its fixed lists (member names, fields, senders, block types, tool names, artifact commands, `<antArtifact` attributes and types, hosts and path words) are guesses from community parsers or plain guesses, as each list's comment says.
@@ -364,8 +395,10 @@ Runs on 2026-12-16, on `c341c7db` with this package applied:
 - The 1 GiB message was read from a virtual file served by the injected layer, not a sparse file on disk, because NTFS may write a sparse file's zeros. The real file's path, identity and guard were still used.
 - A hard link to a file outside the archive cannot be told apart from the file by the guard, the same limit as the transcript reader. It was not tested.
 - File links (not junctions) for the chat and offsets need the link privilege on Windows. The test skips there without it and ran on this machine, which holds it.
-- The 16 MiB artifact cap, the 1,000-part and 1,000-entry caps and a title over 1,000 characters were not reached by a route test.
-- A block request scans its message from the start to check the range lies inside one part, so it costs up to the message's size in reads. That was not measured on a message of hundreds of megabytes.
+- The 16 MiB artifact cap, the 1,000-entry cap and a title over 1,000 characters were not reached by a route test. The 1,000-part cap was reached in `reader.test.ts`, not over HTTP.
+- A block request reads its message from the marker to the range's end, so reading a whole part in ranges grows with the square of the part's size. A page also reads a part it shows to its closer to learn its length. Neither was measured on a part of hundreds of megabytes.
+- Profile deletion ending a real artifact download over HTTP, and a Windows removal it would otherwise have blocked, were not reproduced. The test ends a stream through the service.
+- The list cache was keyed on the folder's change time, which NTFS and ext4 update when a file is added. A file system with a coarse or frozen directory time was not tested.
 - A rebuild that finds the chat changed again while it ran answers 503 `history_archive_changed`. That path was not reached by a test.
 - No route reads superseded copies. They are only counted in the list.
 - `history_busy` was tested with an injected clock and a test task holding the worker, never behind a real import.
