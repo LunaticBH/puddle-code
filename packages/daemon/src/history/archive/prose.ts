@@ -8,10 +8,13 @@
  * - a line start inside the bytes is one at the prose part's first byte or
  *   right after a newline (a range's first byte is checked against the byte
  *   before it),
- * - a line that starts with a backslash is read from the file only as far as
- *   its backslashes, backticks and the dozen characters after them, and
- *   `isEscapedProseLine` decides, so a cut inside the line's start never
- *   changes the verdict,
+ * - a line that starts with a backslash is decided from its backslashes,
+ *   backticks and the dozen characters after them, and `isEscapedProseLine`
+ *   decides. Those come from the bytes in hand when they hold them, and from
+ *   a small read of the file only when the piece cuts them (a window that
+ *   grows while the line's backslashes fill it), so a cut inside the line's
+ *   start never changes the verdict and a page of short backslash lines costs
+ *   no more reads than its own bytes,
  * - only that first backslash is removed, an ASCII byte, so a cut inside a
  *   UTF-8 character stays where it was.
  *
@@ -27,6 +30,17 @@ const BACKTICK = 0x60;
 /** What follows a line's backslashes and backticks that the escape rule looks at. */
 const TAIL_BYTES = 16;
 
+/** First read of a line start the bytes in hand cut, doubled while backslashes fill it. */
+const WINDOW_BYTES = 64;
+
+/** The escape verdict from a line's runs and what follows them, up to its newline. */
+function verdict(backslashes: number, ticks: number, tail: Buffer): boolean {
+  if (backslashes === 0) return false;
+  const newline = tail.indexOf(NEWLINE);
+  const rest = tail.toString('latin1', 0, newline === -1 ? tail.length : newline);
+  return isEscapedProseLine(`\\${'`'.repeat(Math.min(ticks, 3))}${rest}`);
+}
+
 /** Whether the line starting at `position` (before `limit`) carries the escape. */
 export async function escapedLineAt(
   file: ArchiveTextFile,
@@ -36,10 +50,11 @@ export async function escapedLineAt(
   let at = position;
   let backslashes = 0;
   let ticks = 0;
-  // Counts the leading runs chunk by chunk: a line of many backslashes is still decided.
+  let window = WINDOW_BYTES;
+  // Counts the leading runs window by window: a line of many backslashes is still decided.
   for (;;) {
     if (at >= limit) break;
-    const chunk = await file.read(at, Math.min(TEXT_CHUNK_BYTES, limit - at));
+    const chunk = await file.read(at, Math.min(window, limit - at));
     let i = 0;
     while (i < chunk.length && ticks === 0 && chunk[i] === BACKSLASH) {
       backslashes++;
@@ -49,14 +64,53 @@ export async function escapedLineAt(
       ticks++;
       i++;
     }
+    if (i < chunk.length) {
+      if (backslashes === 0) return false;
+      // The tail usually came with the runs.
+      if (
+        chunk.length - i >= TAIL_BYTES ||
+        at + chunk.length >= limit ||
+        chunk.indexOf(NEWLINE, i) !== -1
+      )
+        return verdict(backslashes, ticks, chunk.subarray(i, i + TAIL_BYTES));
+      at += i;
+      break;
+    }
     at += i;
-    if (i < chunk.length) break;
+    window = Math.min(window * 2, TEXT_CHUNK_BYTES);
   }
   if (backslashes === 0) return false;
   const tail = at < limit ? await file.read(at, Math.min(TAIL_BYTES, limit - at)) : Buffer.alloc(0);
-  const newline = tail.indexOf(NEWLINE);
-  const rest = tail.toString('latin1', 0, newline === -1 ? tail.length : newline);
-  return isEscapedProseLine(`\\${'`'.repeat(Math.min(ticks, 3))}${rest}`);
+  return verdict(backslashes, ticks, tail);
+}
+
+/**
+ * The escape verdict of the line starting at `bytes[at]`, from `bytes` (read
+ * from `start`) when they hold the line's runs and tail, else from the file.
+ */
+function escapedLineIn(
+  file: ArchiveTextFile,
+  bytes: Buffer,
+  at: number,
+  start: number,
+  limit: number,
+): boolean | Promise<boolean> {
+  let i = at;
+  let backslashes = 0;
+  let ticks = 0;
+  while (i < bytes.length && bytes[i] === BACKSLASH) {
+    backslashes++;
+    i++;
+  }
+  while (i < bytes.length && bytes[i] === BACKTICK) {
+    ticks++;
+    i++;
+  }
+  const held = bytes.length - i;
+  const atLimit = start + bytes.length >= limit;
+  if (held >= TAIL_BYTES || atLimit || (held > 0 && bytes.indexOf(NEWLINE, i) !== -1))
+    return verdict(backslashes, ticks, bytes.subarray(i, i + TAIL_BYTES));
+  return escapedLineAt(file, start + at, limit);
 }
 
 /**
@@ -77,7 +131,8 @@ export async function unescapeProseBytes(
   if (!lineStart && at === 0) return bytes;
   const drop: number[] = [];
   while (at < bytes.length) {
-    if (bytes[at] === BACKSLASH && (await escapedLineAt(file, start + at, limit))) drop.push(at);
+    if (bytes[at] === BACKSLASH && (await escapedLineIn(file, bytes, at, start, limit)))
+      drop.push(at);
     const newline = bytes.indexOf(NEWLINE, at);
     if (newline === -1) break;
     at = newline + 1;

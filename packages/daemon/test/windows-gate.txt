@@ -105,6 +105,7 @@ packages/daemon/test/history/archive/fences.test.ts
 packages/daemon/test/history/archive/forgery.test.ts
 packages/daemon/test/history/archive/format.test.ts
 packages/daemon/test/history/archive/list.test.ts
+packages/daemon/test/history/archive/prose-reads.test.ts
 packages/daemon/test/history/archive/reader.test.ts
 packages/daemon/test/history/archive/store-faults.test.ts
 packages/daemon/test/history/archive/store-names.test.ts
