@@ -304,10 +304,10 @@ export class ArchiveStore {
           rendered.messages,
           retry,
         );
-        if (offsets !== 'done') this.offsetsNotWritten++;
+        if (offsets !== 'done') await this.dropOffsets(uuid);
       } catch (error) {
-        // A missing or stale offsets file is rebuilt by its reader (M6).
-        this.offsetsNotWritten++;
+        // A missing offsets file is rebuilt by its reader (M6).
+        await this.dropOffsets(uuid);
         if (isStorageFull(error)) throw error;
       }
       return outcome;
@@ -346,6 +346,17 @@ export class ArchiveStore {
    * folder already holds, so the chat copy and its folder share it. Resolves
    * to that number.
    */
+  /**
+   * After an offsets write that did not finish: the old offsets file described
+   * the old chat file, and one of the same size could pass the reader's check,
+   * so it goes and the reader rebuilds (X1). Counted either way.
+   */
+  private async dropOffsets(uuid: string): Promise<void> {
+    this.offsetsNotWritten++;
+    const { fs, paths } = this.options;
+    await fs.rm(join(paths.conversations, offsetsName(uuid)), { force: true }).catch(() => {});
+  }
+
   private async supersede(
     file: string,
     temp: string,

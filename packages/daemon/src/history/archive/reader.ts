@@ -36,6 +36,7 @@ import { readOffsetsFrom, type OffsetsRead } from './offsets.js';
 import {
   layoutMessage,
   partHolding,
+  recordEndHolds,
   partText,
   type MessageLayout,
   type PartSpan,
@@ -155,7 +156,7 @@ async function take(
   budget: { remaining: number },
   alone: boolean,
   skip = 0,
-): Promise<HistoryArchiveMessage | 'full' | Stale> {
+): Promise<{ message: HistoryArchiveMessage; endsLine: boolean } | 'full' | Stale> {
   // A message whose bytes pass what is left never fits beside others: it starts the next page.
   if (!alone && record.length + MESSAGE_OVERHEAD_BYTES > budget.remaining) return 'full';
   let left = budget.remaining - MESSAGE_OVERHEAD_BYTES;
@@ -170,7 +171,26 @@ async function take(
   });
   if (!layout) return STALE;
   if (!alone && (overflow || layout.restCause === 'full')) return 'full';
-  return messageOf(file, layout, budget);
+  return { message: await messageOf(file, layout, budget), endsLine: layout.endsLine };
+}
+
+/**
+ * Whether every taken record ends where its message does (X1). A record
+ * whose layout read to a newline at its end, and whose next message was laid
+ * out from there with its own marker, is proven by those reads. Any other
+ * costs one small read.
+ */
+async function endsHold(
+  file: ArchiveTextFile,
+  taken: Array<{ record: MessageOffset; endsLine: boolean }>,
+): Promise<boolean> {
+  const numberAt = new Map(taken.map(({ record }) => [record.offset, record.number]));
+  for (const { record, endsLine } of taken) {
+    const end = record.offset + record.length;
+    if (endsLine && numberAt.get(end) === record.number + 1) continue;
+    if (!(await recordEndHolds(file, record))) return false;
+  }
+  return true;
 }
 
 /** Which messages a page holds: forward from `from`, backward before `before`, or one message's parts. */
@@ -218,13 +238,16 @@ export function readPage(
       const chat = await header(file, uuid, first.messages[0]?.offset ?? file.size);
       const budget = { remaining: HISTORY_ARCHIVE_LIMITS.pageBytes };
       const messages: HistoryArchiveMessage[] = [];
+      const taken: Array<{ record: MessageOffset; endsLine: boolean }> = [];
       const records = backward ? [...page.messages].reverse() : page.messages;
       for (const record of records) {
-        const message = await take(file, record, budget, messages.length === 0, skip ?? 0);
-        if (message === STALE) return STALE;
-        if (message === 'full') break;
-        messages.push(message);
+        const took = await take(file, record, budget, messages.length === 0, skip ?? 0);
+        if (took === STALE) return STALE;
+        if (took === 'full') break;
+        messages.push(took.message);
+        taken.push({ record, endsLine: took.endsLine });
       }
+      if (!(await endsHold(file, taken))) return STALE;
       if (backward) messages.reverse();
       return {
         chat,
@@ -237,7 +260,7 @@ export function readPage(
   );
 }
 
-/** The record of the message whose range holds `offset`, by binary search. */
+/** The record of the last message starting at or before `offset`, by binary search. */
 async function recordAt(read: RangeRead, offset: number): Promise<MessageOffset | null | Stale> {
   const head = await read({ from: 1, to: 0 });
   if (head.state !== 'ok') return STALE;
@@ -256,7 +279,7 @@ async function recordAt(read: RangeRead, offset: number): Promise<MessageOffset 
       high = middle - 1;
     }
   }
-  return found && offset < found.offset + found.length ? found : null;
+  return found;
 }
 
 /** A range of one part: its bytes, and the type of the part they lie in. */
@@ -286,6 +309,9 @@ export function readBlock(
       const record = await withOffsets(deps, uuid, file.size, (read) => recordAt(read, offset));
       if (record === STALE) return STALE;
       if (record === null) throw new HistoryError('history_range_invalid');
+      // Its end decides which message holds the range, so it is checked first (X1).
+      if (!(await recordEndHolds(file, record))) return STALE;
+      if (offset >= record.offset + record.length) throw new HistoryError('history_range_invalid');
       const holding = await partHolding(file, record, offset, length);
       if (holding === null) return STALE;
       if (holding === false) throw new HistoryError('history_range_invalid');

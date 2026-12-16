@@ -4374,10 +4374,11 @@ at any level is refused.
   same device and inode, so a symbolic link or junction anywhere is refused without naming a path
   (a hard link cannot be told from the file). Reads
   are 64 KiB chunks, at most 8 MiB a call. A message is found at its `.offsets` record and its
-  marker line must match the record's number and uuid, else the offsets are rebuilt once in the
-  worker. Messages are split into parts by the writer's own fence rules only. The block route
+  marker line must match the record's number and uuid, and the record must end at the file's end
+  or right before the next message's marker line, else the offsets are rebuilt once in the
+  worker. An import that cannot write a chat's new offsets removes the old ones. Messages are split into parts by the writer's own fence rules only. The block route
   serves a fence's raw bytes and prose with the archive's escape removed line by line (decided
-  from each line's start in the file), and the client joins ranges before decoding. Text inside JSON is cut at a
+  from each line's start, read from the file only when the bytes in hand cut it), and the client joins ranges before decoding. Text inside JSON is cut at a
   character boundary. List, page and block reads hold request admission, so the update pause
   drains them. An artifact download streams after its request has returned, so it does not
   hold admission: it holds only its file, until it ends. Superseded copies are counted but never

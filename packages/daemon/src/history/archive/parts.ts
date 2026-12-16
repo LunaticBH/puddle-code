@@ -24,10 +24,12 @@
  * listing can go on from it.
  */
 import { HISTORY_ARCHIVE_LIMITS, type HistoryArchivePartType } from '@puddle/shared';
-import { ArchiveLines, type ArchiveLine, type FenceInfo } from './fences.js';
+import { ArchiveLines, parseMarkerLine, type ArchiveLine, type FenceInfo } from './fences.js';
 import type { MessageOffset } from './format.js';
 import { unescapeProseBytes } from './prose.js';
 import { TEXT_CALL_BYTES, utf8Boundary, type ArchiveTextFile } from './text-reader.js';
+
+const NEWLINE = 0x0a;
 
 export interface PartSpan {
   type: HistoryArchivePartType;
@@ -55,6 +57,11 @@ export interface MessageLayout {
   rest: LayoutRest | null;
   /** Why the listing stopped early: the part cap or the caller's `full`. */
   restCause: 'cap' | 'full' | null;
+  /**
+   * Whether the layout read to the record's end and the last byte was a
+   * newline: with the next record's marker found at that end, its end is proven.
+   */
+  endsLine: boolean;
 }
 
 export interface LayoutOptions {
@@ -194,10 +201,14 @@ export async function layoutMessage(
   );
   const lines = new ArchiveLines((line) => layout.line(line), record.offset);
   const end = record.offset + record.length;
+  let read = record.offset;
+  let last = -1;
   for (let position = record.offset; position < end && !layout.done;) {
     const step = Math.min(TEXT_CALL_BYTES, end - position);
     for await (const chunk of file.chunks(position, step)) {
       lines.push(chunk);
+      read += chunk.length;
+      if (chunk.length > 0) last = chunk[chunk.length - 1]!;
       if (layout.done) break;
     }
     position += step;
@@ -208,6 +219,7 @@ export async function layoutMessage(
   }
   if (layout.stale) return null;
   return {
+    endsLine: read === end && last === NEWLINE,
     number: record.number,
     sender: layout.sender,
     time: layout.time,
@@ -217,6 +229,29 @@ export async function layoutMessage(
     rest: layout.rest,
     restCause: layout.rest ? layout.closed : null,
   };
+}
+
+/** More than the longest marker line (`fences.ts`), with its newline. */
+const MARKER_LINE_BYTES = 160;
+
+/**
+ * Whether `record` ends where a message ends (X1): at the file's end, or
+ * right after a newline where the marker of message `number + 1` starts. A
+ * record that ends early would show its message cut short with nothing to
+ * say so. One read of at most `MARKER_LINE_BYTES + 1` bytes.
+ */
+export async function recordEndHolds(
+  file: ArchiveTextFile,
+  record: MessageOffset,
+): Promise<boolean> {
+  const end = record.offset + record.length;
+  if (end === file.size) return true;
+  if (end < 1 || end > file.size) return false;
+  const bytes = await file.read(end - 1, Math.min(MARKER_LINE_BYTES + 1, file.size - end + 1));
+  if (bytes[0] !== NEWLINE) return false;
+  const newline = bytes.indexOf(NEWLINE, 1);
+  if (newline === -1) return false;
+  return parseMarkerLine(bytes.toString('latin1', 1, newline))?.number === record.number + 1;
 }
 
 /**
