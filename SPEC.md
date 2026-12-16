@@ -3185,7 +3185,10 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # most 1000 parts, and a message sent alone stops at the part that spends the page: `rest`
                                              # {offset, length, part} names the next part, read with `from=<n>&part=<part>`. Found at the .offsets
                                              # records, each checked against its marker. Stale offsets are rebuilt in the worker. 400
-                                             # invalid_chat or invalid_query, 404.
+                                             # invalid_chat or invalid_query, 404 not_found, 409 history_path_unsafe for a file of the wrong
+                                             # type, 503 history_archive_changed when the file changed while read, history_busy, and on every
+                                             # archive route host_maintenance while the profile is being deleted. The manifest is not read
+                                             # here, so a newer archive format is refused by the list only (409 history_archive_newer).
            GET  /api/profiles/:id/history/archive/:uuid/block?offset=&length= # 28.78, local/SSH: at most 256 KiB inside one part,
                                              # application/octet-stream, as a download with nosniff, `x-puddle-part` naming the part's type.
                                              # A fence's bytes come raw. Prose comes with the escape removed from each line starting inside the
@@ -4420,7 +4423,9 @@ at any level is refused.
   starts the worker's drain with the cancel, so a worker that does not stop is terminated at the
   20 second deadline, the last resort.
   Only the update pause includes imports: release collection's pause leaves them running.
-  Shutdown closes imports and every history worker before application writers are released.
+  Shutdown starts closing imports and every history worker as it closes request admission, and
+  waits for them only just before admission drains: the runtime launcher has closed by then, and
+  application writers are released after.
 - **Reading (28.78).** Local and SSH only, through the archive routes in §6. The chat list and an
   offsets rebuild run in the profile's history worker. A read waits at most two seconds for a
   worker an import holds, then answers `history_busy` and is withdrawn. Page, block and artifact

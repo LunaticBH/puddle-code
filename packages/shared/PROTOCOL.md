@@ -79,8 +79,9 @@ additive. Local/SSH only: the profile access middleware refuses every path below
 lease and the connector has no row for them. Schemas are in `api/history/archive.ts`. A chat
 uuid that is not a lower-case uuid is 400 `invalid_chat` on every route, and a chat not in the
 archive is 404 `not_found`. While the profile is being deleted every route here answers 503
-`host_maintenance` and an artifact download in progress is ended. Messages are fixed sentences,
-never a title, text or path.
+`host_maintenance` and an artifact download in progress is ended. An archive file of the wrong
+type (a link, a folder, a FIFO) is 409 `history_path_unsafe` and is never opened. Messages are
+fixed sentences, never a title, text or path.
 
 - `GET /api/profiles/:id/history/archive?cursor=&q=&limit=` answers a page of at most 200 chats,
   newest first by updated, then created, then uuid, with `total`, `matched` and an opaque `next`
