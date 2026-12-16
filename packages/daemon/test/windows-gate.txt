@@ -175,6 +175,7 @@ packages/daemon/test/http/notebook-routes.test.ts
 packages/daemon/test/http/profile-delete-history.test.ts
 packages/daemon/test/http/profile-settings-routes.test.ts
 packages/daemon/test/http/projects-routes.test.ts
+packages/daemon/test/http/refused-bodies.test.ts
 packages/daemon/test/http/repos-routes.test.ts
 packages/daemon/test/http/revalidation.test.ts
 packages/daemon/test/http/scratchpad-routes.test.ts

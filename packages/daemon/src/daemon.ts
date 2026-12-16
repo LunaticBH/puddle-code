@@ -41,6 +41,7 @@ import { ConversationStore } from './db/stores/conversations.js';
 import { CompilationSettingsStore } from './db/stores/compilation-settings.js';
 import { KeyedMutex } from './git/mutex.js';
 import { buildApp } from './http/app.js';
+import { closeRefusedBodies, type RefusedBodyTimers } from './http/refused-bodies.js';
 import { LogStore } from './logs/log-store.js';
 import { LatexProvider } from './latex/provider.js';
 import { ensureHome, resolvePaths } from './paths.js';
@@ -191,6 +192,8 @@ export interface DaemonOptions {
   platform?: NodeJS.Platform;
   /** Node server options, for tests that shorten its timers. */
   http?: Pick<import('node:http').ServerOptions, 'requestTimeout' | 'connectionsCheckingInterval'>;
+  /** The grace timer for a refused request's body (`http/refused-bodies.ts`), injected by tests. */
+  refusedBodyTimers?: RefusedBodyTimers;
 }
 
 export interface RunningDaemon {
@@ -894,8 +897,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       serverOptions: opts.http ?? {},
     });
     // An export upload may arrive for longer than Node's five-minute default
-    // (28.77). headersTimeout still bounds the headers.
-    if ('requestTimeout' in server) server.requestTimeout = 0;
+    // (28.77). headersTimeout still bounds the headers, and a refused request
+    // cannot hold its connection by trickling a body (X2 review).
+    if ('requestTimeout' in server) {
+      server.requestTimeout = 0;
+      closeRefusedBodies(server, opts.refusedBodyTimers);
+    }
     failedStartup.push(() => {
       wss.close();
       server.close();

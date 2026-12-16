@@ -3144,10 +3144,14 @@ Profiles   GET  /api/profiles                POST /api/profiles {name, branch_pr
                                              # and a request that ends before it is staged frees the profile at once.
                                              # Neither the daemon, the frontend gateway nor Vite in development limits how long a whole request
                                              # takes (Node's requestTimeout is 0 on all three): a multi-hour SSH upload is not cut. This is kept
-                                             # on purpose (X2). All three listen on loopback only and every route but bootstrap needs a bearer
-                                             # or browser credential. headersTimeout still bounds the headers and keepAliveTimeout an idle
-                                             # connection, and the upload, the one route with a long body, has its own 10 minute idle bound.
-                                             # What stays open: a local process can keep one request's body slow for as long as it likes.
+                                             # on purpose (X2). All three listen on loopback only. headersTimeout still bounds the headers and
+                                             # keepAliveTimeout an idle connection, and the upload, the one route with a long body, has its
+                                             # own 10 minute idle bound. A credential does not bound a body: Node keeps reading and dropping
+                                             # the body of a request it has already refused, so the daemon gives a 401 or 403 whose body is
+                                             # still arriving 30 seconds for it to end, then closes the connection. What stays open: on the
+                                             # daemon, a local process with a credential can keep one request's body slow for as long as it
+                                             # likes. On the frontend gateway and Vite, which run on the client machine, any local process can,
+                                             # with or without a credential.
            GET  /api/profiles/:id/history/imports         # 28.77, local/SSH: {running, last}, this daemon's running import and the last that ended
            GET  /api/profiles/:id/history/imports/:import # 28.77, local/SSH: {import, report}. The report is read from reports/<id>.json, at most 4 MiB,
                                              # strict and bounded (1000 skipped and 1000 unread rows), counts and fixed codes only, null while

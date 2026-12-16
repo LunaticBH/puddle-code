@@ -227,6 +227,7 @@ Past releases: see docs/changelogs/.
 
 #### Fixed
 
+- Close the daemon connection of a request refused with 401 or 403 whose body is still arriving, 30 seconds after the answer, so a local process without a credential can no longer hold a connection open by trickling a body now that requests have no time limit.
 - Never expire or sweep away the staging of an import upload that is still streaming: the six-hour bound counts time since the last staged byte, and the archive list's sweep keeps any folder a live import holds and is waited for by profile deletion.
 - Answer an import upload's staging file error with 500 `history_import_failed` and an unreadable form with 400 `invalid_upload`, answer any other failure with 500 `history_import_failed` too rather than calling the form bad, never logging a path, file name or export text, and free the profile at once when the request ends before it is staged.
 - List each command once in the "Continue on <account>?" dialog: Claude Code's Bash wrapper shell and its fork no longer show as extra rows beside the command they run, and a wrapper whose command has not started shows once.
